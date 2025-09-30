@@ -5,12 +5,28 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "alphagenome",
+    "borzoi-pytorch>=0.4.4",
+    "enformer-pytorch>=0.8.11",
+    "flash-attn>=2.8.3",
     "hydra-core>=1.3.2",
-    "ipykernel>=6.30.1",
+    "kipoiseq>=0.7.1",
     "nbformat>=5.10.4",
     "numpy>=2.3.2",
     "nvitop>=1.5.2",
     "python-dotenv>=1.1.1",
     "torch>=2.8.0",
     "wandb>=0.21.1",
+]
+
+[tool.uv.sources]
+alphagenome = { git = "https://github.com/google-deepmind/alphagenome.git" }
+
+[dependency-groups]
+notebooks = [
+    "ipykernel>=6.30.1",
+    "ipynbname>=2025.8.0.0",
+    "ipywidgets>=8.1.7",
+    "jupyter>=1.1.1",
+    "notebook>=7.4.7",
 ]
