@@ -104,26 +104,29 @@ docker run -v /data/:/data --entrypoint bash quay.io/comparative-genomics-toolki
   -c "halStats --chromSizes Homo_sapiens /data/datasets/sequence_models/hal/447-mammalian-2022v1_replaceAIBSexceptHuman.hal" \
   2>/dev/null | cut -f1 > Homo_sapiens_chroms.txt
 
-parallel -j12 --bar --halt now,fail=1 '
+parallel -j14 --bar --halt now,fail=1 '
   docker run --rm -v /data/:/data \
     --entrypoint bash quay.io/comparative-genomics-toolkit/cactus:v3.0.0-gpu \
     -lc "hal2maf /data/datasets/sequence_models/hal/447-mammalian-2022v1_replaceAIBSexceptHuman.hal \
-         /data/datasets/sequence_models/hal/human_{1}.maf \
+         /data/datasets/sequence_models/hal/mafs/human_{1}.maf \
          --refGenome Homo_sapiens \
          --refSequence {1} \
-         --targetGenomes Macaca_mulatta,Callithrix_jacchus"
+         --targetGenomes Macaca_mulatta,Callithrix_jacchus \
+         --noDupes \
+         --hdf5CacheBytes 10485760"
 ' :::: Homo_sapiens_chroms.txt
 
-head -n 2 /data/datasets/sequence_models/hal/human_chr1.maf > /data/datasets/sequence_models/hal/hg38_rheMac10_calJac4.maf
-tail -n +3 -q /data/datasets/sequence_models/hal/human_*.maf >> /data/datasets/sequence_models/hal/hg38_rheMac10_calJac4.maf
+head -n 2 /data/datasets/sequence_models/hal/mafs/human_chr1.maf > /data/datasets/sequence_models/hal/hg38_rheMac10_calJac4.maf
+tail -n +3 -q /data/datasets/sequence_models/hal/mafs/human_*.maf >> /data/datasets/sequence_models/hal/hg38_rheMac10_calJac4.maf
 
 # remove intermediate files
 rm /data/datasets/sequence_models/hal/human_*.maf
 
 docker run -v /data/:/data quay.io/comparative-genomics-toolkit/cactus:v3.0.0-gpu \
-  maf2hal /data/datasets/sequence_models/hal/human_macaque_marmoset.maf \
-  /data/datasets/sequence_models/hal/human_macaque_marmoset.hal \
-  --refGenome Homo_sapiens
+  maf2hal /data/datasets/sequence_models/hal/hg38_rheMac10_calJac4.maf \
+  /data/datasets/sequence_models/hal/hg38_rheMac10_calJac4.hal \
+  --refGenome Homo_sapiens \
+  --hdf5InMemory
 ```
 
 Then extract the subtree:
@@ -153,6 +156,13 @@ done
 for specie in calJac4 hg38 rheMac10; do
   echo "Creating 1Mb windows for ${specie}"
   docker run -v /data/:/data quay.io/biocontainers/bedtools:2.31.1--h13024bc_3 \
-    bedtools makewindows -g /data/datasets/sequence_models/genomes/fasta/${specie}.fa.fai -w 1000000 > /data/datasets/sequence_models/genomes/windows/${specie}_1Mb_windows.bed
+    bedtools makewindows -g /data/datasets/sequence_models/genomes/fasta/${specie}.fa.fai -w 1000000 > /data/datasets/sequence_models/genomes/windows/1mb/${specie}_1Mb_windows.bed
 done
 ```
+
+```bash
+for specie in calJac4 hg38 rheMac10; do
+  echo "Creating 196,608 bp windows for ${specie}"
+  docker run -v /data/:/data quay.io/biocontainers/bedtools:2.31.1--h13024bc_3 \
+    bedtools makewindows -g /data/datasets/sequence_models/genomes/fasta/${specie}.fa.fai -w 196608 > /data/datasets/sequence_models/genomes/windows/196kb/${specie}_196kb_windows.bed
+done
