@@ -1,18 +1,84 @@
-## Python-generated files
+# vscode settings
+.vscode/
+
+# Python
 __pycache__/
-*.py[oc]
+*.py[cod]
+*$py.class
+*.so
+.Python
 build/
+develop-eggs/
 dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
 wheels/
-*.egg-info
+*.egg-info/
+.installed.cfg
+*.egg
 
 # Virtual environments
-.venv
+.venv/
+venv/
+ENV/
+env/
 
-*.env
+# Testing
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.hypothesis/
+*.cover
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_checkpoints/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project specific
+*.zarr/
+*.bw
+*.bigWig
+*.bigwig
+*.fa
+*.fasta
+*.fa.fai
+*.fasta.fai
+*.bed
+*.parquet
+tables/
+
+# Environment
+.env
+.envrc
+dotenv
+
+# Logs
+*.log
+logs/
+
+# Data directories
+data/
+outputs/
+checkpoints/
 
 # W&B files
 wandb/
-
-# vscode settings
-.vscode/
