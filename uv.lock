@@ -772,7 +772,7 @@ wheels = [
 [[package]]
 name = "enhancerdesigner"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "alphagenome" },
     { name = "borzoi-pytorch" },
@@ -781,11 +781,17 @@ dependencies = [
     { name = "hydra-core" },
     { name = "kipoiseq" },
     { name = "nbformat" },
+    { name = "numcodecs" },
     { name = "numpy" },
     { name = "nvitop" },
+    { name = "pandas" },
+    { name = "pybigwig" },
+    { name = "pyfaidx" },
     { name = "python-dotenv" },
+    { name = "pyyaml" },
     { name = "torch" },
     { name = "wandb" },
+    { name = "zarr" },
 ]
 
 [package.dev-dependencies]
@@ -806,11 +812,17 @@ requires-dist = [
     { name = "hydra-core", specifier = ">=1.3.2" },
     { name = "kipoiseq", specifier = ">=0.7.1" },
     { name = "nbformat", specifier = ">=5.10.4" },
+    { name = "numcodecs", specifier = ">=0.16.3" },
     { name = "numpy", specifier = ">=2.3.2" },
     { name = "nvitop", specifier = ">=1.5.2" },
+    { name = "pandas", specifier = ">=2.3.2" },
+    { name = "pybigwig", specifier = ">=0.3.24" },
+    { name = "pyfaidx", specifier = ">=0.9.0.3" },
     { name = "python-dotenv", specifier = ">=1.1.1" },
+    { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "torch", specifier = ">=2.8.0" },
     { name = "wandb", specifier = ">=0.21.1" },
+    { name = "zarr", specifier = ">=3.1.3" },
 ]
 
 [package.metadata.requires-dev]
@@ -2669,6 +2681,17 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/0a/f9/4ee798dc902533159250fb4321267730bc0a107d8c6889e07c3add4fe3a5/pyarrow-21.0.0-cp313-cp313t-musllinux_1_2_aarch64.whl", hash = "sha256:fc0d2f88b81dcf3ccf9a6ae17f89183762c8a94a5bdcfa09e05cfe413acf0503", size = 43276625, upload-time = "2025-07-18T00:56:48.002Z" },
     { url = "https://files.pythonhosted.org/packages/5a/da/e02544d6997037a4b0d22d8e5f66bc9315c3671371a8b18c79ade1cefe14/pyarrow-21.0.0-cp313-cp313t-musllinux_1_2_x86_64.whl", hash = "sha256:6299449adf89df38537837487a4f8d3bd91ec94354fdd2a7d30bc11c48ef6e79", size = 44951890, upload-time = "2025-07-18T00:56:52.568Z" },
     { url = "https://files.pythonhosted.org/packages/e5/4e/519c1bc1876625fe6b71e9a28287c43ec2f20f73c658b9ae1d485c0c206e/pyarrow-21.0.0-cp313-cp313t-win_amd64.whl", hash = "sha256:222c39e2c70113543982c6b34f3077962b44fca38c0bd9e68bb6781534425c10", size = 26371006, upload-time = "2025-07-18T00:56:56.379Z" },
+]
+
+[[package]]
+name = "pybigwig"
+version = "0.3.24"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d4/3b/c95c24acc022957b0fad73ce9b6431fe3ddf164b6dd742d5b7b03f806457/pybigwig-0.3.24.tar.gz", hash = "sha256:bf0b6a025a77a1d34c9dc8f134f661780407ffea9c53d18f785e5f1e95b4983f", size = 75247, upload-time = "2025-01-17T15:27:25.388Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/34/72/f52aaea9c9f8265b259b154a197a3c8e16967ff5e7628468f8f1a8db9971/pyBigWig-0.3.24-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:79971bfd78774b1f33a0bc39f0fd8077d2588429d9b0ede634e95e1ecc147a9b", size = 185824, upload-time = "2025-01-17T15:27:29.506Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/1c/a9952c5c5598c9e5c501fea855049577a499dd5f15cd6b716c373ab3ee27/pyBigWig-0.3.24-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:42813de6a57fc0d76153251e90d7c11fcd9bf92ba716793abe6b25acb96aaf09", size = 187067, upload-time = "2025-01-17T15:27:30.732Z" },
+    { url = "https://files.pythonhosted.org/packages/f1/e0/1845e8b2cbc5dcacdae34404d7ab34dc98fe5ebb57d9e2842b7ccbb96192/pyBigWig-0.3.24-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:b341a92e848cc8ece266578c9934bd1cd216893138b44f10f0c11aff03bc389f", size = 187070, upload-time = "2025-01-17T15:27:33.256Z" },
 ]
 
 [[package]]

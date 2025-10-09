@@ -1,0 +1,13 @@
+sequence_length: 196608
+target_bins: 896
+batch_size: 64
+out_zarr: /scratch/toy_dataset.zarr
+
+species:
+  human:
+    fasta: "/data/datasets/sequence_models/genomes/fasta/hg38.fa"
+    bed: "/data/datasets/sequence_models/genomes/windows/196kb/hg38_196kb_windows.bed" 
+    bigwigs:
+      Astrocyte: "/data/datasets/sequence_models/atac/basal_ganglia/human/Astrocyte.bw"
+      Endo: "/data/datasets/sequence_models/atac/basal_ganglia/human/Endo.bw"
+      Monocyte: "/data/datasets/sequence_models/atac/basal_ganglia/human/Monocyte.bw"

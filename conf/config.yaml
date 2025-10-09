@@ -1,0 +1,10 @@
+defaults:
+  - data: toy
+  - model: enformer
+  - train: base
+  - experiment: multi_head
+
+seed: 2301
+wandb:
+  enabled: true
+  project: enhancerdesigner

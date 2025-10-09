@@ -1,0 +1,9 @@
+species: [human]              # add more later
+zarr_root: "/scratch/toy_dataset.zarr"
+equiv_index_triplets: null    # single-species doesn’t need this yet
+sequence_length: 196608
+target_length: 896
+batch_size: 2
+num_workers: 4
+prefetch_factor: 2
+pin_memory: true
