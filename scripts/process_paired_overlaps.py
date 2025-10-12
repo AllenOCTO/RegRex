@@ -6,7 +6,7 @@ This script reads paired alignment files, merges overlapping intervals within ea
 source-target window pair, and calculates the total aligned base pairs.
 
 Usage:
-    python process_paired_overlaps.py --overlaps-dir /path/to/overlaps --window-width 196608 --min-percent 5.0
+    python process_paired_overlaps.py --input-file /path/to/file.bed --output-dir /path/to/output --window-width 196608 --report-percent 5.0
 """
 
 import argparse
@@ -37,7 +37,22 @@ def parse_args() -> argparse.Namespace:
         help="Width of genomic windows for percentage calculations (default: 196608)",
     )
     parser.add_argument(
-        "-m", "--min-percent", type=float, default=5.0, help="Minimum percentage of aligned bp to report (default: 5.0)"
+        "-p",
+        "--report-percent",
+        type=float,
+        default=5.0,
+        help="Minimum percentage of aligned bp to report (default: 5.0)",
+    )
+    parser.add_argument(
+        "--keep-best-only",
+        action="store_true",
+        help="Keep only the best target match for each source window (default: keep all matches)",
+    )
+    parser.add_argument(
+        "--min-interval-size",
+        type=int,
+        default=10,
+        help="Minimum size of intervals to consider (default: 10 bp)",
     )
     parser.add_argument(
         "-l",
@@ -96,7 +111,7 @@ def validate_input(input_file: Path) -> None:
     logger.info(f"Input file: {input_file}")
 
 
-def read_paired_bed(bed_path: Path) -> pd.DataFrame:
+def read_paired_bed(bed_path: Path, min_interval_size: int = 10) -> pd.DataFrame:
     """
     Read a paired BED file into a DataFrame.
 
@@ -124,7 +139,15 @@ def read_paired_bed(bed_path: Path) -> pd.DataFrame:
         ],
     )
 
-    logger.info(f"  Loaded {len(df):,} overlap regions")
+    # Filter out tiny intervals
+    df["interval_size"] = df["lift_end"] - df["lift_start"]
+    before_filter = len(df)
+    df = df[df["interval_size"] >= min_interval_size].copy()
+    df = df.drop(columns=["interval_size"])
+
+    logger.info(f"  Filtered out {before_filter - len(df):,} intervals < {min_interval_size}bp")
+    logger.info(f"  Kept {len(df):,} intervals for processing")
+
     return df
 
 
@@ -168,22 +191,61 @@ def calculate_aligned_bp(df: pd.DataFrame) -> pd.DataFrame:
     return results_df
 
 
-def keep_best_match_per_source(results_df: pd.DataFrame) -> pd.DataFrame:
-    """Keep only the best target match for each source window."""
+def filter_best_matches(results_df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """
+    Keep only the best target match for each source window.
+
+    Args:
+        results_df: DataFrame with aligned bp results
+
+    Returns:
+        Tuple of (filtered DataFrame, statistics dict)
+    """
     logger.info("Filtering to best match per source window")
 
-    # Sort by aligned_bp descending
+    # Collect statistics before filtering
+    unique_sources_before = results_df["source_window"].nunique()
+    total_pairs_before = len(results_df)
+
+    # Count source windows with multiple targets
+    sources_with_multiple = (results_df.groupby("source_window").size() > 1).sum()
+
+    # Get max matches per source for reporting
+    max_targets_per_source = results_df.groupby("source_window").size().max()
+    avg_targets_per_source = results_df.groupby("source_window").size().mean()
+
+    # Sort by aligned_bp descending and keep best match per source
     results_df = results_df.sort_values("aligned_bp", ascending=False)
+    filtered = results_df.drop_duplicates(subset=["source_window"], keep="first").reset_index(drop=True)
 
-    # Keep only the first (best) match for each source window
-    filtered = results_df.drop_duplicates(subset=["source_window"], keep="first")
+    stats = {
+        "pairs_before": total_pairs_before,
+        "pairs_after": len(filtered),
+        "pairs_removed": total_pairs_before - len(filtered),
+        "unique_sources": unique_sources_before,
+        "sources_with_multiple": sources_with_multiple,
+        "max_targets_per_source": max_targets_per_source,
+        "avg_targets_per_source": avg_targets_per_source,
+    }
 
-    logger.info(f"  Reduced from {len(results_df):,} to {len(filtered):,} pairs")
+    logger.info(f"  Unique source windows: {unique_sources_before:,}")
+    logger.info(f"  Source windows with multiple targets: {sources_with_multiple:,}")
+    logger.info(f"  Max targets per source: {max_targets_per_source}")
+    logger.info(f"  Avg targets per source: {avg_targets_per_source:.2f}")
+    logger.info(
+        f"  Reduced from {total_pairs_before:,} to {len(filtered):,} pairs ({stats['pairs_removed']:,} removed)"
+    )
 
-    return filtered
+    return filtered, stats
 
 
-def summarize_results(results_df: pd.DataFrame, original_count: int, window_width: int, min_percent: float) -> None:
+def summarize_results(
+    results_df: pd.DataFrame,
+    original_count: int,
+    window_width: int,
+    report_percent: float,
+    filtering_stats: dict = None,
+) -> None:
     """
     Print summary statistics of the results.
 
@@ -191,30 +253,51 @@ def summarize_results(results_df: pd.DataFrame, original_count: int, window_widt
         results_df: DataFrame with aligned bp results
         original_count: Number of original overlap regions
         window_width: Width of genomic windows
-        min_percent: Minimum percentage threshold
+        report_percent: Minimum percentage threshold
+        filtering_stats: Optional statistics from best-match filtering
     """
-    min_threshold = window_width * (min_percent / 100.0)
+    min_threshold = window_width * (report_percent / 100.0)
     high_quality = results_df.query("aligned_bp > @min_threshold")
 
     logger.info("=" * 80)
     logger.info("SUMMARY")
     logger.info("=" * 80)
     logger.info(f"Original overlap regions: {original_count:,}")
-    logger.info(f"Collapsed window pairs: {len(results_df):,}")
+    logger.info(f"Unique window pairs: {len(results_df):,}")
+
+    if filtering_stats:
+        logger.info("")
+        logger.info("Best-match filtering applied:")
+        logger.info(f"  Source windows: {filtering_stats['unique_sources']:,}")
+        logger.info(f"  Sources with multiple targets: {filtering_stats['sources_with_multiple']:,}")
+        logger.info(f"  Pairs removed by filtering: {filtering_stats['pairs_removed']:,}")
+        logger.info(f"  Avg targets per source (before): {filtering_stats['avg_targets_per_source']:.2f}")
+
+    logger.info("")
     logger.info(f"Window width: {window_width:,} bp")
-    logger.info(f"Minimum threshold ({min_percent}%): {min_threshold:,} bp")
+    logger.info(f"Minimum threshold ({report_percent}%): {min_threshold:,} bp")
     logger.info(f"Pairs exceeding threshold: {len(high_quality):,} ({len(high_quality) / len(results_df) * 100:.1f}%)")
+
+    if len(results_df) > 0:
+        logger.info("")
+        logger.info("Alignment quality distribution:")
+        logger.info(f"  Mean aligned bp: {results_df['aligned_bp'].mean():,.0f}")
+        logger.info(f"  Median aligned bp: {results_df['aligned_bp'].median():,.0f}")
+        logger.info(f"  Mean aligned %: {results_df['aligned_percent'].mean():.2f}%")
+        logger.info(f"  Median aligned %: {results_df['aligned_percent'].median():.2f}%")
+
     logger.info("")
     logger.info("Top 10 window pairs by aligned bp:")
     logger.info("-" * 80)
 
     top_10 = results_df.nlargest(10, "aligned_bp")
     for idx, row in top_10.iterrows():
-        percent = (row["aligned_bp"] / window_width) * 100
-        logger.info(f"  {row['source_window']} -> {row['target_window']}: {row['aligned_bp']:,} bp ({percent:.2f}%)")
+        logger.info(
+            f"  {row['source_window']} -> {row['target_window']}: {row['aligned_bp']:,} bp ({row['aligned_percent']:.2f}%)"
+        )
 
 
-def save_results(results_df: pd.DataFrame, output_dir: Path, input_name: str) -> Path:
+def save_results(results_df: pd.DataFrame, output_dir: Path, input_name: str, suffix: str = "") -> Path:
     """
     Save results to CSV file.
 
@@ -222,12 +305,15 @@ def save_results(results_df: pd.DataFrame, output_dir: Path, input_name: str) ->
         results_df: DataFrame with results
         output_dir: Output directory
         input_name: Name of the input file (stem)
+        suffix: Optional suffix for output filename
 
     Returns:
         Path to the output file
     """
     output_dir.mkdir(parents=True, exist_ok=True)
-    output_file = output_dir / f"{input_name}_aligned_bp.csv"
+
+    filename = f"{input_name}_aligned_bp{suffix}.csv"
+    output_file = output_dir / filename
 
     results_df.to_csv(output_file, index=False)
     logger.info(f"Results saved to: {output_file}")
@@ -257,7 +343,9 @@ def main():
     if log_file:
         logger.info(f"Log file: {log_file}")
     logger.info(f"Window width: {args.window_width:,} bp")
-    logger.info(f"Minimum percent: {args.min_percent}%")
+    logger.info(f"Minimum interval size: {args.min_interval_size} bp")
+    logger.info(f"Minimum percent for reporting (not used for filtering): {args.report_percent}%")
+    logger.info(f"Best-match filtering: {'enabled' if args.keep_best_only else 'disabled'}")
     logger.info("")
 
     try:
@@ -265,7 +353,7 @@ def main():
         validate_input(args.input_file)
 
         # Read the file
-        df = read_paired_bed(args.input_file)
+        df = read_paired_bed(args.input_file, min_interval_size=args.min_interval_size)
         original_count = len(df)
 
         # Calculate aligned bp
@@ -277,14 +365,18 @@ def main():
         # Sort by aligned bp (descending)
         results_df = results_df.sort_values("aligned_bp", ascending=False).reset_index(drop=True)
 
-        # Get only best match
-        results_df = keep_best_match_per_source(results_df)
+        # Optional filtering for best matches
+        filtering_stats = None
+        output_suffix = ""
+        if args.keep_best_only:
+            results_df, filtering_stats = filter_best_matches(results_df)
+            output_suffix = "_best_only"
 
         # Summarize
-        summarize_results(results_df, original_count, args.window_width, args.min_percent)
+        summarize_results(results_df, original_count, args.window_width, args.report_percent, filtering_stats)
 
         # Save results
-        output_file = save_results(results_df, args.output_dir, args.input_file.stem)
+        output_file = save_results(results_df, args.output_dir, args.input_file.stem, output_suffix)
 
         logger.info("")
         logger.info("=" * 80)
