@@ -153,10 +153,20 @@ done
 5. Create 1Mb windows for each genome:
 
 ```bash
-for specie in calJac4 hg38 rheMac10; do
-  echo "Creating 1Mb windows for ${specie}"
+# Create windows from HAL chromosome names
+# Recreate windows WITH IDs in column 4
+for species in Homo_sapiens Macaca_mulatta Callithrix_jacchus; do
+  docker run -v /data/:/data quay.io/comparative-genomics-toolkit/cactus:v3.0.0-gpu \
+    halStats --chromSizes ${species} \
+    /data/datasets/sequence_models/hal/hg38_rheMac10_calJac4.hal \
+    > /data/datasets/sequence_models/genomes/windows/1mb/${species}.genome
+  
   docker run -v /data/:/data quay.io/biocontainers/bedtools:2.31.1--h13024bc_3 \
-    bedtools makewindows -g /data/datasets/sequence_models/genomes/fasta/${specie}.fa.fai -w 1000000 > /data/datasets/sequence_models/genomes/windows/1mb/${specie}_1Mb_windows.bed
+    bedtools makewindows \
+    -g /data/datasets/sequence_models/genomes/windows/1mb/${species}.genome \
+    -w 1000000 \
+    | awk '{print $0"\t"$1"_"$2"_"$3}' \
+    > /data/datasets/sequence_models/genomes/windows/1mb/${species}_1Mb_windows.bed
 done
 ```
 
@@ -166,3 +176,118 @@ for specie in calJac4 hg38 rheMac10; do
   docker run -v /data/:/data quay.io/biocontainers/bedtools:2.31.1--h13024bc_3 \
     bedtools makewindows -g /data/datasets/sequence_models/genomes/fasta/${specie}.fa.fai -w 196608 > /data/datasets/sequence_models/genomes/windows/196kb/${specie}_196kb_windows.bed
 done
+```
+
+6. Calculate the similarity of each window to the human genome using `halLiftover` and `bedtools intersect`:
+
+```bash
+cat > /data/datasets/sequence_models/overlaps/hg38_rheMac10_calJac4/combinations.txt << 'EOF'
+Homo_sapiens Macaca_mulatta
+Homo_sapiens Callithrix_jacchus
+Macaca_mulatta Homo_sapiens
+Macaca_mulatta Callithrix_jacchus
+Callithrix_jacchus Homo_sapiens
+Callithrix_jacchus Macaca_mulatta
+EOF
+
+
+# Create 196kb windows directly
+for species in Homo_sapiens Macaca_mulatta Callithrix_jacchus; do
+  docker run -v /data/:/data quay.io/comparative-genomics-toolkit/cactus:v3.0.0-gpu \
+    halStats --chromSizes ${species} \
+    /data/datasets/sequence_models/hal/hg38_rheMac10_calJac4.hal \
+    > /data/datasets/sequence_models/genomes/windows/196kb/${species}.genome
+  
+  docker run -v /data/:/data quay.io/biocontainers/bedtools:2.31.1--h13024bc_3 \
+    bedtools makewindows \
+    -g /data/datasets/sequence_models/genomes/windows/196kb/${species}.genome \
+    -w 196000 \
+    | awk '{print $0"\t"$1"_"$2"_"$3}' \
+    > /data/datasets/sequence_models/genomes/windows/196kb/${species}_196kb_windows.bed
+done
+```
+
+> [!NOTE]
+> Enformer & basenji data prep included creating 1mb windows. But they only used them to link sequences so they don't include similiar sequence from mouse in the training and human in the test. I want to give similiar sequences at training (which will make this much more complicated to create, but hopefully better for the model training). Originally I thought about creating 1Mb windows but then I wasn't sure how to split the connected sequences into pairs/triplets so I opted for 196bp windows.
+>
+> ```bash
+> parallel -j 6 --bar --halt now,fail=1 --colsep ' ' '
+>   docker run --rm -v /data/:/data \
+>     --entrypoint bash quay.io/comparative-genomics-toolkit/cactus:v3.0.0-gpu \
+>     -c "halLiftover \
+>          /data/datasets/sequence_models/hal/hg38_rheMac10_calJac4.hal \
+>          {1} \
+>          /data/datasets/sequence_models/genomes/windows/1mb/{1}_1Mb_windows.bed \
+>          {2} \
+>          /data/datasets/sequence_models/overlaps/hg38_rheMac10_calJac4/{1}_to_{2}.bed"
+> ' :::: /data/datasets/sequence_models/overlaps/hg38_rheMac10_calJac4/combinations.txt
+> ```
+
+With `halLiftover` I'll get all corresponding regions from one specie to another.
+
+```bash
+parallel -j 6 --bar --halt now,fail=1 --colsep ' ' '
+  docker run --rm -v /data/:/data \
+    --entrypoint bash quay.io/comparative-genomics-toolkit/cactus:v3.0.0-gpu \
+    -c "halLiftover \
+         /data/datasets/sequence_models/hal/hg38_rheMac10_calJac4.hal \
+         {1} \
+         /data/datasets/sequence_models/genomes/windows/196kb/{1}_196kb_windows.bed \
+         {2} \
+         /data/datasets/sequence_models/overlaps/hg38_rheMac10_calJac4/overlap_regions/{1}_to_{2}.bed \
+         --noDupes"
+' :::: /data/datasets/sequence_models/overlaps/hg38_rheMac10_calJac4/combinations.txt
+```
+
+because in `halLiftover` I got each overlap region saved as a seperate overlap (i.e. chr, start, end and id of the region from specie A ), I need to collapse those per unique pairs. First, I will get an id of specie B to add to the overlaps.
+
+```bash
+parallel -j 6 --bar --halt now,fail=1 --colsep ' ' '
+  docker run --rm -v /data/:/data \
+    --entrypoint bash quay.io/biocontainers/bedtools:2.31.1--h13024bc_3 \
+    -c "bedtools intersect \
+         -a /data/datasets/sequence_models/overlaps/hg38_rheMac10_calJac4/overlap_regions/{1}_to_{2}.bed \
+         -b /data/datasets/sequence_models/genomes/windows/196kb/{2}_196kb_windows.bed \
+         -wa -wb \
+         > /data/datasets/sequence_models/overlaps/hg38_rheMac10_calJac4/paired/{1}_to_{2}_paired.bed"
+' :::: /data/datasets/sequence_models/overlaps/hg38_rheMac10_calJac4/combinations.txt
+```
+
+Then, I will collapse those overlaps to a summary of the number of overlapping pairs using a custom python script:
+
+```bash
+# make sure to run from ~/github/EnhancerDesigner to have access to venv
+find /data/datasets/sequence_models/overlaps/hg38_rheMac10_calJac4/paired/ -name "*_paired.bed" | \
+    parallel -j 8 --bar --halt now,fail=1 \
+    uv run python scripts/process_paired_overlaps.py \
+    -i {} \
+    --keep-best-only \
+    --min-interval-size 50 \
+    -o /data/datasets/sequence_models/overlaps/hg38_rheMac10_calJac4/filtered/ \
+    -w 196608 \
+    -p 30.0  
+
+```
+
+And then, create triplets and pairs summary files:
+
+```bash
+uv run python scripts/find_conserved_windows.py \
+    --data-dir /data/datasets/sequence_models/overlaps/hg38_rheMac10_calJac4/filtered \
+    --species Homo_sapiens Macaca_mulatta Callithrix_jacchus \
+    --threshold 30 \
+    --output-dir /data/datasets/sequence_models/overlaps/hg38_rheMac10_calJac4/tri_mapped \
+    --save-log
+```
+
+Next steps include:
+
+- write dataset and dataloader for each specie separately
+- how to test/valid/train split the data such that if we put a given sequence into the training, it won't be in the validation or test set; think of chromosomes for each specie
+- write data loader for triplets and pairs
+
+Bigger item:
+
+How does this scale to more species? So far for three species we first create paired alignments and then build triplets. If we would add 4 and more, there should be some way of generalizing this process to handle additional species without a complete redesign.
+
+We could have also just run two or three species at a time through a batch; or add info to the model of how close the species are in the phylogenetic tree to inform the alignment process. I.e. we would for example refer everything to human, and pass the pairs with qualifier on how close they are to the human genome.
