@@ -17,6 +17,16 @@ logger.info("zarr_build starting...")
 # Use enformer-style encoding: A=0, C=1, G=2, T=3, N=4, .=special padding
 NUC2IDX = str.maketrans("ACGTNacgtn.", "01234012345")
 
+__all__ = [
+    "seq_to_indices",
+    "to_one_hot",
+    "adjust_window_to_length",
+    "choose_agg",
+    "bigwig_bins_strict",
+    "write_species",
+    "build_from_cfg",
+]
+
 
 def seq_to_indices(seq: str) -> np.ndarray:
     """Convert sequence string to indices. '.' maps to 5 for special padding."""
@@ -401,7 +411,7 @@ def write_species(
             "chrom": chroms,
             "start": starts,
             "end": ends,
-            "id": [f"{c}:{s}-{e}" for c, s, e in zip(chroms, starts, ends)],
+            "id": [f"{c}:{s}-{e}" for c, s, e in zip(chroms, starts, ends, strict=False)],
             "left_pad": left_pads,
             "right_pad": right_pads,
         }
