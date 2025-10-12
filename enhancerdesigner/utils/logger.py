@@ -1,6 +1,5 @@
 """
-Simple logger utility with coloredlogs.
-Location: python_pkg/utils/logger.py
+Customized colored logger with added GPU/RAM reporting functionality.
 """
 
 import logging
