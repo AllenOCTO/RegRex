@@ -189,7 +189,7 @@ for species in Homo_sapiens Macaca_mulatta Callithrix_jacchus; do
   docker run -v /data/:/data quay.io/biocontainers/bedtools:2.31.1--h13024bc_3 \
     bedtools makewindows \
     -g /data/datasets/sequence_models/genomes/windows/196kb/${species}.genome \
-    -w 196000 \
+    -w 196608 \
     | awk '{print $0"\t"$1"_"$2"_"$3}' \
     > /data/datasets/sequence_models/genomes/windows/196kb/${species}_196kb_windows.bed
 done
@@ -301,7 +301,13 @@ uv run python scripts/generate_zarr_config.py
 > Marmoset genome in HAL and the genome used in aligning ATAC-seq data seems to be different. For that reason this cannot be used as is. I contacted Matthew and Nelson to ask for advice how to proceed with those (for example if the ATAC can be easily generated for the genome in HAL). In the meantime, I created a toy example with just human and macaque to test the rest of the pipeline.
 
 ```bash
-uv run python -m enhancerdesigner.data.zarr_build --config conf/preprocess/toy_build.yaml
+# create toy subset of the data
+bdir=/data/datasets/sequence_models/genomes/windows/196kb
+for sp in hg38 calJac4 rheMac10; do 
+  echo "Creating toy dataset for ${sp}";
+  shuf ${bdir}/${sp}_196kb_windows.bed | head -n 1000 > ${bdir}/${sp}_196kb_windows_toy.bed; 
+done
+uv run python -m enhancerdesigner.data.zarr_build preprocess=toy_build
 ```
 
 ```bash
