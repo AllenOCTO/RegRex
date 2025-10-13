@@ -11,6 +11,12 @@ from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
+__SPECIES_TO_NAME = {
+    "Homo_sapiens": "human",
+    "Macaca_mulatta": "macaque",
+    "Callithrix_jacchus": "marmoset",
+}
+
 
 def generate_config(
     base_dir: Path,
@@ -50,7 +56,7 @@ def generate_config(
     cell_type_labels = {species_name: [] for species_name in genome_mapping.keys()}
 
     for species_name, genome_name in genome_mapping.items():
-        bigwig_dir = base_dir / species_name
+        bigwig_dir = base_dir / __SPECIES_TO_NAME[species_name]
 
         if not bigwig_dir.exists():
             msg = f"{bigwig_dir} doesn't exist"
@@ -178,9 +184,9 @@ if __name__ == "__main__":
     generate_config(
         base_dir=Path("/data/datasets/sequence_models/atac/basal_ganglia"),
         genome_mapping={
-            "human": "hg38",
-            "macaque": "rheMac10",
-            #    "marmoset": "calJac4", # skipping marmoset since there are issues with the genomes
+            "Homo_sapiens": "hg38",
+            "Macaca_mulatta": "rheMac10",
+            #    "Callithrix_jacchus": "calJac4", # skipping marmoset since there are issues with the genomes
         },
         n_workers=12,
         bed_dir=Path("/data/datasets/sequence_models/genomes/windows/196kb"),

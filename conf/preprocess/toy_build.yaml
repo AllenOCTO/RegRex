@@ -6,7 +6,7 @@ agg: mean
 store_seq_onehot: false
 out_zarr: /scratch/basal_ganglia_dataset.zarr
 species:
-  human:
+  Homo_sapiens:
     fasta: /data/datasets/sequence_models/genomes/fasta/hg38.fa
     bed: /data/datasets/sequence_models/genomes/windows/196kb/hg38_196kb_windows_toy.bed
     bigwigs:
@@ -107,7 +107,7 @@ species:
       VLMC: /data/datasets/sequence_models/atac/basal_ganglia/human/VLMC.bw
       VTR-HTH_Glut: /data/datasets/sequence_models/atac/basal_ganglia/human/VTR-HTH_Glut.bw
       ZI-HTH_GABA: /data/datasets/sequence_models/atac/basal_ganglia/human/ZI-HTH_GABA.bw
-  macaque:
+  Macaca_mulatta:
     fasta: /data/datasets/sequence_models/genomes/fasta/rheMac10.fa
     bed: /data/datasets/sequence_models/genomes/windows/196kb/rheMac10_196kb_windows_toy.bed
     bigwigs:
