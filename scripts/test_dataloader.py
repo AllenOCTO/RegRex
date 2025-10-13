@@ -197,10 +197,6 @@ def main(cfg: DictConfig):
     logger.info("\n" + "=" * 80)
     logger.info("✅ DataLoader Test PASSED!")
     logger.info("=" * 80)
-    logger.info("\nReady for training! Next steps:")
-    logger.info("  1. Single GPU: uv run python enhancerdesigner/train.py train.num_epochs=1")
-    logger.info("  2. Multi-GPU: uv run torchrun --nproc_per_node=8 enhancerdesigner/train.py")
-    logger.info("=" * 80)
 
 
 if __name__ == "__main__":

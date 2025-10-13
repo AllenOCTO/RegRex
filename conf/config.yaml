@@ -4,9 +4,14 @@ defaults:
   - train: base
   - experiment: multi_head
   - optional preprocess: null
-  - _self_ # Add this too (fixes the warning)
+  - override hydra/job_logging: custom # log hydra to a file, keep pretty logging in console
+  - _self_
 
 seed: 2301
 wandb:
   enabled: true
   project: enhancerdesigner
+
+hydra:
+  run:
+    dir: outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
