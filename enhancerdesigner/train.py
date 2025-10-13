@@ -22,13 +22,17 @@ from pathlib import Path
 import hydra
 import torch
 import torch.distributed as dist
-from omegaconf import DictConfig, OmegaConf
+from dotenv import load_dotenv
+from omegaconf import DictConfig, ListConfig, OmegaConf
 from torch.nn.parallel import DistributedDataParallel as DDP
 
 from enhancerdesigner.data.zarr_dataset import create_dataloader
 from enhancerdesigner.models.enformer_wrapper import create_model
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.versioning import log_version_info
+
+# Load environment variables from .env // should make env file a
+load_dotenv()
 
 # Wandb
 try:
@@ -39,7 +43,7 @@ except ImportError:
     WANDB_AVAILABLE = False
 
 # Setup logger
-logger = setup_logger(__name__)
+logger = setup_logger(__name__, level="DEBUG")
 
 
 def setup_ddp():
@@ -171,16 +175,37 @@ def validate(model, loader, device, rank, wandb_run=None):
 def main(cfg: DictConfig):
     # Setup DDP
     rank, world_size, local_rank, is_distributed = setup_ddp()
-
+    logger.debug(f"species type: {type(cfg.data.species)}, value: {cfg.data.species}, repr: {repr(cfg.data.species)}")
+    # Get species (handle list or string)
+    if isinstance(cfg.data.species, (list, tuple, ListConfig)):
+        species = cfg.data.species[0]
+    else:
+        species = cfg.data.species
+    logger.debug(f"Extracted species type: {type(species)}, value: {species}, repr: {repr(species)}")
     # Initialize wandb (rank 0 only)
     wandb_run = None
     if rank == 0 and cfg.wandb.enabled and WANDB_AVAILABLE:
-        wandb_run = wandb.init(
-            project=cfg.wandb.project,
-            config=OmegaConf.to_container(cfg, resolve=True),
-            name=f"enformer_{cfg.data.species[0] if isinstance(cfg.data.species, list) else cfg.data.species}",
-        )
-        logger.info(f"WandB initialized: {wandb_run.url}")
+        # Get API key from environment
+        wandb_api_key = os.getenv("WANDB_API_KEY")
+        if not wandb_api_key:
+            logger.warning("WANDB_API_KEY not found in environment. WandB disabled.")
+        else:
+            # Login with API key
+            wandb.login(key=wandb_api_key)
+
+            # Prepare wandb config
+            wandb_kwargs = {
+                "project": cfg.wandb.project,
+                "config": OmegaConf.to_container(cfg, resolve=True),
+                "name": f"enformer_{species}",  # Use extracted species string
+            }
+
+            # Add entity (team) if specified
+            if cfg.wandb.get("entity"):
+                wandb_kwargs["entity"] = cfg.wandb.entity
+
+            wandb_run = wandb.init(**wandb_kwargs)
+            logger.info(f"WandB initialized: {wandb_run.url}")
 
     # Log version info
     if rank == 0:
@@ -191,19 +216,18 @@ def main(cfg: DictConfig):
         logger.info("=" * 80)
         logger.info(f"DDP Info: rank={rank}, world_size={world_size}, distributed={is_distributed}")
 
+    # Add this temporarily in train.py around line 220
+    logger.debug(f"species type: {type(species)}, value: {species}, repr: {repr(species)}")
     # Device
     device = torch.device(f"cuda:{local_rank}")
 
-    # Get species (handle list or string)
-    species = cfg.data.species[0] if isinstance(cfg.data.species, list) else cfg.data.species
-
-    # Create dataloaders
+    # Create dataloaders (species already extracted above)
     train_loader = create_dataloader(
         zarr_root=Path(cfg.data.zarr_root),
         index_dir=Path(cfg.data.index_dir),
         split="train",
-        species=species,
-        batch_size=cfg.data.batch_size,  # Changed from cfg.train.batch_size
+        species=species,  # Use the species extracted earlier
+        batch_size=cfg.data.batch_size,
         num_workers=cfg.data.num_workers,
         shuffle=True,
         ddp=is_distributed,
@@ -215,8 +239,8 @@ def main(cfg: DictConfig):
         zarr_root=Path(cfg.data.zarr_root),
         index_dir=Path(cfg.data.index_dir),
         split="val",
-        species=species,
-        batch_size=cfg.data.batch_size,  # Changed from cfg.train.batch_size
+        species=species,  # Use the species extracted earlier
+        batch_size=cfg.data.batch_size,
         num_workers=cfg.data.num_workers,
         shuffle=False,
         ddp=is_distributed,

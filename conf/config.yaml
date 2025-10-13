@@ -10,7 +10,8 @@ defaults:
 seed: 2301
 wandb:
   enabled: true
-  project: enhancerdesigner
+  entity: EnhancerDesigner
+  project: setting_up_enformer_retrain
 
 hydra:
   run:

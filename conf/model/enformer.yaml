@@ -1,10 +1,12 @@
 # Training configuration
-num_epochs: 10
-batch_size: 48 # Per GPU
 learning_rate: 5e-4
 beta1: 0.9
 beta2: 0.999
 eps: 1e-8
+num_tracks: 97
+dim: 1536
+depth: 11
+heads: 8
 
 # Logging
 log_interval: 10
@@ -12,3 +14,6 @@ log_interval: 10
 # Checkpointing
 checkpoint_dir: checkpoints
 save_every: 1
+target_length: 896
+dropout_rate: 0.4
+use_checkpointing: false
