@@ -3,6 +3,8 @@ defaults:
   - model: enformer
   - train: base
   - experiment: multi_head
+  - optional preprocess: null
+  - _self_ # Add this too (fixes the warning)
 
 seed: 2301
 wandb:

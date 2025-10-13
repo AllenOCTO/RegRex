@@ -1,12 +1,13 @@
-import argparse
 import multiprocessing as mp
 import time
 from pathlib import Path
 
+import hydra
 import numpy as np
 import pandas as pd
 import pyBigWig
 import zarr
+from omegaconf import DictConfig, OmegaConf
 from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
@@ -500,18 +501,14 @@ def build_from_cfg(cfg: dict):
         )
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--config", required=True)
-    args = ap.parse_args()
+@hydra.main(version_base=None, config_path="../../conf", config_name="config")
+def main(cfg: DictConfig):
+    # Access the preprocess config
+    preprocess_cfg = cfg.preprocess
 
-    import yaml
-
-    with open(args.config) as f:
-        cfg = yaml.safe_load(f)
-
-    build_from_cfg(cfg)
-    print("done.")
+    # Convert to dict if needed (OmegaConf -> dict)
+    build_from_cfg(OmegaConf.to_container(preprocess_cfg, resolve=True))
+    logger.info("Done.")
 
 
 if __name__ == "__main__":
