@@ -155,10 +155,10 @@ class TestBigWigBinningAccuracy:
         bw.addHeader([("chr1", 1000)])
         # 0-300: value 1.0, 300-600: value 2.0, 600-1000: value 3.0
         bw.addEntries(
-            ["chr1", "chr1", "chr1"],
-            [0, 300, 600],
-            ends=[300, 600, 1000],
-            values=[1.0, 2.0, 3.0],
+            ["chr1", "chr1", "chr1", "chr1"],
+            [0, 150, 300, 600],
+            ends=[150, 300, 600, 1000],
+            values=[7.0, 1.0, 2.0, 3.0],
         )
         bw.close()
         return bw_path
@@ -168,8 +168,8 @@ class TestBigWigBinningAccuracy:
         bw = pyBigWig.open(str(test_bigwig))
         vals, mask = bigwig_bins_strict(bw, "chr1", 0, 900, 3, np.nanmean)
 
-        # Each bin is 300bp: bin0=1.0, bin1=2.0, bin2=3.0
-        expected = np.array([1.0, 2.0, 3.0], dtype=np.float32)
+        # Each bin is 300bp: bin0=4.0, bin1=2.0, bin2=3.0
+        expected = np.array([4.0, 2.0, 3.0], dtype=np.float32)
         np.testing.assert_allclose(vals, expected, rtol=1e-5)
         np.testing.assert_array_equal(mask, [1.0, 1.0, 1.0])
         bw.close()

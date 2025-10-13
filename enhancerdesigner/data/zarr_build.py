@@ -1,4 +1,6 @@
 import argparse
+import multiprocessing as mp
+import time
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +25,7 @@ __all__ = [
     "adjust_window_to_length",
     "choose_agg",
     "bigwig_bins_strict",
+    "read_bigwig_for_windows",
     "write_species",
     "build_from_cfg",
 ]
@@ -181,6 +184,65 @@ def bigwig_bins_strict(bw: pyBigWig.pyBigWig, chrom: str, start: int, end: int, 
     return out.astype(np.float32), mask
 
 
+def read_bigwig_for_windows(args):
+    """
+    Read a single bigwig file for a batch of windows.
+    Designed to be called in parallel via multiprocessing.
+
+    Args:
+        args: tuple of (bw_path, chroms, starts, ends, left_pads, right_pads, T, L, agg_name)
+
+    Returns:
+        tuple: (targets, masks) both of shape (n_windows, T)
+    """
+    bw_path, chroms, starts, ends, left_pads, right_pads, T, L, agg_name = args
+
+    # Choose agg function
+    agg_fn = choose_agg(agg_name)
+
+    # Open bigwig
+    bw = pyBigWig.open(bw_path)
+
+    n_windows = len(chroms)
+    targets = np.zeros((n_windows, T), dtype=np.float32)
+    masks = np.zeros((n_windows, T), dtype=np.float32)
+
+    for k in range(n_windows):
+        c = chroms[k]
+        s = int(starts[k])
+        e = int(ends[k])
+        lpad = int(left_pads[k])
+        rpad = int(right_pads[k])
+
+        try:
+            vals, msk = bigwig_bins_strict(bw, c, s, e, T, agg_fn, require_chrom=False)
+
+            # If we have padding, zero out bins for padded regions
+            if lpad > 0 or rpad > 0:
+                left_frac = lpad / L
+                right_frac = rpad / L
+
+                left_bins = int(np.round(left_frac * T))
+                right_bins = int(np.round(right_frac * T))
+
+                if left_bins > 0:
+                    vals[:left_bins] = 0
+                    msk[:left_bins] = 0
+                if right_bins > 0:
+                    vals[-right_bins:] = 0
+                    msk[-right_bins:] = 0
+
+            targets[k] = vals
+            masks[k] = msk
+
+        except Exception:
+            # Leave as zeros on error
+            pass
+
+    bw.close()
+    return targets, masks
+
+
 def write_species(
     root: zarr.Group,
     name: str,
@@ -193,9 +255,11 @@ def write_species(
     tables_dir: Path,
     agg: str = "mean",
     store_seq_onehot: bool = False,
+    n_workers: int = 1,
 ):
     logger.debug(f"[{name}] loading BED: {bed_path}")
-    windows = pd.read_csv(bed_path, sep="\t", header=None, names=["chrom", "start", "end"])
+    # use only first 3 columns
+    windows = pd.read_csv(bed_path, sep="\t", header=None, usecols=[0, 1, 2], names=["chrom", "start", "end"])
     if windows.empty:
         msg = f"[{name}] no windows in {bed_path}"
         logger.error(msg)
@@ -263,7 +327,7 @@ def write_species(
     right_pads = windows_df["right_pad"].values
 
     N, F = len(windows_df), len(bigwigs)
-    logger.debug(f"[{name}] N={N} windows, L={L}, T={T}, F={F}, batch={B}, agg={agg}")
+    logger.debug(f"[{name}] N={N} windows, L={L}, T={T}, F={F}, batch={B}, workers={n_workers}, agg={agg}")
 
     # zarr v3 arrays
     g = root.require_group(name)
@@ -271,15 +335,14 @@ def write_species(
 
     if store_seq_onehot:
         seq_shape = (N, L, 4)
-        seq_dtype = "float32"  # Changed to float32 for enformer-style padding
+        seq_dtype = "float32"
         seq_chunks = (B, L, 4)
     else:
         seq_shape = (N, L)
         seq_dtype = "uint8"
         seq_chunks = (B, L)
 
-    # Use create instead of require_dataset to avoid shape mismatch issues
-    # Remove existing dataset if present
+    # Remove existing datasets if present
     if "seq" in g:
         del g["seq"]
     if "target" in g:
@@ -287,23 +350,20 @@ def write_species(
     if "mask" in g:
         del g["mask"]
 
-    seq_arr = g.create_dataset("seq", shape=seq_shape, chunks=seq_chunks, dtype=seq_dtype, compressors=[comp])
-    tgt_arr = g.create_dataset(
-        "target", shape=(N, T, F), chunks=(B, T, min(512, F)), dtype="float32", compressors=[comp]
-    )
-    msk_arr = g.create_dataset("mask", shape=(N, T, F), chunks=(B, T, min(512, F)), dtype="float32", compressors=[comp])
+    seq_arr = g.create_array("seq", shape=seq_shape, chunks=seq_chunks, dtype=seq_dtype, compressor=comp)
+    tgt_arr = g.create_array("target", shape=(N, T, F), chunks=(B, T, min(512, F)), dtype="float32", compressor=comp)
+    msk_arr = g.create_array("mask", shape=(N, T, F), chunks=(B, T, min(512, F)), dtype="float32", compressor=comp)
 
-    # inputs
-    logger.debug(f"[{name}] opening bigWigs")
-    bws = {ct: pyBigWig.open(p) for ct, p in bigwigs.items()}
-    agg_fn = choose_agg(agg)
+    logger.debug(f"[{name}] Starting processing with {n_workers} workers")
 
     try:
         for i in range(0, N, B):
+            batch_start = time.time()
             j = min(i + B, N)
             b = j - i
 
-            # sequences
+            # Sequences (single-threaded, fast enough)
+            seq_time_start = time.time()
             if store_seq_onehot:
                 seq_batch = np.zeros((b, L, 4), dtype=np.float32)
             else:
@@ -316,7 +376,6 @@ def write_species(
                 lpad = int(left_pads[i + k])
                 rpad = int(right_pads[i + k])
 
-                # Extract sequence from FASTA
                 try:
                     sseq = str(fa[c][s:e].seq)
                 except KeyError:
@@ -324,84 +383,75 @@ def write_species(
                     logger.error(msg)
                     raise ValueError(msg)
 
-                # Determine padding character based on total chromosome coverage
-                # If we have the full chromosome and still need padding, it's truly missing data (use N)
-                # If we're just at boundaries, use enformer-style padding (.)
                 chrom_len = chrom_lengths[c]
                 use_n_padding = s == 0 and e == chrom_len and (lpad > 0 or rpad > 0)
                 pad_char = "N" if use_n_padding else "."
 
-                # Add padding
                 if lpad > 0 or rpad > 0:
                     sseq = (pad_char * lpad) + sseq + (pad_char * rpad)
 
                 if len(sseq) != L:
-                    msg = (
-                        f"[{name}] Length mismatch for {c}:{s}-{e} "
-                        f"(lpad={lpad}, rpad={rpad}): got {len(sseq)}, expected {L}"
-                    )
+                    msg = f"[{name}] Length mismatch for {c}:{s}-{e}: got {len(sseq)}, expected {L}"
                     logger.error(msg)
                     raise ValueError(msg)
 
-                # Convert to indices or one-hot
                 if store_seq_onehot:
                     seq_indices = seq_to_indices(sseq)
                     seq_batch[k] = to_one_hot(seq_indices)
                 else:
                     seq_batch[k] = seq_to_indices(sseq)
 
-            # targets & masks
+            seq_time = time.time() - seq_time_start
+
+            # BigWigs (parallelized)
+            bw_time_start = time.time()
+
+            batch_chroms = chroms[i:j]
+            batch_starts = starts[i:j]
+            batch_ends = ends[i:j]
+            batch_lpads = left_pads[i:j]
+            batch_rpads = right_pads[i:j]
+
+            # Prepare args for parallel workers
+            bw_paths = list(bigwigs.values())
+            worker_args = [
+                (bw_path, batch_chroms, batch_starts, batch_ends, batch_lpads, batch_rpads, T, L, agg)
+                for bw_path in bw_paths
+            ]
+
+            # Read all bigwigs in parallel
+            if n_workers > 1:
+                with mp.Pool(processes=n_workers) as pool:
+                    results = pool.map(read_bigwig_for_windows, worker_args)
+            else:
+                # Single-threaded fallback
+                results = [read_bigwig_for_windows(args) for args in worker_args]
+
+            # Assemble results
             tgt_batch = np.zeros((b, T, F), dtype=np.float32)
             msk_batch = np.zeros((b, T, F), dtype=np.float32)
 
-            for f_idx, (ct_name, bw) in enumerate(bws.items()):
-                for k in range(b):
-                    c = chroms[i + k]
-                    s = int(starts[i + k])
-                    e = int(ends[i + k])
-                    lpad = int(left_pads[i + k])
-                    rpad = int(right_pads[i + k])
+            for f_idx, (targets, masks) in enumerate(results):
+                tgt_batch[:, :, f_idx] = targets
+                msk_batch[:, :, f_idx] = masks
 
-                    try:
-                        vals, msk = bigwig_bins_strict(bw, c, s, e, T, agg_fn, require_chrom=False)
+            bw_time = time.time() - bw_time_start
 
-                        # If we have padding, zero out bins for padded regions
-                        if lpad > 0 or rpad > 0:
-                            # Calculate which bins correspond to padded regions
-                            # Bins are evenly distributed across L, so:
-                            # - left_pad bases correspond to first (left_pad/L * T) bins
-                            # - right_pad bases correspond to last (right_pad/L * T) bins
-
-                            left_frac = lpad / L
-                            right_frac = rpad / L
-
-                            left_bins = int(np.round(left_frac * T))
-                            right_bins = int(np.round(right_frac * T))
-
-                            if left_bins > 0:
-                                vals[:left_bins] = 0
-                                msk[:left_bins] = 0
-                            if right_bins > 0:
-                                vals[-right_bins:] = 0
-                                msk[-right_bins:] = 0
-
-                    except Exception as ex:
-                        msg = f"[{name}] bigWig '{ct_name}' failed at {c}:{s}-{e}: {ex}"
-                        logger.warning(msg)
-
-                    tgt_batch[k, :, f_idx] = vals
-                    msk_batch[k, :, f_idx] = msk
-
-            # write
+            # Write
+            write_time_start = time.time()
             seq_arr[i:j] = seq_batch
             tgt_arr[i:j] = tgt_batch
             msk_arr[i:j] = msk_batch
+            write_time = time.time() - write_time_start
 
-            if ((i // B) % 10) == 0:
-                logger.info(f"[{name}] wrote {j}/{N}")
+            batch_time = time.time() - batch_start
+
+            if ((i // B) % 1) == 0:  # Log every batch
+                logger.debug(
+                    f"[{name}] wrote {j}/{N} "
+                    f"(total:{batch_time:.1f}s = seq:{seq_time:.1f}s + bw:{bw_time:.1f}s + write:{write_time:.1f}s)"
+                )
     finally:
-        for bw in bws.values():
-            bw.close()
         fa.close()
 
     # coords/ids parquet
@@ -427,8 +477,9 @@ def build_from_cfg(cfg: dict):
     L = int(cfg["sequence_length"])
     T = int(cfg["target_bins"])
     B = int(cfg.get("batch_size", 64))
-    agg = str(cfg.get("agg", "mean"))  # mean|sum|median
+    agg = str(cfg.get("agg", "mean"))
     store_seq_onehot = bool(cfg.get("store_seq_onehot", False))
+    n_workers = int(cfg.get("n_workers", 1))
 
     tables_dir = out_root.parent / "tables"
 
@@ -445,6 +496,7 @@ def build_from_cfg(cfg: dict):
             tables_dir=tables_dir,
             agg=agg,
             store_seq_onehot=store_seq_onehot,
+            n_workers=n_workers,
         )
 
 
