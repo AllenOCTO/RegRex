@@ -3,13 +3,13 @@ Quick test script to verify dataloader works before training.
 Uses Hydra config to match actual training setup.
 
 Usage:
-    python test_dataloader.py
+    python scripts/test_dataloader.py
 
     # Test with different species:
-    python test_dataloader.py data.species=Macaca_mulatta
+    python scripts/test_dataloader.py data.species=[Macaca_mulatta]
 
     # Test with different config:
-    python test_dataloader.py data=toy
+    python scripts/test_dataloader.py data=toy
 """
 
 from pathlib import Path
@@ -19,123 +19,163 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 from enhancerdesigner.data.zarr_dataset import create_dataloader
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 
 @hydra.main(version_base=None, config_path="../conf", config_name="config")
 def main(cfg: DictConfig):
-    print("=" * 80)
-    print("Testing DataLoader with Hydra Config")
-    print("=" * 80)
+    logger.info("=" * 80)
+    logger.info("Testing DataLoader with Hydra Config")
+    logger.info("=" * 80)
 
     # Print config
-    print("\nConfiguration:")
-    print(OmegaConf.to_yaml(cfg))
-    print("=" * 80)
+    logger.info("\nConfiguration:")
+    logger.info(OmegaConf.to_yaml(cfg))
+    logger.info("=" * 80)
+
+    # Get config values with defaults
+    zarr_root = Path(cfg.data.zarr_root)
+    index_dir = Path(cfg.data.index_dir)
+
+    # Handle species: can be string or list
+    species_list = cfg.data.species
+    if isinstance(species_list, str):
+        species_list = [species_list]
+
+    # For now, test first species only (Mode 1)
+    test_species = species_list[0]
+    logger.info(f"\nTesting with species: {test_species}")
+
+    # Get batch size - check both locations
+    batch_size = cfg.data.get("batch_size", cfg.get("train", {}).get("batch_size", 2))
+    num_workers = cfg.data.get("num_workers", 4)
+
+    logger.info(f"Batch size: {batch_size}")
+    logger.info(f"Num workers: {num_workers}")
 
     # Create train loader
-    print("\nCreating train dataloader...")
-    train_loader = create_dataloader(
-        zarr_root=Path(cfg.data.zarr_root),
-        index_dir=Path(cfg.data.index_dir),
-        split="train",
-        species=cfg.data.species,
-        batch_size=cfg.train.batch_size,
-        num_workers=cfg.train.num_workers,
-        shuffle=True,
-        ddp=False,
-    )
+    logger.info("\n" + "=" * 80)
+    logger.info("Creating train dataloader...")
+    logger.info("=" * 80)
 
-    print(f"Train loader created: {len(train_loader)} batches")
+    try:
+        train_loader = create_dataloader(
+            zarr_root=zarr_root,
+            index_dir=index_dir,
+            split="train",
+            species=test_species,
+            batch_size=batch_size,
+            num_workers=num_workers,
+            shuffle=True,
+            ddp=False,
+        )
+
+        logger.info(f"✅ Train loader created: {len(train_loader)} batches")
+    except Exception as e:
+        logger.error(f"❌ Failed to create train loader: {e}")
+        raise
 
     # Create val loader
-    print("\nCreating validation dataloader...")
-    val_loader = create_dataloader(
-        zarr_root=Path(cfg.data.zarr_root),
-        index_dir=Path(cfg.data.index_dir),
-        split="val",
-        species=cfg.data.species,
-        batch_size=cfg.train.batch_size,
-        num_workers=cfg.train.num_workers,
-        shuffle=False,
-        ddp=False,
-    )
+    logger.info("\nCreating validation dataloader...")
 
-    print(f"Val loader created: {len(val_loader)} batches")
+    try:
+        val_loader = create_dataloader(
+            zarr_root=zarr_root,
+            index_dir=index_dir,
+            split="val",
+            species=test_species,
+            batch_size=batch_size,
+            num_workers=num_workers,
+            shuffle=False,
+            ddp=False,
+        )
+
+        logger.info(f"✅ Val loader created: {len(val_loader)} batches")
+    except Exception as e:
+        logger.error(f"❌ Failed to create val loader: {e}")
+        raise
 
     # Get one batch from train
-    print("\n" + "=" * 80)
-    print("Fetching first training batch...")
-    print("=" * 80)
-    batch = next(iter(train_loader))
+    logger.info("\n" + "=" * 80)
+    logger.info("Fetching first training batch...")
+    logger.info("=" * 80)
 
-    print("\nBatch contents:")
-    print(f"  seq shape: {batch['seq'].shape}, dtype: {batch['seq'].dtype}")
-    print(f"  target shape: {batch['target'].shape}, dtype: {batch['target'].dtype}")
-    print(f"  mask shape: {batch['mask'].shape}, dtype: {batch['mask'].dtype}")
-    print(f"  indices: {batch['index'].tolist()}")
+    try:
+        batch = next(iter(train_loader))
+    except Exception as e:
+        logger.error(f"❌ Failed to fetch batch: {e}")
+        raise
+
+    logger.info("\n📦 Batch contents:")
+    logger.info(f"  seq shape: {batch['seq'].shape}, dtype: {batch['seq'].dtype}")
+    logger.info(f"  target shape: {batch['target'].shape}, dtype: {batch['target'].dtype}")
+    logger.info(f"  mask shape: {batch['mask'].shape}, dtype: {batch['mask'].dtype}")
+    logger.info(f"  indices: {batch['index'].tolist()}")
 
     # Validate sequence format
-    print("\nSequence validation:")
+    logger.info("\n🔍 Sequence validation:")
     seq_min = batch["seq"].min().item()
     seq_max = batch["seq"].max().item()
     unique_vals = torch.unique(batch["seq"]).tolist()
 
-    print(f"  min: {seq_min}, max: {seq_max}")
-    print(f"  unique values: {unique_vals}")
+    logger.info(f"  min: {seq_min}, max: {seq_max}")
+    logger.info(f"  unique values: {unique_vals}")
 
     # Check if sequence is in valid range (0-4 for ACGTN)
     if seq_min >= 0 and seq_max <= 4:
-        print("  ✅ Sequences in valid range [0-4] (ACGTN)")
+        logger.info("  ✅ Sequences in valid range [0-4] (ACGTN)")
     else:
-        print("  ⚠️  WARNING: Sequences outside expected range!")
+        logger.warning("  ⚠️  Sequences outside expected range!")
 
     # Check sequence length
-    expected_length = cfg.model.target_length * 128  # Enformer: 896 * 128 = 114688
+    expected_length = cfg.data.sequence_length
     actual_length = batch["seq"].shape[1]
-    print(f"  Expected length: {expected_length}, Actual: {actual_length}")
-    if actual_length == 196608:
-        print("  ✅ Sequence length correct (196608)")
+    logger.info(f"  Expected length: {expected_length}, Actual: {actual_length}")
+    if actual_length == expected_length:
+        logger.info(f"  ✅ Sequence length correct ({expected_length})")
     else:
-        print("  ⚠️  WARNING: Unexpected sequence length!")
+        logger.warning("  ⚠️  Unexpected sequence length!")
 
     # Check target stats
-    print("\nTarget validation:")
-    print(f"  min: {batch['target'].min().item():.4f}")
-    print(f"  max: {batch['target'].max().item():.4f}")
-    print(f"  mean: {batch['target'].mean().item():.4f}")
-    print(f"  Expected bins: {cfg.model.target_length}, Actual: {batch['target'].shape[1]}")
-    print(f"  Expected tracks: {cfg.model.num_tracks}, Actual: {batch['target'].shape[2]}")
+    logger.info("\n📊 Target validation:")
+    logger.info(f"  min: {batch['target'].min().item():.4f}")
+    logger.info(f"  max: {batch['target'].max().item():.4f}")
+    logger.info(f"  mean: {batch['target'].mean().item():.4f}")
 
-    if batch["target"].shape[1] == cfg.model.target_length:
-        print(f"  ✅ Target bins correct ({cfg.model.target_length})")
-    else:
-        print("  ⚠️  WARNING: Target bins mismatch!")
+    expected_bins = cfg.data.target_length
+    actual_bins = batch["target"].shape[1]
+    actual_tracks = batch["target"].shape[2]
 
-    if batch["target"].shape[2] == cfg.model.num_tracks:
-        print(f"  ✅ Number of tracks correct ({cfg.model.num_tracks})")
+    logger.info(f"  Expected bins: {expected_bins}, Actual: {actual_bins}")
+    logger.info(f"  Actual tracks: {actual_tracks}")
+
+    if actual_bins == expected_bins:
+        logger.info(f"  ✅ Target bins correct ({expected_bins})")
     else:
-        print("  ⚠️  WARNING: Track count mismatch! Check model.num_tracks in config")
+        logger.warning("  ⚠️  Target bins mismatch!")
 
     # Check mask coverage
-    print("\nMask validation:")
+    logger.info("\n🎭 Mask validation:")
     coverage = batch["mask"].mean().item()
-    print(f"  Overall coverage: {coverage:.2%}")
+    logger.info(f"  Overall coverage: {coverage:.2%}")
 
     # Per-track coverage
     per_track_coverage = batch["mask"].mean(dim=[0, 1])
     min_coverage = per_track_coverage.min().item()
     max_coverage = per_track_coverage.max().item()
-    print(f"  Per-track coverage range: {min_coverage:.2%} - {max_coverage:.2%}")
+    logger.info(f"  Per-track coverage range: {min_coverage:.2%} - {max_coverage:.2%}")
 
     if coverage > 0.5:
-        print(f"  ✅ Good mask coverage ({coverage:.1%})")
+        logger.info(f"  ✅ Good mask coverage ({coverage:.1%})")
     else:
-        print("  ⚠️  WARNING: Low mask coverage, check your data")
+        logger.warning("  ⚠️  Low mask coverage, check your data")
 
     # Test iteration speed
-    print("\n" + "=" * 80)
-    print("Testing dataloader speed...")
-    print("=" * 80)
+    logger.info("\n" + "=" * 80)
+    logger.info("Testing dataloader speed...")
+    logger.info("=" * 80)
 
     import time
 
@@ -147,20 +187,20 @@ def main(cfg: DictConfig):
             break
 
     elapsed = time.time() - start
-    throughput = n_batches * cfg.train.batch_size / elapsed
+    throughput = n_batches * batch_size / elapsed
 
-    print(f"  Loaded {n_batches} batches in {elapsed:.2f}s")
-    print(f"  Throughput: {throughput:.2f} sequences/sec")
-    print(f"  Time per batch: {elapsed / n_batches:.2f}s")
+    logger.info(f"  Loaded {n_batches} batches in {elapsed:.2f}s")
+    logger.info(f"  Throughput: {throughput:.2f} sequences/sec")
+    logger.info(f"  Time per batch: {elapsed / n_batches:.2f}s")
 
     # Final summary
-    print("\n" + "=" * 80)
-    print("✅ DataLoader Test PASSED!")
-    print("=" * 80)
-    print("\nReady for training! Next steps:")
-    print("  1. Single GPU test: python enhancerdesigner/train.py train.num_epochs=1")
-    print("  2. Multi-GPU benchmark: bash scripts/benchmark_gpus.sh")
-    print("=" * 80)
+    logger.info("\n" + "=" * 80)
+    logger.info("✅ DataLoader Test PASSED!")
+    logger.info("=" * 80)
+    logger.info("\nReady for training! Next steps:")
+    logger.info("  1. Single GPU: uv run python enhancerdesigner/train.py train.num_epochs=1")
+    logger.info("  2. Multi-GPU: uv run torchrun --nproc_per_node=8 enhancerdesigner/train.py")
+    logger.info("=" * 80)
 
 
 if __name__ == "__main__":

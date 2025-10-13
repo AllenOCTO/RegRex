@@ -1,4 +1,4 @@
-species: [human] # add more later
+species: [Homo_sapiens] # add more later
 zarr_root: "/scratch1/basal_ganglia/dataset.zarr"
 index_dir: "/scratch1/basal_ganglia/index"
 equiv_index_triplets: null # single-species doesn’t need this yet
