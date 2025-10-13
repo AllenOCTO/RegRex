@@ -180,7 +180,7 @@ if __name__ == "__main__":
         genome_mapping={
             "human": "hg38",
             "macaque": "rheMac10",
-            "marmoset": "calJac4",
+            #    "marmoset": "calJac4", # skipping marmoset since there are issues with the genomes
         },
         n_workers=12,
         bed_dir=Path("/data/datasets/sequence_models/genomes/windows/196kb"),
