@@ -1,0 +1,304 @@
+"""
+Orthology index management for multi-species datasets.
+
+This module handles the mapping between orthology relationships (from synteny analysis)
+and zarr array indices, enabling train/val/test splits that respect orthology.
+"""
+
+import pickle
+from pathlib import Path
+
+import networkx as nx
+import numpy as np
+import pandas as pd
+
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__, show_stats=False, level="INFO")
+
+__all__ = [
+    "build_orthology_index",
+    "create_component_splits",
+    "save_orthology_index",
+    "load_orthology_index",
+    "get_split_indices",
+]
+
+
+def build_orthology_index(
+    zarr_root: Path,
+    orthology_graph: nx.Graph,
+    species_list: list[str],
+    tables_dir: Path | None = None,
+) -> dict:
+    """
+    Build mapping between orthology graph nodes and zarr array indices.
+
+    Args:
+        zarr_root: Path to zarr root (e.g., toy_dataset.zarr)
+        orthology_graph: NetworkX graph with (species, window_id) nodes
+        species_list: List of species names
+        tables_dir: Path to tables directory (default: zarr_root.parent / "tables")
+
+    Returns:
+        Dict with keys:
+            - 'graph': Original orthology graph
+            - 'node_to_zarr': Maps (species, window_id) → zarr_index
+            - 'zarr_to_node': Maps species → {zarr_index → (species, window_id)}
+            - 'species': List of species
+            - 'metadata': Various statistics
+    """
+    if tables_dir is None:
+        tables_dir = zarr_root.parent / "tables"
+
+    logger.info(f"Building orthology index for {len(species_list)} species")
+
+    # Load coordinate tables for each species
+    species_coords = {}
+    for species in species_list:
+        coords_path = tables_dir / f"{species}_coords.parquet"
+        if not coords_path.exists():
+            raise FileNotFoundError(f"Coords file not found: {coords_path}")
+        species_coords[species] = pd.read_parquet(coords_path)
+        logger.info(f"  {species}: {len(species_coords[species])} windows")
+
+    # Build bidirectional mapping
+    node_to_zarr = {}
+    zarr_to_node = {sp: {} for sp in species_list}
+
+    mapped_counts = dict.fromkeys(species_list, 0)
+    unmapped_counts = dict.fromkeys(species_list, 0)
+
+    for species, coords_df in species_coords.items():
+        for idx, row in coords_df.iterrows():
+            window_id = row["id"]
+            node = (species, window_id)
+
+            # Only map nodes that exist in the orthology graph
+            if node in orthology_graph:
+                node_to_zarr[node] = idx
+                zarr_to_node[species][idx] = node
+                mapped_counts[species] += 1
+            else:
+                unmapped_counts[species] += 1
+
+    # Log mapping statistics
+    logger.info("Orthology mapping statistics:")
+    for species in species_list:
+        total = len(species_coords[species])
+        mapped = mapped_counts[species]
+        unmapped = unmapped_counts[species]
+        pct = 100 * mapped / total if total > 0 else 0
+        logger.info(f"  {species}: {mapped}/{total} ({pct:.1f}%) mapped, {unmapped} unmapped")
+
+    # Compute component statistics
+    components = list(nx.connected_components(orthology_graph))
+    comp_sizes = [len(c) for c in components]
+
+    # Count by species composition
+    composition_counts = {}
+    for comp in components:
+        species_in_comp = tuple(sorted(set(s for s, _ in comp)))
+        composition_counts[species_in_comp] = composition_counts.get(species_in_comp, 0) + 1
+
+    metadata = {
+        "n_components": len(components),
+        "component_size_stats": {
+            "min": min(comp_sizes) if comp_sizes else 0,
+            "max": max(comp_sizes) if comp_sizes else 0,
+            "mean": np.mean(comp_sizes) if comp_sizes else 0,
+            "median": np.median(comp_sizes) if comp_sizes else 0,
+        },
+        "composition_counts": composition_counts,
+        "mapped_counts": mapped_counts,
+        "unmapped_counts": unmapped_counts,
+    }
+
+    logger.info(f"Found {len(components)} orthology groups")
+    logger.info(f"  Size range: {metadata['component_size_stats']['min']}-{metadata['component_size_stats']['max']}")
+    logger.info(f"  Median size: {metadata['component_size_stats']['median']:.1f}")
+    logger.info("Component composition:")
+    for comp_species, count in sorted(composition_counts.items(), key=lambda x: -x[1]):
+        logger.info(f"  {', '.join(comp_species)}: {count} groups")
+
+    return {
+        "graph": orthology_graph,
+        "node_to_zarr": node_to_zarr,
+        "zarr_to_node": zarr_to_node,
+        "species": species_list,
+        "metadata": metadata,
+    }
+
+
+def create_component_splits(
+    orthology_index: dict,
+    split_ratios: tuple[float, float, float] = (0.8, 0.1, 0.1),
+    seed: int = 42,
+    min_component_size: int = 1,
+) -> dict:
+    """
+    Create train/val/test splits by splitting connected components.
+
+    Components are randomly assigned to splits, ensuring all orthologous
+    sequences stay together.
+
+    Args:
+        orthology_index: Output from build_orthology_index
+        split_ratios: (train, val, test) ratios
+        seed: Random seed for reproducibility
+        min_component_size: Minimum component size to include (default: 1)
+
+    Returns:
+        Dict with structure:
+        {
+            'train': {'human': [idx0, idx1, ...], 'mouse': [...], ...},
+            'val': {...},
+            'test': {...},
+            'metadata': {
+                'split_ratios': (0.8, 0.1, 0.1),
+                'seed': 42,
+                'n_components': {'train': 100, 'val': 12, 'test': 13},
+                'n_sequences': {'train': {'human': 500, ...}, ...}
+            }
+        }
+    """
+    rng = np.random.RandomState(seed)
+    G = orthology_index["graph"]
+    species_list = orthology_index["species"]
+
+    logger.info(f"Creating splits with ratios {split_ratios}, seed={seed}")
+
+    # Get connected components and filter by size
+    components = [c for c in nx.connected_components(G) if len(c) >= min_component_size]
+    logger.info(f"Found {len(components)} components (min_size={min_component_size})")
+
+    if not components:
+        raise ValueError(f"No components found with min_size={min_component_size}")
+
+    # Shuffle components
+    components = list(components)
+    rng.shuffle(components)
+
+    # Calculate split points
+    n = len(components)
+    n_train = int(n * split_ratios[0])
+    n_val = int(n * split_ratios[1])
+
+    train_comps = components[:n_train]
+    val_comps = components[n_train : n_train + n_val]
+    test_comps = components[n_train + n_val :]
+
+    logger.info(f"Split into {len(train_comps)} train, {len(val_comps)} val, {len(test_comps)} test components")
+
+    # Convert components to zarr indices
+    def comps_to_indices(comps_list, split_name):
+        indices_by_species = {sp: [] for sp in species_list}
+
+        for comp in comps_list:
+            for node in comp:
+                if node in orthology_index["node_to_zarr"]:
+                    species, window_id = node
+                    zarr_idx = orthology_index["node_to_zarr"][node]
+                    indices_by_species[species].append(zarr_idx)
+
+        # Sort and deduplicate (should already be unique, but just in case)
+        for sp in indices_by_species:
+            indices_by_species[sp] = sorted(set(indices_by_species[sp]))
+
+        # Log statistics
+        logger.info(f"{split_name}:")
+        for sp in species_list:
+            logger.info(f"  {sp}: {len(indices_by_species[sp])} sequences")
+
+        return indices_by_species
+
+    # Build splits
+    train_indices = comps_to_indices(train_comps, "train")
+    val_indices = comps_to_indices(val_comps, "val")
+    test_indices = comps_to_indices(test_comps, "test")
+
+    # Build metadata (NOW we have all the data)
+    splits = {
+        "train": train_indices,
+        "val": val_indices,
+        "test": test_indices,
+        "metadata": {
+            "split_ratios": split_ratios,
+            "seed": seed,
+            "min_component_size": min_component_size,
+            "n_components": {
+                "train": len(train_comps),
+                "val": len(val_comps),
+                "test": len(test_comps),
+            },
+            "n_sequences": {
+                "train": {sp: len(train_indices[sp]) for sp in species_list},
+                "val": {sp: len(val_indices[sp]) for sp in species_list},
+                "test": {sp: len(test_indices[sp]) for sp in species_list},
+            },
+        },
+    }
+
+    return splits
+
+
+def save_orthology_index(
+    orthology_index: dict,
+    output_path: Path,
+    save_graph: bool = True,
+) -> None:
+    """
+    Save orthology index to pickle file.
+
+    Args:
+        orthology_index: Output from build_orthology_index
+        output_path: Path to save pickle file
+        save_graph: If False, exclude the graph to reduce file size
+    """
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    data = orthology_index.copy()
+    if not save_graph:
+        data = {k: v for k, v in data.items() if k != "graph"}
+
+    with open(output_path, "wb") as f:
+        pickle.dump(data, f, protocol=pickle.HIGHEST_PROTOCOL)
+
+    logger.info(f"Saved orthology index to {output_path}")
+
+
+def load_orthology_index(path: Path) -> dict:
+    """Load orthology index from pickle file."""
+    with open(path, "rb") as f:
+        return pickle.load(f)
+
+
+def get_split_indices(
+    splits: dict,
+    split_name: str,
+    species: str | None = None,
+) -> dict | list:
+    """
+    Get indices for a specific split.
+
+    Args:
+        splits: Output from create_component_splits
+        split_name: One of 'train', 'val', 'test'
+        species: If provided, return only indices for this species
+
+    Returns:
+        If species is None: dict mapping species → indices
+        If species is provided: list of indices for that species
+    """
+    if split_name not in splits:
+        raise ValueError(f"Split '{split_name}' not found. Available: {list(splits.keys())}")
+
+    split_data = splits[split_name]
+
+    if species is None:
+        return split_data
+
+    if species not in split_data:
+        raise ValueError(f"Species '{species}' not found. Available: {list(split_data.keys())}")
+
+    return split_data[species]

@@ -47,6 +47,13 @@ def parse_args():
         action="store_true",
         help="Save summary statistics to YAML log file",
     )
+    # add save-orthology-graph argument, make true by default
+    parser.add_argument(
+        "--save-orthology-graph",
+        action="store_true",
+        help="Save orthology graph to pickle file",
+        default=True,
+    )
     parser.add_argument(
         "--suffix", type=str, default="_paired_aligned_bp_best_only.csv", help="File suffix for alignment files"
     )
@@ -158,6 +165,41 @@ def print_summary(triplets_count: int, pairs_counts: dict, species_list: list) -
     logger.info("=" * 80)
 
 
+def save_orthology_graph(maps: dict, triplets: list, pairs: dict, species_list: list, output_path: Path):
+    """Save orthology relationships as NetworkX graph."""
+    import networkx as nx
+
+    G = nx.Graph()
+    s0, s1, s2 = sorted(species_list)
+
+    # Add triplets
+    for w0, w1, w2 in triplets:
+        G.add_edge((s0, w0), (s1, w1))
+        G.add_edge((s1, w1), (s2, w2))
+        G.add_edge((s0, w0), (s2, w2))
+
+    # Add pairs
+    for pair_key, pair_list in pairs.items():
+        spa, spb = pair_key.split("__")
+        for wa, wb in pair_list:
+            G.add_edge((spa, wa), (spb, wb))
+
+    # Save with metadata
+    import pickle
+
+    data = {
+        "graph": G,
+        "species": sorted(species_list),
+        "n_triplets": len(triplets),
+        "n_pairs": {k: len(v) for k, v in pairs.items()},
+    }
+    with open(output_path, "wb") as f:
+        pickle.dump(data, f)
+
+    logger.info(f"Saved orthology graph to {output_path}")
+    return G
+
+
 def main():
     """Main entry point."""
     args = parse_args()
@@ -204,6 +246,12 @@ def main():
     files_saved = {"triplets": str(triplets_path)}
     pair_files = save_pairs(results["pairs"], args.output_dir)
     files_saved.update(pair_files)
+
+    # Save orthology graph
+    if args.save_orthology_graph:
+        graph_path = args.output_dir / "orthology_graph.pkl"
+        save_orthology_graph(results["maps"], results["triplets"], results["pairs"], args.species, graph_path)
+        files_saved["orthology_graph"] = str(graph_path)
 
     # Optionally save YAML log
     if args.save_log:
