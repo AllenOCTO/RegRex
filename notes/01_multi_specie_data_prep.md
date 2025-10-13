@@ -159,14 +159,13 @@ docker run -v /data/:/data quay.io/comparative-genomics-toolkit/cactus:v3.0.0-gp
 ## 5. Index the FASTA files using `samtools faidx`
 
 ```bash
-docker pull quay.io/biocontainers/samtools:1.22.1--h96c455f_0
 
 for specie in calJac4 hg38 rheMac10; do
   # Check if fai index exists
   if [ ! -f ${specie}.fa.fai ]; then
     echo "Indexing ${specie}.fa"
-    docker run -v /data/:/data quay.io/biocontainers/samtools:1.22.1--h96c455f_0 \
-      samtools faidx /data/datasets/sequence_models/genomes/fasta/${specie}.fa
+      docker run -v /data/:/data quay.io/biocontainers/samtools:1.22.1--h96c455f_0 \
+        samtools faidx /data/datasets/sequence_models/genomes/fasta/${specie}.fa
   else
     echo "${specie}.fa.fai already exists, skipping indexing."
   fi
@@ -275,7 +274,8 @@ uv run python scripts/find_conserved_windows.py \
   --species Homo_sapiens Macaca_mulatta Callithrix_jacchus \
   --threshold 30 \
   --output-dir /data/datasets/sequence_models/overlaps/hg38_rheMac10_calJac4/tri_mapped \
-  --save-log
+  --save-log \
+  --save-orthology-graph
 ```
 
 > [!IMPORTANT]
@@ -288,6 +288,31 @@ uv run python scripts/find_conserved_windows.py \
 >   --index 9305 \
 >   --hal-file /data/datasets/sequence_models/hal/hg38_rheMac10_calJac4.hal
 > ```
+
+## 8. Create Zarr datasets
+
+### Create
+
+```bash
+uv run python scripts/generate_zarr_config.py
+```
+
+> [!WARNING]
+> Marmoset genome in HAL and the genome used in aligning ATAC-seq data seems to be different. For that reason this cannot be used as is. I contacted Matthew and Nelson to ask for advice how to proceed with those (for example if the ATAC can be easily generated for the genome in HAL). In the meantime, I created a toy example with just human and macaque to test the rest of the pipeline.
+
+```bash
+uv run python -m enhancerdesigner.data.zarr_build --config conf/preprocess/toy_build.yaml
+```
+
+```bash
+uv run python scripts/build_orthology_index.py \
+  --zarr-root /scratch/basal_ganglia_dataset.zarr \
+  --orthology-graph /data/datasets/sequence_models/overlaps/hg38_rheMac10_calJac4/tri_mapped/orthology_graph.pkl \
+  --species Homo_sapiens Macaca_mulatta \
+  --output-dir /scratch/basal_ganglia_index \
+  --split-ratios 0.8 0.1 0.1 \
+  --seed 42
+```
 
 ## Next steps
 
