@@ -12,69 +12,81 @@ fasta_fai_df = pd.read_csv(
     names=["chrom", "size", "offset", "linebases", "linewidth"],
 )
 
-# Load the chromosome alias file from UCSC
-# This file has columns: ucsc, assembly, genbank, refseq
-df = pd.read_csv(
-    "/data/datasets/sequence_models/genomes/fasta/calJac4.chromAlias.txt",
+# Load the HAL chromosomes with sizes
+hal_genome_df = pd.read_csv(
+    "/data/datasets/sequence_models/genomes/windows/196kb/Callithrix_jacchus.genome",
     sep="\t",
-    comment="#",
     header=None,
-    names=["ucsc", "assembly", "genbank", "refseq"],
+    names=["chrom", "size"],
 )
 
-logger.info(f"Loaded chromAlias file with {len(df)} entries")
-logger.debug(f"Columns in chromAlias: {df.columns.tolist()}")
-logger.debug(f"First few rows:\n{df.head()}")
+# Load Nelson's mapping file
+df = pd.read_csv(
+    "/data/datasets/sequence_models/genomes/fasta/calJac4_chromAlias.tsv",
+    sep="\t",
+)
 
-# The FASTA uses UCSC-style names (chrN), so we use the 'ucsc' column
-# The HAL likely uses RefSeq names, so we map refseq -> ucsc
-df_clean = df[["refseq", "ucsc"]].copy()
+# Create UCSC names
+df["ucsc"] = "chr" + df["name"]
+df.loc[df["name"].str.startswith("Un"), "ucsc"] += df["refseq"].str.replace(r"\.(\d+)$", r"v\1", regex=True)
 
-# Remove any rows where refseq or ucsc is NaN
-df_clean = df_clean.dropna()
+# Create mapping: refseq (HAL names) -> ucsc (FASTA names)
+mapping_df = df[["refseq", "ucsc"]].dropna().copy()
+mapping_df.columns = ["refseq", "chrom"]
 
-# Rename for consistency with rest of code
-df_clean.columns = ["refseq", "chrom"]
+logger.info(f"Loaded {len(hal_genome_df)} HAL chromosomes")
+logger.info(f"Loaded {len(fasta_fai_df)} FASTA chromosomes")
+logger.info(f"Created mapping with {len(mapping_df)} entries")
 
-logger.info(f"After cleaning, have {len(df_clean)} refseq->ucsc mappings")
-
-# Check overlaps between FASTA chromosomes and UCSC names
+# Create sets for mapping
 fasta_chroms = set(fasta_fai_df["chrom"])
-alias_chroms = set(df_clean["chrom"])
+hal_to_fasta = {}
 
-overlap = fasta_chroms & alias_chroms
-only_in_fasta = fasta_chroms - alias_chroms
-only_in_alias = alias_chroms - fasta_chroms
+for _, row in mapping_df.iterrows():
+    refseq_name = row["refseq"]
+    ucsc_name = row["chrom"]
+    if ucsc_name in fasta_chroms:
+        hal_to_fasta[refseq_name] = ucsc_name
 
-logger.info(f"Chromosomes in both FASTA and alias file: {len(overlap)}")
-logger.info(f"Chromosomes only in FASTA: {len(only_in_fasta)}")
-logger.info(f"Chromosomes only in alias file: {len(only_in_alias)}")
+# Find mappable and unmappable HAL chromosomes
+mappable = []
+unmappable = []
 
-if len(only_in_fasta) > 0:
-    logger.warning(f"Sample of chromosomes only in FASTA ({len(only_in_fasta)} total), showing first 15:")
-    for chrom in sorted(only_in_fasta)[:15]:
-        logger.warning(f"  - {chrom}")
+for _, row in hal_genome_df.iterrows():
+    hal_chrom = row["chrom"]
+    hal_size = row["size"]
 
-if len(only_in_alias) > 0:
-    logger.warning(f"Sample of chromosomes only in alias ({len(only_in_alias)} total), showing first 15:")
-    for chrom in sorted(only_in_alias)[:15]:
-        logger.warning(f"  - {chrom}")
+    if hal_chrom in hal_to_fasta:
+        mappable.append({"hal_chrom": hal_chrom, "fasta_chrom": hal_to_fasta[hal_chrom], "size": hal_size})
+    else:
+        unmappable.append({"hal_chrom": hal_chrom, "size": hal_size})
 
-# Create the mapping table: refseq -> chrom (for use in HAL -> FASTA translation)
-# This maps from HAL names (refseq) to FASTA names (ucsc/chrom)
-mapping_df = df_clean.copy()
+mappable_df = pd.DataFrame(mappable)
+unmappable_df = pd.DataFrame(unmappable)
 
-# Sort by refseq for easier reading
-mapping_df = mapping_df.sort_values("refseq").reset_index(drop=True)
+# Report results
+logger.info("\n=== Mapping Results ===")
+logger.info(f"Mappable HAL chromosomes: {len(mappable_df)} / {len(hal_genome_df)}")
+logger.info(f"Coverage: {len(mappable_df) / len(hal_genome_df) * 100:.1f}%")
 
-logger.info(f"Created mapping table with {len(mapping_df)} entries")
-logger.debug("First 10 mappings:")
-logger.debug(f"\n{mapping_df.head(10)}")
+if len(unmappable_df) > 0:
+    total_unmappable_size = unmappable_df["size"].sum()
+    logger.warning(f"\nUnmappable HAL chromosomes: {len(unmappable_df)}")
+    logger.warning(f"Total size of unmappable chromosomes: {total_unmappable_size:,} bp")
 
-logger.debug("Last 10 mappings:")
-logger.debug(f"\n{mapping_df.tail(10)}")
+    # Sort by size descending and show top N
+    unmappable_sorted = unmappable_df.sort_values("size", ascending=False)
+    N_TOP = 10
+    logger.warning(f"\nTop {N_TOP} largest unmappable chromosomes:")
+    for _, row in unmappable_sorted.head(N_TOP).iterrows():
+        logger.warning(f"  {row['hal_chrom']}: {row['size']:,} bp")
 
-# Save the mapping file
+    # Save all unmappable chromosomes to file
+    unmappable_output = "/data/datasets/sequence_models/genomes/calJac4_unmappable_hal_chroms.tsv"
+    unmappable_sorted.to_csv(unmappable_output, sep="\t", index=False)
+    logger.info(f"Saved {len(unmappable_sorted)} unmappable chromosomes to: {unmappable_output}")
+
+# Save the mapping file (refseq -> chrom format for easy lookup)
 output_path = "/data/datasets/sequence_models/genomes/calJac4_hal_to_fasta_mapping.tsv"
-mapping_df.to_csv(output_path, sep="\t", index=False, header=False)
-logger.info(f"Saved mapping to: {output_path}")
+mapping_df.sort_values("refseq").to_csv(output_path, sep="\t", index=False, header=False)
+logger.info(f"\nSaved mapping to: {output_path}")
