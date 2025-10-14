@@ -20,6 +20,8 @@ logger.info("zarr_build starting...")
 # Use enformer-style encoding: A=0, C=1, G=2, T=3, N=4, .=special padding
 NUC2IDX = str.maketrans("ACGTNacgtn.", "01234012345")
 
+
+# Add this to __all__
 __all__ = [
     "seq_to_indices",
     "to_one_hot",
@@ -27,9 +29,82 @@ __all__ = [
     "choose_agg",
     "bigwig_bins_strict",
     "read_bigwig_for_windows",
+    "load_chromosome_mapping",  # NEW
+    "translate_chromosome_name",  # NEW
     "write_species",
     "build_from_cfg",
 ]
+
+# Add these new functions after the imports and before seq_to_indices
+
+
+def load_chromosome_mapping(mapping_file: str | None) -> dict:
+    """
+    Load chromosome name mapping from a TSV file.
+
+    Args:
+        mapping_file: Path to TSV file with columns: old_name, new_name
+
+    Returns:
+        dict: Mapping from old chromosome names to new names
+    """
+    if mapping_file is None:
+        return {}
+
+    mapping_path = Path(mapping_file)
+    if not mapping_path.exists():
+        logger.warning(f"Chromosome mapping file not found: {mapping_file}")
+        return {}
+
+    logger.info(f"Loading chromosome mapping from: {mapping_file}")
+    mapping_df = pd.read_csv(mapping_path, sep="\t", header=None, names=["old_name", "new_name"])
+
+    # Create bidirectional mapping (old->new and new->old)
+    mapping = {}
+    for _, row in mapping_df.iterrows():
+        old_name = str(row["old_name"]).strip()
+        new_name = str(row["new_name"]).strip()
+        mapping[old_name] = new_name
+        # Also add reverse mapping for flexibility
+        mapping[new_name] = new_name  # Identity mapping for already-translated names
+
+    logger.info(f"Loaded {len(mapping_df)} chromosome name mappings")
+    return mapping
+
+
+def translate_chromosome_name(chrom: str, mapping: dict, try_variants: bool = True) -> str:
+    """
+    Translate chromosome name using provided mapping.
+    Also tries chr/nochr variants if direct lookup fails.
+
+    Args:
+        chrom: Original chromosome name
+        mapping: Dictionary mapping old names to new names
+        try_variants: If True, try chr/nochr variants
+
+    Returns:
+        str: Translated chromosome name, or original if no mapping found
+    """
+    if not mapping:
+        return chrom
+
+    # Direct lookup
+    if chrom in mapping:
+        return mapping[chrom]
+
+    # Try chr/nochr variants
+    if try_variants:
+        if chrom.startswith("chr"):
+            alt = chrom[3:]
+            if alt in mapping:
+                return mapping[alt]
+        else:
+            alt = f"chr{chrom}"
+            if alt in mapping:
+                return mapping[alt]
+
+    # No mapping found, return original
+    return chrom
 
 
 def seq_to_indices(seq: str) -> np.ndarray:
@@ -257,6 +332,7 @@ def write_species(
     agg: str = "mean",
     store_seq_onehot: bool = False,
     n_workers: int = 1,
+    chrom_mapping: dict | None = None,
 ):
     logger.debug(f"[{name}] loading BED: {bed_path}")
     # use only first 3 columns
@@ -279,22 +355,28 @@ def write_species(
     adjusted_windows = []
     filtered_count = 0
 
-    for idx, row in windows.iterrows():
+    for _, row in windows.iterrows():
         chrom, start, end = str(row["chrom"]), int(row["start"]), int(row["end"])
 
-        # Get chromosome length (try chr/nochr variants)
+        # Translate chromosome name if mapping provided
+        translated_chrom = translate_chromosome_name(chrom, chrom_mapping or {})
+
+        # Get chromosome length (try translated name and chr/nochr variants)
         chrom_len = None
-        actual_chrom = chrom
-        if chrom in chrom_lengths:
-            chrom_len = chrom_lengths[chrom]
+        actual_chrom = translated_chrom
+        if translated_chrom in chrom_lengths:
+            chrom_len = chrom_lengths[translated_chrom]
         else:
-            alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
+            alt = translated_chrom[3:] if translated_chrom.startswith("chr") else f"chr{translated_chrom}"
             if alt in chrom_lengths:
                 chrom_len = chrom_lengths[alt]
                 actual_chrom = alt
 
         if chrom_len is None:
-            logger.warning(f"[{name}] Skipping window {chrom}:{start}-{end} - chromosome not in FASTA")
+            logger.warning(
+                f"[{name}] Skipping window {chrom}:{start}-{end} "
+                f"(translated to {translated_chrom}) - chromosome not in FASTA"
+            )
             filtered_count += 1
             continue
 
@@ -485,6 +567,10 @@ def build_from_cfg(cfg: dict):
     tables_dir = out_root.parent / "tables"
 
     for sp, spec in cfg["species"].items():
+        # Load species-specific chromosome mapping if provided
+        chrom_mapping_file = spec.get("chrom_mapping")
+        chrom_mapping = load_chromosome_mapping(chrom_mapping_file)
+
         write_species(
             root=root,
             name=sp,
@@ -498,6 +584,7 @@ def build_from_cfg(cfg: dict):
             agg=agg,
             store_seq_onehot=store_seq_onehot,
             n_workers=n_workers,
+            chrom_mapping=chrom_mapping,  # NEW
         )
 
 

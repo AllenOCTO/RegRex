@@ -24,11 +24,13 @@ def generate_config(
     bed_dir: Path,
     fasta_dir: Path,
     output_path: Path,
+    out_zarr: Path,
     bed_file_suffix: str = "_196kb_windows",
     n_workers: int = 4,
     batch_size: int = 64,
     sequence_length: int = 196_608,
     target_bins: int = 896,
+    chrom_mapping: dict[str, Path] | None = None,
     agg: Literal["mean", "sum", "median"] = "mean",
 ):
     """
@@ -49,7 +51,7 @@ def generate_config(
         "n_workers": n_workers,
         "agg": agg,
         "store_seq_onehot": False,
-        "out_zarr": "/scratch/basal_ganglia_dataset.zarr",
+        "out_zarr": str(out_zarr),
         "species": {},
     }
 
@@ -79,6 +81,9 @@ def generate_config(
         config["species"][species_name] = {
             "fasta": str(fasta_dir / f"{genome_name}.fa"),
             "bed": str(bed_dir / f"{genome_name}_{bed_file_suffix}.bed"),
+            "chrom_mapping": str(chrom_mapping.get(species_name))
+            if chrom_mapping and species_name in chrom_mapping
+            else None,
             "bigwigs": bigwigs,
         }
 
@@ -186,7 +191,11 @@ if __name__ == "__main__":
         genome_mapping={
             "Homo_sapiens": "hg38",
             "Macaca_mulatta": "rheMac10",
-            #    "Callithrix_jacchus": "calJac4", # skipping marmoset since there are issues with the genomes
+            "Callithrix_jacchus": "calJac4",  # skipping marmoset since there are issues with the genomes
+        },
+        out_zarr=Path("/scratch1/basal_ganglia/dataset.zarr"),
+        chrom_mapping={
+            "Callithrix_jacchus": Path("/data/datasets/sequence_models/genomes/calJac4_hal_to_fasta_mapping.tsv")
         },
         n_workers=12,
         bed_dir=Path("/data/datasets/sequence_models/genomes/windows/196kb"),
