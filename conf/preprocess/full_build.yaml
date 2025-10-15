@@ -4,6 +4,7 @@ batch_size: 64
 n_workers: 12
 agg: mean
 store_seq_onehot: false
+alignment_dir: /data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/filtered
 out_zarr: /scratch1/basal_ganglia/dataset.zarr
 species:
   Homo_sapiens:

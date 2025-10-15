@@ -32,6 +32,7 @@ def generate_config(
     target_bins: int = 896,
     chrom_mapping: dict[str, Path] | None = None,
     agg: Literal["mean", "sum", "median"] = "mean",
+    alignment_dir: Path | None = None,
 ):
     """
     Generate config from directory structure.
@@ -51,6 +52,7 @@ def generate_config(
         "n_workers": n_workers,
         "agg": agg,
         "store_seq_onehot": False,
+        "alignment_dir": str(alignment_dir) if alignment_dir else None,
         "out_zarr": str(out_zarr),
         "species": {},
     }
@@ -219,5 +221,6 @@ if __name__ == "__main__":
         bed_dir=Path("/data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/windows"),
         fasta_dir=Path("/data/datasets/sequence_models/genomes/fasta"),
         output_path=Path("conf/preprocess/full_build.yaml"),
+        alignment_dir=Path("/data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/filtered"),
         bed_file_suffix="windows",
     )

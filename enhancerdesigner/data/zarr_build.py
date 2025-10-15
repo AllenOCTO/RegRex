@@ -333,6 +333,8 @@ def write_species(
     store_seq_onehot: bool = False,
     n_workers: int = 1,
     chrom_mapping: dict | None = None,
+    alignment_dir: Path | None = None,  # NEW
+    other_species: list[str] | None = None,  # NEW
 ):
     logger.debug(f"[{name}] loading BED: {bed_path}")
     # use only first 3 columns
@@ -432,6 +434,8 @@ def write_species(
         del g["target"]
     if "mask" in g:
         del g["mask"]
+    if "similarity" in g:  # NEW
+        del g["similarity"]
 
     seq_arr = g.create_array("seq", shape=seq_shape, chunks=seq_chunks, dtype=seq_dtype, compressor=comp)
     tgt_arr = g.create_array("target", shape=(N, T, F), chunks=(B, T, min(512, F)), dtype="float32", compressor=comp)
@@ -544,7 +548,7 @@ def write_species(
             "chrom": chroms,
             "start": starts,
             "end": ends,
-            "id": [f"{c}_{s}_{e}" for c, s, e in zip(chroms, starts, ends, strict=False)],  # ← Changed
+            "id": [f"{c}_{s}_{e}" for c, s, e in zip(chroms, starts, ends, strict=False)],
             "left_pad": left_pads,
             "right_pad": right_pads,
         }
@@ -553,9 +557,78 @@ def write_species(
     coords.to_parquet(outp, index=False)
     logger.info(f"[{name}] wrote {outp}")
 
+    # ========================================================================
+    # ADD SIMILARITY ARRAY (NEW SECTION)
+    # ========================================================================
+    if alignment_dir and other_species:
+        logger.info(f"[{name}] Adding cross-species similarity...")
+
+        # Initialize similarity matrix
+        n_other = len(other_species)
+        similarity_matrix = np.zeros((N, n_other), dtype=np.float32)
+
+        # Build mapping from window_id to zarr index
+        window_to_idx = {row["id"]: idx for idx, row in coords.iterrows()}
+
+        # Load alignment CSVs for each target species
+        for target_idx, target_sp in enumerate(other_species):
+            csv_file = alignment_dir / f"{name}_to_{target_sp}_paired_aligned_bp_best_only.csv"
+
+            if not csv_file.exists():
+                logger.warning(f"[{name}] Missing alignment CSV: {csv_file}")
+                continue
+
+            logger.debug(f"[{name}]   Loading {csv_file.name}...")
+            align_df = pd.read_csv(csv_file)
+
+            matched = 0
+            for _, row in align_df.iterrows():
+                source_window = row["source_window"]
+
+                # If this species has chromosome mapping, the source_window
+                # will have HAL names but coords has FASTA names
+                # So we need to remap source_window to match coords
+                if chrom_mapping:
+                    parts = source_window.rsplit("_", 2)
+                    if len(parts) == 3:
+                        chrom, start, end = parts[0], parts[1], parts[2]
+                        mapped_chrom = translate_chromosome_name(chrom, chrom_mapping)
+                        source_window = f"{mapped_chrom}_{start}_{end}"
+
+                # Look up zarr index
+                if source_window in window_to_idx:
+                    zarr_idx = window_to_idx[source_window]
+                    similarity_matrix[zarr_idx, target_idx] = row["aligned_percent"]
+                    matched += 1
+
+            # Log statistics
+            n_aligned = (similarity_matrix[:, target_idx] > 0).sum()
+            mean_sim = (
+                similarity_matrix[similarity_matrix[:, target_idx] > 0, target_idx].mean() if n_aligned > 0 else 0
+            )
+            logger.info(f"[{name}]   → {target_sp}: {n_aligned:,}/{N:,} aligned (mean: {mean_sim:.2f}%)")
+
+        # Create similarity array in zarr
+        sim_arr = g.create_array(
+            "similarity",
+            shape=(N, n_other),
+            chunks=(B, n_other),
+            dtype="float32",
+            compressor=comp,
+        )
+        sim_arr[:] = similarity_matrix
+        sim_arr.attrs["target_species"] = other_species
+        sim_arr.attrs["description"] = "Cross-species similarity percentages (aligned_percent from alignments)"
+
+        logger.info(f"[{name}] Added similarity array: shape={sim_arr.shape}")
+
 
 def build_from_cfg(cfg: dict):
     out_root = Path(cfg["out_zarr"])
+    alignment_dir = cfg.get("alignment_dir", None)
+    if alignment_dir:
+        alignment_dir = Path(alignment_dir)
+
     root = zarr.open_group(str(out_root), mode="a")
     L = int(cfg["sequence_length"])
     T = int(cfg["target_bins"])
@@ -571,9 +644,13 @@ def build_from_cfg(cfg: dict):
         chrom_mapping_file = spec.get("chrom_mapping")
         chrom_mapping = load_chromosome_mapping(chrom_mapping_file)
 
+        other_species = [s for s in cfg["species"] if s != sp] if alignment_dir else None
+
         write_species(
             root=root,
             name=sp,
+            alignment_dir=alignment_dir,
+            other_species=other_species,
             fasta_path=spec["fasta"],
             bed_path=spec["bed"],
             bigwigs=spec["bigwigs"],
