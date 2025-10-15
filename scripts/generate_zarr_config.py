@@ -25,7 +25,7 @@ def generate_config(
     fasta_dir: Path,
     output_path: Path,
     out_zarr: Path,
-    bed_file_suffix: str = "_196kb_windows",
+    bed_file_suffix: str = "_windows",
     n_workers: int = 4,
     batch_size: int = 64,
     sequence_length: int = 196_608,
@@ -77,10 +77,28 @@ def generate_config(
             logger.error(msg)
             raise ValueError(msg)
 
+        # find the windows bed file path
+        # in the directory look for a file that matches the pattern {species_name}*{bed_file_suffix}.bed or {genome_name}*{bed_file_suffix}.bed
+        bed_file_candidates = list(bed_dir.glob(f"{species_name}*{bed_file_suffix}.bed")) + list(
+            bed_dir.glob(f"{genome_name}*{bed_file_suffix}.bed")
+        )
+        if not bed_file_candidates:
+            msg = f"No BED file found for {species_name} or {genome_name} in {bed_dir} with suffix {bed_file_suffix}"
+            logger.error(msg)
+            raise ValueError(msg)
+        elif len(bed_file_candidates) > 1:
+            msg = (
+                f"Multiple BED files found for {species_name} or {genome_name} in {bed_dir} with suffix "
+                f"{bed_file_suffix}: {[str(p) for p in bed_file_candidates]}. Using the first one: {bed_file_candidates[0]}"
+            )
+            logger.warning(msg)
+
+        bed_file_path = bed_file_candidates[0]
+
         # Add species config
         config["species"][species_name] = {
             "fasta": str(fasta_dir / f"{genome_name}.fa"),
-            "bed": str(bed_dir / f"{genome_name}_{bed_file_suffix}.bed"),
+            "bed": str(bed_file_path),
             "chrom_mapping": str(chrom_mapping.get(species_name))
             if chrom_mapping and species_name in chrom_mapping
             else None,
@@ -191,26 +209,15 @@ if __name__ == "__main__":
         genome_mapping={
             "Homo_sapiens": "hg38",
             "Macaca_mulatta": "rheMac10",
-            "Callithrix_jacchus": "calJac4",  # skipping marmoset since there are issues with the genomes
+            "Callithrix_jacchus": "calJac4",
         },
         out_zarr=Path("/scratch1/basal_ganglia/dataset.zarr"),
         chrom_mapping={
             "Callithrix_jacchus": Path("/data/datasets/sequence_models/genomes/calJac4_hal_to_fasta_mapping.tsv")
         },
         n_workers=12,
-        bed_dir=Path("/data/datasets/sequence_models/genomes/windows/196kb"),
+        bed_dir=Path("/data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/windows"),
         fasta_dir=Path("/data/datasets/sequence_models/genomes/fasta"),
-        output_path=Path("conf/preprocess/toy_build.yaml"),
-        bed_file_suffix="196kb_windows_toy",
+        output_path=Path("conf/preprocess/full_build.yaml"),
+        bed_file_suffix="windows",
     )
-    # generate_config(
-    #     base_dir=Path("/data/datasets/sequence_models/atac/basal_ganglia"),
-    #     genome_mapping={
-    #         "human": "hg38",
-    #         "macaque": "rheMac10",
-    #         "marmoset": "calJac4",
-    #     },
-    #     bed_dir=Path("/data/datasets/sequence_models/genomes/windows/196kb"),
-    #     fasta_dir=Path("/data/datasets/sequence_models/genomes/fasta"),
-    #     output_path=Path("conf/preprocess/full_build.yaml"),
-    # )
