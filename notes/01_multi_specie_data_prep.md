@@ -370,6 +370,7 @@ uv run python scripts/remap_orthology_graph.py \
 
 <details>
 <summary>Example output of remapping</summary>
+
 ```console
 2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | Loading orthology graph from: /data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/results/orthology_graph.pkl
 2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Loaded graph with 40,627 nodes
@@ -402,6 +403,7 @@ uv run python scripts/remap_orthology_graph.py \
 2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     |
 2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | ✓ Remapping complete!
 ```
+
 </details>
 
 ### 4. Build orthology index and splits
@@ -420,6 +422,7 @@ This creates train/val/test splits that respect orthology relationships.
 
 <details>
 <summary>Orthology graph details</summary>
+
 ```console
 2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
 2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | __main__ | INFO     | BUILDING ORTHOLOGY INDEX
