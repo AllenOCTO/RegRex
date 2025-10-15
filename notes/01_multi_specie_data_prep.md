@@ -501,18 +501,17 @@ This creates train/val/test splits that respect orthology relationships.
 We use **196kb windows** (rather than 1MB used in original Enformer):
 
 - **Original Enformer/Basenji**: Used 1MB windows primarily to create bipartite graphs that prevent similar sequences from appearing in both training (mouse) and test (human) sets
-- **Our approach**: We want similar sequences during training to improve cross-species learning
-- **196kb**: Provides good resolution while keeping computational costs reasonable
+- **Our approach**: I want similar sequences during training to improve cross-species learning (potentially). Need to test it first, w/o a simpler case on non-overlapping windows.
 
-### Non-overlapping vs Overlapping
+### Non-overlapping vs overlapping
 
-**Non-overlapping** (recommended for initial experiments):
+**Non-overlapping** sequences:
 
 - Simpler data split strategy
 - No within-species overlap handling needed
 - ~15k sequences per species
 
-**Overlapping** (50% overlap, 98kb step):
+**Overlapping** (for example, 50% overlap, 98kb step):
 
 - Increases training data (~75k sequences per species)
 - Requires careful handling of within-species overlaps in train/test splits
@@ -520,7 +519,7 @@ We use **196kb windows** (rather than 1MB used in original Enformer):
 
 Start with non-overlapping windows, then experiment with overlaps if needed.
 
-## Future Considerations
+## TODOs and thoughts on next steps
 
 High-priority next steps:
 
