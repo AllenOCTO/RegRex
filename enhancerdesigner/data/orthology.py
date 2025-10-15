@@ -104,12 +104,12 @@ def build_orthology_index(
     metadata = {
         "n_components": len(components),
         "component_size_stats": {
-            "min": min(comp_sizes) if comp_sizes else 0,
-            "max": max(comp_sizes) if comp_sizes else 0,
-            "mean": np.mean(comp_sizes) if comp_sizes else 0,
-            "median": np.median(comp_sizes) if comp_sizes else 0,
+            "min": float(min(comp_sizes) if comp_sizes else 0),
+            "max": float(max(comp_sizes) if comp_sizes else 0),
+            "mean": float(np.mean(comp_sizes) if comp_sizes else 0),
+            "median": float(np.median(comp_sizes) if comp_sizes else 0),
         },
-        "composition_counts": composition_counts,
+        "composition_counts": {k[0] + "__" + k[1]: int(v) for k, v in composition_counts.items()},
         "mapped_counts": mapped_counts,
         "unmapped_counts": unmapped_counts,
     }

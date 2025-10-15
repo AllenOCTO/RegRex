@@ -169,7 +169,7 @@ def main():
         "zarr_root": str(args.zarr_root),
         "orthology_graph": str(args.orthology_graph),
         "species": args.species,
-        "split_ratios": args.split_ratios,
+        "split_ratios": " ".join(map(str, args.split_ratios)),
         "seed": args.seed,
         "min_component_size": args.min_component_size,
         "orthology_stats": orthology_index["metadata"],
