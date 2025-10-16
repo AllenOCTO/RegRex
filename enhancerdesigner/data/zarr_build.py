@@ -1,6 +1,7 @@
 import multiprocessing as mp
 import time
 from pathlib import Path
+from typing import Literal
 
 import hydra
 import numpy as np
@@ -203,20 +204,20 @@ def adjust_window_to_length(chrom: str, start: int, end: int, L: int, chrom_leng
     return new_start, new_end, left_pad, right_pad, True
 
 
-def choose_agg(agg: str):
-    agg = agg.lower()
-    if agg == "mean":
-        return np.nanmean
-    if agg == "sum":
-        return np.nansum
-    if agg == "median":
-        return np.nanmedian
-    msg = f"Unsupported agg '{agg}'. Use one of: mean, sum, median."
-    logger.error(msg)
-    raise ValueError(msg)
-
-
-def bigwig_bins_strict(bw: pyBigWig.pyBigWig, chrom: str, start: int, end: int, T: int, agg, require_chrom=True):
+def bigwig_bins_strict(
+    bw: pyBigWig.pyBigWig,
+    chrom: str,
+    start: int,
+    end: int,
+    T: int,
+    agg_name: Literal["mean", "sum", "max", "min", "cov"],
+    require_chrom=True,
+):
+    # validate agg_name
+    if agg_name not in ["mean", "sum", "max", "min", "cov"]:
+        msg = f"Unsupported agg_name '{agg_name}'. Use one of: mean, sum, max, min, cov."
+        logger.error(msg)
+        raise ValueError(msg)
     # validate contig present
     chroms = bw.chroms()
     if chrom not in chroms:
@@ -240,41 +241,43 @@ def bigwig_bins_strict(bw: pyBigWig.pyBigWig, chrom: str, start: int, end: int, 
         logger.error(msg)
         raise ValueError(msg)
 
-    # fast bin means via stats; for sum/median we'll approximate from means
-    vals = np.array(bw.stats(chrom, start, end, nBins=T, type="mean"), dtype=object)
+    vals = np.array(bw.stats(chrom, start, end, nBins=T, type=agg_name), dtype=object)
     vals = np.array([np.nan if v is None else float(v) for v in vals], dtype=np.float32)
     mask = (~np.isnan(vals)).astype(np.float32)
-
-    if agg is np.nanmean:
-        out = np.nan_to_num(vals)
-    elif agg is np.nansum:
-        # sum ≈ mean * bin_size
-        bin_size = (end - start) // T
-        out = np.nan_to_num(vals) * float(bin_size)
-    elif agg is np.nanmedian:
-        # median ≈ mean fallback (exact median would need per-base fetch -> slow)
-        out = np.nan_to_num(vals)
-    else:
-        out = np.nan_to_num(vals)
+    out = np.nan_to_num(vals)
 
     return out.astype(np.float32), mask
 
 
-def read_bigwig_for_windows(args):
+def read_bigwig_for_windows(
+    bw_path: Path | str,
+    chroms: list[str],
+    starts: list[int],
+    ends: list[int],
+    left_pads: list[int],
+    right_pads: list[int],
+    T: int,
+    L: int,
+    agg_name: Literal["mean", "sum", "max", "min", "cov"],
+):
     """
     Read a single bigwig file for a batch of windows.
     Designed to be called in parallel via multiprocessing.
 
     Args:
-        args: tuple of (bw_path, chroms, starts, ends, left_pads, right_pads, T, L, agg_name)
+        bw_path: Path to the bigwig file.
+        chroms: List of chromosome names.
+        starts: List of start positions.
+        ends: List of end positions.
+        left_pads: List of left padding values.
+        right_pads: List of right padding values.
+        T: Number of bins.
+        L: Length of the window.
+        agg_name: Aggregation method ("mean", "sum", "max", "min", "cov").
 
     Returns:
         tuple: (targets, masks) both of shape (n_windows, T)
     """
-    bw_path, chroms, starts, ends, left_pads, right_pads, T, L, agg_name = args
-
-    # Choose agg function
-    agg_fn = choose_agg(agg_name)
 
     # Open bigwig
     bw = pyBigWig.open(bw_path)
@@ -291,7 +294,7 @@ def read_bigwig_for_windows(args):
         rpad = int(right_pads[k])
 
         try:
-            vals, msk = bigwig_bins_strict(bw, c, s, e, T, agg_fn, require_chrom=False)
+            vals, msk = bigwig_bins_strict(bw, c, s, e, T, agg_name=agg_name, require_chrom=False)
 
             # If we have padding, zero out bins for padded regions
             if lpad > 0 or rpad > 0:
@@ -325,11 +328,11 @@ def write_species(
     fasta_path: str,
     bed_path: str,
     bigwigs: dict,
-    L: int,
-    T: int,
-    B: int,
+    L: int,  # length of the window
+    bin_size: int,  # size of each bin
+    B: int,  # batch size
     tables_dir: Path,
-    agg: str = "mean",
+    agg_name: Literal["mean", "sum", "max", "min", "cov"] = "mean",
     store_seq_onehot: bool = False,
     n_workers: int = 1,
     chrom_mapping: dict | None = None,
@@ -356,6 +359,14 @@ def write_species(
     # Adjust windows and track which are valid
     adjusted_windows = []
     filtered_count = 0
+
+    # check if the sequence is divisible by bin_size
+    if L % bin_size != 0:
+        msg = f"[{name}] window length L={L} is not divisible by bin_size={bin_size}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    T = L // bin_size
 
     for _, row in windows.iterrows():
         chrom, start, end = str(row["chrom"]), int(row["start"]), int(row["end"])
@@ -412,7 +423,7 @@ def write_species(
     right_pads = windows_df["right_pad"].values
 
     N, F = len(windows_df), len(bigwigs)
-    logger.debug(f"[{name}] N={N} windows, L={L}, T={T}, F={F}, batch={B}, workers={n_workers}, agg={agg}")
+    logger.debug(f"[{name}] N={N} windows, L={L}, T={T}, F={F}, batch={B}, workers={n_workers}, agg={agg_name}")
 
     # zarr v3 arrays
     g = root.require_group(name)
@@ -423,9 +434,9 @@ def write_species(
         seq_dtype = "float32"
         seq_chunks = (B, L, 4)
     else:
-        seq_shape = (N, L)
+        seq_shape = (N, L, 1)  # Add dimension for consistency
         seq_dtype = "uint8"
-        seq_chunks = (B, L)
+        seq_chunks = (B, L, 1)  # Add dimension for consistency
 
     # Remove existing datasets if present
     if "seq" in g:
@@ -502,17 +513,17 @@ def write_species(
             # Prepare args for parallel workers
             bw_paths = list(bigwigs.values())
             worker_args = [
-                (bw_path, batch_chroms, batch_starts, batch_ends, batch_lpads, batch_rpads, T, L, agg)
+                (bw_path, batch_chroms, batch_starts, batch_ends, batch_lpads, batch_rpads, T, L, agg_name)
                 for bw_path in bw_paths
             ]
 
             # Read all bigwigs in parallel
             if n_workers > 1:
                 with mp.Pool(processes=n_workers) as pool:
-                    results = pool.map(read_bigwig_for_windows, worker_args)
+                    results = pool.starmap(read_bigwig_for_windows, worker_args)
             else:
                 # Single-threaded fallback
-                results = [read_bigwig_for_windows(args) for args in worker_args]
+                results = [read_bigwig_for_windows(*args) for args in worker_args]
 
             # Assemble results
             tgt_batch = np.zeros((b, T, F), dtype=np.float32)
@@ -558,7 +569,7 @@ def write_species(
     logger.info(f"[{name}] wrote {outp}")
 
     # ========================================================================
-    # ADD SIMILARITY ARRAY (NEW SECTION)
+    # ADD SIMILARITY ARRAY
     # ========================================================================
     if alignment_dir and other_species:
         logger.info(f"[{name}] Adding cross-species similarity...")
@@ -630,10 +641,10 @@ def build_from_cfg(cfg: dict):
         alignment_dir = Path(alignment_dir)
 
     root = zarr.open_group(str(out_root), mode="a")
-    L = int(cfg["sequence_length"])
-    T = int(cfg["target_bins"])
+    L = int(cfg["sequence_length"])  # TODO: add validation
+    bin_size = int(cfg["bin_size"])  # TODO: add validation
     B = int(cfg.get("batch_size", 64))
-    agg = str(cfg.get("agg", "mean"))
+    agg_name = str(cfg.get("aggregation_method", "mean"))
     store_seq_onehot = bool(cfg.get("store_seq_onehot", False))
     n_workers = int(cfg.get("n_workers", 1))
 
@@ -655,13 +666,13 @@ def build_from_cfg(cfg: dict):
             bed_path=spec["bed"],
             bigwigs=spec["bigwigs"],
             L=L,
-            T=T,
+            bin_size=bin_size,
             B=B,
             tables_dir=tables_dir,
-            agg=agg,
+            agg_name=agg_name,
             store_seq_onehot=store_seq_onehot,
             n_workers=n_workers,
-            chrom_mapping=chrom_mapping,  # NEW
+            chrom_mapping=chrom_mapping,
         )
 
 

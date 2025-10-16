@@ -1,8 +1,8 @@
 sequence_length: 196608
-target_bins: 896
+bin_size: 128
 batch_size: 64
 n_workers: 12
-agg: mean
+aggregation_method: mean
 store_seq_onehot: false
 alignment_dir: /data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/filtered
 out_zarr: /scratch1/basal_ganglia/dataset.zarr

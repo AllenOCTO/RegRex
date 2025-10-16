@@ -29,9 +29,9 @@ def generate_config(
     n_workers: int = 4,
     batch_size: int = 64,
     sequence_length: int = 196_608,
-    target_bins: int = 896,
+    bin_size: int = 128,
     chrom_mapping: dict[str, Path] | None = None,
-    agg: Literal["mean", "sum", "median"] = "mean",
+    agg_name: Literal["mean", "sum", "max", "min", "cov"] = "mean",
     alignment_dir: Path | None = None,
 ):
     """
@@ -47,17 +47,17 @@ def generate_config(
     """
     config: dict[str, Any] = {
         "sequence_length": sequence_length,
-        "target_bins": target_bins,
+        "bin_size": bin_size,
         "batch_size": batch_size,
         "n_workers": n_workers,
-        "agg": agg,
+        "aggregation_method": agg_name,
         "store_seq_onehot": False,
         "alignment_dir": str(alignment_dir) if alignment_dir else None,
         "out_zarr": str(out_zarr),
         "species": {},
     }
 
-    cell_type_labels = {species_name: [] for species_name in genome_mapping.keys()}
+    cell_type_labels: dict[str, list[str]] = {species_name: [] for species_name in genome_mapping.keys()}
 
     for species_name, genome_name in genome_mapping.items():
         bigwig_dir = base_dir / __SPECIES_TO_NAME[species_name]
