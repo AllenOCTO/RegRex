@@ -21,27 +21,23 @@ logger.info("zarr_build starting...")
 # Use enformer-style encoding: A=0, C=1, G=2, T=3, N=4, .=special padding
 NUC2IDX = str.maketrans("ACGTNacgtn.", "01234012345")
 
-
-# Add this to __all__
 __all__ = [
     "seq_to_indices",
     "to_one_hot",
     "adjust_window_to_length",
-    "choose_agg",
     "bigwig_bins_strict",
     "read_bigwig_for_windows",
-    "load_chromosome_mapping",  # NEW
-    "translate_chromosome_name",  # NEW
+    "load_chromosome_mapping",
+    "translate_chromosome_name",
     "write_species",
     "build_from_cfg",
 ]
 
-# Add these new functions after the imports and before seq_to_indices
-
 
 def load_chromosome_mapping(mapping_file: str | None) -> dict:
     """
-    Load chromosome name mapping from a TSV file.
+    Load chromosome name mapping from a TSV file. This is a workaround for
+    inconsistent chromosome naming conventions across different data sources.
 
     Args:
         mapping_file: Path to TSV file with columns: old_name, new_name
@@ -232,10 +228,10 @@ def bigwig_bins_strict(
         else:
             return np.full(T, np.nan, dtype=np.float32), np.zeros(T, dtype=np.float32)
 
-    clen = chroms[chrom]
-    if not (0 <= start < end <= clen):
+    chrom_len = chroms[chrom]
+    if not (0 <= start < end <= chrom_len):
         msg = (
-            f"Invalid interval for {chrom}: start={start}, end={end}, chromLen={clen} "
+            f"Invalid interval for {chrom}: start={start}, end={end}, chromLen={chrom_len} "
             "(must satisfy 0 <= start < end <= chromLen)"
         )
         logger.error(msg)
@@ -564,9 +560,9 @@ def write_species(
             "right_pad": right_pads,
         }
     )
-    outp = tables_dir / f"{name}_coords.parquet"
-    coords.to_parquet(outp, index=False)
-    logger.info(f"[{name}] wrote {outp}")
+    output_coords = tables_dir / f"{name}_coords.parquet"
+    coords.to_parquet(output_coords, index=False)
+    logger.info(f"[{name}] wrote {output_coords}")
 
     # ========================================================================
     # ADD SIMILARITY ARRAY
@@ -644,7 +640,9 @@ def build_from_cfg(cfg: dict):
     L = int(cfg["sequence_length"])  # TODO: add validation
     bin_size = int(cfg["bin_size"])  # TODO: add validation
     B = int(cfg.get("batch_size", 64))
-    agg_name = str(cfg.get("aggregation_method", "mean"))
+    agg_name = str(cfg.get("aggregation_method", "mean"))  # type: ignore
+    if agg_name not in ["mean", "sum", "max", "min", "cov"]:
+        raise ValueError(f"Invalid aggregation_method: {agg_name}. Must be one of: mean, sum, max, min, cov")
     store_seq_onehot = bool(cfg.get("store_seq_onehot", False))
     n_workers = int(cfg.get("n_workers", 1))
 
@@ -669,7 +667,7 @@ def build_from_cfg(cfg: dict):
             bin_size=bin_size,
             B=B,
             tables_dir=tables_dir,
-            agg_name=agg_name,
+            agg_name=agg_name,  # type: ignore
             store_seq_onehot=store_seq_onehot,
             n_workers=n_workers,
             chrom_mapping=chrom_mapping,

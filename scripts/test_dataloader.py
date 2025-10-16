@@ -182,7 +182,7 @@ def main(cfg: DictConfig):
     start = time.time()
     n_batches = min(10, len(train_loader))
 
-    for i, batch in enumerate(train_loader):
+    for i, _ in enumerate(train_loader):
         if i >= n_batches:
             break
 

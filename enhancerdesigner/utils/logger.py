@@ -39,7 +39,7 @@ def get_system_stats() -> str:
             if gpus:
                 gpu = gpus[0]  # First GPU
                 stats.append(f"GPU: {gpu.memoryUsed:.0f}/{gpu.memoryTotal:.0f}MB")
-        except:
+        except Exception:
             pass
 
     return " | ".join(stats) if stats else ""
