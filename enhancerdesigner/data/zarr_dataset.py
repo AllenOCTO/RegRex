@@ -16,6 +16,57 @@ logger = setup_logger(__name__)
 
 
 # ==============================================================================
+# Helper functions
+# ==============================================================================
+def build_celltype_union_mapping(zarr_root: Path, species_list: list[str]) -> dict:
+    """Build mapping of cell types across species."""
+    zarr_group = zarr.open(str(zarr_root), mode="r")
+
+    # Collect cell types per specie
+    specie_celltypes = {}
+    all_celltypes = set()
+
+    for specie in species_list:
+        specie_group = zarr_group[specie]
+
+        # Get cell type names from metadata
+        if "celltype_names" in specie_group.attrs:
+            celltypes = specie_group.attrs["celltype_names"]
+        elif "celltype_names" in specie_group["target"].attrs:
+            celltypes = specie_group["target"].attrs["celltype_names"]
+        else:
+            raise ValueError(f"No celltype_names metadata found for {specie}")
+
+        specie_celltypes[specie] = celltypes
+        all_celltypes.update(celltypes)
+
+    # Create union mapping
+    celltype_list = sorted(all_celltypes)
+    celltype_to_idx = {ct: idx for idx, ct in enumerate(celltype_list)}
+    idx_to_celltype = {idx: ct for ct, idx in celltype_to_idx.items()}
+
+    # Create masks (1 if celltype exists for specie, 0 otherwise)
+    specie_masks = {}
+    for specie in species_list:
+        mask = [1 if ct in specie_celltypes[specie] else 0 for ct in celltype_list]
+        specie_masks[specie] = np.array(mask, dtype=np.float32)
+
+    logger.info(f"Built cell type union: {len(celltype_list)} total cell types")
+    for specie in species_list:
+        n_celltypes = len(specie_celltypes[specie])
+        logger.info(f"  {specie}: {n_celltypes} cell types")
+
+    return {
+        "celltype_to_idx": celltype_to_idx,
+        "idx_to_celltype": idx_to_celltype,
+        "specie_celltypes": specie_celltypes,
+        "specie_masks": specie_masks,
+        "n_celltypes_total": len(celltype_list),
+        "celltype_list": celltype_list,
+    }
+
+
+# ==============================================================================
 # MODE 1: Single Species Dataset (with similarity)
 # ==============================================================================
 # this is used to either train the single species baseline
@@ -54,6 +105,16 @@ class SingleSpecieDataset(Dataset):
         self.sequences = self.specie_group["seq"]
         self.targets = self.specie_group["target"]
         self.masks = self.specie_group["mask"]
+
+        if "celltype_names" in self.specie_group.attrs:
+            self.celltype_names = self.specie_group.attrs["celltype_names"]
+        elif "celltype_names" in self.targets.attrs:
+            self.celltype_names = self.targets.attrs["celltype_names"]
+        else:
+            # Fallback: use indices
+            logger.warning(f"[{specie}] No celltype_names in metadata, using indices")
+            n_celltypes = self.targets.shape[2]
+            self.celltype_names = [f"celltype_{i}" for i in range(n_celltypes)]
 
         # Similarity (optional)
         self.has_similarity = "similarity" in self.specie_group
