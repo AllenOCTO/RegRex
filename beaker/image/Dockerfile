@@ -11,7 +11,8 @@ cowsay \
 fortunes \
 fortune-mod \
 lolcat \
-screen
+screen \ 
+tree
 
 RUN ln -fs /usr/share/zoneinfo/$TZ /etc/localtime && dpkg-reconfigure --frontend noninteractive tzdata
 
