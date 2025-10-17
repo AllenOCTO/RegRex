@@ -1,16 +1,61 @@
-## TODOs and thoughts on next steps
 
-High-priority next steps:
+# TODOs and next steps
 
-- [ ] Add single sequences (non-orthologous) to training set to increase diversity, currently only orthologous windows are used
-- [ ] Add handling for overlapping windows in train/test splits
-- [ ] Verify if putting the orthologous sequences in each batch during training helps model performance
+## 🚨 High-priority next steps
 
-Higher effort, longer-term improvements:
+These are immediate improvements that directly impact model performance or training stability.
 
-- [ ] Support scaling to more species -- would require handling more complex orthology graphs, splits; explore the idea to map bigger regions and create test-train splits based on those regions while aligning smaller windows within them?
+* [x] **Increase dataset diversity:** Add single (non-orthologous) sequences to the training set — currently only orthologous windows are used.
+* [ ] **Handle overlapping windows:** Add logic for overlapping regions in train/test splits.
 
-Loose points:
+* [ ] ~**Batch composition experiment:** Test whether including orthologous sequences in each batch improves model performance.~ 
 
-- [ ] Is zarr best choice? This data seems to not be very big, so maybe simpler formats (e.g. hdf5) would be easier to work with?
-- [ ] The scripts directory is getting out of hand, should move it to a separate repo?
+Decided against for now to keep batches simpler. There are several issues that would be introduced by including orthologous sequences in each batch, such as - how do you compose batches when the number of orthologs varies per sequence? For example, from a component like this:
+
+```code
+component_123 = {
+    "human": [45, 46, 47],  # 3 sequences
+    "mouse": [102],         # 1 sequence
+    "rat": [88, 89]         # 2 sequences
+}
+```
+
+One can have multiple options for batch composition - would repeating exact samples be acceptable? How to handle the imbalance in representation? This could lead to overfitting on certain sequences or under-representation of others. For now, we will keep batches simpler and avoid these complications.
+
+
+## 🔧 Medium- to long-term improvements
+
+These require more development effort or design work but will improve scalability and maintainability.
+
+* [ ] **Scaling to more species:**
+
+  * Handle complex orthology graphs and dataset splits.
+  * Explore mapping larger genomic regions and creating region-based train/test splits, with smaller windows aligned within them.
+
+## 💭 Open questions and considerations
+
+These are exploratory points or cleanup tasks that don’t block core progress but should be revisited.
+
+* [ ] **Data format choice:** Is Zarr the best choice?
+
+  * Current data volume may be small enough that a simpler format (e.g., HDF5) would suffice.
+* [ ] **Repository organization:** The `scripts` directory is becoming cluttered — consider moving it to a separate repo.
+
+## 🧬 Inference / prediction dataset
+
+**Current setup (SingleSpecieDataset, MultiSpecieRandomDataset):**
+
+* Assumes `targets` and `masks` exist in Zarr.
+* Designed for training only.
+
+**Next step:** Create a dedicated dataset class for inference/prediction.
+
+**Requirements:**
+
+* Loads sequences only (no targets/masks).
+* Input options:
+
+  * BED file + FASTA (most flexible)
+  * Zarr file (reuse existing sequences)
+* Returns dictionary: `{seq, chrom, start, end, index}`
+* No dependency on `splits.pkl`.

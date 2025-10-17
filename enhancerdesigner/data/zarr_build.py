@@ -421,6 +421,9 @@ def write_species(
     N, F = len(windows_df), len(bigwigs)
     logger.debug(f"[{name}] N={N} windows, L={L}, T={T}, F={F}, batch={B}, workers={n_workers}, agg={agg_name}")
 
+    celltype_names = list(bigwigs.keys())  # Preserves dict order (Python 3.7+)
+    logger.debug(f"[{name}] Cell types (n={F}): {', '.join(celltype_names)}")
+
     # zarr v3 arrays
     g = root.require_group(name)
     comp = Blosc(cname="zstd", clevel=5, shuffle=2)
@@ -442,6 +445,13 @@ def write_species(
     seq_arr = g.create_array("seq", shape=seq_shape, chunks=seq_chunks, dtype=seq_dtype, compressor=comp)
     tgt_arr = g.create_array("target", shape=(N, T, F), chunks=(B, T, min(512, F)), dtype="float32", compressor=comp)
     msk_arr = g.create_array("mask", shape=(N, T, F), chunks=(B, T, min(512, F)), dtype="float32", compressor=comp)
+
+    tgt_arr.attrs["celltype_names"] = celltype_names
+    tgt_arr.attrs["n_celltypes"] = F
+    msk_arr.attrs["celltype_names"] = celltype_names
+
+    g.attrs["celltype_names"] = celltype_names
+    g.attrs["n_celltypes"] = len(celltype_names)
 
     logger.debug(f"[{name}] Starting processing with {n_workers} workers")
 
