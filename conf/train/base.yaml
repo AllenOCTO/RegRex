@@ -1,6 +1,5 @@
 # Training configuration
 num_epochs: 10
-batch_size: 48
 learning_rate: 5e-4
 beta1: 0.9
 beta2: 0.999

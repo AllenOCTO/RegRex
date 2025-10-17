@@ -38,9 +38,9 @@ Quick test with tiny dataset with a single GPU and single specie:
 ```bash
 uv run python enhancerdesigner/train.py \
     experiment=single_specie \
-    experiment.species=human \
-    data.zarr_root=/scratch/tiny_dataset.zarr \
-    data.index_dir=/scratch/tiny_dataset_index \
+    experiment.species=Homo_sapiens \
+    data.zarr_root=/scratch1/basal_ganglia_toy/dataset.zarr \
+    data.index_dir=/scratch1/basal_ganglia_toy/index/ \
     train.num_epochs=3 \
     data.batch_size=16
 ```

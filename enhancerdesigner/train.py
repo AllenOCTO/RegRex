@@ -135,6 +135,7 @@ def train_epoch_single_specie(
                         "train/loss_step": loss.item(),
                         "train/throughput": throughput,
                         "epoch": epoch,
+                        "batch_idx": batch_idx,
                     }
                 )
 

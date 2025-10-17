@@ -4,10 +4,11 @@
 ## Ultra-urgent tasks
 
 * [ ] **Sanity check the dataset** - check if the signal values in the Zarr files are correctly aligned with the sequences.
-* [ ] **Create tiny dataset iwth `create_tiny_dataset.py`** - to facilitate quick testing of the training pipeline.
+* [x] **Create tiny dataset iwth `create_tiny_dataset.py`** - to facilitate quick testing of the training pipeline.
 * [ ] **Test the training pipeline**
 * [ ] **Write beaker scripts** - for running experiments on the cluster.
 * [ ] **Run experiments -- single specie, multi-specie, conservation** - to ensure everything works end-to-end.
+* [ ] **Predict center sequences** - currently the whole 196608bp sequences are predicted, need to modify to predict only the center 896 bins.
 
 ## 🚨 High-priority next steps
 

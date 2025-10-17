@@ -5,11 +5,15 @@ Create a tiny test dataset by sampling from existing zarr store.
 This creates a small dataset perfect for testing training loops (2-3 epochs).
 
 Usage:
-    python scripts/create_tiny_dataset.py \\
-        --zarr-root /path/to/full_dataset.zarr \\
-        --output-root /path/to/tiny_dataset.zarr \\
-        --samples-per-specie 100 \\
-        --species human mouse rat
+
+python scripts/create_tiny_dataset.py \
+  --zarr-root /path/to/full_dataset.zarr/ \
+  --output-root /path/to/tiny_dataset.zarr/ \
+  --samples-per-specie 100 \
+  --species Homo_sapiens Macaca_mulatta Callithrix_jacchus \
+  --index-dir /path/to/index/ \
+  --output-index-dir /path/to/tiny_index/ \
+  --tables-dir /path/to/tables/
 """
 
 import argparse
