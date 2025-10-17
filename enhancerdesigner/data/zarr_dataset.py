@@ -1,95 +1,285 @@
 """
-Single-species DataLoader for Enformer training.
-Supports DDP with proper splitting across GPUs.
+Multi-mode datasets for single and multi-species Enformer training.
 """
 
-from pathlib import Path
 import pickle
+from pathlib import Path
+
 import numpy as np
 import torch
-from torch.utils.data import Dataset, DataLoader, DistributedSampler
 import zarr
+from torch.utils.data import DataLoader, Dataset, DistributedSampler
+
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 
-class OrthologyZarrDataset(Dataset):
+# ==============================================================================
+# MODE 1: Single Species Dataset (with similarity)
+# ==============================================================================
+# this is used to either train the single species baseline
+class SingleSpecieDataset(Dataset):
     """
-    Mode 1: Single-species training dataset.
+    Single-specie dataset with cross-species similarity weights.
 
-    Returns sequences as int64 indices for Enformer.
+    Use for: Training single-species baselines or when you want similarity
+    weights for cross-species prediction.
     """
 
     def __init__(
         self,
         zarr_root: Path,
         index_dir: Path,
-        split: str,  # 'train', 'val', 'test'
-        species: str,  # e.g., 'Homo_sapiens'
+        split: str,
+        specie: str,
     ):
         self.zarr_root = Path(zarr_root)
         self.index_dir = Path(index_dir)
         self.split = split
-        self.species = species
+        self.specie = specie
 
         # Load splits
         splits_path = self.index_dir / "splits.pkl"
         with open(splits_path, "rb") as f:
             splits = pickle.load(f)
 
-        # Get indices for this species and split
-        self.indices = splits[split][species]
+        self.indices = splits[split][specie]
 
-        # Open zarr in read-only mode
+        # Open zarr
         self.zarr_group = zarr.open(str(self.zarr_root), mode="r")
-        self.species_group = self.zarr_group[species]
+        self.specie_group = self.zarr_group[specie]
 
         # Get arrays
-        self.sequences = self.species_group["seq"]
-        self.targets = self.species_group["target"]
-        self.masks = self.species_group["mask"]
+        self.sequences = self.specie_group["seq"]
+        self.targets = self.specie_group["target"]
+        self.masks = self.specie_group["mask"]
 
-        print(f"[{species}] {split}: {len(self.indices)} samples")
-        print(f"  seq shape: {self.sequences.shape}, dtype: {self.sequences.dtype}")
-        print(f"  target shape: {self.targets.shape}")
-        print(f"  mask shape: {self.masks.shape}")
+        # Similarity (optional)
+        self.has_similarity = "similarity" in self.specie_group
+        if self.has_similarity:
+            self.similarity = self.specie_group["similarity"]
+            self.similarity_species = self.similarity.attrs.get("target_species", [])
+
+        logger.info(f"[{specie}] {split}: {len(self.indices)} samples")
+        logger.info(f"  seq: {self.sequences.shape}, {self.sequences.dtype}")
+        logger.info(f"  target: {self.targets.shape}")
+        logger.info(f"  similarity: {self.has_similarity}")
+        if self.has_similarity:
+            logger.info(f"  similarity_species: {self.similarity_species}")
 
     def __len__(self):
         return len(self.indices)
 
     def __getitem__(self, idx):
-        """
-        Returns:
-            dict with keys:
-                'seq': [L] int64 (enformer expects this)
-                'target': [T, F] float32
-                'mask': [T, F] float32
-                'index': int (original zarr index)
-        """
-        # Map dataset index to zarr index
         zarr_idx = self.indices[idx]
 
-        # Load from zarr (efficient chunk-aware reading)
-        seq = self.sequences[zarr_idx]  # [L] uint8
-        target = self.targets[zarr_idx]  # [T, F] float32
-        mask = self.masks[zarr_idx]  # [T, F] float32
+        # Load data
+        if self.sequences.dtype == np.uint8:
+            # Indices mode - convert to int64 for embedding lookup
+            seq = torch.from_numpy(self.sequences[zarr_idx].astype(np.int64))
+        else:
+            # One-hot mode - keep as float32
+            seq = torch.from_numpy(self.sequences[zarr_idx])
 
-        # Convert sequence to int64 (enformer expects this)
-        seq = torch.from_numpy(seq.astype(np.int64))
-        target = torch.from_numpy(target)
-        mask = torch.from_numpy(mask)
+        target = torch.from_numpy(self.targets[zarr_idx])
+        mask = torch.from_numpy(self.masks[zarr_idx])
 
-        return {
+        item = {
             "seq": seq,
             "target": target,
             "mask": mask,
             "index": zarr_idx,
+            "specie": self.specie,
         }
 
+        # Add similarity if available
+        if self.has_similarity:
+            similarity = torch.from_numpy(self.similarity[zarr_idx])
+            item["similarity"] = similarity
 
-def create_dataloader(
+        return item
+
+
+class MultiSpecieRandomDataset(Dataset):
+    """
+    Multi-species dataset with random sampling (no orthology grouping).
+
+    Use for: Baseline multi-species training without orthology constraints.
+    Each batch contains random sequences from all species.
+
+    Strategy: Samples independently from each species, creating bundled batches
+    of the form {specie1: batch1, specie2: batch2, ...}
+    """
+
+    def __init__(
+        self,
+        zarr_root: Path,
+        index_dir: Path,
+        split: str,
+        species_list: list[str],
+        samples_per_specie: int | None = None,
+        seed: int = 42,  # necessary for DDP to have same indices across ranks
+        epoch: int = 0,  # epoch number to offset random seed
+    ):
+        """
+        Args:
+            zarr_root: Path to zarr root
+            index_dir: Path to index directory with splits
+            split: 'train', 'val', or 'test'
+            species_list: List of species to include
+            samples_per_specie: Number of samples per species per epoch.
+                              If None, uses the smallest dataset size.
+        """
+        self.zarr_root = Path(zarr_root)
+        self.index_dir = Path(index_dir)
+        self.split = split
+        self.species_list = species_list
+
+        # Create a SingleSpecieDataset for each specie
+        self.datasets = {}
+        self.dataset_sizes = {}
+
+        for specie in species_list:
+            dataset = SingleSpecieDataset(
+                zarr_root=zarr_root,
+                index_dir=index_dir,
+                split=split,
+                specie=specie,
+            )
+            self.datasets[specie] = dataset
+            self.dataset_sizes[specie] = len(dataset)
+
+        # Determine epoch length
+        if samples_per_specie is None:
+            # Use smallest dataset to avoid over-sampling any specie
+            self.samples_per_specie = min(self.dataset_sizes.values())
+            logger.info(f"[{split}] Using smallest dataset size: {self.samples_per_specie}")
+        else:
+            self.samples_per_specie = samples_per_specie
+            logger.info(f"[{split}] Using custom samples_per_specie: {self.samples_per_specie}")
+
+        # Log dataset composition
+        logger.info(f"[{split}] Multi-specie random dataset:")
+        for specie in species_list:
+            logger.info(f"  {specie}: {self.dataset_sizes[specie]:,} samples")
+        logger.info(f"  Epoch length: {self.samples_per_specie:,} samples per specie")
+
+        # Pre-generate random indices for each specie (refreshed each epoch)
+        self.seed = seed
+        self.epoch = epoch
+        self._refresh_indices()
+
+    def _refresh_indices(self):
+        """Generate new random sampling indices for each specie."""
+        rng = np.random.RandomState(self.seed + self.epoch)
+        self.sampling_indices = {}
+
+        for specie in self.species_list:
+            # Sample with replacement if needed (when samples_per_specie > dataset size)
+            indices = rng.choice(
+                self.dataset_sizes[specie],
+                size=self.samples_per_specie,
+                replace=(self.samples_per_specie > self.dataset_sizes[specie]),
+            )
+            self.sampling_indices[specie] = indices
+
+    def set_epoch(self, epoch: int):
+        """This needs to be called at the start of each epoch to refresh indices."""
+        self.epoch = epoch
+        self._refresh_indices()
+
+    def __len__(self):
+        """Length is samples_per_specie (not total across all species)."""
+        return self.samples_per_specie
+
+    def __getitem__(self, idx):
+        """
+        Returns bundled batch: one sample from each specie.
+
+        Returns:
+            dict: {specie1: {seq, target, mask, ...}, specie2: {...}, ...}
+        """
+        if idx >= self.samples_per_specie:
+            # Refresh indices if we've exhausted the epoch
+            self._refresh_indices()
+            idx = idx % self.samples_per_specie
+
+        bundled_sample = {}
+
+        for specie in self.species_list:
+            # Get the pre-sampled index for this specie
+            specie_idx = self.sampling_indices[specie][idx]
+
+            # Get sample from corresponding dataset
+            sample = self.datasets[specie][specie_idx]
+
+            bundled_sample[specie] = sample
+
+        return bundled_sample
+
+
+# ==============================================================================
+# Collate functions
+# ==============================================================================
+def collate_multispecie_random(batch_list):
+    """
+    Custom collate function for multi-specie random batches.
+
+    Input: List of bundled samples from __getitem__
+        [
+            {specie1: sample, specie2: sample, ...},
+            {specie1: sample, specie2: sample, ...},
+            ...
+        ]
+
+    Output: Bundled batch
+        {
+            specie1: {seq: (B,L), target: (B,D,C), mask: (B,D,C), ...},
+            specie2: {seq: (B,L), target: (B,D,C), mask: (B,D,C), ...},
+            ...
+        }
+    """
+    if len(batch_list) == 0:
+        return {}
+
+    # Get species list from first item
+    species_list = list(batch_list[0].keys())
+
+    bundled_batch = {}
+
+    for specie in species_list:
+        # Collect all samples for this specie across the batch
+        specie_samples = [item[specie] for item in batch_list]
+
+        # Stack tensors for this specie
+        specie_batch = {}
+
+        # Stack each field
+        for key in specie_samples[0].keys():
+            if key in ["specie", "index"]:
+                # Non-tensor fields: keep as list
+                specie_batch[key] = [s[key] for s in specie_samples]
+            elif key == "similarity_species":
+                # This should be the same for all samples, just take first
+                specie_batch[key] = specie_samples[0][key]
+            else:
+                # Tensor fields: stack along batch dimension
+                specie_batch[key] = torch.stack([s[key] for s in specie_samples])
+
+        bundled_batch[specie] = specie_batch
+
+    return bundled_batch
+
+
+# ==============================================================================
+# DataLoader Factory Functions
+# ==============================================================================
+def create_single_specie_dataloader(
     zarr_root: Path,
     index_dir: Path,
     split: str,
-    species: str,
+    specie: str,
     batch_size: int,
     num_workers: int = 4,
     shuffle: bool = True,
@@ -97,32 +287,14 @@ def create_dataloader(
     rank: int = 0,
     world_size: int = 1,
 ):
-    """
-    Create DataLoader with optional DDP support.
-
-    Args:
-        zarr_root: Path to zarr dataset
-        index_dir: Path to index directory with splits.pkl
-        split: 'train', 'val', or 'test'
-        species: Species name (e.g., 'Homo_sapiens')
-        batch_size: Batch size PER GPU
-        num_workers: Number of dataloader workers
-        shuffle: Whether to shuffle (ignored if ddp=True)
-        ddp: Whether to use DistributedSampler for DDP
-        rank: GPU rank (for DDP)
-        world_size: Total number of GPUs (for DDP)
-
-    Returns:
-        DataLoader
-    """
-    dataset = OrthologyZarrDataset(
+    """Create single-specie dataloader."""
+    dataset = SingleSpecieDataset(
         zarr_root=zarr_root,
         index_dir=index_dir,
         split=split,
-        species=species,
+        specie=specie,
     )
 
-    # Use DistributedSampler for DDP
     sampler = None
     if ddp:
         sampler = DistributedSampler(
@@ -130,9 +302,9 @@ def create_dataloader(
             num_replicas=world_size,
             rank=rank,
             shuffle=(shuffle and split == "train"),
-            drop_last=True,  # Important for DDP to avoid hangs
+            drop_last=True,
         )
-        shuffle = False  # Sampler handles shuffling
+        shuffle = False
 
     loader = DataLoader(
         dataset,
@@ -140,8 +312,80 @@ def create_dataloader(
         shuffle=shuffle,
         sampler=sampler,
         num_workers=num_workers,
-        pin_memory=True,  # Faster CPU->GPU transfer
-        persistent_workers=(num_workers > 0),  # Keep workers alive between epochs
+        pin_memory=True,
+        persistent_workers=(num_workers > 0),
     )
+
+    loader.specie = specie
+    loader.similarity_species = dataset.similarity_species
+
+    return loader
+
+
+def create_multispecie_random_dataloader(
+    zarr_root: Path,
+    index_dir: Path,
+    split: str,
+    species_list: list[str],
+    batch_size: int,
+    samples_per_specie: int | None = None,
+    num_workers: int = 4,
+    shuffle: bool = True,
+    ddp: bool = False,
+    rank: int = 0,
+    world_size: int = 1,
+    seed: int = 42,
+):
+    """
+    Create multi-specie random dataloader.
+
+    Args:
+        samples_per_specie: Number of samples per specie per epoch.
+                          If None, uses smallest dataset size.
+        Other args same as single-specie loader.
+
+    Returns:
+        DataLoader that yields bundled batches:
+        {
+            specie1: {seq: (B,L), target: (B,D,C), ...},
+            specie2: {seq: (B,L), target: (B,D,C), ...},
+            ...
+        }
+    """
+    dataset = MultiSpecieRandomDataset(
+        zarr_root=zarr_root,
+        index_dir=index_dir,
+        split=split,
+        species_list=species_list,
+        samples_per_specie=samples_per_specie,
+        seed=seed,
+    )
+
+    sampler = None
+    if ddp:
+        sampler = DistributedSampler(
+            dataset,
+            num_replicas=world_size,
+            rank=rank,
+            shuffle=(shuffle and split == "train"),
+            drop_last=True,
+            seed=seed,
+        )
+        shuffle = False
+
+    loader = DataLoader(
+        dataset,
+        batch_size=batch_size,
+        shuffle=shuffle,
+        sampler=sampler,
+        num_workers=num_workers,
+        pin_memory=True,
+        persistent_workers=(num_workers > 0),
+        collate_fn=collate_multispecie_random,  # Custom collate!
+    )
+
+    # Attach metadata
+    loader.species_list = species_list
+    loader.dataset_sizes = dataset.dataset_sizes
 
     return loader
