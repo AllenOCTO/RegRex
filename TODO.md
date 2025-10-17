@@ -10,6 +10,8 @@
 * [ ] **Run experiments -- single specie, multi-specie, conservation** - to ensure everything works end-to-end.
 * [ ] **Predict center sequences** - currently the whole 196608bp sequences are predicted, need to modify to predict only the center 896 bins.
 
+For this, since `zarr_build` is taking a long time to run, I will modify the train to match the dimension of targets to predictions, i.e., only predict the center 896 bins. This will be a temporary fix to get things running quickly. Later, I should implement that logic in the zarr building step, once I decide on the final dataset format.
+
 ## 🚨 High-priority next steps
 
 These are immediate improvements that directly impact model performance or training stability.
@@ -39,6 +41,10 @@ These require more development effort or design work but will improve scalabilit
 
   * Handle complex orthology graphs and dataset splits.
   * Explore mapping larger genomic regions and creating region-based train/test splits, with smaller windows aligned within them.
+
+## Minor issues
+
+* [ ] Stop calling single-specie mode 1, multi-specie mode 2 — use clearer names like `single_species` and `multi_species`. Modes only matter for experimentation, not for code logic.
 
 ## 💭 Open questions and considerations
 
