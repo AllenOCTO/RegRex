@@ -1,40 +1,67 @@
+from __future__ import annotations
+
+from typing import cast
+
+import numpy as np
 import pandas as pd
 import zarr
+from numpy.typing import NDArray
 
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
-
 zarr_base_path = "/scratch1/basal_ganglia/dataset.zarr"
 tables_base_path = "/scratch1/basal_ganglia/tables"
 
-# Open zarr
-root = zarr.open(zarr_base_path, mode="r")
+# Open zarr as a group (avoids Array|Group union)
+root: zarr.Group = zarr.open_group(zarr_base_path, mode="r")
 
 # List species
-logger.info("Species:", list(root.group_keys()))
+logger.info("Species: %s", list(root.group_keys()))
 
 # Check one species
-human = root["Homo_sapiens"]
-logger.info(f"Human arrays: {list(human.array_keys())}")
-logger.info(f"  seq: {human['seq'].shape}, {human['seq'].dtype}")
-logger.info(f"  target: {human['target'].shape}")
-logger.info(f"  mask: {human['mask'].shape}")
+human_node = root["Homo_sapiens"]
+human: zarr.Group = cast(zarr.Group, human_node)  # explicit narrow
+
+logger.info("Human arrays: %s", list(human.array_keys()))
+
+seq_arr = cast(zarr.Array, human["seq"])
+target_arr = cast(zarr.Array, human["target"])
+mask_arr = cast(zarr.Array, human["mask"])
+
+logger.info("  seq: %s, %s", seq_arr.shape, seq_arr.dtype)
+logger.info("  target: %s", target_arr.shape)
+logger.info("  mask: %s", mask_arr.shape)
+
 if "similarity" in human:
-    logger.info(f"  similarity: {human['similarity'].shape}")
-    logger.info(f"  targets: {human['similarity'].attrs.get('target_species')}")
+    sim_arr = cast(zarr.Array, human["similarity"])
+    logger.info("  similarity: %s", sim_arr.shape)
+    logger.info("  targets: %s", human["similarity"].attrs.get("target_species"))
 
 # Load coords table
-coords = pd.read_parquet(f"{tables_base_path}/Homo_sapiens_coords.parquet")
-logger.info("\nCoords sample:")
-logger.info(coords.head(3))
+coords: pd.DataFrame = pd.read_parquet(f"{tables_base_path}/Homo_sapiens_coords.parquet")
+logger.info("\nCoords sample:\n%s", coords.head(3))
 
 # Check one sequence
 i = 2
 logger.info("First sequence:")
-logger.info(f"  ID: {coords.iloc[i]['id']}")
-logger.info(f"  seq: {''.join('ACGTN'[x] for x in human['seq'][i, :1500])}")
-logger.info(f"  target sum: {human['target'][i].sum()}")
+
+# Safer than chained indexing for typing; help mypy with a cast
+row = coords.iloc[i]
+seq_id = cast(str, row["id"])
+logger.info("  ID: %s", seq_id)
+
+# Slice the sequence; help mypy with ndarray typing and int()
+seq_prefix: NDArray[np.integer] = cast(NDArray[np.integer], seq_arr[i, :1500])  # type: ignore[type-arg]
+alphabet = "ACGTN"
+seq_str = "".join(alphabet[int(x)] for x in seq_prefix.tolist())
+logger.info("  seq: %s", seq_str)
+
+# Sum a single target row; cast to ndarray for .sum()
+target_row = cast(NDArray[np.number], target_arr[i])  # type: ignore[type-arg]
+logger.info("  target sum: %s", target_row.sum())
+
 if "similarity" in human:
-    logger.info(f"  similarity: {human['similarity'][i][0]} & {human['similarity'][i][1]}")
+    sim_row = cast(NDArray[np.floating], sim_arr[i])  # type: ignore[type-arg]
+    logger.info("  similarity: %s & %s", sim_row[0], sim_row[1])

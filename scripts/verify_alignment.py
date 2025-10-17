@@ -106,7 +106,7 @@ def parse_maf_block(maf_content):
     # For each block, if a species is missing, add gaps of the same length as others
     result = {sp: [] for sp in all_species}
 
-    for block_num, block in enumerate(blocks):
+    for _, block in enumerate(blocks):
         # Get the length of this block (should be same for all species in the block)
         block_length = len(next(iter(block.values()))) if block else 0
 
@@ -264,7 +264,7 @@ def display_alignment_sample(sequences, species_map, window_width=80, sample_pos
                         conservation += "."
                     elif all(c.upper() == non_gap[0].upper() for c in non_gap):
                         conservation += "*"
-                    elif len(set(c.upper() for c in non_gap)) == 2:
+                    elif len({c.upper() for c in non_gap}) == 2:
                         conservation += ":"
                     else:
                         conservation += " "
