@@ -2,7 +2,6 @@
 
 Codebase for the project to design enhancer sequence, and continuously improve modelling with the experimental validation using lab-in-the-loop approach.
 
-
 In this project we will use hydra for configuration to allow for modularity and easy experimentation with different model architectures and hyperparameters. We will also use [`uv`](https://docs.astral.sh/uv/) for environment management and reproducibility.
 
 ## Installing the environment
@@ -27,5 +26,56 @@ cd EnhancerDesigner
 Then install dependencies:
 
 ```bash
-uv sync
+uv sync # optionally: --all-groups
+```
+
+## Training a model
+
+### Single GPU
+
+Quick test with tiny dataset with a single GPU and single specie:
+
+```bash
+uv run python enhancerdesigner/train.py \
+    experiment=single_specie \
+    experiment.species=human \
+    data.zarr_root=/scratch/tiny_dataset.zarr \
+    data.index_dir=/scratch/tiny_dataset_index \
+    train.num_epochs=3 \
+    data.batch_size=16
+```
+
+Test multi-specie
+
+```bash
+uv run python enhancerdesigner/train.py \
+    experiment=multi_specie \
+    data.zarr_root=/scratch/tiny_dataset.zarr \
+    data.index_dir=/scratch/tiny_dataset_index \
+    train.num_epochs=3 \
+    data.batch_size=16
+```
+
+Test with conservation
+
+```bash
+uv run python enhancerdesigner/train.py \
+    experiment=multi_specie_conservation \
+    data.zarr_root=/scratch/tiny_dataset.zarr \
+    data.index_dir=/scratch/tiny_dataset_index \
+    train.num_epochs=3 \
+    data.batch_size=16
+```
+
+### Multi-GPU
+
+To train a model using multiple GPUs, you can use the `torchrun` command. For example, to train the `multi_specie_conservation` experiment on 2 GPUs, run:
+
+```bash
+uv run torchrun --nproc_per_node=2 enhancerdesigner/train.py \
+    experiment=multi_specie_conservation \
+    data.zarr_root=/scratch/tiny_dataset.zarr \
+    data.index_dir=/scratch/tiny_dataset_index \
+    train.num_epochs=3 \
+    data.batch_size=16
 ```

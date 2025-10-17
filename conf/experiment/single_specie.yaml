@@ -1,0 +1,14 @@
+# @package _global_
+# Single specie baseline
+experiment:
+  mode: single_specie
+  species: Homo_sapiens 
+  use_conservation_weighting: false
+
+data:
+  batch_size: 16
+
+train:
+  loss_type: poisson
+  num_epochs: 100
+  learning_rate: 0.0001

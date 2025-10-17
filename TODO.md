@@ -1,6 +1,14 @@
 
 # TODOs and next steps
 
+## Ultra-urgent tasks
+
+* [ ] **Sanity check the dataset** - check if the signal values in the Zarr files are correctly aligned with the sequences.
+* [ ] **Create tiny dataset iwth `create_tiny_dataset.py`** - to facilitate quick testing of the training pipeline.
+* [ ] **Test the training pipeline**
+* [ ] **Write beaker scripts** - for running experiments on the cluster.
+* [ ] **Run experiments -- single specie, multi-specie, conservation** - to ensure everything works end-to-end.
+
 ## 🚨 High-priority next steps
 
 These are immediate improvements that directly impact model performance or training stability.
@@ -8,7 +16,7 @@ These are immediate improvements that directly impact model performance or train
 * [x] **Increase dataset diversity:** Add single (non-orthologous) sequences to the training set — currently only orthologous windows are used.
 * [ ] **Handle overlapping windows:** Add logic for overlapping regions in train/test splits.
 
-* [ ] ~**Batch composition experiment:** Test whether including orthologous sequences in each batch improves model performance.~ 
+* [ ] ~**Batch composition experiment:** Test whether including orthologous sequences in each batch improves model performance.~
 
 Decided against for now to keep batches simpler. There are several issues that would be introduced by including orthologous sequences in each batch, such as - how do you compose batches when the number of orthologs varies per sequence? For example, from a component like this:
 
@@ -21,7 +29,6 @@ component_123 = {
 ```
 
 One can have multiple options for batch composition - would repeating exact samples be acceptable? How to handle the imbalance in representation? This could lead to overfitting on certain sequences or under-representation of others. For now, we will keep batches simpler and avoid these complications.
-
 
 ## 🔧 Medium- to long-term improvements
 
@@ -37,8 +44,8 @@ These require more development effort or design work but will improve scalabilit
 These are exploratory points or cleanup tasks that don’t block core progress but should be revisited.
 
 * [ ] **Data format choice:** Is Zarr the best choice?
-
   * Current data volume may be small enough that a simpler format (e.g., HDF5) would suffice.
+
 * [ ] **Repository organization:** The `scripts` directory is becoming cluttered — consider moving it to a separate repo.
 
 ## 🧬 Inference / prediction dataset

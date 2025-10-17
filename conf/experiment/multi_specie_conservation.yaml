@@ -1,0 +1,20 @@
+# @package _global_
+# Multi-specie with conservation weighting
+experiment:
+  mode: multi_specie
+  species:
+    - Homo_sapiens
+    - Macaca_mulatta
+    - Callithrix_jacchus
+  use_conservation_weighting: true
+
+data:
+  batch_size: 16
+
+train:
+  loss_type: poisson
+  conservation_weight_mode: adaptive
+  conservation_threshold: 60.0
+  conservation_temperature: 10.0
+  num_epochs: 100
+  learning_rate: 0.0001

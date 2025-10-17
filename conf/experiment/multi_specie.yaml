@@ -1,0 +1,18 @@
+# @package _global_
+# Multi-specie, multi-head (no conservation)
+
+experiment:
+  mode: multi_specie
+  species:
+    - Homo_sapiens
+    - Macaca_mulatta
+    - Callithrix_jacchus
+  use_conservation_weighting: false
+
+data:
+  batch_size: 16
+
+train:
+  loss_type: poisson
+  num_epochs: 100
+  learning_rate: 0.0001
