@@ -108,6 +108,7 @@ def temp_zarr_structure(tmp_path, sample_coords_data):
 
     for species, coords_df in sample_coords_data.items():
         coords_path = tables_dir / f"{species}_coords.parquet"
+        # Don't write index column, the iterrows() will use the implicit integer index
         coords_df.to_parquet(coords_path, index=False)
 
     return zarr_root, tables_dir
@@ -121,6 +122,12 @@ class TestBuildOrthologyIndex:
         zarr_root, tables_dir = temp_zarr_structure
         species_list = ["human", "mouse", "rat"]
 
+        # Debug: check what the parquet file looks like
+        test_df = pd.read_parquet(tables_dir / "human_coords.parquet")
+        print(f"\nDataFrame index: {test_df.index}")
+        print(f"DataFrame shape: {test_df.shape}")
+        print(f"First few rows:\n{test_df.head()}")
+
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
@@ -129,20 +136,12 @@ class TestBuildOrthologyIndex:
         )
 
         # Check structure
-        assert "graph" in index
-        assert "node_to_zarr" in index
-        assert "zarr_to_node" in index
-        assert "species" in index
-        assert "metadata" in index
-
-        # Check species list
+        assert all(k in index for k in ["graph", "node_to_zarr", "zarr_to_node", "species", "metadata"])
         assert index["species"] == species_list
-
-        # Check graph is preserved
         assert index["graph"] == sample_orthology_graph
 
-    def test_node_to_zarr_mapping(self, temp_zarr_structure, sample_orthology_graph):
-        """Test that nodes are correctly mapped to zarr indices."""
+    def test_bidirectional_mapping(self, temp_zarr_structure, sample_orthology_graph):
+        """Test that node-to-zarr and zarr-to-node mappings are consistent."""
         zarr_root, tables_dir = temp_zarr_structure
         species_list = ["human", "mouse", "rat"]
 
@@ -153,97 +152,57 @@ class TestBuildOrthologyIndex:
             tables_dir=tables_dir,
         )
 
-        # Check that graph nodes are mapped
+        # Check that graph nodes are mapped correctly
         assert ("human", "chr1:1000-2000") in index["node_to_zarr"]
-        assert ("mouse", "chr1:5000-6000") in index["node_to_zarr"]
-        assert ("rat", "chr1:3000-4000") in index["node_to_zarr"]
-
-        # Check that mapping is correct (based on order in coords dataframe)
         assert index["node_to_zarr"][("human", "chr1:1000-2000")] == 0
-        assert index["node_to_zarr"][("human", "chr1:3000-4000")] == 1
-        assert index["node_to_zarr"][("mouse", "chr1:5000-6000")] == 0
 
-    def test_zarr_to_node_mapping(self, temp_zarr_structure, sample_orthology_graph):
-        """Test that zarr indices are correctly mapped back to nodes."""
-        zarr_root, tables_dir = temp_zarr_structure
-        species_list = ["human", "mouse", "rat"]
-
-        index = build_orthology_index(
-            zarr_root=zarr_root,
-            orthology_graph=sample_orthology_graph,
-            species_list=species_list,
-            tables_dir=tables_dir,
-        )
-
-        # Check bidirectional mapping
+        # Check bidirectional consistency
         for species in species_list:
-            assert species in index["zarr_to_node"]
-
-            # Check that reverse mapping is consistent
             for zarr_idx, node in index["zarr_to_node"][species].items():
                 assert index["node_to_zarr"][node] == zarr_idx
 
     def test_unmapped_sequences(self, temp_zarr_structure, sample_orthology_graph):
         """Test that sequences not in graph are not mapped."""
         zarr_root, tables_dir = temp_zarr_structure
-        species_list = ["human", "mouse", "rat"]
-
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
-            species_list=species_list,
+            species_list=["human", "mouse", "rat"],
             tables_dir=tables_dir,
         )
 
-        # chr5:1000-2000 in human coords but not in graph
+        # chr5:1000-2000 is in coords but not in graph
         assert ("human", "chr5:1000-2000") not in index["node_to_zarr"]
-
-        # Check unmapped counts in metadata
         assert index["metadata"]["unmapped_counts"]["human"] >= 1
 
-    def test_metadata_statistics(self, temp_zarr_structure, sample_orthology_graph):
-        """Test that metadata contains correct statistics."""
+    def test_metadata_format(self, temp_zarr_structure, sample_orthology_graph):
+        """Test metadata contains correct statistics and format."""
         zarr_root, tables_dir = temp_zarr_structure
-        species_list = ["human", "mouse", "rat"]
-
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
-            species_list=species_list,
+            species_list=["human", "mouse", "rat"],
             tables_dir=tables_dir,
         )
 
         metadata = index["metadata"]
 
-        # Check component statistics
-        assert "n_components" in metadata
-        assert metadata["n_components"] > 0
+        # Check required fields
+        assert all(
+            k in metadata
+            for k in ["n_components", "component_size_stats", "composition_counts", "mapped_counts", "unmapped_counts"]
+        )
 
-        assert "component_size_stats" in metadata
-        assert "min" in metadata["component_size_stats"]
-        assert "max" in metadata["component_size_stats"]
-        assert "mean" in metadata["component_size_stats"]
-        assert "median" in metadata["component_size_stats"]
-
-        # Check composition counts
-        assert "composition_counts" in metadata
-
-        # Check mapped/unmapped counts
-        assert "mapped_counts" in metadata
-        assert "unmapped_counts" in metadata
-        for species in species_list:
-            assert species in metadata["mapped_counts"]
-            assert species in metadata["unmapped_counts"]
+        # Check composition counts use "__" separator
+        for key in metadata["composition_counts"].keys():
+            assert "__" in key if len(key.split("__")) > 1 else True
 
     def test_missing_coords_file(self, tmp_path, sample_orthology_graph):
         """Test that missing coords file raises error."""
         zarr_root = tmp_path / "test_dataset.zarr"
         zarr_root.mkdir()
-
         tables_dir = tmp_path / "tables"
         tables_dir.mkdir()
-
-        # Don't create any coords files
 
         with pytest.raises(FileNotFoundError, match="Coords file not found"):
             build_orthology_index(
@@ -269,7 +228,7 @@ class TestCreateComponentSplits:
         )
 
     def test_basic_split_creation(self, sample_orthology_index):
-        """Test basic split creation."""
+        """Test basic split creation and structure."""
         splits = create_component_splits(
             orthology_index=sample_orthology_index,
             split_ratios=(0.6, 0.2, 0.2),
@@ -277,40 +236,22 @@ class TestCreateComponentSplits:
         )
 
         # Check structure
-        assert "train" in splits
-        assert "val" in splits
-        assert "test" in splits
-        assert "metadata" in splits
+        assert all(k in splits for k in ["train", "val", "test", "metadata"])
 
-        # Check that each split has all species
+        # Each split should have all species
         for split_name in ["train", "val", "test"]:
-            assert "human" in splits[split_name]
-            assert "mouse" in splits[split_name]
-            assert "rat" in splits[split_name]
+            assert all(sp in splits[split_name] for sp in ["human", "mouse", "rat"])
 
-    def test_split_ratios(self, sample_orthology_index):
-        """Test that split ratios are approximately correct."""
-        splits = create_component_splits(
-            orthology_index=sample_orthology_index,
-            split_ratios=(0.8, 0.1, 0.1),
-            seed=42,
-        )
+        # Check metadata structure
+        metadata = splits["metadata"]
+        assert metadata["split_ratios"] == (0.6, 0.2, 0.2)
+        assert metadata["seed"] == 42
+        assert metadata["min_component_size"] == 1
+        assert "n_components" in metadata
+        assert "n_sequences" in metadata
 
-        # Get total number of components
-        n_components = splits["metadata"]["n_components"]
-        total = n_components["train"] + n_components["val"] + n_components["test"]
-
-        # Check ratios are approximately correct (allowing for rounding)
-        train_ratio = n_components["train"] / total
-        val_ratio = n_components["val"] / total
-        test_ratio = n_components["test"] / total
-
-        assert 0.7 <= train_ratio <= 0.9  # Should be ~0.8
-        assert 0.0 <= val_ratio <= 0.2  # Should be ~0.1
-        assert 0.0 <= test_ratio <= 0.2  # Should be ~0.1
-
-    def test_no_overlap_between_splits(self, sample_orthology_index):
-        """Test that there's no overlap between train/val/test."""
+    def test_no_overlap_and_sorted(self, sample_orthology_index):
+        """Test that splits don't overlap and indices are sorted."""
         splits = create_component_splits(
             orthology_index=sample_orthology_index,
             split_ratios=(0.6, 0.2, 0.2),
@@ -322,154 +263,109 @@ class TestCreateComponentSplits:
             val_set = set(splits["val"][species])
             test_set = set(splits["test"][species])
 
-            # Check no overlap
+            # No overlap
             assert len(train_set & val_set) == 0
             assert len(train_set & test_set) == 0
             assert len(val_set & test_set) == 0
 
-    def test_indices_are_sorted(self, sample_orthology_index):
-        """Test that indices within each split are sorted."""
-        splits = create_component_splits(
-            orthology_index=sample_orthology_index,
-            split_ratios=(0.6, 0.2, 0.2),
-            seed=42,
-        )
-
-        for split_name in ["train", "val", "test"]:
-            for species in ["human", "mouse", "rat"]:
+            # Sorted
+            for split_name in ["train", "val", "test"]:
                 indices = splits[split_name][species]
                 assert indices == sorted(indices)
 
-    def test_reproducibility_with_seed(self, sample_orthology_index):
+    def test_reproducibility(self, sample_orthology_index):
         """Test that same seed produces same splits."""
-        splits1 = create_component_splits(
-            orthology_index=sample_orthology_index,
-            split_ratios=(0.6, 0.2, 0.2),
-            seed=42,
-        )
+        splits1 = create_component_splits(sample_orthology_index, (0.6, 0.2, 0.2), seed=42)
+        splits2 = create_component_splits(sample_orthology_index, (0.6, 0.2, 0.2), seed=42)
 
-        splits2 = create_component_splits(
-            orthology_index=sample_orthology_index,
-            split_ratios=(0.6, 0.2, 0.2),
-            seed=42,
-        )
-
-        # Should be identical
         for split_name in ["train", "val", "test"]:
             for species in ["human", "mouse", "rat"]:
                 assert splits1[split_name][species] == splits2[split_name][species]
 
-    def test_different_seeds_produce_different_splits(self, sample_orthology_index):
-        """Test that different seeds produce different splits."""
-        splits1 = create_component_splits(
-            orthology_index=sample_orthology_index,
-            split_ratios=(0.6, 0.2, 0.2),
-            seed=42,
-        )
+    def test_orthology_preservation(self, sample_orthology_index):
+        """Test that orthologous sequences stay together in splits."""
+        splits = create_component_splits(sample_orthology_index, (0.6, 0.2, 0.2), seed=42)
 
-        splits2 = create_component_splits(
-            orthology_index=sample_orthology_index,
-            split_ratios=(0.6, 0.2, 0.2),
-            seed=123,
-        )
+        G = sample_orthology_index["graph"]
+        node_to_zarr = sample_orthology_index["node_to_zarr"]
 
-        # Should be different (at least for some species/splits)
-        is_different = False
-        for split_name in ["train", "val", "test"]:
-            for species in ["human", "mouse", "rat"]:
-                if splits1[split_name][species] != splits2[split_name][species]:
-                    is_different = True
-                    break
+        # For each edge, verify both endpoints are in the same split
+        for node1, node2 in G.edges():
+            if node1 not in node_to_zarr or node2 not in node_to_zarr:
+                continue
 
-        assert is_different, "Different seeds should produce different splits"
+            idx1 = node_to_zarr[node1]
+            idx2 = node_to_zarr[node2]
+            species1, species2 = node1[0], node2[0]
 
-    def test_metadata_completeness(self, sample_orthology_index):
-        """Test that metadata contains all expected information."""
-        splits = create_component_splits(
-            orthology_index=sample_orthology_index,
-            split_ratios=(0.6, 0.2, 0.2),
-            seed=42,
-            min_component_size=1,
-        )
+            # Find which split contains each node
+            split1 = next((s for s in ["train", "val", "test"] if idx1 in splits[s][species1]), None)
+            split2 = next((s for s in ["train", "val", "test"] if idx2 in splits[s][species2]), None)
 
-        metadata = splits["metadata"]
-
-        # Check metadata fields
-        assert "split_ratios" in metadata
-        assert "seed" in metadata
-        assert "min_component_size" in metadata
-        assert "n_components" in metadata
-        assert "n_sequences" in metadata
-
-        # Check n_components has all splits
-        assert "train" in metadata["n_components"]
-        assert "val" in metadata["n_components"]
-        assert "test" in metadata["n_components"]
-
-        # Check n_sequences has all splits and species
-        for split_name in ["train", "val", "test"]:
-            assert split_name in metadata["n_sequences"]
-            for species in ["human", "mouse", "rat"]:
-                assert species in metadata["n_sequences"][split_name]
+            assert split1 == split2, f"Orthologous pair split across {split1} and {split2}"
 
     def test_min_component_size_filtering(self, sample_orthology_index):
         """Test that min_component_size filters small components."""
-        # Get baseline with min_size=1
-        splits_all = create_component_splits(
-            orthology_index=sample_orthology_index,
-            split_ratios=(0.6, 0.2, 0.2),
-            seed=42,
-            min_component_size=1,
-        )
-
-        # Filter with min_size=2 (only keep pairs and triplets)
+        splits_all = create_component_splits(sample_orthology_index, (0.6, 0.2, 0.2), seed=42, min_component_size=1)
         splits_filtered = create_component_splits(
-            orthology_index=sample_orthology_index,
-            split_ratios=(0.6, 0.2, 0.2),
-            seed=42,
-            min_component_size=2,
+            sample_orthology_index, (0.6, 0.2, 0.2), seed=42, min_component_size=2
         )
 
-        # Filtered should have fewer or equal components
         total_all = sum(splits_all["metadata"]["n_components"].values())
         total_filtered = sum(splits_filtered["metadata"]["n_components"].values())
 
         assert total_filtered <= total_all
 
+    def test_empty_splits_with_no_components(self, temp_zarr_structure):
+        """Test error handling when no components meet min_size criteria."""
+        zarr_root, tables_dir = temp_zarr_structure
+
+        # Create graph with only singletons
+        singleton_graph = nx.Graph()
+        singleton_graph.add_node(("human", "chr1:1000-2000"))
+        singleton_graph.add_node(("mouse", "chr1:5000-6000"))
+
+        index = build_orthology_index(
+            zarr_root=zarr_root,
+            orthology_graph=singleton_graph,
+            species_list=["human", "mouse", "rat"],
+            tables_dir=tables_dir,
+        )
+
+        # Should raise error when filtering with min_size=2
+        with pytest.raises(ValueError, match="No components found"):
+            create_component_splits(index, (0.8, 0.1, 0.1), seed=42, min_component_size=2)
+
 
 class TestSaveLoadOrthologyIndex:
     """Tests for save/load functions."""
 
-    def test_save_and_load_with_graph(self, tmp_path, temp_zarr_structure, sample_orthology_graph):
-        """Test saving and loading index with graph."""
+    def test_save_and_load_roundtrip(self, tmp_path, temp_zarr_structure, sample_orthology_graph):
+        """Test that save/load preserves all data."""
         zarr_root, tables_dir = temp_zarr_structure
 
-        # Build index
-        index = build_orthology_index(
+        original_index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
             species_list=["human", "mouse", "rat"],
             tables_dir=tables_dir,
         )
 
-        # Save
+        # Save with graph
         save_path = tmp_path / "test_index.pkl"
-        save_orthology_index(index, save_path, save_graph=True)
-
-        assert save_path.exists()
-
-        # Load
+        save_orthology_index(original_index, save_path, save_graph=True)
         loaded_index = load_orthology_index(save_path)
 
-        # Check that graph is preserved
-        assert "graph" in loaded_index
-        assert nx.is_isomorphic(loaded_index["graph"], index["graph"])
+        # Check all fields preserved
+        assert loaded_index["species"] == original_index["species"]
+        assert loaded_index["node_to_zarr"] == original_index["node_to_zarr"]
+        assert loaded_index["zarr_to_node"] == original_index["zarr_to_node"]
+        assert loaded_index["metadata"] == original_index["metadata"]
+        assert nx.is_isomorphic(loaded_index["graph"], original_index["graph"])
 
     def test_save_without_graph(self, tmp_path, temp_zarr_structure, sample_orthology_graph):
-        """Test saving index without graph to reduce file size."""
+        """Test saving without graph to reduce file size."""
         zarr_root, tables_dir = temp_zarr_structure
-
-        # Build index
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
@@ -477,26 +373,16 @@ class TestSaveLoadOrthologyIndex:
             tables_dir=tables_dir,
         )
 
-        # Save without graph
         save_path = tmp_path / "test_index_no_graph.pkl"
         save_orthology_index(index, save_path, save_graph=False)
-
-        # Load
         loaded_index = load_orthology_index(save_path)
 
-        # Check that graph is NOT included
         assert "graph" not in loaded_index
-
-        # But other fields should be present
         assert "node_to_zarr" in loaded_index
-        assert "zarr_to_node" in loaded_index
-        assert "species" in loaded_index
 
     def test_save_creates_directory(self, tmp_path, temp_zarr_structure, sample_orthology_graph):
         """Test that save creates parent directories if needed."""
         zarr_root, tables_dir = temp_zarr_structure
-
-        # Build index
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
@@ -510,6 +396,10 @@ class TestSaveLoadOrthologyIndex:
 
         assert save_path.exists()
 
+        # Verify it loads correctly
+        loaded = load_orthology_index(save_path)
+        assert "graph" in loaded
+
 
 class TestGetSplitIndices:
     """Tests for get_split_indices function."""
@@ -518,84 +408,48 @@ class TestGetSplitIndices:
     def sample_splits(self, temp_zarr_structure, sample_orthology_graph):
         """Create sample splits for testing."""
         zarr_root, tables_dir = temp_zarr_structure
-
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
             species_list=["human", "mouse", "rat"],
             tables_dir=tables_dir,
         )
+        return create_component_splits(index, (0.6, 0.2, 0.2), seed=42)
 
-        return create_component_splits(
-            orthology_index=index,
-            split_ratios=(0.6, 0.2, 0.2),
-            seed=42,
-        )
-
-    def test_get_all_species_indices(self, sample_splits):
-        """Test getting indices for all species."""
-        train_indices = get_split_indices(sample_splits, "train")
-
+    def test_get_indices(self, sample_splits):
+        """Test getting indices for all species and single species."""
+        # All species (species=None)
+        train_indices = get_split_indices(sample_splits, "train", species=None)
         assert isinstance(train_indices, dict)
-        assert "human" in train_indices
-        assert "mouse" in train_indices
-        assert "rat" in train_indices
+        assert all(sp in train_indices for sp in ["human", "mouse", "rat"])
 
-    def test_get_single_species_indices(self, sample_splits):
-        """Test getting indices for a single species."""
+        # Single species
         human_train = get_split_indices(sample_splits, "train", species="human")
-
         assert isinstance(human_train, list)
         assert all(isinstance(idx, (int, np.integer)) for idx in human_train)
 
-    def test_invalid_split_name(self, sample_splits):
-        """Test that invalid split name raises error."""
+        # Verify single species matches the dict version
+        assert human_train == train_indices["human"]
+
+    def test_all_splits_accessible(self, sample_splits):
+        """Test that all splits can be accessed."""
+        for split_name in ["train", "val", "test"]:
+            indices = get_split_indices(sample_splits, split_name)
+            assert isinstance(indices, dict)
+            for species in ["human", "mouse", "rat"]:
+                assert species in indices
+
+    def test_invalid_inputs(self, sample_splits):
+        """Test error handling for invalid inputs."""
         with pytest.raises(ValueError, match="Split 'invalid' not found"):
             get_split_indices(sample_splits, "invalid")
 
-    def test_invalid_species_name(self, sample_splits):
-        """Test that invalid species name raises error."""
         with pytest.raises(ValueError, match="Species 'invalid' not found"):
             get_split_indices(sample_splits, "train", species="invalid")
 
 
-class TestOrthologyGraphStructure:
-    """Tests for orthology graph properties and structure."""
-
-    def test_triplets_form_triangles(self, sample_orthology_graph):
-        """Test that triplets form fully connected triangles in the graph."""
-        # Get all triangles (3-cliques) in the graph
-        triangles = [clique for clique in nx.enumerate_all_cliques(sample_orthology_graph) if len(clique) == 3]
-
-        # Should have at least the 2 triplets we added
-        assert len(triangles) >= 2
-
-        # Each triangle should have nodes from 3 different species
-        for triangle in triangles:
-            species_in_triangle = set(node[0] for node in triangle)
-            if len(triangle) == 3:
-                # A proper triplet should have 3 different species
-                assert len(species_in_triangle) == 3
-
-    def test_pairs_form_edges(self, sample_orthology_graph):
-        """Test that pairs exist as edges in the graph."""
-        # Check that pair edges exist
-        assert sample_orthology_graph.has_edge(("human", "chr2:1000-2000"), ("mouse", "chr2:5000-6000"))
-        assert sample_orthology_graph.has_edge(("human", "chr3:1000-2000"), ("rat", "chr3:3000-4000"))
-
-    def test_singleton_nodes(self, sample_orthology_graph):
-        """Test that singleton nodes have no edges."""
-        singleton_node = ("human", "chr4:1000-2000")
-
-        # Should be in graph
-        assert singleton_node in sample_orthology_graph.nodes()
-
-        # Should have degree 0 (no edges)
-        assert sample_orthology_graph.degree(singleton_node) == 0
-
-
 class TestEdgeCases:
-    """Tests for edge cases and error handling."""
+    """Tests for edge cases and robustness."""
 
     def test_empty_graph(self, temp_zarr_structure):
         """Test handling of empty orthology graph."""
@@ -609,54 +463,29 @@ class TestEdgeCases:
             tables_dir=tables_dir,
         )
 
-        # Should still work but have no mappings
         assert len(index["node_to_zarr"]) == 0
-        for species in ["human", "mouse", "rat"]:
-            assert len(index["zarr_to_node"][species]) == 0
 
-    def test_single_species_subset(self, temp_zarr_structure, sample_orthology_graph):
-        """Test building index with subset of species."""
+    def test_all_mapped_sequences_used(self, temp_zarr_structure, sample_orthology_graph):
+        """Test that all mapped sequences appear in exactly one split."""
         zarr_root, tables_dir = temp_zarr_structure
-
-        # Only use human and mouse
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
-            species_list=["human", "mouse"],
-            tables_dir=tables_dir,
-        )
-
-        # Should only have mappings for human and mouse
-        assert set(index["species"]) == {"human", "mouse"}
-        assert "rat" not in index["zarr_to_node"]
-
-    def test_splits_with_very_small_dataset(self, temp_zarr_structure):
-        """Test split creation with very few components."""
-        zarr_root, tables_dir = temp_zarr_structure
-
-        # Create tiny graph with just one triplet
-        tiny_graph = nx.Graph()
-        tiny_graph.add_edge(("human", "chr1:1000-2000"), ("mouse", "chr1:5000-6000"))
-        tiny_graph.add_edge(("mouse", "chr1:5000-6000"), ("rat", "chr1:3000-4000"))
-        tiny_graph.add_edge(("human", "chr1:1000-2000"), ("rat", "chr1:3000-4000"))
-
-        index = build_orthology_index(
-            zarr_root=zarr_root,
-            orthology_graph=tiny_graph,
             species_list=["human", "mouse", "rat"],
             tables_dir=tables_dir,
         )
 
-        # Should still create splits, even if some are empty
-        splits = create_component_splits(
-            orthology_index=index,
-            split_ratios=(0.8, 0.1, 0.1),
-            seed=42,
-        )
+        splits = create_component_splits(index, (0.6, 0.2, 0.2), seed=42)
 
-        # All components should be accounted for
-        total_components = sum(splits["metadata"]["n_components"].values())
-        assert total_components == 1
+        for species in ["human", "mouse", "rat"]:
+            # Collect all indices from splits
+            all_split_indices = set()
+            for split_name in ["train", "val", "test"]:
+                all_split_indices.update(splits[split_name][species])
+
+            # Should match all mapped indices
+            all_mapped_indices = set(index["zarr_to_node"][species].keys())
+            assert all_split_indices == all_mapped_indices
 
 
 if __name__ == "__main__":

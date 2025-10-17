@@ -109,7 +109,7 @@ def build_orthology_index(
             "mean": float(np.mean(comp_sizes) if comp_sizes else 0),
             "median": float(np.median(comp_sizes) if comp_sizes else 0),
         },
-        "composition_counts": {k[0] + "__" + k[1]: int(v) for k, v in composition_counts.items()},
+        "composition_counts": {"__".join(k): int(v) for k, v in composition_counts.items()},
         "mapped_counts": mapped_counts,
         "unmapped_counts": unmapped_counts,
     }
