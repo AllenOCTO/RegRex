@@ -191,14 +191,17 @@ def log_batch(
     epoch: int,
     metrics: MetricsAccumulator,
     batch_time: float,
+    current_batch_size: int,
     wandb_run=None,
     rank: int = 0,
+    global_step: int | None = None,
 ):
     """Log batch-level metrics."""
     if rank != 0:
         return
 
-    throughput = metrics.get_total_samples() / batch_time if batch_time > 0 else 0
+    # Calculate throughput for current batch only
+    throughput = current_batch_size / batch_time if batch_time > 0 else 0
     avg_losses = metrics.get_average()
 
     if isinstance(avg_losses, dict):
@@ -209,12 +212,25 @@ def log_batch(
     logger.info(f"Epoch {epoch} [{batch_idx}/{total_batches}] {loss_str} | Throughput: {throughput:.2f} seqs/sec")
 
     if wandb_run:
-        log_dict = {"train/throughput": throughput, "epoch": epoch, "batch_idx": batch_idx}
+        # Calculate global step if not provided
+        step = global_step if global_step is not None else (epoch - 1) * total_batches + batch_idx
+
+        log_dict = {
+            "train/step": step,
+            "train/throughput": throughput,
+            "train/batch_time": batch_time,
+            "epoch": epoch,
+        }
+
         if isinstance(avg_losses, dict):
             for key, value in avg_losses.items():
-                log_dict[f"train/loss_{key}_step"] = value
+                metric_name = f"train/loss_{key}_batch"
+                log_dict[metric_name] = value
+            # Aggregate loss for overall trend
+            log_dict["train/loss_total_batch"] = sum(avg_losses.values()) / len(avg_losses)
         else:
-            log_dict["train/loss_step"] = avg_losses
+            log_dict["train/loss_batch"] = avg_losses
+
         wandb_run.log(log_dict)
 
 
@@ -247,11 +263,14 @@ def log_epoch(
     logger.info(f"  Throughput: {throughput:.2f} seqs/sec")
 
     if wandb_run:
-        log_dict = {f"{phase}/epoch_time": epoch_time, "epoch": epoch}
+        prefix = "train" if phase == "train" else "val"
+        log_dict = {"epoch": epoch, f"{prefix}/epoch_time": epoch_time, f"{prefix}/throughput": throughput}
+
         if isinstance(avg_losses, dict):
             for key, loss in avg_losses.items():
-                log_dict[f"{phase}/loss_{key}_epoch"] = loss
-            log_dict[f"{phase}/loss_total_epoch"] = total_loss
+                log_dict[f"{prefix}/loss_{key}_epoch"] = loss
+            log_dict[f"{prefix}/loss_total_epoch"] = total_loss
         else:
-            log_dict[f"{phase}/loss_epoch"] = avg_losses
+            log_dict[f"{prefix}/loss_epoch"] = avg_losses
+
         wandb_run.log(log_dict)

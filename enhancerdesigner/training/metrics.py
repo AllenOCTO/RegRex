@@ -13,10 +13,10 @@ class MetricsAccumulator:
         Args:
             keys: List of metric keys to track (e.g., species names or ['total'])
         """
-        
+
         self.keys = keys
-        self.losses = dict.fromkeys(keys, 0.0)
-        self.counts = dict.fromkeys(keys, 0)
+        self.losses = {k: 0.0 for k in keys}  # noqa: C420  bc dict.fromkeys() creates a dictionary where all keys point to the same object in memory.
+        self.counts = {k: 0 for k in keys}  # noqa: C420  bc dict.fromkeys() creates a dictionary where all keys point to the same object in memory.
         self.start_time = time.time()
 
     def update(self, key: str, loss: float, batch_size: int):
@@ -51,6 +51,6 @@ class MetricsAccumulator:
 
     def reset(self):
         """Reset all metrics."""
-        self.losses = dict.fromkeys(self.keys, 0.0)
-        self.counts = dict.fromkeys(self.keys, 0)
+        self.losses = {k: 0.0 for k in self.keys}  # noqa: C420  bc dict.fromkeys() creates a dictionary where all keys point to the same object in memory.
+        self.counts = {k: 0 for k in self.keys}  # noqa: C420  bc dict.fromkeys() creates a dictionary where all keys point to the same object in memory.
         self.start_time = time.time()

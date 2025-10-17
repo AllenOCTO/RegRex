@@ -91,7 +91,8 @@ class SequenceToFunctionTrainer:
         epoch: int,
         log_interval: int = 10,
         wandb_run=None,
-    ) -> float:
+        global_step: int | None = None,
+    ) -> tuple[float, int | None]:
         """
         Train for one epoch.
 
@@ -115,9 +116,11 @@ class SequenceToFunctionTrainer:
             self.optimizer.zero_grad()
 
             # Process batch based on mode
+            current_batch_size = 0
             if self.mode == "single":
                 loss = process_single_batch(batch_data, self.model, self.loss_fn, self.device)
-                metrics.update("total", loss.item(), batch_data["seq"].size(0))
+                current_batch_size = batch_data["seq"].size(0)
+                metrics.update("total", loss.item(), current_batch_size)
 
             elif self.mode == "multi":  # multi-species
                 specie_losses = process_multi_batch(
@@ -132,6 +135,7 @@ class SequenceToFunctionTrainer:
                 for specie, loss in specie_losses.items():
                     batch_size = batch_data[specie]["seq"].size(0)
                     metrics.update(specie, loss.item(), batch_size)
+                    current_batch_size += batch_size
 
                 # Aggregate losses
                 loss = aggregate_multispecie_losses(specie_losses, strategy="mean")
@@ -148,6 +152,7 @@ class SequenceToFunctionTrainer:
                 for specie, loss in specie_losses.items():
                     batch_size = batch_data[specie]["seq"].size(0)
                     metrics.update(specie, loss.item(), batch_size)
+                    current_batch_size += batch_size
 
                 loss = aggregate_multispecie_losses(specie_losses, strategy="mean")
 
@@ -176,6 +181,7 @@ class SequenceToFunctionTrainer:
             #     )
             self.optimizer.step()
 
+            global_step = global_step + 1 if global_step is not None else None
             # Logging
             if batch_idx % log_interval == 0:
                 log_batch(
@@ -184,8 +190,10 @@ class SequenceToFunctionTrainer:
                     epoch,
                     metrics,
                     time.time() - batch_start,
+                    current_batch_size,
                     wandb_run,
                     self.rank,
+                    global_step,
                 )
 
         # Epoch summary
@@ -195,16 +203,17 @@ class SequenceToFunctionTrainer:
         # Return average loss
         avg_losses = metrics.get_average()
         if isinstance(avg_losses, dict):
-            return sum(avg_losses.values()) / len(avg_losses)
-        return avg_losses
+            return sum(avg_losses.values()) / len(avg_losses), global_step
+        return avg_losses, global_step
 
     @torch.no_grad()
-    def validate(self, loader, wandb_run=None) -> float:
+    def validate(self, loader, epoch: int, wandb_run=None) -> float:
         """
         Validate on validation set.
 
         Args:
             loader: Validation DataLoader
+            epoch: Current epoch number
             wandb_run: WandB run object (optional)
 
         Returns:
@@ -265,7 +274,7 @@ class SequenceToFunctionTrainer:
 
         # Log validation summary
         val_time = time.time() - val_start
-        log_epoch(0, metrics, val_time, "val", wandb_run, self.rank)  # epoch=0 for val
+        log_epoch(epoch, metrics, val_time, "val", wandb_run, self.rank)
 
         # Return average loss
         avg_losses = metrics.get_average()

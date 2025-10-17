@@ -251,9 +251,9 @@ def create_loss_fn(
     loss_type: Literal["poisson", "mse"] = "poisson",
     mode: Literal["single", "multi", "multi_all_heads", "multi_cross_species"] = "single",
     species_list: list[str] | None = None,
-    conservation_weight_mode: str = "adaptive",
-    conservation_threshold: float = 60.0,
-    conservation_temperature: float = 10.0,
+    conservation_weight_mode: str | None = "adaptive",
+    conservation_threshold: float | None = 60.0,
+    conservation_temperature: float | None = 10.0,
 ) -> nn.Module:
     """
     Factory function to create loss function.

@@ -1,9 +1,8 @@
 # @package _global_
 # Single specie baseline
 experiment:
-  mode: single_specie
+  mode: single
   species: Homo_sapiens 
-  use_conservation_weighting: false
 
 data:
   batch_size: 16

@@ -96,7 +96,11 @@ def main(cfg: DictConfig):
                 wandb_kwargs["entity"] = cfg.wandb.entity
 
             wandb_run = wandb.init(**wandb_kwargs)
-            logger.info(f"WandB initialized: {wandb_run.url}")
+            # Step series (x-axes)
+            wandb.define_metric("epoch")  # for epoch-level summaries
+            wandb.define_metric("train/step")  # for batch-level training logs
+
+            # Define step series - we'll handle the association in the logging code
 
     # Log version info
     if rank == 0:
@@ -186,23 +190,33 @@ def main(cfg: DictConfig):
     # Create loss function
     loss_fn = create_loss_fn(
         loss_type=cfg.train.loss_type,
-        weight_mode=cfg.train.get("conservation_weight_mode", "adaptive"),
-        threshold=cfg.train.get("conservation_threshold", 60.0),
-        temperature=cfg.train.get("conservation_temperature", 10.0),
+        conservation_weight_mode=None
+        if experiment_mode in ["single", "multi"]
+        else cfg.train.get("conservation_weight_mode", "adaptive"),
+        conservation_threshold=None
+        if experiment_mode in ["single", "multi"]
+        else cfg.train.get("conservation_threshold", 60.0),
+        conservation_temperature=None
+        if experiment_mode in ["single", "multi"]
+        else cfg.train.get("conservation_temperature", 10.0),
     )
 
     if rank == 0:
         logger.info(f"Loss function: {loss_fn.__class__.__name__}")
 
+    # get number of output tracks from the dataset
+    if experiment_mode == "single":
+        num_tracks = len(train_loader.dataset.celltype_names)
+        logger.debug(f"Number of output tracks: {num_tracks}")
+    else:
+        num_tracks = [len(train_loader.datasets[specie].celltype_names) for specie in species_list]
+        logger.debug(f"Model heads: {num_tracks}")
+
     # Create model
     model = create_model(
-        num_tracks=cfg.model.num_tracks,
-        dim=cfg.model.dim,
-        depth=cfg.model.depth,
-        heads=cfg.model.heads,
-        target_length=cfg.model.target_length,
-        dropout_rate=cfg.model.dropout_rate,
-        use_checkpointing=cfg.model.use_checkpointing,
+        num_tracks=num_tracks,
+        species_list=species_list,
+        **cfg.model,
     )
     model = model.to(device)
 
@@ -243,6 +257,7 @@ def main(cfg: DictConfig):
     if rank == 0:
         logger.info("Starting training...")
 
+    global_step = 0
     # Training loop
     for epoch in range(1, cfg.train.num_epochs + 1):
         # Set epoch for distributed sampler
@@ -252,15 +267,16 @@ def main(cfg: DictConfig):
                 train_loader.dataset.set_epoch(epoch)
 
         # Train
-        train_loss = trainer.train_epoch(
+        train_loss, global_step = trainer.train_epoch(
             train_loader,
             epoch,
             log_interval=cfg.train.log_interval,
             wandb_run=wandb_run,
+            global_step=global_step,
         )
 
         # Validate
-        val_loss = trainer.validate(val_loader, wandb_run=wandb_run)
+        val_loss = trainer.validate(val_loader, epoch, wandb_run=wandb_run)
 
         # Save checkpoint
         if rank == 0 and epoch % cfg.train.save_every == 0:
