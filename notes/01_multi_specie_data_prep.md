@@ -174,6 +174,10 @@ uv run python scripts/test_pipeline_config.py conf/preprocess/pipeline/3species_
 # Non-overlapping windows
 bash scripts/prepare_multi_species_data.sh conf/preprocess/pipeline/3species_nonoverlap.yaml 2>&1 | 
   tee /data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/pipeline.log
+
+# Overlapping windows
+bash scripts/prepare_multi_species_data.sh conf/preprocess/pipeline/3species_overlap.yaml 2>&1 | 
+  tee /data/datasets/sequence_models/alignments/3species_196kb_overlap/pipeline.log
 ```
 
 The pipeline will:
@@ -297,56 +301,56 @@ cd ~/github/EnhancerDesigner
 uv run python scripts/generate_zarr_config.py
 ```
 
-This creates a zarr build config at `conf/preprocess/full_build.yaml`.
+This creates a zarr build config at `conf/preprocess/non_overlap_build.yaml`.
 
 <details>
 <summary>Example output of Zarr config generation</summary>
 
 ```console
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | Homo_sapiens: 60 cell types
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | Macaca_mulatta: 58 cell types
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | Callithrix_jacchus: 56 cell types
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | CONFIG SUMMARY
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | Saved config to: conf/preprocess/full_build.yaml
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | Total species: 3
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | CELL TYPE ANALYSIS
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | Total unique cell types: 61
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | Cell type overlap patterns:
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | --------------------------------------------------------------------------------
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   All 3 species                           :  53 cell types
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens + Macaca_mulatta           :   4 cell types
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens + Callithrix_jacchus       :   2 cell types
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Macaca_mulatta + Callithrix_jacchus     :   1 cell types
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens                            :   1 cell types
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | Conserved cell types (n=53):
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | --------------------------------------------------------------------------------
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • AMY-SLEA-BNST_GABA
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • Astrocyte
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • BAM
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • BF_SKOR1_Glut
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • COP
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • Endo
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • Ependymal
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • GPe-NDB-SI_LHX6-LHX8-GBX1_GABA
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • GPe_MEIS2-SOX6_GABA
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • GPe_SOX6-CTXND1_GABA
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   ... and 43 more
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | Species-specific cell types:
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | --------------------------------------------------------------------------------
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens        :   1 unique cell types
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |     • B_cells
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Macaca_mulatta      :   0 unique cell types
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Callithrix_jacchus  :   0 unique cell types
-2025-10-15 00:31:56 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Homo_sapiens: 60 cell types
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Macaca_mulatta: 58 cell types
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Callithrix_jacchus: 56 cell types
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | CONFIG SUMMARY
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Saved config to: conf/preprocess/non_overlap_build.yaml
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Total species: 3
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | CELL TYPE ANALYSIS
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Total unique cell types: 61
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Cell type overlap patterns:
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | --------------------------------------------------------------------------------
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   All 3 species                           :  53 cell types
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens + Macaca_mulatta           :   4 cell types
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens + Callithrix_jacchus       :   2 cell types
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Macaca_mulatta + Callithrix_jacchus     :   1 cell types
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens                            :   1 cell types
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Conserved cell types (n=53):
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | --------------------------------------------------------------------------------
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • AMY-SLEA-BNST_GABA
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • Astrocyte
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • BAM
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • BF_SKOR1_Glut
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • COP
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • Endo
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • Ependymal
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • GPe-NDB-SI_LHX6-LHX8-GBX1_GABA
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • GPe_MEIS2-SOX6_GABA
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • GPe_SOX6-CTXND1_GABA
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   ... and 43 more
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Species-specific cell types:
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | --------------------------------------------------------------------------------
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens        :   1 unique cell types
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |     • B_cells
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Macaca_mulatta      :   0 unique cell types
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Callithrix_jacchus  :   0 unique cell types
+2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
 ```
 
 </details>
@@ -355,7 +359,7 @@ This creates a zarr build config at `conf/preprocess/full_build.yaml`.
 
 ```bash
 # Full dataset
-uv run python -m enhancerdesigner.data.zarr_build preprocess=full_build
+uv run python -m enhancerdesigner.data.zarr_build preprocess=non_overlap_build
 ```
 
 Because the calJac4 chromosomes in HAL are different than in fasta, I need to also remap the graph.
@@ -366,6 +370,14 @@ uv run python scripts/remap_orthology_graph.py \
   --mapping-file /data/datasets/sequence_models/genomes/calJac4_hal_to_fasta_mapping.tsv \
   --species Callithrix_jacchus \
   --output-graph /data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/results/orthology_graph_remapped.pkl
+```
+
+```bash
+uv run python scripts/remap_orthology_graph.py \
+  --input-graph /data/datasets/sequence_models/alignments/3species_196kb_overlap/results/orthology_graph.pkl \
+  --mapping-file /data/datasets/sequence_models/genomes/calJac4_hal_to_fasta_mapping.tsv \
+  --species Callithrix_jacchus \
+  --output-graph /data/datasets/sequence_models/alignments/3species_196kb_overlap/results/orthology_graph_remapped.pkl
 ```
 
 <details>
@@ -408,10 +420,24 @@ uv run python scripts/remap_orthology_graph.py \
 
 ### 4. Build orthology index and splits
 
+For non-overlapping dataset:
+
 ```bash
 uv run python scripts/build_orthology_index.py \
   --zarr-root /scratch1/basal_ganglia/dataset.zarr \
   --orthology-graph /data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/results/orthology_graph_remapped.pkl \
+  --species Homo_sapiens Macaca_mulatta Callithrix_jacchus \
+  --output-dir /scratch1/basal_ganglia/index \
+  --split-ratios 0.8 0.1 0.1 \
+  --seed 42
+```
+
+And for overlapping dataset:
+
+```bash
+uv run python scripts/build_orthology_index.py \
+  --zarr-root /scratch1/basal_ganglia_overlap/dataset.zarr \
+  --orthology-graph /data/datasets/sequence_models/alignments/3species_196kb_overlap/results/orthology_graph_remapped.pkl \
   --species Homo_sapiens Macaca_mulatta Callithrix_jacchus \
   --output-dir /scratch1/basal_ganglia/index \
   --split-ratios 0.8 0.1 0.1 \
@@ -494,6 +520,20 @@ This creates train/val/test splits that respect orthology relationships.
 
 </details>
 
+
+Create a toy version for quick experiments:
+
+```bash
+uv run python scripts/create_tiny_dataset.py \
+  --zarr-root /scratch1/basal_ganglia/dataset.zarr/ \
+  --output-root /scratch1/basal_ganglia_toy/dataset.zarr \
+  --samples-per-specie 100 \
+  --species Homo_sapiens Macaca_mulatta Callithrix_jacchus -\
+  -index-dir /scratch1/basal_ganglia/index/ \
+  --output-index-dir /scratch1/basal_ganglia_toy/index/ \
+  --tables-dir /scratch1/basal_ganglia/tables/
+```
+
 ## Design Notes
 
 ### Window size choice
@@ -502,6 +542,8 @@ We use **196kb windows** (rather than 1MB used in original Enformer):
 
 - **Original Enformer/Basenji**: Used 1MB windows primarily to create bipartite graphs that prevent similar sequences from appearing in both training (mouse) and test (human) sets
 - **Our approach**: I want similar sequences during training to improve cross-species learning (potentially). Need to test it first, w/o a simpler case on non-overlapping windows.
+
+Since I started I diverged into not arranging the batches based on homology of sequences, but I still need the similarity of the sequences to include in training. If that proves not to be beneficial, I can always revert to a more traditional approach.
 
 ### Non-overlapping vs overlapping
 
@@ -513,9 +555,8 @@ We use **196kb windows** (rather than 1MB used in original Enformer):
 
 **Overlapping** (for example, 50% overlap, 98kb step):
 
-- Increases training data (~75k sequences per species)
+- Increases training data (~30k sequences per species)
 - Requires careful handling of within-species overlaps in train/test splits
 - More complex but may improve model performance
 
-Start with non-overlapping windows, then experiment with overlaps if needed.
 

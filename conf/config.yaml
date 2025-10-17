@@ -2,7 +2,7 @@ defaults:
   - data: toy
   - model: enformer
   - train: base
-  - experiment: multi_head
+  - experiment: single_specie
   - optional preprocess: null
   - override hydra/job_logging: custom # log hydra to a file, keep pretty logging in console
   - _self_
