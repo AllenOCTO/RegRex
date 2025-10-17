@@ -425,14 +425,9 @@ def write_species(
     g = root.require_group(name)
     comp = Blosc(cname="zstd", clevel=5, shuffle=2)
 
-    if store_seq_onehot:
-        seq_shape = (N, L, 4)
-        seq_dtype = "float32"
-        seq_chunks = (B, L, 4)
-    else:
-        seq_shape = (N, L, 1)  # Add dimension for consistency
-        seq_dtype = "uint8"
-        seq_chunks = (B, L, 1)  # Add dimension for consistency
+    seq_shape: tuple[int, ...] = (N, L, 4) if store_seq_onehot else (N, L)
+    seq_chunks: tuple[int, ...] = (B, L, 4) if store_seq_onehot else (B, L)
+    seq_dtype = "float32" if store_seq_onehot else "uint8"
 
     # Remove existing datasets if present
     if "seq" in g:
