@@ -1,24 +1,15 @@
 """
 Multi-mode Enformer training with DDP support.
 
-Supports:
-- Single-specie training
-- Multi-specie with multi-head (no conservation weighting)
-- Multi-specie with multi-head + conservation weighting
-
 Usage:
     # Single GPU:
     python enhancerdesigner/train.py experiment=single_specie
 
     # Multi-GPU (4 GPUs):
     torchrun --nproc_per_node=4 enhancerdesigner/train.py experiment=multi_specie
-
-    # With conservation weighting:
-    python enhancerdesigner/train.py experiment=multi_specie_conservation
 """
 
 import os
-import time
 from pathlib import Path
 
 import hydra
@@ -32,11 +23,9 @@ from enhancerdesigner.data.zarr_dataset import (
     create_multispecie_random_dataloader,
     create_single_specie_dataloader,
 )
-from enhancerdesigner.losses import (
-    aggregate_multispecie_losses,
-    create_loss_fn,
-)
+from enhancerdesigner.losses import create_loss_fn
 from enhancerdesigner.models.enformer_wrapper import create_model
+from enhancerdesigner.training.trainer import SequenceToFunctionTrainer
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.versioning import log_version_info
 
@@ -76,309 +65,17 @@ def cleanup_ddp(is_distributed):
         dist.destroy_process_group()
 
 
-def train_epoch_single_specie(
-    model,
-    loader,
-    loss_fn,
-    optimizer,
-    device,
-    rank,
-    epoch,
-    log_interval=10,
-    wandb_run=None,
-):
-    """Train one epoch for single-specie mode."""
-    model.train()
-
-    total_loss = 0
-    total_samples = 0
-    epoch_start = time.time()
-
-    for batch_idx, batch in enumerate(loader):
-        batch_start = time.time()
-
-        # Move to device
-        seq = batch["seq"].to(device, non_blocking=True)
-        target = batch["target"].to(device, non_blocking=True)
-        mask = batch["mask"].to(device, non_blocking=True)
-
-        # Forward pass
-        optimizer.zero_grad()
-        output = model(seq)
-
-        # Compute loss
-        loss = loss_fn(output, target, mask)
-
-        # Backward pass
-        loss.backward()
-        optimizer.step()
-
-        # Accumulate stats
-        batch_size = seq.size(0)
-        total_loss += loss.item() * batch_size
-        total_samples += batch_size
-
-        # Logging
-        if rank == 0 and (batch_idx % log_interval == 0):
-            batch_time = time.time() - batch_start
-            throughput = batch_size / batch_time
-
-            logger.info(
-                f"Epoch {epoch} [{batch_idx}/{len(loader)}] "
-                f"Loss: {loss.item():.4f} | "
-                f"Throughput: {throughput:.2f} seqs/sec"
-            )
-
-            if wandb_run:
-                wandb_run.log(
-                    {
-                        "train/loss_step": loss.item(),
-                        "train/throughput": throughput,
-                        "epoch": epoch,
-                        "batch_idx": batch_idx,
-                    }
-                )
-
-    epoch_time = time.time() - epoch_start
-    avg_loss = total_loss / total_samples
-
-    if rank == 0:
-        logger.info(f"Epoch {epoch} Summary:")
-        logger.info(f"  Avg Loss: {avg_loss:.4f}")
-        logger.info(f"  Epoch Time: {epoch_time:.2f}s")
-        logger.info(f"  Throughput: {total_samples / epoch_time:.2f} seqs/sec")
-
-        if wandb_run:
-            wandb_run.log(
-                {
-                    "train/loss_epoch": avg_loss,
-                    "train/epoch_time": epoch_time,
-                    "epoch": epoch,
-                }
-            )
-
-    return avg_loss
-
-
-def train_epoch_multispecie(
-    model,
-    loader,
-    loss_fn,
-    optimizer,
-    device,
-    rank,
-    epoch,
-    species_list,
-    use_conservation_weighting=False,
-    log_interval=10,
-    wandb_run=None,
-):
-    """Train one epoch for multi-specie mode."""
-    model.train()
-
-    total_losses = dict.fromkeys(species_list, 0.0)
-    total_samples = dict.fromkeys(species_list, 0)
-    epoch_start = time.time()
-
-    for batch_idx, bundled_batch in enumerate(loader):
-        batch_start = time.time()
-
-        optimizer.zero_grad()
-
-        # Process each specie
-        specie_losses = {}
-
-        for specie in species_list:
-            if specie not in bundled_batch:
-                continue
-
-            batch = bundled_batch[specie]
-
-            # Move to device
-            seq = batch["seq"].to(device, non_blocking=True)
-            target = batch["target"].to(device, non_blocking=True)
-            mask = batch["mask"].to(device, non_blocking=True)
-
-            # Forward pass
-            output = model(seq)[specie]  # Get specie-specific head output
-
-            # Compute loss (with or without conservation weighting)
-            if use_conservation_weighting and "similarity" in batch:
-                similarity = batch["similarity"].to(device, non_blocking=True)
-                loss = loss_fn(output, target, mask, similarity)
-            else:
-                loss = loss_fn(output, target, mask)
-
-            specie_losses[specie] = loss
-
-            # Accumulate stats
-            batch_size = seq.size(0)
-            total_losses[specie] += loss.item() * batch_size
-            total_samples[specie] += batch_size
-
-        # Aggregate losses across species
-        total_loss = aggregate_multispecie_losses(specie_losses, strategy="mean")
-
-        # Backward pass
-        total_loss.backward()
-        optimizer.step()
-
-        # Logging
-        if rank == 0 and (batch_idx % log_interval == 0):
-            batch_time = time.time() - batch_start
-            total_batch_size = sum(total_samples.values())
-            throughput = total_batch_size / batch_time if total_batch_size > 0 else 0
-
-            loss_str = " | ".join([f"{s}: {l.item():.4f}" for s, l in specie_losses.items()])
-            logger.info(
-                f"Epoch {epoch} [{batch_idx}/{len(loader)}] "
-                f"{loss_str} | Total: {total_loss.item():.4f} | "
-                f"Throughput: {throughput:.2f} seqs/sec"
-            )
-
-            if wandb_run:
-                log_dict = {
-                    "train/loss_total_step": total_loss.item(),
-                    "train/throughput": throughput,
-                    "epoch": epoch,
-                }
-                for specie, loss in specie_losses.items():
-                    log_dict[f"train/loss_{specie}_step"] = loss.item()
-                wandb_run.log(log_dict)
-
-    epoch_time = time.time() - epoch_start
-
-    # Compute average losses per specie
-    avg_losses = {}
-    for specie in species_list:
-        if total_samples[specie] > 0:
-            avg_losses[specie] = total_losses[specie] / total_samples[specie]
-
-    avg_total_loss = sum(avg_losses.values()) / len(avg_losses) if avg_losses else 0
-
-    if rank == 0:
-        logger.info(f"Epoch {epoch} Summary:")
-        for specie, loss in avg_losses.items():
-            logger.info(f"  {specie} Avg Loss: {loss:.4f}")
-        logger.info(f"  Total Avg Loss: {avg_total_loss:.4f}")
-        logger.info(f"  Epoch Time: {epoch_time:.2f}s")
-
-        if wandb_run:
-            log_dict = {
-                "train/loss_total_epoch": avg_total_loss,
-                "train/epoch_time": epoch_time,
-                "epoch": epoch,
-            }
-            for specie, loss in avg_losses.items():
-                log_dict[f"train/loss_{specie}_epoch"] = loss
-            wandb_run.log(log_dict)
-
-    return avg_total_loss
-
-
-@torch.no_grad()
-def validate_single_specie(model, loader, loss_fn, device, rank, wandb_run=None):
-    """Validate for single-specie mode."""
-    model.eval()
-
-    total_loss = 0
-    total_samples = 0
-
-    for batch in loader:
-        seq = batch["seq"].to(device, non_blocking=True)
-        target = batch["target"].to(device, non_blocking=True)
-        mask = batch["mask"].to(device, non_blocking=True)
-
-        output = model(seq)
-        loss = loss_fn(output, target, mask)
-
-        batch_size = seq.size(0)
-        total_loss += loss.item() * batch_size
-        total_samples += batch_size
-
-    avg_loss = total_loss / total_samples
-
-    if rank == 0:
-        logger.info(f"Validation Loss: {avg_loss:.4f}")
-
-        if wandb_run:
-            wandb_run.log({"val/loss": avg_loss})
-
-    return avg_loss
-
-
-@torch.no_grad()
-def validate_multispecie(
-    model,
-    loader,
-    loss_fn,
-    device,
-    rank,
-    species_list,
-    use_conservation_weighting=False,
-    wandb_run=None,
-):
-    """Validate for multi-specie mode."""
-    model.eval()
-
-    total_losses = dict.fromkeys(species_list, 0.0)
-    total_samples = dict.fromkeys(species_list, 0)
-
-    for bundled_batch in loader:
-        for specie in species_list:
-            if specie not in bundled_batch:
-                continue
-
-            batch = bundled_batch[specie]
-
-            seq = batch["seq"].to(device, non_blocking=True)
-            target = batch["target"].to(device, non_blocking=True)
-            mask = batch["mask"].to(device, non_blocking=True)
-
-            output = model(seq)[specie]
-
-            if use_conservation_weighting and "similarity" in batch:
-                similarity = batch["similarity"].to(device, non_blocking=True)
-                loss = loss_fn(output, target, mask, similarity)
-            else:
-                loss = loss_fn(output, target, mask)
-
-            batch_size = seq.size(0)
-            total_losses[specie] += loss.item() * batch_size
-            total_samples[specie] += batch_size
-
-    # Compute averages
-    avg_losses = {}
-    for specie in species_list:
-        if total_samples[specie] > 0:
-            avg_losses[specie] = total_losses[specie] / total_samples[specie]
-
-    avg_total_loss = sum(avg_losses.values()) / len(avg_losses) if avg_losses else 0
-
-    if rank == 0:
-        logger.info("Validation Summary:")
-        for specie, loss in avg_losses.items():
-            logger.info(f"  {specie}: {loss:.4f}")
-        logger.info(f"  Total: {avg_total_loss:.4f}")
-
-        if wandb_run:
-            log_dict = {"val/loss_total": avg_total_loss}
-            for specie, loss in avg_losses.items():
-                log_dict[f"val/loss_{specie}"] = loss
-            wandb_run.log(log_dict)
-
-    return avg_total_loss
-
-
 @hydra.main(version_base=None, config_path="../conf", config_name="config")
 def main(cfg: DictConfig):
     # Setup DDP
     rank, world_size, local_rank, is_distributed = setup_ddp()
+    device = torch.device(f"cuda:{local_rank}")
 
-    # Determine experiment mode
-    experiment_mode = cfg.experiment.mode  # "single_specie" or "multi_specie"
+    # Parse experiment config
+    experiment_mode = cfg.experiment.mode
     species_list = cfg.experiment.species if isinstance(cfg.experiment.species, list) else [cfg.experiment.species]
-    use_conservation = cfg.experiment.get("use_conservation_weighting", False)
+    # sort species list for consistency
+    species_list = sorted(species_list)
 
     # Initialize wandb (rank 0 only)
     wandb_run = None
@@ -390,15 +87,11 @@ def main(cfg: DictConfig):
             wandb.login(key=wandb_api_key)
 
             exp_name = f"{experiment_mode}_{'_'.join(species_list)}"
-            if use_conservation:
-                exp_name += "_conservation"
-
             wandb_kwargs = {
                 "project": cfg.wandb.project,
                 "config": OmegaConf.to_container(cfg, resolve=True),
                 "name": exp_name,
             }
-
             if cfg.wandb.get("entity"):
                 wandb_kwargs["entity"] = cfg.wandb.entity
 
@@ -414,14 +107,11 @@ def main(cfg: DictConfig):
         logger.info("=" * 80)
         logger.info(f"Experiment: {experiment_mode}")
         logger.info(f"Species: {species_list}")
-        logger.info(f"Conservation weighting: {use_conservation}")
         logger.info(f"DDP: rank={rank}, world_size={world_size}, distributed={is_distributed}")
 
-    device = torch.device(f"cuda:{local_rank}")
-
-    # Create dataloaders based on mode
-    if experiment_mode == "single_specie":
-        assert len(species_list) == 1, "Single specie mode requires exactly one specie"
+    # Create dataloaders
+    if experiment_mode == "single":
+        assert len(species_list) == 1, "Single mode requires exactly one species"
         specie = species_list[0]
 
         train_loader = create_single_specie_dataloader(
@@ -450,7 +140,7 @@ def main(cfg: DictConfig):
             world_size=world_size,
         )
 
-    elif experiment_mode == "multi_specie":
+    elif experiment_mode == "multi" or experiment_mode == "multi_all_heads":
         train_loader = create_multispecie_random_dataloader(
             zarr_root=Path(cfg.data.zarr_root),
             index_dir=Path(cfg.data.index_dir),
@@ -478,9 +168,15 @@ def main(cfg: DictConfig):
             world_size=world_size,
             seed=cfg.data.get("seed", 42),
         )
-
+    elif experiment_mode == "multi_cross_species":
+        # TODO: here we need each sequence to have targets from equivalent regions in all available species; needs the data loader to be reworked
+        msg = "multi_cross_species mode not implemented yet."
+        logger.error(msg)
+        raise NotImplementedError(msg)
     else:
-        raise ValueError(f"Unknown experiment mode: {experiment_mode}")
+        msg = f"Unknown experiment mode: {experiment_mode}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     if rank == 0:
         logger.info("Dataloaders created:")
@@ -490,7 +186,6 @@ def main(cfg: DictConfig):
     # Create loss function
     loss_fn = create_loss_fn(
         loss_type=cfg.train.loss_type,
-        use_conservation_weighting=use_conservation,
         weight_mode=cfg.train.get("conservation_weight_mode", "adaptive"),
         threshold=cfg.train.get("conservation_threshold", 60.0),
         temperature=cfg.train.get("conservation_temperature", 10.0),
@@ -532,6 +227,20 @@ def main(cfg: DictConfig):
 
     if rank == 0:
         logger.info(f"Optimizer: Adam (lr={cfg.train.learning_rate})")
+
+    # Create trainer
+    trainer = SequenceToFunctionTrainer(
+        model=model,
+        optimizer=optimizer,
+        loss_fn=loss_fn,
+        device=device,
+        rank=rank,
+        mode=experiment_mode,
+        species_list=species_list,
+        is_distributed=is_distributed,
+    )
+
+    if rank == 0:
         logger.info("Starting training...")
 
     # Training loop
@@ -543,77 +252,26 @@ def main(cfg: DictConfig):
                 train_loader.dataset.set_epoch(epoch)
 
         # Train
-        if experiment_mode == "single_specie":
-            train_loss = train_epoch_single_specie(
-                model,
-                train_loader,
-                loss_fn,
-                optimizer,
-                device,
-                rank,
-                epoch,
-                log_interval=cfg.train.log_interval,
-                wandb_run=wandb_run,
-            )
-        else:
-            train_loss = train_epoch_multispecie(
-                model,
-                train_loader,
-                loss_fn,
-                optimizer,
-                device,
-                rank,
-                epoch,
-                species_list,
-                use_conservation_weighting=use_conservation,
-                log_interval=cfg.train.log_interval,
-                wandb_run=wandb_run,
-            )
+        train_loss = trainer.train_epoch(
+            train_loader,
+            epoch,
+            log_interval=cfg.train.log_interval,
+            wandb_run=wandb_run,
+        )
 
         # Validate
-        if experiment_mode == "single_specie":
-            val_loss = validate_single_specie(
-                model,
-                val_loader,
-                loss_fn,
-                device,
-                rank,
-                wandb_run,
-            )
-        else:
-            val_loss = validate_multispecie(
-                model,
-                val_loader,
-                loss_fn,
-                device,
-                rank,
-                species_list,
-                use_conservation_weighting=use_conservation,
-                wandb_run=wandb_run,
-            )
+        val_loss = trainer.validate(val_loader, wandb_run=wandb_run)
 
-        # Save checkpoint (rank 0 only)
+        # Save checkpoint
         if rank == 0 and epoch % cfg.train.save_every == 0:
-            checkpoint_dir = Path(cfg.train.checkpoint_dir)
-            checkpoint_dir.mkdir(parents=True, exist_ok=True)
-
-            checkpoint_path = checkpoint_dir / f"checkpoint_epoch{epoch}.pt"
-
-            model_state = model.module.state_dict() if is_distributed else model.state_dict()
-
-            torch.save(
-                {
-                    "epoch": epoch,
-                    "model_state_dict": model_state,
-                    "optimizer_state_dict": optimizer.state_dict(),
-                    "train_loss": train_loss,
-                    "val_loss": val_loss,
-                    "config": OmegaConf.to_container(cfg, resolve=True),
-                },
-                checkpoint_path,
+            checkpoint_path = Path(cfg.train.checkpoint_dir) / f"checkpoint_epoch{epoch}.pt"
+            trainer.save_checkpoint(
+                epoch=epoch,
+                checkpoint_path=checkpoint_path,
+                train_loss=train_loss,
+                val_loss=val_loss,
+                config=OmegaConf.to_container(cfg, resolve=True),
             )
-
-            logger.info(f"Saved checkpoint to {checkpoint_path}")
 
     # Cleanup
     cleanup_ddp(is_distributed)

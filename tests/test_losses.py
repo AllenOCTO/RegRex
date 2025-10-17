@@ -1,122 +1,19 @@
 """
 Test suite for losses.py module.
 
-Tests all loss functions, conservation weighting, and multi-species aggregation.
+Tests all loss functions for Modes 1-3.
 """
 
 import pytest
 import torch
 
 from enhancerdesigner.losses import (
-    ConservationWeightedLoss,
     MSELoss,
+    MultiHeadConservationLoss,
     PoissonLoss,
     aggregate_multispecie_losses,
-    compute_conservation_weight,
     create_loss_fn,
 )
-
-
-class TestComputeConservationWeight:
-    """Test conservation weight computation function."""
-
-    def test_adaptive_mode_high_similarity(self):
-        """Test adaptive mode with high similarity scores."""
-        # High similarity (>60%) should give weights close to 1.0
-        similarity = torch.tensor([[70.0, 80.0], [90.0, 95.0]])
-        weights = compute_conservation_weight(similarity, mode="adaptive", threshold=60.0)
-
-        assert weights.shape == (2,)
-        assert torch.all(weights > 0.8), f"Expected weights > 0.8, got {weights}"
-        assert torch.all(weights <= 1.0), f"Expected weights <= 1.0, got {weights}"
-
-    def test_adaptive_mode_low_similarity(self):
-        """Test adaptive mode with low similarity scores."""
-        # Low similarity (<60%) should give weights close to 0.1
-        similarity = torch.tensor([[30.0, 40.0], [20.0, 35.0]])
-        weights = compute_conservation_weight(similarity, mode="adaptive", threshold=60.0)
-
-        assert weights.shape == (2,)
-        assert torch.all(weights >= 0.1), f"Expected weights >= 0.1, got {weights}"
-        assert torch.all(weights < 0.5), f"Expected weights < 0.5, got {weights}"
-
-    def test_adaptive_mode_mixed_similarity(self):
-        """Test adaptive mode with mixed similarity scores."""
-        similarity = torch.tensor([[70.0, 80.0], [30.0, 40.0], [90.0, 95.0]])
-        weights = compute_conservation_weight(similarity, mode="adaptive", threshold=60.0)
-
-        assert weights.shape == (3,)
-        # High similarity samples should have higher weights
-        assert weights[0] > weights[1], "High similarity should have higher weight"
-        assert weights[2] > weights[1], "High similarity should have higher weight"
-
-    def test_threshold_mode(self):
-        """Test threshold mode."""
-        similarity = torch.tensor([[70.0, 80.0], [30.0, 40.0], [90.0, 95.0]])
-        weights = compute_conservation_weight(similarity, mode="threshold", threshold=60.0)
-
-        expected = torch.tensor([1.0, 0.1, 1.0])  # Above/below threshold
-        assert torch.allclose(weights, expected), f"Expected {expected}, got {weights}"
-
-    def test_linear_mode(self):
-        """Test linear mode."""
-        similarity = torch.tensor([[50.0, 60.0], [80.0, 90.0]])  # means: 55%, 85%
-        weights = compute_conservation_weight(similarity, mode="linear")
-
-        expected = torch.tensor([0.55, 0.85])
-        assert torch.allclose(weights, expected), f"Expected {expected}, got {weights}"
-
-    def test_linear_mode_clamping(self):
-        """Test linear mode clamping to [0.1, 1.0]."""
-        similarity = torch.tensor([[5.0, 10.0], [110.0, 120.0]])  # means: 7.5%, 115%
-        weights = compute_conservation_weight(similarity, mode="linear")
-
-        expected = torch.tensor([0.1, 1.0])  # Clamped to valid range
-        assert torch.allclose(weights, expected), f"Expected {expected}, got {weights}"
-
-    def test_none_mode(self):
-        """Test none mode returns all ones."""
-        similarity = torch.tensor([[70.0, 80.0], [30.0, 40.0]])
-        weights = compute_conservation_weight(similarity, mode="none")
-
-        expected = torch.ones(2)
-        assert torch.allclose(weights, expected), f"Expected {expected}, got {weights}"
-
-    def test_temperature_parameter(self):
-        """Test effect of temperature parameter in adaptive mode."""
-        similarity = torch.tensor([[60.0, 60.0]])  # Exactly at threshold
-
-        # Low temperature = sharper transition
-        weights_low_temp = compute_conservation_weight(similarity, mode="adaptive", threshold=60.0, temperature=1.0)
-
-        # High temperature = smoother transition
-        weights_high_temp = compute_conservation_weight(similarity, mode="adaptive", threshold=60.0, temperature=100.0)
-
-        # At threshold, both should be around 0.55 (middle of [0.1, 1.0])
-        assert torch.allclose(weights_low_temp, torch.tensor([0.55]), atol=0.05)
-        assert torch.allclose(weights_high_temp, torch.tensor([0.55]), atol=0.05)
-
-    def test_invalid_mode(self):
-        """Test invalid mode raises ValueError."""
-        similarity = torch.tensor([[70.0, 80.0]])
-
-        with pytest.raises(ValueError, match="Unknown mode 'invalid'"):
-            compute_conservation_weight(similarity, mode="invalid")
-
-    def test_single_species(self):
-        """Test with single other species."""
-        similarity = torch.tensor([[75.0], [45.0]])  # Single column
-        weights = compute_conservation_weight(similarity, mode="adaptive", threshold=60.0)
-
-        assert weights.shape == (2,)
-        assert weights[0] > weights[1], "Higher similarity should give higher weight"
-
-    def test_empty_tensor(self):
-        """Test with empty tensor."""
-        similarity = torch.empty((0, 2))
-        weights = compute_conservation_weight(similarity, mode="adaptive")
-
-        assert weights.shape == (0,)
 
 
 class TestPoissonLoss:
@@ -145,24 +42,6 @@ class TestPoissonLoss:
 
         assert loss_masked != loss_unmasked, "Masked loss should differ"
 
-    def test_reduction_modes(self):
-        """Test different reduction modes."""
-        pred = torch.tensor([[[1.0, 2.0]], [[3.0, 4.0]]])  # (2, 1, 2)
-        target = torch.tensor([[[0.5, 1.5]], [[2.5, 3.5]]])
-
-        # Mean reduction
-        loss_mean = PoissonLoss(reduction="mean")(pred, target)
-        assert loss_mean.dim() == 0
-
-        # Sum reduction
-        loss_sum = PoissonLoss(reduction="sum")(pred, target)
-        assert loss_sum.dim() == 0
-        assert loss_sum > loss_mean  # Sum should be larger than mean
-
-        # None reduction
-        loss_none = PoissonLoss(reduction="none")(pred, target)
-        assert loss_none.shape == (2,), f"Expected shape (2,), got {loss_none.shape}"
-
     def test_numerical_stability(self):
         """Test numerical stability with epsilon."""
         loss_fn = PoissonLoss(epsilon=1e-6)
@@ -184,6 +63,18 @@ class TestPoissonLoss:
         # For Poisson loss with zero target: loss = pred - 0 * log(pred + eps) = pred
         expected = pred.mean()
         assert torch.allclose(loss, expected, atol=1e-6)
+
+    def test_gradient_flow(self):
+        """Test that gradients flow correctly."""
+        pred = torch.tensor([[[1.0, 2.0]]], requires_grad=True)
+        target = torch.tensor([[[0.5, 1.5]]])
+
+        loss_fn = PoissonLoss()
+        loss = loss_fn(pred, target)
+        loss.backward()
+
+        assert pred.grad is not None, "Gradients should flow"
+        assert torch.all(torch.isfinite(pred.grad)), "Gradients should be finite"
 
 
 class TestMSELoss:
@@ -214,114 +105,207 @@ class TestMSELoss:
         expected = mse.sum() / mask.sum()
         assert torch.allclose(loss, expected)
 
-    def test_reduction_modes(self):
-        """Test different reduction modes."""
-        pred = torch.tensor([[[1.0, 2.0]], [[3.0, 4.0]]])
-        target = torch.tensor([[[0.5, 1.5]], [[2.5, 3.5]]])
+    def test_gradient_flow(self):
+        """Test gradient flow."""
+        pred = torch.tensor([[[1.0, 2.0]]], requires_grad=True)
+        target = torch.tensor([[[0.5, 1.5]]])
 
-        loss_mean = MSELoss(reduction="mean")(pred, target)
-        loss_sum = MSELoss(reduction="sum")(pred, target)
-        loss_none = MSELoss(reduction="none")(pred, target)
+        loss_fn = MSELoss()
+        loss = loss_fn(pred, target)
+        loss.backward()
 
-        assert loss_mean.dim() == 0
-        assert loss_sum.dim() == 0
-        assert loss_none.shape == (2,)
+        assert pred.grad is not None
+        assert torch.all(torch.isfinite(pred.grad))
 
 
-class TestConservationWeightedLoss:
-    """Test ConservationWeightedLoss class."""
+class TestMultiHeadConservationLoss:
+    """Test MultiHeadConservationLoss class (Mode 3)."""
 
-    def test_with_similarity(self):
-        """Test conservation-weighted loss with similarity scores."""
-        base_loss = PoissonLoss()
-        weighted_loss = ConservationWeightedLoss(base_loss, weight_mode="adaptive")
+    def setup_method(self):
+        """Set up test data."""
+        self.base_loss = PoissonLoss()
+        self.species_list = ["human", "mouse", "rat"]
+        self.loss_fn = MultiHeadConservationLoss(
+            base_loss=self.base_loss,
+            species_list=self.species_list,
+            weight_mode="adaptive",
+            threshold=60.0,
+            temperature=10.0,
+        )
 
-        pred = torch.tensor([[[1.0, 2.0]], [[3.0, 4.0]]])  # (2, 1, 2)
-        target = torch.tensor([[[0.5, 1.5]], [[2.5, 3.5]]])
-        similarity = torch.tensor([[80.0, 90.0], [20.0, 30.0]])  # High vs low similarity
+    def test_basic_forward(self):
+        """Test basic forward pass."""
+        # Create predictions from all heads
+        predictions = {
+            "human": torch.tensor([[[1.0, 2.0]]]),
+            "mouse": torch.tensor([[[1.1, 2.1]]]),
+            "rat": torch.tensor([[[0.9, 1.9]]]),
+        }
+        target = torch.tensor([[[0.5, 1.5]]])  # Single target
+        mask = torch.ones_like(target)
+        similarity_scores = {
+            "mouse": torch.tensor([85.0]),  # High similarity
+            "rat": torch.tensor([75.0]),
+        }
 
-        loss = weighted_loss(pred, target, similarity=similarity)
+        loss = self.loss_fn(
+            predictions=predictions,
+            target=target,
+            mask=mask,
+            input_species="human",
+            similarity_scores=similarity_scores,
+        )
 
-        assert loss.dim() == 0, "Should return scalar loss"
+        assert loss.dim() == 0, "Should return scalar"
         assert loss.item() > 0, "Loss should be positive"
+        assert torch.isfinite(loss), "Loss should be finite"
 
-    def test_without_similarity(self):
-        """Test falls back to unweighted loss when similarity is None."""
-        base_loss = PoissonLoss()
-        weighted_loss = ConservationWeightedLoss(base_loss)
-
-        pred = torch.tensor([[[1.0, 2.0]]])
+    def test_same_species_gets_weight_one(self):
+        """Test that same-species head always gets weight 1.0."""
+        predictions = {"human": torch.tensor([[[1.0, 2.0]]])}
         target = torch.tensor([[[0.5, 1.5]]])
+        mask = torch.ones_like(target)
 
-        loss_weighted = weighted_loss(pred, target, similarity=None)
-        loss_base = base_loss(pred, target)
+        # Compute base loss
+        base_loss_value = self.base_loss(predictions["human"], target, mask)
 
-        # Should be approximately equal (may differ slightly due to reduction handling)
-        assert torch.allclose(loss_weighted, loss_base, atol=1e-6)
+        # Compute multi-head loss (only same species, so should equal base loss)
+        loss = self.loss_fn(
+            predictions=predictions,
+            target=target,
+            mask=mask,
+            input_species="human",
+            similarity_scores={},
+        )
 
-    def test_weight_mode_none(self):
-        """Test weight_mode='none' gives same result as no weighting."""
-        base_loss = PoissonLoss()
-        weighted_loss = ConservationWeightedLoss(base_loss, weight_mode="none")
+        assert torch.allclose(loss, base_loss_value), "Same species should have weight 1.0"
 
-        pred = torch.tensor([[[1.0, 2.0]]])
+    def test_missing_similarity_raises_error(self):
+        """Test that missing similarity scores raises error."""
+        predictions = {
+            "human": torch.tensor([[[1.0, 2.0]]]),
+            "mouse": torch.tensor([[[1.1, 2.1]]]),
+        }
         target = torch.tensor([[[0.5, 1.5]]])
-        similarity = torch.tensor([[80.0, 90.0]])
+        mask = torch.ones_like(target)
 
-        loss_weighted = weighted_loss(pred, target, similarity=similarity)
-        loss_base = base_loss(pred, target)
-
-        assert torch.allclose(loss_weighted, loss_base, atol=1e-6)
-
-    def test_with_mask(self):
-        """Test conservation-weighted loss with mask."""
-        base_loss = PoissonLoss()
-        weighted_loss = ConservationWeightedLoss(base_loss)
-
-        pred = torch.tensor([[[1.0, 2.0]], [[3.0, 4.0]]])
-        target = torch.tensor([[[0.5, 1.5]], [[2.5, 3.5]]])
-        mask = torch.tensor([[[1.0, 0.0]], [[1.0, 1.0]]])
-        similarity = torch.tensor([[80.0], [40.0]])
-
-        loss = weighted_loss(pred, target, mask=mask, similarity=similarity)
-
-        assert loss.dim() == 0
-        assert loss.item() > 0
+        # Missing similarity for mouse
+        with pytest.raises(ValueError, match="No similarity score"):
+            self.loss_fn(
+                predictions=predictions,
+                target=target,
+                mask=mask,
+                input_species="human",
+                similarity_scores={},  # Empty - missing mouse
+            )
 
     def test_different_weight_modes(self):
         """Test different conservation weighting modes."""
-        base_loss = PoissonLoss()
-        pred = torch.tensor([[[1.0]], [[2.0]], [[3.0]]])
-        target = torch.tensor([[[0.5]], [[1.5]], [[2.5]]])
-        similarity = torch.tensor([[80.0], [60.0], [40.0]])  # High, medium, low
+        predictions = {
+            "human": torch.tensor([[[1.0, 2.0]]]),
+            "mouse": torch.tensor([[[1.1, 2.1]]]),
+        }
+        target = torch.tensor([[[0.5, 1.5]]])
+        mask = torch.ones_like(target)
+        similarity_scores = {"mouse": torch.tensor([80.0])}
 
-        modes = ["adaptive", "threshold", "linear"]
+        modes = ["adaptive", "linear", "threshold"]
         losses = {}
 
         for mode in modes:
-            weighted_loss = ConservationWeightedLoss(base_loss, weight_mode=mode)
-            losses[mode] = weighted_loss(pred, target, similarity=similarity)
+            loss_fn = MultiHeadConservationLoss(
+                base_loss=PoissonLoss(),
+                species_list=["human", "mouse"],
+                weight_mode=mode,
+                threshold=60.0,
+                temperature=10.0,
+            )
+            losses[mode] = loss_fn(
+                predictions=predictions,
+                target=target,
+                mask=mask,
+                input_species="human",
+                similarity_scores=similarity_scores,
+            )
 
         # All should be positive and finite
         for mode, loss in losses.items():
-            assert torch.isfinite(loss), f"Loss for mode {mode} should be finite"
-            assert loss.item() > 0, f"Loss for mode {mode} should be positive"
+            assert torch.isfinite(loss), f"Loss for {mode} should be finite"
+            assert loss.item() > 0, f"Loss for {mode} should be positive"
 
-    def test_preserves_base_loss_reduction(self):
-        """Test that the wrapper preserves the base loss reduction setting."""
-        # Test with different reduction modes
-        for reduction in ["mean", "sum"]:
-            base_loss = PoissonLoss(reduction=reduction)
-            original_reduction = base_loss.reduction
+    def test_high_similarity_increases_weight(self):
+        """Test that high similarity increases the weight on other heads."""
+        predictions = {
+            "human": torch.tensor([[[1.0, 2.0]]]),
+            "mouse": torch.tensor([[[5.0, 6.0]]]),  # Bad prediction
+        }
+        target = torch.tensor([[[0.5, 1.5]]])
+        mask = torch.ones_like(target)
 
-            weighted_loss = ConservationWeightedLoss(base_loss)
-            pred = torch.tensor([[[1.0]]])
-            target = torch.tensor([[[0.5]]])
+        # Low similarity - mouse head should contribute less
+        loss_low_sim = self.loss_fn(
+            predictions=predictions,
+            target=target,
+            mask=mask,
+            input_species="human",
+            similarity_scores={"mouse": torch.tensor([30.0])},
+        )
 
-            _ = weighted_loss(pred, target, similarity=None)
+        # High similarity - mouse head should contribute more
+        loss_high_sim = self.loss_fn(
+            predictions=predictions,
+            target=target,
+            mask=mask,
+            input_species="human",
+            similarity_scores={"mouse": torch.tensor([90.0])},
+        )
 
-            # Check that reduction is restored
-            assert base_loss.reduction == original_reduction
+        # High similarity should give higher total loss (mouse head weighted more)
+        assert loss_high_sim > loss_low_sim, "High similarity should increase weight on bad head"
+
+    def test_with_mask(self):
+        """Test with masked positions."""
+        predictions = {
+            "human": torch.tensor([[[1.0, 2.0], [3.0, 4.0]]]),
+            "mouse": torch.tensor([[[1.1, 2.1], [3.1, 4.1]]]),
+        }
+        target = torch.tensor([[[0.5, 1.5], [2.5, 3.5]]])
+        mask = torch.tensor([[[1.0, 0.0], [1.0, 1.0]]])  # Mask second position in first bin
+
+        loss = self.loss_fn(
+            predictions=predictions,
+            target=target,
+            mask=mask,
+            input_species="human",
+            similarity_scores={"mouse": torch.tensor([80.0])},
+        )
+
+        assert torch.isfinite(loss)
+        assert loss.item() > 0
+
+    def test_gradient_flow(self):
+        """Test that gradients flow through multi-head loss."""
+        predictions = {
+            "human": torch.tensor([[[1.0, 2.0]]], requires_grad=True),
+            "mouse": torch.tensor([[[1.1, 2.1]]], requires_grad=True),
+        }
+        target = torch.tensor([[[0.5, 1.5]]])
+        mask = torch.ones_like(target)
+
+        loss = self.loss_fn(
+            predictions=predictions,
+            target=target,
+            mask=mask,
+            input_species="human",
+            similarity_scores={"mouse": torch.tensor([80.0])},
+        )
+
+        loss.backward()
+
+        assert predictions["human"].grad is not None
+        assert predictions["mouse"].grad is not None
+        assert torch.all(torch.isfinite(predictions["human"].grad))
+        assert torch.all(torch.isfinite(predictions["mouse"].grad))
 
 
 class TestAggregateMultispecieLosses:
@@ -352,46 +336,10 @@ class TestAggregateMultispecieLosses:
 
         assert torch.allclose(total_loss, expected)
 
-    def test_weighted_strategy(self):
-        """Test weighted aggregation strategy."""
-        losses = {
-            "human": torch.tensor(0.6),
-            "mouse": torch.tensor(0.4),
-        }
-        weights = {"human": 2.0, "mouse": 1.0}
-
-        total_loss = aggregate_multispecie_losses(losses, strategy="weighted", specie_weights=weights)
-        # (0.6 * 2.0 + 0.4 * 1.0) / (2.0 + 1.0) = 1.6 / 3 = 0.533...
-        expected = torch.tensor(1.6 / 3.0)
-
-        assert torch.allclose(total_loss, expected)
-
-    def test_weighted_strategy_missing_weight(self):
-        """Test weighted strategy with missing specie weight (defaults to 1.0)."""
-        losses = {
-            "human": torch.tensor(0.6),
-            "mouse": torch.tensor(0.4),
-            "rat": torch.tensor(0.2),
-        }
-        weights = {"human": 2.0}  # Missing mouse and rat weights
-
-        total_loss = aggregate_multispecie_losses(losses, strategy="weighted", specie_weights=weights)
-        # (0.6 * 2.0 + 0.4 * 1.0 + 0.2 * 1.0) / (2.0 + 1.0 + 1.0) = 1.8 / 4 = 0.45
-        expected = torch.tensor(0.45)
-
-        assert torch.allclose(total_loss, expected)
-
     def test_empty_losses(self):
         """Test empty losses dict raises ValueError."""
         with pytest.raises(ValueError, match="No losses provided"):
             aggregate_multispecie_losses({})
-
-    def test_weighted_without_weights(self):
-        """Test weighted strategy without providing weights raises ValueError."""
-        losses = {"human": torch.tensor(0.5)}
-
-        with pytest.raises(ValueError, match="specie_weights required"):
-            aggregate_multispecie_losses(losses, strategy="weighted")
 
     def test_invalid_strategy(self):
         """Test invalid strategy raises ValueError."""
@@ -400,154 +348,133 @@ class TestAggregateMultispecieLosses:
         with pytest.raises(ValueError, match="Unknown strategy"):
             aggregate_multispecie_losses(losses, strategy="invalid")
 
+    def test_single_species(self):
+        """Test with single species."""
+        losses = {"human": torch.tensor(0.5)}
+        total = aggregate_multispecie_losses(losses, strategy="mean")
+        assert torch.allclose(total, torch.tensor(0.5))
+
 
 class TestCreateLossFunction:
     """Test loss function factory."""
 
-    def test_poisson_without_weighting(self):
-        """Test creating Poisson loss without conservation weighting."""
-        loss_fn = create_loss_fn(loss_type="poisson", use_conservation_weighting=False)
+    def test_mode1_poisson(self):
+        """Test Mode 1: single species with Poisson."""
+        loss_fn = create_loss_fn(loss_type="poisson", mode="single")
 
         assert isinstance(loss_fn, PoissonLoss)
-        assert not isinstance(loss_fn, ConservationWeightedLoss)
 
-    def test_poisson_with_weighting(self):
-        """Test creating Poisson loss with conservation weighting."""
-        loss_fn = create_loss_fn(loss_type="poisson", use_conservation_weighting=True)
+    def test_mode2_poisson(self):
+        """Test Mode 2: multi species with Poisson."""
+        loss_fn = create_loss_fn(loss_type="poisson", mode="multi")
 
-        assert isinstance(loss_fn, ConservationWeightedLoss)
+        assert isinstance(loss_fn, PoissonLoss)
+
+    def test_mode3_poisson(self):
+        """Test Mode 3: multi_all_heads with Poisson."""
+        loss_fn = create_loss_fn(
+            loss_type="poisson",
+            mode="multi_all_heads",
+            species_list=["human", "mouse", "rat"],
+        )
+
+        assert isinstance(loss_fn, MultiHeadConservationLoss)
         assert isinstance(loss_fn.base_loss, PoissonLoss)
+        assert loss_fn.species_list == ["human", "mouse", "rat"]
 
-    def test_mse_without_weighting(self):
-        """Test creating MSE loss without conservation weighting."""
-        loss_fn = create_loss_fn(loss_type="mse", use_conservation_weighting=False)
+    def test_mode3_requires_species_list(self):
+        """Test Mode 3 requires species_list."""
+        with pytest.raises(ValueError, match="species_list required"):
+            create_loss_fn(loss_type="poisson", mode="multi_all_heads")
 
-        assert isinstance(loss_fn, MSELoss)
-
-    def test_mse_with_weighting(self):
-        """Test creating MSE loss with conservation weighting."""
-        loss_fn = create_loss_fn(loss_type="mse", use_conservation_weighting=True)
-
-        assert isinstance(loss_fn, ConservationWeightedLoss)
-        assert isinstance(loss_fn.base_loss, MSELoss)
+    def test_mode4_not_implemented(self):
+        """Test Mode 4 raises NotImplementedError."""
+        with pytest.raises(NotImplementedError, match="orthologous targets"):
+            create_loss_fn(
+                loss_type="poisson",
+                mode="multi_cross_species",
+                species_list=["human", "mouse"],
+            )
 
     def test_invalid_loss_type(self):
         """Test invalid loss type raises ValueError."""
         with pytest.raises(ValueError, match="Unknown loss_type"):
-            create_loss_fn(loss_type="invalid")
+            create_loss_fn(loss_type="invalid", mode="single")
 
-    def test_custom_parameters(self):
-        """Test creating loss with custom parameters."""
+    def test_invalid_mode(self):
+        """Test invalid mode raises ValueError."""
+        with pytest.raises(ValueError, match="Unknown mode"):
+            create_loss_fn(loss_type="poisson", mode="invalid")
+
+    def test_custom_parameters_mode3(self):
+        """Test creating Mode 3 loss with custom parameters."""
         loss_fn = create_loss_fn(
             loss_type="poisson",
-            use_conservation_weighting=True,
-            weight_mode="threshold",
-            threshold=70.0,
-            temperature=5.0,
-            reduction="sum",
+            mode="multi_all_heads",
+            species_list=["human", "mouse"],
+            conservation_weight_mode="threshold",
+            conservation_threshold=70.0,
+            conservation_temperature=5.0,
         )
 
-        assert isinstance(loss_fn, ConservationWeightedLoss)
+        assert isinstance(loss_fn, MultiHeadConservationLoss)
         assert loss_fn.weight_mode == "threshold"
         assert loss_fn.threshold == 70.0
         assert loss_fn.temperature == 5.0
-        assert loss_fn.base_loss.reduction == "sum"
 
-    def test_functional_test(self):
-        """Test that created loss functions work correctly."""
-        # Test both types with and without weighting
-        configs = [
-            {"loss_type": "poisson", "use_conservation_weighting": False},
-            {"loss_type": "poisson", "use_conservation_weighting": True},
-            {"loss_type": "mse", "use_conservation_weighting": False},
-            {"loss_type": "mse", "use_conservation_weighting": True},
-        ]
+    def test_mse_mode1(self):
+        """Test MSE loss for Mode 1."""
+        loss_fn = create_loss_fn(loss_type="mse", mode="single")
+        assert isinstance(loss_fn, MSELoss)
 
-        pred = torch.tensor([[[1.0, 2.0]]])
-        target = torch.tensor([[[0.5, 1.5]]])
-        similarity = torch.tensor([[75.0, 85.0]])
-
-        for config in configs:
-            loss_fn = create_loss_fn(**config)
-
-            if config["use_conservation_weighting"]:
-                loss = loss_fn(pred, target, similarity=similarity)
-            else:
-                loss = loss_fn(pred, target)
-
-            assert torch.isfinite(loss), f"Loss should be finite for config {config}"
-            assert loss.item() >= 0, f"Loss should be non-negative for config {config}"
+    def test_mse_mode3(self):
+        """Test MSE loss for Mode 3."""
+        loss_fn = create_loss_fn(
+            loss_type="mse",
+            mode="multi_all_heads",
+            species_list=["human", "mouse"],
+        )
+        assert isinstance(loss_fn, MultiHeadConservationLoss)
+        assert isinstance(loss_fn.base_loss, MSELoss)
 
 
 class TestEdgeCases:
     """Test edge cases and error conditions."""
 
-    def test_zero_weights_conservation(self):
-        """Test conservation weighting with very low similarity (near zero weights)."""
-        base_loss = PoissonLoss()
-        weighted_loss = ConservationWeightedLoss(base_loss, weight_mode="adaptive")
-
-        pred = torch.tensor([[[1.0]], [[2.0]]])
-        target = torch.tensor([[[0.5]], [[1.5]]])
-        similarity = torch.tensor([[0.0], [5.0]])  # Very low similarity
-
-        loss = weighted_loss(pred, target, similarity=similarity)
-
-        assert torch.isfinite(loss), "Loss should be finite even with very low similarity"
-
     def test_single_sample(self):
         """Test all functions work with single sample."""
-        # Single sample tensors
         pred = torch.tensor([[[1.0, 2.0]]])  # (1, 1, 2)
         target = torch.tensor([[[0.5, 1.5]]])
-        similarity = torch.tensor([[75.0]])  # (1, 1)
 
         # Test all loss types
         poisson_loss = PoissonLoss()(pred, target)
         mse_loss = MSELoss()(pred, target)
 
-        # Test conservation weighting
-        weighted_loss = ConservationWeightedLoss(PoissonLoss())
-        conservation_loss = weighted_loss(pred, target, similarity=similarity)
-
         assert torch.isfinite(poisson_loss)
         assert torch.isfinite(mse_loss)
-        assert torch.isfinite(conservation_loss)
 
     def test_large_batch(self):
         """Test with large batch size."""
         batch_size = 100
         pred = torch.randn(batch_size, 10, 5).abs() + 0.1  # Ensure positive
         target = torch.randn(batch_size, 10, 5).abs()
-        similarity = torch.rand(batch_size, 3) * 100  # Random similarities
 
-        weighted_loss = ConservationWeightedLoss(PoissonLoss())
-        loss = weighted_loss(pred, target, similarity=similarity)
-
-        assert torch.isfinite(loss)
-        assert loss.item() > 0
-
-    def test_gradient_flow(self):
-        """Test that gradients flow correctly through loss functions."""
-        pred = torch.tensor([[[1.0, 2.0]]], requires_grad=True)
-        target = torch.tensor([[[0.5, 1.5]]])
-        similarity = torch.tensor([[75.0]])
-
-        # Test basic losses
         poisson_loss = PoissonLoss()(pred, target)
-        poisson_loss.backward(retain_graph=True)
-        assert pred.grad is not None, "Gradients should flow through Poisson loss"
-
-        pred.grad = None  # Reset gradients
-
         mse_loss = MSELoss()(pred, target)
-        mse_loss.backward(retain_graph=True)
-        assert pred.grad is not None, "Gradients should flow through MSE loss"
 
-        pred.grad = None  # Reset gradients
+        assert torch.isfinite(poisson_loss)
+        assert torch.isfinite(mse_loss)
+        assert poisson_loss.item() > 0
+        assert mse_loss.item() > 0
 
-        # Test conservation weighted loss
-        weighted_loss = ConservationWeightedLoss(PoissonLoss())
-        conservation_loss = weighted_loss(pred, target, similarity=similarity)
-        conservation_loss.backward()
-        assert pred.grad is not None, "Gradients should flow through conservation weighted loss"
+    def test_all_zeros_mask(self):
+        """Test with all-zeros mask."""
+        loss_fn = PoissonLoss()
+        pred = torch.tensor([[[1.0, 2.0]]])
+        target = torch.tensor([[[0.5, 1.5]]])
+        mask = torch.zeros_like(target)
+
+        loss = loss_fn(pred, target, mask)
+
+        # With all-zeros mask, loss should be 0 (no valid positions)
+        assert torch.allclose(loss, torch.tensor(0.0))

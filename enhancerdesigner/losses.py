@@ -1,7 +1,5 @@
 """
-Loss functions for multi-species Enformer training.
-
-Includes conservation-weighted losses for leveraging cross-species alignments.
+Loss functions for single and multi-species Enformer training.
 """
 
 from typing import Literal
@@ -15,88 +13,14 @@ logger = setup_logger(__name__)
 
 
 # ==============================================================================
-# Conservation Weighting Utilities
+# Base losses
 # ==============================================================================
-def compute_conservation_weight(
-    similarity_scores: torch.Tensor,
-    mode: Literal["adaptive", "threshold", "linear", "none"] = "adaptive",
-    threshold: float = 60.0,
-    temperature: float = 10.0,
-) -> torch.Tensor:
-    """
-    Convert cross-species similarity scores to sample weights.
-
-    Args:
-        similarity_scores: (B, S) tensor of alignment percentages (0-100)
-                          where S is number of other species
-        mode: Weighting strategy
-            - "adaptive": Sigmoid-based smooth weighting (recommended)
-            - "threshold": Binary above/below threshold
-            - "linear": Direct proportional to similarity
-            - "none": All weights = 1.0 (no weighting)
-        threshold: Threshold for "adaptive" and "threshold" modes (default: 60%)
-        temperature: Temperature for sigmoid in "adaptive" mode (default: 10.0)
-                    Higher = sharper transition at threshold
-
-    Returns:
-        weights: (B,) tensor of sample weights in range [0.1, 1.0]
-
-    Example:
-        >>> sim = torch.tensor([[70, 80], [30, 40], [90, 95]])  # 3 samples, 2 other species
-        >>> weights = compute_conservation_weight(sim, mode="adaptive")
-        >>> # High conservation (>60%) → weight ≈ 1.0
-        >>> # Low conservation (<60%) → weight ≈ 0.1
-    """
-    # Average similarity across other species
-    mean_sim = similarity_scores.mean(dim=1)  # (B,)
-
-    if mode == "none":
-        # No weighting - all samples equal
-        return torch.ones_like(mean_sim)
-
-    elif mode == "adaptive":
-        # Sigmoid-based smooth weighting centered at threshold
-        # sigmoid((x - threshold) / temperature)
-        # High similarity → 1.0, Low similarity → 0.0
-        weights = torch.sigmoid((mean_sim - threshold) / temperature)
-        # Scale to [0.1, 1.0] so low-similarity samples still contribute
-        weights = 0.1 + 0.9 * weights
-
-    elif mode == "threshold":
-        # Binary weighting: above threshold = 1.0, below = 0.1
-        weights = (mean_sim > threshold).float()
-        weights = 0.1 + 0.9 * weights
-
-    elif mode == "linear":
-        # Direct proportional: similarity% / 100
-        weights = mean_sim / 100.0
-        # Clamp to [0.1, 1.0]
-        weights = weights.clamp(min=0.1, max=1.0)
-
-    else:
-        raise ValueError(f"Unknown mode '{mode}'. Choose from: adaptive, threshold, linear, none")
-
-    return weights
-
-
 class PoissonLoss(nn.Module):
-    """
-    Poisson loss for count data (standard for genomics applications).
+    """Poisson loss for count data (standard for genomics)."""
 
-    Loss = mean(prediction - target * log(prediction + epsilon))
-
-    This is the standard loss used in Enformer and similar models.
-    """
-
-    def __init__(self, epsilon: float = 1e-6, reduction: str = "mean"):
-        """
-        Args:
-            epsilon: Small constant for numerical stability
-            reduction: 'mean', 'sum', or 'none'
-        """
+    def __init__(self, epsilon: float = 1e-6):
         super().__init__()
         self.epsilon = epsilon
-        self.reduction = reduction
 
     def forward(
         self,
@@ -113,7 +37,7 @@ class PoissonLoss(nn.Module):
             mask: (B, T, C) optional mask (1=valid, 0=invalid)
 
         Returns:
-            loss: scalar if reduction != 'none', else (B,) per-sample losses
+            Scalar loss
         """
         # Poisson loss: pred - target * log(pred + eps)
         loss = pred - target * torch.log(pred + self.epsilon)
@@ -121,33 +45,13 @@ class PoissonLoss(nn.Module):
         # Apply mask if provided
         if mask is not None:
             loss = loss * mask
-            # Normalize by number of valid elements
-            if self.reduction == "mean":
-                return loss.sum() / (mask.sum() + self.epsilon)
-            elif self.reduction == "sum":
-                return loss.sum()
-            else:  # none
-                # Per-sample loss
-                return loss.sum(dim=(1, 2)) / (mask.sum(dim=(1, 2)) + self.epsilon)
+            return loss.sum() / (mask.sum() + self.epsilon)
         else:
-            if self.reduction == "mean":
-                return loss.mean()
-            elif self.reduction == "sum":
-                return loss.sum()
-            else:  # none
-                return loss.mean(dim=(1, 2))
+            return loss.mean()
 
 
 class MSELoss(nn.Module):
-    """
-    Masked Mean Squared Error loss.
-
-    Alternative to Poisson loss, sometimes used for continuous predictions.
-    """
-
-    def __init__(self, reduction: str = "mean"):
-        super().__init__()
-        self.reduction = reduction
+    """Masked Mean Squared Error loss."""
 
     def forward(
         self,
@@ -155,223 +59,263 @@ class MSELoss(nn.Module):
         target: torch.Tensor,
         mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """
-        Compute MSE loss.
-
-        Args:
-            pred: (B, T, C) predictions
-            target: (B, T, C) targets
-            mask: (B, T, C) optional mask
-
-        Returns:
-            loss: scalar if reduction != 'none', else (B,) per-sample losses
-        """
+        """Compute MSE loss."""
         loss = (pred - target) ** 2
 
         if mask is not None:
             loss = loss * mask
-            if self.reduction == "mean":
-                return loss.sum() / (mask.sum() + 1e-6)
-            elif self.reduction == "sum":
-                return loss.sum()
-            else:
-                return loss.sum(dim=(1, 2)) / (mask.sum(dim=(1, 2)) + 1e-6)
+            return loss.sum() / (mask.sum() + 1e-6)
         else:
-            if self.reduction == "mean":
-                return loss.mean()
-            elif self.reduction == "sum":
-                return loss.sum()
-            else:
-                return loss.mean(dim=(1, 2))
+            return loss.mean()
 
 
 # ==============================================================================
-# Conservation-Weighted Loss
+# Multi-Head predicting same target with conservation weighting
 # ==============================================================================
-class ConservationWeightedLoss(nn.Module):
+class MultiHeadConservationLoss(nn.Module):
     """
-    Wrapper that applies conservation weighting to any base loss.
+    Loss for Mode 3: Multi-species with ALL heads.
 
-    Use this for experiment #3: multi-specie training with similarity weighting.
+    Computes loss for each head and weights by phylogenetic conservation.
     """
 
     def __init__(
         self,
         base_loss: nn.Module,
-        weight_mode: Literal["adaptive", "threshold", "linear", "none"] = "adaptive",
+        species_list: list[str],
+        weight_mode: Literal["adaptive", "linear", "threshold"] = "adaptive",
         threshold: float = 60.0,
         temperature: float = 10.0,
     ):
         """
         Args:
             base_loss: Base loss function (e.g., PoissonLoss)
+            species_list: List of species
             weight_mode: How to compute weights from similarity scores
             threshold: Threshold for adaptive/threshold modes (%)
             temperature: Temperature for sigmoid in adaptive mode
         """
         super().__init__()
         self.base_loss = base_loss
+        self.species_list = species_list
         self.weight_mode = weight_mode
         self.threshold = threshold
         self.temperature = temperature
 
-        logger.info(f"ConservationWeightedLoss: mode={weight_mode}, threshold={threshold}")
+        logger.info(f"MultiHeadConservationLoss: mode={weight_mode}, threshold={threshold}, species={species_list}")
 
     def forward(
         self,
-        pred: torch.Tensor,
+        predictions: dict[str, torch.Tensor],
         target: torch.Tensor,
-        mask: torch.Tensor | None = None,
-        similarity: torch.Tensor | None = None,
+        mask: torch.Tensor,
+        input_species: str,
+        similarity_scores: dict[str, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """
-        Compute conservation-weighted loss.
+        Compute conservation-weighted loss across all heads.
 
         Args:
-            pred: (B, T, C) predictions
-            target: (B, T, C) targets
-            mask: (B, T, C) optional mask
-            similarity: (B, S) similarity scores (0-100) or None
-                       If None, falls back to unweighted loss
+            predictions: Dict mapping species -> [B, T, C] predictions
+            target: [B, T, C] target (from input species)
+            mask: [B, T, C] mask
+            input_species: Name of input species
+            similarity_scores: Dict mapping species -> [B] similarity scores
+                             If None, uses default weights
 
         Returns:
-            loss: scalar weighted loss
+            Scalar weighted loss
         """
-        # Compute base loss per sample (reduction='none')
-        base_loss_fn = self.base_loss
+        head_losses = []
+        head_weights = []
 
-        # Temporarily set reduction to 'none' to get per-sample losses
-        original_reduction = base_loss_fn.reduction
-        base_loss_fn.reduction = "none"
+        for output_species in self.species_list:
+            if output_species not in predictions:
+                continue
 
-        sample_losses = base_loss_fn(pred, target, mask)  # (B,)
+            pred = predictions[output_species]
 
-        # Restore original reduction
-        base_loss_fn.reduction = original_reduction
+            # Compute base loss for this head
+            loss = self.base_loss(pred, target, mask)
+            head_losses.append(loss)
 
-        # Apply conservation weighting if similarity provided
-        if similarity is not None and self.weight_mode != "none":
-            weights = compute_conservation_weight(
-                similarity,
-                mode=self.weight_mode,
-                threshold=self.threshold,
-                temperature=self.temperature,
-            )  # (B,)
+            # Compute weight for this head
+            if output_species == input_species:
+                # Same species - always full weight
+                weight = 1.0
+            elif similarity_scores and output_species in similarity_scores:
+                # Different species - use conservation weighting
+                sim = similarity_scores[output_species]
+                weight = self._compute_weight(sim).mean().item()
+            else:
+                # No similarity info - should not happen, error on safe side
+                msg = f"No similarity score for species '{output_species}'"
+                logger.warning(msg)
+                raise ValueError(msg)
 
-            # Weighted average of losses
-            weighted_loss = (sample_losses * weights).sum() / weights.sum()
-            return weighted_loss
+            head_weights.append(weight)
+
+        # Weighted sum of losses
+        total_loss = sum(weight * loss for weight, loss in zip(head_weights, head_losses, strict=False))
+        return total_loss
+
+    def _compute_weight(self, similarity: torch.Tensor) -> torch.Tensor:
+        """Compute conservation weight from similarity score."""
+        if self.weight_mode == "adaptive":
+            # Sigmoid: high similarity → high weight
+            centered = (similarity - self.threshold) / self.temperature
+            return torch.sigmoid(centered)
+        elif self.weight_mode == "linear":
+            # Linear scaling
+            return similarity / 100.0
+        elif self.weight_mode == "threshold":
+            # Binary threshold
+            return torch.where(
+                similarity > self.threshold,
+                torch.ones_like(similarity),
+                torch.ones_like(similarity) * 0.1,
+            )
         else:
-            # No weighting - simple average
-            return sample_losses.mean()
+            raise ValueError(f"Unknown weight mode: {self.weight_mode}")
 
 
 # ==============================================================================
-# Multi-Specie Loss Aggregation
+# Cross-species conservation loss NOT IMPLEMENTED YET
+# ==============================================================================
+class CrossSpeciesConservationLoss(nn.Module):
+    """
+    Loss for Mode 4: Multi-species with orthologous targets.
+
+    TODO: Implement when orthologous target data is available.
+    Each input gets targets from multiple species at orthologous positions,
+    weighted by conservation.
+    """
+
+    def __init__(self, base_loss: nn.Module, species_list: list[str]):
+        super().__init__()
+        self.base_loss = base_loss
+        self.species_list = species_list
+        raise NotImplementedError("Mode 4 not implemented yet - requires orthologous targets in data")
+
+    def forward(
+        self,
+        predictions: dict[str, torch.Tensor],
+        targets: dict[str, torch.Tensor],  # Multiple targets!
+        masks: dict[str, torch.Tensor],
+        similarity_scores: dict[str, torch.Tensor],
+    ) -> torch.Tensor:
+        """
+        TODO: Compute loss across all head-target pairs weighted by conservation.
+
+        Args:
+            predictions: Dict[species, [B, T, C]] predictions from all heads
+            targets: Dict[species, [B, T, C]] orthologous targets for each species
+            masks: Dict[species, [B, T, C]] masks for each target
+            similarity_scores: Dict[species_pair, [B]] conservation scores
+        """
+        raise NotImplementedError()
+
+
+# ==============================================================================
+# Multi-specie loss aggregation
 # ==============================================================================
 def aggregate_multispecie_losses(
     losses: dict[str, torch.Tensor],
-    strategy: Literal["mean", "sum", "weighted"] = "mean",
-    specie_weights: dict[str, float] | None = None,
+    strategy: Literal["mean", "sum"] = "mean",
 ) -> torch.Tensor:
     """
     Aggregate losses across multiple species.
 
     Args:
         losses: Dict mapping specie name to loss tensor
-                e.g., {"human": loss_human, "mouse": loss_mouse, "rat": loss_rat}
-        strategy: How to aggregate
-            - "mean": Simple average across species
-            - "sum": Sum of all losses
-            - "weighted": Weighted average using specie_weights
-        specie_weights: Dict mapping specie to weight (only used if strategy="weighted")
+        strategy: 'mean' or 'sum'
 
     Returns:
-        total_loss: Aggregated scalar loss
-
-    Example:
-        >>> losses = {"human": torch.tensor(0.5), "mouse": torch.tensor(0.3)}
-        >>> total = aggregate_multispecie_losses(losses, strategy="mean")
-        >>> # total = 0.4
+        Aggregated scalar loss
     """
     if not losses:
         raise ValueError("No losses provided")
 
     if strategy == "mean":
         return torch.stack(list(losses.values())).mean()
-
     elif strategy == "sum":
         return torch.stack(list(losses.values())).sum()
-
-    elif strategy == "weighted":
-        if specie_weights is None:
-            raise ValueError("specie_weights required for weighted strategy")
-
-        weighted_sum = 0.0
-        total_weight = 0.0
-
-        for specie, loss in losses.items():
-            weight = specie_weights.get(specie, 1.0)
-            weighted_sum += loss * weight
-            total_weight += weight
-
-        return weighted_sum / total_weight
-
     else:
         raise ValueError(f"Unknown strategy '{strategy}'")
 
 
 # ==============================================================================
-# Convenience Functions
+# Factory function
 # ==============================================================================
 def create_loss_fn(
     loss_type: Literal["poisson", "mse"] = "poisson",
-    use_conservation_weighting: bool = False,
-    weight_mode: Literal["adaptive", "threshold", "linear", "none"] = "adaptive",
-    threshold: float = 60.0,
-    temperature: float = 10.0,
-    reduction: str = "mean",
+    mode: Literal["single", "multi", "multi_all_heads", "multi_cross_species"] = "single",
+    species_list: list[str] | None = None,
+    conservation_weight_mode: str = "adaptive",
+    conservation_threshold: float = 60.0,
+    conservation_temperature: float = 10.0,
 ) -> nn.Module:
     """
     Factory function to create loss function.
 
     Args:
-        loss_type: Base loss type
-        use_conservation_weighting: Whether to wrap with conservation weighting
-        weight_mode: Conservation weight computation mode
-        threshold: Threshold for conservation weighting (%)
-        temperature: Temperature for sigmoid
-        reduction: Reduction strategy for base loss
+        loss_type: Base loss type ('poisson' or 'mse')
+        mode: Training mode
+        species_list: List of species (required for multi_all_heads mode)
+        conservation_weight_mode: Conservation weight mode for multi_all_heads
+        conservation_threshold: Threshold for conservation weighting
+        conservation_temperature: Temperature for sigmoid
 
     Returns:
-        loss_fn: Loss function module
-
-    Example:
-        # Experiment 1 & 2: No conservation weighting
-        loss_fn = create_loss_fn(loss_type="poisson", use_conservation_weighting=False)
-
-        # Experiment 3: With conservation weighting
-        loss_fn = create_loss_fn(
-            loss_type="poisson",
-            use_conservation_weighting=True,
-            weight_mode="adaptive"
-        )
+        Loss function module
     """
     # Create base loss
     if loss_type == "poisson":
-        base_loss = PoissonLoss(reduction=reduction)
+        base_loss = PoissonLoss()
     elif loss_type == "mse":
-        base_loss = MSELoss(reduction=reduction)
+        base_loss = MSELoss()
     else:
         raise ValueError(f"Unknown loss_type '{loss_type}'")
 
-    # Wrap with conservation weighting if requested
-    if use_conservation_weighting:
-        return ConservationWeightedLoss(
-            base_loss=base_loss,
-            weight_mode=weight_mode,
-            threshold=threshold,
-            temperature=temperature,
-        )
-    else:
+    # Mode 1 & 2: Simple loss
+    if mode in ["single", "multi"]:
         return base_loss
+
+    # Mode 3: Conservation-weighted multi-head loss
+    elif mode == "multi_all_heads":
+        if not species_list:
+            raise ValueError("species_list required for multi_all_heads mode")
+
+        return MultiHeadConservationLoss(
+            base_loss=base_loss,
+            species_list=species_list,
+            weight_mode=conservation_weight_mode,
+            threshold=conservation_threshold,
+            temperature=conservation_temperature,
+        )
+    # Mode 4: Cross-species conservation loss (not implemented)
+    elif mode == "multi_cross_species":
+        if not species_list:
+            msg = "species_list required for multi_cross_species mode"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        msg = (
+            "Mode 'multi_cross_species' requires orthologous targets in dataset. "
+            "Data loader needs to be modified to fetch aligned targets from all species."
+        )
+        logger.error(msg)
+        raise NotImplementedError(msg)
+        # Future implementation:
+        # return CrossSpeciesConservationLoss(
+        #     base_loss=base_loss,
+        #     species_list=species_list,
+        #     weight_mode=conservation_weight_mode,
+        #     threshold=conservation_threshold,
+        #     temperature=conservation_temperature,
+        # )
+
+    else:
+        msg = f"Unknown mode '{mode}'"
+        logger.error(msg)
+        raise ValueError(msg)
