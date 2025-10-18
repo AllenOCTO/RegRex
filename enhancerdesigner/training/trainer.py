@@ -306,7 +306,28 @@ class SequenceToFunctionTrainer:
         config: dict,
         is_best: bool = False,
     ):
-        """Save checkpoint to disk."""
+        """
+        Save the current model, optimizer, and training state to disk as a checkpoint.
+        Parameters
+        ----------
+        epoch : int
+            The current epoch number.
+        checkpoint_path : Path
+            The file path where the checkpoint will be saved.
+        train_loss : float
+            The training loss value for the current epoch.
+        val_loss : float
+            The validation loss value for the current epoch.
+        config : dict
+            The configuration dictionary containing model and training parameters.
+        is_best : bool, optional
+            If True, also saves a copy of the checkpoint as 'best.pt' in the same directory.
+        Notes
+        -----
+        The checkpoint includes the model state dict, optimizer state dict, scheduler state dict (if present),
+        current epoch, training and validation loss, and the configuration dictionary.
+        If `is_best` is True, the checkpoint is also saved as 'best.pt' for easy retrieval of the best model.
+        """
         checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
 
         checkpoint = {
