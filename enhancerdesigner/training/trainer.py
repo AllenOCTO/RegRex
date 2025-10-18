@@ -328,6 +328,9 @@ class SequenceToFunctionTrainer:
         current epoch, training and validation loss, and the configuration dictionary.
         If `is_best` is True, the checkpoint is also saved as 'best.pt' for easy retrieval of the best model.
         """
+        # Only allow rank 0 to save checkpoints to avoid race conditions in distributed training
+        if hasattr(self, "rank") and self.is_distributed and self.rank != 0:
+            return
         checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
 
         checkpoint = {
