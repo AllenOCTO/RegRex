@@ -1,5 +1,5 @@
 version: v2
-description: Find optimal number of GPUs for training Enfomer
+description: Find optimal number of GPUs for training Enformer (larger dataset to see if reading data from disk isn't a confounding factor)
 budget: ai2/ai1
 tasks:
   - name: single_gpu
@@ -67,7 +67,7 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_toy/ /work/basal_ganglia_toy/
+        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_toy/ /work/basal_ganglia/
 
         # Run the training script
         echo "Starting training..."
@@ -75,8 +75,8 @@ tasks:
         uv run python enhancerdesigner/train.py \
           experiment=single_specie \
           experiment.name=test_gpu__1 \
-          data.zarr_root=/work/basal_ganglia_toy/dataset.zarr \
-          data.index_dir=/work/basal_ganglia_toy/index/ \
+          data.zarr_root=/work/basal_ganglia/dataset.zarr \
+          data.index_dir=/work/basal_ganglia/index/ \
           train.num_epochs=5 \
           data.batch_size=8
     datasets:
@@ -161,7 +161,7 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_toy/ /work/basal_ganglia_toy/
+        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_toy/ /work/basal_ganglia/
 
         # Run the training script
         echo "Starting training..."
@@ -255,7 +255,7 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_toy/ /work/basal_ganglia_toy/
+        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_toy/ /work/basal_ganglia/
 
         # Run the training script
         echo "Starting training..."
@@ -263,8 +263,8 @@ tasks:
         uv run torchrun --nproc_per_node=3 enhancerdesigner/train.py \
           experiment=single_specie \
           experiment.name=test_gpu__3 \
-          data.zarr_root=/work/basal_ganglia_toy/dataset.zarr \
-          data.index_dir=/work/basal_ganglia_toy/index/ \
+          data.zarr_root=/work/basal_ganglia/dataset.zarr \
+          data.index_dir=/work/basal_ganglia/index/ \
           train.num_epochs=5 \
           data.batch_size=8
     datasets:
@@ -349,7 +349,7 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_toy/ /work/basal_ganglia_toy/
+        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_toy/ /work/basal_ganglia/
 
         # Run the training script
         echo "Starting training..."
@@ -357,8 +357,8 @@ tasks:
         uv run torchrun --nproc_per_node=4 enhancerdesigner/train.py \
           experiment=single_specie \
           experiment.name=test_gpu__4 \
-          data.zarr_root=/work/basal_ganglia_toy/dataset.zarr \
-          data.index_dir=/work/basal_ganglia_toy/index/ \
+          data.zarr_root=/work/basal_ganglia/dataset.zarr \
+          data.index_dir=/work/basal_ganglia/index/ \
           train.num_epochs=5 \
           data.batch_size=8
     datasets:
