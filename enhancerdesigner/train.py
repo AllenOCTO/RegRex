@@ -215,7 +215,6 @@ def main(cfg: DictConfig):
     if rank == 0:
         logger.info(f"Loss function: {loss_fn.__class__.__name__}")
 
-
     # Create model
     model = create_model(
         target_names=train_loader.dataset.celltype_names,
@@ -235,6 +234,14 @@ def main(cfg: DictConfig):
     if rank == 0:
         total_params = sum(p.numel() for p in model.parameters())
         trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+        # add those to wandb config
+        if wandb_run:
+            wandb_run.config.update(
+                {
+                    "model_total_params": total_params,
+                    "model_trainable_params": trainable_params,
+                }
+            )
         logger.info("Model created:")
         logger.info(f"  Total params: {total_params:,}")
         logger.info(f"  Trainable params: {trainable_params:,}")
