@@ -18,29 +18,51 @@ jobs:
       with:
         version: "latest"
         enable-cache: true
+        cache-dependency-glob: |
+          **/pyproject.toml
+          **/uv.lock
     
     - name: Set up Python (pinned version)
       run: uv python install
+    
+    - name: Cache uv environment
+      uses: actions/cache@v4
+      with:
+        path: .venv
+        key: venv-${{ runner.os }}-${{ hashFiles('**/pyproject.toml', '**/uv.lock') }}
+        restore-keys: |
+          venv-${{ runner.os }}-
     
     - name: Install dependencies
       run: |
         uv sync --group dev
     
     - name: Run tests
+      id: tests
       run: |
         uv run pytest tests/ -v --cov=enhancerdesigner --cov-report=xml --cov-report=term-missing
     
-    - name: Generate coverage badge
+    - name: Generate badges
       if: github.ref == 'refs/heads/main' && github.event_name == 'push'
       run: |
+        mkdir -p badges
+        
+        # Generate coverage badge
         uv pip install coverage-badge
-        uv run coverage-badge -o coverage.svg -f
+        uv run coverage-badge -o badges/coverage.svg -f
+        
+        # Generate test status badge
+        if [ "${{ steps.tests.outcome }}" == "success" ]; then
+          curl -o badges/tests.svg "https://img.shields.io/badge/tests-passing-brightgreen"
+        else
+          curl -o badges/tests.svg "https://img.shields.io/badge/tests-failing-red"
+        fi
     
-    - name: Commit badge
+    - name: Commit badges
       if: github.ref == 'refs/heads/main' && github.event_name == 'push'
       run: |
         git config --local user.email "github-actions[bot]@users.noreply.github.com"
         git config --local user.name "github-actions[bot]"
-        git add coverage.svg
-        git diff --quiet && git diff --staged --quiet || git commit -m "Update coverage badge [skip ci]"
+        git add badges/
+        git diff --quiet && git diff --staged --quiet || git commit -m "Update badges [skip ci]"
         git push
