@@ -305,6 +305,7 @@ def main(cfg: DictConfig):
 
     global_step = 0
     best_val_loss = float("inf")
+    best_epoch = -1
     epochs_without_improvement = 0
     early_stopping_enabled = cfg.train.get("early_stopping", {}).get("enabled", False)
     patience = cfg.train.get("early_stopping", {}).get("patience", 10)
@@ -349,6 +350,7 @@ def main(cfg: DictConfig):
             # Save best checkpoint
             if is_best:
                 best_val_loss = val_loss
+                best_epoch = epoch
                 epochs_without_improvement = 0
                 best_checkpoint_path = Path(cfg.train.checkpoint_dir) / f"best_epoch{epoch}.pt"
                 trainer.save_checkpoint(
@@ -366,7 +368,7 @@ def main(cfg: DictConfig):
                     wandb_run.log(
                         {
                             "best_val_loss": best_val_loss,
-                            "best_epoch": epoch,
+                            "best_epoch": best_epoch,
                         },
                         step=global_step,
                     )
@@ -377,7 +379,7 @@ def main(cfg: DictConfig):
             # Early stopping check
             if early_stopping_enabled and epochs_without_improvement >= patience:
                 logger.info(f"Early stopping triggered after {epoch} epochs")
-                logger.info(f"Best validation loss: {best_val_loss:.6f} at epoch {epoch - epochs_without_improvement}")
+                logger.info(f"Best validation loss: {best_val_loss:.6f} at epoch {best_epoch}")
                 if wandb_run:
                     wandb_run.log(
                         {
