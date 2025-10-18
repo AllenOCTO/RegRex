@@ -1,7 +1,7 @@
 # Enhancer Designer
-
 ![Tests](badges/tests.svg)
 ![Coverage](badges/coverage.svg)
+
 
 Codebase for the project to design enhancer sequence, and continuously improve modelling with the experimental validation using lab-in-the-loop approach.
 
