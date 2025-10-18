@@ -9,6 +9,7 @@ from typing import Literal
 
 import torch
 import torch.nn as nn
+from torch.cuda.amp import autocast
 
 from enhancerdesigner.losses import aggregate_multispecie_losses
 from enhancerdesigner.training.metrics import MetricsAccumulator
@@ -51,6 +52,9 @@ class SequenceToFunctionTrainer:
         species_list: list[str] | None = None,
         is_distributed: bool = False,
         conservation_weight_fn: Callable | None = None,
+        scheduler: torch.optim.lr_scheduler._LRScheduler | None = None,
+        use_amp: bool = False,
+        max_grad_norm: float | None = None,
     ):
         """
         Args:
@@ -63,6 +67,8 @@ class SequenceToFunctionTrainer:
             species_list: List of species (for multi-species mode)
             is_distributed: Whether using DDP
             conservation_weight_fn: Optional function to compute conservation weights
+            scheduler: Optional learning rate scheduler
+            use_amp: Whether to use automatic mixed precision
         """
         # validate mode, raise not implemented yet for multi_all_heads and multi_cross_species
         if mode not in self.MODES:
@@ -84,6 +90,10 @@ class SequenceToFunctionTrainer:
         self.species_list = species_list or ["total"]
         self.is_distributed = is_distributed
         self.conservation_weight_fn = conservation_weight_fn
+        self.scheduler = scheduler
+        self.use_amp = use_amp
+        self.scaler = torch.amp.GradScaler() if use_amp else None
+        self.max_grad_norm = max_grad_norm
 
     def train_epoch(
         self,
@@ -117,69 +127,33 @@ class SequenceToFunctionTrainer:
 
             # Process batch based on mode
             current_batch_size = 0
-            if self.mode == "single":
-                loss = process_single_batch(batch_data, self.model, self.loss_fn, self.device)
-                current_batch_size = batch_data["seq"].size(0)
-                metrics.update("total", loss.item(), current_batch_size)
 
-            elif self.mode == "multi":  # multi-species
-                specie_losses = process_multi_batch(
-                    batch_data,
-                    self.model,
-                    self.loss_fn,
-                    self.device,
-                    self.species_list,
-                )
+            if self.use_amp:
+                with autocast():
+                    loss, current_batch_size = self._process_batch(batch_data, metrics)
 
-                # Update metrics for each species
-                for specie, loss in specie_losses.items():
-                    batch_size = batch_data[specie]["seq"].size(0)
-                    metrics.update(specie, loss.item(), batch_size)
-                    current_batch_size += batch_size
+                # Scaled backward pass
+                self.scaler.scale(loss).backward()
 
-                # Aggregate losses
-                loss = aggregate_multispecie_losses(specie_losses, strategy="mean")
+                # Gradient clipping
+                if self.max_grad_norm is not None:
+                    self.scaler.unscale_(self.optimizer)  # Unscale before clipping
+                    torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.max_grad_norm)
+                self.scaler.step(self.optimizer)
+                self.scaler.update()
+            else:
+                loss, current_batch_size = self._process_batch(batch_data, metrics)
+                loss.backward()
 
-            elif self.mode == "multi_all_heads":
-                specie_losses = process_multi_batch_all_heads(
-                    batch_data,
-                    self.model,
-                    self.loss_fn,
-                    self.device,
-                    self.species_list,
-                )
+                # Gradient clipping
+                if self.max_grad_norm is not None:
+                    torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.max_grad_norm)
 
-                for specie, loss in specie_losses.items():
-                    batch_size = batch_data[specie]["seq"].size(0)
-                    metrics.update(specie, loss.item(), batch_size)
-                    current_batch_size += batch_size
+                self.optimizer.step()
 
-                loss = aggregate_multispecie_losses(specie_losses, strategy="mean")
-
-            elif self.mode == "multi_cross_species":
-                # Placeholder - will be implemented when orthologous data available
-                raise NotImplementedError(
-                    "Mode 'multi_cross_species' not implemented yet. "
-                    "Requires data loader to provide orthologous targets."
-                )
-                # Future:
-                # specie_losses = process_multi_batch_cross_species(
-                #     batch_data,
-                #     self.model,
-                #     self.loss_fn,
-                #     self.device,
-                #     self.species_list,
-                # )
-
-            # Backward pass
-            loss.backward()
-            # TODO: add option for gradient clipping
-            # if self.max_grad_norm is not None:
-            #     torch.nn.utils.clip_grad_norm_(
-            #         self.model.parameters(),
-            #         self.max_grad_norm
-            #     )
-            self.optimizer.step()
+            # Step scheduler after optimizer step
+            if self.scheduler is not None:
+                self.scheduler.step()
 
             global_step = global_step + 1 if global_step is not None else None
             # Logging
@@ -206,6 +180,52 @@ class SequenceToFunctionTrainer:
             return sum(avg_losses.values()) / len(avg_losses), global_step
         return avg_losses, global_step
 
+    def _process_batch(self, batch_data, metrics):
+        """Helper method to process batch - keeps code DRY for AMP."""
+        current_batch_size = 0
+
+        if self.mode == "single":
+            loss = process_single_batch(batch_data, self.model, self.loss_fn, self.device)
+            current_batch_size = batch_data["seq"].size(0)
+            metrics.update("total", loss.item(), current_batch_size)
+
+        elif self.mode == "multi":
+            specie_losses = process_multi_batch(
+                batch_data,
+                self.model,
+                self.loss_fn,
+                self.device,
+                self.species_list,
+            )
+
+            for specie, specie_loss in specie_losses.items():
+                batch_size = batch_data[specie]["seq"].size(0)
+                metrics.update(specie, specie_loss.item(), batch_size)
+                current_batch_size += batch_size
+
+            loss = aggregate_multispecie_losses(specie_losses, strategy="mean")
+
+        elif self.mode == "multi_all_heads":
+            specie_losses = process_multi_batch_all_heads(
+                batch_data,
+                self.model,
+                self.loss_fn,
+                self.device,
+                self.species_list,
+            )
+
+            for specie, specie_loss in specie_losses.items():
+                batch_size = batch_data[specie]["seq"].size(0)
+                metrics.update(specie, specie_loss.item(), batch_size)
+                current_batch_size += batch_size
+
+            loss = aggregate_multispecie_losses(specie_losses, strategy="mean")
+
+        elif self.mode == "multi_cross_species":
+            raise NotImplementedError("Mode 'multi_cross_species' not implemented yet.")
+
+        return loss, current_batch_size
+
     @torch.no_grad()
     def validate(self, loader, epoch: int, wandb_run=None) -> float:
         """
@@ -225,52 +245,11 @@ class SequenceToFunctionTrainer:
         val_start = time.time()
 
         for batch_data in loader:
-            # Process batch based on mode
-            if self.mode == "single":
-                loss = process_single_batch(batch_data, self.model, self.loss_fn, self.device)
-                metrics.update("total", loss.item(), batch_data["seq"].size(0))
-
-            elif self.mode == "multi":  # multi-species
-                specie_losses = process_multi_batch(
-                    batch_data,
-                    self.model,
-                    self.loss_fn,
-                    self.device,
-                    self.species_list,
-                )
-
-                for specie, loss in specie_losses.items():
-                    batch_size = batch_data[specie]["seq"].size(0)
-                    metrics.update(specie, loss.item(), batch_size)
-            elif self.mode == "multi_all_heads":
-                specie_losses = process_multi_batch_all_heads(
-                    batch_data,
-                    self.model,
-                    self.loss_fn,
-                    self.device,
-                    self.species_list,
-                )
-
-                for specie, loss in specie_losses.items():
-                    batch_size = batch_data[specie]["seq"].size(0)
-                    metrics.update(specie, loss.item(), batch_size)
-
-                loss = aggregate_multispecie_losses(specie_losses, strategy="mean")
-
-            elif self.mode == "multi_cross_species":
-                # Placeholder - will be implemented when orthologous data available
-                raise NotImplementedError(
-                    "Mode 'multi_cross_species' not implemented yet. "
-                    "Requires data loader to provide orthologous targets."
-                )
-                # Future:
-                # specie_losses = process_multi_batch_cross_species(
-                #     batch_data,
-                #     self.model,
-                #     self.loss_fn,
-                #     self.device,
-                #     self.species_list,
-                # )
+            if self.use_amp:
+                with autocast():
+                    self._process_batch_val(batch_data, metrics)
+            else:
+                self._process_batch_val(batch_data, metrics)
 
         # Log validation summary
         val_time = time.time() - val_start
@@ -281,6 +260,41 @@ class SequenceToFunctionTrainer:
         if isinstance(avg_losses, dict):
             return sum(avg_losses.values()) / len(avg_losses)
         return avg_losses
+
+    def _process_batch_val(self, batch_data, metrics):
+        """Helper method for validation batch processing."""
+        if self.mode == "single":
+            loss = process_single_batch(batch_data, self.model, self.loss_fn, self.device)
+            metrics.update("total", loss.item(), batch_data["seq"].size(0))
+
+        elif self.mode == "multi":
+            specie_losses = process_multi_batch(
+                batch_data,
+                self.model,
+                self.loss_fn,
+                self.device,
+                self.species_list,
+            )
+
+            for specie, specie_loss in specie_losses.items():
+                batch_size = batch_data[specie]["seq"].size(0)
+                metrics.update(specie, specie_loss.item(), batch_size)
+
+        elif self.mode == "multi_all_heads":
+            specie_losses = process_multi_batch_all_heads(
+                batch_data,
+                self.model,
+                self.loss_fn,
+                self.device,
+                self.species_list,
+            )
+
+            for specie, specie_loss in specie_losses.items():
+                batch_size = batch_data[specie]["seq"].size(0)
+                metrics.update(specie, specie_loss.item(), batch_size)
+
+        elif self.mode == "multi_cross_species":
+            raise NotImplementedError("Mode 'multi_cross_species' not implemented yet.")
 
     def save_checkpoint(
         self,
