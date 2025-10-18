@@ -327,6 +327,7 @@ def main(cfg: DictConfig):
         # Save checkpoint
         if rank == 0 and epoch % cfg.train.save_every == 0:
             checkpoint_path = Path(cfg.train.checkpoint_dir) / f"checkpoint_epoch{epoch}.pt"
+            checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
             trainer.save_checkpoint(
                 epoch=epoch,
                 checkpoint_path=checkpoint_path,
