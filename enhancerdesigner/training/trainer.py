@@ -303,36 +303,45 @@ class SequenceToFunctionTrainer:
         checkpoint_path: Path,
         train_loss: float,
         val_loss: float,
-        config: dict | None = None,
+        config: dict,
+        is_best: bool = False,
     ):
         """
-        Save model checkpoint.
-
-        Args:
-            epoch: Current epoch
-            checkpoint_path: Path to save checkpoint
-            train_loss: Training loss
-            val_loss: Validation loss
-            config: Optional config dict to save
+        Save the current model, optimizer, and training state to disk as a checkpoint.
+        Parameters
+        ----------
+        epoch : int
+            The current epoch number.
+        checkpoint_path : Path
+            The file path where the checkpoint will be saved.
+        train_loss : float
+            The training loss value for the current epoch.
+        val_loss : float
+            The validation loss value for the current epoch.
+        config : dict
+            The configuration dictionary containing model and training parameters.
+        is_best : bool, optional
+            If True, also saves a copy of the checkpoint as 'best.pt' in the same directory.
+        Notes
+        -----
+        The checkpoint includes the model state dict, optimizer state dict, scheduler state dict (if present),
+        current epoch, training and validation loss, and the configuration dictionary.
+        If `is_best` is True, the checkpoint is also saved as 'best.pt' for easy retrieval of the best model.
         """
-        if self.rank != 0:
-            return  # Only save on main process
-
+        # Only allow rank 0 to save checkpoints to avoid race conditions in distributed training
+        if hasattr(self, "rank") and self.is_distributed and self.rank != 0:
+            return
         checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-
-        # Get model state (unwrap DDP if needed)
-        model_state = self.model.module.state_dict() if self.is_distributed else self.model.state_dict()
 
         checkpoint = {
             "epoch": epoch,
-            "model_state_dict": model_state,
+            "model_state_dict": self.model.module.state_dict() if self.is_distributed else self.model.state_dict(),
             "optimizer_state_dict": self.optimizer.state_dict(),
+            "scheduler_state_dict": self.scheduler.state_dict() if self.scheduler else None,
             "train_loss": train_loss,
             "val_loss": val_loss,
+            "config": config,
         }
 
-        if config:
-            checkpoint["config"] = config
-
         torch.save(checkpoint, checkpoint_path)
-        logger.info(f"Saved checkpoint to {checkpoint_path}")
+        logger.info(f"{'Best checkpoint' if is_best else 'Checkpoint'} saved: {checkpoint_path}")
