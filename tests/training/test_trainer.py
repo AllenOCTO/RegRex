@@ -160,11 +160,12 @@ class TestSequenceToFunctionTrainer:
             mode="single",
         )
 
-        avg_loss = trainer.train_epoch(loader, epoch=1, log_interval=1)
+        avg_loss, global_step = trainer.train_epoch(loader, epoch=1, log_interval=1)
 
         assert isinstance(avg_loss, float)
         assert avg_loss > 0
         assert avg_loss < float("inf")
+        assert global_step is None  # Should be None when not provided
 
     def test_mode2_train_epoch(self):
         """Test training one epoch in Mode 2."""
@@ -182,10 +183,11 @@ class TestSequenceToFunctionTrainer:
             species_list=["human", "mouse"],
         )
 
-        avg_loss = trainer.train_epoch(loader, epoch=1, log_interval=1)
+        avg_loss, global_step = trainer.train_epoch(loader, epoch=1, log_interval=1)
 
         assert isinstance(avg_loss, float)
         assert avg_loss > 0
+        assert global_step is None  # Should be None when not provided
 
     def test_mode1_validate(self):
         """Test validation in Mode 1."""
@@ -202,7 +204,7 @@ class TestSequenceToFunctionTrainer:
             mode="single",
         )
 
-        val_loss = trainer.validate(loader)
+        val_loss = trainer.validate(loader, epoch=1)
 
         assert isinstance(val_loss, float)
         assert val_loss > 0
@@ -223,7 +225,7 @@ class TestSequenceToFunctionTrainer:
             species_list=["human", "mouse"],
         )
 
-        val_loss = trainer.validate(loader)
+        val_loss = trainer.validate(loader, epoch=1)
 
         assert isinstance(val_loss, float)
         assert val_loss > 0
@@ -247,11 +249,32 @@ class TestSequenceToFunctionTrainer:
         initial_params = [p.clone() for p in model.parameters()]
 
         # Train
-        trainer.train_epoch(loader, epoch=1)
+        avg_loss, global_step = trainer.train_epoch(loader, epoch=1)
 
         # Check parameters changed
         for initial, current in zip(initial_params, model.parameters(), strict=False):
             assert not torch.allclose(initial, current), "Parameters should be updated"
+
+    def test_global_step_tracking(self):
+        """Test that global step is correctly tracked."""
+        model = MockModel(mode="single")
+        optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
+        loss_fn = PoissonLoss()
+        loader = MockDataLoader(mode="single", num_batches=3)
+
+        trainer = SequenceToFunctionTrainer(
+            model=model,
+            optimizer=optimizer,
+            loss_fn=loss_fn,
+            device=torch.device("cpu"),
+            mode="single",
+        )
+
+        # Test with initial global_step
+        avg_loss, global_step = trainer.train_epoch(loader, epoch=1, log_interval=1, global_step=10)
+
+        assert isinstance(avg_loss, float)
+        assert global_step == 13  # 10 + 3 batches
 
     def test_validation_no_gradient_updates(self):
         """Test that validation doesn't update parameters."""
@@ -272,7 +295,7 @@ class TestSequenceToFunctionTrainer:
         initial_params = [p.clone() for p in model.parameters()]
 
         # Validate
-        trainer.validate(loader)
+        trainer.validate(loader, epoch=1)
 
         # Check parameters didn't change
         for initial, current in zip(initial_params, model.parameters(), strict=False):
