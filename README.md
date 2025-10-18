@@ -1,5 +1,8 @@
 # Enhancer Designer
 
+![Tests](https://github.com/AllenOCTO/EnhancerDesigner/actions/workflows/tests.yml/badge.svg)
+![Coverage](https://raw.githubusercontent.com/AllenOCTO/EnhancerDesigner/main/coverage.svg)
+
 Codebase for the project to design enhancer sequence, and continuously improve modelling with the experimental validation using lab-in-the-loop approach.
 
 In this project we will use hydra for configuration to allow for modularity and easy experimentation with different model architectures and hyperparameters. We will also use [`uv`](https://docs.astral.sh/uv/) for environment management and reproducibility.
