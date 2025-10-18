@@ -231,6 +231,15 @@ def main(cfg: DictConfig):
     if is_distributed:
         model = DDP(model, device_ids=[local_rank])
 
+    # do the batch_size calculation
+    if is_distributed:
+        effective_batch_size_per_specie = cfg.data.batch_size * world_size
+        total_samples_per_step = effective_batch_size_per_specie * len(species_list)
+
+    else:
+        effective_batch_size_per_specie = cfg.data.batch_size
+        total_samples_per_step = effective_batch_size_per_specie * len(species_list)
+
     if rank == 0:
         total_params = sum(p.numel() for p in model.parameters())
         trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -240,6 +249,8 @@ def main(cfg: DictConfig):
                 {
                     "model_total_params": total_params,
                     "model_trainable_params": trainable_params,
+                    "effective_batch_size_per_specie": effective_batch_size_per_specie,
+                    "total_samples_per_step": total_samples_per_step,
                 }
             )
         logger.info("Model created:")

@@ -58,7 +58,7 @@ tasks:
 
         # check if torch installed correctly with GPU support
         echo -e "\n=== Torch Verification ===" 
-        uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')" 
+        uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
 
         # Login to W&B
         uv run wandb login --relogin ${WANDB_API_KEY}
@@ -67,7 +67,7 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_toy/ /work/basal_ganglia/
+        # aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_overlap/ /work/basal_ganglia/
 
         # Run the training script
         echo "Starting training..."
@@ -77,7 +77,7 @@ tasks:
           experiment.name=test_gpu__1 \
           data.zarr_root=/work/basal_ganglia/dataset.zarr \
           data.index_dir=/work/basal_ganglia/index/ \
-          train.num_epochs=5 \
+          train.num_epochs=2 \
           data.batch_size=8
     datasets:
       - mountPath: /code/EnhancerDesigner
@@ -86,6 +86,9 @@ tasks:
       - mountPath: /output
         source:
           hostPath: /data/kasia/sequence_models/reatrain_enformer
+      - mountPath: /work/basal_ganglia/
+        source:
+          hostPath: /home/kasia/seq2f_models/datasets/basal_ganglia/
     result:
       path: ""
     resources:
@@ -161,7 +164,7 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_toy/ /work/basal_ganglia/
+        # aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_overlap/ /work/basal_ganglia/
 
         # Run the training script
         echo "Starting training..."
@@ -171,7 +174,7 @@ tasks:
           experiment.name=test_gpu__2 \
           data.zarr_root=/work/basal_ganglia/dataset.zarr \
           data.index_dir=/work/basal_ganglia/index/ \
-          train.num_epochs=5 \
+          train.num_epochs=2 \
           data.batch_size=8
     datasets:
       - mountPath: /code/EnhancerDesigner
@@ -180,6 +183,9 @@ tasks:
       - mountPath: /output
         source:
           hostPath: /data/kasia/sequence_models/reatrain_enformer
+      - mountPath: /work/basal_ganglia/
+        source:
+          hostPath: /home/kasia/seq2f_models/datasets/basal_ganglia/
     result:
       path: ""
     resources:
@@ -255,7 +261,7 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_toy/ /work/basal_ganglia/
+        # aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_overlap/ /work/basal_ganglia/
 
         # Run the training script
         echo "Starting training..."
@@ -265,7 +271,7 @@ tasks:
           experiment.name=test_gpu__3 \
           data.zarr_root=/work/basal_ganglia/dataset.zarr \
           data.index_dir=/work/basal_ganglia/index/ \
-          train.num_epochs=5 \
+          train.num_epochs=2 \
           data.batch_size=8
     datasets:
       - mountPath: /code/EnhancerDesigner
@@ -274,6 +280,9 @@ tasks:
       - mountPath: /output
         source:
           hostPath: /data/kasia/sequence_models/reatrain_enformer
+      - mountPath: /work/basal_ganglia/
+        source:
+          hostPath: /home/kasia/seq2f_models/datasets/basal_ganglia/
     result:
       path: ""
     resources:
@@ -349,7 +358,7 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_toy/ /work/basal_ganglia/
+        # aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_overlap/ /work/basal_ganglia/
 
         # Run the training script
         echo "Starting training..."
@@ -359,7 +368,7 @@ tasks:
           experiment.name=test_gpu__4 \
           data.zarr_root=/work/basal_ganglia/dataset.zarr \
           data.index_dir=/work/basal_ganglia/index/ \
-          train.num_epochs=5 \
+          train.num_epochs=2 \
           data.batch_size=8
     datasets:
       - mountPath: /code/EnhancerDesigner
@@ -368,6 +377,9 @@ tasks:
       - mountPath: /output
         source:
           hostPath: /data/kasia/sequence_models/reatrain_enformer
+      - mountPath: /work/basal_ganglia/
+        source:
+          hostPath: /home/kasia/seq2f_models/datasets/basal_ganglia/
     result:
       path: ""
     resources:
@@ -379,4 +391,4 @@ tasks:
       cluster: [ai2/ai1-octo-aws]
     timeout: 96h0m0s
 retry:
-  allowedTaskRetries: 1
+  allowedTaskRetries: 0
