@@ -11,8 +11,3 @@ experiment:
 
 data:
   batch_size: 16
-
-train:
-  loss_type: poisson
-  num_epochs: 100
-  learning_rate: 0.0001

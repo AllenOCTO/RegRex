@@ -195,6 +195,7 @@ def log_batch(
     wandb_run=None,
     rank: int = 0,
     global_step: int | None = None,
+    current_lr: float | None = None,
 ):
     """Log batch-level metrics."""
     if rank != 0:
@@ -221,6 +222,8 @@ def log_batch(
             "train/batch_time": batch_time,
             "epoch": epoch,
         }
+        if current_lr is not None:
+            log_dict["train/learning_rate"] = current_lr
 
         if isinstance(avg_losses, dict):
             for key, value in avg_losses.items():
