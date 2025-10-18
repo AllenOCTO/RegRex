@@ -69,6 +69,7 @@ class SequenceToFunctionTrainer:
             conservation_weight_fn: Optional function to compute conservation weights
             scheduler: Optional learning rate scheduler
             use_amp: Whether to use automatic mixed precision
+            max_grad_norm: Optional gradient clipping norm threshold.
         """
         # validate mode, raise not implemented yet for multi_all_heads and multi_cross_species
         if mode not in self.MODES:
