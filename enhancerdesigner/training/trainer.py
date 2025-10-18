@@ -227,37 +227,6 @@ class SequenceToFunctionTrainer:
 
         return loss, current_batch_size
 
-    def save_checkpoint(
-        self,
-        epoch: int,
-        checkpoint_path: Path,
-        train_loss: float,
-        val_loss: float,
-        config: dict,
-        is_best: bool = False,
-    ):
-        """Save checkpoint to disk."""
-        checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-
-        checkpoint = {
-            "epoch": epoch,
-            "model_state_dict": self.model.module.state_dict() if self.is_distributed else self.model.state_dict(),
-            "optimizer_state_dict": self.optimizer.state_dict(),
-            "scheduler_state_dict": self.scheduler.state_dict() if self.scheduler else None,
-            "train_loss": train_loss,
-            "val_loss": val_loss,
-            "config": config,
-        }
-
-        torch.save(checkpoint, checkpoint_path)
-        logger.info(f"{'Best checkpoint' if is_best else 'Checkpoint'} saved: {checkpoint_path}")
-
-        # If this is the best model, also save as best.pt
-        if is_best:
-            best_path = checkpoint_path.parent / "best.pt"
-            torch.save(checkpoint, best_path)
-            logger.info(f"Best model saved: {best_path}")
-
     @torch.no_grad()
     def validate(self, loader, epoch: int, wandb_run=None) -> float:
         """
@@ -334,36 +303,27 @@ class SequenceToFunctionTrainer:
         checkpoint_path: Path,
         train_loss: float,
         val_loss: float,
-        config: dict | None = None,
+        config: dict,
+        is_best: bool = False,
     ):
-        """
-        Save model checkpoint.
-
-        Args:
-            epoch: Current epoch
-            checkpoint_path: Path to save checkpoint
-            train_loss: Training loss
-            val_loss: Validation loss
-            config: Optional config dict to save
-        """
-        if self.rank != 0:
-            return  # Only save on main process
-
+        """Save checkpoint to disk."""
         checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-
-        # Get model state (unwrap DDP if needed)
-        model_state = self.model.module.state_dict() if self.is_distributed else self.model.state_dict()
 
         checkpoint = {
             "epoch": epoch,
-            "model_state_dict": model_state,
+            "model_state_dict": self.model.module.state_dict() if self.is_distributed else self.model.state_dict(),
             "optimizer_state_dict": self.optimizer.state_dict(),
+            "scheduler_state_dict": self.scheduler.state_dict() if self.scheduler else None,
             "train_loss": train_loss,
             "val_loss": val_loss,
+            "config": config,
         }
 
-        if config:
-            checkpoint["config"] = config
-
         torch.save(checkpoint, checkpoint_path)
-        logger.info(f"Saved checkpoint to {checkpoint_path}")
+        logger.info(f"{'Best checkpoint' if is_best else 'Checkpoint'} saved: {checkpoint_path}")
+
+        # If this is the best model, also save as best.pt
+        if is_best:
+            best_path = checkpoint_path.parent / "best.pt"
+            torch.save(checkpoint, best_path)
+            logger.info(f"Best model saved: {best_path}")
