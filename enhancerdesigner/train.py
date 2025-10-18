@@ -307,9 +307,10 @@ def main(cfg: DictConfig):
     best_val_loss = float("inf")
     best_epoch = -1
     epochs_without_improvement = 0
-    early_stopping_enabled = cfg.train.get("early_stopping", {}).get("enabled", False)
-    patience = cfg.train.get("early_stopping", {}).get("patience", 10)
-    min_delta = cfg.train.get("early_stopping", {}).get("min_delta", 0.0001)
+    early_stopping_cfg = cfg.train.get("early_stopping", {})
+    early_stopping_enabled = early_stopping_cfg.get("enabled", False)
+    patience = early_stopping_cfg.get("patience", 10)
+    min_delta = early_stopping_cfg.get("min_delta", 0.0001)
 
     # Training loop
     for epoch in range(1, cfg.train.num_epochs + 1):
