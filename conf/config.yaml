@@ -12,8 +12,9 @@ wandb:
   enabled: true
   entity: EnhancerDesigner
   project: setting_up_enformer_retrain
-  log_dir: wandb
 
 hydra:
+  job:
+    chdir: true
   run:
     dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${experiment.name}/${now:%Y-%m-%d}/${now:%H-%M-%S}

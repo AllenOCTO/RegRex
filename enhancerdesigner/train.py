@@ -304,6 +304,14 @@ def main(cfg: DictConfig):
         logger.info("Starting training...")
 
     global_step = 0
+    best_val_loss = float("inf")
+    best_epoch = -1
+    epochs_without_improvement = 0
+    early_stopping_cfg = cfg.train.get("early_stopping", {})
+    early_stopping_enabled = early_stopping_cfg.get("enabled", False)
+    patience = early_stopping_cfg.get("patience", 10)
+    min_delta = early_stopping_cfg.get("min_delta", 0.0001)
+
     # Training loop
     for epoch in range(1, cfg.train.num_epochs + 1):
         # Set epoch for distributed sampler
@@ -324,23 +332,103 @@ def main(cfg: DictConfig):
         # Validate
         val_loss = trainer.validate(val_loader, epoch, wandb_run=wandb_run)
 
-        # Save checkpoint
-        if rank == 0 and epoch % cfg.train.save_every == 0:
-            checkpoint_path = Path(cfg.train.checkpoint_dir) / f"checkpoint_epoch{epoch}.pt"
-            trainer.save_checkpoint(
-                epoch=epoch,
-                checkpoint_path=checkpoint_path,
-                train_loss=train_loss,
-                val_loss=val_loss,
-                config=OmegaConf.to_container(cfg, resolve=True),
-            )
+        # Check if this is the best model (any improvement, no matter how small)
+        is_best = val_loss < best_val_loss
+        # Check if improvement is significant enough to reset early stopping counter
+        significant_improvement = val_loss < (best_val_loss - min_delta)
 
+        # Update best values across all ranks for consistency
+        if is_best:
+            best_val_loss = val_loss
+            best_epoch = epoch
+
+        # Early stopping counter (only reset on significant improvement)
+        if significant_improvement:
+            epochs_without_improvement = 0
+        else:
+            epochs_without_improvement += 1
+
+        if rank == 0:
+            # Save regular checkpoint
+            if epoch % cfg.train.save_every == 0:
+                checkpoint_path = Path(cfg.train.checkpoint_dir) / f"checkpoint_epoch{epoch}.pt"
+                trainer.save_checkpoint(
+                    epoch=epoch,
+                    checkpoint_path=checkpoint_path,
+                    train_loss=train_loss,
+                    val_loss=val_loss,
+                    config=OmegaConf.to_container(cfg, resolve=True),
+                    is_best=False,
+                )
+
+            # Save best checkpoint (any improvement)
+            if is_best:
+                best_checkpoint_path = Path(cfg.train.checkpoint_dir) / "best.pt"
+                trainer.save_checkpoint(
+                    epoch=epoch,
+                    checkpoint_path=best_checkpoint_path,
+                    train_loss=train_loss,
+                    val_loss=val_loss,
+                    config=OmegaConf.to_container(cfg, resolve=True),
+                    is_best=True,
+                )
+                logger.info(f"New best validation loss: {val_loss:.6f} at epoch {epoch}")
+                logger.info(f"Best checkpoint saved as: {best_checkpoint_path}")
+
+                # Log to wandb
+                if wandb_run:
+                    wandb_run.log(
+                        {
+                            "best_val_loss": best_val_loss,
+                            "best_epoch": best_epoch,
+                        },
+                        step=global_step,
+                    )
+
+            # Log early stopping progress
+            if not significant_improvement:
+                logger.info(
+                    f"No significant improvement for {epochs_without_improvement} epoch(s). Best: {best_val_loss:.6f}"
+                )
+
+        # Early stopping check - needs to be synchronized across all ranks
+        should_stop = torch.tensor(0, dtype=torch.int, device=device)
+        if rank == 0:
+            if early_stopping_enabled and epochs_without_improvement >= patience:
+                should_stop = torch.tensor(1, dtype=torch.int, device=device)
+                logger.info(f"Early stopping triggered after {epoch} epochs")
+                logger.info(f"Best validation loss: {best_val_loss:.6f} at epoch {best_epoch}")
+                if wandb_run:
+                    wandb_run.log(
+                        {
+                            "early_stopped": True,
+                            "early_stop_epoch": epoch,
+                        },
+                        step=global_step,
+                    )
+
+        # Broadcast early stopping decision to all ranks
+        if is_distributed:
+            dist.broadcast(should_stop, 0)
+
+        if should_stop.item() == 1:
+            break
     # Cleanup
     cleanup_ddp(is_distributed)
 
     if rank == 0:
         logger.info("Training complete!")
+        logger.info(f"Best validation loss: {best_val_loss:.6f} (epoch {best_epoch})")
+        logger.info(f"Best model saved as: {Path(cfg.train.checkpoint_dir) / 'best.pt'}")
         if wandb_run:
+            # Log final summary to wandb
+            wandb_run.log(
+                {
+                    "training_complete": True,
+                    "final_best_val_loss": best_val_loss,
+                    "final_best_epoch": best_epoch,
+                }
+            )
             wandb_run.finish()
 
 
