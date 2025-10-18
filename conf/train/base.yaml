@@ -1,0 +1,13 @@
+# Training configuration
+num_epochs: 10
+learning_rate: 5e-4
+beta1: 0.9
+beta2: 0.999
+eps: 1e-8
+
+# Logging
+log_interval: 10
+
+# Checkpointing
+checkpoint_dir: checkpoints
+save_every: 1

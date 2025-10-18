@@ -1,0 +1,328 @@
+"""
+Multi-mode Enformer training with DDP support.
+
+Usage:
+    # Single GPU:
+    python enhancerdesigner/train.py experiment=single_specie
+
+    # Multi-GPU (4 GPUs):
+    torchrun --nproc_per_node=4 enhancerdesigner/train.py experiment=multi_specie
+"""
+
+import os
+from pathlib import Path
+
+import hydra
+import torch
+import torch.distributed as dist
+from dotenv import load_dotenv
+from omegaconf import DictConfig, OmegaConf
+from torch.nn.parallel import DistributedDataParallel as DDP
+
+from enhancerdesigner.data.zarr_dataset import (
+    create_multispecie_random_dataloader,
+    create_single_specie_dataloader,
+)
+from enhancerdesigner.losses import create_loss_fn
+from enhancerdesigner.models.enformer_wrapper import create_model
+from enhancerdesigner.training.trainer import SequenceToFunctionTrainer
+from enhancerdesigner.utils.logger import setup_logger
+from enhancerdesigner.utils.versioning import log_version_info
+
+# Load environment variables
+load_dotenv()
+
+# Wandb
+try:
+    import wandb
+
+    WANDB_AVAILABLE = True
+except ImportError:
+    WANDB_AVAILABLE = False
+
+# Setup logger
+logger = setup_logger(__name__, level="DEBUG")
+
+
+def setup_ddp():
+    """Initialize DDP. Returns (rank, world_size, local_rank, is_distributed)."""
+    if "RANK" in os.environ and "WORLD_SIZE" in os.environ:
+        rank = int(os.environ["RANK"])
+        world_size = int(os.environ["WORLD_SIZE"])
+        local_rank = int(os.environ["LOCAL_RANK"])
+
+        dist.init_process_group(backend="nccl")
+        torch.cuda.set_device(local_rank)
+
+        return rank, world_size, local_rank, True
+    else:
+        return 0, 1, 0, False
+
+
+def cleanup_ddp(is_distributed):
+    """Clean up DDP."""
+    if is_distributed:
+        dist.destroy_process_group()
+
+
+@hydra.main(version_base=None, config_path="../conf", config_name="config")
+def main(cfg: DictConfig):
+    # Setup DDP
+    rank, world_size, local_rank, is_distributed = setup_ddp()
+    device = torch.device(f"cuda:{local_rank}")
+
+    # Parse experiment config
+    experiment_mode = cfg.experiment.mode
+    # Handle Hydra's ListConfig or regular list/string for species # alt I can run isinstance(cfg.experiment.species, ListConfig)
+    if hasattr(cfg.experiment.species, "__iter__") and not isinstance(cfg.experiment.species, str):
+        # It's a list-like object (including Hydra's ListConfig)
+        species_list = list(cfg.experiment.species)
+    else:
+        # It's a single species (string)
+        species_list = [cfg.experiment.species]
+    # sort species list for consistency
+    species_list = sorted(species_list)
+
+    # Initialize wandb (rank 0 only)
+    wandb_run = None
+    if rank == 0 and cfg.wandb.enabled and WANDB_AVAILABLE:
+        wandb_api_key = os.getenv("WANDB_API_KEY")
+        if not wandb_api_key:
+            logger.warning("WANDB_API_KEY not found. WandB disabled.")
+        else:
+            wandb.login(key=wandb_api_key)
+            if cfg.experiment.get("name"):
+                exp_name = cfg.experiment.name
+            else:
+                exp_name = experiment_mode
+
+            exp_name = f"{exp_name}_{'_'.join(species_list)}"
+            wandb_kwargs = {
+                "project": cfg.wandb.project,
+                "config": OmegaConf.to_container(cfg, resolve=True),
+                "name": exp_name,
+                "dir": cfg.wandb.get("log_dir", "."),
+            }
+            if cfg.wandb.get("entity"):
+                wandb_kwargs["entity"] = cfg.wandb.entity
+
+            wandb_run = wandb.init(**wandb_kwargs)
+            # Step series (x-axes)
+            wandb.define_metric("epoch")  # for epoch-level summaries
+            wandb.define_metric("train/step")  # for batch-level training logs
+
+            # Define step series - we'll handle the association in the logging code
+
+    # Log version info
+    if rank == 0:
+        log_version_info(logger, wandb_run)
+        logger.info("=" * 80)
+        logger.info("Training Configuration:")
+        logger.info(OmegaConf.to_yaml(cfg))
+        logger.info("=" * 80)
+        logger.info(f"Experiment: {experiment_mode}")
+        logger.info(f"Species: {species_list}")
+        logger.info(f"DDP: rank={rank}, world_size={world_size}, distributed={is_distributed}")
+
+    # Create dataloaders
+    if experiment_mode == "single":
+        assert len(species_list) == 1, "Single mode requires exactly one species"
+        specie = species_list[0]
+
+        train_loader = create_single_specie_dataloader(
+            zarr_root=Path(cfg.data.zarr_root),
+            index_dir=Path(cfg.data.index_dir),
+            split="train",
+            specie=specie,
+            batch_size=cfg.data.batch_size,
+            num_workers=cfg.data.num_workers,
+            shuffle=True,
+            ddp=is_distributed,
+            rank=rank,
+            world_size=world_size,
+        )
+
+        val_loader = create_single_specie_dataloader(
+            zarr_root=Path(cfg.data.zarr_root),
+            index_dir=Path(cfg.data.index_dir),
+            split="val",
+            specie=specie,
+            batch_size=cfg.data.batch_size,
+            num_workers=cfg.data.num_workers,
+            shuffle=False,
+            ddp=is_distributed,
+            rank=rank,
+            world_size=world_size,
+        )
+
+    elif experiment_mode == "multi" or experiment_mode == "multi_all_heads":
+        train_loader = create_multispecie_random_dataloader(
+            zarr_root=Path(cfg.data.zarr_root),
+            index_dir=Path(cfg.data.index_dir),
+            split="train",
+            species_list=species_list,
+            batch_size=cfg.data.batch_size,
+            num_workers=cfg.data.num_workers,
+            shuffle=True,
+            ddp=is_distributed,
+            rank=rank,
+            world_size=world_size,
+            seed=cfg.data.get("seed", 42),
+        )
+
+        val_loader = create_multispecie_random_dataloader(
+            zarr_root=Path(cfg.data.zarr_root),
+            index_dir=Path(cfg.data.index_dir),
+            split="val",
+            species_list=species_list,
+            batch_size=cfg.data.batch_size,
+            num_workers=cfg.data.num_workers,
+            shuffle=False,
+            ddp=is_distributed,
+            rank=rank,
+            world_size=world_size,
+            seed=cfg.data.get("seed", 42),
+        )
+    elif experiment_mode == "multi_cross_species":
+        # TODO: here we need each sequence to have targets from equivalent regions in all available species; needs the data loader to be reworked
+        msg = "multi_cross_species mode not implemented yet."
+        logger.error(msg)
+        raise NotImplementedError(msg)
+    else:
+        msg = f"Unknown experiment mode: {experiment_mode}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    if rank == 0:
+        logger.info("Dataloaders created:")
+        logger.info(f"  Train: {len(train_loader)} batches")
+        logger.info(f"  Val: {len(val_loader)} batches")
+
+    # Create loss function
+    loss_fn = create_loss_fn(
+        loss_type=cfg.train.loss_type,
+        conservation_weight_mode=None
+        if experiment_mode in ["single", "multi"]
+        else cfg.train.get("conservation_weight_mode", "adaptive"),
+        conservation_threshold=None
+        if experiment_mode in ["single", "multi"]
+        else cfg.train.get("conservation_threshold", 60.0),
+        conservation_temperature=None
+        if experiment_mode in ["single", "multi"]
+        else cfg.train.get("conservation_temperature", 10.0),
+    )
+
+    if rank == 0:
+        logger.info(f"Loss function: {loss_fn.__class__.__name__}")
+
+    # Create model
+    model = create_model(
+        target_names=train_loader.dataset.celltype_names,
+        species_list=species_list,
+        **cfg.model,
+    )
+    model = model.to(device)
+
+    # log output heads info to wandb
+    if rank == 0 and wandb_run:
+        wandb_run.config.update({"model_output_heads": model.output_heads})
+
+    # Wrap with DDP
+    if is_distributed:
+        model = DDP(model, device_ids=[local_rank])
+
+    # do the batch_size calculation
+    if is_distributed:
+        effective_batch_size_per_specie = cfg.data.batch_size * world_size
+        total_samples_per_step = effective_batch_size_per_specie * len(species_list)
+
+    else:
+        effective_batch_size_per_specie = cfg.data.batch_size
+        total_samples_per_step = effective_batch_size_per_specie * len(species_list)
+
+    if rank == 0:
+        total_params = sum(p.numel() for p in model.parameters())
+        trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+        # add those to wandb config
+        if wandb_run:
+            wandb_run.config.update(
+                {
+                    "model_total_params": total_params,
+                    "model_trainable_params": trainable_params,
+                    "effective_batch_size_per_specie": effective_batch_size_per_specie,
+                    "total_samples_per_step": total_samples_per_step,
+                }
+            )
+        logger.info("Model created:")
+        logger.info(f"  Total params: {total_params:,}")
+        logger.info(f"  Trainable params: {trainable_params:,}")
+
+    # Optimizer
+    optimizer = torch.optim.Adam(
+        model.parameters(),
+        lr=cfg.train.learning_rate,
+        betas=(cfg.train.beta1, cfg.train.beta2),
+        eps=cfg.train.eps,
+    )
+
+    if rank == 0:
+        logger.info(f"Optimizer: Adam (lr={cfg.train.learning_rate})")
+
+    # Create trainer
+    trainer = SequenceToFunctionTrainer(
+        model=model,
+        optimizer=optimizer,
+        loss_fn=loss_fn,
+        device=device,
+        rank=rank,
+        mode=experiment_mode,
+        species_list=species_list,
+        is_distributed=is_distributed,
+    )
+
+    if rank == 0:
+        logger.info("Starting training...")
+
+    global_step = 0
+    # Training loop
+    for epoch in range(1, cfg.train.num_epochs + 1):
+        # Set epoch for distributed sampler
+        if is_distributed:
+            train_loader.sampler.set_epoch(epoch)
+            if hasattr(train_loader, "dataset") and hasattr(train_loader.dataset, "set_epoch"):
+                train_loader.dataset.set_epoch(epoch)
+
+        # Train
+        train_loss, global_step = trainer.train_epoch(
+            train_loader,
+            epoch,
+            log_interval=cfg.train.log_interval,
+            wandb_run=wandb_run,
+            global_step=global_step,
+        )
+
+        # Validate
+        val_loss = trainer.validate(val_loader, epoch, wandb_run=wandb_run)
+
+        # Save checkpoint
+        if rank == 0 and epoch % cfg.train.save_every == 0:
+            checkpoint_path = Path(cfg.train.checkpoint_dir) / f"checkpoint_epoch{epoch}.pt"
+            trainer.save_checkpoint(
+                epoch=epoch,
+                checkpoint_path=checkpoint_path,
+                train_loss=train_loss,
+                val_loss=val_loss,
+                config=OmegaConf.to_container(cfg, resolve=True),
+            )
+
+    # Cleanup
+    cleanup_ddp(is_distributed)
+
+    if rank == 0:
+        logger.info("Training complete!")
+        if wandb_run:
+            wandb_run.finish()
+
+
+if __name__ == "__main__":
+    main()

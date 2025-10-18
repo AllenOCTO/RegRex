@@ -1,0 +1,10 @@
+species: [Homo_sapiens] # add more later
+zarr_root: "/scratch1/basal_ganglia_overlap/dataset.zarr"
+index_dir: "/scratch1/basal_ganglia_overlap/index"
+equiv_index_triplets: null # single-species doesn’t need this yet
+sequence_length: 196608
+batch_size: 2
+num_workers: 4
+prefetch_factor: 2
+pin_memory: true
+seed: ${seed}

@@ -1,0 +1,46 @@
+name: Tests
+
+on:
+  push:
+    branches: [ main, dev ]
+  pull_request:
+    branches: [ main, dev ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Install uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: "latest"
+        enable-cache: true
+    
+    - name: Set up Python (pinned version)
+      run: uv python install
+    
+    - name: Install dependencies
+      run: |
+        uv sync --group dev
+    
+    - name: Run tests
+      run: |
+        uv run pytest tests/ -v --cov=enhancerdesigner --cov-report=xml --cov-report=term-missing
+    
+    - name: Generate coverage badge
+      if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+      run: |
+        uv pip install coverage-badge
+        uv run coverage-badge -o coverage.svg -f
+    
+    - name: Commit badge
+      if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+      run: |
+        git config --local user.email "github-actions[bot]@users.noreply.github.com"
+        git config --local user.name "github-actions[bot]"
+        git add coverage.svg
+        git diff --quiet && git diff --staged --quiet || git commit -m "Update coverage badge [skip ci]"
+        git push
