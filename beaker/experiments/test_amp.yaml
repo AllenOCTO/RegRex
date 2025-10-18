@@ -74,11 +74,11 @@ tasks:
         export HYDRA_OUTPUT_DIR=/output/hydraruns
         uv run torchrun --nproc_per_node=4 enhancerdesigner/train.py \
           experiment=single_specie \
-          experiment.name=test_gpu__4 \
+          experiment.name=test_amp \
           data.zarr_root=/work/basal_ganglia/dataset.zarr \
           data.index_dir=/work/basal_ganglia/index/ \
           train.num_epochs=5 \
-          data.batch_size=8 \
+          data.batch_size=10 \
           train.use_amp=true
 
     datasets:
@@ -173,7 +173,7 @@ tasks:
         export HYDRA_OUTPUT_DIR=/output/hydraruns
         uv run torchrun --nproc_per_node=4 enhancerdesigner/train.py \
           experiment=single_specie \
-          experiment.name=test_gpu__4 \
+          experiment.name=test_no_amp \
           data.zarr_root=/work/basal_ganglia/dataset.zarr \
           data.index_dir=/work/basal_ganglia/index/ \
           train.num_epochs=5 \
