@@ -227,6 +227,37 @@ class SequenceToFunctionTrainer:
 
         return loss, current_batch_size
 
+    def save_checkpoint(
+        self,
+        epoch: int,
+        checkpoint_path: Path,
+        train_loss: float,
+        val_loss: float,
+        config: dict,
+        is_best: bool = False,
+    ):
+        """Save checkpoint to disk."""
+        checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+
+        checkpoint = {
+            "epoch": epoch,
+            "model_state_dict": self.model.module.state_dict() if self.is_distributed else self.model.state_dict(),
+            "optimizer_state_dict": self.optimizer.state_dict(),
+            "scheduler_state_dict": self.scheduler.state_dict() if self.scheduler else None,
+            "train_loss": train_loss,
+            "val_loss": val_loss,
+            "config": config,
+        }
+
+        torch.save(checkpoint, checkpoint_path)
+        logger.info(f"{'Best checkpoint' if is_best else 'Checkpoint'} saved: {checkpoint_path}")
+
+        # If this is the best model, also save as best.pt
+        if is_best:
+            best_path = checkpoint_path.parent / "best.pt"
+            torch.save(checkpoint, best_path)
+            logger.info(f"Best model saved: {best_path}")
+
     @torch.no_grad()
     def validate(self, loader, epoch: int, wandb_run=None) -> float:
         """
