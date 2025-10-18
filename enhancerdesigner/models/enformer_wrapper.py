@@ -30,6 +30,7 @@ class EnformerWrapper(nn.Module):
 
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
+        self.target_names = None  # to be set later
 
         self.model = Enformer.from_hparams(
             dim=dim,
@@ -57,22 +58,20 @@ class EnformerWrapper(nn.Module):
         return output
 
 
-def create_model(species_list: list[str], num_tracks: list[int], **model_config) -> EnformerWrapper:
+def create_model(
+    species_list: list[str], target_names: list[str] | dict[str, list[str]], **model_config
+) -> EnformerWrapper:
     """Create model with appropriate heads for training mode."""
     logger.debug(f"Creating Enformer model for species: {species_list}")
-    logger.debug(f"Number of tracks: {num_tracks}")
+    logger.debug(f"Target names: {target_names}")
     if len(species_list) == 1:
-        output_heads = {"head": num_tracks}
+        output_heads = {"head": len(target_names)}
     else:
-        if len(num_tracks) == 1:
-            num_tracks = num_tracks * len(species_list)
-            logger.debug(f"Broadcasted num_tracks to: {num_tracks}")
-        elif len(num_tracks) != len(species_list):
-            msg = f"num_tracks length {len(num_tracks)} does not match species_list length {len(species_list)}"
-            logger.error(msg)
-            raise ValueError(msg)
-
-        output_heads = dict(zip(species_list, num_tracks, strict=False))
+        output_heads = {species: len(target_names[species]) for species in species_list}
         logger.debug(f"Output heads for multi-species: {output_heads}")
 
-    return EnformerWrapper(output_heads=output_heads, **model_config)
+    ew = EnformerWrapper(output_heads=output_heads, **model_config)
+
+    ew.target_names = target_names
+
+    return ew

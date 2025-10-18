@@ -101,6 +101,7 @@ def main(cfg: DictConfig):
                 "project": cfg.wandb.project,
                 "config": OmegaConf.to_container(cfg, resolve=True),
                 "name": exp_name,
+                "dir": cfg.wandb.get("log_dir", "."),
             }
             if cfg.wandb.get("entity"):
                 wandb_kwargs["entity"] = cfg.wandb.entity
@@ -214,21 +215,18 @@ def main(cfg: DictConfig):
     if rank == 0:
         logger.info(f"Loss function: {loss_fn.__class__.__name__}")
 
-    # get number of output tracks from the dataset
-    if experiment_mode == "single":
-        num_tracks = len(train_loader.dataset.celltype_names)
-        logger.debug(f"Number of output tracks: {num_tracks}")
-    else:
-        num_tracks = [len(train_loader.celltype_names[specie]) for specie in species_list]
-        logger.debug(f"Number of tracks per species: {dict(zip(species_list, num_tracks, strict=False))}")
 
     # Create model
     model = create_model(
-        num_tracks=num_tracks,
+        target_names=train_loader.dataset.celltype_names,
         species_list=species_list,
         **cfg.model,
     )
     model = model.to(device)
+
+    # log output heads info to wandb
+    if rank == 0 and wandb_run:
+        wandb_run.config.update({"model_output_heads": model.output_heads})
 
     # Wrap with DDP
     if is_distributed:
