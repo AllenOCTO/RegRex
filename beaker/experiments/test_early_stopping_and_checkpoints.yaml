@@ -1,0 +1,107 @@
+version: v2
+description: Testing early stopping and checkpoint saving functionality
+budget: ai2/ai1
+tasks:
+  - name: test_early_stopping_and_checkpoints
+    image:
+      beaker: kasiak/base
+    envVars:
+      - name: WANDB_API_KEY
+        secret: KASIAK_WANDB
+      - name: GITHUB_TOKEN
+        secret: ED_GITHUB_TOKEN
+    command: [bash, -c]
+    arguments: 
+      - |
+        LOGFILE="/output/${BEAKER_JOB_ID}_info.txt"
+        echo "=== Job Info ($(date)) ===" > ${LOGFILE}
+
+        # where am i?
+        echo -e "\n=== Current Directory ===" 
+        pwd 
+
+        # Create output directory
+        OUTPUT_DIR="/output/hydraruns/"
+        mkdir -p ${OUTPUT_DIR}
+
+        # Basic system info
+        echo -e "\n=== System Info ===" 
+        echo "Host: $(hostname) | $(uname -sr)" 
+        echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')" 
+
+        # Configure environment variables
+        export HYDRA_FULL_ERROR=1
+
+        # Update codebase
+        # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
+        # with `oauth2:`` before the token?
+        # git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/EnhancerDesigner.git" /work/EnhancerDesigner
+        mkdir -p /work
+        cp /code/EnhancerDesigner /work/EnhancerDesigner -r
+        cd /work/EnhancerDesigner
+        # git fetch origin
+        # git checkout dev
+
+        # Save commit info
+        echo -e "\n=== Code Version ===" 
+        echo "Branch: $(git rev-parse --abbrev-ref HEAD)" 
+        echo "Commit: $(git rev-parse HEAD)" 
+        echo "Date: $(git log -1 --format=%cd)" 
+
+        # Quick verification
+        echo -e "\n=== GPU Verification ===" 
+        echo "GPU Status:" 
+        nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader 
+
+        # Installing the necessary packages
+        uv sync
+
+        # check if torch installed correctly with GPU support
+        echo -e "\n=== Torch Verification ===" 
+        uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')" 
+
+        # Login to W&B
+        uv run wandb login --relogin ${WANDB_API_KEY}
+
+        # Finish setup
+        echo -e "\nDiagnostics complete - $(date)"
+
+        # Download datasets
+        # aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_overlap/ /work/basal_ganglia/
+
+        # Run the training script
+        echo "Starting training..."
+        export HYDRA_OUTPUT_DIR=/output/hydraruns
+        uv run torchrun --nproc_per_node=4 enhancerdesigner/train.py \
+          experiment=single_specie \
+          experiment.name=test_early_stopping_and_checkpoints \
+          data.zarr_root=/work/basal_ganglia/dataset.zarr \
+          data.index_dir=/work/basal_ganglia/index/ \
+          train.num_epochs=50 \
+          data.batch_size=10 \
+          train.use_amp=true \
+          train.early_stopping.patience=2 \
+          train.early_stopping.min_delta=0.05 # exaggerated for testing
+
+    datasets:
+      - mountPath: /code/EnhancerDesigner
+        source:
+          hostPath: /home/kasia/github/fresh/EnhancerDesigner
+      - mountPath: /output
+        source:
+          hostPath: /data/kasia/sequence_models/reatrain_enformer
+      - mountPath: /work/basal_ganglia/
+        source:
+          hostPath: /home/kasia/seq2f_models/datasets/basal_ganglia_toy/
+    result:
+      path: ""
+    resources:
+      gpuCount: 4
+    context:
+      priority: normal
+      preemptible: true
+    constraints:
+      cluster: [ai2/ai1-octo-aws]
+    timeout: 96h0m0s  
+retry:
+  allowedTaskRetries: 0

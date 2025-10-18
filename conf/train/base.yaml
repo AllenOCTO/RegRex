@@ -1,9 +1,9 @@
 # Training configuration
-num_epochs: 10
-learning_rate: 5e-4
+num_epochs: 100
 beta1: 0.9
 beta2: 0.999
 eps: 1e-8
+loss_type: poisson
 
 # Logging
 log_interval: 10
@@ -11,3 +11,19 @@ log_interval: 10
 # Checkpointing
 checkpoint_dir: checkpoints
 save_every: 1
+
+# Learning rate schedule
+learning_rate: 0.0005
+num_warmup_steps: 5000
+
+# Mixed precision training
+use_amp: false
+
+# Gradient clipping
+max_grad_norm: 0.2
+
+# Early stopping
+early_stopping:
+  enabled: true
+  patience: 10  
+  min_delta: 0.0001
