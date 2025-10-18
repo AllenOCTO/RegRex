@@ -16,8 +16,11 @@ tree
 
 RUN ln -fs /usr/share/zoneinfo/$TZ /etc/localtime && dpkg-reconfigure --frontend noninteractive tzdata
 
-
 RUN git clone https://github.com/erkin/ponysay.git /opt/ponysay
 
 WORKDIR /opt/ponysay
 RUN python3 setup.py --freedom=partial install
+
+# make sure /work exists
+RUN mkdir -p /work
+WORKDIR /work
