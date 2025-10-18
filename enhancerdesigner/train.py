@@ -331,8 +331,10 @@ def main(cfg: DictConfig):
         # Validate
         val_loss = trainer.validate(val_loader, epoch, wandb_run=wandb_run)
 
-        # Check if this is the best model
-        is_best = val_loss < (best_val_loss - min_delta)
+        # Check if this is the best model (any improvement, no matter how small)
+        is_best = val_loss < best_val_loss
+        # Check if improvement is significant enough to reset early stopping counter
+        significant_improvement = val_loss < (best_val_loss - min_delta)
 
         if rank == 0:
             # Save regular checkpoint
@@ -347,12 +349,11 @@ def main(cfg: DictConfig):
                     is_best=False,
                 )
 
-            # Save best checkpoint
+            # Save best checkpoint (any improvement)
             if is_best:
                 best_val_loss = val_loss
                 best_epoch = epoch
-                epochs_without_improvement = 0
-                best_checkpoint_path = Path(cfg.train.checkpoint_dir) / f"best_epoch{epoch}.pt"
+                best_checkpoint_path = Path(cfg.train.checkpoint_dir) / "best.pt"
                 trainer.save_checkpoint(
                     epoch=epoch,
                     checkpoint_path=best_checkpoint_path,
@@ -361,7 +362,8 @@ def main(cfg: DictConfig):
                     config=OmegaConf.to_container(cfg, resolve=True),
                     is_best=True,
                 )
-                logger.info(f"New best validation loss: {val_loss:.6f}")
+                logger.info(f"New best validation loss: {val_loss:.6f} at epoch {epoch}")
+                logger.info(f"Best checkpoint saved as: {best_checkpoint_path}")
 
                 # Log to wandb
                 if wandb_run:
@@ -372,9 +374,15 @@ def main(cfg: DictConfig):
                         },
                         step=global_step,
                     )
+
+            # Early stopping counter (only reset on significant improvement)
+            if significant_improvement:
+                epochs_without_improvement = 0
             else:
                 epochs_without_improvement += 1
-                logger.info(f"No improvement for {epochs_without_improvement} epoch(s). Best: {best_val_loss:.6f}")
+                logger.info(
+                    f"No significant improvement for {epochs_without_improvement} epoch(s). Best: {best_val_loss:.6f}"
+                )
 
             # Early stopping check
             if early_stopping_enabled and epochs_without_improvement >= patience:
@@ -394,8 +402,17 @@ def main(cfg: DictConfig):
 
     if rank == 0:
         logger.info("Training complete!")
-        logger.info(f"Best validation loss: {best_val_loss:.6f}")
+        logger.info(f"Best validation loss: {best_val_loss:.6f} (epoch {best_epoch})")
+        logger.info(f"Best model saved as: {Path(cfg.train.checkpoint_dir) / 'best.pt'}")
         if wandb_run:
+            # Log final summary to wandb
+            wandb_run.log(
+                {
+                    "training_complete": True,
+                    "final_best_val_loss": best_val_loss,
+                    "final_best_epoch": best_epoch,
+                }
+            )
             wandb_run.finish()
 
 
