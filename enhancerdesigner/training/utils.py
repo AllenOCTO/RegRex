@@ -3,6 +3,7 @@ Training utilities for batch processing and logging.
 """
 
 import torch
+import wandb
 
 from enhancerdesigner.training.metrics import MetricsAccumulator
 from enhancerdesigner.utils.logger import setup_logger
@@ -192,7 +193,7 @@ def log_batch(
     metrics: MetricsAccumulator,
     batch_time: float,
     current_batch_size: int,
-    wandb_run=None,
+    wandb_run: wandb.WandbRun | None = None,
     rank: int = 0,
     global_step: int | None = None,
     current_lr: float | None = None,
@@ -218,21 +219,21 @@ def log_batch(
 
         log_dict = {
             "train/step": step,
-            "train/throughput": throughput,
-            "train/batch_time": batch_time,
+            "train/batch/throughput": throughput,
+            "train/batch/time": batch_time,
             "epoch": epoch,
         }
         if current_lr is not None:
-            log_dict["train/learning_rate"] = current_lr
+            log_dict["train/batch/learning_rate"] = current_lr
 
         if isinstance(avg_losses, dict):
             for key, value in avg_losses.items():
-                metric_name = f"train/loss_{key}_batch"
+                metric_name = f"train/batch/loss_{key}"
                 log_dict[metric_name] = value
             # Aggregate loss for overall trend
-            log_dict["train/loss_total_batch"] = sum(avg_losses.values()) / len(avg_losses)
+            log_dict["train/batch/loss_total"] = sum(avg_losses.values()) / len(avg_losses)
         else:
-            log_dict["train/loss_batch"] = avg_losses
+            log_dict["train/batch/loss"] = avg_losses
 
         wandb_run.log(log_dict)
 
@@ -242,7 +243,7 @@ def log_epoch(
     metrics: MetricsAccumulator,
     epoch_time: float,
     phase: str = "train",
-    wandb_run=None,
+    wandb_run: wandb.WandbRun | None = None,
     rank: int = 0,
 ):
     """Log epoch-level metrics."""
@@ -266,18 +267,18 @@ def log_epoch(
     logger.info(f"  Throughput: {throughput:.2f} seqs/sec")
 
     if wandb_run:
-        prefix = "train" if phase == "train" else "val"
+        prefix = "train/epoch" if phase == "train" else "val"
         log_dict = {
             "epoch": epoch,  # This sets the x-axis value
-            f"{prefix}/epoch_time": epoch_time,
+            f"{prefix}/time": epoch_time,
             f"{prefix}/throughput": throughput,
         }
 
         if isinstance(avg_losses, dict):
             for key, loss in avg_losses.items():
-                log_dict[f"{prefix}/loss_{key}_epoch"] = loss
-            log_dict[f"{prefix}/loss_total_epoch"] = total_loss
+                log_dict[f"{prefix}/loss_{key}"] = loss
+            log_dict[f"{prefix}/loss_total"] = total_loss
         else:
-            log_dict[f"{prefix}/loss_epoch"] = avg_losses
+            log_dict[f"{prefix}/loss"] = avg_losses
 
         wandb_run.log(log_dict)  # WandB should use "epoch" from the dict
