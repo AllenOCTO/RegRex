@@ -267,7 +267,11 @@ def log_epoch(
 
     if wandb_run:
         prefix = "train" if phase == "train" else "val"
-        log_dict = {"epoch": epoch, f"{prefix}/epoch_time": epoch_time, f"{prefix}/throughput": throughput}
+        log_dict = {
+            "epoch": epoch,  # This sets the x-axis value
+            f"{prefix}/epoch_time": epoch_time,
+            f"{prefix}/throughput": throughput,
+        }
 
         if isinstance(avg_losses, dict):
             for key, loss in avg_losses.items():
@@ -276,4 +280,4 @@ def log_epoch(
         else:
             log_dict[f"{prefix}/loss_epoch"] = avg_losses
 
-        wandb_run.log(log_dict)
+        wandb_run.log(log_dict)  # WandB should use "epoch" from the dict

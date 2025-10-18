@@ -123,7 +123,28 @@ def main(cfg: DictConfig):
             wandb.define_metric("epoch")  # for epoch-level summaries
             wandb.define_metric("train/step")  # for batch-level training logs
 
-            # Define step series - we'll handle the association in the logging code
+            # Associate batch-level metrics with train/step
+            wandb.define_metric("train/loss_*_batch", step_metric="train/step")
+            wandb.define_metric("train/loss_total_batch", step_metric="train/step")
+            wandb.define_metric("train/loss_batch", step_metric="train/step")
+            wandb.define_metric("train/throughput", step_metric="train/step")
+            wandb.define_metric("train/batch_time", step_metric="train/step")
+            wandb.define_metric("train/learning_rate", step_metric="train/step")
+
+            # Associate epoch-level metrics with epoch
+            wandb.define_metric("train/loss_*_epoch", step_metric="epoch")
+            wandb.define_metric("train/loss_total_epoch", step_metric="epoch")
+            wandb.define_metric("train/loss_epoch", step_metric="epoch")
+            wandb.define_metric("train/epoch_time", step_metric="epoch")
+            wandb.define_metric("val/loss_*_epoch", step_metric="epoch")
+            wandb.define_metric("val/loss_total_epoch", step_metric="epoch")
+            wandb.define_metric("val/loss_epoch", step_metric="epoch")
+            wandb.define_metric("val/epoch_time", step_metric="epoch")
+            wandb.define_metric("val/throughput", step_metric="epoch")
+
+            # Keep best metrics and other summary stats with epoch
+            wandb.define_metric("best_val_loss", step_metric="epoch")
+            wandb.define_metric("best_epoch", step_metric="epoch")
 
     # Log version info
     if rank == 0:
