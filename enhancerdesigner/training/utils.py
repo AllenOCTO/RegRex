@@ -3,7 +3,6 @@ Training utilities for batch processing and logging.
 """
 
 import torch
-import wandb
 
 from enhancerdesigner.training.metrics import MetricsAccumulator
 from enhancerdesigner.utils.logger import setup_logger
@@ -193,7 +192,7 @@ def log_batch(
     metrics: MetricsAccumulator,
     batch_time: float,
     current_batch_size: int,
-    wandb_run: wandb.WandbRun | None = None,
+    wandb_run=None,
     rank: int = 0,
     global_step: int | None = None,
     current_lr: float | None = None,
@@ -243,7 +242,7 @@ def log_epoch(
     metrics: MetricsAccumulator,
     epoch_time: float,
     phase: str = "train",
-    wandb_run: wandb.WandbRun | None = None,
+    wandb_run=None,
     rank: int = 0,
 ):
     """Log epoch-level metrics."""
