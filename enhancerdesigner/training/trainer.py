@@ -9,7 +9,7 @@ from typing import Literal
 
 import torch
 import torch.nn as nn
-from torch.cuda.amp import autocast
+from torch.amp import autocast
 
 from enhancerdesigner.losses import aggregate_multispecie_losses
 from enhancerdesigner.training.metrics import MetricsAccumulator
@@ -129,7 +129,7 @@ class SequenceToFunctionTrainer:
             current_batch_size = 0
 
             if self.use_amp:
-                with autocast():
+                with autocast("cuda"):
                     loss, current_batch_size = self._process_batch(batch_data, metrics)
 
                 # Scaled backward pass
@@ -246,7 +246,7 @@ class SequenceToFunctionTrainer:
 
         for batch_data in loader:
             if self.use_amp:
-                with autocast():
+                with autocast("cuda"):
                     self._process_batch_val(batch_data, metrics)
             else:
                 self._process_batch_val(batch_data, metrics)

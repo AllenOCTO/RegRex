@@ -1,8 +1,9 @@
 # Training configuration
-num_epochs: 10
+num_epochs: 100
 beta1: 0.9
 beta2: 0.999
 eps: 1e-8
+loss_type: poisson
 
 # Logging
 log_interval: 10
