@@ -17,6 +17,7 @@ jobs:
       uses: astral-sh/setup-uv@v3
       with:
         version: "latest"
+        enable-cache: true
     
     - name: Set up Python (pinned version)
       run: uv python install
