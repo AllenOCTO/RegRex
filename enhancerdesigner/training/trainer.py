@@ -342,9 +342,3 @@ class SequenceToFunctionTrainer:
 
         torch.save(checkpoint, checkpoint_path)
         logger.info(f"{'Best checkpoint' if is_best else 'Checkpoint'} saved: {checkpoint_path}")
-
-        # If this is the best model, also save as best.pt
-        if is_best:
-            best_path = checkpoint_path.parent / "best.pt"
-            torch.save(checkpoint, best_path)
-            logger.info(f"Best model saved: {best_path}")
