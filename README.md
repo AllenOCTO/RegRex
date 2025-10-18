@@ -1,7 +1,7 @@
 # Enhancer Designer
 
-![Tests](https://github.com/AllenOCTO/EnhancerDesigner/actions/workflows/tests.yml/badge.svg)
-![Coverage](https://raw.githubusercontent.com/AllenOCTO/EnhancerDesigner/main/coverage.svg)
+![Tests](badges/tests.svg)
+![Coverage](badges/coverage.svg)
 
 Codebase for the project to design enhancer sequence, and continuously improve modelling with the experimental validation using lab-in-the-loop approach.
 
