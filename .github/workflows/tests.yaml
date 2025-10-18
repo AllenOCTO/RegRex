@@ -43,7 +43,7 @@ jobs:
         uv run pytest tests/ -v --cov=enhancerdesigner --cov-report=xml --cov-report=term-missing
     
     - name: Generate badges
-      if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+      # if: github.ref == 'refs/heads/main' && github.event_name == 'push' # Uncomment to generate badges only on main branch pushes
       run: |
         mkdir -p badges
         
@@ -59,7 +59,7 @@ jobs:
         fi
     
     - name: Commit badges
-      if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+      # if: github.ref == 'refs/heads/main' && github.event_name == 'push' # Uncomment to commit badges only on main branch pushes
       run: |
         git config --local user.email "github-actions[bot]@users.noreply.github.com"
         git config --local user.name "github-actions[bot]"
