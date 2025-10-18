@@ -1,0 +1,31 @@
+# Used by scripts/prepare_multi_species_data.sh not hydra!
+# Multi-species genome alignment pipeline configuration
+# This pipeline prepares cross-species aligned genomic windows for training
+
+hal:
+  file: /data/datasets/sequence_models/hal/hg38_rheMac10_calJac4.hal
+
+# Species to extract (must exist in HAL file)
+# Use exact names from HAL (check with: halStats <hal_file>)
+species:
+  - Homo_sapiens
+  - Macaca_mulatta
+  - Callithrix_jacchus
+
+# Genomic window parameters
+windows:
+  size: 196608 # Window size in bp (196kb)
+  step: 196608 # Step size (equal to size = non-overlapping)
+
+# Cross-species alignment filtering
+alignment:
+  min_interval_size: 50 # Minimum interval size to keep (bp)
+  threshold_percent: 30.0 # Minimum aligned % to report (not used for filtering)
+
+# Output directory structure
+output:
+  base_dir: /data/datasets/sequence_models/alignments/3species_196kb_nonoverlap
+
+# Parallel processing
+parallel:
+  jobs: 8 # Number of parallel jobs for liftover/processing
