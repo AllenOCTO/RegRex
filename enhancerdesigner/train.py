@@ -18,6 +18,7 @@ import torch.distributed as dist
 from dotenv import load_dotenv
 from omegaconf import DictConfig, OmegaConf
 from torch.nn.parallel import DistributedDataParallel as DDP
+from torch.optim.lr_scheduler import LambdaLR
 
 from enhancerdesigner.data.zarr_dataset import (
     create_multispecie_random_dataloader,
@@ -63,6 +64,17 @@ def cleanup_ddp(is_distributed):
     """Clean up DDP."""
     if is_distributed:
         dist.destroy_process_group()
+
+
+def get_warmup_scheduler(optimizer, num_warmup_steps):
+    """Linear warmup scheduler matching Enformer's approach."""
+
+    def lr_lambda(current_step):
+        if current_step < num_warmup_steps:
+            return float(current_step) / float(max(1, num_warmup_steps))
+        return 1.0
+
+    return LambdaLR(optimizer, lr_lambda)
 
 
 @hydra.main(version_base=None, config_path="../conf", config_name="config")
@@ -265,9 +277,14 @@ def main(cfg: DictConfig):
         eps=cfg.train.eps,
     )
 
-    if rank == 0:
-        logger.info(f"Optimizer: Adam (lr={cfg.train.learning_rate})")
+    # Scheduler
+    num_warmup_steps = cfg.train.get("num_warmup_steps", 5000)
+    scheduler = get_warmup_scheduler(optimizer, num_warmup_steps)
 
+    if rank == 0:
+        logger.info(f"Optimizer: Adam (lr={cfg.train.learning_rate}, warmup_steps={num_warmup_steps})")
+
+    use_amp = cfg.train.get("use_amp", False)
     # Create trainer
     trainer = SequenceToFunctionTrainer(
         model=model,
@@ -278,6 +295,9 @@ def main(cfg: DictConfig):
         mode=experiment_mode,
         species_list=species_list,
         is_distributed=is_distributed,
+        scheduler=scheduler,
+        use_amp=use_amp,
+        max_grad_norm=cfg.train.get("max_grad_norm", 0.2),
     )
 
     if rank == 0:
