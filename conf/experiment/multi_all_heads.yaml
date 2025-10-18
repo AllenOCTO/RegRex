@@ -2,12 +2,12 @@
 # Multi-specie, multi-head (no conservation)
 
 experiment:
-  mode: multi_specie
+  mode: multi_all_heads
+  name: ${experiment.mode}
   species:
     - Homo_sapiens
     - Macaca_mulatta
     - Callithrix_jacchus
-  use_conservation_weighting: false
 
 data:
   batch_size: 16

@@ -144,17 +144,11 @@ def main(cfg: DictConfig):
     logger.info(f"max: {batch['target'].max().item():.4f}")
     logger.info(f"mean: {batch['target'].mean().item():.4f}")
 
-    expected_bins = cfg.data.target_length
     actual_bins = batch["target"].shape[1]
     actual_tracks = batch["target"].shape[2]
 
-    logger.info(f"Expected bins: {expected_bins}, Actual: {actual_bins}")
+    logger.info(f"Actual bins: {actual_bins}")
     logger.info(f"Actual tracks: {actual_tracks}")
-
-    if actual_bins == expected_bins:
-        logger.info(f"Target bins correct ({expected_bins})")
-    else:
-        logger.warning("Target bins mismatch!")
 
     # Check mask coverage
     logger.info("Mask validation:")

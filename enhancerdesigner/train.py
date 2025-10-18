@@ -73,7 +73,13 @@ def main(cfg: DictConfig):
 
     # Parse experiment config
     experiment_mode = cfg.experiment.mode
-    species_list = cfg.experiment.species if isinstance(cfg.experiment.species, list) else [cfg.experiment.species]
+    # Handle Hydra's ListConfig or regular list/string for species # alt I can run isinstance(cfg.experiment.species, ListConfig)
+    if hasattr(cfg.experiment.species, "__iter__") and not isinstance(cfg.experiment.species, str):
+        # It's a list-like object (including Hydra's ListConfig)
+        species_list = list(cfg.experiment.species)
+    else:
+        # It's a single species (string)
+        species_list = [cfg.experiment.species]
     # sort species list for consistency
     species_list = sorted(species_list)
 
@@ -85,8 +91,12 @@ def main(cfg: DictConfig):
             logger.warning("WANDB_API_KEY not found. WandB disabled.")
         else:
             wandb.login(key=wandb_api_key)
+            if cfg.experiment.get("name"):
+                exp_name = cfg.experiment.name
+            else:
+                exp_name = experiment_mode
 
-            exp_name = f"{experiment_mode}_{'_'.join(species_list)}"
+            exp_name = f"{exp_name}_{'_'.join(species_list)}"
             wandb_kwargs = {
                 "project": cfg.wandb.project,
                 "config": OmegaConf.to_container(cfg, resolve=True),
@@ -209,8 +219,8 @@ def main(cfg: DictConfig):
         num_tracks = len(train_loader.dataset.celltype_names)
         logger.debug(f"Number of output tracks: {num_tracks}")
     else:
-        num_tracks = [len(train_loader.datasets[specie].celltype_names) for specie in species_list]
-        logger.debug(f"Model heads: {num_tracks}")
+        num_tracks = [len(train_loader.celltype_names[specie]) for specie in species_list]
+        logger.debug(f"Number of tracks per species: {dict(zip(species_list, num_tracks, strict=False))}")
 
     # Create model
     model = create_model(

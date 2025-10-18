@@ -42,18 +42,18 @@ uv run python enhancerdesigner/train.py \
     data.zarr_root=/scratch1/basal_ganglia_toy/dataset.zarr \
     data.index_dir=/scratch1/basal_ganglia_toy/index/ \
     train.num_epochs=3 \
-    data.batch_size=16
+    data.batch_size=8
 ```
 
 Test multi-specie
 
 ```bash
 uv run python enhancerdesigner/train.py \
-    experiment=multi_specie \
-    data.zarr_root=/scratch/tiny_dataset.zarr \
-    data.index_dir=/scratch/tiny_dataset_index \
+    experiment=multi \
+    data.zarr_root=/scratch1/basal_ganglia_toy/dataset.zarr \
+    data.index_dir=/scratch1/basal_ganglia_toy/index/ \
     train.num_epochs=3 \
-    data.batch_size=16
+    data.batch_size=8
 ```
 
 Test with conservation

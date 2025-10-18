@@ -59,16 +59,20 @@ class EnformerWrapper(nn.Module):
 
 def create_model(species_list: list[str], num_tracks: list[int], **model_config) -> EnformerWrapper:
     """Create model with appropriate heads for training mode."""
+    logger.debug(f"Creating Enformer model for species: {species_list}")
+    logger.debug(f"Number of tracks: {num_tracks}")
     if len(species_list) == 1:
         output_heads = {"head": num_tracks}
     else:
         if len(num_tracks) == 1:
             num_tracks = num_tracks * len(species_list)
+            logger.debug(f"Broadcasted num_tracks to: {num_tracks}")
         elif len(num_tracks) != len(species_list):
             msg = f"num_tracks length {len(num_tracks)} does not match species_list length {len(species_list)}"
             logger.error(msg)
             raise ValueError(msg)
 
-        output_heads = dict.fromkeys(species_list, num_tracks)
+        output_heads = dict(zip(species_list, num_tracks, strict=False))
+        logger.debug(f"Output heads for multi-species: {output_heads}")
 
     return EnformerWrapper(output_heads=output_heads, **model_config)

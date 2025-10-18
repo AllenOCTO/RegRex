@@ -200,6 +200,7 @@ class MultiSpecieRandomDataset(Dataset):
         # Create a SingleSpecieDataset for each specie
         self.datasets = {}
         self.dataset_sizes = {}
+        self.celltype_names = {}
 
         for specie in species_list:
             dataset = SingleSpecieDataset(
@@ -208,8 +209,10 @@ class MultiSpecieRandomDataset(Dataset):
                 split=split,
                 specie=specie,
             )
+
             self.datasets[specie] = dataset
             self.dataset_sizes[specie] = len(dataset)
+            self.celltype_names[specie] = dataset.celltype_names
 
         # Determine epoch length
         if samples_per_specie is None:
@@ -448,5 +451,6 @@ def create_multispecie_random_dataloader(
     # Attach metadata
     loader.species_list = species_list
     loader.dataset_sizes = dataset.dataset_sizes
+    loader.celltype_names = dataset.celltype_names
 
     return loader

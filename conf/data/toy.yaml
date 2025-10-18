@@ -3,8 +3,8 @@ zarr_root: "/scratch1/basal_ganglia_toy/dataset.zarr"
 index_dir: "/scratch1/basal_ganglia_toy/index"
 equiv_index_triplets: null # single-species doesn’t need this yet
 sequence_length: 196608
-target_length: 1536
 batch_size: 48
 num_workers: 4
 prefetch_factor: 2
 pin_memory: true
+seed: ${seed}
