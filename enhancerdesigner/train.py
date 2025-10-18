@@ -337,6 +337,17 @@ def main(cfg: DictConfig):
         # Check if improvement is significant enough to reset early stopping counter
         significant_improvement = val_loss < (best_val_loss - min_delta)
 
+        # Update best values across all ranks for consistency
+        if is_best:
+            best_val_loss = val_loss
+            best_epoch = epoch
+
+        # Early stopping counter (only reset on significant improvement)
+        if significant_improvement:
+            epochs_without_improvement = 0
+        else:
+            epochs_without_improvement += 1
+
         if rank == 0:
             # Save regular checkpoint
             if epoch % cfg.train.save_every == 0:
@@ -352,8 +363,6 @@ def main(cfg: DictConfig):
 
             # Save best checkpoint (any improvement)
             if is_best:
-                best_val_loss = val_loss
-                best_epoch = epoch
                 best_checkpoint_path = Path(cfg.train.checkpoint_dir) / "best.pt"
                 trainer.save_checkpoint(
                     epoch=epoch,
@@ -376,17 +385,17 @@ def main(cfg: DictConfig):
                         step=global_step,
                     )
 
-            # Early stopping counter (only reset on significant improvement)
-            if significant_improvement:
-                epochs_without_improvement = 0
-            else:
-                epochs_without_improvement += 1
+            # Log early stopping progress
+            if not significant_improvement:
                 logger.info(
                     f"No significant improvement for {epochs_without_improvement} epoch(s). Best: {best_val_loss:.6f}"
                 )
 
-            # Early stopping check
+        # Early stopping check - needs to be synchronized across all ranks
+        should_stop = torch.tensor(0, dtype=torch.int, device=device)
+        if rank == 0:
             if early_stopping_enabled and epochs_without_improvement >= patience:
+                should_stop = torch.tensor(1, dtype=torch.int, device=device)
                 logger.info(f"Early stopping triggered after {epoch} epochs")
                 logger.info(f"Best validation loss: {best_val_loss:.6f} at epoch {best_epoch}")
                 if wandb_run:
@@ -397,7 +406,13 @@ def main(cfg: DictConfig):
                         },
                         step=global_step,
                     )
-                break
+
+        # Broadcast early stopping decision to all ranks
+        if is_distributed:
+            dist.broadcast(should_stop, 0)
+
+        if should_stop.item() == 1:
+            break
     # Cleanup
     cleanup_ddp(is_distributed)
 
