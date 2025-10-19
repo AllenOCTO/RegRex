@@ -12,6 +12,7 @@ import torch.nn as nn
 from torch.amp import autocast
 
 from enhancerdesigner.losses import aggregate_multispecie_losses
+from enhancerdesigner.training.callbacks import CallbackManager
 from enhancerdesigner.training.metrics import MetricsAccumulator
 from enhancerdesigner.training.utils import (
     log_batch,
@@ -55,6 +56,7 @@ class SequenceToFunctionTrainer:
         scheduler: torch.optim.lr_scheduler._LRScheduler | None = None,
         use_amp: bool = False,
         max_grad_norm: float | None = None,
+        callbacks: list | None = None,
     ):
         """
         Args:
@@ -70,6 +72,7 @@ class SequenceToFunctionTrainer:
             scheduler: Optional learning rate scheduler
             use_amp: Whether to use automatic mixed precision
             max_grad_norm: Optional gradient clipping norm threshold.
+            callbacks: List of callback instances for custom metrics/logging
         """
         # validate mode, raise not implemented yet for multi_all_heads and multi_cross_species
         if mode not in self.MODES:
@@ -95,6 +98,9 @@ class SequenceToFunctionTrainer:
         self.use_amp = use_amp
         self.scaler = torch.amp.GradScaler() if use_amp else None
         self.max_grad_norm = max_grad_norm
+
+        # Initialize callback manager
+        self.callback_manager = CallbackManager(callbacks)
 
     def train_epoch(
         self,
@@ -245,12 +251,18 @@ class SequenceToFunctionTrainer:
         metrics = MetricsAccumulator(keys=self.species_list if self.mode == "multi" else ["total"])
         val_start = time.time()
 
+        # Collect callback logs
+        callback_logs = {}
+
         for batch_data in loader:
             if self.use_amp:
                 with autocast("cuda"):
-                    self._process_batch_val(batch_data, metrics)
+                    self._process_batch_val_with_callbacks(batch_data, metrics)
             else:
-                self._process_batch_val(batch_data, metrics)
+                self._process_batch_val_with_callbacks(batch_data, metrics)
+
+        # Call validation callbacks
+        self.callback_manager.on_validation_epoch_end(epoch, callback_logs)
 
         # Log validation summary
         val_time = time.time() - val_start
@@ -262,11 +274,31 @@ class SequenceToFunctionTrainer:
             return sum(avg_losses.values()) / len(avg_losses)
         return avg_losses
 
-    def _process_batch_val(self, batch_data, metrics):
-        """Helper method for validation batch processing."""
+    def _process_batch_val_with_callbacks(self, batch_data, metrics) -> None:
+        """Helper method for validation batch processing with callback data collection."""
+
         if self.mode == "single":
             loss = process_single_batch(batch_data, self.model, self.loss_fn, self.device)
-            metrics.update("total", loss.item(), batch_data["seq"].size(0))
+            batch_size = batch_data["seq"].size(0)
+            metrics.update("total", loss.item(), batch_size)
+
+            # For callbacks - get predictions
+            seq = batch_data["seq"].to(self.device, non_blocking=True)
+            target = batch_data["target"].to(self.device, non_blocking=True)
+            mask = batch_data["mask"].to(self.device, non_blocking=True)
+            with torch.no_grad():
+                output = self.model(seq)
+
+                # Center crop if needed
+                if output.size(1) < target.size(1):
+                    from enhancerdesigner.training.utils import center_crop_target
+
+                    target, mask = center_crop_target(target, mask, output.size(1))
+
+                # Store for callbacks
+                for callback in self.callback_manager.callbacks:
+                    if hasattr(callback, "accumulate_batch"):
+                        callback.accumulate_batch(output, target, mask, "total")
 
         elif self.mode == "multi":
             specie_losses = process_multi_batch(
@@ -281,6 +313,26 @@ class SequenceToFunctionTrainer:
                 batch_size = batch_data[specie]["seq"].size(0)
                 metrics.update(specie, specie_loss.item(), batch_size)
 
+                # For callbacks - get predictions for this species
+                batch = batch_data[specie]
+                seq = batch["seq"].to(self.device, non_blocking=True)
+                target = batch["target"].to(self.device, non_blocking=True)
+                mask = batch["mask"].to(self.device, non_blocking=True)
+
+                with torch.no_grad():
+                    output = self.model(seq)[specie]
+
+                    # Center crop if needed
+                    if output.size(1) < target.size(1):
+                        from enhancerdesigner.training.utils import center_crop_target
+
+                        target, mask = center_crop_target(target, mask, output.size(1))
+
+                    # Store for callbacks
+                    for callback in self.callback_manager.callbacks:
+                        if hasattr(callback, "accumulate_batch"):
+                            callback.accumulate_batch(output, target, mask, specie)
+
         elif self.mode == "multi_all_heads":
             specie_losses = process_multi_batch_all_heads(
                 batch_data,
@@ -293,6 +345,27 @@ class SequenceToFunctionTrainer:
             for specie, specie_loss in specie_losses.items():
                 batch_size = batch_data[specie]["seq"].size(0)
                 metrics.update(specie, specie_loss.item(), batch_size)
+
+                # For callbacks - we could collect data from all heads, but for now just the main specie
+                batch = batch_data[specie]
+                seq = batch["seq"].to(self.device, non_blocking=True)
+                target = batch["target"].to(self.device, non_blocking=True)
+                mask = batch.get("mask", torch.ones_like(target)).to(self.device, non_blocking=True)
+
+                with torch.no_grad():
+                    all_outputs = self.model(seq)
+                    output = all_outputs[specie]  # Use the main species output
+
+                    # Center crop if needed
+                    if output.size(1) < target.size(1):
+                        from enhancerdesigner.training.utils import center_crop_target
+
+                        target, mask = center_crop_target(target, mask, output.size(1))
+
+                    # Store for callbacks
+                    for callback in self.callback_manager.callbacks:
+                        if hasattr(callback, "accumulate_batch"):
+                            callback.accumulate_batch(output, target, mask, specie)
 
         elif self.mode == "multi_cross_species":
             raise NotImplementedError("Mode 'multi_cross_species' not implemented yet.")

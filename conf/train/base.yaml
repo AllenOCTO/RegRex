@@ -22,6 +22,9 @@ use_amp: false
 # Gradient clipping
 max_grad_norm: 0.2
 
+# Metrics tracking, add correlation tracking
+track_correlations: true  
+
 # Early stopping
 early_stopping:
   enabled: true
