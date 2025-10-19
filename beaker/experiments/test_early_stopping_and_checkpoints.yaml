@@ -67,7 +67,7 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        # aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_overlap/ /work/basal_ganglia/
+        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_toy/ /work/basal_ganglia_toy/ --quiet
 
         # Run the training script
         echo "Starting training..."
@@ -75,8 +75,8 @@ tasks:
         uv run torchrun --nproc_per_node=4 enhancerdesigner/train.py \
           experiment=single_specie \
           experiment.name=test_early_stopping_and_checkpoints \
-          data.zarr_root=/work/basal_ganglia/dataset.zarr \
-          data.index_dir=/work/basal_ganglia/index/ \
+          data.zarr_root=/work/basal_ganglia_toy/dataset.zarr \
+          data.index_dir=/work/basal_ganglia_toy/index/ \
           train.num_epochs=50 \
           data.batch_size=10 \
           train.use_amp=true \
@@ -89,10 +89,7 @@ tasks:
           hostPath: /home/kasia/github/fresh/EnhancerDesigner
       - mountPath: /output
         source:
-          hostPath: /data/kasia/sequence_models/reatrain_enformer
-      - mountPath: /work/basal_ganglia/
-        source:
-          hostPath: /home/kasia/seq2f_models/datasets/basal_ganglia_toy/
+          hostPath: /data/kasia/sequence_models/train/enformer
     result:
       path: ""
     resources:

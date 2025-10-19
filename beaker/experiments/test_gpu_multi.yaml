@@ -85,7 +85,7 @@ tasks:
           hostPath: /home/kasia/github/fresh/EnhancerDesigner
       - mountPath: /output
         source:
-          hostPath: /data/kasia/sequence_models/reatrain_enformer
+          hostPath: /data/kasia/sequence_models/train/enformer
     result:
       path: ""
     resources:
@@ -179,7 +179,7 @@ tasks:
           hostPath: /home/kasia/github/fresh/EnhancerDesigner
       - mountPath: /output
         source:
-          hostPath: /data/kasia/sequence_models/reatrain_enformer
+          hostPath: /data/kasia/sequence_models/train/enformer
     result:
       path: ""
     resources:
@@ -273,7 +273,7 @@ tasks:
           hostPath: /home/kasia/github/fresh/EnhancerDesigner
       - mountPath: /output
         source:
-          hostPath: /data/kasia/sequence_models/reatrain_enformer
+          hostPath: /data/kasia/sequence_models/train/enformer
     result:
       path: ""
     resources:
@@ -367,7 +367,7 @@ tasks:
           hostPath: /home/kasia/github/fresh/EnhancerDesigner
       - mountPath: /output
         source:
-          hostPath: /data/kasia/sequence_models/reatrain_enformer
+          hostPath: /data/kasia/sequence_models/train/enformer
     result:
       path: ""
     resources:

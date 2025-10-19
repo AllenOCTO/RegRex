@@ -67,7 +67,7 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        # aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_overlap/ /work/basal_ganglia/
+        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia/ /work/basal_ganglia/ --quiet
 
         # Run the training script
         echo "Starting training..."
@@ -87,10 +87,7 @@ tasks:
           hostPath: /home/kasia/github/fresh/EnhancerDesigner
       - mountPath: /output
         source:
-          hostPath: /data/kasia/sequence_models/reatrain_enformer
-      - mountPath: /work/basal_ganglia/
-        source:
-          hostPath: /home/kasia/seq2f_models/datasets/basal_ganglia/
+          hostPath: /data/kasia/sequence_models/train/enformer
     result:
       path: ""
     resources:
@@ -166,7 +163,7 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        # aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_overlap/ /work/basal_ganglia/
+        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia/ /work/basal_ganglia/ --quiet
 
         # Run the training script
         echo "Starting training..."
@@ -186,10 +183,7 @@ tasks:
           hostPath: /home/kasia/github/fresh/EnhancerDesigner
       - mountPath: /output
         source:
-          hostPath: /data/kasia/sequence_models/reatrain_enformer
-      - mountPath: /work/basal_ganglia/
-        source:
-          hostPath: /home/kasia/seq2f_models/datasets/basal_ganglia/
+          hostPath: /data/kasia/sequence_models/train/enformer
     result:
       path: ""
     resources:
