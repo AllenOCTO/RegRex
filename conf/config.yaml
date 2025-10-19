@@ -12,8 +12,8 @@ wandb:
   enabled: true
   entity: EnhancerDesigner
   project: setting_up_enformer_retrain
-  dir: ${hydra.run.dir}
-  
+  dir: ${hydra.runtime.output_dir}
+
 hydra:
   job:
     chdir: false
@@ -21,4 +21,4 @@ hydra:
     dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${experiment.name}/${now:%Y-%m-%d}/${now:%H-%M-%S}
 
 train:
-  checkpoint_dir: ${hydra.run.dir}/checkpoints
+  checkpoint_dir: ${hydra.runtime.output_dir}/checkpoints
