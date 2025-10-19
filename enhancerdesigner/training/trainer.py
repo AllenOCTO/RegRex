@@ -12,7 +12,7 @@ import torch.nn as nn
 from torch.amp import autocast
 
 from enhancerdesigner.losses import aggregate_multispecie_losses
-from enhancerdesigner.training.callbacks.manager import CallbackManager
+from enhancerdesigner.training.callbacks import CallbackManager
 from enhancerdesigner.training.metrics import MetricsAccumulator
 from enhancerdesigner.training.utils import (
     log_batch,
