@@ -11,6 +11,7 @@ import torch
 def pearson_correlation(pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor = None) -> float:
     """
     Compute Pearson correlation coefficient between predictions and targets.
+    Uses PyTorch operations to avoid GPU-CPU transfers.
 
     Args:
         pred: Predictions tensor
@@ -33,17 +34,27 @@ def pearson_correlation(pred: torch.Tensor, target: torch.Tensor, mask: torch.Te
     if len(pred_flat) < 2:
         return 0.0
 
-    # Convert to numpy for correlation calculation
-    pred_np = pred_flat.detach().cpu().numpy()
-    target_np = target_flat.detach().cpu().numpy()
+    # Compute correlation using PyTorch (stays on GPU)
+    pred_mean = pred_flat.mean()
+    target_mean = target_flat.mean()
+
+    pred_centered = pred_flat - pred_mean
+    target_centered = target_flat - target_mean
+
+    numerator = (pred_centered * target_centered).sum()
+    pred_std = pred_centered.pow(2).sum().sqrt()
+    target_std = target_centered.pow(2).sum().sqrt()
 
     # Handle edge cases
-    if np.std(pred_np) == 0 or np.std(target_np) == 0:
+    if pred_std == 0 or target_std == 0:
         return 0.0
 
+    corr = numerator / (pred_std * target_std)
+
+    # Convert to float and handle NaN
     try:
-        corr = np.corrcoef(pred_np, target_np)[0, 1]
-        return float(corr) if not np.isnan(corr) else 0.0
+        corr_float = float(corr.item())
+        return corr_float if not np.isnan(corr_float) else 0.0
     except Exception:
         return 0.0
 
@@ -61,10 +72,20 @@ class MetricsAccumulator:
         self.losses = {k: 0.0 for k in keys}  # noqa: C420  bc dict.fromkeys() creates a dictionary where all keys point to the same object in memory.
         self.counts = {k: 0 for k in keys}  # noqa: C420  bc dict.fromkeys() creates a dictionary where all keys point to the same object in memory.
 
-        # Additional metrics
-        self.correlations = {k: [] for k in keys}  # Store correlations per batch
-        self.pred_stats = {k: {"min": [], "max": [], "mean": [], "std": []} for k in keys}
-        self.target_stats = {k: {"min": [], "max": [], "mean": [], "std": []} for k in keys}
+        # Efficient correlation tracking (running average)
+        self.correlation_sum = dict.fromkeys(keys, 0.0)
+        self.correlation_count = dict.fromkeys(keys, 0)
+
+        # Only track prediction stats (targets don't change)
+        self.pred_min = {k: float("inf") for k in keys}
+        self.pred_max = {k: float("-inf") for k in keys}
+        self.pred_sum = dict.fromkeys(keys, 0.0)
+        self.pred_sum_sq = dict.fromkeys(keys, 0.0)
+        self.pred_n_samples = dict.fromkeys(keys, 0)
+
+        # Target stats (computed once per epoch)
+        self.target_stats_computed = dict.fromkeys(keys, False)
+        self.target_stats = {k: {"min": 0.0, "max": 0.0, "mean": 0.0, "std": 0.0} for k in keys}
 
         self.start_time = time.time()
 
@@ -88,12 +109,8 @@ class MetricsAccumulator:
             self._update_additional_metrics(key, pred, target, mask)
 
     def _update_additional_metrics(self, key: str, pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor = None):
-        """Update correlation and distribution statistics."""
-        # Compute Pearson correlation
-        corr = pearson_correlation(pred, target, mask)
-        self.correlations[key].append(corr)
-
-        # Compute distribution statistics
+        """Update correlation and distribution statistics efficiently."""
+        # Apply mask if provided
         if mask is not None:
             pred_masked = pred[mask.bool()]
             target_masked = target[mask.bool()]
@@ -101,45 +118,36 @@ class MetricsAccumulator:
             pred_masked = pred.flatten()
             target_masked = target.flatten()
 
-        if len(pred_masked) > 0:
-            # Prediction stats
-            self.pred_stats[key]["min"].append(float(pred_masked.min()))
-            self.pred_stats[key]["max"].append(float(pred_masked.max()))
-            self.pred_stats[key]["mean"].append(float(pred_masked.mean()))
-            self.pred_stats[key]["std"].append(float(pred_masked.std()))
+        if len(pred_masked) == 0:
+            return
 
-            # Target stats
-            self.target_stats[key]["min"].append(float(target_masked.min()))
-            self.target_stats[key]["max"].append(float(target_masked.max()))
-            self.target_stats[key]["mean"].append(float(target_masked.mean()))
-            self.target_stats[key]["std"].append(float(target_masked.std()))
+        # Compute Pearson correlation (only if we have enough samples)
+        if len(pred_masked) >= 2:
+            corr = pearson_correlation(pred_masked.view(-1), target_masked.view(-1))
+            if not np.isnan(corr):
+                self.correlation_sum[key] += corr
+                self.correlation_count[key] += 1
 
-    def _update_additional_metrics(self, key: str, pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor = None):
-        """Update correlation and distribution statistics."""
-        # Compute Pearson correlation
-        corr = pearson_correlation(pred, target, mask)
-        self.correlations[key].append(corr)
+        # Update prediction statistics efficiently
+        pred_flat = pred_masked.flatten()
+        n_samples = len(pred_flat)
 
-        # Compute distribution statistics
-        if mask is not None:
-            pred_masked = pred[mask.bool()]
-            target_masked = target[mask.bool()]
-        else:
-            pred_masked = pred.flatten()
-            target_masked = target.flatten()
+        self.pred_min[key] = min(self.pred_min[key], float(pred_flat.min()))
+        self.pred_max[key] = max(self.pred_max[key], float(pred_flat.max()))
+        self.pred_sum[key] += float(pred_flat.sum())
+        self.pred_sum_sq[key] += float((pred_flat**2).sum())
+        self.pred_n_samples[key] += n_samples
 
-        if len(pred_masked) > 0:
-            # Prediction stats
-            self.pred_stats[key]["min"].append(float(pred_masked.min()))
-            self.pred_stats[key]["max"].append(float(pred_masked.max()))
-            self.pred_stats[key]["mean"].append(float(pred_masked.mean()))
-            self.pred_stats[key]["std"].append(float(pred_masked.std()))
-
-            # Target stats
-            self.target_stats[key]["min"].append(float(target_masked.min()))
-            self.target_stats[key]["max"].append(float(target_masked.max()))
-            self.target_stats[key]["mean"].append(float(target_masked.mean()))
-            self.target_stats[key]["std"].append(float(target_masked.std()))
+        # Compute target stats only once per key
+        if not self.target_stats_computed[key]:
+            target_flat = target_masked.flatten()
+            self.target_stats[key] = {
+                "min": float(target_flat.min()),
+                "max": float(target_flat.max()),
+                "mean": float(target_flat.mean()),
+                "std": float(target_flat.std()) if len(target_flat) > 1 else 0.0,
+            }
+            self.target_stats_computed[key] = True
 
     def get_average(self, key: str | None = None) -> dict[str, float] | float:
         """
@@ -157,29 +165,33 @@ class MetricsAccumulator:
     def get_correlation(self, key: str | None = None) -> dict[str, float] | float:
         """Get average correlation coefficient(s)."""
         if key is not None:
-            corrs = self.correlations[key]
-            return np.mean(corrs) if corrs else 0.0
+            if self.correlation_count[key] > 0:
+                return self.correlation_sum[key] / self.correlation_count[key]
+            return 0.0
 
-        return {k: np.mean(v) if v else 0.0 for k, v in self.correlations.items()}
+        return {
+            k: (self.correlation_sum[k] / self.correlation_count[k] if self.correlation_count[k] > 0 else 0.0)
+            for k in self.keys
+        }
 
     def get_distribution_stats(self) -> dict:
         """Get distribution statistics summary."""
         stats = {}
         for key in self.keys:
-            if self.pred_stats[key]["mean"]:  # Check if we have any data
+            if self.pred_n_samples[key] > 0:  # Check if we have any data
+                # Compute prediction stats from running sums
+                pred_mean = self.pred_sum[key] / self.pred_n_samples[key]
+                pred_var = (self.pred_sum_sq[key] / self.pred_n_samples[key]) - (pred_mean**2)
+                pred_std = np.sqrt(max(0, pred_var))  # Ensure non-negative
+
                 stats[key] = {
                     "pred": {
-                        "min": np.mean(self.pred_stats[key]["min"]),
-                        "max": np.mean(self.pred_stats[key]["max"]),
-                        "mean": np.mean(self.pred_stats[key]["mean"]),
-                        "std": np.mean(self.pred_stats[key]["std"]),
+                        "min": self.pred_min[key],
+                        "max": self.pred_max[key],
+                        "mean": pred_mean,
+                        "std": pred_std,
                     },
-                    "target": {
-                        "min": np.mean(self.target_stats[key]["min"]),
-                        "max": np.mean(self.target_stats[key]["max"]),
-                        "mean": np.mean(self.target_stats[key]["mean"]),
-                        "std": np.mean(self.target_stats[key]["std"]),
-                    },
+                    "target": self.target_stats[key],
                 }
         return stats
 
@@ -199,8 +211,16 @@ class MetricsAccumulator:
         self.counts = {k: 0 for k in self.keys}  # noqa: C420  bc dict.fromkeys() creates a dictionary where all keys point to the same object in memory.
 
         # Reset additional metrics
-        self.correlations = {k: [] for k in self.keys}
-        self.pred_stats = {k: {"min": [], "max": [], "mean": [], "std": []} for k in self.keys}
-        self.target_stats = {k: {"min": [], "max": [], "mean": [], "std": []} for k in self.keys}
+        self.correlation_sum = dict.fromkeys(self.keys, 0.0)  # noqa: C403
+        self.correlation_count = dict.fromkeys(self.keys, 0)  # noqa: C403
+
+        self.pred_min = {k: float("inf") for k in self.keys}  # noqa: C403
+        self.pred_max = {k: float("-inf") for k in self.keys}  # noqa: C403
+        self.pred_sum = dict.fromkeys(self.keys, 0.0)  # noqa: C403
+        self.pred_sum_sq = dict.fromkeys(self.keys, 0.0)  # noqa: C403
+        self.pred_n_samples = dict.fromkeys(self.keys, 0)  # noqa: C403
+
+        self.target_stats_computed = dict.fromkeys(self.keys, False)  # noqa: C403
+        self.target_stats = {k: {"min": 0.0, "max": 0.0, "mean": 0.0, "std": 0.0} for k in self.keys}  # noqa: C403
 
         self.start_time = time.time()
