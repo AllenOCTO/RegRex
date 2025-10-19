@@ -26,7 +26,6 @@ from enhancerdesigner.data.zarr_dataset import (
 )
 from enhancerdesigner.losses import create_loss_fn
 from enhancerdesigner.models.enformer_wrapper import create_model
-from enhancerdesigner.training.callbacks import MultiSpeciesPearsonCallback, PearsonCorrelationCallback
 from enhancerdesigner.training.trainer import SequenceToFunctionTrainer
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.versioning import log_version_info
@@ -303,30 +302,6 @@ def main(cfg: DictConfig):
     if rank == 0:
         logger.info(f"Optimizer: Adam (lr={cfg.train.learning_rate}, warmup_steps={num_warmup_steps})")
 
-    # Create callbacks for correlation tracking
-    callbacks = []
-    if cfg.train.get("track_correlations", False):
-        target_names = train_loader.dataset.celltype_names if hasattr(train_loader.dataset, "celltype_names") else None
-
-        if experiment_mode in ["multi", "multi_all_heads"]:
-            # Use multi-species callback
-            correlation_callback = MultiSpeciesPearsonCallback(
-                species_list=species_list,
-                wandb_run=wandb_run,
-                compute_per_target=True,
-                target_names=target_names,
-                log_to_console=True,
-            )
-        else:
-            # Use single-species callback
-            correlation_callback = PearsonCorrelationCallback(
-                wandb_run=wandb_run,
-                compute_per_target=True,
-                target_names=target_names,
-                log_to_console=True,
-            )
-        callbacks.append(correlation_callback)
-
     use_amp = cfg.train.get("use_amp", False)
     # Create trainer
     trainer = SequenceToFunctionTrainer(
@@ -341,7 +316,6 @@ def main(cfg: DictConfig):
         scheduler=scheduler,
         use_amp=use_amp,
         max_grad_norm=cfg.train.get("max_grad_norm", 0.2),
-        callbacks=callbacks,
     )
 
     if rank == 0:
