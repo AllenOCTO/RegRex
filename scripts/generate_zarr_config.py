@@ -223,6 +223,8 @@ if __name__ == "__main__":
         output_path=Path("conf/preprocess/non_overlap_build.yaml"),
         alignment_dir=Path("/data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/filtered"),
         bed_file_suffix="windows",
+        agg_name="sum",
+        batch_size=2048,
     )
     generate_config(
         base_dir=Path("/data/datasets/sequence_models/atac/basal_ganglia"),
@@ -235,10 +237,12 @@ if __name__ == "__main__":
         chrom_mapping={
             "Callithrix_jacchus": Path("/data/datasets/sequence_models/genomes/calJac4_hal_to_fasta_mapping.tsv")
         },
-        n_workers=12,
+        n_workers=60,
         bed_dir=Path("/data/datasets/sequence_models/alignments/3species_196kb_overlap/windows"),
         fasta_dir=Path("/data/datasets/sequence_models/genomes/fasta"),
         output_path=Path("conf/preprocess/overlap_build.yaml"),
         alignment_dir=Path("/data/datasets/sequence_models/alignments/3species_196kb_overlap/filtered"),
         bed_file_suffix="windows",
+        agg_name="sum",
+        batch_size=2048,
     )
