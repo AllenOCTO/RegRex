@@ -301,7 +301,7 @@ cd ~/github/EnhancerDesigner
 uv run python scripts/generate_zarr_config.py
 ```
 
-This creates a zarr build configs at `conf/preprocess/[non]_overlap_build.yaml`.
+This creates zarr build config files at `conf/preprocess/[non]_overlap_build.yaml`.
 
 I then manually edited the config to remove low-quality marmoset SMC cell type.
 
