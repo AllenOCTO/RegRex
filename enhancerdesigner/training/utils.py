@@ -256,6 +256,8 @@ def log_epoch(
 
     if isinstance(avg_losses, dict):
         for key, loss in avg_losses.items():
+            if key == "total":
+                continue
             logger.info(f"  {key} Avg Loss: {loss:.4f}")
         total_loss = sum(avg_losses.values()) / len(avg_losses)
         logger.info(f"  Total Avg Loss: {total_loss:.4f}")
