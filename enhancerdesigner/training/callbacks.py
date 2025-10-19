@@ -22,15 +22,15 @@ class Callback(ABC):
         """Called at the end of each epoch."""
         pass
 
-    @abstractmethod
-    def on_train_epoch_end(self, epoch: int, logs: dict[str, Any]) -> None:
-        """Called at the end of each training epoch."""
-        pass
+    # @abstractmethod
+    # def on_train_epoch_end(self, epoch: int, logs: dict[str, Any]) -> None:
+    #     """Called at the end of each training epoch."""
+    #     pass
 
-    @abstractmethod
-    def on_validation_epoch_end(self, epoch: int, logs: dict[str, Any]) -> None:
-        """Called at the end of each validation epoch."""
-        pass
+    # @abstractmethod
+    # def on_validation_epoch_end(self, epoch: int, logs: dict[str, Any]) -> None:
+    #     """Called at the end of each validation epoch."""
+    #     pass
 
 
 class PearsonCorrelationCallback(Callback):
