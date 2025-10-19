@@ -81,3 +81,7 @@ checkpoints/
 
 # W&B files
 wandb/
+
+# Hydra runs
+hydraruns/
+hydrarun
