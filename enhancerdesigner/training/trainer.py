@@ -257,9 +257,9 @@ class SequenceToFunctionTrainer:
         for batch_data in loader:
             if self.use_amp:
                 with autocast("cuda"):
-                    predictions, targets, masks = self._process_batch_val_with_callbacks(batch_data, metrics)
+                    self._process_batch_val_with_callbacks(batch_data, metrics)
             else:
-                predictions, targets, masks = self._process_batch_val_with_callbacks(batch_data, metrics)
+                self._process_batch_val_with_callbacks(batch_data, metrics)
 
         # Call validation callbacks
         self.callback_manager.on_validation_epoch_end(epoch, callback_logs)
@@ -274,7 +274,7 @@ class SequenceToFunctionTrainer:
             return sum(avg_losses.values()) / len(avg_losses)
         return avg_losses
 
-    def _process_batch_val_with_callbacks(self, batch_data, metrics):
+    def _process_batch_val_with_callbacks(self, batch_data, metrics) -> None:
         """Helper method for validation batch processing with callback data collection."""
 
         if self.mode == "single":
@@ -369,8 +369,6 @@ class SequenceToFunctionTrainer:
 
         elif self.mode == "multi_cross_species":
             raise NotImplementedError("Mode 'multi_cross_species' not implemented yet.")
-
-        return None, None, None  # We don't need to return these since callbacks handle data collection
 
     def save_checkpoint(
         self,
