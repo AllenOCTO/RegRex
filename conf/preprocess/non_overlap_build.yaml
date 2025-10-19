@@ -1,8 +1,8 @@
 sequence_length: 196608
 bin_size: 128
-batch_size: 64
+batch_size: 2048
 n_workers: 12
-aggregation_method: mean
+aggregation_method: sum
 store_seq_onehot: false
 alignment_dir: /data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/filtered
 out_zarr: /scratch1/basal_ganglia/dataset.zarr
@@ -164,7 +164,7 @@ species:
       Oligo_OPALIN: /data/datasets/sequence_models/atac/basal_ganglia/marmoset/Oligo_OPALIN.bw
       Oligo_PLEKHG1: /data/datasets/sequence_models/atac/basal_ganglia/marmoset/Oligo_PLEKHG1.bw
       Pericyte: /data/datasets/sequence_models/atac/basal_ganglia/marmoset/Pericyte.bw
-      SMC: /data/datasets/sequence_models/atac/basal_ganglia/marmoset/SMC.bw
+      # SMC: /data/datasets/sequence_models/atac/basal_ganglia/marmoset/SMC.bw # manually removed due to low quality
       SN-VTR-HTH_GATA3-TCF7L2_GABA: /data/datasets/sequence_models/atac/basal_ganglia/marmoset/SN-VTR-HTH_GATA3-TCF7L2_GABA.bw
       SN-VTR_CALB1_Dopa: /data/datasets/sequence_models/atac/basal_ganglia/marmoset/SN-VTR_CALB1_Dopa.bw
       SN-VTR_GAD2_Dopa: /data/datasets/sequence_models/atac/basal_ganglia/marmoset/SN-VTR_GAD2_Dopa.bw
