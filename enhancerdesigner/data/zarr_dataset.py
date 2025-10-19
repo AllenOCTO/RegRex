@@ -350,6 +350,8 @@ def create_single_specie_dataloader(
     ddp: bool = False,
     rank: int = 0,
     world_size: int = 1,
+    drop_last: bool = False,
+    pin_memory: bool = True,
 ):
     """Create single-specie dataloader."""
     dataset = SingleSpecieDataset(
@@ -366,7 +368,7 @@ def create_single_specie_dataloader(
             num_replicas=world_size,
             rank=rank,
             shuffle=(shuffle and split == "train"),
-            drop_last=True,
+            drop_last=drop_last,
         )
         shuffle = False
 
@@ -376,7 +378,7 @@ def create_single_specie_dataloader(
         shuffle=shuffle,
         sampler=sampler,
         num_workers=num_workers,
-        pin_memory=True,
+        pin_memory=pin_memory,
         persistent_workers=(num_workers > 0),
     )
 
@@ -399,6 +401,8 @@ def create_multispecie_random_dataloader(
     rank: int = 0,
     world_size: int = 1,
     seed: int = 42,
+    pin_memory: bool = True,
+    drop_last: bool = False,
 ):
     """
     Create multi-specie random dataloader.
@@ -432,7 +436,7 @@ def create_multispecie_random_dataloader(
             num_replicas=world_size,
             rank=rank,
             shuffle=(shuffle and split == "train"),
-            drop_last=True,
+            drop_last=drop_last,
             seed=seed,
         )
         shuffle = False
@@ -443,7 +447,7 @@ def create_multispecie_random_dataloader(
         shuffle=shuffle,
         sampler=sampler,
         num_workers=num_workers,
-        pin_memory=True,
+        pin_memory=pin_memory,
         persistent_workers=(num_workers > 0),
         collate_fn=collate_multispecie_random,  # Custom collate!
     )

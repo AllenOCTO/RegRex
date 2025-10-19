@@ -421,7 +421,7 @@ class TestWriteSpeciesIntegration:
             name="test",
             fasta_path=str(fasta_path),
             bed_path=str(bed_path),
-            bigwigs={"Astrodycte": str(bw_path)},
+            bigwigs={"Astrocyte": str(bw_path)},
             L=1000,
             bin_size=100,
             B=2,
