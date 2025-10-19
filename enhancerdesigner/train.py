@@ -45,9 +45,9 @@ except ImportError:
 # Setup logger
 logger = setup_logger(__name__, level="DEBUG")
 
-# Disable Hydra output for non-rank-0 processes
+# Suppress Hydra full error output for non-rank-0 processes
 if "RANK" in os.environ and int(os.environ["RANK"]) != 0:
-    os.environ["HYDRA_FULL_ERROR"] = "1"
+    os.environ["HYDRA_FULL_ERROR"] = "0"
 
 
 def setup_ddp():
