@@ -7,19 +7,18 @@ defaults:
   - override hydra/job_logging: custom # log hydra to a file, keep pretty logging in console
   - _self_
 
-output_dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${experiment.name}/${now:%Y-%m-%d}/${now:%H-%M-%S}
 seed: 2301
 wandb:
   enabled: true
   entity: EnhancerDesigner
   project: setting_up_enformer_retrain
-  dir: ${output_dir}
+  dir: ${hydra:run.dir}
 
 hydra:
   job:
     chdir: false
   run:
-    dir: ${output_dir}
+    dir:  ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${experiment.name}/${now:%Y-%m-%d}/${now:%H-%M-%S}
 
 train:
-  checkpoint_dir: ${output_dir}/checkpoints
+  checkpoint_dir: ${hydra:run.dir}/checkpoints
