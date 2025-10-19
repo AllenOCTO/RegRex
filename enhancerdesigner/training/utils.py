@@ -368,4 +368,4 @@ def log_epoch(
                 log_dict[f"{prefix}/target_mean"] = stats["target"]["mean"]
                 log_dict[f"{prefix}/target_std"] = stats["target"]["std"]
 
-        wandb_run.log(log_dict, step=epoch)
+        wandb_run.log(log_dict)

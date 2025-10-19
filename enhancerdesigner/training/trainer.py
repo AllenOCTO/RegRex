@@ -160,20 +160,23 @@ class SequenceToFunctionTrainer:
             # Logging
             if batch_idx % log_interval == 0:
                 log_batch(
-                    batch_idx,
-                    len(loader),
-                    epoch,
-                    metrics,
-                    time.time() - batch_start,
-                    current_batch_size,
-                    wandb_run,
-                    self.rank,
-                    global_step,
+                    batch_idx=batch_idx,
+                    total_batches=len(loader),
+                    epoch=epoch,
+                    metrics=metrics,
+                    batch_time=time.time() - batch_start,
+                    current_batch_size=current_batch_size,
+                    wandb_run=wandb_run,
+                    rank=self.rank,
+                    global_step=global_step,
+                    current_lr=self.optimizer.param_groups[0]["lr"] if self.optimizer else None,
                 )
 
         # Epoch summary
         epoch_time = time.time() - epoch_start
-        log_epoch(epoch, metrics, epoch_time, "train", wandb_run, self.rank)
+        log_epoch(
+            epoch=epoch, metrics=metrics, epoch_time=epoch_time, stage="train", wandb_run=wandb_run, rank=self.rank
+        )
 
         # Return average loss
         avg_losses = metrics.get_average()
@@ -268,7 +271,7 @@ class SequenceToFunctionTrainer:
 
         # Log validation summary
         val_time = time.time() - val_start
-        log_epoch(epoch, metrics, val_time, "val", wandb_run, self.rank)
+        log_epoch(epoch=epoch, metrics=metrics, epoch_time=val_time, stage="val", wandb_run=wandb_run, rank=self.rank)
 
         # Return average loss
         avg_losses = metrics.get_average()
