@@ -33,14 +33,13 @@ tasks:
         export HYDRA_FULL_ERROR=1
 
         # Update codebase
+        mkdir -p /work
         # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
         # with `oauth2:`` before the token?
-        # git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/EnhancerDesigner.git" /work/EnhancerDesigner
-        mkdir -p /work
-        cp /code/EnhancerDesigner /work/EnhancerDesigner -r
+        git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/EnhancerDesigner.git" /work/EnhancerDesigner
         cd /work/EnhancerDesigner
-        # git fetch origin
-        # git checkout dev
+        git fetch origin
+        git checkout exp/enformer
 
         # Save commit info
         echo -e "\n=== Code Version ===" 
@@ -100,5 +99,3 @@ tasks:
     constraints:
       cluster: [ai2/ai1-octo-aws]
     timeout: 96h0m0s
-retry:
-  allowedTaskRetries: 1

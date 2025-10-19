@@ -175,9 +175,13 @@ class PearsonCorrelationCallback:
         if stats["product"] is None or stats["count"] is None:
             return 0.0, None
 
+        # Check for zero or very small counts
+        if (stats["count"] < 1e-6).any():
+            self.logger.warning("Some targets have very low counts, correlation may be unreliable")
+
         # Compute correlation using the numerically stable formula
-        true_mean = stats["true"] / stats["count"]
-        pred_mean = stats["pred"] / stats["count"]
+        true_mean = stats["true"] / stats["count"].clamp(min=1e-8)
+        pred_mean = stats["pred"] / stats["count"].clamp(min=1e-8)
 
         covariance = (
             stats["product"]
@@ -189,9 +193,21 @@ class PearsonCorrelationCallback:
         true_var = stats["true_squared"] - stats["count"] * torch.square(true_mean)
         pred_var = stats["pred_squared"] - stats["count"] * torch.square(pred_mean)
 
+        # Clamp variances to avoid negative values due to numerical errors
+        true_var = true_var.clamp(min=0.0)
+        pred_var = pred_var.clamp(min=0.0)
+
         # Avoid division by zero
         tp_var = torch.sqrt(true_var.clamp(min=1e-8)) * torch.sqrt(pred_var.clamp(min=1e-8))
         correlation = covariance / tp_var.clamp(min=1e-8)
+
+        # Clamp correlation to valid range [-1, 1] (numerical stability)
+        correlation = correlation.clamp(min=-1.0, max=1.0)
+
+        # Check for NaN or Inf
+        if torch.isnan(correlation).any() or torch.isinf(correlation).any():
+            self.logger.warning("NaN or Inf detected in correlation computation")
+            correlation = torch.nan_to_num(correlation, nan=0.0, posinf=1.0, neginf=-1.0)
 
         # Store per-target correlations if requested
         per_target_corr = correlation if self.compute_per_target else None
@@ -463,8 +479,17 @@ class MultiSpeciesPearsonCallback(PearsonCorrelationCallback):
             # Log per-target correlations if available
             if per_target_correlations and self.target_names:
                 for species, corr_per_target in per_target_correlations.items():
-                    for i, target_name in enumerate(self.target_names[: len(corr_per_target)]):
-                        wandb_log[f"{wandb_prefix}/correlation_{species}_{target_name}"] = corr_per_target[i].item()
+                    # Handle both dict and list target_names
+                    if isinstance(self.target_names, dict):
+                        # Target names might be stored per species or globally
+                        # Skip per-target logging for now if it's a dict
+                        pass
+                    elif isinstance(self.target_names, (list, tuple)):
+                        # List of target names - use first N targets
+                        num_targets = len(corr_per_target)
+                        for i in range(min(num_targets, len(self.target_names))):
+                            target_name = self.target_names[i]
+                            wandb_log[f"{wandb_prefix}/correlation_{species}_{target_name}"] = corr_per_target[i].item()
 
             self.wandb_run.log(wandb_log)
 
