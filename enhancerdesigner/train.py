@@ -45,6 +45,10 @@ except ImportError:
 # Setup logger
 logger = setup_logger(__name__, level="DEBUG")
 
+# Suppress Hydra full error output for non-rank-0 processes
+if "RANK" in os.environ and int(os.environ["RANK"]) != 0:
+    os.environ["HYDRA_FULL_ERROR"] = "0"
+
 
 def setup_ddp():
     """Initialize DDP. Returns (rank, world_size, local_rank, is_distributed)."""
@@ -159,6 +163,8 @@ def main(cfg: DictConfig):
             ddp=is_distributed,
             rank=rank,
             world_size=world_size,
+            drop_last=cfg.data.get("drop_last", False),
+            pin_memory=cfg.data.get("pin_memory", True),
         )
 
         val_loader = create_single_specie_dataloader(
@@ -172,6 +178,8 @@ def main(cfg: DictConfig):
             ddp=is_distributed,
             rank=rank,
             world_size=world_size,
+            drop_last=cfg.data.get("drop_last", False),
+            pin_memory=cfg.data.get("pin_memory", True),
         )
 
     elif experiment_mode == "multi" or experiment_mode == "multi_all_heads":
@@ -187,6 +195,8 @@ def main(cfg: DictConfig):
             rank=rank,
             world_size=world_size,
             seed=cfg.data.get("seed", 42),
+            drop_last=cfg.data.get("drop_last", False),
+            pin_memory=cfg.data.get("pin_memory", True),
         )
 
         val_loader = create_multispecie_random_dataloader(
@@ -201,6 +211,8 @@ def main(cfg: DictConfig):
             rank=rank,
             world_size=world_size,
             seed=cfg.data.get("seed", 42),
+            drop_last=cfg.data.get("drop_last", False),
+            pin_memory=cfg.data.get("pin_memory", True),
         )
     elif experiment_mode == "multi_cross_species":
         # TODO: here we need each sequence to have targets from equivalent regions in all available species; needs the data loader to be reworked
