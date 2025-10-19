@@ -9,7 +9,7 @@ loss_type: poisson
 log_interval: 10
 
 # Checkpointing
-checkpoint_dir: ${hydra.run.dir}/checkpoints
+checkpoint_dir: checkpoints
 save_every: 1
 
 # Learning rate schedule
