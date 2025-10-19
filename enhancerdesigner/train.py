@@ -26,8 +26,7 @@ from enhancerdesigner.data.zarr_dataset import (
 )
 from enhancerdesigner.losses import create_loss_fn
 from enhancerdesigner.models.enformer_wrapper import create_model
-from enhancerdesigner.training.callbacks.correlation import MultiSpeciesPearsonCallback, PearsonCorrelationCallback
-from enhancerdesigner.training.callbacks.viz import TrackVisualizationCallback
+from enhancerdesigner.training.callbacks import MultiSpeciesPearsonCallback, PearsonCorrelationCallback
 from enhancerdesigner.training.trainer import SequenceToFunctionTrainer
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.versioning import log_version_info
