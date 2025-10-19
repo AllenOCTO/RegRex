@@ -301,7 +301,9 @@ cd ~/github/EnhancerDesigner
 uv run python scripts/generate_zarr_config.py
 ```
 
-This creates a zarr build config at `conf/preprocess/non_overlap_build.yaml`.
+This creates a zarr build configs at `conf/preprocess/[non]_overlap_build.yaml`.
+
+I then manually edited the config to remove low-quality marmoset SMC cell type.
 
 <details>
 <summary>Example output of Zarr config generation</summary>
@@ -439,7 +441,7 @@ uv run python scripts/build_orthology_index.py \
   --zarr-root /scratch1/basal_ganglia_overlap/dataset.zarr \
   --orthology-graph /data/datasets/sequence_models/alignments/3species_196kb_overlap/results/orthology_graph_remapped.pkl \
   --species Homo_sapiens Macaca_mulatta Callithrix_jacchus \
-  --output-dir /scratch1/basal_ganglia/index \
+  --output-dir /scratch1/basal_ganglia_overlap/index \
   --split-ratios 0.8 0.1 0.1 \
   --seed 42
 ```
