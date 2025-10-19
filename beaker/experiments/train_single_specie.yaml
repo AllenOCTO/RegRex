@@ -77,7 +77,7 @@ tasks:
         uv run torchrun --nproc_per_node=2 enhancerdesigner/train.py \
           experiment=single_specie \
           experiment.name=single_specie \
-          data.species=Homo_sapiens \
+          experiment.species=Homo_sapiens \
           data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr \
           data.index_dir=/work/basal_ganglia_overlap/index/ \
           train.num_epochs=140 \
@@ -179,7 +179,7 @@ tasks:
         uv run torchrun --nproc_per_node=2 enhancerdesigner/train.py \
           experiment=single_specie \
           experiment.name=single_specie \
-          data.species=Callithrix_jacchus \
+          experiment.species=Callithrix_jacchus \
           data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr \
           data.index_dir=/work/basal_ganglia_overlap/index/ \
           train.num_epochs=140 \
@@ -281,7 +281,7 @@ tasks:
         uv run torchrun --nproc_per_node=2 enhancerdesigner/train.py \
           experiment=single_specie \
           experiment.name=single_specie \
-          data.species=Macaca_mulatta \
+          experiment.species=Macaca_mulatta \
           data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr \
           data.index_dir=/work/basal_ganglia_overlap/index/ \
           train.num_epochs=140 \

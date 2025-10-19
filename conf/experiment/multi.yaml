@@ -1,6 +1,5 @@
 # @package _global_
 # Multi-specie, multi-head (no conservation)
-
 experiment:
   mode: multi
   name: ${experiment.mode}
