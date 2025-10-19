@@ -316,6 +316,9 @@ def main(cfg: DictConfig):
                 compute_per_target=True,
                 target_names=target_names,
                 log_to_console=True,
+                rank=rank,  # ADD THIS
+                track_train=cfg.train.get("track_train_correlations", True),  # ADD THIS
+                train_sample_frequency=cfg.train.get("train_correlation_sample_frequency", 10),  # ADD THIS
             )
         else:
             # Use single-species callback
@@ -324,6 +327,9 @@ def main(cfg: DictConfig):
                 compute_per_target=True,
                 target_names=target_names,
                 log_to_console=True,
+                rank=rank,
+                track_train=cfg.train.get("track_train_correlations", True),
+                train_sample_frequency=cfg.train.get("train_correlation_sample_frequency", 10),
             )
         callbacks.append(correlation_callback)
 

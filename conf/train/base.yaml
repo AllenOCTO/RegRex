@@ -23,7 +23,9 @@ use_amp: false
 max_grad_norm: 0.2
 
 # Metrics tracking, add correlation tracking
-track_correlations: true  
+track_correlations: true
+track_train_correlations: true  
+train_correlation_sample_frequency: 10
 
 # Early stopping
 early_stopping:

@@ -1,299 +1,489 @@
 """
-Training callbacks for additional metrics and logging.
+Training callbacks for metrics tracking and logging.
 """
 
-from abc import ABC, abstractmethod
-from typing import Any
-
-import numpy as np
 import torch
-from scipy.stats import pearsonr
 
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
 
-class Callback(ABC):
-    """Base class for training callbacks."""
+class CallbackManager:
+    """Manages multiple callbacks during training."""
 
-    @abstractmethod
-    def on_epoch_end(self, epoch: int, logs: dict[str, Any]) -> None:
-        """Called at the end of each epoch."""
-        pass
+    def __init__(self, callbacks=None):
+        self.callbacks = callbacks or []
 
-    def on_train_epoch_end(self, epoch: int, logs: dict[str, Any]) -> None:
-        """Called at the end of each training epoch."""
-        pass
+    def on_train_batch_end(self, batch_idx, outputs, batch):
+        """Called at the end of each training batch."""
+        for callback in self.callbacks:
+            if hasattr(callback, "on_train_batch_end"):
+                callback.on_train_batch_end(batch_idx, outputs, batch)
 
-    def on_validation_epoch_end(self, epoch: int, logs: dict[str, Any]) -> None:
-        """Called at the end of each validation epoch."""
-        pass
+    def on_train_epoch_end(self, epoch, logs):
+        """Called at the end of training epoch."""
+        for callback in self.callbacks:
+            if hasattr(callback, "on_train_epoch_end"):
+                callback.on_train_epoch_end(epoch, logs)
+
+    def on_validation_batch_end(self, batch_idx, outputs, batch):
+        """Called at the end of each validation batch."""
+        for callback in self.callbacks:
+            if hasattr(callback, "on_validation_batch_end"):
+                callback.on_validation_batch_end(batch_idx, outputs, batch)
+
+    def on_validation_epoch_end(self, epoch, logs):
+        """Called at the end of validation epoch."""
+        for callback in self.callbacks:
+            if hasattr(callback, "on_validation_epoch_end"):
+                callback.on_validation_epoch_end(epoch, logs)
 
 
-class PearsonCorrelationCallback(Callback):
+class PearsonCorrelationCallback:
     """
-    Callback to compute Pearson correlation between predictions and targets.
-
-    This callback accumulates predictions and targets during validation,
-    then computes Pearson correlation at the end of each epoch.
+    Base Pearson correlation callback for single-species training.
+    Uses numerically stable correlation computation similar to Enformer.
     """
 
     def __init__(
         self,
         wandb_run=None,
         compute_per_target: bool = True,
-        target_names: list | None = None,
+        target_names: list[str] | None = None,
         log_to_console: bool = True,
+        rank: int = 0,
+        track_train: bool = True,
+        train_sample_frequency: int = 10,
     ):
         """
         Args:
             wandb_run: WandB run object for logging
-            compute_per_target: Whether to compute correlation per target/cell type
-            target_names: Names of targets/cell types for logging
-            log_to_console: Whether to log correlations to console
+            compute_per_target: Whether to compute per-target correlations
+            target_names: Names of targets (cell types)
+            log_to_console: Whether to log to console
+            rank: DDP rank (only rank 0 logs)
+            track_train: Whether to track correlations during training
+            train_sample_frequency: How often to sample batches during training (1 = every batch)
         """
         self.wandb_run = wandb_run
         self.compute_per_target = compute_per_target
         self.target_names = target_names
         self.log_to_console = log_to_console
+        self.rank = rank
+        self.track_train = track_train
+        self.train_sample_frequency = train_sample_frequency
+        self.logger = setup_logger(__name__)
 
-        # Storage for accumulating predictions and targets
-        self.reset()
+        # Initialize statistics storage
+        self.val_stats = self._init_stats()
+        self.train_stats = self._init_stats()
+        self.train_batch_counter = 0
 
-    def reset(self):
-        """Reset accumulated data."""
-        self.predictions = []
-        self.targets = []
-        self.masks = []
-        self.species_info = []  # For multi-species tracking
+    def _init_stats(self):
+        """Initialize statistics dictionary for correlation computation."""
+        return {
+            "product": None,
+            "true": None,
+            "true_squared": None,
+            "pred": None,
+            "pred_squared": None,
+            "count": None,
+        }
 
     def accumulate_batch(
         self,
         predictions: torch.Tensor,
         targets: torch.Tensor,
         mask: torch.Tensor,
-        species: str = "total",
+        species: str = None,  # Kept for API compatibility, not used in single-species
+        phase: str = "val",
     ):
         """
-        Accumulate a batch of predictions and targets.
+        Accumulate predictions and targets for a batch using running statistics.
 
         Args:
-            predictions: Model predictions [batch, seq_len, num_targets]
-            targets: Ground truth targets [batch, seq_len, num_targets]
-            mask: Mask tensor [batch, seq_len, num_targets]
-            species: Species name for multi-species tracking
+            predictions: Model predictions [batch_size, seq_len, num_targets]
+            targets: Ground truth targets [batch_size, seq_len, num_targets]
+            mask: Mask tensor [batch_size, seq_len, num_targets]
+            species: Species name (unused in single-species, kept for API compatibility)
+            phase: 'train' or 'val'
         """
-        # Move to CPU and detach to save memory
-        pred_cpu = predictions.detach().cpu()
-        target_cpu = targets.detach().cpu()
-        mask_cpu = mask.detach().cpu()
+        # Skip some training batches based on sample frequency
+        if phase == "train":
+            if self.train_batch_counter % self.train_sample_frequency != 0:
+                self.train_batch_counter += 1
+                return
+            self.train_batch_counter += 1
 
-        self.predictions.append(pred_cpu)
-        self.targets.append(target_cpu)
-        self.masks.append(mask_cpu)
-        self.species_info.extend([species] * pred_cpu.size(0))
+        # Apply mask
+        predictions = predictions * mask
+        targets = targets * mask
 
-    def compute_correlations(self) -> dict[str, float]:
+        # Select the appropriate stats storage
+        stats = self.val_stats if phase == "val" else self.train_stats
+
+        # Reduce over batch and sequence dimensions (0, 1), keep target dimension
+        reduce_dims = (0, 1)
+
+        # Compute statistics for this batch
+        batch_product = torch.sum(predictions * targets, dim=reduce_dims)
+        batch_true = torch.sum(targets, dim=reduce_dims)
+        batch_true_squared = torch.sum(torch.square(targets), dim=reduce_dims)
+        batch_pred = torch.sum(predictions, dim=reduce_dims)
+        batch_pred_squared = torch.sum(torch.square(predictions), dim=reduce_dims)
+        batch_count = torch.sum(mask, dim=reduce_dims)
+
+        # Move to CPU to save GPU memory
+        batch_product = batch_product.detach().cpu()
+        batch_true = batch_true.detach().cpu()
+        batch_true_squared = batch_true_squared.detach().cpu()
+        batch_pred = batch_pred.detach().cpu()
+        batch_pred_squared = batch_pred_squared.detach().cpu()
+        batch_count = batch_count.detach().cpu()
+
+        # Accumulate statistics
+        if stats["product"] is None:
+            # Initialize
+            stats["product"] = batch_product
+            stats["true"] = batch_true
+            stats["true_squared"] = batch_true_squared
+            stats["pred"] = batch_pred
+            stats["pred_squared"] = batch_pred_squared
+            stats["count"] = batch_count
+        else:
+            # Accumulate
+            stats["product"] += batch_product
+            stats["true"] += batch_true
+            stats["true_squared"] += batch_true_squared
+            stats["pred"] += batch_pred
+            stats["pred_squared"] += batch_pred_squared
+            stats["count"] += batch_count
+
+    def _compute_correlation_from_stats(self, stats: dict):
         """
-        Compute Pearson correlations from accumulated data.
+        Compute Pearson correlation from accumulated statistics.
+        Uses the numerically stable formula from Enformer.
+
+        Args:
+            stats: Dictionary containing accumulated statistics
 
         Returns:
-            Dictionary of correlation metrics
+            overall_corr: Mean correlation across all targets
+            per_target_corr: Per-target correlations (if compute_per_target=True)
         """
-        if not self.predictions:
-            return {}
+        if stats["product"] is None or stats["count"] is None:
+            return 0.0, None
 
-        # Concatenate all accumulated data
-        all_preds = torch.cat(self.predictions, dim=0)  # [total_samples, seq_len, num_targets]
-        all_targets = torch.cat(self.targets, dim=0)
-        all_masks = torch.cat(self.masks, dim=0)
+        # Compute correlation using the numerically stable formula
+        true_mean = stats["true"] / stats["count"]
+        pred_mean = stats["pred"] / stats["count"]
 
-        # Apply mask - only use valid positions
-        valid_mask = all_masks.bool()
-        masked_preds = all_preds[valid_mask].numpy()
-        masked_targets = all_targets[valid_mask].numpy()
+        covariance = (
+            stats["product"]
+            - true_mean * stats["pred"]
+            - pred_mean * stats["true"]
+            + stats["count"] * true_mean * pred_mean
+        )
 
-        correlations = {}
+        true_var = stats["true_squared"] - stats["count"] * torch.square(true_mean)
+        pred_var = stats["pred_squared"] - stats["count"] * torch.square(pred_mean)
 
-        # Overall correlation across all valid positions
-        if len(masked_preds) > 1:  # Need at least 2 points for correlation
-            try:
-                overall_corr, _ = pearsonr(masked_preds, masked_targets)  # skip p-value logging
-                correlations["corr/overall"] = overall_corr
-                # correlations["pval/overall"] = overall_p
-            except Exception as e:
-                logger.warning(f"Failed to compute overall correlation: {e}")
-                correlations["corr/overall"] = 0.0
+        # Avoid division by zero
+        tp_var = torch.sqrt(true_var.clamp(min=1e-8)) * torch.sqrt(pred_var.clamp(min=1e-8))
+        correlation = covariance / tp_var.clamp(min=1e-8)
 
-        # Per-target correlations if requested
-        if self.compute_per_target and all_preds.size(-1) > 1:
-            num_targets = all_preds.size(-1)
-            for target_idx in range(num_targets):
-                target_mask = all_masks[:, :, target_idx].bool()
-                if target_mask.sum() > 1:  # Need valid data points
-                    try:
-                        target_preds = all_preds[:, :, target_idx][target_mask].numpy()
-                        target_targets = all_targets[:, :, target_idx][target_mask].numpy()
+        # Store per-target correlations if requested
+        per_target_corr = correlation if self.compute_per_target else None
 
-                        corr, _ = pearsonr(target_preds, target_targets)  # skip p-value logging
+        # Compute mean correlation across all targets
+        overall_corr = correlation.mean().item()
 
-                        target_name = f"target_{target_idx}"
-                        if self.target_names and target_idx < len(self.target_names):
-                            target_name = self.target_names[target_idx]
+        return overall_corr, per_target_corr
 
-                        correlations[f"corr/{target_name}"] = corr
-                        # correlations[f"pval/{target_name}"] = p_val
+    def compute_correlations(self, phase: str = "val"):
+        """
+        Compute Pearson correlations from accumulated statistics.
 
-                    except Exception as e:
-                        logger.warning(f"Failed to compute correlation for target {target_idx}: {e}")
+        Args:
+            phase: 'train' or 'val'
 
-        return correlations
+        Returns:
+            overall_corr: Mean correlation across all targets
+            per_target_corr: Per-target correlations (if compute_per_target=True)
+        """
+        stats = self.val_stats if phase == "val" else self.train_stats
+        return self._compute_correlation_from_stats(stats)
 
-    def on_validation_epoch_end(self, epoch: int, logs: dict[str, Any]) -> None:
-        """Compute and log correlations at the end of validation."""
-        correlations = self.compute_correlations()
+    def _log_correlations(self, epoch: int, overall_corr: float, per_target_corr, phase: str, logs: dict):
+        """
+        Log correlations to console and wandb.
 
-        if correlations:
-            # Log to console
-            if self.log_to_console:
-                logger.info(f"Epoch {epoch} Validation Correlations:")
-                for metric_name, value in correlations.items():
-                    if not metric_name.endswith("_pvalue"):  # Don't spam with p-values
-                        logger.info(f"  {metric_name}: {value:.4f}")
+        Args:
+            epoch: Current epoch number
+            overall_corr: Overall correlation value
+            per_target_corr: Per-target correlation tensor (or None)
+            phase: 'train' or 'val'
+            logs: Dictionary to store metrics
+        """
+        if self.rank != 0:
+            return
 
-            # Log to wandb
-            if self.wandb_run:
-                wandb_logs = {}
-                for metric_name, value in correlations.items():
-                    wandb_logs[f"val/pearson_{metric_name}"] = value
-                wandb_logs["epoch"] = epoch
-                self.wandb_run.log(wandb_logs)
+        # Log to console
+        if self.log_to_console:
+            phase_name = "Training" if phase == "train" else "Validation"
+            self.logger.info(f"{phase_name} Correlations:")
+            self.logger.info(f"  Overall Correlation: {overall_corr:.4f}")
 
-            # Add to logs dict for other callbacks/trainer
-            logs.update({f"pearson_{k}": v for k, v in correlations.items()})
+        # Add to logs dict
+        prefix = "train" if phase == "train" else "val"
+        logs[f"{prefix}/correlation_overall"] = overall_corr
+
+        # Log to wandb if available
+        if self.wandb_run:
+            wandb_prefix = "train/epoch" if phase == "train" else "val"
+            wandb_log = {"epoch": epoch, f"{wandb_prefix}/correlation_overall": overall_corr}
+
+            # Log per-target correlations if available
+            if per_target_corr is not None and self.target_names:
+                for i, target_name in enumerate(self.target_names[: len(per_target_corr)]):
+                    corr_value = per_target_corr[i].item()
+                    logs[f"{prefix}/correlation_{target_name}"] = corr_value
+                    wandb_log[f"{wandb_prefix}/correlation_{target_name}"] = corr_value
+
+            self.wandb_run.log(wandb_log)
+
+    def on_train_epoch_end(self, epoch: int, logs: dict):
+        """Called at the end of training epoch."""
+        if not self.track_train:
+            return
+
+        overall_corr, per_target_corr = self.compute_correlations(phase="train")
+        self._log_correlations(epoch, overall_corr, per_target_corr, "train", logs)
 
         # Reset for next epoch
-        self.reset()
+        self.train_stats = self._init_stats()
+        self.train_batch_counter = 0
 
-    def on_epoch_end(self, epoch: int, logs: dict[str, Any]) -> None:
-        """Called at end of each epoch - validation callback handles the work."""
+    def on_validation_epoch_end(self, epoch: int, logs: dict):
+        """Called at the end of validation epoch."""
+        overall_corr, per_target_corr = self.compute_correlations(phase="val")
+        self._log_correlations(epoch, overall_corr, per_target_corr, "val", logs)
+
+        # Reset for next epoch
+        self.val_stats = self._init_stats()
+
+    def on_train_batch_end(self, batch_idx: int, outputs: dict, batch: dict):
+        """Not used - we use accumulate_batch instead."""
+        pass
+
+    def on_validation_batch_end(self, batch_idx: int, outputs: dict, batch: dict):
+        """Not used - we use accumulate_batch instead."""
         pass
 
 
 class MultiSpeciesPearsonCallback(PearsonCorrelationCallback):
     """
-    Extended Pearson correlation callback for multi-species training.
-
-    Computes correlations per species and overall.
+    Pearson correlation callback for multi-species training.
+    Computes correlations per species and aggregates them.
+    Inherits numerically stable correlation computation from base class.
     """
 
-    def __init__(self, species_list: list, **kwargs):
+    def __init__(self, species_list: list[str], **kwargs):
         """
         Args:
             species_list: List of species names
-            **kwargs: Passed to parent PearsonCorrelationCallback
+            **kwargs: Additional arguments passed to PearsonCorrelationCallback
         """
         super().__init__(**kwargs)
         self.species_list = species_list
 
-    def compute_correlations(self) -> dict[str, float]:
-        """Compute correlations per species and overall."""
-        if not self.predictions:
-            return {}
+        # Override single stats with per-species stats
+        self.val_stats_by_species = {species: self._init_stats() for species in species_list}
+        self.train_stats_by_species = {species: self._init_stats() for species in species_list}
 
-        all_correlations = {}
+    def accumulate_batch(
+        self,
+        predictions: torch.Tensor,
+        targets: torch.Tensor,
+        mask: torch.Tensor,
+        species: str,
+        phase: str = "val",
+    ):
+        """
+        Accumulate predictions and targets for a batch using running statistics.
 
-        # Get overall correlations first
-        overall_corr = super().compute_correlations()
-        all_correlations.update(overall_corr)
+        Args:
+            predictions: Model predictions [batch_size, seq_len, num_targets]
+            targets: Ground truth targets [batch_size, seq_len, num_targets]
+            mask: Mask tensor [batch_size, seq_len, num_targets]
+            species: Species name for this batch
+            phase: 'train' or 'val'
+        """
+        # Skip some training batches based on sample frequency
+        if phase == "train":
+            if self.train_batch_counter % self.train_sample_frequency != 0:
+                self.train_batch_counter += 1
+                return
+            self.train_batch_counter += 1
 
-        # Per-species correlations
-        species_info = np.array(self.species_info)
-        all_preds = torch.cat(self.predictions, dim=0)
-        all_targets = torch.cat(self.targets, dim=0)
-        all_masks = torch.cat(self.masks, dim=0)
+        # Apply mask
+        predictions = predictions * mask
+        targets = targets * mask
+
+        # Select the appropriate stats storage
+        stats_by_species = self.val_stats_by_species if phase == "val" else self.train_stats_by_species
+
+        # Reduce over batch and sequence dimensions (0, 1), keep target dimension
+        reduce_dims = (0, 1)
+
+        # Compute statistics for this batch
+        batch_product = torch.sum(predictions * targets, dim=reduce_dims)
+        batch_true = torch.sum(targets, dim=reduce_dims)
+        batch_true_squared = torch.sum(torch.square(targets), dim=reduce_dims)
+        batch_pred = torch.sum(predictions, dim=reduce_dims)
+        batch_pred_squared = torch.sum(torch.square(predictions), dim=reduce_dims)
+        batch_count = torch.sum(mask, dim=reduce_dims)
+
+        # Move to CPU to save GPU memory
+        batch_product = batch_product.detach().cpu()
+        batch_true = batch_true.detach().cpu()
+        batch_true_squared = batch_true_squared.detach().cpu()
+        batch_pred = batch_pred.detach().cpu()
+        batch_pred_squared = batch_pred_squared.detach().cpu()
+        batch_count = batch_count.detach().cpu()
+
+        # Accumulate statistics for this species
+        stats = stats_by_species[species]
+        if stats["product"] is None:
+            # Initialize
+            stats["product"] = batch_product
+            stats["true"] = batch_true
+            stats["true_squared"] = batch_true_squared
+            stats["pred"] = batch_pred
+            stats["pred_squared"] = batch_pred_squared
+            stats["count"] = batch_count
+        else:
+            # Accumulate
+            stats["product"] += batch_product
+            stats["true"] += batch_true
+            stats["true_squared"] += batch_true_squared
+            stats["pred"] += batch_pred
+            stats["pred_squared"] += batch_pred_squared
+            stats["count"] += batch_count
+
+    def compute_correlations(self, phase: str = "val"):
+        """
+        Compute Pearson correlations per species using accumulated statistics.
+
+        Args:
+            phase: 'train' or 'val'
+
+        Returns:
+            overall_corr: Mean correlation across all species
+            species_correlations: Dict of correlations per species
+            per_target_correlations: Dict of per-target correlations per species (if compute_per_target=True)
+        """
+        # Select the appropriate stats storage
+        stats_by_species = self.val_stats_by_species if phase == "val" else self.train_stats_by_species
+
+        species_correlations = {}
+        per_target_correlations = {}
 
         for species in self.species_list:
-            species_mask = species_info == species
-            if not species_mask.any():
+            stats = stats_by_species[species]
+
+            # Check if we have any data for this species
+            if stats["product"] is None or stats["count"] is None:
+                if self.rank == 0 and self.log_to_console:
+                    self.logger.warning(f"No predictions for species {species} in {phase}")
                 continue
 
-            species_preds = all_preds[species_mask]
-            species_targets = all_targets[species_mask]
-            species_masks = all_masks[species_mask]
+            # Use base class method to compute correlation from stats
+            species_corr, per_target_corr = self._compute_correlation_from_stats(stats)
+            species_correlations[species] = species_corr
 
-            if species_preds.size(0) == 0:
-                continue
+            if per_target_corr is not None:
+                per_target_correlations[species] = per_target_corr
 
-            # Apply mask for this species
-            valid_mask = species_masks.bool()
-            if not valid_mask.any():
-                continue
+        # Compute overall correlation as mean across species
+        if len(species_correlations) > 0:
+            overall_corr = sum(species_correlations.values()) / len(species_correlations)
+        else:
+            overall_corr = 0.0
 
-            masked_preds = species_preds[valid_mask].numpy()
-            masked_targets = species_targets[valid_mask].numpy()
+        return overall_corr, species_correlations, per_target_correlations
 
-            if len(masked_preds) > 1:
-                try:
-                    corr, _ = pearsonr(masked_preds, masked_targets)  # skip p-value logging
-                    all_correlations[f"{species}_overall"] = corr
-                    # all_correlations[f"{species}_overall_pvalue"] = p_val
-
-                    # Per-target for this species
-                    if self.compute_per_target and species_preds.size(-1) > 1:
-                        num_targets = species_preds.size(-1)
-                        for target_idx in range(num_targets):
-                            target_mask = species_masks[:, :, target_idx].bool()
-                            if target_mask.sum() > 1:
-                                try:
-                                    target_preds = species_preds[:, :, target_idx][target_mask].numpy()
-                                    target_targets = species_targets[:, :, target_idx][target_mask].numpy()
-
-                                    target_corr, target_p = pearsonr(target_preds, target_targets)
-
-                                    target_name = f"target_{target_idx}"
-                                    if self.target_names and target_idx < len(self.target_names):
-                                        target_name = self.target_names[target_idx]
-
-                                    all_correlations[f"{species}_corr_{target_name}"] = target_corr
-                                    # all_correlations[f"{species}_pval_{target_name}"] = target_p
-
-                                except Exception as e:
-                                    logger.warning(
-                                        f"Failed to compute correlation for {species} target {target_idx}: {e}"
-                                    )
-                except Exception as e:
-                    logger.warning(f"Failed to compute correlation for species {species}: {e}")
-
-        return all_correlations
-
-
-class CallbackManager:
-    """Manages multiple callbacks during training."""
-
-    def __init__(self, callbacks: list | None = None):
+    def _log_correlations(
+        self,
+        epoch: int,
+        overall_corr: float,
+        species_correlations: dict,
+        per_target_correlations: dict,
+        phase: str,
+        logs: dict,
+    ):
         """
+        Log multi-species correlations to console and wandb.
+
         Args:
-            callbacks: List of callback instances
+            epoch: Current epoch number
+            overall_corr: Overall correlation value
+            species_correlations: Dict of per-species correlations
+            per_target_correlations: Dict of per-target correlations per species
+            phase: 'train' or 'val'
+            logs: Dictionary to store metrics
         """
-        self.callbacks = callbacks or []
+        if self.rank != 0:
+            return
 
-    def add_callback(self, callback: Callback):
-        """Add a callback to the manager."""
-        self.callbacks.append(callback)
+        # Log to console
+        if self.log_to_console:
+            phase_name = "Training" if phase == "train" else "Validation"
+            self.logger.info(f"{phase_name} Correlations:")
+            for species, corr in species_correlations.items():
+                self.logger.info(f"  {species} Correlation: {corr:.4f}")
+            self.logger.info(f"  Overall Correlation: {overall_corr:.4f}")
 
-    def on_epoch_end(self, epoch: int, logs: dict[str, Any]):
-        """Call on_epoch_end for all callbacks."""
-        for callback in self.callbacks:
-            callback.on_epoch_end(epoch, logs)
+        # Add to logs dict
+        prefix = "train" if phase == "train" else "val"
+        for species, corr in species_correlations.items():
+            logs[f"{prefix}/correlation_{species}"] = corr
+        logs[f"{prefix}/correlation_overall"] = overall_corr
 
-    def on_train_epoch_end(self, epoch: int, logs: dict[str, Any]):
-        """Call on_train_epoch_end for all callbacks."""
-        for callback in self.callbacks:
-            callback.on_train_epoch_end(epoch, logs)
+        # Log to wandb if available
+        if self.wandb_run:
+            wandb_prefix = "train/epoch" if phase == "train" else "val"
+            wandb_log = {"epoch": epoch}
 
-    def on_validation_epoch_end(self, epoch: int, logs: dict[str, Any]):
-        """Call on_validation_epoch_end for all callbacks."""
-        for callback in self.callbacks:
-            callback.on_validation_epoch_end(epoch, logs)
+            for species, corr in species_correlations.items():
+                wandb_log[f"{wandb_prefix}/correlation_{species}"] = corr
+            wandb_log[f"{wandb_prefix}/correlation_overall"] = overall_corr
+
+            # Log per-target correlations if available
+            if per_target_correlations and self.target_names:
+                for species, corr_per_target in per_target_correlations.items():
+                    for i, target_name in enumerate(self.target_names[: len(corr_per_target)]):
+                        wandb_log[f"{wandb_prefix}/correlation_{species}_{target_name}"] = corr_per_target[i].item()
+
+            self.wandb_run.log(wandb_log)
+
+    def on_train_epoch_end(self, epoch: int, logs: dict):
+        """Called at the end of training epoch."""
+        if not self.track_train:
+            return
+
+        overall_corr, species_correlations, per_target_correlations = self.compute_correlations(phase="train")
+        self._log_correlations(epoch, overall_corr, species_correlations, per_target_correlations, "train", logs)
+
+        # Reset for next epoch
+        self.train_stats_by_species = {species: self._init_stats() for species in self.species_list}
+        self.train_batch_counter = 0
+
+    def on_validation_epoch_end(self, epoch: int, logs: dict):
+        """Called at the end of validation epoch."""
+        overall_corr, species_correlations, per_target_correlations = self.compute_correlations(phase="val")
+        self._log_correlations(epoch, overall_corr, species_correlations, per_target_correlations, "val", logs)
+
+        # Reset for next epoch
+        self.val_stats_by_species = {species: self._init_stats() for species in self.species_list}

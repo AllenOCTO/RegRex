@@ -110,18 +110,7 @@ class SequenceToFunctionTrainer:
         wandb_run=None,
         global_step: int | None = None,
     ) -> tuple[float, int | None]:
-        """
-        Train for one epoch.
-
-        Args:
-            loader: DataLoader
-            epoch: Current epoch number
-            log_interval: Log every N batches
-            wandb_run: WandB run object (optional)
-
-        Returns:
-            Average loss for epoch
-        """
+        """Train for one epoch."""
         self.model.train()
 
         metrics = MetricsAccumulator(keys=self.species_list if self.mode in self.MULTI_MODES else ["total"])
@@ -137,19 +126,23 @@ class SequenceToFunctionTrainer:
 
             if self.use_amp:
                 with autocast("cuda"):
-                    loss, current_batch_size = self._process_batch(batch_data, metrics)
+                    loss, current_batch_size = self._process_batch(
+                        batch_data, metrics, phase="val"
+                    )  # Changed back to "val" for loss computation
 
                 # Scaled backward pass
                 self.scaler.scale(loss).backward()
 
                 # Gradient clipping
                 if self.max_grad_norm is not None:
-                    self.scaler.unscale_(self.optimizer)  # Unscale before clipping
+                    self.scaler.unscale_(self.optimizer)
                     torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.max_grad_norm)
                 self.scaler.step(self.optimizer)
                 self.scaler.update()
             else:
-                loss, current_batch_size = self._process_batch(batch_data, metrics)
+                loss, current_batch_size = self._process_batch(
+                    batch_data, metrics, phase="val"
+                )  # Changed back to "val"
                 loss.backward()
 
                 # Gradient clipping
@@ -162,7 +155,11 @@ class SequenceToFunctionTrainer:
             if self.scheduler is not None:
                 self.scheduler.step()
 
+            # NEW: Collect callback data during training (no_grad, eval mode, sampled)
+            self._collect_train_callback_data(batch_data, batch_idx)
+
             global_step = global_step + 1 if global_step is not None else None
+
             # Logging
             if batch_idx % log_interval == 0:
                 log_batch(
@@ -177,6 +174,10 @@ class SequenceToFunctionTrainer:
                     global_step,
                 )
 
+        # Call training epoch end callbacks
+        callback_logs = {}
+        self.callback_manager.on_train_epoch_end(epoch, callback_logs)
+
         # Epoch summary
         epoch_time = time.time() - epoch_start
         log_epoch(epoch, metrics, epoch_time, "train", wandb_run, self.rank)
@@ -187,7 +188,90 @@ class SequenceToFunctionTrainer:
             return sum(avg_losses.values()) / len(avg_losses), global_step
         return avg_losses, global_step
 
-    def _process_batch(self, batch_data, metrics):
+    def _collect_train_callback_data(self, batch_data, batch_idx):
+        """
+        Collect data for callbacks during training.
+        Uses eval mode and no_grad for correlation computation.
+
+        Args:
+            batch_data: Batch data
+            batch_idx: Current batch index
+        """
+        # Check if any callbacks need training data
+        needs_train_data = any(hasattr(cb, "track_train") and cb.track_train for cb in self.callback_manager.callbacks)
+
+        if not needs_train_data:
+            return
+
+        # Temporarily switch to eval mode for correlation computation
+        was_training = self.model.training
+        self.model.eval()
+
+        with torch.no_grad():
+            if self.mode == "single":
+                seq = batch_data["seq"].to(self.device, non_blocking=True)
+                target = batch_data["target"].to(self.device, non_blocking=True)
+                mask = batch_data["mask"].to(self.device, non_blocking=True)
+
+                output = self.model(seq)
+
+                if output.size(1) < target.size(1):
+                    from enhancerdesigner.training.utils import center_crop_target
+
+                    target, mask = center_crop_target(target, mask, output.size(1))
+
+                for callback in self.callback_manager.callbacks:
+                    if hasattr(callback, "accumulate_batch"):
+                        callback.accumulate_batch(output, target, mask, "total", phase="train")
+
+            elif self.mode == "multi":
+                for specie in self.species_list:
+                    if specie not in batch_data:
+                        continue
+
+                    batch = batch_data[specie]
+                    seq = batch["seq"].to(self.device, non_blocking=True)
+                    target = batch["target"].to(self.device, non_blocking=True)
+                    mask = batch["mask"].to(self.device, non_blocking=True)
+
+                    output = self.model(seq)[specie]
+
+                    if output.size(1) < target.size(1):
+                        from enhancerdesigner.training.utils import center_crop_target
+
+                        target, mask = center_crop_target(target, mask, output.size(1))
+
+                    for callback in self.callback_manager.callbacks:
+                        if hasattr(callback, "accumulate_batch"):
+                            callback.accumulate_batch(output, target, mask, specie, phase="train")
+
+            elif self.mode == "multi_all_heads":
+                for specie in self.species_list:
+                    if specie not in batch_data:
+                        continue
+
+                    batch = batch_data[specie]
+                    seq = batch["seq"].to(self.device, non_blocking=True)
+                    target = batch["target"].to(self.device, non_blocking=True)
+                    mask = batch.get("mask", torch.ones_like(target)).to(self.device, non_blocking=True)
+
+                    all_outputs = self.model(seq)
+                    output = all_outputs[specie]
+
+                    if output.size(1) < target.size(1):
+                        from enhancerdesigner.training.utils import center_crop_target
+
+                        target, mask = center_crop_target(target, mask, output.size(1))
+
+                    for callback in self.callback_manager.callbacks:
+                        if hasattr(callback, "accumulate_batch"):
+                            callback.accumulate_batch(output, target, mask, specie, phase="train")
+
+        # Restore training mode
+        if was_training:
+            self.model.train()
+
+    def _process_batch(self, batch_data, metrics, phase="val"):  # Remove phase usage for callbacks
         """Helper method to process batch - keeps code DRY for AMP."""
         current_batch_size = 0
 
@@ -248,7 +332,7 @@ class SequenceToFunctionTrainer:
         """
         self.model.eval()
 
-        metrics = MetricsAccumulator(keys=self.species_list if self.mode == "multi" else ["total"])
+        metrics = MetricsAccumulator(keys=self.species_list if self.mode in self.MULTI_MODES else ["total"])
         val_start = time.time()
 
         # Collect callback logs
@@ -286,19 +370,19 @@ class SequenceToFunctionTrainer:
             seq = batch_data["seq"].to(self.device, non_blocking=True)
             target = batch_data["target"].to(self.device, non_blocking=True)
             mask = batch_data["mask"].to(self.device, non_blocking=True)
-            with torch.no_grad():
-                output = self.model(seq)
 
-                # Center crop if needed
-                if output.size(1) < target.size(1):
-                    from enhancerdesigner.training.utils import center_crop_target
+            output = self.model(seq)
 
-                    target, mask = center_crop_target(target, mask, output.size(1))
+            # Center crop if needed
+            if output.size(1) < target.size(1):
+                from enhancerdesigner.training.utils import center_crop_target
 
-                # Store for callbacks
-                for callback in self.callback_manager.callbacks:
-                    if hasattr(callback, "accumulate_batch"):
-                        callback.accumulate_batch(output, target, mask, "total")
+                target, mask = center_crop_target(target, mask, output.size(1))
+
+            # Store for callbacks
+            for callback in self.callback_manager.callbacks:
+                if hasattr(callback, "accumulate_batch"):
+                    callback.accumulate_batch(output, target, mask, "total", phase="val")
 
         elif self.mode == "multi":
             specie_losses = process_multi_batch(
@@ -319,19 +403,18 @@ class SequenceToFunctionTrainer:
                 target = batch["target"].to(self.device, non_blocking=True)
                 mask = batch["mask"].to(self.device, non_blocking=True)
 
-                with torch.no_grad():
-                    output = self.model(seq)[specie]
+                output = self.model(seq)[specie]
 
-                    # Center crop if needed
-                    if output.size(1) < target.size(1):
-                        from enhancerdesigner.training.utils import center_crop_target
+                # Center crop if needed
+                if output.size(1) < target.size(1):
+                    from enhancerdesigner.training.utils import center_crop_target
 
-                        target, mask = center_crop_target(target, mask, output.size(1))
+                    target, mask = center_crop_target(target, mask, output.size(1))
 
-                    # Store for callbacks
-                    for callback in self.callback_manager.callbacks:
-                        if hasattr(callback, "accumulate_batch"):
-                            callback.accumulate_batch(output, target, mask, specie)
+                # Store for callbacks
+                for callback in self.callback_manager.callbacks:
+                    if hasattr(callback, "accumulate_batch"):
+                        callback.accumulate_batch(output, target, mask, specie, phase="val")
 
         elif self.mode == "multi_all_heads":
             specie_losses = process_multi_batch_all_heads(
@@ -346,26 +429,25 @@ class SequenceToFunctionTrainer:
                 batch_size = batch_data[specie]["seq"].size(0)
                 metrics.update(specie, specie_loss.item(), batch_size)
 
-                # For callbacks - we could collect data from all heads, but for now just the main specie
+                # For callbacks
                 batch = batch_data[specie]
                 seq = batch["seq"].to(self.device, non_blocking=True)
                 target = batch["target"].to(self.device, non_blocking=True)
                 mask = batch.get("mask", torch.ones_like(target)).to(self.device, non_blocking=True)
 
-                with torch.no_grad():
-                    all_outputs = self.model(seq)
-                    output = all_outputs[specie]  # Use the main species output
+                all_outputs = self.model(seq)
+                output = all_outputs[specie]
 
-                    # Center crop if needed
-                    if output.size(1) < target.size(1):
-                        from enhancerdesigner.training.utils import center_crop_target
+                # Center crop if needed
+                if output.size(1) < target.size(1):
+                    from enhancerdesigner.training.utils import center_crop_target
 
-                        target, mask = center_crop_target(target, mask, output.size(1))
+                    target, mask = center_crop_target(target, mask, output.size(1))
 
-                    # Store for callbacks
-                    for callback in self.callback_manager.callbacks:
-                        if hasattr(callback, "accumulate_batch"):
-                            callback.accumulate_batch(output, target, mask, specie)
+                # Store for callbacks
+                for callback in self.callback_manager.callbacks:
+                    if hasattr(callback, "accumulate_batch"):
+                        callback.accumulate_batch(output, target, mask, specie, phase="val")
 
         elif self.mode == "multi_cross_species":
             raise NotImplementedError("Mode 'multi_cross_species' not implemented yet.")
