@@ -175,7 +175,7 @@ class SequenceToFunctionTrainer:
         # Epoch summary
         epoch_time = time.time() - epoch_start
         log_epoch(
-            epoch=epoch, metrics=metrics, epoch_time=epoch_time, stage="train", wandb_run=wandb_run, rank=self.rank
+            epoch=epoch, metrics=metrics, epoch_time=epoch_time, phase="train", wandb_run=wandb_run, rank=self.rank
         )
 
         # Return average loss
@@ -271,7 +271,7 @@ class SequenceToFunctionTrainer:
 
         # Log validation summary
         val_time = time.time() - val_start
-        log_epoch(epoch=epoch, metrics=metrics, epoch_time=val_time, stage="val", wandb_run=wandb_run, rank=self.rank)
+        log_epoch(epoch=epoch, metrics=metrics, epoch_time=val_time, phase="val", wandb_run=wandb_run, rank=self.rank)
 
         # Return average loss
         avg_losses = metrics.get_average()
