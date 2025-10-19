@@ -186,12 +186,12 @@ class SequenceToFunctionTrainer:
         current_batch_size = 0
 
         if self.mode == "single":
-            loss = process_single_batch(batch_data, self.model, self.loss_fn, self.device)
+            loss, output, target, mask = process_single_batch(batch_data, self.model, self.loss_fn, self.device)
             current_batch_size = batch_data["seq"].size(0)
-            metrics.update("total", loss.item(), current_batch_size)
+            metrics.update("total", loss.item(), current_batch_size, pred=output, target=target, mask=mask)
 
         elif self.mode == "multi":
-            specie_losses = process_multi_batch(
+            specie_losses, outputs, targets, masks = process_multi_batch(
                 batch_data,
                 self.model,
                 self.loss_fn,
@@ -201,13 +201,20 @@ class SequenceToFunctionTrainer:
 
             for specie, specie_loss in specie_losses.items():
                 batch_size = batch_data[specie]["seq"].size(0)
-                metrics.update(specie, specie_loss.item(), batch_size)
+                metrics.update(
+                    specie,
+                    specie_loss.item(),
+                    batch_size,
+                    pred=outputs[specie],
+                    target=targets[specie],
+                    mask=masks[specie],
+                )
                 current_batch_size += batch_size
 
             loss = aggregate_multispecie_losses(specie_losses, strategy="mean")
 
         elif self.mode == "multi_all_heads":
-            specie_losses = process_multi_batch_all_heads(
+            specie_losses, outputs, targets, masks = process_multi_batch_all_heads(
                 batch_data,
                 self.model,
                 self.loss_fn,
@@ -217,7 +224,14 @@ class SequenceToFunctionTrainer:
 
             for specie, specie_loss in specie_losses.items():
                 batch_size = batch_data[specie]["seq"].size(0)
-                metrics.update(specie, specie_loss.item(), batch_size)
+                metrics.update(
+                    specie,
+                    specie_loss.item(),
+                    batch_size,
+                    pred=outputs[specie],
+                    target=targets[specie],
+                    mask=masks[specie],
+                )
                 current_batch_size += batch_size
 
             loss = aggregate_multispecie_losses(specie_losses, strategy="mean")
@@ -242,7 +256,7 @@ class SequenceToFunctionTrainer:
         """
         self.model.eval()
 
-        metrics = MetricsAccumulator(keys=self.species_list if self.mode == "multi" else ["total"])
+        metrics = MetricsAccumulator(keys=self.species_list if self.mode in self.MULTI_MODES else ["total"])
         val_start = time.time()
 
         for batch_data in loader:
@@ -265,11 +279,11 @@ class SequenceToFunctionTrainer:
     def _process_batch_val(self, batch_data, metrics):
         """Helper method for validation batch processing."""
         if self.mode == "single":
-            loss = process_single_batch(batch_data, self.model, self.loss_fn, self.device)
-            metrics.update("total", loss.item(), batch_data["seq"].size(0))
+            loss, output, target, mask = process_single_batch(batch_data, self.model, self.loss_fn, self.device)
+            metrics.update("total", loss.item(), batch_data["seq"].size(0), pred=output, target=target, mask=mask)
 
         elif self.mode == "multi":
-            specie_losses = process_multi_batch(
+            specie_losses, outputs, targets, masks = process_multi_batch(
                 batch_data,
                 self.model,
                 self.loss_fn,
@@ -279,10 +293,17 @@ class SequenceToFunctionTrainer:
 
             for specie, specie_loss in specie_losses.items():
                 batch_size = batch_data[specie]["seq"].size(0)
-                metrics.update(specie, specie_loss.item(), batch_size)
+                metrics.update(
+                    specie,
+                    specie_loss.item(),
+                    batch_size,
+                    pred=outputs[specie],
+                    target=targets[specie],
+                    mask=masks[specie],
+                )
 
         elif self.mode == "multi_all_heads":
-            specie_losses = process_multi_batch_all_heads(
+            specie_losses, outputs, targets, masks = process_multi_batch_all_heads(
                 batch_data,
                 self.model,
                 self.loss_fn,
@@ -292,7 +313,14 @@ class SequenceToFunctionTrainer:
 
             for specie, specie_loss in specie_losses.items():
                 batch_size = batch_data[specie]["seq"].size(0)
-                metrics.update(specie, specie_loss.item(), batch_size)
+                metrics.update(
+                    specie,
+                    specie_loss.item(),
+                    batch_size,
+                    pred=outputs[specie],
+                    target=targets[specie],
+                    mask=masks[specie],
+                )
 
         elif self.mode == "multi_cross_species":
             raise NotImplementedError("Mode 'multi_cross_species' not implemented yet.")
