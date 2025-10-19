@@ -166,7 +166,8 @@ class PearsonCorrelationCallback(Callback):
             if self.wandb_run:
                 wandb_logs = {}
                 for metric_name, value in correlations.items():
-                    wandb_logs[f"val/pearson_{metric_name}"] = value
+                    sanitized_name = metric_name.replace('/', '_')
+                    wandb_logs[f"val/pearson_{sanitized_name}"] = value
                 wandb_logs["epoch"] = epoch
                 self.wandb_run.log(wandb_logs)
 
