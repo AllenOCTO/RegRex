@@ -85,9 +85,6 @@ tasks:
           wandb.project=seq2f_enformer
 
     datasets:
-      - mountPath: /code/EnhancerDesigner
-        source:
-          hostPath: /home/kasia/github/fresh/EnhancerDesigner
       - mountPath: /output
         source:
           hostPath: /data/kasia/sequence_models/train/enformer
@@ -184,9 +181,6 @@ tasks:
           wandb.project=seq2f_enformer
 
     datasets:
-      - mountPath: /code/EnhancerDesigner
-        source:
-          hostPath: /home/kasia/github/fresh/EnhancerDesigner
       - mountPath: /output
         source:
           hostPath: /data/kasia/sequence_models/train/enformer
@@ -283,9 +277,6 @@ tasks:
           wandb.project=seq2f_enformer
 
     datasets:
-      - mountPath: /code/EnhancerDesigner
-        source:
-          hostPath: /home/kasia/github/fresh/EnhancerDesigner
       - mountPath: /output
         source:
           hostPath: /data/kasia/sequence_models/train/enformer
