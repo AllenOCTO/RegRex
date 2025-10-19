@@ -26,7 +26,8 @@ from enhancerdesigner.data.zarr_dataset import (
 )
 from enhancerdesigner.losses import create_loss_fn
 from enhancerdesigner.models.enformer_wrapper import create_model
-from enhancerdesigner.training.callbacks import MultiSpeciesPearsonCallback, PearsonCorrelationCallback
+from enhancerdesigner.training.callbacks.correlation import MultiSpeciesPearsonCallback, PearsonCorrelationCallback
+from enhancerdesigner.training.callbacks.viz import TrackVisualizationCallback
 from enhancerdesigner.training.trainer import SequenceToFunctionTrainer
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.versioning import log_version_info
@@ -305,6 +306,22 @@ def main(cfg: DictConfig):
 
     # Create callbacks for correlation tracking
     callbacks = []
+
+    if cfg.train.get("visualization", {}).get("enabled", False):
+        track_viz_callback = TrackVisualizationCallback(
+            save_dir=Path(cfg.train.checkpoint_dir) / "track_plots",
+            wandb_run=wandb_run,
+            num_examples=cfg.train.get("num_track_examples", 3),
+            num_tracks_to_plot=cfg.train.get("num_tracks_to_plot", 5),
+            plot_every_n_epochs=cfg.train.get("plot_tracks_every_n_epochs", 5),
+            focus_center=True,
+            center_window_size=5_000,
+            rank=rank,
+            species_list=species_list,
+            target_names=["Astrocyte", "Endo"],
+        )
+        callbacks.append(track_viz_callback)
+
     if cfg.train.get("track_correlations", False):
         target_names = train_loader.dataset.celltype_names if hasattr(train_loader.dataset, "celltype_names") else None
 
