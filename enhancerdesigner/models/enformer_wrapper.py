@@ -2,6 +2,9 @@
 Enformer wrapper for single-species training (Mode 1).
 """
 
+from pathlib import Path
+
+import torch
 import torch.nn as nn
 from enformer_pytorch import Enformer
 
@@ -56,6 +59,65 @@ class EnformerWrapper(nn.Module):
             return next(iter(output.values()))
 
         return output
+
+    @classmethod
+    def from_checkpoint(
+        cls,
+        checkpoint_path: str | Path,
+        device: str | torch.device = "cpu",
+        strict: bool = True,
+    ):
+        """
+        Load model from checkpoint for inference/evaluation.
+
+        Args:
+            checkpoint_path: Path to checkpoint file
+            device: Device to load model on
+            strict: Whether to strictly enforce state dict keys
+
+        Returns:
+            EnformerWrapper instance with loaded weights
+        """
+        checkpoint = torch.load(checkpoint_path, map_location=device)
+
+        # Extract config to reconstruct model
+        config = checkpoint.get("config", {})
+        model_config = config.get("model", {})
+
+        # Reconstruct output heads from checkpoint
+        # Option 1: If saved in checkpoint
+        if "output_heads" in checkpoint:
+            output_heads = checkpoint["output_heads"]
+        # Option 2: Infer from state dict
+        else:
+            output_heads = cls._infer_output_heads(checkpoint["model_state_dict"])
+
+        # Create model instance
+        model = cls(output_heads=output_heads, **model_config)
+
+        # Load weights
+        model.load_state_dict(checkpoint["model_state_dict"], strict=strict)
+        model.to(device)
+        model.eval()
+
+        logger.info(f"Loaded model from {checkpoint_path}")
+        logger.info(f"  Epoch: {checkpoint.get('epoch', 'unknown')}")
+        logger.info(f"  Val loss: {checkpoint.get('val_loss', 'unknown')}")
+
+        return model
+
+    @staticmethod
+    def _infer_output_heads(state_dict: dict) -> dict[str, int]:
+        """Infer output_heads structure from state dict."""
+        output_heads = {}
+        for key in state_dict.keys():
+            if key.startswith("model._to_heads."):
+                # e.g., "model._to_heads.human.weight" -> "human"
+                head_name = key.split(".")[2]
+                if head_name not in output_heads:
+                    # Get number of output features from weight shape
+                    output_heads[head_name] = state_dict[key].shape[0]
+        return output_heads
 
 
 def create_model(
