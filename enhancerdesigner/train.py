@@ -48,6 +48,17 @@ logger = setup_logger(__name__, level="DEBUG")
 if "RANK" in os.environ and int(os.environ["RANK"]) != 0:
     os.environ["HYDRA_FULL_ERROR"] = "0"
 
+latin_to_common = {"Homo_sapiens": "human", "Callithrix_jacchus": "marmoset", "Macaca_mulatta": "macaque"}
+
+
+def species_str(species):
+    if isinstance(species, list):
+        return "_".join(latin_to_common.get(s, s) for s in species)
+    return latin_to_common.get(species, species)
+
+
+OmegaConf.register_new_resolver("species_str", species_str)
+
 
 def setup_ddp():
     """Initialize DDP. Returns (rank, world_size, local_rank, is_distributed)."""
