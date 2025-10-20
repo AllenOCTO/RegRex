@@ -83,9 +83,6 @@ tasks:
           train.early_stopping.patience=2 \
           train.early_stopping.min_delta=0.05
     datasets:
-      - mountPath: /code/EnhancerDesigner
-        source:
-          hostPath: /home/kasia/github/fresh/EnhancerDesigner
       - mountPath: /output
         source:
           hostPath: /data/kasia/sequence_models/train/enformer
