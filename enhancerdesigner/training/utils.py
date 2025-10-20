@@ -2,6 +2,7 @@
 Training utilities for batch processing and logging.
 """
 
+import numpy as np
 import torch
 
 from enhancerdesigner.training.metrics import MetricsAccumulator
@@ -24,7 +25,7 @@ def process_single_batch(
     model: torch.nn.Module,
     loss_fn,
     device: torch.device,
-) -> torch.Tensor:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Process a single-species batch (Mode 1)."""
     seq = batch["seq"].to(device, non_blocking=True)
     target = batch["target"].to(device, non_blocking=True)
@@ -36,7 +37,8 @@ def process_single_batch(
     if output.size(1) < target.size(1):
         target, mask = center_crop_target(target, mask, output.size(1))
 
-    return loss_fn(output, target, mask)
+    loss = loss_fn(output, target, mask)
+    return loss, output, target, mask
 
 
 def process_multi_batch(
@@ -45,9 +47,12 @@ def process_multi_batch(
     loss_fn,
     device: torch.device,
     species_list: list[str],
-) -> dict[str, torch.Tensor]:
+) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor]]:
     """Process a multi-species batch (Mode 2)."""
     losses = {}
+    outputs = {}
+    targets = {}
+    masks = {}
 
     for specie in species_list:
         if specie not in batch_dict:
@@ -65,8 +70,11 @@ def process_multi_batch(
             target, mask = center_crop_target(target, mask, output.size(1))
 
         losses[specie] = loss_fn(output, target, mask)
+        outputs[specie] = output
+        targets[specie] = target
+        masks[specie] = mask
 
-    return losses
+    return losses, outputs, targets, masks
 
 
 def process_multi_batch_all_heads(
@@ -75,9 +83,12 @@ def process_multi_batch_all_heads(
     loss_fn,  # This should be MultiHeadConservationLoss
     device: torch.device,
     species_list: list[str],
-) -> dict[str, torch.Tensor]:
+) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor]]:
     """Process a multi-species batch using ALL heads (Mode 3)."""
     losses = {}
+    outputs = {}  # Will store primary output for each input species
+    targets = {}
+    masks = {}
 
     for input_specie in species_list:
         if input_specie not in batch_dict:
@@ -117,7 +128,12 @@ def process_multi_batch_all_heads(
             similarity_scores=similarity_scores if similarity_scores else None,
         )
 
-    return losses
+        # Store primary species output for correlation calculation
+        outputs[input_specie] = all_outputs[input_specie]
+        targets[input_specie] = target_cropped
+        masks[input_specie] = mask_cropped
+
+    return losses, outputs, targets, masks
 
 
 def process_multi_batch_cross_species(
@@ -204,11 +220,19 @@ def log_batch(
     # Calculate throughput for current batch only
     throughput = current_batch_size / batch_time if batch_time > 0 else 0
     avg_losses = metrics.get_average()
+    avg_correlations = metrics.get_correlation()
 
     if isinstance(avg_losses, dict):
         loss_str = " | ".join([f"{k}: {v:.4f}" for k, v in avg_losses.items()])
+        # Add correlation info
+        if isinstance(avg_correlations, dict):
+            corr_str = " | ".join([f"{k}_corr: {v:.3f}" for k, v in avg_correlations.items() if v > 0])
+            if corr_str:
+                loss_str += " | " + corr_str
     else:
         loss_str = f"Loss: {avg_losses:.4f}"
+        if isinstance(avg_correlations, (int, float)) and avg_correlations > 0:
+            loss_str += f" | Corr: {avg_correlations:.3f}"
 
     logger.info(f"Epoch {epoch} [{batch_idx}/{total_batches}] {loss_str} | Throughput: {throughput:.2f} seqs/sec")
 
@@ -220,7 +244,6 @@ def log_batch(
             "train/step": step,
             "train/batch/throughput": throughput,
             "train/batch/time": batch_time,
-            "epoch": epoch,
         }
         if current_lr is not None:
             log_dict["train/batch/learning_rate"] = current_lr
@@ -231,8 +254,15 @@ def log_batch(
                 log_dict[metric_name] = value
             # Aggregate loss for overall trend
             log_dict["train/batch/loss_total"] = sum(avg_losses.values()) / len(avg_losses)
+
+            # Add correlations
+            for key, value in avg_correlations.items():
+                if value > 0:  # Only log if we have valid correlations
+                    log_dict[f"train/batch/corr_{key}"] = value
         else:
             log_dict["train/batch/loss"] = avg_losses
+            if isinstance(avg_correlations, (int, float)) and avg_correlations > 0:
+                log_dict["train/batch/correlation"] = avg_correlations
 
         wandb_run.log(log_dict)
 
@@ -250,7 +280,9 @@ def log_epoch(
         return
 
     avg_losses = metrics.get_average()
+    avg_correlations = metrics.get_correlation()
     throughput = metrics.get_throughput()
+    distribution_stats = metrics.get_distribution_stats()
 
     logger.info(f"Epoch {epoch} {phase.capitalize()} Summary:")
 
@@ -258,11 +290,42 @@ def log_epoch(
         for key, loss in avg_losses.items():
             if key == "total":
                 continue
-            logger.info(f"  {key} Avg Loss: {loss:.4f}")
+            corr = avg_correlations.get(key, 0.0) if isinstance(avg_correlations, dict) else 0.0
+            logger.info(f"  {key} Avg Loss: {loss:.4f} | Corr: {corr:.3f}")
+
+            # Log distribution statistics
+            if key in distribution_stats:
+                stats = distribution_stats[key]
+                logger.info(
+                    f"    Pred: mean={stats['pred']['mean']:.3f}, std={stats['pred']['std']:.3f}, "
+                    f"range=[{stats['pred']['min']:.3f}, {stats['pred']['max']:.3f}]"
+                )
+                logger.info(
+                    f"    Target: mean={stats['target']['mean']:.3f}, std={stats['target']['std']:.3f}, "
+                    f"range=[{stats['target']['min']:.3f}, {stats['target']['max']:.3f}]"
+                )
+
         total_loss = sum(avg_losses.values()) / len(avg_losses)
-        logger.info(f"  Total Avg Loss: {total_loss:.4f}")
+        total_corr = (
+            np.mean(list(avg_correlations.values())) if isinstance(avg_correlations, dict) else avg_correlations
+        )
+        logger.info(f"  Total Avg Loss: {total_loss:.4f} | Total Avg Corr: {total_corr:.3f}")
     else:
-        logger.info(f"  Avg Loss: {avg_losses:.4f}")
+        corr = avg_correlations if isinstance(avg_correlations, (int, float)) else 0.0
+        logger.info(f"  Avg Loss: {avg_losses:.4f} | Corr: {corr:.3f}")
+
+        # Log distribution statistics for single species
+        if distribution_stats:
+            key = list(distribution_stats.keys())[0]
+            stats = distribution_stats[key]
+            logger.info(
+                f"    Pred: mean={stats['pred']['mean']:.3f}, std={stats['pred']['std']:.3f}, "
+                f"range=[{stats['pred']['min']:.3f}, {stats['pred']['max']:.3f}]"
+            )
+            logger.info(
+                f"    Target: mean={stats['target']['mean']:.3f}, std={stats['target']['std']:.3f}, "
+                f"range=[{stats['target']['min']:.3f}, {stats['target']['max']:.3f}]"
+            )
 
     logger.info(f"  Epoch Time: {epoch_time:.2f}s")
     logger.info(f"  Throughput: {throughput:.2f} seqs/sec")
@@ -279,7 +342,29 @@ def log_epoch(
             for key, loss in avg_losses.items():
                 log_dict[f"{prefix}/loss_{key}"] = loss
             log_dict[f"{prefix}/loss_total"] = total_loss
+
+            # Log correlations
+            for key, corr in avg_correlations.items():
+                log_dict[f"{prefix}/corr_{key}"] = corr
+
+            # Log distribution stats
+            for key, stats in distribution_stats.items():
+                log_dict[f"{prefix}/pred_mean_{key}"] = stats["pred"]["mean"]
+                log_dict[f"{prefix}/pred_std_{key}"] = stats["pred"]["std"]
+                log_dict[f"{prefix}/target_mean_{key}"] = stats["target"]["mean"]
+                log_dict[f"{prefix}/target_std_{key}"] = stats["target"]["std"]
         else:
             log_dict[f"{prefix}/loss"] = avg_losses
+            if isinstance(avg_correlations, (int, float)):
+                log_dict[f"{prefix}/correlation"] = avg_correlations
 
-        wandb_run.log(log_dict)  # WandB should use "epoch" from the dict
+            # Log distribution stats for single species
+            if distribution_stats:
+                key = list(distribution_stats.keys())[0]
+                stats = distribution_stats[key]
+                log_dict[f"{prefix}/pred_mean"] = stats["pred"]["mean"]
+                log_dict[f"{prefix}/pred_std"] = stats["pred"]["std"]
+                log_dict[f"{prefix}/target_mean"] = stats["target"]["mean"]
+                log_dict[f"{prefix}/target_std"] = stats["target"]["std"]
+
+        wandb_run.log(log_dict)
