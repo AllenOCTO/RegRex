@@ -83,7 +83,7 @@ tasks:
           train.early_stopping.patience=10 \
           train.early_stopping.min_delta=0.0001 \
           wandb.project=seq2f_enformer \
-          train.resume_from_checkpoint=/output/hydraruns/multispecie/human_macaque_marmoset/2025-10-19/18-45-24/checkpoints/checkpoint_epoch10_upgraded.pt
+          train.resume_from_checkpoint=/output/hydraruns/multispecie/2025-10-19/14-11-31/checkpoints/checkpoint_epoch8_upgraded.pt
     datasets:
       - mountPath: /output
         source:

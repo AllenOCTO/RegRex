@@ -82,11 +82,8 @@ tasks:
           train.use_amp=true \
           train.early_stopping.patience=5 \
           train.early_stopping.min_delta=0.05 \
-          train.resume_from_checkpoint=/data/kasia/sequence_models/train/enformer/hydraruns/multispecie/2025-10-19/14-11-31/checkpoints/checkpoint_epoch8_upgraded.pt
+          train.resume_from_checkpoint=/output/hydraruns/multispecie/human_macaque_marmoset/2025-10-19/18-45-24/checkpoints/checkpoint_epoch10_upgraded.pt
     datasets:
-      - mountPath: /code/EnhancerDesigner
-        source:
-          hostPath: /home/kasia/github/fresh/EnhancerDesigner
       - mountPath: /output
         source:
           hostPath: /data/kasia/sequence_models/train/enformer
