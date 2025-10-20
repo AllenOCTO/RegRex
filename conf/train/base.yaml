@@ -11,6 +11,7 @@ log_interval: 10
 # Checkpointing
 checkpoint_dir: checkpoints
 save_every: 1
+resume_from_checkpoint: null  # Path to checkpoint to resume from (null to start from scratch)
 
 # Learning rate schedule
 learning_rate: 0.0005
