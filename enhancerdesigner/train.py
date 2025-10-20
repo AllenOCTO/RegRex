@@ -16,7 +16,7 @@ import hydra
 import torch
 import torch.distributed as dist
 from dotenv import load_dotenv
-from omegaconf import DictConfig, ListConfig, OmegaConf
+from omegaconf import DictConfig, OmegaConf
 from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.optim.lr_scheduler import LambdaLR
 
@@ -52,8 +52,10 @@ latin_to_common = {"Homo_sapiens": "human", "Callithrix_jacchus": "marmoset", "M
 
 
 def species_str(species):
-    if isinstance(species, (list, ListConfig)):
-        return "_".join(latin_to_common.get(s, s) for s in species)
+    # Convert any OmegaConf type to regular Python type
+    species = OmegaConf.to_container(species, resolve=True)
+    if isinstance(species, list):
+        return "_".join(sorted(latin_to_common.get(s, s) for s in species))
     return latin_to_common.get(species, species)
 
 
