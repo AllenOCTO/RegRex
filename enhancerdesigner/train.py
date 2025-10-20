@@ -16,7 +16,7 @@ import hydra
 import torch
 import torch.distributed as dist
 from dotenv import load_dotenv
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig, ListConfig, OmegaConf
 from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.optim.lr_scheduler import LambdaLR
 
@@ -26,7 +26,6 @@ from enhancerdesigner.data.zarr_dataset import (
 )
 from enhancerdesigner.losses import create_loss_fn
 from enhancerdesigner.models.enformer_wrapper import create_model
-from enhancerdesigner.training.callbacks import MultiSpeciesPearsonCallback, PearsonCorrelationCallback
 from enhancerdesigner.training.trainer import SequenceToFunctionTrainer
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.versioning import log_version_info
@@ -48,6 +47,18 @@ logger = setup_logger(__name__, level="DEBUG")
 # Suppress Hydra full error output for non-rank-0 processes
 if "RANK" in os.environ and int(os.environ["RANK"]) != 0:
     os.environ["HYDRA_FULL_ERROR"] = "0"
+
+latin_to_common = {"Homo_sapiens": "human", "Callithrix_jacchus": "marmoset", "Macaca_mulatta": "macaque"}
+
+
+def species_str(species):
+    if isinstance(species, (list, ListConfig)):
+        return "_".join(sorted(latin_to_common.get(s, s) for s in species))
+
+    return latin_to_common.get(species, species)
+
+
+OmegaConf.register_new_resolver("species_str", species_str)
 
 
 def setup_ddp():
@@ -303,30 +314,6 @@ def main(cfg: DictConfig):
     if rank == 0:
         logger.info(f"Optimizer: Adam (lr={cfg.train.learning_rate}, warmup_steps={num_warmup_steps})")
 
-    # Create callbacks for correlation tracking
-    callbacks = []
-    if cfg.train.get("track_correlations", False):
-        target_names = train_loader.dataset.celltype_names if hasattr(train_loader.dataset, "celltype_names") else None
-
-        if experiment_mode in ["multi", "multi_all_heads"]:
-            # Use multi-species callback
-            correlation_callback = MultiSpeciesPearsonCallback(
-                species_list=species_list,
-                wandb_run=wandb_run,
-                compute_per_target=True,
-                target_names=target_names,
-                log_to_console=True,
-            )
-        else:
-            # Use single-species callback
-            correlation_callback = PearsonCorrelationCallback(
-                wandb_run=wandb_run,
-                compute_per_target=True,
-                target_names=target_names,
-                log_to_console=True,
-            )
-        callbacks.append(correlation_callback)
-
     use_amp = cfg.train.get("use_amp", False)
     # Create trainer
     trainer = SequenceToFunctionTrainer(
@@ -341,7 +328,6 @@ def main(cfg: DictConfig):
         scheduler=scheduler,
         use_amp=use_amp,
         max_grad_norm=cfg.train.get("max_grad_norm", 0.2),
-        callbacks=callbacks,
     )
 
     if rank == 0:
