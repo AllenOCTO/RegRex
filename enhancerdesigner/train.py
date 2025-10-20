@@ -111,7 +111,7 @@ def main(cfg: DictConfig):
     # sort species list for consistency
     species_list = sorted(species_list)
 
-    # Initialize wandb (rank 0 only) - will be set up after checkpoint loading
+    # Initialize WandB (rank 0 only) - will be set up after checkpoint loading
     wandb_run = None
     wandb_run_id = None
 
