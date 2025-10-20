@@ -244,7 +244,6 @@ def log_batch(
             "train/step": step,
             "train/batch/throughput": throughput,
             "train/batch/time": batch_time,
-            # "epoch": epoch,
         }
         if current_lr is not None:
             log_dict["train/batch/learning_rate"] = current_lr
