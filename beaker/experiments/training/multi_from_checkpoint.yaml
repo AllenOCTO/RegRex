@@ -37,7 +37,7 @@ tasks:
         git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/EnhancerDesigner.git" /work/EnhancerDesigner
         cd /work/EnhancerDesigner
         git fetch origin
-        git checkout exp/first_models
+        git checkout feat/restart
 
         # Save commit info
         echo -e "\n=== Code Version ===" 

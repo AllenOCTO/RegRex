@@ -527,13 +527,13 @@ Create a toy version for quick experiments:
 
 ```bash
 uv run python scripts/create_tiny_dataset.py \
-  --zarr-root /scratch1/basal_ganglia/dataset.zarr/ \
+  --zarr-root /scratch1/basal_ganglia_overlap/dataset.zarr/ \
   --output-root /scratch1/basal_ganglia_toy/dataset.zarr \
   --samples-per-specie 100 \
-  --species Homo_sapiens Macaca_mulatta Callithrix_jacchus -\
-  -index-dir /scratch1/basal_ganglia/index/ \
+  --species Homo_sapiens Macaca_mulatta Callithrix_jacchus \
+  --index-dir /scratch1/basal_ganglia_overlap/index/ \
   --output-index-dir /scratch1/basal_ganglia_toy/index/ \
-  --tables-dir /scratch1/basal_ganglia/tables/
+  --tables-dir /scratch1/basal_ganglia_overlap/tables/
 ```
 
 ## Design Notes
