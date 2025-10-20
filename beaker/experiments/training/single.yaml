@@ -73,7 +73,7 @@ tasks:
         export HYDRA_OUTPUT_DIR=/output/hydraruns
         uv run torchrun --nproc_per_node=2 enhancerdesigner/train.py \
           experiment=single_specie \
-          experiment.name=single_specie__Homo_sapiens \
+          experiment.name=single_specie \
           experiment.species=Homo_sapiens \
           data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr \
           data.index_dir=/work/basal_ganglia_overlap/index/ \
@@ -169,7 +169,7 @@ tasks:
         export HYDRA_OUTPUT_DIR=/output/hydraruns
         uv run torchrun --nproc_per_node=2 enhancerdesigner/train.py \
           experiment=single_specie \
-          experiment.name=single_specie__Callithrix_jacchus \
+          experiment.name=single_specie \
           experiment.species=Callithrix_jacchus \
           data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr \
           data.index_dir=/work/basal_ganglia_overlap/index/ \
@@ -265,7 +265,7 @@ tasks:
         export HYDRA_OUTPUT_DIR=/output/hydraruns
         uv run torchrun --nproc_per_node=2 enhancerdesigner/train.py \
           experiment=single_specie \
-          experiment.name=single_specie__Macaca_mulatta \
+          experiment.name=single_specie \
           experiment.species=Macaca_mulatta \
           data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr \
           data.index_dir=/work/basal_ganglia_overlap/index/ \
