@@ -73,18 +73,18 @@ class MetricsAccumulator:
         self.counts = {k: 0 for k in keys}  # noqa: C420  bc dict.fromkeys() creates a dictionary where all keys point to the same object in memory.
 
         # Efficient correlation tracking (running average)
-        self.correlation_sum = dict.fromkeys(keys, 0.0)
-        self.correlation_count = dict.fromkeys(keys, 0)
+        self.correlation_sum = {k: 0.0 for k in keys}  # noqa: C420
+        self.correlation_count = {k: 0 for k in keys}  # noqa: C420
 
         # Only track prediction stats (targets don't change)
         self.pred_min = {k: float("inf") for k in keys}
         self.pred_max = {k: float("-inf") for k in keys}
-        self.pred_sum = dict.fromkeys(keys, 0.0)
-        self.pred_sum_sq = dict.fromkeys(keys, 0.0)
-        self.pred_n_samples = dict.fromkeys(keys, 0)
+        self.pred_sum = {k: 0.0 for k in keys}  # noqa: C420
+        self.pred_sum_sq = {k: 0.0 for k in keys}  # noqa: C420
+        self.pred_n_samples = {k: 0 for k in keys}  # noqa: C420
 
         # Target stats (computed once per epoch)
-        self.target_stats_computed = dict.fromkeys(keys, False)
+        self.target_stats_computed = {k: False for k in keys}  # noqa: C420
         self.target_stats = {k: {"min": 0.0, "max": 0.0, "mean": 0.0, "std": 0.0} for k in keys}
 
         self.start_time = time.time()
@@ -211,16 +211,16 @@ class MetricsAccumulator:
         self.counts = {k: 0 for k in self.keys}  # noqa: C420  bc dict.fromkeys() creates a dictionary where all keys point to the same object in memory.
 
         # Reset additional metrics
-        self.correlation_sum = dict.fromkeys(self.keys, 0.0)  # noqa: C403
-        self.correlation_count = dict.fromkeys(self.keys, 0)  # noqa: C403
+        self.correlation_sum = {k: 0.0 for k in self.keys}  # noqa: C420
+        self.correlation_count = {k: 0 for k in self.keys}  # noqa: C420
 
-        self.pred_min = {k: float("inf") for k in self.keys}  # noqa: C403
-        self.pred_max = {k: float("-inf") for k in self.keys}  # noqa: C403
-        self.pred_sum = dict.fromkeys(self.keys, 0.0)  # noqa: C403
-        self.pred_sum_sq = dict.fromkeys(self.keys, 0.0)  # noqa: C403
-        self.pred_n_samples = dict.fromkeys(self.keys, 0)  # noqa: C403
+        self.pred_min = {k: float("inf") for k in self.keys}  # noqa: C420
+        self.pred_max = {k: float("-inf") for k in self.keys}  # noqa: C420
+        self.pred_sum = {k: 0.0 for k in self.keys}  # noqa: C420
+        self.pred_sum_sq = {k: 0.0 for k in self.keys}  # noqa: C420
+        self.pred_n_samples = {k: 0 for k in self.keys}  # noqa: C420
 
-        self.target_stats_computed = dict.fromkeys(self.keys, False)  # noqa: C403
-        self.target_stats = {k: {"min": 0.0, "max": 0.0, "mean": 0.0, "std": 0.0} for k in self.keys}  # noqa: C403
+        self.target_stats_computed = {k: False for k in self.keys}  # noqa: C420
+        self.target_stats = {k: {"min": 0.0, "max": 0.0, "mean": 0.0, "std": 0.0} for k in self.keys}  # noqa: C420
 
         self.start_time = time.time()
