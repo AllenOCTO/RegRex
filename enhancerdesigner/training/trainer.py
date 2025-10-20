@@ -336,6 +336,11 @@ class SequenceToFunctionTrainer:
         val_loss: float,
         config: dict,
         is_best: bool = False,
+        global_step: int = 0,
+        best_val_loss: float = float("inf"),
+        best_epoch: int = -1,
+        epochs_without_improvement: int = 0,
+        wandb_run_id: str | None = None,
     ):
         """
         Save the current model, optimizer, and training state to disk as a checkpoint.
@@ -353,6 +358,16 @@ class SequenceToFunctionTrainer:
             The configuration dictionary containing model and training parameters.
         is_best : bool, optional
             If True, also saves a copy of the checkpoint as 'best.pt' in the same directory.
+        global_step : int, optional
+            The global training step count.
+        best_val_loss : float, optional
+            The best validation loss achieved so far.
+        best_epoch : int, optional
+            The epoch at which the best validation loss was achieved.
+        epochs_without_improvement : int, optional
+            Number of epochs without improvement for early stopping.
+        wandb_run_id : str, optional
+            The W&B run ID for continuing the same run when resuming.
         Notes
         -----
         The checkpoint includes the model state dict, optimizer state dict, scheduler state dict (if present),
@@ -369,10 +384,124 @@ class SequenceToFunctionTrainer:
             "model_state_dict": self.model.module.state_dict() if self.is_distributed else self.model.state_dict(),
             "optimizer_state_dict": self.optimizer.state_dict(),
             "scheduler_state_dict": self.scheduler.state_dict() if self.scheduler else None,
+            "scaler_state_dict": self.scaler.state_dict() if self.scaler else None,
             "train_loss": train_loss,
             "val_loss": val_loss,
+            "global_step": global_step,
+            "best_val_loss": best_val_loss,
+            "best_epoch": best_epoch,
+            "epochs_without_improvement": epochs_without_improvement,
+            "wandb_run_id": wandb_run_id,
             "config": config,
         }
 
         torch.save(checkpoint, checkpoint_path)
         logger.info(f"{'Best checkpoint' if is_best else 'Checkpoint'} saved: {checkpoint_path}")
+
+    def load_checkpoint(
+        self,
+        checkpoint_path: Path,
+        map_location: torch.device | None = None,
+        strict: bool = True,
+    ) -> dict:
+        """
+        Load a checkpoint and restore model, optimizer, and training state.
+
+        Parameters
+        ----------
+        checkpoint_path : Path
+            Path to the checkpoint file to load.
+        map_location : torch.device, optional
+            Device to map tensors to. If None, uses self.device.
+        strict : bool, optional
+            Whether to strictly enforce that the keys in state_dict match the keys
+            returned by the model's state_dict() function.
+
+        Returns
+        -------
+        dict
+            Dictionary containing the loaded training state including epoch, losses,
+            global_step, etc. Use this to restore training loop state.
+
+        Notes
+        -----
+        This method loads the model weights, optimizer state, scheduler state (if present),
+        and scaler state (if using mixed precision) from the checkpoint.
+        """
+        if not checkpoint_path.exists():
+            raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
+
+        if map_location is None:
+            map_location = self.device
+
+        logger.info(f"Loading checkpoint from: {checkpoint_path}")
+
+        try:
+            checkpoint = torch.load(checkpoint_path, map_location=map_location)
+        except Exception as e:
+            logger.error(f"Failed to load checkpoint: {e}")
+            raise
+
+        # Load model state
+        if self.is_distributed:
+            # For DDP, load into the underlying module
+            self.model.module.load_state_dict(checkpoint["model_state_dict"], strict=strict)
+        else:
+            self.model.load_state_dict(checkpoint["model_state_dict"], strict=strict)
+
+        # Load optimizer state
+        if "optimizer_state_dict" in checkpoint and checkpoint["optimizer_state_dict"] is not None:
+            try:
+                self.optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+                logger.info("Optimizer state loaded successfully")
+            except Exception as e:
+                logger.warning(f"Failed to load optimizer state: {e}")
+                logger.warning("Continuing with fresh optimizer state")
+
+        # Load scheduler state
+        if (
+            self.scheduler is not None
+            and "scheduler_state_dict" in checkpoint
+            and checkpoint["scheduler_state_dict"] is not None
+        ):
+            try:
+                self.scheduler.load_state_dict(checkpoint["scheduler_state_dict"])
+                logger.info("Scheduler state loaded successfully")
+            except Exception as e:
+                logger.warning(f"Failed to load scheduler state: {e}")
+                logger.warning("Continuing with fresh scheduler state")
+
+        # Load scaler state for mixed precision
+        if (
+            self.scaler is not None
+            and "scaler_state_dict" in checkpoint
+            and checkpoint["scaler_state_dict"] is not None
+        ):
+            try:
+                self.scaler.load_state_dict(checkpoint["scaler_state_dict"])
+                logger.info("Mixed precision scaler state loaded successfully")
+            except Exception as e:
+                logger.warning(f"Failed to load scaler state: {e}")
+                logger.warning("Continuing with fresh scaler state")
+
+        # Extract training state for caller to use
+        training_state = {
+            "epoch": checkpoint.get("epoch", 0),
+            "train_loss": checkpoint.get("train_loss", float("inf")),
+            "val_loss": checkpoint.get("val_loss", float("inf")),
+            "global_step": checkpoint.get("global_step", 0),
+            "best_val_loss": checkpoint.get("best_val_loss", float("inf")),
+            "best_epoch": checkpoint.get("best_epoch", -1),
+            "epochs_without_improvement": checkpoint.get("epochs_without_improvement", 0),
+            "wandb_run_id": checkpoint.get("wandb_run_id", None),
+            "config": checkpoint.get("config", {}),
+        }
+
+        logger.info("Checkpoint loaded successfully:")
+        logger.info(f"  Epoch: {training_state['epoch']}")
+        logger.info(f"  Train Loss: {training_state['train_loss']:.6f}")
+        logger.info(f"  Val Loss: {training_state['val_loss']:.6f}")
+        logger.info(f"  Global Step: {training_state['global_step']}")
+        logger.info(f"  Best Val Loss: {training_state['best_val_loss']:.6f} (epoch {training_state['best_epoch']})")
+
+        return training_state

@@ -111,41 +111,9 @@ def main(cfg: DictConfig):
     # sort species list for consistency
     species_list = sorted(species_list)
 
-    # Initialize wandb (rank 0 only)
+    # Initialize wandb (rank 0 only) - will be set up after checkpoint loading
     wandb_run = None
-    if rank == 0 and cfg.wandb.enabled and WANDB_AVAILABLE:
-        wandb_api_key = os.getenv("WANDB_API_KEY")
-        if not wandb_api_key:
-            logger.warning("WANDB_API_KEY not found. WandB disabled.")
-        else:
-            wandb.login(key=wandb_api_key)
-            if cfg.experiment.get("name"):
-                exp_name = cfg.experiment.name
-            else:
-                exp_name = experiment_mode
-
-            exp_name = f"{exp_name}_{'_'.join(species_list)}"
-            wandb_kwargs = {
-                "project": cfg.wandb.project,
-                "config": OmegaConf.to_container(cfg, resolve=True),
-                "name": exp_name,
-                "dir": cfg.wandb.get("log_dir", "."),
-            }
-            if cfg.wandb.get("entity"):
-                wandb_kwargs["entity"] = cfg.wandb.entity
-
-            wandb_run = wandb.init(**wandb_kwargs)
-            # Step series (x-axes)
-            wandb.define_metric("epoch")  # for epoch-level summaries
-            wandb.define_metric("train/step")  # for batch-level training logs
-
-            # Batch-level metrics
-            wandb.define_metric("train/batch/*", step_metric="train/step")
-
-            # Epoch-level metrics
-            wandb.define_metric("train/epoch/*", step_metric="epoch")
-            wandb.define_metric("val/*", step_metric="epoch")
-            wandb.define_metric("best_*", step_metric="epoch")
+    wandb_run_id = None
 
     # Log version info
     if rank == 0:
@@ -330,20 +298,118 @@ def main(cfg: DictConfig):
         max_grad_norm=cfg.train.get("max_grad_norm", 0.2),
     )
 
-    if rank == 0:
-        logger.info("Starting training...")
-
+    # Initialize training state variables
     global_step = 0
     best_val_loss = float("inf")
     best_epoch = -1
     epochs_without_improvement = 0
+    start_epoch = 1
+
+    # Load checkpoint if specified
+    if cfg.train.get("resume_from_checkpoint"):
+        checkpoint_path = Path(cfg.train.resume_from_checkpoint)
+        if checkpoint_path.exists():
+            if rank == 0:
+                logger.info(f"Resuming training from checkpoint: {checkpoint_path}")
+
+            try:
+                training_state = trainer.load_checkpoint(checkpoint_path)
+                start_epoch = training_state["epoch"] + 1  # Start from next epoch
+                global_step = training_state["global_step"]
+                best_val_loss = training_state["best_val_loss"]
+                best_epoch = training_state["best_epoch"]
+                epochs_without_improvement = training_state["epochs_without_improvement"]
+                wandb_run_id = training_state["wandb_run_id"]  # Get W&B run ID for resuming
+
+                if rank == 0:
+                    logger.info(f"Resuming training from epoch {start_epoch}")
+                    logger.info(f"Previous best validation loss: {best_val_loss:.6f} (epoch {best_epoch})")
+                    if wandb_run_id:
+                        logger.info(f"Will resume W&B run: {wandb_run_id}")
+
+            except Exception as e:
+                if rank == 0:
+                    logger.error(f"Failed to load checkpoint: {e}")
+                    logger.info("Starting training from scratch")
+                # Reset to default values
+                global_step = 0
+                best_val_loss = float("inf")
+                best_epoch = -1
+                epochs_without_improvement = 0
+                start_epoch = 1
+                wandb_run_id = None
+        else:
+            if rank == 0:
+                logger.warning(f"Checkpoint path does not exist: {checkpoint_path}")
+                logger.info("Starting training from scratch")
+
+    # Initialize wandb (rank 0 only)
+    if rank == 0 and cfg.wandb.enabled and WANDB_AVAILABLE:
+        wandb_api_key = os.getenv("WANDB_API_KEY")
+        if not wandb_api_key:
+            logger.warning("WANDB_API_KEY not found. WandB disabled.")
+        else:
+            wandb.login(key=wandb_api_key)
+            if cfg.experiment.get("name"):
+                exp_name = cfg.experiment.name
+            else:
+                exp_name = experiment_mode
+
+            exp_name = f"{exp_name}_{'_'.join(species_list)}"
+            wandb_kwargs = {
+                "project": cfg.wandb.project,
+                "config": OmegaConf.to_container(cfg, resolve=True),
+                "name": exp_name,
+                "dir": cfg.wandb.get("log_dir", "."),
+            }
+            if cfg.wandb.get("entity"):
+                wandb_kwargs["entity"] = cfg.wandb.entity
+
+            # Resume existing run if we have a run ID, otherwise start new
+            if wandb_run_id:
+                wandb_kwargs["id"] = wandb_run_id
+                wandb_kwargs["resume"] = "must"  # Must resume (fail if run doesn't exist)
+                logger.info(f"Resuming W&B run: {wandb_run_id}")
+            else:
+                logger.info("Starting new W&B run")
+
+            try:
+                wandb_run = wandb.init(**wandb_kwargs)
+                if not wandb_run_id:
+                    # Save the new run ID for future checkpoints
+                    wandb_run_id = wandb_run.id
+                    logger.info(f"New W&B run created: {wandb_run_id}")
+
+                # Step series (x-axes) - safe to call multiple times
+                wandb.define_metric("epoch")  # for epoch-level summaries
+                wandb.define_metric("train/step")  # for batch-level training logs
+
+                # Batch-level metrics
+                wandb.define_metric("train/batch/*", step_metric="train/step")
+
+                # Epoch-level metrics
+                wandb.define_metric("train/epoch/*", step_metric="epoch")
+                wandb.define_metric("val/*", step_metric="epoch")
+                wandb.define_metric("best_*", step_metric="epoch")
+
+            except Exception as e:
+                logger.error(f"Failed to initialize W&B: {e}")
+                if wandb_run_id:
+                    logger.error("Failed to resume W&B run, continuing without W&B")
+                wandb_run = None
+                wandb_run_id = None
+
     early_stopping_cfg = cfg.train.get("early_stopping", {})
     early_stopping_enabled = early_stopping_cfg.get("enabled", False)
     patience = early_stopping_cfg.get("patience", 10)
     min_delta = early_stopping_cfg.get("min_delta", 0.0001)
 
+    if rank == 0:
+        logger.info("Starting training...")
+        logger.info(f"Training will run from epoch {start_epoch} to {cfg.train.num_epochs}")
+
     # Training loop
-    for epoch in range(1, cfg.train.num_epochs + 1):
+    for epoch in range(start_epoch, cfg.train.num_epochs + 1):
         # Set epoch for distributed sampler
         if is_distributed:
             train_loader.sampler.set_epoch(epoch)
@@ -389,6 +455,11 @@ def main(cfg: DictConfig):
                     val_loss=val_loss,
                     config=OmegaConf.to_container(cfg, resolve=True),
                     is_best=False,
+                    global_step=global_step,
+                    best_val_loss=best_val_loss,
+                    best_epoch=best_epoch,
+                    epochs_without_improvement=epochs_without_improvement,
+                    wandb_run_id=wandb_run_id,
                 )
 
             # Save best checkpoint (any improvement)
@@ -401,6 +472,11 @@ def main(cfg: DictConfig):
                     val_loss=val_loss,
                     config=OmegaConf.to_container(cfg, resolve=True),
                     is_best=True,
+                    global_step=global_step,
+                    best_val_loss=best_val_loss,
+                    best_epoch=best_epoch,
+                    epochs_without_improvement=epochs_without_improvement,
+                    wandb_run_id=wandb_run_id,
                 )
                 logger.info(f"New best validation loss: {val_loss:.6f} at epoch {epoch}")
                 logger.info(f"Best checkpoint saved as: {best_checkpoint_path}")
