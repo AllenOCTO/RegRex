@@ -238,8 +238,10 @@ def bigwig_bins_strict(
         raise ValueError(msg)
 
     vals = np.array(bw.stats(chrom, start, end, nBins=T, type=agg_name), dtype=object)
-    vals = np.array([np.nan if v is None else float(v) for v in vals], dtype=np.float32)
-    mask = (~np.isnan(vals)).astype(np.float32)
+    vals = np.array([0.0 if v is None else float(v) for v in vals], dtype=np.float32)
+    # TODO: consider adding regions with low mapability, or no signal across all celltypes but for now just assume all missing is zero
+    mask = np.ones(T, dtype=np.float32)
+    # mask = (~np.isnan(vals)).astype(np.float32)
     out = np.nan_to_num(vals)
 
     return out.astype(np.float32), mask
