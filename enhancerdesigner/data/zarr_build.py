@@ -681,7 +681,7 @@ def build_from_cfg(cfg: dict):
         )
 
 
-@hydra.main(version_base=None, config_path="../../conf", config_name="config")
+@hydra.main(version_base=None, config_path="../../conf", config_name="data_preprocess")
 def main(cfg: DictConfig):
     # Access the preprocess config
     preprocess_cfg = cfg.preprocess
