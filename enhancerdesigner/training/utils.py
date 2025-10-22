@@ -27,9 +27,9 @@ def process_single_batch(
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Process a single-species batch (Mode 1)."""
-    seq = batch["seq"].to(device, non_blocking=True)
-    target = batch["target"].to(device, non_blocking=True)
-    mask = batch["mask"].to(device, non_blocking=True)
+    seq = batch["seq"].to(device, non_blocking=True)  # B (batch), L (seq len), C (n cell types)
+    target = batch["target"].to(device, non_blocking=True)  # B, L, C
+    mask = batch["mask"].to(device, non_blocking=True)  # B, L, C
 
     output = model(seq)
 
@@ -219,25 +219,27 @@ def log_batch(
 
     # Calculate throughput for current batch only
     throughput = current_batch_size / batch_time if batch_time > 0 else 0
-    avg_losses = metrics.get_average()
-    avg_correlations = metrics.get_correlation()
 
-    if isinstance(avg_losses, dict):
-        loss_str = " | ".join([f"{k}: {v:.4f}" for k, v in avg_losses.items()])
-        # Add correlation info
-        if isinstance(avg_correlations, dict):
-            corr_str = " | ".join([f"{k}_corr: {v:.3f}" for k, v in avg_correlations.items() if v > 0])
-            if corr_str:
-                loss_str += " | " + corr_str
+    # Get overall metrics (aggregated across celltypes)
+    overall_metrics = metrics.get_metrics(aggregation="overall")
+
+    # Format log string
+    if isinstance(overall_metrics, dict) and len(overall_metrics) > 1:
+        # Multi-species
+        loss_str = " | ".join(
+            [f"{k}: loss={v['loss']:.4f}, corr={v['correlation']:.3f}" for k, v in overall_metrics.items()]
+        )
+    elif isinstance(overall_metrics, dict) and len(overall_metrics) == 1:
+        # Single species
+        k = list(overall_metrics.keys())[0]
+        v = overall_metrics[k]
+        loss_str = f"Loss: {v['loss']:.4f} | Corr: {v['correlation']:.3f}"
     else:
-        loss_str = f"Loss: {avg_losses:.4f}"
-        if isinstance(avg_correlations, (int, float)) and avg_correlations > 0:
-            loss_str += f" | Corr: {avg_correlations:.3f}"
+        loss_str = "No metrics"
 
     logger.info(f"Epoch {epoch} [{batch_idx}/{total_batches}] {loss_str} | Throughput: {throughput:.2f} seqs/sec")
 
     if wandb_run:
-        # Calculate global step if not provided
         step = global_step if global_step is not None else (epoch - 1) * total_batches + batch_idx
 
         log_dict = {
@@ -245,24 +247,22 @@ def log_batch(
             "train/batch/throughput": throughput,
             "train/batch/time": batch_time,
         }
+
         if current_lr is not None:
             log_dict["train/batch/learning_rate"] = current_lr
 
-        if isinstance(avg_losses, dict):
-            for key, value in avg_losses.items():
-                metric_name = f"train/batch/loss_{key}"
-                log_dict[metric_name] = value
-            # Aggregate loss for overall trend
-            log_dict["train/batch/loss_total"] = sum(avg_losses.values()) / len(avg_losses)
+        # Log overall metrics
+        if isinstance(overall_metrics, dict):
+            for key, value in overall_metrics.items():
+                log_dict[f"train/batch/loss/{key}"] = value["loss"]
+                log_dict[f"train/batch/corr/{key}"] = value["correlation"]
 
-            # Add correlations
-            for key, value in avg_correlations.items():
-                if value > 0:  # Only log if we have valid correlations
-                    log_dict[f"train/batch/corr_{key}"] = value
-        else:
-            log_dict["train/batch/loss"] = avg_losses
-            if isinstance(avg_correlations, (int, float)) and avg_correlations > 0:
-                log_dict["train/batch/correlation"] = avg_correlations
+            # Aggregate across species if multi-species
+            if len(overall_metrics) > 1:
+                avg_loss = np.mean([v["loss"] for v in overall_metrics.values()])
+                avg_corr = np.mean([v["correlation"] for v in overall_metrics.values()])
+                log_dict["train/batch/loss/total"] = avg_loss
+                log_dict["train/batch/corr/total"] = avg_corr
 
         wandb_run.log(log_dict)
 
@@ -274,97 +274,78 @@ def log_epoch(
     phase: str = "train",
     wandb_run=None,
     rank: int = 0,
+    celltype_names: list[str] = None,
+    log_per_celltype: bool = False,
 ):
     """Log epoch-level metrics."""
     if rank != 0:
         return
 
-    avg_losses = metrics.get_average()
-    avg_correlations = metrics.get_correlation()
-    throughput = metrics.get_throughput()
+    # Get overall metrics
+    overall_metrics = metrics.get_metrics(aggregation="overall")
     distribution_stats = metrics.get_distribution_stats()
+    throughput = metrics.get_throughput()
 
     logger.info(f"Epoch {epoch} {phase.capitalize()} Summary:")
 
-    if isinstance(avg_losses, dict):
-        for key, loss in avg_losses.items():
-            if key == "total":
-                continue
-            corr = avg_correlations.get(key, 0.0) if isinstance(avg_correlations, dict) else 0.0
-            logger.info(f"  {key} Avg Loss: {loss:.4f} | Corr: {corr:.3f}")
+    # Log overall metrics
+    if isinstance(overall_metrics, dict):
+        for key, value in overall_metrics.items():
+            logger.info(f"  {key}: Loss={value['loss']:.4f}, Corr={value['correlation']:.3f}")
 
-            # Log distribution statistics
+            # Log distribution stats
             if key in distribution_stats:
                 stats = distribution_stats[key]
-                logger.info(
-                    f"    Pred: mean={stats['pred']['mean']:.3f}, std={stats['pred']['std']:.3f}, "
-                    f"range=[{stats['pred']['min']:.3f}, {stats['pred']['max']:.3f}]"
-                )
-                logger.info(
-                    f"    Target: mean={stats['target']['mean']:.3f}, std={stats['target']['std']:.3f}, "
-                    f"range=[{stats['target']['min']:.3f}, {stats['target']['max']:.3f}]"
-                )
+                logger.info(f"    Pred range: [{stats['pred']['min']:.3f}, {stats['pred']['max']:.3f}]")
+                logger.info(f"    Target range: [{stats['target']['min']:.3f}, {stats['target']['max']:.3f}]")
 
-        total_loss = sum(avg_losses.values()) / len(avg_losses)
-        total_corr = (
-            np.mean(list(avg_correlations.values())) if isinstance(avg_correlations, dict) else avg_correlations
-        )
-        logger.info(f"  Total Avg Loss: {total_loss:.4f} | Total Avg Corr: {total_corr:.3f}")
-    else:
-        corr = avg_correlations if isinstance(avg_correlations, (int, float)) else 0.0
-        logger.info(f"  Avg Loss: {avg_losses:.4f} | Corr: {corr:.3f}")
-
-        # Log distribution statistics for single species
-        if distribution_stats:
-            key = list(distribution_stats.keys())[0]
-            stats = distribution_stats[key]
-            logger.info(
-                f"    Pred: mean={stats['pred']['mean']:.3f}, std={stats['pred']['std']:.3f}, "
-                f"range=[{stats['pred']['min']:.3f}, {stats['pred']['max']:.3f}]"
-            )
-            logger.info(
-                f"    Target: mean={stats['target']['mean']:.3f}, std={stats['target']['std']:.3f}, "
-                f"range=[{stats['target']['min']:.3f}, {stats['target']['max']:.3f}]"
-            )
+        # Total average across species
+        if len(overall_metrics) > 1:
+            avg_loss = np.mean([v["loss"] for v in overall_metrics.values()])
+            avg_corr = np.mean([v["correlation"] for v in overall_metrics.values()])
+            logger.info(f"  Total Average: Loss={avg_loss:.4f}, Corr={avg_corr:.3f}")
 
     logger.info(f"  Epoch Time: {epoch_time:.2f}s")
     logger.info(f"  Throughput: {throughput:.2f} seqs/sec")
 
+    # Optionally log per-celltype metrics
+    if log_per_celltype and celltype_names:
+        logger.info("  Per-Cell-Type Metrics:")
+        celltype_metrics = metrics.get_metrics(aggregation="celltype")
+        for key, value in celltype_metrics.items():
+            logger.info(f"    {key}:")
+            for i, name in enumerate(celltype_names[:10]):  # Show first 10
+                logger.info(f"      {name}: Loss={value['loss'][i]:.4f}, Corr={value['correlation'][i]:.3f}")
+            if len(celltype_names) > 10:
+                logger.info(f"      ... ({len(celltype_names) - 10} more celltypes)")
+
     if wandb_run:
-        prefix = "train/epoch" if phase == "train" else "val"
+        prefix = "train/epoch" if phase == "train" else "val/epoch"
         log_dict = {
-            "epoch": epoch,  # This sets the x-axis value
+            "epoch": epoch,
             f"{prefix}/time": epoch_time,
             f"{prefix}/throughput": throughput,
         }
 
-        if isinstance(avg_losses, dict):
-            for key, loss in avg_losses.items():
-                log_dict[f"{prefix}/loss_{key}"] = loss
-            log_dict[f"{prefix}/loss_total"] = total_loss
+        # Log overall metrics
+        if isinstance(overall_metrics, dict):
+            for key, value in overall_metrics.items():
+                log_dict[f"{prefix}/loss/{key}/total"] = value["loss"]
+                log_dict[f"{prefix}/corr/{key}/total"] = value["correlation"]
 
-            # Log correlations
-            for key, corr in avg_correlations.items():
-                log_dict[f"{prefix}/corr_{key}"] = corr
+            if len(overall_metrics) > 1:
+                avg_loss = np.mean([v["loss"] for v in overall_metrics.values()])
+                avg_corr = np.mean([v["correlation"] for v in overall_metrics.values()])
+                log_dict[f"{prefix}/loss/total"] = avg_loss
+                log_dict[f"{prefix}/corr/total"] = avg_corr
 
-            # Log distribution stats
-            for key, stats in distribution_stats.items():
-                log_dict[f"{prefix}/pred_mean_{key}"] = stats["pred"]["mean"]
-                log_dict[f"{prefix}/pred_std_{key}"] = stats["pred"]["std"]
-                log_dict[f"{prefix}/target_mean_{key}"] = stats["target"]["mean"]
-                log_dict[f"{prefix}/target_std_{key}"] = stats["target"]["std"]
-        else:
-            log_dict[f"{prefix}/loss"] = avg_losses
-            if isinstance(avg_correlations, (int, float)):
-                log_dict[f"{prefix}/correlation"] = avg_correlations
-
-            # Log distribution stats for single species
-            if distribution_stats:
-                key = list(distribution_stats.keys())[0]
-                stats = distribution_stats[key]
-                log_dict[f"{prefix}/pred_mean"] = stats["pred"]["mean"]
-                log_dict[f"{prefix}/pred_std"] = stats["pred"]["std"]
-                log_dict[f"{prefix}/target_mean"] = stats["target"]["mean"]
-                log_dict[f"{prefix}/target_std"] = stats["target"]["std"]
+        # Optionally log per-celltype metrics to wandb
+        if log_per_celltype and celltype_names:
+            celltype_metrics = metrics.get_metrics(aggregation="celltype")
+            for key, value in celltype_metrics.items():
+                for i, name in enumerate(celltype_names):
+                    log_dict[f"{prefix}/corr/{key}/{name}"] = value["correlation"][i]
+                    if "loss_per_celltype" in value:
+                        log_dict[f"{prefix}/loss/{key}/{name}"] = value["loss_per_celltype"][i]
 
         wandb_run.log(log_dict)

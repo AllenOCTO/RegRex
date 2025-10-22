@@ -75,8 +75,8 @@ class MockDataLoader:
 class TestSequenceToFunctionTrainer:
     """Test SequenceToFunctionTrainer class."""
 
-    def test_mode1_initialization(self):
-        """Test trainer initialization for Mode 1."""
+    def test_single_species_initialization(self):
+        """Test trainer initialization for single species."""
         model = MockModel(mode="single")
         optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
         loss_fn = PoissonLoss()
@@ -87,13 +87,14 @@ class TestSequenceToFunctionTrainer:
             loss_fn=loss_fn,
             device=torch.device("cpu"),
             mode="single",
+            species_list=["Homo sapiens"],
         )
 
         assert trainer.mode == "single"
-        assert trainer.species_list == ["total"]
+        assert trainer.species_list == ["Homo sapiens"]
 
-    def test_mode2_initialization(self):
-        """Test trainer initialization for Mode 2."""
+    def test_mulit_species_initialization(self):
+        """Test trainer initialization for multi-species."""
         model = MockModel(mode="multi")
         optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
         loss_fn = PoissonLoss()
@@ -110,8 +111,8 @@ class TestSequenceToFunctionTrainer:
         assert trainer.mode == "multi"
         assert trainer.species_list == ["human", "mouse"]
 
-    def test_mode3_initialization(self):
-        """Test trainer initialization for Mode 3."""
+    def test_multi_species_all_heads_initialization(self):
+        """Test trainer initialization for multi-species (all heads)."""
         model = MockModel(mode="multi")
         optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
         loss_fn = MultiHeadConservationLoss(
@@ -143,10 +144,11 @@ class TestSequenceToFunctionTrainer:
                 loss_fn=loss_fn,
                 device=torch.device("cpu"),
                 mode="invalid",
+                species_list=["human", "mouse"],
             )
 
-    def test_mode1_train_epoch(self):
-        """Test training one epoch in Mode 1."""
+    def test_single_species_train_epoch(self):
+        """Test training one epoch in single species."""
         model = MockModel(mode="single")
         optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
         loss_fn = PoissonLoss()
@@ -158,6 +160,7 @@ class TestSequenceToFunctionTrainer:
             loss_fn=loss_fn,
             device=torch.device("cpu"),
             mode="single",
+            species_list=["Homo_sapiens"],
         )
 
         avg_loss, global_step = trainer.train_epoch(loader, epoch=1, log_interval=1)
@@ -167,8 +170,8 @@ class TestSequenceToFunctionTrainer:
         assert avg_loss < float("inf")
         assert global_step is None  # Should be None when not provided
 
-    def test_mode2_train_epoch(self):
-        """Test training one epoch in Mode 2."""
+    def test_mulit_species_train_epoch(self):
+        """Test training one epoch in multi-species."""
         model = MockModel(mode="multi")
         optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
         loss_fn = PoissonLoss()
@@ -189,8 +192,8 @@ class TestSequenceToFunctionTrainer:
         assert avg_loss > 0
         assert global_step is None  # Should be None when not provided
 
-    def test_mode1_validate(self):
-        """Test validation in Mode 1."""
+    def test_single_species_validate(self):
+        """Test validation in single species."""
         model = MockModel(mode="single")
         optimizer = torch.optim.Adam(model.parameters())
         loss_fn = PoissonLoss()
@@ -202,6 +205,7 @@ class TestSequenceToFunctionTrainer:
             loss_fn=loss_fn,
             device=torch.device("cpu"),
             mode="single",
+            species_list=["Homo_sapiens"],
         )
 
         val_loss = trainer.validate(loader, epoch=1)
@@ -209,8 +213,8 @@ class TestSequenceToFunctionTrainer:
         assert isinstance(val_loss, float)
         assert val_loss > 0
 
-    def test_mode2_validate(self):
-        """Test validation in Mode 2."""
+    def test_mulit_species_validate(self):
+        """Test validation in multi-species."""
         model = MockModel(mode="multi")
         optimizer = torch.optim.Adam(model.parameters())
         loss_fn = PoissonLoss()
@@ -243,6 +247,7 @@ class TestSequenceToFunctionTrainer:
             loss_fn=loss_fn,
             device=torch.device("cpu"),
             mode="single",
+            species_list=["Homo_sapiens"],
         )
 
         # Get initial parameters
@@ -268,6 +273,7 @@ class TestSequenceToFunctionTrainer:
             loss_fn=loss_fn,
             device=torch.device("cpu"),
             mode="single",
+            species_list=["Homo_sapiens"],
         )
 
         # Test with initial global_step
@@ -289,6 +295,7 @@ class TestSequenceToFunctionTrainer:
             loss_fn=loss_fn,
             device=torch.device("cpu"),
             mode="single",
+            species_list=["Homo_sapiens"],
         )
 
         # Get initial parameters
@@ -313,6 +320,7 @@ class TestSequenceToFunctionTrainer:
             loss_fn=loss_fn,
             device=torch.device("cpu"),
             mode="single",
+            species_list=["Homo_sapiens"],
         )
 
         checkpoint_path = tmp_path / "checkpoint.pt"
