@@ -441,7 +441,7 @@ def write_species(
         del g["target"]
     if "mask" in g:
         del g["mask"]
-    if "similarity" in g:  # NEW
+    if "similarity" in g:
         del g["similarity"]
 
     seq_arr = g.create_array("seq", shape=seq_shape, chunks=seq_chunks, dtype=seq_dtype, compressor=comp)

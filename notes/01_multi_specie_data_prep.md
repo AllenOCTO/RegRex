@@ -361,18 +361,10 @@ I then manually edited the config to remove low-quality marmoset SMC cell type.
 
 ```bash
 # Full dataset
-uv run python -m enhancerdesigner.data.zarr_build preprocess=non_overlap_build
+uv run python -m enhancerdesigner.data.zarr_build preprocess=overlap_build
 ```
 
 Because the calJac4 chromosomes in HAL are different than in fasta, I need to also remap the graph.
-
-```bash
-uv run python scripts/remap_orthology_graph.py \
-  --input-graph /data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/results/orthology_graph.pkl \
-  --mapping-file /data/datasets/sequence_models/genomes/calJac4_hal_to_fasta_mapping.tsv \
-  --species Callithrix_jacchus \
-  --output-graph /data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/results/orthology_graph_remapped.pkl
-```
 
 ```bash
 uv run python scripts/remap_orthology_graph.py \
@@ -422,17 +414,6 @@ uv run python scripts/remap_orthology_graph.py \
 
 ### 4. Build orthology index and splits
 
-For non-overlapping dataset:
-
-```bash
-uv run python scripts/build_orthology_index.py \
-  --zarr-root /scratch1/basal_ganglia/dataset.zarr \
-  --orthology-graph /data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/results/orthology_graph_remapped.pkl \
-  --species Homo_sapiens Macaca_mulatta Callithrix_jacchus \
-  --output-dir /scratch1/basal_ganglia/index \
-  --split-ratios 0.8 0.1 0.1 \
-  --seed 42
-```
 
 And for overlapping dataset:
 
@@ -443,7 +424,7 @@ uv run python scripts/build_orthology_index.py \
   --species Homo_sapiens Macaca_mulatta Callithrix_jacchus \
   --output-dir /scratch1/basal_ganglia_overlap/index \
   --split-ratios 0.8 0.1 0.1 \
-  --seed 42
+  --seed 42 2>&1 | tee /scratch1/basal_ganglia_overlap/index/split.log
 ```
 
 This creates train/val/test splits that respect orthology relationships.
@@ -452,72 +433,72 @@ This creates train/val/test splits that respect orthology relationships.
 <summary>Orthology graph details</summary>
 
 ```console
-2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | __main__ | INFO     | BUILDING ORTHOLOGY INDEX
-2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | __main__ | INFO     | Zarr root: /scratch1/basal_ganglia/dataset.zarr
-2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | __main__ | INFO     | Orthology graph: /data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/results/orthology_graph_remapped.pkl
-2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | __main__ | INFO     | Species: Homo_sapiens, Macaca_mulatta, Callithrix_jacchus
-2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | __main__ | INFO     | Output directory: /scratch1/basal_ganglia/index
-2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | __main__ | INFO     | Loaded orthology graph with 40627 nodes, 39829 edges
-2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Building orthology index for 3 species
-2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 15719 windows
-2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 15162 windows
-2025-10-15 03:44:00 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 14351 windows
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Orthology mapping statistics:
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 13772/15719 (87.6%) mapped, 1947 unmapped
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 13781/15162 (90.9%) mapped, 1381 unmapped
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 13069/14351 (91.1%) mapped, 1282 unmapped
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Found 10360 orthology groups
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Size range: 2-95
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Median size: 3.0
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Component composition:
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus, Homo_sapiens, Macaca_mulatta: 9727 groups
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens, Macaca_mulatta: 611 groups
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus, Homo_sapiens: 13 groups
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus, Macaca_mulatta: 9 groups
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     | CREATING SPLITS
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Creating splits with ratios (0.8, 0.1, 0.1), seed=42
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Found 10360 components (min_size=1)
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Split into 8288 train, 1036 val, 1036 test components
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | train:
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 11007 sequences
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 11014 sequences
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 10463 sequences
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | val:
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 1380 sequences
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 1375 sequences
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 1295 sequences
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | test:
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 1385 sequences
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 1392 sequences
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 1311 sequences
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     | SAVING OUTPUTS
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Saved orthology index to /scratch1/basal_ganglia/index/orthology_index.pkl
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     | Saved splits to /scratch1/basal_ganglia/index/splits.pkl
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     | Saved metadata to /scratch1/basal_ganglia/index/metadata.yaml
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     | SUMMARY
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     | Files created:
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     |   - /scratch1/basal_ganglia/index/orthology_index.pkl
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     |   - /scratch1/basal_ganglia/index/splits.pkl
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     |   - /scratch1/basal_ganglia/index/metadata.yaml
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     | Split summary:
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     |   train: 32,484 sequences
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     |   val: 4,050 sequences
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     |   test: 4,088 sequences
-2025-10-15 03:44:01 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-22 11:47:16 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-22 11:47:16 | squalus.tail2acc6.ts.net | __main__ | INFO     | BUILDING ORTHOLOGY INDEX
+2025-10-22 11:47:16 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-22 11:47:16 | squalus.tail2acc6.ts.net | __main__ | INFO     | Zarr root: /scratch1/basal_ganglia_overlap/dataset.zarr
+2025-10-22 11:47:16 | squalus.tail2acc6.ts.net | __main__ | INFO     | Orthology graph: /data/datasets/sequence_models/alignments/3species_196kb_overlap/results/orthology_graph_remapped.pkl
+2025-10-22 11:47:16 | squalus.tail2acc6.ts.net | __main__ | INFO     | Species: Homo_sapiens, Macaca_mulatta, Callithrix_jacchus
+2025-10-22 11:47:16 | squalus.tail2acc6.ts.net | __main__ | INFO     | Output directory: /scratch1/basal_ganglia_overlap/index
+2025-10-22 11:47:16 | squalus.tail2acc6.ts.net | __main__ | INFO     | 
+2025-10-22 11:47:16 | squalus.tail2acc6.ts.net | __main__ | INFO     | Loaded orthology graph with 82122 nodes, 87174 edges
+2025-10-22 11:47:16 | squalus.tail2acc6.ts.net | __main__ | INFO     | 
+2025-10-22 11:47:16 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Building orthology index for 3 species
+2025-10-22 11:47:16 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 31426 windows
+2025-10-22 11:47:16 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 29739 windows
+2025-10-22 11:47:16 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 28643 windows
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Orthology mapping statistics:
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 27715/31426 (88.2%) mapped, 3711 unmapped
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 27711/29739 (93.2%) mapped, 2028 unmapped
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 26676/28643 (93.1%) mapped, 1967 unmapped
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Found 17811 orthology groups
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Size range: 2.0-91.0
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Median size: 3.0
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Component composition:
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus, Homo_sapiens, Macaca_mulatta: 17219 groups
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens, Macaca_mulatta: 579 groups
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus, Macaca_mulatta: 7 groups
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus, Homo_sapiens: 6 groups
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | 
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | CREATING SPLITS
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Creating splits with ratios (0.8, 0.1, 0.1), seed=42
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Found 17811 components (min_size=1)
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Split into 14248 train, 1781 val, 1782 test components
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | train:
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 22237 sequences
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 22224 sequences
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 21401 sequences
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | val:
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 2735 sequences
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 2745 sequences
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 2626 sequences
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | test:
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 2743 sequences
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 2742 sequences
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 2649 sequences
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | 
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | SAVING OUTPUTS
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Saved orthology index to /scratch1/basal_ganglia_overlap/index/orthology_index.pkl
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | Saved splits to /scratch1/basal_ganglia_overlap/index/splits.pkl
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | Saved metadata to /scratch1/basal_ganglia_overlap/index/metadata.yaml
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | 
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | SUMMARY
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | Files created:
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     |   - /scratch1/basal_ganglia_overlap/index/orthology_index.pkl
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     |   - /scratch1/basal_ganglia_overlap/index/splits.pkl
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     |   - /scratch1/basal_ganglia_overlap/index/metadata.yaml
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | 
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | Split summary:
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     |   train: 65,862 sequences
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     |   val: 8,106 sequences
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     |   test: 8,134 sequences
+2025-10-22 11:47:19 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
 ```
 
 </details>
