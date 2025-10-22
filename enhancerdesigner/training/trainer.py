@@ -82,6 +82,27 @@ class SequenceToFunctionTrainer:
             logger.error(msg)
             raise NotImplementedError(msg)
 
+        # check if species_list length matches mode
+        if not isinstance(species_list, list):
+            msg = "species_list must be a list of species names."
+            logger.error(msg)
+            raise ValueError(msg)
+        # check if list is not empty
+        if len(species_list) == 0:
+            msg = "species_list must contain at least one species."
+            logger.error(msg)
+            raise ValueError(msg)
+        # check if elements are strings
+        if not all(isinstance(specie, str) for specie in species_list):
+            msg = "All elements in species_list must be strings."
+            logger.error(msg)
+            raise ValueError(msg)
+        # check species_list length for single mode
+        if mode == "single" and len(species_list) != 1:
+            msg = "For 'single' mode, species_list must contain exactly one species."
+            logger.error(msg)
+            raise ValueError(msg)
+
         self.model = model
         self.optimizer = optimizer
         self.loss_fn = loss_fn
@@ -116,6 +137,12 @@ class SequenceToFunctionTrainer:
         Returns:
             Average loss for epoch
         """
+        # if loader empty, raise working and do nothing
+        if len(loader) == 0:
+            msg = "DataLoader is empty. Cannot train epoch."
+            logger.warning(msg)
+            raise ValueError(msg)
+
         self.model.train()
 
         metrics = MetricsAccumulator(keys=self.species_list)
