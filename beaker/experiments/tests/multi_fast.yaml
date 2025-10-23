@@ -76,12 +76,12 @@ tasks:
           experiment.name=multispecie \
           data.zarr_root=/work/basal_ganglia_toy/dataset.zarr \
           data.index_dir=/work/basal_ganglia_toy/index/ \
-          train.num_epochs=10 \
+          train.num_epochs=20 \
           data.batch_size=4 \
           data.num_workers=24 \
           train.use_amp=true \
-          train.early_stopping.patience=2 \
-          train.early_stopping.min_delta=0.05
+          train.early_stopping.patience=5 \
+          train.early_stopping.min_delta=0.005
     datasets:
       - mountPath: /output
         source:

@@ -117,6 +117,10 @@ class SequenceToFunctionTrainer:
         self.scaler = torch.amp.GradScaler() if use_amp else None
         self.max_grad_norm = max_grad_norm
 
+    def _get_model(self):
+        """Get the underlying model, handling DDP wrapper."""
+        return self.model.module if self.is_distributed else self.model
+
     def train_epoch(
         self,
         loader,
@@ -209,7 +213,7 @@ class SequenceToFunctionTrainer:
             wandb_run=wandb_run,
             rank=self.rank,
             log_per_celltype=True,
-            celltype_names=self.model.target_names,
+            celltype_names=self._get_model().target_names,
         )
 
         # Return average loss
@@ -315,7 +319,7 @@ class SequenceToFunctionTrainer:
             wandb_run=wandb_run,
             rank=self.rank,
             log_per_celltype=True,
-            celltype_names=self.model.target_names,
+            celltype_names=self._get_model().target_names,
         )
 
         # Return average loss
@@ -426,7 +430,7 @@ class SequenceToFunctionTrainer:
 
         checkpoint = {
             "epoch": epoch,
-            "model_state_dict": self.model.module.state_dict() if self.is_distributed else self.model.state_dict(),
+            "model_state_dict": self._get_model().state_dict(),
             "optimizer_state_dict": self.optimizer.state_dict(),
             "scheduler_state_dict": self.scheduler.state_dict() if self.scheduler else None,
             "scaler_state_dict": self.scaler.state_dict() if self.scaler else None,
@@ -488,11 +492,7 @@ class SequenceToFunctionTrainer:
             raise
 
         # Load model state
-        if self.is_distributed:
-            # For DDP, load into the underlying module
-            self.model.module.load_state_dict(checkpoint["model_state_dict"], strict=strict)
-        else:
-            self.model.load_state_dict(checkpoint["model_state_dict"], strict=strict)
+        self._get_model().load_state_dict(checkpoint["model_state_dict"], strict=strict)
 
         # Load optimizer state
         if "optimizer_state_dict" in checkpoint and checkpoint["optimizer_state_dict"] is not None:
