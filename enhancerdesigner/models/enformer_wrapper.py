@@ -132,8 +132,9 @@ def create_model(
         output_heads = {"head": len(target_names)}
     else:
         # check if all species in species_list are in target_names
-        assert all(species in target_names for species in species_list), (
-            "All species in species_list must be present in target_names"
+        missing_species = set(species_list) - set(target_names.keys())
+        assert not missing_species, (
+            f"Species {missing_species} not found in target_names"
         )
         output_heads = {species: len(target_names[species]) for species in species_list}
         logger.debug(f"Output heads for multi-species: {output_heads}")

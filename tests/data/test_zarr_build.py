@@ -175,7 +175,7 @@ class TestBigWigBinning:
         vals, mask = bigwig_bins_strict(mock_bw, chrom="chr1", start=0, end=1000, T=3, agg_name="mean")
 
         assert vals[1] == 0.0  # NaN converted to 0
-        assert mask[1] == 1.0  # Not masked since here we assume that the signal is just not present
+        assert mask[1] == 1.0  # Not masked since we assume that lack of signal is valid data, not missing data
 
 
 class TestBigWigBinningAccuracy:
