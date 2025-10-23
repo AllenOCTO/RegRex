@@ -47,9 +47,9 @@ class SequenceToFunctionTrainer:
         optimizer: torch.optim.Optimizer,
         loss_fn,
         device: torch.device,
+        species_list: list[str],
         rank: int = 0,
         mode: Literal["single", "multi", "multi_all_heads", "multi_cross_species"] = "single",
-        species_list: list[str] | None = None,
         is_distributed: bool = False,
         conservation_weight_fn: Callable | None = None,
         scheduler: torch.optim.lr_scheduler._LRScheduler | None = None,
@@ -82,19 +82,44 @@ class SequenceToFunctionTrainer:
             logger.error(msg)
             raise NotImplementedError(msg)
 
+        # check if species_list length matches mode
+        if not isinstance(species_list, list):
+            msg = "species_list must be a list of species names."
+            logger.error(msg)
+            raise ValueError(msg)
+        # check if list is not empty
+        if len(species_list) == 0:
+            msg = "species_list must contain at least one species."
+            logger.error(msg)
+            raise ValueError(msg)
+        # check if elements are strings
+        if not all(isinstance(specie, str) for specie in species_list):
+            msg = "All elements in species_list must be strings."
+            logger.error(msg)
+            raise ValueError(msg)
+        # check species_list length for single mode
+        if mode == "single" and len(species_list) != 1:
+            msg = "For 'single' mode, species_list must contain exactly one species."
+            logger.error(msg)
+            raise ValueError(msg)
+
         self.model = model
         self.optimizer = optimizer
         self.loss_fn = loss_fn
         self.device = device
         self.rank = rank
         self.mode = mode
-        self.species_list = species_list or ["total"]
+        self.species_list = species_list
         self.is_distributed = is_distributed
         self.conservation_weight_fn = conservation_weight_fn
         self.scheduler = scheduler
         self.use_amp = use_amp
         self.scaler = torch.amp.GradScaler() if use_amp else None
         self.max_grad_norm = max_grad_norm
+
+    def _get_model(self):
+        """Get the underlying model, handling DDP wrapper."""
+        return self.model.module if self.is_distributed else self.model
 
     def train_epoch(
         self,
@@ -116,9 +141,15 @@ class SequenceToFunctionTrainer:
         Returns:
             Average loss for epoch
         """
+        # if loader empty, it shouldn't be, raise error
+        if len(loader) == 0:
+            msg = "DataLoader is empty. Cannot train epoch."
+            logger.error(msg)
+            raise ValueError(msg)
+
         self.model.train()
 
-        metrics = MetricsAccumulator(keys=self.species_list if self.mode in self.MULTI_MODES else ["total"])
+        metrics = MetricsAccumulator(keys=self.species_list)
         epoch_start = time.time()
 
         for batch_idx, batch_data in enumerate(loader):
@@ -175,14 +206,25 @@ class SequenceToFunctionTrainer:
         # Epoch summary
         epoch_time = time.time() - epoch_start
         log_epoch(
-            epoch=epoch, metrics=metrics, epoch_time=epoch_time, phase="train", wandb_run=wandb_run, rank=self.rank
+            epoch=epoch,
+            metrics=metrics,
+            epoch_time=epoch_time,
+            phase="train",
+            wandb_run=wandb_run,
+            rank=self.rank,
+            log_per_celltype=True,
+            celltype_names=self._get_model().target_names,
         )
 
         # Return average loss
-        avg_losses = metrics.get_average()
-        if isinstance(avg_losses, dict):
-            return sum(avg_losses.values()) / len(avg_losses), global_step
-        return avg_losses, global_step
+        metrics_dict = metrics.get_metrics(aggregation="overall")
+        if isinstance(metrics_dict, dict):
+            avg_loss = sum(v["loss"] for v in metrics_dict.values()) / len(metrics_dict)
+            return avg_loss, global_step
+        else:
+            msg = "Expected metrics_dict to be a dict when computing average loss."
+            logger.error(msg)
+            raise ValueError(msg)
 
     def _process_batch(self, batch_data, metrics):
         """Helper method to process batch - keeps code DRY for AMP."""
@@ -191,7 +233,7 @@ class SequenceToFunctionTrainer:
         if self.mode == "single":
             loss, output, target, mask = process_single_batch(batch_data, self.model, self.loss_fn, self.device)
             current_batch_size = batch_data["seq"].size(0)
-            metrics.update("total", loss.item(), current_batch_size, pred=output, target=target, mask=mask)
+            metrics.update(key=self.species_list[0], loss=loss.item(), pred=output, target=target, mask=mask)
 
         elif self.mode == "multi":
             specie_losses, outputs, targets, masks = process_multi_batch(
@@ -205,9 +247,8 @@ class SequenceToFunctionTrainer:
             for specie, specie_loss in specie_losses.items():
                 batch_size = batch_data[specie]["seq"].size(0)
                 metrics.update(
-                    specie,
-                    specie_loss.item(),
-                    batch_size,
+                    key=specie,
+                    loss=specie_loss.item(),
                     pred=outputs[specie],
                     target=targets[specie],
                     mask=masks[specie],
@@ -228,9 +269,8 @@ class SequenceToFunctionTrainer:
             for specie, specie_loss in specie_losses.items():
                 batch_size = batch_data[specie]["seq"].size(0)
                 metrics.update(
-                    specie,
-                    specie_loss.item(),
-                    batch_size,
+                    key=specie,
+                    loss=specie_loss.item(),
                     pred=outputs[specie],
                     target=targets[specie],
                     mask=masks[specie],
@@ -259,7 +299,7 @@ class SequenceToFunctionTrainer:
         """
         self.model.eval()
 
-        metrics = MetricsAccumulator(keys=self.species_list if self.mode in self.MULTI_MODES else ["total"])
+        metrics = MetricsAccumulator(keys=self.species_list)
         val_start = time.time()
 
         for batch_data in loader:
@@ -271,19 +311,32 @@ class SequenceToFunctionTrainer:
 
         # Log validation summary
         val_time = time.time() - val_start
-        log_epoch(epoch=epoch, metrics=metrics, epoch_time=val_time, phase="val", wandb_run=wandb_run, rank=self.rank)
+        log_epoch(
+            epoch=epoch,
+            metrics=metrics,
+            epoch_time=val_time,
+            phase="val",
+            wandb_run=wandb_run,
+            rank=self.rank,
+            log_per_celltype=True,
+            celltype_names=self._get_model().target_names,
+        )
 
         # Return average loss
-        avg_losses = metrics.get_average()
-        if isinstance(avg_losses, dict):
-            return sum(avg_losses.values()) / len(avg_losses)
-        return avg_losses
+        metrics_dict = metrics.get_metrics(aggregation="overall")
+        if isinstance(metrics_dict, dict):
+            avg_loss = sum(v["loss"] for v in metrics_dict.values()) / len(metrics_dict)
+            return avg_loss
+        else:
+            msg = "Expected metrics_dict to be a dict when computing average loss."
+            logger.error(msg)
+            raise ValueError(msg)
 
     def _process_batch_val(self, batch_data, metrics):
         """Helper method for validation batch processing."""
         if self.mode == "single":
             loss, output, target, mask = process_single_batch(batch_data, self.model, self.loss_fn, self.device)
-            metrics.update("total", loss.item(), batch_data["seq"].size(0), pred=output, target=target, mask=mask)
+            metrics.update(key=self.species_list[0], loss=loss.item(), pred=output, target=target, mask=mask)
 
         elif self.mode == "multi":
             specie_losses, outputs, targets, masks = process_multi_batch(
@@ -295,11 +348,9 @@ class SequenceToFunctionTrainer:
             )
 
             for specie, specie_loss in specie_losses.items():
-                batch_size = batch_data[specie]["seq"].size(0)
                 metrics.update(
-                    specie,
-                    specie_loss.item(),
-                    batch_size,
+                    key=specie,
+                    loss=specie_loss.item(),
                     pred=outputs[specie],
                     target=targets[specie],
                     mask=masks[specie],
@@ -315,11 +366,9 @@ class SequenceToFunctionTrainer:
             )
 
             for specie, specie_loss in specie_losses.items():
-                batch_size = batch_data[specie]["seq"].size(0)
                 metrics.update(
-                    specie,
-                    specie_loss.item(),
-                    batch_size,
+                    key=specie,
+                    loss=specie_loss.item(),
                     pred=outputs[specie],
                     target=targets[specie],
                     mask=masks[specie],
@@ -381,7 +430,7 @@ class SequenceToFunctionTrainer:
 
         checkpoint = {
             "epoch": epoch,
-            "model_state_dict": self.model.module.state_dict() if self.is_distributed else self.model.state_dict(),
+            "model_state_dict": self._get_model().state_dict(),
             "optimizer_state_dict": self.optimizer.state_dict(),
             "scheduler_state_dict": self.scheduler.state_dict() if self.scheduler else None,
             "scaler_state_dict": self.scaler.state_dict() if self.scaler else None,
@@ -443,11 +492,7 @@ class SequenceToFunctionTrainer:
             raise
 
         # Load model state
-        if self.is_distributed:
-            # For DDP, load into the underlying module
-            self.model.module.load_state_dict(checkpoint["model_state_dict"], strict=strict)
-        else:
-            self.model.load_state_dict(checkpoint["model_state_dict"], strict=strict)
+        self._get_model().load_state_dict(checkpoint["model_state_dict"], strict=strict)
 
         # Load optimizer state
         if "optimizer_state_dict" in checkpoint and checkpoint["optimizer_state_dict"] is not None:

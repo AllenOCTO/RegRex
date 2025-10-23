@@ -227,13 +227,22 @@ def main(cfg: DictConfig):
 
     # Create model
     model = create_model(
-        target_names=train_loader.dataset.celltype_names,
+        target_names=train_loader.celltype_names,
         species_list=species_list,
         **cfg.model,
     )
+    # check if target names are not empty
+    if (
+        not model.target_names
+        or (isinstance(model.target_names, dict) and all(len(v) == 0 for v in model.target_names.values()))
+        or (isinstance(model.target_names, list) and len(model.target_names) == 0)
+    ):
+        msg = "Model target names are empty. Check if dataloader is providing cell type names correctly."
+        logger.error(msg)
+        raise ValueError(msg)
     model = model.to(device)
 
-    # log output heads info to wandb
+    # log output heads info to wandb (before DDP wrapping)
     if rank == 0 and wandb_run:
         wandb_run.config.update({"model_output_heads": model.output_heads})
 
@@ -389,7 +398,7 @@ def main(cfg: DictConfig):
 
                 # Epoch-level metrics
                 wandb.define_metric("train/epoch/*", step_metric="epoch")
-                wandb.define_metric("val/*", step_metric="epoch")
+                wandb.define_metric("val/epoch/*", step_metric="epoch")
                 wandb.define_metric("best_*", step_metric="epoch")
 
             except Exception as e:

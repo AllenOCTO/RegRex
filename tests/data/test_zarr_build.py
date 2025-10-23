@@ -175,7 +175,7 @@ class TestBigWigBinning:
         vals, mask = bigwig_bins_strict(mock_bw, chrom="chr1", start=0, end=1000, T=3, agg_name="mean")
 
         assert vals[1] == 0.0  # NaN converted to 0
-        assert mask[1] == 0.0  # Masked as missing
+        assert mask[1] == 1.0  # Not masked since we assume that lack of signal is valid data, not missing data
 
 
 class TestBigWigBinningAccuracy:
@@ -208,21 +208,49 @@ class TestBigWigBinningAccuracy:
         np.testing.assert_array_equal(mask, [1.0, 1.0, 1.0])
         bw.close()
 
-    def test_sparse_data(self, temp_dir):
-        """Test handling of sparse data with gaps"""
-        bw_path = temp_dir / "sparse.bw"
+    # def test_sparse_data(self, temp_dir):
+    #     The mapability data can be added to mask the signal, but lack of signal should not be masked;
+    #     potentially calculated across all celltypes; lack of signal IS signal here
+    #     """Test handling of sparse data with gaps"""
+    #     bw_path = temp_dir / "sparse.bw"
+    #     bw = pyBigWig.open(str(bw_path), "w")
+    #     bw.addHeader([("chr1", 1000)])
+    #     # Only 0-200 has data, rest is gaps
+    #     bw.addEntries(["chr1"], [0], ends=[200], values=[5.0])
+    #     bw.close()
+
+    #     bw = pyBigWig.open(str(bw_path))
+    #     vals, mask = bigwig_bins_strict(bw=bw, chrom="chr1", start=0, end=1000, T=5, agg_name="mean")
+
+    #     # First bin should have data, rest should be masked
+    #     assert vals[0] == 5.0 and mask[0] == 1.0
+    #     assert np.all(vals[1:] == 0.0) and np.all(mask[1:] == 0.0)
+    #     bw.close()
+
+    def test_no_signal_vs_missing_data(self, temp_dir):
+        """Test that regions with no signal are NOT masked (mask=1, value=0)"""
+        bw_path = temp_dir / "no_signal.bw"
         bw = pyBigWig.open(str(bw_path), "w")
         bw.addHeader([("chr1", 1000)])
-        # Only 0-200 has data, rest is gaps
-        bw.addEntries(["chr1"], [0], ends=[200], values=[5.0])
+        # Only 200-400 has signal, rest has no coverage (should be 0, not masked)
+        bw.addEntries(["chr1"], [200], ends=[400], values=[5.0])
         bw.close()
 
         bw = pyBigWig.open(str(bw_path))
         vals, mask = bigwig_bins_strict(bw=bw, chrom="chr1", start=0, end=1000, T=5, agg_name="mean")
 
-        # First bin should have data, rest should be masked
-        assert vals[0] == 5.0 and mask[0] == 1.0
-        assert np.all(vals[1:] == 0.0) and np.all(mask[1:] == 0.0)
+        # Bin breakdown (each bin is 200bp):
+        # Bin 0 (0-200):     no coverage → should be value=0, mask=1 (valid region, no signal)
+        # Bin 1 (200-400):   has signal → should be value=5.0, mask=1
+        # Bin 2 (400-600):   no coverage → should be value=0, mask=1 (valid region, no signal)
+        # Bin 3 (600-800):   no coverage → should be value=0, mask=1 (valid region, no signal)
+        # Bin 4 (800-1000):  no coverage → should be value=0, mask=1 (valid region, no signal)
+
+        expected_vals = np.array([0.0, 5.0, 0.0, 0.0, 0.0], dtype=np.float32)
+        expected_mask = np.array([1.0, 1.0, 1.0, 1.0, 1.0], dtype=np.float32)
+
+        np.testing.assert_array_equal(vals, expected_vals)
+        np.testing.assert_array_equal(mask, expected_mask)
         bw.close()
 
 
