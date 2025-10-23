@@ -1,5 +1,5 @@
 version: v2
-description: Quickly test multispecie setup after code modifications
+description: Quickly test multi-species setup after code modifications
 budget: ai2/ai1
 tasks:
   - name: quick_test
@@ -39,7 +39,7 @@ tasks:
         git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/EnhancerDesigner.git" /work/EnhancerDesigner
         cd /work/EnhancerDesigner
         git fetch origin
-        git checkout exp/first_models
+        git checkout exp/inspect_models
 
         # Save commit info
         echo -e "\n=== Code Version ===" 
@@ -76,12 +76,12 @@ tasks:
           experiment.name=multispecie \
           data.zarr_root=/work/basal_ganglia_toy/dataset.zarr \
           data.index_dir=/work/basal_ganglia_toy/index/ \
-          train.num_epochs=10 \
+          train.num_epochs=20 \
           data.batch_size=4 \
           data.num_workers=24 \
           train.use_amp=true \
-          train.early_stopping.patience=2 \
-          train.early_stopping.min_delta=0.05
+          train.early_stopping.patience=5 \
+          train.early_stopping.min_delta=0.005
     datasets:
       - mountPath: /output
         source:
@@ -94,5 +94,6 @@ tasks:
       priority: normal
       preemptible: true
     constraints:
-      cluster: [ai2/ai1-octo-aws]
+      # cluster: [ai2/ai1-octo-aws]
+      hostname: [squalus.tail2acc6.ts.net]
     timeout: 96h0m0s

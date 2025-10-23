@@ -3,89 +3,93 @@ Metrics tracking for training.
 """
 
 import time
+from typing import Literal
 
 import numpy as np
 import torch
 
 
-def pearson_correlation(pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor = None) -> float:
+def pearson_correlation_per_sample_per_celltype(
+    pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor = None
+) -> torch.Tensor:
     """
-    Compute Pearson correlation coefficient between predictions and targets.
-    Uses PyTorch operations to avoid GPU-CPU transfers.
+    Compute Pearson correlation for each (sample, cell_type) pair using vectorized operations.
 
     Args:
-        pred: Predictions tensor
-        target: Target tensor
-        mask: Optional mask (1=valid, 0=invalid)
+        pred: Predictions tensor [B, L, C]
+        target: Target tensor [B, L, C]
+        mask: Optional mask [B, L, C]
 
     Returns:
-        Pearson correlation coefficient as float
+        correlations: [B, C] correlation for each (sample, celltype) pair
     """
-    # Flatten tensors
-    pred_flat = pred.flatten()
-    target_flat = target.flatten()
-
+    # Handle masked case
     if mask is not None:
-        mask_flat = mask.flatten().bool()
-        pred_flat = pred_flat[mask_flat]
-        target_flat = target_flat[mask_flat]
+        mask_bool = mask.bool()
+        pred_masked = pred * mask
+        target_masked = target * mask
+        n_valid = mask_bool.sum(dim=1).clamp(min=1)  # [B, C]
 
-    # Need at least 2 samples for correlation
-    if len(pred_flat) < 2:
-        return 0.0
+        # Compute means
+        pred_mean = pred_masked.sum(dim=1) / n_valid  # [B, C]
+        target_mean = target_masked.sum(dim=1) / n_valid  # [B, C]
 
-    # Compute correlation using PyTorch (stays on GPU)
-    pred_mean = pred_flat.mean()
-    target_mean = target_flat.mean()
+        # Center the data
+        pred_centered = (pred - pred_mean.unsqueeze(1)) * mask  # [B, L, C]
+        target_centered = (target - target_mean.unsqueeze(1)) * mask  # [B, L, C]
 
-    pred_centered = pred_flat - pred_mean
-    target_centered = target_flat - target_mean
+    # Handle unmasked case (faster path)
+    else:
+        pred_mean = pred.mean(dim=1, keepdim=True)  # [B, 1, C]
+        target_mean = target.mean(dim=1, keepdim=True)  # [B, 1, C]
 
-    numerator = (pred_centered * target_centered).sum()
-    pred_std = pred_centered.pow(2).sum().sqrt()
-    target_std = target_centered.pow(2).sum().sqrt()
+        pred_centered = pred - pred_mean  # [B, L, C]
+        target_centered = target - target_mean  # [B, L, C]
 
-    # Handle edge cases
-    if pred_std == 0 or target_std == 0:
-        return 0.0
+    # Compute correlation components
+    covariance = (pred_centered * target_centered).sum(dim=1)  # [B, C]
+    pred_std = (pred_centered**2).sum(dim=1).sqrt()  # [B, C]
+    target_std = (target_centered**2).sum(dim=1).sqrt()  # [B, C]
 
-    corr = numerator / (pred_std * target_std)
+    # Compute correlation with safe division
+    denominator = pred_std * target_std
+    correlations = torch.where(denominator > 1e-8, covariance / denominator, torch.zeros_like(covariance))
 
-    # Convert to float and handle NaN
-    try:
-        corr_float = float(corr.item())
-        return corr_float if not np.isnan(corr_float) else 0.0
-    except Exception:
-        return 0.0
+    # Handle NaN values
+    return torch.nan_to_num(correlations, nan=0.0)  # [B, C]
 
 
 class MetricsAccumulator:
-    """Accumulates training metrics across batches."""
+    """
+    Accumulates training metrics across batches.
+
+    Philosophy: Track statistics for logging/monitoring. Training loss is computed
+    separately for backpropagation, then passed here as a scalar for tracking.
+    """
 
     def __init__(self, keys: list[str]):
         """
         Args:
             keys: List of metric keys to track (e.g., species names or ['total'])
         """
-
         self.keys = keys
-        self.losses = {k: 0.0 for k in keys}  # noqa: C420  bc dict.fromkeys() creates a dictionary where all keys point to the same object in memory.
-        self.counts = {k: 0 for k in keys}  # noqa: C420  bc dict.fromkeys() creates a dictionary where all keys point to the same object in memory.
 
-        # Efficient correlation tracking (running average)
-        self.correlation_sum = {k: 0.0 for k in keys}  # noqa: C420
-        self.correlation_count = {k: 0 for k in keys}  # noqa: C420
+        # Aggregated metrics
+        self.batch_count = dict.fromkeys(keys, 0)
+        self.sample_count = dict.fromkeys(keys, 0)
 
-        # Only track prediction stats (targets don't change)
+        # Loss tracking (scalar)
+        self.loss_sum = dict.fromkeys(keys, 0.0)
+
+        # Per-celltype tracking (initialized on first update)
+        self.celltype_corr_sum = {}
+        self.celltype_loss_sum = {}
+
+        # Distribution statistics
         self.pred_min = {k: float("inf") for k in keys}
         self.pred_max = {k: float("-inf") for k in keys}
-        self.pred_sum = {k: 0.0 for k in keys}  # noqa: C420
-        self.pred_sum_sq = {k: 0.0 for k in keys}  # noqa: C420
-        self.pred_n_samples = {k: 0 for k in keys}  # noqa: C420
-
-        # Target stats (computed once per epoch)
-        self.target_stats_computed = {k: False for k in keys}  # noqa: C420
-        self.target_stats = {k: {"min": 0.0, "max": 0.0, "mean": 0.0, "std": 0.0} for k in keys}
+        self.target_min = {k: float("inf") for k in keys}
+        self.target_max = {k: float("-inf") for k in keys}
 
         self.start_time = time.time()
 
@@ -93,24 +97,50 @@ class MetricsAccumulator:
         self,
         key: str,
         loss: float,
-        batch_size: int,
-        pred: torch.Tensor = None,
-        target: torch.Tensor = None,
+        pred: torch.Tensor,
+        target: torch.Tensor,
         mask: torch.Tensor = None,
+        track_celltype_loss: bool = True,
+        loss_type: Literal["mse", "poisson"] = "poisson",
     ):
-        """Update metrics for a given key."""
-        if key not in self.losses:
+        """
+        Update metrics.
+
+        Args:
+            key: Metric key (e.g., species name)
+            loss: Scalar loss value (already computed for training)
+            pred: [B, L, C] predictions
+            target: [B, L, C] targets
+            mask: [B, L, C] optional mask
+            track_celltype_loss: Whether to compute per-celltype loss for analysis
+            loss_type: Loss type to use for per-celltype tracking
+        """
+        if key not in self.keys:
             raise ValueError(f"Key {key} not in tracked keys: {self.keys}")
-        self.losses[key] += loss * batch_size
-        self.counts[key] += batch_size
 
-        # Compute additional metrics if pred and target are provided
-        if pred is not None and target is not None:
-            self._update_additional_metrics(key, pred, target, mask)
+        B, L, C = pred.shape
 
-    def _update_additional_metrics(self, key: str, pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor = None):
-        """Update correlation and distribution statistics efficiently."""
-        # Apply mask if provided
+        # Initialize per-celltype tracking on first update
+        if key not in self.celltype_corr_sum:
+            self.celltype_corr_sum[key] = np.zeros(C)
+            self.celltype_loss_sum[key] = np.zeros(C)
+
+        # Accumulate training loss
+        self.loss_sum[key] += loss * B
+        self.batch_count[key] += 1
+        self.sample_count[key] += B
+
+        with torch.no_grad():
+            # correlation, compute per-sample then averaged over batch
+            corrs_bc = pearson_correlation_per_sample_per_celltype(pred, target, mask)  # [B, C]
+            corr_per_celltype = corrs_bc.mean(dim=0)  # [C]
+            self.celltype_corr_sum[key] += corr_per_celltype.detach().cpu().numpy()
+
+            # Update distribution stats
+            self._update_distribution_stats(key, pred, target, mask)
+
+    def _update_distribution_stats(self, key: str, pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor = None):
+        """Update min/max statistics for monitoring."""
         if mask is not None:
             pred_masked = pred[mask.bool()]
             target_masked = target[mask.bool()]
@@ -118,86 +148,87 @@ class MetricsAccumulator:
             pred_masked = pred.flatten()
             target_masked = target.flatten()
 
-        if len(pred_masked) == 0:
-            return
+        if len(pred_masked) > 0:
+            self.pred_min[key] = min(self.pred_min[key], float(pred_masked.min()))
+            self.pred_max[key] = max(self.pred_max[key], float(pred_masked.max()))
 
-        # Compute Pearson correlation (only if we have enough samples)
-        if len(pred_masked) >= 2:
-            corr = pearson_correlation(pred_masked.view(-1), target_masked.view(-1))
-            if not np.isnan(corr):
-                self.correlation_sum[key] += corr
-                self.correlation_count[key] += 1
+        if len(target_masked) > 0:
+            self.target_min[key] = min(self.target_min[key], float(target_masked.min()))
+            self.target_max[key] = max(self.target_max[key], float(target_masked.max()))
 
-        # Update prediction statistics efficiently
-        pred_flat = pred_masked.flatten()
-        n_samples = len(pred_flat)
-
-        self.pred_min[key] = min(self.pred_min[key], float(pred_flat.min()))
-        self.pred_max[key] = max(self.pred_max[key], float(pred_flat.max()))
-        self.pred_sum[key] += float(pred_flat.sum())
-        self.pred_sum_sq[key] += float((pred_flat**2).sum())
-        self.pred_n_samples[key] += n_samples
-
-        # Compute target stats only once per key
-        if not self.target_stats_computed[key]:
-            target_flat = target_masked.flatten()
-            self.target_stats[key] = {
-                "min": float(target_flat.min()),
-                "max": float(target_flat.max()),
-                "mean": float(target_flat.mean()),
-                "std": float(target_flat.std()) if len(target_flat) > 1 else 0.0,
-            }
-            self.target_stats_computed[key] = True
-
-    def get_average(self, key: str | None = None) -> dict[str, float] | float:
+    def get_metrics(self, key: str = None, aggregation: Literal["celltype", "overall"] = "overall") -> dict:
         """
-        Get average loss(es).
+        Get metrics with flexible aggregation.
 
         Args:
-            key: If provided, return average for this key only.
-                 Otherwise return dict of all averages.
+            key: If provided, return metrics for this key only. Otherwise all keys.
+            aggregation: 'celltype' returns per-celltype arrays, 'overall' returns scalars
+
+        Returns:
+            Dictionary with 'loss', 'correlation'
         """
         if key is not None:
-            return self.losses[key] / self.counts[key] if self.counts[key] > 0 else 0.0
+            return self._get_metrics_for_key(key, aggregation)
 
-        return {k: self.losses[k] / self.counts[k] for k in self.keys if self.counts[k] > 0}
+        # Return for all keys
+        result = {}
+        for k in self.keys:
+            if self.batch_count[k] > 0:
+                result[k] = self._get_metrics_for_key(k, aggregation)
+        return result
 
-    def get_correlation(self, key: str | None = None) -> dict[str, float] | float:
-        """Get average correlation coefficient(s)."""
-        if key is not None:
-            if self.correlation_count[key] > 0:
-                return self.correlation_sum[key] / self.correlation_count[key]
-            return 0.0
+    def _get_metrics_for_key(self, key: str, aggregation: str) -> dict:
+        """Get metrics for a single key."""
+        if self.batch_count[key] == 0:
+            return {"loss": 0.0, "correlation": 0.0}
 
-        return {
-            k: (self.correlation_sum[k] / self.correlation_count[k] if self.correlation_count[k] > 0 else 0.0)
-            for k in self.keys
-        }
+        # Average loss over samples
+        avg_loss = self.loss_sum[key] / self.sample_count[key]
 
-    def get_distribution_stats(self) -> dict:
-        """Get distribution statistics summary."""
-        stats = {}
-        for key in self.keys:
-            if self.pred_n_samples[key] > 0:  # Check if we have any data
-                # Compute prediction stats from running sums
-                pred_mean = self.pred_sum[key] / self.pred_n_samples[key]
-                pred_var = (self.pred_sum_sq[key] / self.pred_n_samples[key]) - (pred_mean**2)
-                pred_std = np.sqrt(max(0, pred_var))  # Ensure non-negative
+        # Check if we have celltype data
+        if key in self.celltype_corr_sum:
+            # Average correlation over batches
+            avg_corr_per_celltype = self.celltype_corr_sum[key] / self.batch_count[key]
 
-                stats[key] = {
-                    "pred": {
-                        "min": self.pred_min[key],
-                        "max": self.pred_max[key],
-                        "mean": pred_mean,
-                        "std": pred_std,
-                    },
-                    "target": self.target_stats[key],
+            if aggregation == "celltype":
+                result = {
+                    "loss": avg_loss,
+                    "correlation": avg_corr_per_celltype,  # [C] array
                 }
-        return stats
+                return result
+
+            elif aggregation == "overall":
+                result = {
+                    "loss": avg_loss,
+                    "correlation": float(avg_corr_per_celltype.mean()),
+                }
+                return result
+            else:
+                raise ValueError(f"Unknown aggregation: {aggregation}")
+        else:
+            # No data yet
+            return {"loss": avg_loss, "correlation": 0.0}
+
+    def get_distribution_stats(self, key: str = None) -> dict:
+        """Get distribution statistics (min/max)."""
+        if key is not None:
+            return {
+                "pred": {"min": self.pred_min[key], "max": self.pred_max[key]},
+                "target": {"min": self.target_min[key], "max": self.target_max[key]},
+            }
+
+        result = {}
+        for k in self.keys:
+            if self.batch_count[k] > 0:
+                result[k] = {
+                    "pred": {"min": self.pred_min[k], "max": self.pred_max[k]},
+                    "target": {"min": self.target_min[k], "max": self.target_max[k]},
+                }
+        return result
 
     def get_total_samples(self) -> int:
         """Get total number of samples processed."""
-        return sum(self.counts.values())
+        return sum(self.sample_count.values())
 
     def get_throughput(self) -> float:
         """Get samples per second."""
@@ -207,20 +238,16 @@ class MetricsAccumulator:
 
     def reset(self):
         """Reset all metrics."""
-        self.losses = {k: 0.0 for k in self.keys}  # noqa: C420  bc dict.fromkeys() creates a dictionary where all keys point to the same object in memory.
-        self.counts = {k: 0 for k in self.keys}  # noqa: C420  bc dict.fromkeys() creates a dictionary where all keys point to the same object in memory.
+        self.batch_count = dict.fromkeys(self.keys, 0)
+        self.sample_count = dict.fromkeys(self.keys, 0)
+        self.loss_sum = dict.fromkeys(self.keys, 0.0)
 
-        # Reset additional metrics
-        self.correlation_sum = {k: 0.0 for k in self.keys}  # noqa: C420
-        self.correlation_count = {k: 0 for k in self.keys}  # noqa: C420
+        self.celltype_corr_sum = {}
+        self.celltype_loss_sum = {}
 
-        self.pred_min = {k: float("inf") for k in self.keys}  # noqa: C420
-        self.pred_max = {k: float("-inf") for k in self.keys}  # noqa: C420
-        self.pred_sum = {k: 0.0 for k in self.keys}  # noqa: C420
-        self.pred_sum_sq = {k: 0.0 for k in self.keys}  # noqa: C420
-        self.pred_n_samples = {k: 0 for k in self.keys}  # noqa: C420
-
-        self.target_stats_computed = {k: False for k in self.keys}  # noqa: C420
-        self.target_stats = {k: {"min": 0.0, "max": 0.0, "mean": 0.0, "std": 0.0} for k in self.keys}  # noqa: C420
+        self.pred_min = {k: float("inf") for k in self.keys}
+        self.pred_max = {k: float("-inf") for k in self.keys}
+        self.target_min = {k: float("inf") for k in self.keys}
+        self.target_max = {k: float("-inf") for k in self.keys}
 
         self.start_time = time.time()

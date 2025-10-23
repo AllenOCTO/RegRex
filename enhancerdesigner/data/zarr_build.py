@@ -238,8 +238,8 @@ def bigwig_bins_strict(
         raise ValueError(msg)
 
     vals = np.array(bw.stats(chrom, start, end, nBins=T, type=agg_name), dtype=object)
-    vals = np.array([np.nan if v is None else float(v) for v in vals], dtype=np.float32)
-    mask = (~np.isnan(vals)).astype(np.float32)
+    vals = np.array([0.0 if v is None else float(v) for v in vals], dtype=np.float32)
+    mask = np.ones(T, dtype=np.float32)
     out = np.nan_to_num(vals)
 
     return out.astype(np.float32), mask
@@ -439,7 +439,7 @@ def write_species(
         del g["target"]
     if "mask" in g:
         del g["mask"]
-    if "similarity" in g:  # NEW
+    if "similarity" in g:
         del g["similarity"]
 
     seq_arr = g.create_array("seq", shape=seq_shape, chunks=seq_chunks, dtype=seq_dtype, compressor=comp)
@@ -679,7 +679,7 @@ def build_from_cfg(cfg: dict):
         )
 
 
-@hydra.main(version_base=None, config_path="../../conf", config_name="config")
+@hydra.main(version_base=None, config_path="../../conf", config_name="data_preprocess")
 def main(cfg: DictConfig):
     # Access the preprocess config
     preprocess_cfg = cfg.preprocess

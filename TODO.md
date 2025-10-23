@@ -5,10 +5,9 @@
 
 * [ ] **Sanity check the dataset** - check if the signal values in the Zarr files are correctly aligned with the sequences.
 * [x] **Create tiny dataset iwth `create_tiny_dataset.py`** - to facilitate quick testing of the training pipeline.
-* [ ] **Test the training pipeline**
+* [x] **Test the training pipeline**
 * [ ] **Write beaker scripts** - for running experiments on the cluster.
 * [ ] **Run experiments -- single specie, multi-specie, conservation** - to ensure everything works end-to-end.
-* [ ] **Predict center sequences** - currently the whole 196608bp sequences are predicted, need to modify to predict only the center 896 bins.
 
 For this, since `zarr_build` is taking a long time to run, I will modify the train to match the dimension of targets to predictions, i.e., only predict the center 896 bins. This will be a temporary fix to get things running quickly. Later, I should implement that logic in the zarr building step, once I decide on the final dataset format.
 
@@ -44,7 +43,8 @@ These require more development effort or design work but will improve scalabilit
 
 ## Minor issues
 
-* [ ] Stop calling single-specie mode 1, multi-specie mode 2 — use clearer names like `single_species` and `multi_species`. Modes only matter for experimentation, not for code logic.
+* [x] Stop calling single-species mode 1, multi-species mode 2 — use clearer names like `single_species` and `multi_species`. Modes only matter for experimentation, not for code logic.
+* [ ] Fix the typos: it should be `species`, not `specie` (singular of species is still species). Make sure it's always `single-species` or `multi-species`.
 
 ## 💭 Open questions and considerations
 

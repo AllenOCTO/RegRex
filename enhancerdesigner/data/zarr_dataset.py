@@ -384,6 +384,7 @@ def create_single_specie_dataloader(
 
     loader.specie = specie
     loader.similarity_species = dataset.similarity_species
+    loader.celltype_names = dataset.celltype_names
 
     return loader
 
