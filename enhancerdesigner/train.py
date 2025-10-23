@@ -232,7 +232,11 @@ def main(cfg: DictConfig):
         **cfg.model,
     )
     # check if target names are not empty
-    if not model.target_names or any(len(names) == 0 for names in model.target_names.values()):
+    if (
+        not model.target_names
+        or (isinstance(model.target_names, dict) and all(len(v) == 0 for v in model.target_names.values()))
+        or (isinstance(model.target_names, list) and len(model.target_names) == 0)
+    ):
         msg = "Model target names are empty. Check if dataloader is providing cell type names correctly."
         logger.error(msg)
         raise ValueError(msg)
