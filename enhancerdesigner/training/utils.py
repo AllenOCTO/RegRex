@@ -346,8 +346,8 @@ def log_epoch(
         # Log overall metrics
         if isinstance(overall_metrics, dict):
             for key, value in overall_metrics.items():
-                log_dict[f"{prefix}/loss/{key}/total"] = value["loss"]
-                log_dict[f"{prefix}/corr/{key}/total"] = value["correlation"]
+                log_dict[f"{prefix}/loss/{key}"] = value["loss"]
+                log_dict[f"{prefix}/corr/{key}"] = value["correlation"]
 
             if len(overall_metrics) > 1:
                 avg_loss = np.mean([v["loss"] for v in overall_metrics.values()])
