@@ -2,6 +2,8 @@
 Training utilities for batch processing and logging.
 """
 
+import random
+
 import numpy as np
 import torch
 
@@ -323,8 +325,6 @@ def log_epoch(
 
             n_random = 5  # show 5 random celltypes if too many
             if len(current_celltype_names) > n_random:
-                import random
-
                 selected_indices = sorted(random.sample(range(len(current_celltype_names)), n_random))
                 for i in selected_indices:
                     name = current_celltype_names[i]

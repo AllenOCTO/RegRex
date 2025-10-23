@@ -203,10 +203,6 @@ class TestPearsonCorrelationPerSamplePerCelltype:
         assert pytest.approx(our_mean, abs=1e-6) == mean_of_corrs
         assert abs(our_mean - overall_corr) > 0.01  # Should be different
 
-        print(f"Mean of per-sample correlations: {mean_of_corrs:.6f}")
-        print(f"Overall correlation: {overall_corr:.6f}")
-        print(f"Our result: {our_mean:.6f}")
-
     def test_multiple_celltypes(self):
         """Test with multiple celltypes to verify independence."""
         torch.manual_seed(42)
