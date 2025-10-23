@@ -141,10 +141,10 @@ class SequenceToFunctionTrainer:
         Returns:
             Average loss for epoch
         """
-        # if loader empty, raise working and do nothing
+        # if loader empty, it shouldn't be, raise error
         if len(loader) == 0:
             msg = "DataLoader is empty. Cannot train epoch."
-            logger.warning(msg)
+            logger.error(msg)
             raise ValueError(msg)
 
         self.model.train()
@@ -215,7 +215,6 @@ class SequenceToFunctionTrainer:
             log_per_celltype=True,
             celltype_names=self._get_model().target_names,
         )
-
 
         # Return average loss
         metrics_dict = metrics.get_metrics(aggregation="overall")
