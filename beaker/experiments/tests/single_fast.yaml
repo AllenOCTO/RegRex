@@ -39,7 +39,7 @@ tasks:
         git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/EnhancerDesigner.git" /work/EnhancerDesigner
         cd /work/EnhancerDesigner
         git fetch origin
-        git checkout exp/first_models
+        git checkout exp/inspect_models
 
         # Save commit info
         echo -e "\n=== Code Version ===" 
@@ -97,5 +97,5 @@ tasks:
       priority: normal
       preemptible: true
     constraints:
-      cluster: [ai2/ai1-octo-aws]
+      hostname: [squalus.tail2acc6.ts.net]
     timeout: 96h0m0s
