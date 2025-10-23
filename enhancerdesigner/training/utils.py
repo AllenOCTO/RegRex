@@ -274,7 +274,7 @@ def log_epoch(
     phase: str = "train",
     wandb_run=None,
     rank: int = 0,
-    celltype_names: list[str] = None,
+    celltype_names: list[str] | dict[str, list[str]] = None,
     log_per_celltype: bool = False,
 ):
     """Log epoch-level metrics."""
@@ -314,10 +314,26 @@ def log_epoch(
         celltype_metrics = metrics.get_metrics(aggregation="celltype")
         for key, value in celltype_metrics.items():
             logger.info(f"    {key}:")
-            for i, name in enumerate(celltype_names[:10]):  # Show first 10
-                logger.info(f"      {name}: Loss={value['loss'][i]:.4f}, Corr={value['correlation'][i]:.3f}")
-            if len(celltype_names) > 10:
-                logger.info(f"      ... ({len(celltype_names) - 10} more celltypes)")
+            # Get celltype names for this key/species
+            if isinstance(celltype_names, dict):
+                current_celltype_names = celltype_names.get(key, [])
+            else:
+                # For single species, celltype_names is a list and key should match the single species
+                current_celltype_names = celltype_names if celltype_names else []
+
+            n_random = 5  # show 5 random celltypes if too many
+            if len(current_celltype_names) > n_random:
+                import random
+
+                selected_indices = sorted(random.sample(range(len(current_celltype_names)), n_random))
+                for i in selected_indices:
+                    name = current_celltype_names[i]
+
+                    logger.info(f"      {name}: Corr={value['correlation'][i]:.3f}")
+                logger.info(f"      ... ({len(current_celltype_names) - n_random} more celltypes)")
+            else:
+                for i, name in enumerate(current_celltype_names):
+                    logger.info(f"      {name}: Corr={value['correlation'][i]:.3f}")
 
     if wandb_run:
         prefix = "train/epoch" if phase == "train" else "val/epoch"
@@ -343,9 +359,14 @@ def log_epoch(
         if log_per_celltype and celltype_names:
             celltype_metrics = metrics.get_metrics(aggregation="celltype")
             for key, value in celltype_metrics.items():
-                for i, name in enumerate(celltype_names):
+                # Get celltype names for this key/species
+                if isinstance(celltype_names, dict):
+                    current_celltype_names = celltype_names.get(key, [])
+                else:
+                    # For single species, celltype_names is a list and key should match the single species
+                    current_celltype_names = celltype_names if celltype_names else []
+
+                for i, name in enumerate(current_celltype_names):
                     log_dict[f"{prefix}/corr/{key}/{name}"] = value["correlation"][i]
-                    if "loss_per_celltype" in value:
-                        log_dict[f"{prefix}/loss/{key}/{name}"] = value["loss_per_celltype"][i]
 
         wandb_run.log(log_dict)

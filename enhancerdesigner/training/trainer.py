@@ -216,6 +216,7 @@ class SequenceToFunctionTrainer:
             celltype_names=self._get_model().target_names,
         )
 
+
         # Return average loss
         metrics_dict = metrics.get_metrics(aggregation="overall")
         if isinstance(metrics_dict, dict):

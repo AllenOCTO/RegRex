@@ -59,42 +59,6 @@ def pearson_correlation_per_sample_per_celltype(
     return torch.nan_to_num(correlations, nan=0.0)  # [B, C]
 
 
-def compute_loss_per_celltype(
-    pred: torch.Tensor,
-    target: torch.Tensor,
-    mask: torch.Tensor = None,
-    loss_type: Literal["mse", "poisson"] = "poisson",
-    epsilon: float = 1e-6,
-) -> torch.Tensor:
-    """
-    Compute loss for each cell type, averaged over batch and sequence.
-
-    Args:
-        pred: [B, L, C]
-        target: [B, L, C]
-        mask: [B, L, C]
-        loss_type: 'mse' or 'poisson'
-        epsilon: Small constant for numerical stability
-
-    Returns:
-        losses: [C] loss for each celltype
-    """
-    if loss_type == "mse":
-        pointwise_loss = (pred - target) ** 2
-    elif loss_type == "poisson":
-        pointwise_loss = pred - target * torch.log(pred + epsilon)
-    else:
-        raise ValueError(f"Unknown loss_type: {loss_type}")
-
-    # Average over batch and sequence dimensions, keep celltype
-    if mask is not None:
-        loss_sum = (pointwise_loss * mask).sum(dim=(0, 1))  # [C]
-        valid_count = mask.sum(dim=(0, 1)).clamp(min=1)  # [C]
-        return loss_sum / valid_count
-    else:
-        return pointwise_loss.mean(dim=(0, 1))  # [C]
-
-
 class MetricsAccumulator:
     """
     Accumulates training metrics across batches.
@@ -172,11 +136,6 @@ class MetricsAccumulator:
             corr_per_celltype = corrs_bc.mean(dim=0)  # [C]
             self.celltype_corr_sum[key] += corr_per_celltype.detach().cpu().numpy()
 
-            # per-celltype loss, this can be expensive
-            if track_celltype_loss:
-                loss_per_celltype = compute_loss_per_celltype(pred, target, mask, loss_type)  # [C]
-                self.celltype_loss_sum[key] += loss_per_celltype.detach().cpu().numpy()
-
             # Update distribution stats
             self._update_distribution_stats(key, pred, target, mask)
 
@@ -206,7 +165,7 @@ class MetricsAccumulator:
             aggregation: 'celltype' returns per-celltype arrays, 'overall' returns scalars
 
         Returns:
-            Dictionary with 'loss', 'correlation', and optionally 'loss_per_celltype' keys
+            Dictionary with 'loss', 'correlation'
         """
         if key is not None:
             return self._get_metrics_for_key(key, aggregation)
@@ -236,10 +195,6 @@ class MetricsAccumulator:
                     "loss": avg_loss,
                     "correlation": avg_corr_per_celltype,  # [C] array
                 }
-                # Add per-celltype loss if tracked
-                if np.any(self.celltype_loss_sum[key] != 0):
-                    avg_loss_per_celltype = self.celltype_loss_sum[key] / self.batch_count[key]
-                    result["loss_per_celltype"] = avg_loss_per_celltype  # [C] array
                 return result
 
             elif aggregation == "overall":
@@ -247,10 +202,6 @@ class MetricsAccumulator:
                     "loss": avg_loss,
                     "correlation": float(avg_corr_per_celltype.mean()),
                 }
-                # Add mean per-celltype loss if tracked
-                if np.any(self.celltype_loss_sum[key] != 0):
-                    avg_loss_per_celltype = self.celltype_loss_sum[key] / self.batch_count[key]
-                    result["loss_per_celltype_mean"] = float(avg_loss_per_celltype.mean())
                 return result
             else:
                 raise ValueError(f"Unknown aggregation: {aggregation}")
