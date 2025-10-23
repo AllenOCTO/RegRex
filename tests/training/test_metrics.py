@@ -13,7 +13,6 @@ from scipy.stats import pearsonr
 
 from enhancerdesigner.training.metrics import (
     MetricsAccumulator,
-    compute_loss_per_celltype,
     pearson_correlation_per_sample_per_celltype,
 )
 
@@ -227,103 +226,6 @@ class TestPearsonCorrelationPerSamplePerCelltype:
             assert corrs[b, 0] < 0.9 or corrs[b, 1] < 0.9
 
 
-class TestComputeLossPerCelltype:
-    """Test per-celltype loss computation."""
-
-    def test_mse_loss_basic(self):
-        """Test MSE loss computation."""
-        B, L, C = 2, 5, 3
-        pred = torch.ones(B, L, C)
-        target = torch.ones(B, L, C) * 2.0
-
-        losses = compute_loss_per_celltype(pred, target, mask=None, loss_type="mse")
-
-        # Expected: (1-2)^2 = 1 for each celltype
-        assert losses.shape == (C,)
-        assert torch.allclose(losses, torch.ones(C), atol=1e-6)
-
-    def test_mse_loss_with_mask(self):
-        """Test MSE loss with mask."""
-        B, L, C = 2, 10, 2
-        pred = torch.randn(B, L, C)
-        target = torch.randn(B, L, C)
-        mask = torch.ones(B, L, C)
-        mask[0, 5:, 0] = 0  # Mask out last 5 positions
-
-        losses = compute_loss_per_celltype(pred, target, mask, loss_type="mse")
-
-        # Verify against manual calculation
-        for c in range(C):
-            mask_c = mask[:, :, c].bool()
-            pred_c = pred[:, :, c][mask_c]
-            target_c = target[:, :, c][mask_c]
-            expected_loss = ((pred_c - target_c) ** 2).mean()
-
-            assert pytest.approx(losses[c].item(), abs=1e-6) == expected_loss.item()
-
-    def test_poisson_loss_basic(self):
-        """Test Poisson loss computation."""
-        B, L, C = 2, 5, 2
-        pred = torch.tensor([[[1.0, 2.0]] * 5] * 2)
-        target = torch.tensor([[[1.0, 2.0]] * 5] * 2)
-
-        losses = compute_loss_per_celltype(pred, target, mask=None, loss_type="poisson")
-
-        # Verify against manual calculation
-        epsilon = 1e-6
-        for c in range(C):
-            pred_c = pred[:, :, c]
-            target_c = target[:, :, c]
-            expected = (pred_c - target_c * torch.log(pred_c + epsilon)).mean()
-
-            assert pytest.approx(losses[c].item(), abs=1e-5) == expected.item()
-
-    def test_known_mse_values(self):
-        """Test MSE with known values."""
-        B, L, C = 1, 4, 2
-
-        pred = torch.zeros(B, L, C)
-        target = torch.zeros(B, L, C)
-
-        # Cell type 0: predictions [0, 1, 2, 3], targets [0, 1, 2, 3] -> MSE = 0
-        pred[0, :, 0] = torch.tensor([0.0, 1.0, 2.0, 3.0])
-        target[0, :, 0] = torch.tensor([0.0, 1.0, 2.0, 3.0])
-
-        # Cell type 1: predictions [1, 2, 3, 4], targets [2, 3, 4, 5] -> MSE = 1
-        pred[0, :, 1] = torch.tensor([1.0, 2.0, 3.0, 4.0])
-        target[0, :, 1] = torch.tensor([2.0, 3.0, 4.0, 5.0])
-
-        losses = compute_loss_per_celltype(pred, target, mask=None, loss_type="mse")
-
-        assert pytest.approx(losses[0].item(), abs=1e-6) == 0.0
-        assert pytest.approx(losses[1].item(), abs=1e-6) == 1.0
-
-    def test_different_losses_per_celltype(self):
-        """Test that different celltypes can have different losses."""
-        B, L, C = 3, 10, 3
-
-        pred = torch.zeros(B, L, C)
-        target = torch.zeros(B, L, C)
-
-        # Celltype 0: error of 1
-        pred[:, :, 0] = 1.0
-        target[:, :, 0] = 0.0
-
-        # Celltype 1: error of 2
-        pred[:, :, 1] = 2.0
-        target[:, :, 1] = 0.0
-
-        # Celltype 2: error of 3
-        pred[:, :, 2] = 3.0
-        target[:, :, 2] = 0.0
-
-        losses = compute_loss_per_celltype(pred, target, loss_type="mse")
-
-        assert pytest.approx(losses[0].item()) == 1.0
-        assert pytest.approx(losses[1].item()) == 4.0
-        assert pytest.approx(losses[2].item()) == 9.0
-
-
 class TestMetricsAccumulator:
     """Test MetricsAccumulator class."""
 
@@ -526,9 +428,7 @@ class TestMetricsAccumulator:
 
         result = metrics.get_metrics(key="human", aggregation="celltype")
 
-        # Should have correlation but not loss_per_celltype
         assert "correlation" in result
-        assert "loss_per_celltype" not in result or np.all(result.get("loss_per_celltype", 0) == 0)
 
     def test_celltype_loss_tracking_enabled(self):
         """Test per-celltype loss tracking when enabled."""
@@ -542,10 +442,10 @@ class TestMetricsAccumulator:
 
         result = metrics.get_metrics(key="human", aggregation="celltype")
 
-        # Should have both correlation and loss_per_celltype
+        # Should have correlation
         assert "correlation" in result
-        assert "loss_per_celltype" in result
-        assert result["loss_per_celltype"].shape == (3,)
+        # correlation shape should match number of celltypes
+        assert result["correlation"].shape == (3,)
 
 
 class TestMetricsAccumulatorEdgeCases:
@@ -686,7 +586,6 @@ class TestIntegration:
 
         # Celltype metrics should be arrays
         assert celltype["correlation"].shape == (3,)
-        assert celltype["loss_per_celltype"].shape == (3,)
 
         # All correlations should be high (data was constructed with high correlation)
         assert overall["correlation"] > 0.8

@@ -16,6 +16,10 @@ class MockModel(torch.nn.Module):
         super().__init__()
         self.mode = mode
         self.dummy_param = torch.nn.Parameter(torch.randn(1))
+        if mode == "single":
+            self.target_names = ["ct1", "ct2", "ct3"]
+        else:
+            self.target_names = {"human": ["ct1", "ct2"], "mouse": ["ctA", "ctB", "ctC"]}
 
     def forward(self, seq):
         B = seq.size(0)

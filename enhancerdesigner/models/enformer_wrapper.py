@@ -126,14 +126,21 @@ def create_model(
     """Create model with appropriate heads for training mode."""
     logger.debug(f"Creating Enformer model for species: {species_list}")
     logger.debug(f"Target names: {target_names}")
+
+    # Normalize target_names to always be a dict for consistency
     if len(species_list) == 1:
         output_heads = {"head": len(target_names)}
     else:
+        # check if all species in species_list are in target_names
+        assert all(species in target_names for species in species_list), (
+            "All species in species_list must be present in target_names"
+        )
         output_heads = {species: len(target_names[species]) for species in species_list}
         logger.debug(f"Output heads for multi-species: {output_heads}")
 
     ew = EnformerWrapper(output_heads=output_heads, **model_config)
 
+    # Always store as dict for consistent access
     ew.target_names = target_names
 
     return ew

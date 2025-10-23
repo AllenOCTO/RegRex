@@ -227,7 +227,7 @@ def main(cfg: DictConfig):
 
     # Create model
     model = create_model(
-        target_names=train_loader.dataset.celltype_names,
+        target_names=train_loader.celltype_names,
         species_list=species_list,
         **cfg.model,
     )
