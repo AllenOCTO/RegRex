@@ -231,9 +231,14 @@ def main(cfg: DictConfig):
         species_list=species_list,
         **cfg.model,
     )
+    # check if target names are not empty
+    if not model.target_names or any(len(names) == 0 for names in model.target_names.values()):
+        msg = "Model target names are empty. Check if dataloader is providing cell type names correctly."
+        logger.error(msg)
+        raise ValueError(msg)
     model = model.to(device)
 
-    # log output heads info to wandb
+    # log output heads info to wandb (before DDP wrapping)
     if rank == 0 and wandb_run:
         wandb_run.config.update({"model_output_heads": model.output_heads})
 
