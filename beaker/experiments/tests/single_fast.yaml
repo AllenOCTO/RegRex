@@ -1,5 +1,5 @@
 version: v2
-description: Quickly test single specie setup after code modifications
+description: Quickly test single-species setup after code modifications
 budget: ai2/ai1
 tasks:
   - name: quick_test
