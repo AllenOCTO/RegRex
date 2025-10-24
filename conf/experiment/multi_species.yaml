@@ -1,13 +1,10 @@
 # @package _global_
-# Multi-specie, multi-head (no conservation)
+# Multi-species, multi-head (no conservation)
 
 experiment:
-  mode: multi
+  mode: multi-species
   name: ${experiment.mode}
-  species:
-    - Homo_sapiens
-    - Macaca_mulatta
-    - Callithrix_jacchus
+  species: ${data.species}
 
 data:
   batch_size: 4

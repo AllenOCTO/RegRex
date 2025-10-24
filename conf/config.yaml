@@ -1,5 +1,5 @@
 defaults:
-  - data: toy
+  - data: single_species
   - model: enformer
   - optimizer: adam
   - logger: wandb
@@ -9,7 +9,6 @@ defaults:
     - early_stopping
     - model_checkpoint
     - learning_rate_monitor
-  - experiment: multi
   - override hydra/job_logging: custom
   - _self_
 
