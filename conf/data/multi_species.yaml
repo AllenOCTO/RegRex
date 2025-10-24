@@ -1,3 +1,4 @@
+_target_: enhancerdesigner.data.zarr_dataset.create_multispecie_random_dataloader
 zarr_root: "/scratch1/basal_ganglia_overlap/dataset.zarr"
 index_dir: "/scratch1/basal_ganglia_overlap/index"
 sequence_length: 196608
@@ -6,3 +7,7 @@ num_workers: 16
 pin_memory: true
 drop_last: true
 seed: ${seed}
+species: 
+  - Homo_sapiens
+  - Macaca_mulatta
+  - Callithrix_jacchus

@@ -1,8 +1,8 @@
 # @package _global_
-# Single specie baseline
+# Single species baseline
 experiment:
-  mode: single
-  species: Homo_sapiens
+  mode: single-species
+  species: ${data.species}
   name: ${experiment.mode}
 
 data:
