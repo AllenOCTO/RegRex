@@ -2,8 +2,9 @@
 # Single species baseline
 experiment:
   mode: single-species
-  species: ${data.species}
   name: ${experiment.mode}
+  species:
+    - Homo_sapiens
 
 data:
   batch_size: 10

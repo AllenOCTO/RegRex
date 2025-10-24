@@ -1,10 +1,12 @@
 defaults:
+  - experiment: single_species
   - data: single_species
   - model: enformer
-  - optimizer: adam
   - logger: wandb
-  - scheduler: warmup
   - trainer: default
+  - loss: poisson
+  - optimizer: adam
+  - scheduler: warmup
   - callbacks:
     - early_stopping
     - model_checkpoint
