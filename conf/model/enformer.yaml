@@ -1,13 +1,7 @@
-# Training configuration
-beta1: 0.9
-beta2: 0.999
-eps: 1e-8
 target_length: 896
 dim: 1536
 depth: 11
 heads: 8
-
-# Other settings largely default from the OG Enformer
 attn_dim_key: 64
 dropout_rate: 0.4
 attn_dropout: 0.05
