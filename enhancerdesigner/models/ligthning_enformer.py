@@ -1,0 +1,188 @@
+from typing import Literal
+
+import hydra
+import lightning as L
+
+from enhancerdesigner.models.enformer import create_model
+from enhancerdesigner.training.batch_utils import (
+    process_multi_batch,
+    process_single_batch,
+)
+from enhancerdesigner.training.metrics import pearson_correlation_per_sample_per_celltype
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+
+class EnformerLightningModule(L.LightningModule):
+    def __init__(
+        self,
+        mode: Literal["single", "multi", "cross_species"],
+        species: str | list[str],
+        target_names: list[str] | dict[str, list[str]],
+        model_config: dict,
+        optimizer_config: dict,
+        scheduler_config: dict,
+        loss_fn_config: dict,
+    ):
+        super().__init__()
+        self.save_hyperparameters()
+
+        self.mode = mode
+        self.species = species if isinstance(species, list) else [species]
+
+        # Create the model
+        self.model = create_model(species_list=self.species, target_names=target_names, **model_config)
+
+        # Store configs for later instantiation
+        self.optimizer_config = optimizer_config
+        self.scheduler_config = scheduler_config
+
+        # Instantiate loss function
+        self.loss_fn = hydra.utils.instantiate(loss_fn_config)
+
+    def forward(self, seq):
+        return self.model(seq)
+
+    def training_step(self, batch, batch_idx):
+        if self.mode == "single":
+            loss, output, target, mask = process_single_batch(batch, self.model, self.loss_fn, self.device)
+            self.log(
+                "train/loss",
+                loss,
+                prog_bar=True,
+                on_step=True,
+                on_epoch=True,
+            )
+
+            # Calculate correlation
+            corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
+            for i, celltype_name in enumerate(self.model.target_names):
+                self.log(f"train/correlation/{celltype_name}", corr[:, i], prog_bar=False)
+            self.log(
+                "train/correlation",
+                corr.mean(),
+                prog_bar=True,
+                on_step=True,
+                on_epoch=True,
+            )
+
+            return loss
+
+        elif self.mode == "multi":
+            losses, outputs, targets, masks = process_multi_batch(
+                batch, self.model, self.loss_fn, self.device, self.species
+            )
+
+            # Log per-species metrics
+            total_loss = 0
+            for species, loss in losses.items():
+                self.log(f"train/loss/{species}", loss)
+                total_loss += loss
+
+                corr = pearson_correlation_per_sample_per_celltype(outputs[species], targets[species], masks[species])
+                # Log per-celltype correlation
+                for i, celltype_name in enumerate(self.model.target_names[species]):
+                    self.log(
+                        f"train/correlation/{species}/{celltype_name}",
+                        corr[:, i],
+                        prog_bar=False,
+                        on_step=True,
+                        on_epoch=True,
+                    )
+                self.log(
+                    f"train/correlation/{species}",
+                    corr.mean(),
+                    prog_bar=True,
+                    on_step=True,
+                    on_epoch=True,
+                )
+
+            avg_loss = total_loss / len(losses)
+            self.log("train/loss", avg_loss, prog_bar=True, on_step=True, on_epoch=True)
+            return avg_loss
+
+        elif self.mode == "cross_species":
+            # process_cross_species_batch...
+            msg = "Cross-species training not yet implemented in LightningModule."
+            logger.error(msg)
+            raise NotImplementedError(msg)
+
+    def validation_step(self, batch, batch_idx):
+        if self.mode == "single":
+            loss, output, target, mask = process_single_batch(batch, self.model, self.loss_fn, self.device)
+            self.log(
+                "val/loss",
+                loss,
+                prog_bar=True,
+                on_step=True,
+                on_epoch=True,
+            )
+
+            # Calculate correlation
+            corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
+            for i, celltype_name in enumerate(self.model.target_names):
+                self.log(f"val/corr/{celltype_name}", corr[:, i], prog_bar=False)
+            self.log(
+                "val/corr",
+                corr.mean(),
+                prog_bar=True,
+                on_step=True,
+                on_epoch=True,
+            )
+
+            return loss
+
+        elif self.mode == "multi":
+            losses, outputs, targets, masks = process_multi_batch(
+                batch, self.model, self.loss_fn, self.device, self.species
+            )
+
+            # Log per-species metrics
+            total_loss = 0
+            for species, loss in losses.items():
+                self.log(f"val/loss/{species}", loss)
+                total_loss += loss
+
+                corr = pearson_correlation_per_sample_per_celltype(outputs[species], targets[species], masks[species])
+                # Log per-celltype correlation
+                for i, celltype_name in enumerate(self.model.target_names[species]):
+                    self.log(
+                        f"val/corr/{species}/{celltype_name}",
+                        corr[:, i],
+                        prog_bar=False,
+                        on_step=True,
+                        on_epoch=True,
+                    )
+                self.log(
+                    f"val/corr/{species}",
+                    corr.mean(),
+                    prog_bar=True,
+                    on_step=True,
+                    on_epoch=True,
+                )
+
+            avg_loss = total_loss / len(losses)
+            self.log("val/loss", avg_loss, prog_bar=True, on_step=True, on_epoch=True)
+            return avg_loss
+
+        elif self.mode == "cross_species":
+            # process_cross_species_batch...
+            msg = "Cross-species training not yet implemented in LightningModule."
+            logger.error(msg)
+            raise NotImplementedError(msg)
+
+    def configure_optimizers(self):
+        optimizer = hydra.utils.instantiate(self.optimizer_config, params=self.parameters())
+
+        scheduler = hydra.utils.instantiate(self.scheduler_config, optimizer=optimizer)
+
+        return {
+            "optimizer": optimizer,
+            "lr_scheduler": {
+                "scheduler": scheduler,
+                "monitor": "val/loss",
+                "interval": "epoch",
+                "frequency": 1,
+            },
+        }
