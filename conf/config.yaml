@@ -1,23 +1,22 @@
 defaults:
   - data: toy
   - model: enformer
-  - train: base
+  - optimizer: adam
+  - logger: wandb
+  - scheduler: warmup
+  - trainer: default
+  - callbacks:
+    - early_stopping
+    - model_checkpoint
+    - learning_rate_monitor
   - experiment: multi
-  - override hydra/job_logging: custom # log hydra to a file, keep pretty logging in console
+  - override hydra/job_logging: custom
   - _self_
 
 seed: 2301
-wandb:
-  enabled: true
-  entity: EnhancerDesigner
-  project: setting_up_enformer_retrain
-  dir: ${hydra:run.dir}
 
 hydra:
   job:
     chdir: false
   run:
     dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${experiment.name}/${species_str:${experiment.species}}/${now:%Y-%m-%d}/${now:%H-%M-%S}
-
-train:
-  checkpoint_dir: ${hydra:run.dir}/checkpoints

@@ -10,4 +10,4 @@ experiment:
     - Callithrix_jacchus
 
 data:
-  batch_size: 16
+  batch_size: 4
