@@ -1,0 +1,88 @@
+# evaluate.py
+"""
+Standalone evaluation script for trained models.
+"""
+
+from pathlib import Path
+
+import hydra
+import torch
+from omegaconf import DictConfig
+
+from enhancerdesigner.data.zarr_dataset import create_single_specie_dataloader
+from enhancerdesigner.models.enformer_wrapper import EnformerWrapper
+
+
+@hydra.main(version_base=None, config_path="../conf", config_name="eval_config")
+def main(cfg: DictConfig):
+    # Load model
+    model = EnformerWrapper.from_checkpoint(
+        checkpoint_path=cfg.checkpoint_path,
+        device=cfg.device,
+    )
+
+    # Create test dataloader
+    test_loader = create_single_specie_dataloader(
+        zarr_root=Path(cfg.data.zarr_root),
+        index_dir=Path(cfg.data.index_dir),
+        split="test",
+        specie=cfg.experiment.species,
+        batch_size=cfg.data.batch_size,
+        shuffle=False,
+    )
+
+    # Run evaluations
+    results = {}
+
+    # 1. Basic metrics
+    results["correlation"] = compute_correlation(model, test_loader)
+    results["mse"] = compute_mse(model, test_loader)
+
+    # 2. Track-specific analysis
+    results["track_correlations"] = compute_per_track_metrics(model, test_loader, model.target_names)
+
+    # 3. Custom evaluations based on your exploration
+    if cfg.eval.get("save_predictions"):
+        save_predictions(model, test_loader, cfg.output_dir)
+
+    # Save results
+    save_results(results, cfg.output_dir)
+
+    return results
+
+
+@torch.no_grad()
+def compute_correlation(model, dataloader):
+    """Compute overall correlation between predictions and targets."""
+    model.eval()
+    all_preds = []
+    all_targets = []
+
+    for batch in dataloader:
+        seq = batch["seq"].to(model.device)
+        target = batch["target"]
+        mask = batch["mask"]
+
+        pred = model(seq)
+
+        # Apply mask and flatten
+        pred_masked = pred[mask.bool()].cpu()
+        target_masked = target[mask.bool()]
+
+        all_preds.append(pred_masked)
+        all_targets.append(target_masked)
+
+    all_preds = torch.cat(all_preds)
+    all_targets = torch.cat(all_targets)
+
+    return torch.corrcoef(torch.stack([all_preds, all_targets]))[0, 1].item()
+
+
+def compute_per_track_metrics(model, dataloader, track_names):
+    """Compute metrics for each output track."""
+    #  placeholder for per-track metrics computation
+    pass
+
+
+if __name__ == "__main__":
+    main()
