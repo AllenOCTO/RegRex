@@ -1,8 +1,8 @@
 version: v2
-description: Testing early stopping and checkpoint saving functionality
+description: ???
 budget: ai2/ai1
 tasks:
-  - name: test_early_stopping_and_checkpoints
+  - name: ???
     image:
       beaker: kasiak/base
     envVars:
@@ -13,16 +13,13 @@ tasks:
     command: [bash, -c]
     arguments: 
       - |
-        LOGFILE="/output/${BEAKER_JOB_ID}_info.txt"
-        echo "=== Job Info ($(date)) ===" > ${LOGFILE}
-
         # where am i?
         echo -e "\n=== Current Directory ===" 
         pwd 
 
         # Create output directory
         OUTPUT_DIR="/output/hydraruns/"
-        mkdir -p ${OUTPUT_DIR}
+        mkdir -p "${OUTPUT_DIR}"
 
         # Basic system info
         echo -e "\n=== System Info ===" 
@@ -33,14 +30,13 @@ tasks:
         export HYDRA_FULL_ERROR=1
 
         # Update codebase
+        mkdir -p /work
         # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
         # with `oauth2:`` before the token?
-        # git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/EnhancerDesigner.git" /work/EnhancerDesigner
-        mkdir -p /work
-        cp /code/EnhancerDesigner /work/EnhancerDesigner -r
+        git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/EnhancerDesigner.git" /work/EnhancerDesigner
         cd /work/EnhancerDesigner
-        # git fetch origin
-        # git checkout dev
+        git fetch origin
+        git checkout dev/lightning
 
         # Save commit info
         echo -e "\n=== Code Version ===" 
@@ -54,6 +50,7 @@ tasks:
         nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader 
 
         # Installing the necessary packages
+        echo -e "\n=== Package Installation ==="
         uv sync
 
         # check if torch installed correctly with GPU support
@@ -72,17 +69,7 @@ tasks:
         # Run the training script
         echo "Starting training..."
         export HYDRA_OUTPUT_DIR=/output/hydraruns
-        uv run torchrun --nproc_per_node=4 enhancerdesigner/train.py \
-          experiment=single_specie \
-          experiment.name=test_early_stopping_and_checkpoints \
-          data.zarr_root=/work/basal_ganglia_toy/dataset.zarr \
-          data.index_dir=/work/basal_ganglia_toy/index/ \
-          train.num_epochs=50 \
-          data.batch_size=10 \
-          train.use_amp=true \
-          train.early_stopping.patience=2 \
-          train.early_stopping.min_delta=0.05 # exaggerated for testing
-
+        <COMMAND_TO_REPLACE>
     datasets:
       - mountPath: /code/EnhancerDesigner
         source:
@@ -93,12 +80,10 @@ tasks:
     result:
       path: ""
     resources:
-      gpuCount: 4
+      gpuCount: 2
     context:
       priority: normal
       preemptible: true
     constraints:
-      cluster: [ai2/ai1-octo-aws]
-    timeout: 96h0m0s  
-retry:
-  allowedTaskRetries: 0
+      hostname: [squalus.tail2acc6.ts.net]
+    timeout: ???
