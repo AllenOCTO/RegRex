@@ -3,7 +3,10 @@ from pathlib import Path
 from ruamel.yaml import YAML
 
 # Configuration
-schedulers = ["linear_warmup", "linear_warmup_cosine_annealing", "warmup"]
+schedulers = [  # "linear_warmup",
+    "linear_warmup_cosine_annealing",
+    # "warmup"
+]
 description = "Run experiments with different learning rate schedulers."
 gpu_count = 2
 timeout = "360h0m0s"
