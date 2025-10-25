@@ -4,6 +4,8 @@ import numpy as np
 import torch
 import wandb
 
+from enhancerdesigner.training.batch_utils import center_crop_target
+
 
 class VisualizeTracksCallback(L.Callback):
     def __init__(self, n_samples=3, log_every_n_epochs=1, seed=42):
@@ -32,13 +34,22 @@ class VisualizeTracksCallback(L.Callback):
         with torch.no_grad():
             predictions = pl_module(batch["seq"].to(pl_module.device))
 
+            # Get targets and masks
+            targets = batch["target"]
+            masks = batch.get("mask", torch.ones_like(targets))
+
+            # Center crop targets to match prediction length
+            if predictions.size(1) < targets.size(1):
+                targets, masks = center_crop_target(targets, masks, predictions.size(1))
+
             for i in range(batch_size):
                 if len(self.sample_data) < self.n_samples:
                     # Fill up to n_samples
                     self.sample_data.append(
                         {
                             "output": predictions[i].detach().cpu().numpy(),
-                            "target": batch["target"][i].cpu().numpy(),
+                            "target": targets[i].cpu().numpy(),
+                            "mask": masks[i].cpu().numpy(),
                         }
                     )
                 else:
@@ -47,7 +58,8 @@ class VisualizeTracksCallback(L.Callback):
                     if j < self.n_samples:
                         self.sample_data[j] = {
                             "output": predictions[i].detach().cpu().numpy(),
-                            "target": batch["target"][i].cpu().numpy(),
+                            "target": targets[i].cpu().numpy(),
+                            "mask": masks[i].cpu().numpy(),
                         }
 
     def on_validation_epoch_end(self, trainer, pl_module):
@@ -63,7 +75,7 @@ class VisualizeTracksCallback(L.Callback):
         # Create and log plots
         for sample_idx, sample in enumerate(self.sample_data):
             fig = self._create_track_plot(
-                sample["output"], sample["target"], celltype_names, sample_idx, trainer.current_epoch
+                sample["output"], sample["target"], sample["mask"], celltype_names, sample_idx, trainer.current_epoch
             )
 
             if trainer.logger:
@@ -73,7 +85,7 @@ class VisualizeTracksCallback(L.Callback):
 
             plt.close(fig)
 
-    def _create_track_plot(self, output, target, celltype_names, sample_idx, epoch):
+    def _create_track_plot(self, output, target, mask, celltype_names, sample_idx, epoch):
         """Create the track visualization plot."""
         n_bins = output.shape[0]
         n_celltypes = len(celltype_names)
@@ -91,9 +103,11 @@ class VisualizeTracksCallback(L.Callback):
             # Target
             ax_target = axes[idx, 0]
             target_data = target[:, idx]
+            mask_data = mask[:, idx]
             x = np.arange(len(target_data))
 
             ax_target.fill_between(x, 0, target_data, color="royalblue", linewidth=0, alpha=0.8)
+
             ax_target.set_ylabel(f"{celltype}\n(Target)", fontsize=9, rotation=0, ha="right", va="center")
             ax_target.set_xlim(0, n_bins)
             ax_target.set_ylim(0, max(np.max(target_data), np.max(output[:, idx])) * 1.1)
