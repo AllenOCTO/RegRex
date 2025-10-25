@@ -1,23 +1,28 @@
 defaults:
-  - data: toy
+  - data: single_species
   - model: enformer
-  - train: base
-  - experiment: multi
-  - override hydra/job_logging: custom # log hydra to a file, keep pretty logging in console
+  - logger: wandb
+  - trainer: default
+  - loss: poisson
+  - optimizer: adam
+  - scheduler: warmup
+  - callbacks@callbacks.early_stopping: early_stopping
+  - callbacks@callbacks.model_checkpoint: model_checkpoint
+  - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
+  - callbacks@callbacks.correlation_heatmap: correlation_heatmap
+  - override hydra/job_logging: custom
   - _self_
 
 seed: 2301
-wandb:
-  enabled: true
-  entity: EnhancerDesigner
-  project: setting_up_enformer_retrain
-  dir: ${hydra:run.dir}
 
+matmul_precision:
+  _target_: torch.set_float32_matmul_precision
+  precision: medium
+
+mode: ${data.mode}
+name: ${mode}
 hydra:
   job:
     chdir: false
   run:
-    dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${experiment.name}/${species_str:${experiment.species}}/${now:%Y-%m-%d}/${now:%H-%M-%S}
-
-train:
-  checkpoint_dir: ${hydra:run.dir}/checkpoints
+    dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${species_str:${data.species}}/${now:%Y-%m-%d}/${now:%H-%M-%S}

@@ -1,0 +1,8 @@
+_target_: torch.optim.AdamW
+lr: 5e-4
+betas:
+  - 0.9
+  - 0.999
+eps: 1e-08
+weight_decay: 1e-8
+amsgrad: false
