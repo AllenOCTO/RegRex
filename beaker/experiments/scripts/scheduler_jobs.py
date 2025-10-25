@@ -3,7 +3,7 @@ from pathlib import Path
 from ruamel.yaml import YAML
 
 # Configuration
-schedulers = ["linear_warmup", "linear_warmup_cosine_annealing", "warmup"]
+schedulers = ["linear_warmup", "linear_warmup_cosine_annealing", "warmup", "cosine"]
 description = "Run experiments with different learning rate schedulers."
 gpu_count = 2
 timeout = "360h0m0s"
@@ -25,7 +25,7 @@ base_task = template["tasks"][0]
 
 # Create tasks for each scheduler
 tasks = []
-for scheduler, seed in zip(schedulers, [7, 42, 2311], strict=False):
+for scheduler, seed in zip(schedulers, [7, 42, 2311, 1234], strict=False):
     # Deep copy the base task
     import copy
 

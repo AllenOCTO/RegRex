@@ -1,2 +1,2 @@
 _target_: torch.optim.lr_scheduler.CosineAnnealingLR
-T_max: 100
+T_max: 23_000 # steps not epochs

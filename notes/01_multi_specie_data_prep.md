@@ -305,51 +305,52 @@ I then manually edited the config to remove low-quality marmoset SMC cell type.
 <summary>Example output of Zarr config generation</summary>
 
 ```console
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Homo_sapiens: 60 cell types
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Macaca_mulatta: 58 cell types
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Callithrix_jacchus: 56 cell types
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | CONFIG SUMMARY
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Saved config to: conf/preprocess/non_overlap_build.yaml
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Total species: 3
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | CELL TYPE ANALYSIS
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Total unique cell types: 61
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Cell type overlap patterns:
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | --------------------------------------------------------------------------------
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   All 3 species                           :  53 cell types
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens + Macaca_mulatta           :   4 cell types
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens + Callithrix_jacchus       :   2 cell types
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Macaca_mulatta + Callithrix_jacchus     :   1 cell types
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens                            :   1 cell types
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Conserved cell types (n=53):
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | --------------------------------------------------------------------------------
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • AMY-SLEA-BNST_GABA
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • Astrocyte
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • BAM
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • BF_SKOR1_Glut
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • COP
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • Endo
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • Ependymal
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • GPe-NDB-SI_LHX6-LHX8-GBX1_GABA
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • GPe_MEIS2-SOX6_GABA
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • GPe_SOX6-CTXND1_GABA
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   ... and 43 more
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | Species-specific cell types:
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | --------------------------------------------------------------------------------
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens        :   1 unique cell types
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |     • B_cells
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Macaca_mulatta      :   0 unique cell types
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Callithrix_jacchus  :   0 unique cell types
-2025-10-17 09:49:45 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Homo_sapiens: 60 cell types
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Macaca_mulatta: 58 cell types
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Callithrix_jacchus: 55 cell types
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | CONFIG SUMMARY
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Saved config to: conf/preprocess/build_dataset/overlap.yaml
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Total species: 3
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | CELL TYPE ANALYSIS
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Total unique cell types: 61
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Cell type overlap patterns:
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | --------------------------------------------------------------------------------
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   All 3 species                           :  52 cell types
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens + Macaca_mulatta           :   5 cell types
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens + Callithrix_jacchus       :   2 cell types
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Macaca_mulatta + Callithrix_jacchus     :   1 cell types
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens                            :   1 cell types
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Conserved cell types (n=52):
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | --------------------------------------------------------------------------------
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • AMY-SLEA-BNST_GABA
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • Astrocyte
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • BAM
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • BF_SKOR1_Glut
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • COP
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • Endo
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • Ependymal
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • GPe-NDB-SI_LHX6-LHX8-GBX1_GABA
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • GPe_MEIS2-SOX6_GABA
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • GPe_SOX6-CTXND1_GABA
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   ... and 42 more
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Species-specific cell types:
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | --------------------------------------------------------------------------------
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens        :   1 unique cell types
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |     • B_cells
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Macaca_mulatta      :   0 unique cell types
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Callithrix_jacchus  :   0 unique cell types
+2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
 ```
+
 
 </details>
 
@@ -506,7 +507,7 @@ Create a toy version for quick experiments:
 uv run python scripts/create_tiny_dataset.py \
   --zarr-root /scratch1/basal_ganglia_overlap/dataset.zarr/ \
   --output-root /scratch1/basal_ganglia_toy/dataset.zarr \
-  --samples-per-specie 100 \
+  --samples-per-specie 1000 \
   --species Homo_sapiens Macaca_mulatta Callithrix_jacchus \
   --index-dir /scratch1/basal_ganglia_overlap/index/ \
   --output-index-dir /scratch1/basal_ganglia_toy/index/ \
