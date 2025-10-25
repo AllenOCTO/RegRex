@@ -12,11 +12,11 @@ from enhancerdesigner.training.trainer import SequenceToFunctionTrainer
 class MockModel(torch.nn.Module):
     """Lightweight mock model for testing."""
 
-    def __init__(self, mode="single"):
+    def __init__(self, mode="single-species"):
         super().__init__()
         self.mode = mode
         self.dummy_param = torch.nn.Parameter(torch.randn(1))
-        if mode == "single":
+        if mode == "single-species":
             self.target_names = ["ct1", "ct2", "ct3"]
         else:
             self.target_names = {"human": ["ct1", "ct2"], "mouse": ["ctA", "ctB", "ctC"]}
@@ -27,7 +27,7 @@ class MockModel(torch.nn.Module):
         base = torch.rand(B, 10, 10) * self.dummy_param.abs()
         out = torch.nn.functional.softplus(base) + 1e-6
 
-        if self.mode == "single":
+        if self.mode == "single-species":
             return out
         return {"human": out, "mouse": out * 1.1}
 
@@ -35,7 +35,7 @@ class MockModel(torch.nn.Module):
 class MockDataLoader:
     """Lightweight mock data loader."""
 
-    def __init__(self, mode="single", num_batches=2):
+    def __init__(self, mode="single-species", num_batches=2):
         self.mode = mode
         self.num_batches = num_batches
 
@@ -44,7 +44,7 @@ class MockDataLoader:
 
     def __iter__(self):
         for _ in range(self.num_batches):
-            if self.mode == "single":
+            if self.mode == "single-species":
                 yield {
                     "seq": torch.randint(0, 5, (2, 100)),  # Smaller seq
                     "target": torch.randn(2, 10, 10).abs(),
@@ -70,7 +70,7 @@ class MockDataLoader:
 @pytest.fixture
 def single_trainer():
     """Single-species trainer setup."""
-    model = MockModel(mode="single")
+    model = MockModel(mode="single-species")
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
     loss_fn = PoissonLoss()
     return SequenceToFunctionTrainer(
@@ -78,7 +78,7 @@ def single_trainer():
         optimizer=optimizer,
         loss_fn=loss_fn,
         device=torch.device("cpu"),
-        mode="single",
+        mode="single-species",
         species_list=["Homo_sapiens"],
     )
 
@@ -86,7 +86,7 @@ def single_trainer():
 @pytest.fixture
 def multi_trainer():
     """Multi-species trainer setup."""
-    model = MockModel(mode="multi")
+    model = MockModel(mode="multi-species")
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
     loss_fn = PoissonLoss()
     return SequenceToFunctionTrainer(
@@ -94,7 +94,7 @@ def multi_trainer():
         optimizer=optimizer,
         loss_fn=loss_fn,
         device=torch.device("cpu"),
-        mode="multi",
+        mode="multi-species",
         species_list=["human", "mouse"],
     )
 
@@ -110,9 +110,9 @@ class TestInitialization:
     @pytest.mark.parametrize(
         "mode,species,model_mode",
         [
-            ("single", ["Homo_sapiens"], "single"),
-            ("multi", ["human", "mouse"], "multi"),
-            ("multi_all_heads", ["human", "mouse"], "multi"),
+            ("single-species", ["Homo_sapiens"], "single-species"),
+            ("multi-species", ["human", "mouse"], "multi-species"),
+            ("multi_all_heads", ["human", "mouse"], "multi-species"),
         ],
     )
     def test_valid_modes(self, mode, species, model_mode):
@@ -164,7 +164,7 @@ class TestTraining:
 
     def test_single_species_training(self, single_trainer):
         """Test basic single-species training works."""
-        loader = MockDataLoader(mode="single", num_batches=2)
+        loader = MockDataLoader(mode="single-species", num_batches=2)
 
         avg_loss, global_step = single_trainer.train_epoch(loader, epoch=1, log_interval=1)
 
@@ -174,7 +174,7 @@ class TestTraining:
 
     def test_multi_species_training(self, multi_trainer):
         """Test basic multi-species training works."""
-        loader = MockDataLoader(mode="multi", num_batches=2)
+        loader = MockDataLoader(mode="multi-species", num_batches=2)
 
         avg_loss, global_step = multi_trainer.train_epoch(loader, epoch=1, log_interval=1)
 
@@ -183,7 +183,7 @@ class TestTraining:
 
     def test_parameters_update(self, single_trainer):
         """Verify parameters actually change during training."""
-        loader = MockDataLoader(mode="single", num_batches=2)
+        loader = MockDataLoader(mode="single-species", num_batches=2)
 
         initial_params = [p.clone() for p in single_trainer.model.parameters()]
         single_trainer.train_epoch(loader, epoch=1)
@@ -197,7 +197,7 @@ class TestTraining:
 
     def test_global_step_tracking(self, single_trainer):
         """Verify global step increments correctly."""
-        loader = MockDataLoader(mode="single", num_batches=2)
+        loader = MockDataLoader(mode="single-species", num_batches=2)
 
         _, global_step = single_trainer.train_epoch(loader, epoch=1, global_step=10)
 
@@ -214,7 +214,7 @@ class TestValidation:
 
     def test_single_species_validation(self, single_trainer):
         """Test basic validation works."""
-        loader = MockDataLoader(mode="single", num_batches=2)
+        loader = MockDataLoader(mode="single-species", num_batches=2)
 
         val_loss = single_trainer.validate(loader, epoch=1)
 
@@ -223,7 +223,7 @@ class TestValidation:
 
     def test_no_gradient_updates(self, single_trainer):
         """Verify validation doesn't modify parameters."""
-        loader = MockDataLoader(mode="single", num_batches=2)
+        loader = MockDataLoader(mode="single-species", num_batches=2)
 
         initial_params = [p.clone() for p in single_trainer.model.parameters()]
         single_trainer.validate(loader, epoch=1)
@@ -233,7 +233,7 @@ class TestValidation:
 
     def test_multi_species_validation(self, multi_trainer):
         """Test multi-species validation works."""
-        loader = MockDataLoader(mode="multi", num_batches=2)
+        loader = MockDataLoader(mode="multi-species", num_batches=2)
 
         val_loss = multi_trainer.validate(loader, epoch=1)
 
@@ -301,7 +301,7 @@ class TestCheckpoints:
         )
 
         # Create new model and load
-        new_model = MockModel(mode="single")
+        new_model = MockModel(mode="single-species")
         checkpoint = torch.load(checkpoint_path)
         new_model.load_state_dict(checkpoint["model_state_dict"])
 
@@ -320,7 +320,7 @@ class TestEdgeCases:
 
     def test_mismatched_mode_and_model(self):
         """Verify error when mode doesn't match model output."""
-        model = MockModel(mode="multi")
+        model = MockModel(mode="multi-species")
         optimizer = torch.optim.Adam(model.parameters())
         loss_fn = PoissonLoss()
 
@@ -329,18 +329,18 @@ class TestEdgeCases:
             optimizer=optimizer,
             loss_fn=loss_fn,
             device=torch.device("cpu"),
-            mode="single",  # Wrong mode for multi model!
+            mode="single-species",  # Wrong mode for multi model!
             species_list=["human"],
         )
 
-        loader = MockDataLoader(mode="single", num_batches=1)
+        loader = MockDataLoader(mode="single-species", num_batches=1)
 
         with pytest.raises((KeyError, TypeError, AttributeError)):
             trainer.train_epoch(loader, epoch=1)
 
     def test_zero_learning_rate(self):
         """Verify zero LR doesn't update parameters."""
-        model = MockModel(mode="single")
+        model = MockModel(mode="single-species")
         optimizer = torch.optim.Adam(model.parameters(), lr=0.0)
         loss_fn = PoissonLoss()
 
@@ -349,11 +349,11 @@ class TestEdgeCases:
             optimizer=optimizer,
             loss_fn=loss_fn,
             device=torch.device("cpu"),
-            mode="single",
+            mode="single-species",
             species_list=["Homo_sapiens"],
         )
 
-        loader = MockDataLoader(mode="single", num_batches=2)
+        loader = MockDataLoader(mode="single-species", num_batches=2)
 
         initial_params = [p.clone() for p in model.parameters()]
         trainer.train_epoch(loader, epoch=1)
@@ -372,8 +372,8 @@ class TestIntegration:
 
     def test_full_training_workflow(self, tmp_path, single_trainer):
         """Test realistic train-validate-checkpoint loop."""
-        train_loader = MockDataLoader(mode="single", num_batches=3)
-        val_loader = MockDataLoader(mode="single", num_batches=2)
+        train_loader = MockDataLoader(mode="single-species", num_batches=3)
+        val_loader = MockDataLoader(mode="single-species", num_batches=2)
 
         best_val_loss = float("inf")
 

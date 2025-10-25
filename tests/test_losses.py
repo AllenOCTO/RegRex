@@ -360,13 +360,13 @@ class TestCreateLossFunction:
 
     def test_mode1_poisson(self):
         """Test Mode 1: single species with Poisson."""
-        loss_fn = create_loss_fn(loss_type="poisson", mode="single")
+        loss_fn = create_loss_fn(loss_type="poisson", mode="single-species")
 
         assert isinstance(loss_fn, PoissonLoss)
 
     def test_mode2_poisson(self):
         """Test Mode 2: multi species with Poisson."""
-        loss_fn = create_loss_fn(loss_type="poisson", mode="multi")
+        loss_fn = create_loss_fn(loss_type="poisson", mode="multi-species")
 
         assert isinstance(loss_fn, PoissonLoss)
 
@@ -399,7 +399,7 @@ class TestCreateLossFunction:
     def test_invalid_loss_type(self):
         """Test invalid loss type raises ValueError."""
         with pytest.raises(ValueError, match="Unknown loss_type"):
-            create_loss_fn(loss_type="invalid", mode="single")
+            create_loss_fn(loss_type="invalid", mode="single-species")
 
     def test_invalid_mode(self):
         """Test invalid mode raises ValueError."""
@@ -424,7 +424,7 @@ class TestCreateLossFunction:
 
     def test_mse_mode1(self):
         """Test MSE loss for Mode 1."""
-        loss_fn = create_loss_fn(loss_type="mse", mode="single")
+        loss_fn = create_loss_fn(loss_type="mse", mode="single-species")
         assert isinstance(loss_fn, MSELoss)
 
     def test_mse_mode3(self):
