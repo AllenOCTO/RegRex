@@ -1,10 +1,10 @@
-_target_: enhancerdesigner.data.zarr_dataset.create_single_specie_dataloader
+_target_: enhancerdesigner.data.lightning_datamodule.EnformerDataModule
 zarr_root: "/scratch1/basal_ganglia_toy/dataset.zarr"
 index_dir: "/scratch1/basal_ganglia_toy/index"
-sequence_length: 196608
+mode: single-species
+species: 
+  - Homo_sapiens
 batch_size: 2
 num_workers: 16
 drop_last: true
 pin_memory: true
-seed: ${seed}
-species: ${experiment.species}
