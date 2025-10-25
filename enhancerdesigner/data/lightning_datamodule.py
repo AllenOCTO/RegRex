@@ -1,0 +1,212 @@
+"""
+LightningDataModule for Enformer training.
+"""
+
+from pathlib import Path
+from typing import Literal
+
+import lightning as L
+from torch.utils.data import DataLoader
+
+from enhancerdesigner.data.zarr_dataset import (
+    MultiSpecieEpochSampler,
+    MultiSpecieRandomDataset,
+    SingleSpecieDataset,
+    collate_multispecies_random,
+)
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+
+class EnformerDataModule(L.LightningDataModule):
+    """
+    DataModule for both single-species and multi-species training.
+    """
+
+    def __init__(
+        self,
+        zarr_root: str | Path,
+        index_dir: str | Path,
+        mode: Literal["single-species", "multi-species"],
+        species: str | list[str],
+        batch_size: int = 16,
+        num_workers: int = 4,
+        pin_memory: bool = True,
+        drop_last: bool = False,
+        samples_per_specie: int | None = None,  # for multi-species random sampling
+        seed: int = 42,  # for multi-species random sampling
+    ):
+        super().__init__()
+        self.save_hyperparameters()
+
+        self.zarr_root = Path(zarr_root)
+        self.index_dir = Path(index_dir)
+        self.mode = mode
+        self.batch_size = batch_size
+        self.num_workers = num_workers
+        self.samples_per_specie = samples_per_specie
+        self.seed = seed
+        self.pin_memory = pin_memory
+        self.drop_last = drop_last
+
+        # Normalize species to list
+        if isinstance(species, str):
+            self.species = [species]
+        else:
+            self.species = species
+
+        self.train_dataset = None
+        self.val_dataset = None
+        self.test_dataset = None
+
+    def setup(self, stage: Literal["train", "val", "test", None] = None):
+        """
+        Create datasets for each split.
+        Called on every GPU in distributed training.
+        """
+        if stage == "train" or stage is None:
+            if self.mode == "single-species":
+                self.train_dataset = SingleSpecieDataset(
+                    zarr_root=self.zarr_root,
+                    index_dir=self.index_dir,
+                    split="train",
+                    species=self.species[0],
+                )
+                self.val_dataset = SingleSpecieDataset(
+                    zarr_root=self.zarr_root,
+                    index_dir=self.index_dir,
+                    split="val",
+                    species=self.species[0],
+                )
+            elif self.mode == "multi-species":
+                self.train_dataset = MultiSpecieRandomDataset(
+                    zarr_root=self.zarr_root,
+                    index_dir=self.index_dir,
+                    split="train",
+                    species_list=self.species,
+                    samples_per_specie=self.samples_per_specie,
+                    seed=self.seed,
+                )
+                self.val_dataset = MultiSpecieRandomDataset(
+                    zarr_root=self.zarr_root,
+                    index_dir=self.index_dir,
+                    split="val",
+                    species_list=self.species,
+                    samples_per_specie=None,
+                    seed=self.seed,
+                )
+            else:
+                msg = f"Unknown mode: {self.mode}"
+                logger.error(msg)
+                raise ValueError(msg)
+
+        if stage == "test" or stage is None:
+            if self.mode == "single-species":
+                self.test_dataset = SingleSpecieDataset(
+                    zarr_root=self.zarr_root,
+                    index_dir=self.index_dir,
+                    split="test",
+                    species=self.species[0],
+                )
+            elif self.mode == "multi-species":
+                self.test_dataset = MultiSpecieRandomDataset(
+                    zarr_root=self.zarr_root,
+                    index_dir=self.index_dir,
+                    split="test",
+                    species_list=self.species,
+                    samples_per_specie=None,
+                    seed=self.seed,
+                )
+            else:
+                msg = f"Unknown mode: {self.mode}"
+                logger.error(msg)
+                raise ValueError(msg)
+
+    def train_dataloader(self):
+        """Create train dataloader."""
+        if self.mode == "single-species":
+            return DataLoader(
+                self.train_dataset,
+                batch_size=self.batch_size,
+                shuffle=True,
+                num_workers=self.num_workers,
+                pin_memory=self.pin_memory,
+                drop_last=self.drop_last,
+                persistent_workers=(self.num_workers > 0),
+            )
+        elif self.mode == "multi-species":
+            # Use custom sampler to handle epoch tracking
+            sampler = MultiSpecieEpochSampler(self.train_dataset, shuffle=True)
+
+            return DataLoader(
+                self.train_dataset,
+                batch_size=self.batch_size,
+                sampler=sampler,
+                num_workers=self.num_workers,
+                pin_memory=self.pin_memory,
+                drop_last=self.drop_last,
+                persistent_workers=(self.num_workers > 0),
+                collate_fn=collate_multispecies_random,
+            )
+        else:
+            msg = f"Unknown mode: {self.mode}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+    def val_dataloader(self):
+        """Create validation dataloader."""
+        if self.mode == "single-species":
+            return DataLoader(
+                self.val_dataset,
+                batch_size=self.batch_size,
+                shuffle=False,
+                num_workers=self.num_workers,
+                pin_memory=self.pin_memory,
+                persistent_workers=(self.num_workers > 0),
+            )
+        elif self.mode == "multi-species":
+            return DataLoader(
+                self.val_dataset,
+                batch_size=self.batch_size,
+                shuffle=False,
+                num_workers=self.num_workers,
+                pin_memory=self.pin_memory,
+                persistent_workers=(self.num_workers > 0),
+                collate_fn=collate_multispecies_random,
+            )
+        else:
+            msg = f"Unknown mode: {self.mode}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+    def test_dataloader(self):
+        """Create test dataloader."""
+        if self.test_dataset is None:
+            return None
+
+        if self.mode == "single-species":
+            return DataLoader(
+                self.test_dataset,
+                batch_size=self.batch_size,
+                shuffle=False,
+                num_workers=self.num_workers,
+                pin_memory=self.pin_memory,
+                persistent_workers=(self.num_workers > 0),
+            )
+        elif self.mode == "multi-species":
+            sampler = MultiSpecieEpochSampler(self.test_dataset, shuffle=False)
+
+            return DataLoader(
+                self.test_dataset,
+                batch_size=self.batch_size,
+                sampler=sampler,
+                num_workers=self.num_workers,
+                pin_memory=self.pin_memory,
+                persistent_workers=(self.num_workers > 0),
+                collate_fn=collate_multispecies_random,
+            )
+        else:
+            msg = f"Unknown mode: {self.mode}"
+            logger.error(msg)
+            raise ValueError(msg)

@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import zarr
-from torch.utils.data import DataLoader, Dataset, DistributedSampler
+from torch.utils.data import Dataset, Sampler
 
 from enhancerdesigner.utils.logger import setup_logger
 
@@ -67,7 +67,7 @@ def build_celltype_union_mapping(zarr_root: Path, species_list: list[str]) -> di
 
 
 # ==============================================================================
-# MODE 1: Single Species Dataset (with similarity)
+# Single species dataset
 # ==============================================================================
 # this is used to either train the single species baseline
 class SingleSpecieDataset(Dataset):
@@ -180,8 +180,7 @@ class MultiSpecieRandomDataset(Dataset):
         split: str,
         species_list: list[str],
         samples_per_specie: int | None = None,
-        seed: int = 42,  # necessary for DDP to have same indices across ranks
-        epoch: int = 0,  # epoch number to offset random seed
+        seed: int = 42,
     ):
         """
         Args:
@@ -196,6 +195,8 @@ class MultiSpecieRandomDataset(Dataset):
         self.index_dir = Path(index_dir)
         self.split = split
         self.species_list = species_list
+        self.seed = seed
+        self.epoch = 0
 
         # Create a SingleSpecieDataset for each species
         self.datasets = {}
@@ -224,34 +225,85 @@ class MultiSpecieRandomDataset(Dataset):
             logger.info(f"[{split}] Using custom samples_per_specie: {self.samples_per_specie}")
 
         # Log dataset composition
-        logger.info(f"[{split}] Multi-species random dataset:")
+        logger.info(f"[{split}] Multi-species dataset:")
         for species in species_list:
             logger.info(f"  {species}: {self.dataset_sizes[species]:,} samples")
         logger.info(f"  Epoch length: {self.samples_per_specie:,} samples per species")
 
-        # Pre-generate random indices for each species (refreshed each epoch)
-        self.seed = seed
-        self.epoch = epoch
-        self._refresh_indices()
+        # Generate the per epoch indices for each species
+        self._generate_epoch_indices()
 
-    def _refresh_indices(self):
-        """Generate new random sampling indices for each species."""
-        rng = np.random.RandomState(self.seed + self.epoch)
+    def _generate_epoch_indices(self):
+        """
+        Generate random sampling indices for the current epoch.
+
+        Creates balanced sampling across species by selecting `samples_per_specie`
+        sequences from each species. This ensures:
+
+        (1) equal representation from all species per epoch,
+        (2) full data coverage: Over multiple epochs, all sequences are seen,
+        (3) DDP consistency: Deterministic sampling synchronized across all GPUs
+
+        Sampling Strategy
+        -----------------
+        - If N_species >= samples_per_specie: Sample WITHOUT replacement (preferred)
+        - If N_species < samples_per_specie: Sample WITH replacement (over-sampling)
+
+        Example
+        -------
+        Given:
+            - Species A: 1000 samples
+            - Species B: 800 samples
+            - Species C: 1200 samples
+            - samples_per_specie: 800 (minimum)
+
+        Result per epoch:
+            - Species A: 800 random samples (without replacement)
+            - Species B: all 800 samples
+            - Species C: 800 random samples (without replacement)
+
+        After ~2 epochs: All data from A and C seen; B seen twice
+        """
+        # Use epoch-specific seed for reproducibility across DDP ranks
+        rng = np.random.default_rng(self.seed + self.epoch)
+
         self.sampling_indices = {}
 
         for species in self.species_list:
-            # Sample with replacement if needed (when samples_per_specie > dataset size)
-            indices = rng.choice(
-                self.dataset_sizes[species],
-                size=self.samples_per_specie,
-                replace=(self.samples_per_specie > self.dataset_sizes[species]),
-            )
+            dataset_size = self.dataset_sizes[species]
+
+            if self.samples_per_specie <= dataset_size:
+                # Sample WITHOUT replacement (preferred)
+                indices = rng.choice(
+                    dataset_size,
+                    size=self.samples_per_specie,
+                    replace=False,
+                )
+            else:
+                # Sample WITH replacement if needed
+                indices = rng.choice(
+                    dataset_size,
+                    size=self.samples_per_specie,
+                    replace=True,
+                )
+                if self.epoch == 0:  # Only warn once
+                    logger.warning(
+                        f"[{species}] Only {dataset_size} samples available, "
+                        f"but sampling {self.samples_per_specie} (with replacement)"
+                    )
+
             self.sampling_indices[species] = indices
 
+        logger.debug(f"[{self.split}] Generated sampling indices for epoch {self.epoch}")
+
     def set_epoch(self, epoch: int):
-        """This needs to be called at the start of each epoch to refresh indices."""
+        """Set the epoch number and regenerate sampling indices.
+
+        This is called automatically by Lightning's DistributedSampler in DDP,
+        or by our custom sampler in single-GPU training."""
         self.epoch = epoch
-        self._refresh_indices()
+        self._generate_epoch_indices()
+        logger.info(f"[{self.split}] Set epoch={epoch}, regenerated sampling indices")
 
     def __len__(self):
         """Length is samples_per_specie (not total across all species)."""
@@ -284,9 +336,47 @@ class MultiSpecieRandomDataset(Dataset):
 
 
 # ==============================================================================
-# Collate functions
+# Custom sampler for epoch tracking
 # ==============================================================================
-def collate_multispecie_random(batch_list):
+class MultiSpecieEpochSampler(Sampler):
+    """
+    Sampler that propagates epoch changes to the dataset.
+
+    In DDP, Lightning will wrap this with DistributedSampler automatically,
+    which will call set_epoch() on this sampler, which then propagates to the dataset.
+    """
+
+    def __init__(self, dataset: MultiSpecieRandomDataset, shuffle: bool = True):
+        self.dataset = dataset
+        self.shuffle = shuffle
+        self.epoch = 0
+
+    def __iter__(self):
+        # Update dataset's epoch before iteration
+        self.dataset.set_epoch(self.epoch)
+
+        indices = list(range(len(self.dataset)))
+
+        if self.shuffle:
+            # Shuffle the order in which we access the pre-sampled indices
+            g = torch.Generator()
+            g.manual_seed(self.epoch)
+            indices = torch.randperm(len(self.dataset), generator=g).tolist()
+
+        return iter(indices)
+
+    def __len__(self):
+        return len(self.dataset)
+
+    def set_epoch(self, epoch: int):
+        """Called by Lightning's DistributedSampler in DDP."""
+        self.epoch = epoch
+
+
+# ==============================================================================
+# Custom collate functions
+# ==============================================================================
+def collate_multispecies_random(batch_list):
     """
     Custom collate function for multi-species random batches.
 
@@ -334,128 +424,3 @@ def collate_multispecie_random(batch_list):
         bundled_batch[species] = specie_batch
 
     return bundled_batch
-
-
-# ==============================================================================
-# DataLoader Factory Functions
-# ==============================================================================
-def create_single_specie_dataloader(
-    zarr_root: Path,
-    index_dir: Path,
-    split: str,
-    species: str,
-    batch_size: int,
-    num_workers: int = 4,
-    shuffle: bool = True,
-    ddp: bool = False,
-    rank: int = 0,
-    world_size: int = 1,
-    drop_last: bool = False,
-    pin_memory: bool = True,
-):
-    """Create single-species dataloader."""
-    dataset = SingleSpecieDataset(
-        zarr_root=zarr_root,
-        index_dir=index_dir,
-        split=split,
-        species=species,
-    )
-
-    sampler = None
-    if ddp:
-        sampler = DistributedSampler(
-            dataset,
-            num_replicas=world_size,
-            rank=rank,
-            shuffle=(shuffle and split == "train"),
-            drop_last=drop_last,
-        )
-        shuffle = False
-
-    loader = DataLoader(
-        dataset,
-        batch_size=batch_size,
-        shuffle=shuffle,
-        sampler=sampler,
-        num_workers=num_workers,
-        pin_memory=pin_memory,
-        persistent_workers=(num_workers > 0),
-    )
-
-    loader.species = species
-    loader.similarity_species = dataset.similarity_species
-    loader.celltype_names = dataset.celltype_names
-
-    return loader
-
-
-def create_multispecie_random_dataloader(
-    zarr_root: Path,
-    index_dir: Path,
-    split: str,
-    species_list: list[str],
-    batch_size: int,
-    samples_per_specie: int | None = None,
-    num_workers: int = 4,
-    shuffle: bool = True,
-    ddp: bool = False,
-    rank: int = 0,
-    world_size: int = 1,
-    seed: int = 42,
-    pin_memory: bool = True,
-    drop_last: bool = False,
-):
-    """
-    Create multi-species random dataloader.
-
-    Args:
-        samples_per_specie: Number of samples per species per epoch.
-                          If None, uses smallest dataset size.
-        Other args same as single-species loader.
-
-    Returns:
-        DataLoader that yields bundled batches:
-        {
-            specie1: {seq: (B,L), target: (B,D,C), ...},
-            specie2: {seq: (B,L), target: (B,D,C), ...},
-            ...
-        }
-    """
-    dataset = MultiSpecieRandomDataset(
-        zarr_root=zarr_root,
-        index_dir=index_dir,
-        split=split,
-        species_list=species_list,
-        samples_per_specie=samples_per_specie,
-        seed=seed,
-    )
-
-    sampler = None
-    if ddp:
-        sampler = DistributedSampler(
-            dataset,
-            num_replicas=world_size,
-            rank=rank,
-            shuffle=(shuffle and split == "train"),
-            drop_last=drop_last,
-            seed=seed,
-        )
-        shuffle = False
-
-    loader = DataLoader(
-        dataset,
-        batch_size=batch_size,
-        shuffle=shuffle,
-        sampler=sampler,
-        num_workers=num_workers,
-        pin_memory=pin_memory,
-        persistent_workers=(num_workers > 0),
-        collate_fn=collate_multispecie_random,  # Custom collate!
-    )
-
-    # Attach metadata
-    loader.species_list = species_list
-    loader.dataset_sizes = dataset.dataset_sizes
-    loader.celltype_names = dataset.celltype_names
-
-    return loader
