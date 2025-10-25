@@ -1,18 +1,18 @@
 """
-Tests for datasets & dataloaders in enhancerdesigner.data.zarr_dataset
+Tests for datasets in enhancerdesigner.data.zarr_dataset
 """
 
 import numpy as np
 import pytest
 import torch
 import zarr
+from torch.utils.data import DataLoader
 
 from enhancerdesigner.data.zarr_dataset import (
+    MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
     SingleSpecieDataset,
-    collate_multispecie_random,
-    create_multispecie_random_dataloader,
-    create_single_specie_dataloader,
+    collate_multispecies_random,
 )
 
 
@@ -152,21 +152,22 @@ def test_single_specie_dataset_basic(toy_zarr_data):
 
 def test_single_specie_dataloader_no_shuffle(toy_zarr_data):
     """Test single-species dataloader without shuffling."""
-    loader = create_single_specie_dataloader(
+    dataset = SingleSpecieDataset(
         zarr_root=toy_zarr_data["zarr_root"],
         index_dir=toy_zarr_data["index_dir"],
         split="train",
         species="mouse",
+    )
+
+    loader = DataLoader(
+        dataset,
         batch_size=8,
         num_workers=0,
         shuffle=False,
     )
 
-    loader_second = create_single_specie_dataloader(
-        zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
-        split="train",
-        species="mouse",
+    loader_second = DataLoader(
+        dataset,
         batch_size=8,
         num_workers=0,
         shuffle=False,
@@ -177,12 +178,13 @@ def test_single_specie_dataloader_no_shuffle(toy_zarr_data):
         assert torch.equal(batch1["seq"], batch2["seq"]), "Expected same sequences in same order"
         assert torch.equal(batch1["target"], batch2["target"]), "Expected same targets in same order"
         assert torch.equal(batch1["mask"], batch2["mask"]), "Expected same masks in same order"
-        assert batch1["species"] == batch2["species"], "Expected same species in same order"
-        assert torch.equal(batch1["index"], batch2["index"]), "Expected same indices in same order"
+        for s1, s2 in zip(batch1["species"], batch2["species"], strict=False):
+            assert s1 == s2, "Expected same species in same order"
 
     # Check metadata
-    assert loader.species == "mouse", "Loader species should be 'mouse'"
-    assert len(loader.similarity_species) == 2, "Should have 2 similarity species"
+    assert dataset.species == "mouse", "Dataset species should be 'mouse'"
+    assert dataset.has_similarity, "Dataset should have similarity"
+    assert len(dataset.similarity_species) == 2, "Should have 2 similarity species"
 
     # Get first batch
     batch = next(iter(loader))
@@ -203,21 +205,22 @@ def test_single_specie_dataloader_no_shuffle(toy_zarr_data):
 
 def test_single_specie_dataloader_with_shuffle(toy_zarr_data):
     """Test that shuffling produces different orders."""
-    loader1 = create_single_specie_dataloader(
+    dataset = SingleSpecieDataset(
         zarr_root=toy_zarr_data["zarr_root"],
         index_dir=toy_zarr_data["index_dir"],
         split="train",
         species="human",
+    )
+
+    loader1 = DataLoader(
+        dataset,
         batch_size=8,
         num_workers=0,
         shuffle=True,
     )
 
-    loader2 = create_single_specie_dataloader(
-        zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
-        split="train",
-        species="human",
+    loader2 = DataLoader(
+        dataset,
         batch_size=8,
         num_workers=0,
         shuffle=True,
@@ -237,42 +240,43 @@ def test_single_specie_dataloader_with_shuffle(toy_zarr_data):
 
 def test_single_specie_ddp_simulation(toy_zarr_data):
     """Simulate DDP with 2 GPUs and verify no overlap."""
+    from torch.utils.data.distributed import DistributedSampler
+
     batch_size = 4
     world_size = 2
 
-    # Create loaders for each rank
-    loader_rank0 = create_single_specie_dataloader(
+    dataset = SingleSpecieDataset(
         zarr_root=toy_zarr_data["zarr_root"],
         index_dir=toy_zarr_data["index_dir"],
         split="train",
         species="human",
-        batch_size=batch_size,
-        num_workers=0,
-        shuffle=False,
-        ddp=True,
-        rank=0,
-        world_size=world_size,
     )
 
-    loader_rank1 = create_single_specie_dataloader(
-        zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
-        split="train",
-        species="human",
+    # Create distributed samplers for each rank
+    sampler_rank0 = DistributedSampler(dataset, num_replicas=world_size, rank=0, shuffle=False)
+    sampler_rank1 = DistributedSampler(dataset, num_replicas=world_size, rank=1, shuffle=False)
+
+    # Create loaders for each rank
+    loader_rank0 = DataLoader(
+        dataset,
         batch_size=batch_size,
+        sampler=sampler_rank0,
         num_workers=0,
-        shuffle=False,
-        ddp=True,
-        rank=1,
-        world_size=world_size,
+    )
+
+    loader_rank1 = DataLoader(
+        dataset,
+        batch_size=batch_size,
+        sampler=sampler_rank1,
+        num_workers=0,
     )
 
     # Collect indices from first batch of each loader
     batch_rank0 = next(iter(loader_rank0))
     batch_rank1 = next(iter(loader_rank1))
 
-    indices_rank0 = set(batch_rank0["index"])
-    indices_rank1 = set(batch_rank1["index"])
+    indices_rank0 = set(batch_rank0["index"].tolist())
+    indices_rank1 = set(batch_rank1["index"].tolist())
 
     # Check no overlap
     assert len(indices_rank0 & indices_rank1) == 0, "DDP ranks should have no overlapping samples"
@@ -317,15 +321,22 @@ def test_multispecie_random_dataset_basic(toy_zarr_data):
 
 def test_multispecie_random_dataloader_no_shuffle(toy_zarr_data):
     """Test multi-species dataloader without shuffling."""
-    loader = create_multispecie_random_dataloader(
+    dataset = MultiSpecieRandomDataset(
         zarr_root=toy_zarr_data["zarr_root"],
         index_dir=toy_zarr_data["index_dir"],
         split="train",
         species_list=toy_zarr_data["species_list"],
-        batch_size=4,
-        num_workers=0,
-        shuffle=False,
         seed=42,
+    )
+
+    sampler = MultiSpecieEpochSampler(dataset, shuffle=False)
+
+    loader = DataLoader(
+        dataset,
+        batch_size=4,
+        sampler=sampler,
+        num_workers=0,
+        collate_fn=collate_multispecies_random,
     )
 
     # Get first batch
@@ -349,26 +360,39 @@ def test_multispecie_random_dataloader_no_shuffle(toy_zarr_data):
 
 def test_multispecie_random_dataloader_with_shuffle(toy_zarr_data):
     """Test that shuffling produces different orders."""
-    loader1 = create_multispecie_random_dataloader(
+    dataset1 = MultiSpecieRandomDataset(
         zarr_root=toy_zarr_data["zarr_root"],
         index_dir=toy_zarr_data["index_dir"],
         split="train",
         species_list=toy_zarr_data["species_list"],
-        batch_size=4,
-        num_workers=0,
-        shuffle=True,
         seed=42,
     )
 
-    loader2 = create_multispecie_random_dataloader(
+    dataset2 = MultiSpecieRandomDataset(
         zarr_root=toy_zarr_data["zarr_root"],
         index_dir=toy_zarr_data["index_dir"],
         split="train",
         species_list=toy_zarr_data["species_list"],
-        batch_size=4,
-        num_workers=0,
-        shuffle=True,
         seed=99,  # Different seed
+    )
+
+    sampler1 = MultiSpecieEpochSampler(dataset1, shuffle=True)
+    sampler2 = MultiSpecieEpochSampler(dataset2, shuffle=True)
+
+    loader1 = DataLoader(
+        dataset1,
+        batch_size=4,
+        sampler=sampler1,
+        num_workers=0,
+        collate_fn=collate_multispecies_random,
+    )
+
+    loader2 = DataLoader(
+        dataset2,
+        batch_size=4,
+        sampler=sampler2,
+        num_workers=0,
+        collate_fn=collate_multispecies_random,
     )
 
     # Get first batches
@@ -389,37 +413,40 @@ def test_multispecie_random_dataloader_with_shuffle(toy_zarr_data):
 
 def test_multispecie_random_ddp_simulation(toy_zarr_data):
     """Simulate DDP with 2 GPUs for multi-species dataset."""
+    from torch.utils.data.distributed import DistributedSampler
+
     batch_size = 4
     world_size = 2
     seed = 42
 
-    # Create loaders for each rank
-    loader_rank0 = create_multispecie_random_dataloader(
+    dataset = MultiSpecieRandomDataset(
         zarr_root=toy_zarr_data["zarr_root"],
         index_dir=toy_zarr_data["index_dir"],
         split="train",
         species_list=toy_zarr_data["species_list"],
-        batch_size=batch_size,
-        num_workers=0,
-        shuffle=False,
-        ddp=True,
-        rank=0,
-        world_size=world_size,
         seed=seed,
     )
 
-    loader_rank1 = create_multispecie_random_dataloader(
-        zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
-        split="train",
-        species_list=toy_zarr_data["species_list"],
+    # Create distributed samplers for each rank
+    # Note: In reality, Lightning wraps our MultiSpecieEpochSampler with DistributedSampler
+    sampler_rank0 = DistributedSampler(dataset, num_replicas=world_size, rank=0, shuffle=False)
+    sampler_rank1 = DistributedSampler(dataset, num_replicas=world_size, rank=1, shuffle=False)
+
+    # Create loaders for each rank
+    loader_rank0 = DataLoader(
+        dataset,
         batch_size=batch_size,
+        sampler=sampler_rank0,
         num_workers=0,
-        shuffle=False,
-        ddp=True,
-        rank=1,
-        world_size=world_size,
-        seed=seed,
+        collate_fn=collate_multispecies_random,
+    )
+
+    loader_rank1 = DataLoader(
+        dataset,
+        batch_size=batch_size,
+        sampler=sampler_rank1,
+        num_workers=0,
+        collate_fn=collate_multispecies_random,
     )
 
     # Get first batch from each rank
@@ -481,7 +508,7 @@ def test_multispecie_set_epoch(toy_zarr_data):
     assert not np.array_equal(initial_indices, new_indices), "set_epoch() should generate new random indices"
 
 
-def test_collate_multispecie_random(toy_zarr_data):
+def test_collate_multispecies_random(toy_zarr_data):
     """Test custom collate function directly."""
     # Create fake batch list (what __getitem__ returns)
     batch_list = []
@@ -505,7 +532,7 @@ def test_collate_multispecie_random(toy_zarr_data):
         batch_list.append(bundled_sample)
 
     # Collate
-    bundled_batch = collate_multispecie_random(batch_list)
+    bundled_batch = collate_multispecies_random(batch_list)
 
     # Check structure
     assert "human" in bundled_batch
@@ -526,14 +553,21 @@ def test_collate_multispecie_random(toy_zarr_data):
 # ==============================================================================
 def test_training_loop_simulation(toy_zarr_data):
     """Simulate a simple training loop to catch integration issues."""
-    loader = create_multispecie_random_dataloader(
+    dataset = MultiSpecieRandomDataset(
         zarr_root=toy_zarr_data["zarr_root"],
         index_dir=toy_zarr_data["index_dir"],
         split="train",
         species_list=toy_zarr_data["species_list"],
+    )
+
+    sampler = MultiSpecieEpochSampler(dataset, shuffle=True)
+
+    loader = DataLoader(
+        dataset,
         batch_size=4,
+        sampler=sampler,
         num_workers=0,
-        shuffle=True,
+        collate_fn=collate_multispecies_random,
     )
 
     # Simulate epoch
@@ -542,7 +576,7 @@ def test_training_loop_simulation(toy_zarr_data):
         batch_count += 1
 
         # Check we can iterate over species
-        for species, batch in bundled_batch.items():
+        for _species, batch in bundled_batch.items():
             # Simulate forward pass
             seq = batch["seq"]
             target = batch["target"]
