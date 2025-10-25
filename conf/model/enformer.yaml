@@ -1,5 +1,6 @@
 target_length: 896
-dim: 1536
+dim: 1536 # sequence length = dim * bins = 1_536 * 128 = 196_608
+dim_divisible_by: 128
 depth: 11
 heads: 8
 attn_dim_key: 64
@@ -8,5 +9,4 @@ attn_dropout: 0.05
 pos_dropout: 0.01
 use_convnext: false
 num_downsamples: 7
-dim_divisible_by: 128
 use_tf_gamma: false
