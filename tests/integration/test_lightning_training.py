@@ -10,11 +10,7 @@ import pytest
 import torch
 
 from enhancerdesigner.data.lightning_datamodule import EnformerDataModule
-from enhancerdesigner.models.ligthning_enformer import EnformerLightningModule
-
-# ============================================================================
-# Mock Components
-# ============================================================================
+from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
 
 
 class MockEnformerModel(torch.nn.Module):
@@ -47,8 +43,6 @@ class MockEnformerModel(torch.nn.Module):
 
 
 class MockSingleSpecieDataset:
-    """Mock single-species dataset."""
-
     def __init__(self, zarr_root, index_dir, split, species):
         self.zarr_root = zarr_root
         self.index_dir = index_dir
@@ -68,8 +62,6 @@ class MockSingleSpecieDataset:
 
 
 class MockMultiSpecieRandomDataset:
-    """Mock multi-species random dataset."""
-
     def __init__(self, zarr_root, index_dir, split, species_list, samples_per_specie=None, seed=42):
         self.zarr_root = zarr_root
         self.index_dir = index_dir
@@ -99,8 +91,6 @@ class MockMultiSpecieRandomDataset:
 
 
 class MockMultiSpecieEpochSampler:
-    """Mock sampler for multi-species."""
-
     def __init__(self, dataset, shuffle=False):
         self.dataset = dataset
         self.shuffle = shuffle
@@ -113,7 +103,6 @@ class MockMultiSpecieEpochSampler:
 
 
 def mock_collate_multispecies_random(batch):
-    """Mock collate function that groups by species."""
     # Group by species
     batch_dict = {}
     for item in batch:
@@ -134,14 +123,8 @@ def mock_collate_multispecies_random(batch):
     return batch_dict
 
 
-# ============================================================================
-# Fixtures
-# ============================================================================
-
-
 @pytest.fixture
 def temp_paths():
-    """Create temporary paths for testing."""
     with tempfile.TemporaryDirectory() as tmpdir:
         zarr_root = Path(tmpdir) / "zarr"
         index_dir = Path(tmpdir) / "index"
@@ -152,9 +135,8 @@ def temp_paths():
 
 @pytest.fixture(autouse=True)
 def mock_all_components(monkeypatch):
-    """Automatically mock all components."""
     monkeypatch.setattr(
-        "enhancerdesigner.models.ligthning_enformer.create_model",
+        "enhancerdesigner.models.lightning_enformer.create_model",
         lambda species_list, target_names, **kwargs: MockEnformerModel(species_list, target_names),
     )
     monkeypatch.setattr(
@@ -175,16 +157,8 @@ def mock_all_components(monkeypatch):
     )
 
 
-# ============================================================================
-# Integration Tests: Single Species
-# ============================================================================
-
-
 class TestSingleSpeciesIntegration:
-    """Integration tests for single-species training."""
-
     def test_complete_training_loop(self, temp_paths):
-        """Test complete single-species training loop."""
         zarr_root, index_dir = temp_paths
 
         # Create datamodule
@@ -234,7 +208,6 @@ class TestSingleSpeciesIntegration:
         assert trainer.current_epoch == 2
 
     def test_training_with_validation(self, temp_paths):
-        """Test training with validation step."""
         zarr_root, index_dir = temp_paths
 
         datamodule = EnformerDataModule(
@@ -280,7 +253,6 @@ class TestSingleSpeciesIntegration:
         assert trainer.current_epoch == 1
 
     def test_training_updates_parameters(self, temp_paths):
-        """Test that training actually updates model parameters."""
         zarr_root, index_dir = temp_paths
 
         datamodule = EnformerDataModule(
@@ -332,7 +304,6 @@ class TestSingleSpeciesIntegration:
         assert changed, "Parameters should be updated during training"
 
     def test_checkpoint_saving(self, temp_paths):
-        """Test checkpoint saving during training."""
         zarr_root, index_dir = temp_paths
 
         datamodule = EnformerDataModule(
@@ -389,16 +360,8 @@ class TestSingleSpeciesIntegration:
         assert len(checkpoints) > 0
 
 
-# ============================================================================
-# Integration Tests: Multi Species
-# ============================================================================
-
-
 class TestMultiSpeciesIntegration:
-    """Integration tests for multi-species training."""
-
     def test_complete_training_loop(self, temp_paths):
-        """Test complete multi-species training loop."""
         zarr_root, index_dir = temp_paths
 
         datamodule = EnformerDataModule(
@@ -442,7 +405,6 @@ class TestMultiSpeciesIntegration:
         assert trainer.current_epoch == 2
 
     def test_multi_species_validation(self, temp_paths):
-        """Test multi-species training with validation."""
         zarr_root, index_dir = temp_paths
 
         datamodule = EnformerDataModule(
@@ -486,16 +448,8 @@ class TestMultiSpeciesIntegration:
         assert trainer.current_epoch == 1
 
 
-# ============================================================================
-# Integration Tests: Edge Cases
-# ============================================================================
-
-
 class TestIntegrationEdgeCases:
-    """Test edge cases in integration."""
-
     def test_small_batch_size(self, temp_paths):
-        """Test training with batch size 1."""
         zarr_root, index_dir = temp_paths
 
         datamodule = EnformerDataModule(
@@ -538,7 +492,6 @@ class TestIntegrationEdgeCases:
         trainer.fit(model, datamodule)
 
     def test_fast_dev_run(self, temp_paths):
-        """Test Lightning's fast_dev_run for sanity check."""
         zarr_root, index_dir = temp_paths
 
         datamodule = EnformerDataModule(

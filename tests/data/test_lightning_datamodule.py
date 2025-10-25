@@ -11,10 +11,6 @@ from torch.utils.data import DataLoader
 
 from enhancerdesigner.data.lightning_datamodule import EnformerDataModule
 
-# ============================================================================
-# Mock Datasets
-# ============================================================================
-
 
 class MockSingleSpecieDataset:
     """Mock single-species dataset."""
@@ -88,11 +84,6 @@ def mock_collate_multispecies_random(batch):
     return batch
 
 
-# ============================================================================
-# Fixtures
-# ============================================================================
-
-
 @pytest.fixture
 def temp_paths():
     """Create temporary paths for testing."""
@@ -123,11 +114,6 @@ def mock_datasets(monkeypatch):
         "enhancerdesigner.data.lightning_datamodule.collate_multispecies_random",
         mock_collate_multispecies_random,
     )
-
-
-# ============================================================================
-# Tests: Initialization
-# ============================================================================
 
 
 class TestInitialization:
@@ -223,11 +209,6 @@ class TestInitialization:
         assert datamodule.drop_last is True
         assert datamodule.samples_per_specie == 100
         assert datamodule.seed == 123
-
-
-# ============================================================================
-# Tests: Setup
-# ============================================================================
 
 
 class TestSetup:
@@ -347,11 +328,6 @@ class TestSetup:
 
         with pytest.raises(ValueError, match="Unknown mode"):
             datamodule.setup(stage="train")
-
-
-# ============================================================================
-# Tests: DataLoaders
-# ============================================================================
 
 
 class TestDataLoaders:
@@ -519,11 +495,6 @@ class TestDataLoaders:
         assert train_loader_no_workers.persistent_workers is False
 
 
-# ============================================================================
-# Tests: Hyperparameters
-# ============================================================================
-
-
 class TestHyperparameters:
     """Test hyperparameter saving."""
 
@@ -570,11 +541,6 @@ class TestHyperparameters:
         assert hparams.drop_last is True
         assert hparams.samples_per_specie == 100
         assert hparams.seed == 999
-
-
-# ============================================================================
-# Tests: Edge Cases
-# ============================================================================
 
 
 class TestEdgeCases:

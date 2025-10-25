@@ -6,7 +6,7 @@ import hydra
 import lightning as L
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
-from enhancerdesigner.models.ligthning_enformer import EnformerLightningModule
+from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)

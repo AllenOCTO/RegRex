@@ -16,9 +16,6 @@ from enhancerdesigner.data.zarr_dataset import (
 )
 
 
-# ==============================================================================
-# Fixtures: Create toy datasets
-# ==============================================================================
 @pytest.fixture
 def toy_zarr_data(tmp_path):
     """
@@ -112,9 +109,6 @@ def toy_zarr_data(tmp_path):
     }
 
 
-# ==============================================================================
-# Tests: SingleSpecieDataset
-# ==============================================================================
 def test_single_specie_dataset_basic(toy_zarr_data):
     """Test basic SingleSpecieDataset functionality."""
     dataset = SingleSpecieDataset(
@@ -284,11 +278,6 @@ def test_single_specie_ddp_simulation(toy_zarr_data):
     # Check each rank gets batch_size samples
     assert len(indices_rank0) == batch_size
     assert len(indices_rank1) == batch_size
-
-
-# ==============================================================================
-# Tests: MultiSpecieRandomDataset
-# ==============================================================================
 
 
 def test_multispecie_random_dataset_basic(toy_zarr_data):
@@ -548,9 +537,6 @@ def test_collate_multispecies_random(toy_zarr_data):
     assert len(bundled_batch["human"]["index"]) == 4
 
 
-# ==============================================================================
-# Integration test
-# ==============================================================================
 def test_training_loop_simulation(toy_zarr_data):
     """Simulate a simple training loop to catch integration issues."""
     dataset = MultiSpecieRandomDataset(
