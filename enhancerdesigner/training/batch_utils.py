@@ -69,6 +69,7 @@ def process_multi_batch(
         if output.size(1) < target.size(1):
             target, mask = center_crop_target(target, mask, output.size(1))
 
+        mask = mask.bool()
         losses[species] = loss_fn(output[mask], target[mask])
         outputs[species] = output
         targets[species] = target
