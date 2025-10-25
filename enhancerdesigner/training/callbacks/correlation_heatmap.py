@@ -82,7 +82,9 @@ class CorrelationHeatmapCallback(L.Callback):
 
         # Create subplots
         n_species = len(species_correlations)
-        fig, axes = plt.subplots(1, n_species, figsize=(6 * n_species, 8))
+        # get the maximum number of cell types across species
+        max_celltypes = max(len(corr_dict) for corr_dict in species_correlations.values())
+        fig, axes = plt.subplots(1, n_species, figsize=(6 * n_species, max(10, max_celltypes * 0.3)))
         if n_species == 1:
             axes = [axes]
 
