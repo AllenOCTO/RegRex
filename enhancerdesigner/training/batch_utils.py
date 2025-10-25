@@ -1,0 +1,142 @@
+"""
+Training utilities for batch processing and logging.
+"""
+
+import torch
+
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+
+def center_crop_target(target: torch.Tensor, mask: torch.Tensor, output_length: int):
+    """Center crop target and mask to match output length."""
+    target_center = target.size(1) // 2
+    half_output_len = output_length // 2
+    start = target_center - half_output_len
+    end = target_center + half_output_len
+    return target[:, start:end, :], mask[:, start:end, :]
+
+
+def process_single_batch(
+    batch: dict[str, torch.Tensor],
+    model: torch.nn.Module,
+    loss_fn,
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Process a single-species batch."""
+    seq = batch["seq"].to(device, non_blocking=True)  # B (batch), L (seq len), C (n cell types)
+    target = batch["target"].to(device, non_blocking=True)  # B, L, C
+    mask = batch["mask"].to(device, non_blocking=True)  # B, L, C
+
+    output = model(seq)
+
+    # Center crop if needed
+    if output.size(1) < target.size(1):
+        target, mask = center_crop_target(target, mask, output.size(1))
+
+    # make mask a boolean mask
+    mask = mask.bool()
+    loss = loss_fn(output[mask], target[mask])
+    return loss, output, target, mask
+
+
+def process_multi_batch(
+    batch_dict: dict[str, dict[str, torch.Tensor]],
+    model: torch.nn.Module,
+    loss_fn,
+    device: torch.device,
+    species_list: list[str],
+) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor]]:
+    """Process a multi-species batch."""
+    losses = {}
+    outputs = {}
+    targets = {}
+    masks = {}
+
+    for species in species_list:
+        if species not in batch_dict:
+            continue
+
+        batch = batch_dict[species]
+        seq = batch["seq"].to(device, non_blocking=True)
+        target = batch["target"].to(device, non_blocking=True)
+        mask = batch["mask"].to(device, non_blocking=True)
+
+        output = model(seq)[species]
+
+        # Center crop if needed
+        if output.size(1) < target.size(1):
+            target, mask = center_crop_target(target, mask, output.size(1))
+
+        losses[species] = loss_fn(output[mask], target[mask])
+        outputs[species] = output
+        targets[species] = target
+        masks[species] = mask
+
+    return losses, outputs, targets, masks
+
+
+def process_multi_batch_cross_species(
+    # batch_dict: dict[str, dict[str, torch.Tensor]],
+    # model: torch.nn.Module,
+    # loss_fn,
+    # device: torch.device,
+    # species_list: list[str],
+) -> dict[str, torch.Tensor]:
+    """
+    Process a multi-species batch with orthologous targets (Mode 4).
+
+    TODO: Implement when data loader provides orthologous targets.
+
+    Each input should have:
+    - seq: input sequence
+    - targets: dict of targets for all species {species: target tensor}
+    - masks: dict of masks for all species {species: mask tensor}
+    - similarity_scores: dict of similarity scores to other species {species: score tensor}
+
+    Args:
+        batch_dict: Dict mapping species -> batch dict (with orthologous targets)
+        model: Model (returns dict of all head outputs)
+        loss_fn: CrossSpeciesConservationLoss
+        device: Device
+        species_list: List of species
+
+    Returns:
+        Dict mapping input_species -> loss
+    """
+    raise NotImplementedError(
+        "Mode 4 requires data loader modifications to provide orthologous targets. See zarr_dataset.py for TODOs."
+    )
+
+    # Future implementation sketch:
+    # losses = {}
+    # for input_species in species_list:
+    #     batch = batch_dict[input_species]
+    #     seq = batch["seq"].to(device)
+    #
+    #     # Get all head outputs
+    #     all_outputs = model(seq)
+    #
+    #     # Get orthologous targets for ALL species
+    #     targets = {}
+    #     masks = {}
+    #     for target_species in species_list:
+    #         targets[target_species] = batch[f"target_{target_species}"].to(device)
+    #         masks[target_species] = batch[f"mask_{target_species}"].to(device)
+    #
+    #     # Get similarity scores
+    #     similarity_scores = {}
+    #     for other_species in species_list:
+    #         if other_species != input_species:
+    #             similarity_scores[other_species] = batch[f"similarity_{other_species}"].to(device)
+    #
+    #     # Loss function handles conservation weighting
+    #     losses[input_species] = loss_fn(
+    #         predictions=all_outputs,
+    #         targets=targets,
+    #         masks=masks,
+    #         similarity_scores=similarity_scores,
+    #     )
+    #
+    # return losses

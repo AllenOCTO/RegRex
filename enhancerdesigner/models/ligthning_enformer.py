@@ -17,7 +17,7 @@ logger = setup_logger(__name__)
 class EnformerLightningModule(L.LightningModule):
     def __init__(
         self,
-        mode: Literal["single", "multi", "cross_species"],
+        mode: Literal["single-species", "multi-species", "cross-species"],
         species: str | list[str],
         target_names: list[str] | dict[str, list[str]],
         model_config: dict,
@@ -45,7 +45,7 @@ class EnformerLightningModule(L.LightningModule):
         return self.model(seq)
 
     def training_step(self, batch, batch_idx):
-        if self.mode == "single":
+        if self.mode == "single-species":
             loss, output, target, mask = process_single_batch(batch, self.model, self.loss_fn, self.device)
             self.log(
                 "train/loss",
@@ -58,9 +58,9 @@ class EnformerLightningModule(L.LightningModule):
             # Calculate correlation
             corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
             for i, celltype_name in enumerate(self.model.target_names):
-                self.log(f"train/correlation/{celltype_name}", corr[:, i], prog_bar=False)
+                self.log(f"train/corr/{celltype_name}", corr[:, i].mean(), prog_bar=False)
             self.log(
-                "train/correlation",
+                "train/corr",
                 corr.mean(),
                 prog_bar=True,
                 on_step=True,
@@ -69,7 +69,7 @@ class EnformerLightningModule(L.LightningModule):
 
             return loss
 
-        elif self.mode == "multi":
+        elif self.mode == "multi-species":
             losses, outputs, targets, masks = process_multi_batch(
                 batch, self.model, self.loss_fn, self.device, self.species
             )
@@ -84,14 +84,14 @@ class EnformerLightningModule(L.LightningModule):
                 # Log per-celltype correlation
                 for i, celltype_name in enumerate(self.model.target_names[species]):
                     self.log(
-                        f"train/correlation/{species}/{celltype_name}",
-                        corr[:, i],
+                        f"train/corr/{species}/{celltype_name}",
+                        corr[:, i].mean(),
                         prog_bar=False,
                         on_step=True,
                         on_epoch=True,
                     )
                 self.log(
-                    f"train/correlation/{species}",
+                    f"train/corr/{species}",
                     corr.mean(),
                     prog_bar=True,
                     on_step=True,
@@ -102,14 +102,14 @@ class EnformerLightningModule(L.LightningModule):
             self.log("train/loss", avg_loss, prog_bar=True, on_step=True, on_epoch=True)
             return avg_loss
 
-        elif self.mode == "cross_species":
+        elif self.mode == "cross-species":
             # process_cross_species_batch...
             msg = "Cross-species training not yet implemented in LightningModule."
             logger.error(msg)
             raise NotImplementedError(msg)
 
     def validation_step(self, batch, batch_idx):
-        if self.mode == "single":
+        if self.mode == "single-species":
             loss, output, target, mask = process_single_batch(batch, self.model, self.loss_fn, self.device)
             self.log(
                 "val/loss",
@@ -122,7 +122,7 @@ class EnformerLightningModule(L.LightningModule):
             # Calculate correlation
             corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
             for i, celltype_name in enumerate(self.model.target_names):
-                self.log(f"val/corr/{celltype_name}", corr[:, i], prog_bar=False)
+                self.log(f"val/corr/{celltype_name}", corr[:, i].mean(), prog_bar=False)
             self.log(
                 "val/corr",
                 corr.mean(),
@@ -133,7 +133,7 @@ class EnformerLightningModule(L.LightningModule):
 
             return loss
 
-        elif self.mode == "multi":
+        elif self.mode == "multi-species":
             losses, outputs, targets, masks = process_multi_batch(
                 batch, self.model, self.loss_fn, self.device, self.species
             )
@@ -149,7 +149,7 @@ class EnformerLightningModule(L.LightningModule):
                 for i, celltype_name in enumerate(self.model.target_names[species]):
                     self.log(
                         f"val/corr/{species}/{celltype_name}",
-                        corr[:, i],
+                        corr[:, i].mean(),
                         prog_bar=False,
                         on_step=True,
                         on_epoch=True,
