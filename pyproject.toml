@@ -22,7 +22,6 @@ dependencies = [
     "pybigwig>=0.3.24",
     "pyfaidx>=0.9.0.3",
     "python-dotenv>=1.1.1",
-    "pytorch-lightning-bolts>=0.3.2.post1",
     "pyyaml>=6.0.2",
     "ruamel-yaml>=0.18.16",
     "torch>=2.8.0",
