@@ -164,7 +164,6 @@ species:
       Oligo_OPALIN: /data/datasets/sequence_models/atac/basal_ganglia/marmoset/Oligo_OPALIN.bw
       Oligo_PLEKHG1: /data/datasets/sequence_models/atac/basal_ganglia/marmoset/Oligo_PLEKHG1.bw
       Pericyte: /data/datasets/sequence_models/atac/basal_ganglia/marmoset/Pericyte.bw
-      SMC: /data/datasets/sequence_models/atac/basal_ganglia/marmoset/SMC.bw
       SN-VTR-HTH_GATA3-TCF7L2_GABA: /data/datasets/sequence_models/atac/basal_ganglia/marmoset/SN-VTR-HTH_GATA3-TCF7L2_GABA.bw
       SN-VTR_CALB1_Dopa: /data/datasets/sequence_models/atac/basal_ganglia/marmoset/SN-VTR_CALB1_Dopa.bw
       SN-VTR_GAD2_Dopa: /data/datasets/sequence_models/atac/basal_ganglia/marmoset/SN-VTR_GAD2_Dopa.bw
