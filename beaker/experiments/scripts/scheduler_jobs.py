@@ -1,0 +1,70 @@
+from pathlib import Path
+
+from ruamel.yaml import YAML
+
+# Configuration
+schedulers = ["linear_warmup", "linear_warmup_cosine_annealing", "warmup"]
+description = "Run experiments with different learning rate schedulers."
+gpu_count = 2
+timeout = "360h0m0s"
+
+# Initialize YAML handler
+yaml = YAML()
+yaml.preserve_quotes = True
+yaml.default_flow_style = False
+
+# Load the template
+with open("../beaker_template.yaml") as f:
+    template = yaml.load(f)
+
+# Update top-level fields
+template["description"] = description
+
+# Get the base task
+base_task = template["tasks"][0]
+
+# Create tasks for each scheduler
+tasks = []
+for scheduler in schedulers:
+    # Deep copy the base task
+    import copy
+
+    task = copy.deepcopy(base_task)
+
+    # Update task name
+    task["name"] = f"train_scheduler_{scheduler}"
+
+    # Build the command
+    command = (
+        f"uv run python enhancerdesigner/train.py "
+        f"data=single_species "
+        f"logger.project=s2f_enformer_exp "
+        f"scheduler={scheduler} "
+        f"trainer.max_epochs=20 "
+        f"data.batch_size=12 "
+        f"optimizer=adamw"
+    )
+
+    # Replace the <COMMAND_TO_REPLACE> placeholder in the arguments
+    task["arguments"][0] = task["arguments"][0].replace("<COMMAND_TO_REPLACE>", command)
+
+    # Update resources
+    task["resources"]["gpuCount"] = gpu_count
+
+    # Update timeout
+    task["timeout"] = timeout
+
+    tasks.append(task)
+
+# Replace tasks in template
+template["tasks"] = tasks
+
+# Save the populated YAML
+output_path = Path("../scheduler_experiment.yaml")
+output_path.parent.mkdir(parents=True, exist_ok=True)
+
+with open(output_path, "w") as f:
+    yaml.dump(template, f)
+
+print(f"Generated YAML with {len(tasks)} tasks saved to {output_path}")
+print(f"Tasks: {[task['name'] for task in tasks]}")
