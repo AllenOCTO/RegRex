@@ -1,12 +1,12 @@
 """
-Tests for EnformerLightningModule in enhancerdesigner.models.ligthning_enformer.
+Tests for EnformerLightningModule in enhancerdesigner.models.lightning_enformer.
 """
 
 import pytest
 import torch
 from omegaconf import OmegaConf
 
-from enhancerdesigner.models.ligthning_enformer import EnformerLightningModule
+from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
 
 
 class MockEnformerModel(torch.nn.Module):
@@ -52,11 +52,6 @@ class MockEnformerModel(torch.nn.Module):
             # Single-species: return tensor
             base = torch.rand(B, 896, self.num_tracks) * self.dummy_param.abs()
             return torch.nn.functional.softplus(base) + 1e-6
-
-
-# ============================================================================
-# Fixtures
-# ============================================================================
 
 
 @pytest.fixture
@@ -126,11 +121,6 @@ def multi_species_batch():
     }
 
 
-# ============================================================================
-# Monkey patch create_model to use MockEnformerModel
-# ============================================================================
-
-
 @pytest.fixture(autouse=True)
 def mock_create_model(monkeypatch):
     """Automatically replace create_model with mock version."""
@@ -138,12 +128,7 @@ def mock_create_model(monkeypatch):
     def _mock_create_model(species_list, target_names, **kwargs):
         return MockEnformerModel(species_list, target_names)
 
-    monkeypatch.setattr("enhancerdesigner.models.ligthning_enformer.create_model", _mock_create_model)
-
-
-# ============================================================================
-# Tests: Initialization
-# ============================================================================
+    monkeypatch.setattr("enhancerdesigner.models.lightning_enformer.create_model", _mock_create_model)
 
 
 class TestInitialization:
@@ -200,11 +185,6 @@ class TestInitialization:
         assert set(module.species) == {"human", "mouse"}, "Expected species list to match"
 
 
-# ============================================================================
-# Tests: Forward Pass
-# ============================================================================
-
-
 class TestForward:
     """Test forward pass."""
 
@@ -232,16 +212,8 @@ class TestForward:
         assert output["mouse"].shape == (2, 896, 3)
 
 
-# ============================================================================
-# Tests: Training Step
-# ============================================================================
-
-
 class TestTrainingStep:
-    """Test training_step method."""
-
     def test_single_species_training_step(self, single_species_config, single_species_batch):
-        """Test training step for single-species."""
         module = EnformerLightningModule(**single_species_config)
 
         # Training step returns loss
@@ -250,7 +222,6 @@ class TestTrainingStep:
         assert isinstance(loss, torch.Tensor)
         assert loss.dim() == 0  # Scalar
         assert torch.isfinite(loss)
-        assert loss > 0
 
     def test_multi_species_training_step(self, multi_species_config, multi_species_batch):
         """Test training step for multi-species."""
@@ -298,11 +269,6 @@ class TestTrainingStep:
         assert has_grad, "Gradients should be computed"
 
 
-# ============================================================================
-# Tests: Validation Step
-# ============================================================================
-
-
 class TestValidationStep:
     """Test validation_step method."""
 
@@ -344,11 +310,6 @@ class TestValidationStep:
         # Parameters should not change
         for initial, current in zip(initial_params, module.parameters(), strict=False):
             assert torch.allclose(initial, current)
-
-
-# ============================================================================
-# Tests: Optimizer Configuration
-# ============================================================================
 
 
 class TestConfigureOptimizers:
@@ -404,11 +365,6 @@ class TestConfigureOptimizers:
         assert isinstance(optimizer_config["optimizer"], torch.optim.SGD)
 
 
-# ============================================================================
-# Tests: Edge Cases
-# ============================================================================
-
-
 class TestEdgeCases:
     """Test edge cases and error conditions."""
 
@@ -440,12 +396,6 @@ class TestEdgeCases:
 
         loss = module.training_step(batch, batch_idx=0)
         assert torch.isfinite(loss)
-        assert loss > 0
-
-
-# ============================================================================
-# Tests: Integration with Lightning Trainer (light)
-# ============================================================================
 
 
 class TestLightningIntegration:

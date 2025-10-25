@@ -568,10 +568,7 @@ def write_species(
     output_coords = tables_dir / f"{name}_coords.parquet"
     coords.to_parquet(output_coords, index=False)
     logger.info(f"[{name}] wrote {output_coords}")
-
-    # ========================================================================
-    # ADD SIMILARITY ARRAY
-    # ========================================================================
+    
     if alignment_dir and other_species:
         logger.info(f"[{name}] Adding cross-species similarity...")
 

@@ -15,9 +15,6 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-# ==============================================================================
-# Helper functions
-# ==============================================================================
 def build_celltype_union_mapping(zarr_root: Path, species_list: list[str]) -> dict:
     """Build mapping of cell types across species."""
     zarr_group = zarr.open(str(zarr_root), mode="r")
@@ -66,9 +63,6 @@ def build_celltype_union_mapping(zarr_root: Path, species_list: list[str]) -> di
     }
 
 
-# ==============================================================================
-# Single species dataset
-# ==============================================================================
 # this is used to either train the single species baseline
 class SingleSpecieDataset(Dataset):
     """
@@ -335,15 +329,14 @@ class MultiSpecieRandomDataset(Dataset):
         return bundled_sample
 
 
-# ==============================================================================
-# Custom sampler for epoch tracking
-# ==============================================================================
 class MultiSpecieEpochSampler(Sampler):
     """
     Sampler that propagates epoch changes to the dataset.
 
     In DDP, Lightning will wrap this with DistributedSampler automatically,
     which will call set_epoch() on this sampler, which then propagates to the dataset.
+
+    That is needed to ensure that epoch is updated and that the correct subsampling in the multi-species dataset is applied.
     """
 
     def __init__(self, dataset: MultiSpecieRandomDataset, shuffle: bool = True):
@@ -373,9 +366,6 @@ class MultiSpecieEpochSampler(Sampler):
         self.epoch = epoch
 
 
-# ==============================================================================
-# Custom collate functions
-# ==============================================================================
 def collate_multispecies_random(batch_list):
     """
     Custom collate function for multi-species random batches.
