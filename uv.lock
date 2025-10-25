@@ -1047,6 +1047,7 @@ dependencies = [
     { name = "pybigwig" },
     { name = "pyfaidx" },
     { name = "python-dotenv" },
+    { name = "pytorch-lightning-bolts" },
     { name = "pyyaml" },
     { name = "ruamel-yaml" },
     { name = "torch" },
@@ -1097,6 +1098,7 @@ requires-dist = [
     { name = "pybigwig", specifier = ">=0.3.24" },
     { name = "pyfaidx", specifier = ">=0.9.0.3" },
     { name = "python-dotenv", specifier = ">=1.1.1" },
+    { name = "pytorch-lightning-bolts", specifier = ">=0.3.2.post1" },
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "ruamel-yaml", specifier = ">=0.18.16" },
     { name = "torch", specifier = ">=2.8.0" },
@@ -3691,6 +3693,20 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/16/78/bce84aab9a5b3b2e9d087d4f1a6be9b481adbfaac4903bc9daaaf09d49a3/pytorch_lightning-2.5.5.tar.gz", hash = "sha256:d6fc8173d1d6e49abfd16855ea05d2eb2415e68593f33d43e59028ecb4e64087", size = 643703, upload-time = "2025-09-05T16:01:18.313Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/04/f6/99a5c66478f469598dee25b0e29b302b5bddd4e03ed0da79608ac964056e/pytorch_lightning-2.5.5-py3-none-any.whl", hash = "sha256:0b533991df2353c0c6ea9ca10a7d0728b73631fd61f5a15511b19bee2aef8af0", size = 832431, upload-time = "2025-09-05T16:01:16.234Z" },
+]
+
+[[package]]
+name = "pytorch-lightning-bolts"
+version = "0.3.2.post1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pytorch-lightning" },
+    { name = "torch" },
+    { name = "torchmetrics" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/4f/9d/9795a011d21635dd3dfad39220072cf64ed00acc1a95c65a95f007ec44f4/pytorch-lightning-bolts-0.3.2.post1.tar.gz", hash = "sha256:b2e19c014986141fb8cc49fb92ef78fc05c9bc68618625068602aa985a285a86", size = 153405, upload-time = "2022-01-11T10:33:52.586Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0c/71/1c421bf2b3f1e3445dd7b7377a022b09c01dfa1b3eade2c654081bb1e279/pytorch_lightning_bolts-0.3.2.post1-py3-none-any.whl", hash = "sha256:816dc1dafdbd251fd3c115ddca6e900aa38af86ff9f8ff7dec272f80cfa13a06", size = 252705, upload-time = "2022-01-11T10:33:49.881Z" },
 ]
 
 [[package]]
