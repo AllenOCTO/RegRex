@@ -36,7 +36,7 @@ uv sync # optionally: --all-groups
 
 ### Single GPU
 
-Quick test with tiny dataset with a single GPU and single specie:
+Quick test with tiny dataset with a single GPU and single species:
 
 ```bash
 uv run python enhancerdesigner/train.py \
@@ -46,7 +46,7 @@ uv run python enhancerdesigner/train.py \
     data.batch_size=8
 ```
 
-Test multi-specie
+Test multi-species
 
 ```bash
 uv run python enhancerdesigner/train.py \

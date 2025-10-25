@@ -23,7 +23,7 @@ from enhancerdesigner.training.utils import (
 class MockModel(torch.nn.Module):
     """Mock model for testing."""
 
-    def __init__(self, mode="single"):
+    def __init__(self, mode="single-species"):
         super().__init__()
         self.mode = mode
         self.dummy_param = torch.nn.Parameter(torch.randn(1))
@@ -33,7 +33,7 @@ class MockModel(torch.nn.Module):
         base = torch.rand(B, 896, 5313) * self.dummy_param.abs()
         out = torch.nn.functional.softplus(base) + 1e-6
 
-        if self.mode == "single":
+        if self.mode == "single-species":
             return out
         else:  # multi
             return {
@@ -57,13 +57,13 @@ def device():
 @pytest.fixture
 def single_model():
     """Mock single-species model."""
-    return MockModel(mode="single")
+    return MockModel(mode="single-species")
 
 
 @pytest.fixture
 def multi_model():
     """Mock multi-species model."""
-    return MockModel(mode="multi")
+    return MockModel(mode="multi-species")
 
 
 @pytest.fixture
