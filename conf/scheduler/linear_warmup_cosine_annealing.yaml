@@ -1,4 +1,4 @@
 _target_: enhancerdesigner.training.schedulers.linear_warmup_cosine.LinearWarmupCosineAnnealingLR
-warmup_epochs: 5
-max_epochs: 50
-warmup_start_lr: 5e-5
+warmup_steps: 5000
+total_steps: 50000
+min_lr_ratio: 0
