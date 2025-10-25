@@ -1,4 +1,4 @@
-_target_: pl_bolts.optimizers.lr_scheduler.LinearWarmupCosineAnnealingLR
+_target_: enhancerdesigner.training.schedulers.linear_warmup_cosine.LinearWarmupCosineAnnealingLR
 warmup_epochs: 5
 max_epochs: 50
 warmup_start_lr: 5e-5
