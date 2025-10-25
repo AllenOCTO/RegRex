@@ -2,6 +2,7 @@ from typing import Literal
 
 import hydra
 import lightning as L
+from omegaconf import ListConfig
 
 from enhancerdesigner.models.enformer import create_model
 from enhancerdesigner.training.batch_utils import (
@@ -29,7 +30,7 @@ class EnformerLightningModule(L.LightningModule):
         self.save_hyperparameters()
 
         self.mode = mode
-        self.species = species if isinstance(species, list) else [species]
+        self.species = species if isinstance(species, list | ListConfig) else [species]
 
         # Create the model
         self.model = create_model(species_list=self.species, target_names=target_names, **model_config)
@@ -161,7 +162,6 @@ class EnformerLightningModule(L.LightningModule):
                     on_step=True,
                     on_epoch=True,
                 )
-
             avg_loss = total_loss / len(losses)
             self.log("val/loss", avg_loss, prog_bar=True, on_step=True, on_epoch=True)
             return avg_loss
