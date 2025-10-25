@@ -1,4 +1,7 @@
-# Rerun from checkpoint
+# Rerun from checkpoint - not up to date
+
+TODO: change this now that we moved to lightning
+
 
 ## Overview
 
