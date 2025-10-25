@@ -1,6 +1,5 @@
 """
-Focused unit tests for zarr_build.py
-Tests cover critical functionality without excessive edge cases.
+Unit tests for zarr_build.py
 """
 
 import shutil

@@ -1,0 +1,506 @@
+"""
+test batch_utils.py functions.
+"""
+
+import pytest
+import torch
+
+from enhancerdesigner.training.batch_utils import (
+    center_crop_target,
+    process_multi_batch,
+    process_multi_batch_cross_species,
+    process_single_batch,
+)
+
+
+class MockModel(torch.nn.Module):
+    """Mock model for testing batch processing."""
+
+    def __init__(self, mode="single-species"):
+        super().__init__()
+        self.mode = mode
+        self.dummy_param = torch.nn.Parameter(torch.randn(1))
+
+    def forward(self, seq):
+        B = seq.size(0)
+        base = torch.rand(B, 896, 5313) * self.dummy_param.abs()
+        out = torch.nn.functional.softplus(base) + 1e-6
+
+        if self.mode == "single-species":
+            return out
+
+        # Multi-species: return dict
+        return {
+            "human": out,
+            "mouse": out * 1.1,
+            "rat": out * 0.9,
+        }
+
+
+@pytest.fixture
+def device():
+    """Torch device for testing."""
+    return torch.device("cpu")
+
+
+@pytest.fixture
+def single_model():
+    """Mock single-species model."""
+    return MockModel(mode="single-species")
+
+
+@pytest.fixture
+def multi_model():
+    """Mock multi-species model."""
+    return MockModel(mode="multi-species")
+
+
+@pytest.fixture
+def poisson_loss():
+    """Poisson loss function."""
+    return torch.nn.PoissonNLLLoss(log_input=False, reduction="mean")
+
+
+@pytest.fixture
+def species_list():
+    """List of species for multi-species testing."""
+    return ["human", "mouse", "rat"]
+
+
+def create_batch(target_length=896, batch_size=2, num_tracks=5313):
+    """
+    Create a single-species batch.
+
+    Args:
+        target_length: Length of target sequence
+        batch_size: Batch size
+        num_tracks: Number of output tracks
+
+    Returns:
+        Dictionary with seq, target, and mask
+    """
+    return {
+        "seq": torch.randint(0, 5, (batch_size, 196608)),
+        "target": torch.randn(batch_size, target_length, num_tracks).abs() * 10,
+        "mask": torch.ones(batch_size, target_length, num_tracks),
+    }
+
+
+def create_multi_batch(species_configs, batch_size=2):
+    """
+    Create multi-species batch dictionary.
+
+    Args:
+        species_configs: Dict mapping species name to config dict with keys:
+            - target_length: int (default 896)
+            - similarity_targets: list of species names for similarity scores
+        batch_size: Batch size
+
+    Returns:
+        Dictionary mapping species to batch dictionaries
+
+    Example:
+        create_multi_batch({
+            "human": {"target_length": 1000, "similarity_targets": ["mouse"]},
+            "mouse": {},
+        })
+    """
+    batch_dict = {}
+
+    for species, config in species_configs.items():
+        target_length = config.get("target_length", 896)
+        batch_dict[species] = create_batch(target_length, batch_size)
+
+        # Add similarity scores if requested
+        for target_species in config.get("similarity_targets", []):
+            key = f"similarity_{target_species}"
+            batch_dict[species][key] = torch.tensor([85.0] * batch_size)
+
+    return batch_dict
+
+
+def assert_valid_loss(loss):
+    """Assert loss is scalar and finite."""
+    assert loss.dim() == 0, "Loss should be scalar"
+    assert torch.isfinite(loss), "Loss should be finite"
+
+
+def assert_shapes_match(output, target, mask, expected_shape):
+    """Assert all tensors have expected shape."""
+    assert output.shape == expected_shape, f"Output shape {output.shape} incorrect"
+    assert target.shape == expected_shape, f"Target shape {target.shape} incorrect"
+    assert mask.shape == expected_shape, f"Mask shape {mask.shape} incorrect"
+
+
+def assert_multi_output_structure(outputs, losses, targets, masks, expected_species):
+    """
+    Assert multi-species output dictionaries have correct structure.
+
+    Args:
+        outputs: Dictionary of output tensors by species
+        losses: Dictionary of loss tensors by species
+        targets: Dictionary of target tensors by species
+        masks: Dictionary of mask tensors by species
+        expected_species: List of species names that should be present
+    """
+    for name, dictionary in [("outputs", outputs), ("losses", losses), ("targets", targets), ("masks", masks)]:
+        assert set(dictionary.keys()) == set(expected_species), (
+            f"{name} should contain exactly {expected_species}, got {set(dictionary.keys())}"
+        )
+
+        # Check tensor shapes for non-loss outputs
+        if name != "losses":
+            for species, tensor in dictionary.items():
+                assert tensor.shape[1] == 896, f"{species} {name} should have 896 positions, got {tensor.shape[1]}"
+                assert tensor.shape[2] == 5313, f"{species} {name} should have 5313 tracks, got {tensor.shape[2]}"
+
+
+def assert_gradients_flow(model):
+    """Assert that at least some model parameters have gradients."""
+    has_grad = any(p.grad is not None for p in model.parameters() if p.requires_grad)
+    assert has_grad, "Gradients should flow to model parameters"
+
+
+class TestCenterCropTarget:
+    """Test center_crop_target function."""
+
+    def test_basic_cropping(self):
+        """Test basic center cropping."""
+        target = torch.randn(2, 1000, 5313)
+        mask = torch.ones_like(target)
+        output_length = 896
+
+        target_cropped, mask_cropped = center_crop_target(target, mask, output_length)
+
+        assert target_cropped.shape == (2, 896, 5313)
+        assert mask_cropped.shape == (2, 896, 5313)
+
+    def test_cropping_preserves_center(self):
+        """Test that cropping preserves center positions."""
+        target = torch.arange(100).view(1, 100, 1).float()
+        mask = torch.ones_like(target)
+
+        target_cropped, _ = center_crop_target(target, mask, output_length=10)
+
+        # Center 10 elements of 100 should be [45, 46, ..., 54]
+        expected_center = torch.arange(45, 55).view(1, 10, 1).float()
+        assert torch.allclose(target_cropped, expected_center)
+
+    def test_no_crop_needed(self):
+        """Test when target is already correct length."""
+        target = torch.randn(2, 896, 5313)
+        mask = torch.ones_like(target)
+
+        target_cropped, mask_cropped = center_crop_target(target, mask, output_length=896)
+
+        assert torch.allclose(target_cropped, target)
+        assert torch.allclose(mask_cropped, mask)
+
+    def test_even_odd_lengths(self):
+        """Test cropping with even and odd lengths."""
+        # Even length target, even output
+        target_even = torch.randn(1, 100, 1)
+        mask_even = torch.ones_like(target_even)
+        target_cropped, _ = center_crop_target(target_even, mask_even, output_length=10)
+        assert target_cropped.shape == (1, 10, 1)
+
+        # Odd length target, even output
+        # 101 // 2 = 50, 10 // 2 = 5, so [50-5:50+5] = [45:55] = 10 elements
+        target_odd = torch.randn(1, 101, 1)
+        mask_odd = torch.ones_like(target_odd)
+        target_cropped, _ = center_crop_target(target_odd, mask_odd, output_length=10)
+        assert target_cropped.shape == (1, 10, 1)
+
+
+class TestProcessSingleBatch:
+    """Test process_single_batch function."""
+
+    @pytest.mark.parametrize(
+        "target_length,description",
+        [
+            (896, "no cropping"),
+            (1000, "with cropping"),
+        ],
+    )
+    def test_processing_various_lengths(self, single_model, poisson_loss, device, target_length, description):
+        """Test batch processing with different target lengths."""
+        batch = create_batch(target_length=target_length)
+
+        loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
+
+        assert_valid_loss(loss)
+        assert_shapes_match(output, target, mask, (2, 896, 5313))
+
+    def test_gradient_flow(self, single_model, poisson_loss, device):
+        """Test that gradients flow through processing."""
+        for param in single_model.parameters():
+            param.requires_grad = True
+
+        batch = create_batch()
+        loss, _, _, _ = process_single_batch(batch, single_model, poisson_loss, device)
+        loss.backward()
+
+        assert_gradients_flow(single_model)
+
+    def test_mask_as_boolean(self, single_model, poisson_loss, device):
+        """Test that mask is converted to boolean."""
+        batch = create_batch()
+
+        loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
+
+        # Mask should be boolean after processing
+        assert mask.dtype == torch.bool
+
+    def test_batch_size_one(self, single_model, poisson_loss, device):
+        """Test with batch size 1."""
+        batch = create_batch(batch_size=1)
+
+        loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
+
+        assert_valid_loss(loss)
+        assert output.shape[0] == 1
+
+    def test_partial_masking(self, single_model, poisson_loss, device):
+        """Test with partial masking."""
+        batch = create_batch()
+        # Mask out some positions
+        batch["mask"][:, :100, :] = 0
+        batch["mask"][:, 800:, :] = 0
+
+        loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
+
+        assert_valid_loss(loss)
+        # Check that some positions are masked
+        assert not torch.all(mask)
+        assert torch.any(mask)  # But not all masked
+
+
+class TestProcessMultiBatch:
+    """Test process_multi_batch function."""
+
+    def test_basic_processing(self, multi_model, poisson_loss, device, species_list):
+        """Test basic multi-species batch processing."""
+        batch_dict = create_multi_batch(
+            {
+                "human": {},
+                "mouse": {},
+            }
+        )
+
+        losses, outputs, targets, masks = process_multi_batch(
+            batch_dict, multi_model, poisson_loss, device, species_list
+        )
+
+        assert_multi_output_structure(outputs, losses, targets, masks, expected_species=["human", "mouse"])
+
+    def test_missing_species(self, multi_model, poisson_loss, device, species_list):
+        """Test processing when some species are missing from batch."""
+        batch_dict = create_multi_batch(
+            {
+                "human": {},
+                # mouse and rat missing
+            }
+        )
+
+        losses, outputs, targets, masks = process_multi_batch(
+            batch_dict, multi_model, poisson_loss, device, species_list
+        )
+
+        assert_multi_output_structure(outputs, losses, targets, masks, expected_species=["human"])
+
+    def test_with_cropping(self, multi_model, poisson_loss, device, species_list):
+        """Test multi-batch processing with target cropping."""
+        batch_dict = create_multi_batch(
+            {
+                "human": {"target_length": 1000},
+                "mouse": {},
+            }
+        )
+
+        losses, outputs, targets, masks = process_multi_batch(
+            batch_dict, multi_model, poisson_loss, device, species_list
+        )
+
+        assert_multi_output_structure(outputs, losses, targets, masks, expected_species=["human", "mouse"])
+
+    def test_all_species(self, multi_model, poisson_loss, device, species_list):
+        """Test with all species present."""
+        batch_dict = create_multi_batch(
+            {
+                "human": {},
+                "mouse": {},
+                "rat": {},
+            }
+        )
+
+        losses, outputs, targets, masks = process_multi_batch(
+            batch_dict, multi_model, poisson_loss, device, species_list
+        )
+
+        assert_multi_output_structure(outputs, losses, targets, masks, expected_species=["human", "mouse", "rat"])
+
+    def test_gradient_flow(self, multi_model, poisson_loss, device, species_list):
+        """Test that gradients flow through multi-species processing."""
+        for param in multi_model.parameters():
+            param.requires_grad = True
+
+        batch_dict = create_multi_batch(
+            {
+                "human": {},
+                "mouse": {},
+            }
+        )
+
+        losses, _, _, _ = process_multi_batch(batch_dict, multi_model, poisson_loss, device, species_list)
+
+        # Backward on one species loss
+        losses["human"].backward()
+
+        assert_gradients_flow(multi_model)
+
+    def test_masks_converted_to_boolean(self, multi_model, poisson_loss, device, species_list):
+        """Test that masks are converted to boolean."""
+        batch_dict = create_multi_batch(
+            {
+                "human": {},
+                "mouse": {},
+            }
+        )
+
+        _, _, _, masks = process_multi_batch(batch_dict, multi_model, poisson_loss, device, species_list)
+
+        for species, mask in masks.items():
+            assert mask.dtype == torch.bool, f"Mask for {species} should be boolean"
+
+    def test_individual_losses_computed(self, multi_model, poisson_loss, device, species_list):
+        """Test that individual losses are computed for each species."""
+        batch_dict = create_multi_batch(
+            {
+                "human": {},
+                "mouse": {},
+            }
+        )
+
+        losses, _, _, _ = process_multi_batch(batch_dict, multi_model, poisson_loss, device, species_list)
+
+        # Each loss should be independent
+        assert "human" in losses
+        assert "mouse" in losses
+        assert_valid_loss(losses["human"])
+        assert_valid_loss(losses["mouse"])
+
+        # Losses should be different (high probability)
+        assert not torch.allclose(losses["human"], losses["mouse"])
+
+
+class TestProcessMultiBatchCrossSpecies:
+    """Test process_multi_batch_cross_species stub."""
+
+    def test_not_implemented(self):
+        # placeholder while cross-species processing is not implemented
+        """Test that cross-species processing raises NotImplementedError."""
+        with pytest.raises(NotImplementedError, match="Mode 4 requires data loader modifications"):
+            process_multi_batch_cross_species()
+
+
+class TestIntegration:
+    """Test integration scenarios."""
+
+    def test_single_batch_pipeline(self, single_model, poisson_loss, device):
+        """Test complete single-species pipeline."""
+        # Create batch
+        batch = create_batch()
+
+        # Process
+        loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
+
+        # Verify all outputs
+        assert_valid_loss(loss)
+        assert output.shape == (2, 896, 5313)
+        assert target.shape == (2, 896, 5313)
+        assert mask.shape == (2, 896, 5313)
+        assert mask.dtype == torch.bool
+
+        # Loss should be positive for Poisson
+        assert loss > 0
+
+    def test_multi_batch_pipeline(self, multi_model, poisson_loss, device, species_list):
+        """Test complete multi-species pipeline."""
+        # Create batch with all species
+        batch_dict = create_multi_batch(
+            {
+                "human": {},
+                "mouse": {},
+                "rat": {},
+            }
+        )
+
+        # Process
+        losses, outputs, targets, masks = process_multi_batch(
+            batch_dict, multi_model, poisson_loss, device, species_list
+        )
+
+        # Verify all outputs
+        for species in ["human", "mouse", "rat"]:
+            assert species in losses
+            assert species in outputs
+            assert species in targets
+            assert species in masks
+
+            assert_valid_loss(losses[species])
+            assert outputs[species].shape == (2, 896, 5313)
+            assert targets[species].shape == (2, 896, 5313)
+            assert masks[species].shape == (2, 896, 5313)
+            assert masks[species].dtype == torch.bool
+
+
+class TestEdgeCases:
+    """Test edge cases and boundary conditions."""
+
+    def test_large_target_crop(self, single_model, poisson_loss, device):
+        """Test with very large target that needs significant cropping."""
+        batch = create_batch(target_length=2000)
+
+        loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
+
+        assert_valid_loss(loss)
+        assert target.shape == (2, 896, 5313)
+
+    def test_fully_masked_batch(self, single_model, poisson_loss, device):
+        """Test behavior when all positions are masked."""
+        batch = create_batch()
+        batch["mask"] = torch.zeros_like(batch["mask"])
+
+        # When all positions are masked, indexing with boolean mask gives empty tensor
+        # PoissonNLLLoss with empty tensor returns NaN with reduction='mean'
+        loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
+
+        # With all zeros mask and empty tensors, loss will be NaN
+        # This is expected behavior - in practice we'd skip such batches
+        assert torch.isnan(loss), "Expected NaN loss for fully masked batch"
+
+    def test_mixed_target_lengths(self, multi_model, poisson_loss, device, species_list):
+        """Test multi-species with different target lengths."""
+        batch_dict = create_multi_batch(
+            {
+                "human": {"target_length": 1000},
+                "mouse": {"target_length": 896},
+                "rat": {"target_length": 1200},
+            }
+        )
+
+        losses, outputs, targets, masks = process_multi_batch(
+            batch_dict, multi_model, poisson_loss, device, species_list
+        )
+
+        # All should be cropped to 896
+        for species in ["human", "mouse", "rat"]:
+            assert targets[species].shape[1] == 896
+
+    def test_non_blocking_transfer(self, single_model, poisson_loss, device):
+        """Test that non_blocking=True works correctly."""
+        batch = create_batch()
+
+        # Should work even with non_blocking (though on CPU it doesn't matter)
+        loss, _, _, _ = process_single_batch(batch, single_model, poisson_loss, device)
+        assert_valid_loss(loss)

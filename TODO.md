@@ -73,3 +73,6 @@ These are exploratory points or cleanup tasks that don’t block core progress b
   * Zarr file (reuse existing sequences)
 * Returns dictionary: `{seq, chrom, start, end, index}`
 * No dependency on `splits.pkl`.
+
+
+Add a check if the model works with the data sequence length (i.e. is model dim compatible with dataset input size)

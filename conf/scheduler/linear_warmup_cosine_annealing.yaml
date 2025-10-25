@@ -1,0 +1,4 @@
+_target_: pl_bolts.optimizers.lr_scheduler.LinearWarmupCosineAnnealingLR
+warmup_epochs: 5
+max_epochs: 50
+warmup_start_lr: 5e-5

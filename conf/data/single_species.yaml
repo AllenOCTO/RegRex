@@ -1,0 +1,10 @@
+_target_: enhancerdesigner.data.lightning_datamodule.EnformerDataModule
+zarr_root: "/scratch1/basal_ganglia_overlap/dataset.zarr"
+index_dir: "/scratch1/basal_ganglia_overlap/index"
+mode: single-species
+species: 
+  - Homo_sapiens
+batch_size: 10
+num_workers: 16
+pin_memory: true
+drop_last: true

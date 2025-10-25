@@ -129,7 +129,7 @@ parallel:
 
 ### Overlapping windows (50% overlap)
 
-Create `conf/preprocess/pipeline/3species_overlap.yaml`:
+Create `conf/preprocess/pipeline/overlap.yaml`:
 
 ```yaml
 hal:
@@ -165,18 +165,14 @@ This pipeline is a good candidate for pipeline management with a tool like Snake
 cd ~/github/EnhancerDesigner
 
 # Check that config is valid and files exist
-uv run python scripts/test_pipeline_config.py conf/preprocess/pipeline/3species_nonoverlap.yaml
+uv run python scripts/test_pipeline_config.py conf/preprocess/pipeline/overlap.yaml
 ```
 
 ### 2. Run full pipeline
 
 ```bash
-# Non-overlapping windows
-bash scripts/prepare_multi_species_data.sh conf/preprocess/pipeline/3species_nonoverlap.yaml 2>&1 | 
-  tee /data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/pipeline.log
-
 # Overlapping windows
-bash scripts/prepare_multi_species_data.sh conf/preprocess/pipeline/3species_overlap.yaml 2>&1 | 
+bash scripts/prepare_multi_species_data.sh conf/preprocess/pipeline/overlap.yaml 2>&1 | 
   tee /data/datasets/sequence_models/alignments/3species_196kb_overlap/pipeline.log
 ```
 
@@ -301,7 +297,7 @@ cd ~/github/EnhancerDesigner
 uv run python scripts/generate_zarr_config.py
 ```
 
-This creates zarr build config files at `conf/preprocess/[non]_overlap_build.yaml`.
+This creates zarr build config files at `conf/preprocess/build_dataset/overlap.yaml`.
 
 I then manually edited the config to remove low-quality marmoset SMC cell type.
 

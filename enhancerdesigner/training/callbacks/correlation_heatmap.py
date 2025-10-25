@@ -1,0 +1,111 @@
+import lightning as L
+import matplotlib.pyplot as plt
+import numpy as np
+import seaborn as sns
+import wandb
+
+
+class CorrelationHeatmapCallback(L.Callback):
+    def __init__(self, log_every_n_epochs=1):
+        super().__init__()
+        self.log_every_n_epochs = log_every_n_epochs
+
+    def on_validation_epoch_end(self, trainer, pl_module):
+        if trainer.current_epoch % self.log_every_n_epochs != 0:
+            return
+
+        # Extract correlation metrics from logged metrics
+        correlations = {}
+        for key, value in trainer.callback_metrics.items():
+            if key.startswith("val/corr/") and key != "val/corr":
+                celltype = key.replace("val/corr/", "")
+                # Skip species-level aggregates if in multi-species mode
+                if celltype not in pl_module.species:
+                    correlations[celltype] = value.item()
+
+        if not correlations:
+            return
+
+        # Create visualization based on mode
+        if pl_module.mode == "single-species":
+            fig = self._create_single_species_heatmap(correlations, trainer.current_epoch)
+        elif pl_module.mode == "multi-species":
+            fig = self._create_multi_species_heatmap(correlations, pl_module.species, trainer.current_epoch)
+        else:
+            return
+
+        # Log to wandb
+        if trainer.logger:
+            trainer.logger.experiment.log({"val/correlation_heatmap": wandb.Image(fig), "epoch": trainer.current_epoch})
+
+        plt.close(fig)
+
+    def _create_single_species_heatmap(self, correlations, epoch):
+        celltypes = list(correlations.keys())
+        values = list(correlations.values())
+
+        fig, ax = plt.subplots(figsize=(12, max(6, len(celltypes) * 0.3)))
+        data = np.array(values).reshape(-1, 1)
+
+        sns.heatmap(
+            data,
+            annot=True,
+            fmt=".3f",
+            cmap="RdYlGn",
+            vmin=0,
+            vmax=1,
+            yticklabels=celltypes,
+            xticklabels=["Correlation"],
+            cbar_kws={"label": "Pearson Correlation"},
+            ax=ax,
+        )
+        ax.set_title(f"Validation Correlations - Epoch {epoch}")
+        plt.tight_layout()
+
+        return fig
+
+    def _create_multi_species_heatmap(self, correlations, species_list, epoch):
+        # Organize by species
+        from collections import defaultdict
+
+        species_correlations = defaultdict(dict)
+
+        for key, value in correlations.items():
+            # Parse "species/celltype" format
+            parts = key.split("/", 1)
+            if len(parts) == 2:
+                species, celltype = parts
+                species_correlations[species][celltype] = value
+            else:
+                # Single species format - assign to first species
+                species_correlations[species_list[0]][key] = value
+
+        # Create subplots
+        n_species = len(species_correlations)
+        # get the maximum number of cell types across species
+        max_celltypes = max(len(corr_dict) for corr_dict in species_correlations.values())
+        fig, axes = plt.subplots(1, n_species, figsize=(6 * n_species, max(10, max_celltypes * 0.3)))
+        if n_species == 1:
+            axes = [axes]
+
+        for ax, (species, corr_dict) in zip(axes, species_correlations.items(), strict=False):
+            celltypes = list(corr_dict.keys())
+            values = list(corr_dict.values())
+            data = np.array(values).reshape(-1, 1)
+
+            sns.heatmap(
+                data,
+                annot=True,
+                fmt=".3f",
+                cmap="RdYlGn",
+                vmin=0,
+                vmax=1,
+                yticklabels=celltypes,
+                xticklabels=["Correlation"],
+                cbar_kws={"label": "Pearson Correlation"},
+                ax=ax,
+            )
+            ax.set_title(f"{species} - Epoch {epoch}")
+
+        plt.tight_layout()
+        return fig

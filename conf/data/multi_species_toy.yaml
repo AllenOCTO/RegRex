@@ -1,0 +1,14 @@
+_target_: enhancerdesigner.data.lightning_datamodule.EnformerDataModule
+zarr_root: "/scratch1/basal_ganglia_toy/dataset.zarr"
+index_dir: "/scratch1/basal_ganglia_toy/index"
+mode: multi-species
+species:
+  - Homo_sapiens
+  - Macaca_mulatta
+  - Callithrix_jacchus
+batch_size: 2
+num_workers: 16
+pin_memory: true
+drop_last: true
+samples_per_specie: null
+seed: ${seed}
