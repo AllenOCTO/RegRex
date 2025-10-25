@@ -166,7 +166,7 @@ class EnformerLightningModule(L.LightningModule):
             "lr_scheduler": {
                 "scheduler": scheduler,
                 "monitor": "val/loss",
-                "interval": "step",
+                "interval": "epoch",
                 "frequency": 1,
             },
         }
