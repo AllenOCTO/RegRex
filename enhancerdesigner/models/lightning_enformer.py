@@ -3,6 +3,7 @@ from typing import Literal
 import hydra
 import lightning as L
 from omegaconf import ListConfig
+from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from enhancerdesigner.models.enformer import create_model
 from enhancerdesigner.training.batch_utils import (
@@ -161,12 +162,23 @@ class EnformerLightningModule(L.LightningModule):
 
         scheduler = hydra.utils.instantiate(self.scheduler_config, optimizer=optimizer)
 
-        return {
-            "optimizer": optimizer,
-            "lr_scheduler": {
-                "scheduler": scheduler,
-                "monitor": "val/loss",
-                "interval": "epoch",
-                "frequency": 1,
-            },
-        }
+        if isinstance(scheduler, ReduceLROnPlateau):
+            return {
+                "optimizer": optimizer,
+                "lr_scheduler": {
+                    "scheduler": scheduler,
+                    "monitor": "val/loss",
+                    "interval": "epoch",
+                    "frequency": 1,
+                },
+            }
+        else:
+            # For step-based schedulers like the warmup or cosine annealing
+            return {
+                "optimizer": optimizer,
+                "lr_scheduler": {
+                    "scheduler": scheduler,
+                    "interval": "step",
+                    "frequency": 1,
+                },
+            }
