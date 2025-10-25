@@ -36,13 +36,17 @@ for scheduler in schedulers:
 
     # Build the command
     command = (
-        f"uv run python enhancerdesigner/train.py "
-        f"data=single_species "
-        f"logger.project=s2f_enformer_exp "
+        "uv run python enhancerdesigner/train.py "
+        "data=single_species "
+        "logger.project=s2f_enformer_exp "
         f"scheduler={scheduler} "
-        f"trainer.max_epochs=20 "
-        f"data.batch_size=12 "
-        f"optimizer=adamw"
+        "trainer.max_epochs=20 "
+        "data.batch_size=12 "
+        "data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr "
+        "data.index_dir=/work/basal_ganglia_overlap/index/ "
+        "data.species=[Callithrix_jacchus] "
+        "optimizer=adamw "
+        f"name=scheduler_{scheduler}"
     )
 
     # Replace the <COMMAND_TO_REPLACE> placeholder in the arguments
