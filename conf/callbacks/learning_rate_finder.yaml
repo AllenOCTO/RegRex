@@ -1,0 +1,4 @@
+_target_: lightning.pytorch.callbacks.LearningRateFinder
+min_lr: 1e-8
+max_lr: 1
+num_training_steps: 100
