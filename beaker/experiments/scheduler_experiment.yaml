@@ -69,7 +69,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/hydraruns
-    uv run python enhancerdesigner/train.py data=single_species logger.project=s2f_enformer_exp scheduler=linear_warmup trainer.max_epochs=50 data.batch_size=12 data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr data.index_dir=/work/basal_ganglia_overlap/index/ data.species=[Callithrix_jacchus] optimizer=adamw name=scheduler_linear_warmup seed=7
+    uv run python enhancerdesigner/train.py data=single_species logger.project=s2f_enformer_exp scheduler=linear_warmup trainer.max_epochs=30 data.batch_size=12 data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr data.index_dir=/work/basal_ganglia_overlap/index/ data.species=[Callithrix_jacchus] optimizer=adamw name=scheduler_linear_warmup seed=7
   datasets:
   - mountPath: /output
     source:
@@ -151,7 +151,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/hydraruns
-    uv run python enhancerdesigner/train.py data=single_species logger.project=s2f_enformer_exp scheduler=linear_warmup_cosine_annealing trainer.max_epochs=50 data.batch_size=12 data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr data.index_dir=/work/basal_ganglia_overlap/index/ data.species=[Callithrix_jacchus] optimizer=adamw name=scheduler_linear_warmup_cosine_annealing seed=9
+    uv run python enhancerdesigner/train.py data=single_species logger.project=s2f_enformer_exp scheduler=linear_warmup_cosine_annealing trainer.max_epochs=30 data.batch_size=12 data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr data.index_dir=/work/basal_ganglia_overlap/index/ data.species=[Callithrix_jacchus] optimizer=adamw name=scheduler_linear_warmup_cosine_annealing seed=9
   datasets:
   - mountPath: /output
     source:
@@ -233,7 +233,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/hydraruns
-    uv run python enhancerdesigner/train.py data=single_species logger.project=s2f_enformer_exp scheduler=warmup trainer.max_epochs=50 data.batch_size=12 data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr data.index_dir=/work/basal_ganglia_overlap/index/ data.species=[Callithrix_jacchus] optimizer=adamw name=scheduler_warmup seed=2311
+    uv run python enhancerdesigner/train.py data=single_species logger.project=s2f_enformer_exp scheduler=warmup trainer.max_epochs=30 data.batch_size=12 data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr data.index_dir=/work/basal_ganglia_overlap/index/ data.species=[Callithrix_jacchus] optimizer=adamw name=scheduler_warmup seed=2311
   datasets:
   - mountPath: /output
     source:
@@ -315,7 +315,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/hydraruns
-    uv run python enhancerdesigner/train.py data=single_species logger.project=s2f_enformer_exp scheduler=cosine trainer.max_epochs=50 data.batch_size=12 data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr data.index_dir=/work/basal_ganglia_overlap/index/ data.species=[Callithrix_jacchus] optimizer=adamw name=scheduler_cosine seed=1234
+    uv run python enhancerdesigner/train.py data=single_species logger.project=s2f_enformer_exp scheduler=cosine trainer.max_epochs=30 data.batch_size=12 data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr data.index_dir=/work/basal_ganglia_overlap/index/ data.species=[Callithrix_jacchus] optimizer=adamw name=scheduler_cosine seed=1234
   datasets:
   - mountPath: /output
     source:
