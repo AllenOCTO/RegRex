@@ -26,9 +26,12 @@ class EnformerLightningModule(L.LightningModule):
         optimizer_config: dict,
         scheduler_config: dict,
         loss_fn_config: dict,
+        learning_rate: float,
     ):
         super().__init__()
         self.save_hyperparameters()
+
+        self.learning_rate = learning_rate
 
         self.mode = mode
         self.species = species if isinstance(species, list | ListConfig) else [species]
