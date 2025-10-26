@@ -42,7 +42,7 @@ Quick test with tiny dataset with a single GPU and single species:
 uv run python enhancerdesigner/train.py \
     experiment=single_specie \
     experiment.species=Homo_sapiens \
-    train.num_epochs=3 \
+    trainer.max_epochs=3 \
     data.batch_size=8
 ```
 
@@ -51,7 +51,7 @@ Test multi-species
 ```bash
 uv run python enhancerdesigner/train.py \
     experiment=multi \
-    train.num_epochs=3 \
+    trainer.max_epochs=3 \
     data.batch_size=2
 ```
 
@@ -62,6 +62,6 @@ To train a model using multiple GPUs, you can use the `torchrun` command. For ex
 ```bash
 uv run torchrun --nproc_per_node=2 enhancerdesigner/train.py \
     experiment=multi \
-    train.num_epochs=3 \
+    trainer.max_epochs=3 \
     data.batch_size=4
 ```
