@@ -13,9 +13,6 @@ tasks:
     command: [bash, -c]
     arguments: 
       - |
-        LOGFILE="/output/${BEAKER_JOB_ID}_info.txt"
-        echo "=== Job Info ($(date)) ===" > ${LOGFILE}
-
         # where am i?
         echo -e "\n=== Current Directory ===" 
         pwd 
@@ -34,12 +31,11 @@ tasks:
 
         # Update codebase
         mkdir -p /work
-        # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-        # with `oauth2:`` before the token?
+        # clone the repo using the GITHUB_TOKEN secret
         git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/EnhancerDesigner.git" /work/EnhancerDesigner
         cd /work/EnhancerDesigner
         git fetch origin
-        git checkout exp/inspect_models
+        git checkout hotfix/scheduler
 
         # Save commit info
         echo -e "\n=== Code Version ===" 
@@ -66,26 +62,20 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_toy/ /work/basal_ganglia_toy/
+        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_toy/ /work/basal_ganglia_toy/ --quiet
 
         # Run the training script
         echo "Starting training..."
         export HYDRA_OUTPUT_DIR=/output/hydraruns
-        uv run torchrun --nproc_per_node=2 enhancerdesigner/train.py \
-          experiment=single_specie \
-          experiment.name=single_specie \
+        uv run enhancerdesigner/train.py \
           data.zarr_root=/work/basal_ganglia_toy/dataset.zarr \
           data.index_dir=/work/basal_ganglia_toy/index/ \
-          train.num_epochs=20 \
+          trainer.max_epochs=5 \
           data.batch_size=12 \
           data.num_workers=24 \
-          train.use_amp=true \
-          train.early_stopping.patience=5 \
-          train.early_stopping.min_delta=0.005
+          optimizer=adamw \
+          name=single-species_fast_test
     datasets:
-      - mountPath: /code/EnhancerDesigner
-        source:
-          hostPath: /home/kasia/github/fresh/EnhancerDesigner
       - mountPath: /output
         source:
           hostPath: /data/kasia/sequence_models/train/enformer
