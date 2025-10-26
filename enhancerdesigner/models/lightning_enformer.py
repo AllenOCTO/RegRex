@@ -161,6 +161,8 @@ class EnformerLightningModule(L.LightningModule):
             raise NotImplementedError(msg)
 
     def configure_optimizers(self):
+        # replace the learning rate with the one set to be updated with lr_finder
+        self.optimizer_config.lr = self.learning_rate
         optimizer = hydra.utils.instantiate(self.optimizer_config, params=self.parameters())
 
         scheduler = hydra.utils.instantiate(self.scheduler_config, optimizer=optimizer)
