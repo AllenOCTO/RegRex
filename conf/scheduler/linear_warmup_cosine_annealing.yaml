@@ -2,3 +2,5 @@ _target_: enhancerdesigner.training.schedulers.linear_warmup_cosine.LinearWarmup
 warmup_steps: 3_000
 total_steps: 23_000
 min_lr_ratio: 0
+start_factor_linear: 0.01
+end_factor_linear: 1.0
