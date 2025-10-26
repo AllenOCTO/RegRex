@@ -8,3 +8,4 @@ batch_size: 10
 num_workers: 16
 pin_memory: true
 drop_last: true
+seed: ${seed}

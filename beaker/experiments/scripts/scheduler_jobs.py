@@ -25,7 +25,7 @@ base_task = template["tasks"][0]
 
 # Create tasks for each scheduler
 tasks = []
-for scheduler, seed in zip(schedulers, [7, 42, 2311, 1234], strict=False):
+for scheduler, seed in zip(schedulers, [7, 9, 2311, 1234], strict=False):
     # Deep copy the base task
     import copy
 
@@ -40,11 +40,11 @@ for scheduler, seed in zip(schedulers, [7, 42, 2311, 1234], strict=False):
         "data=single_species "
         "logger.project=s2f_enformer_exp "
         f"scheduler={scheduler} "
-        "trainer.max_epochs=30 "
+        "trainer.max_epochs=50 "
         "data.batch_size=12 "
         "data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr "
         "data.index_dir=/work/basal_ganglia_overlap/index/ "
-        "data.species=[Homo_sapiens] "
+        "data.species=[Callithrix_jacchus] "
         "optimizer=adamw "
         f"name=scheduler_{scheduler} "
         f"seed={seed}"

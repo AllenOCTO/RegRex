@@ -6,7 +6,6 @@ defaults:
   - loss: poisson
   - optimizer: adam
   - scheduler: warmup
-  - callbacks@callbacks.early_stopping: early_stopping
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
   - callbacks@callbacks.correlation_heatmap: correlation_heatmap
