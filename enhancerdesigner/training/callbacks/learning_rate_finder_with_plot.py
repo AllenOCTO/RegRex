@@ -1,5 +1,4 @@
 import matplotlib.pyplot as plt
-import numpy as np
 import seaborn as sns
 import wandb
 from lightning.pytorch.callbacks import LearningRateFinder
@@ -9,65 +8,56 @@ class LearningRateFinderWithPlot(LearningRateFinder):
     def on_fit_start(self, trainer, pl_module):
         super().on_fit_start(trainer, pl_module)
 
+        # After lr_find completes, plot and log
         if self.optimal_lr is not None:
             results = self.optimal_lr.results
 
-            # Use a clean seaborn style
-            sns.set_style("white")
-            sns.set_context("talk")
+            # Set seaborn style
+            sns.set_style("whitegrid")
+            sns.set_context("notebook", font_scale=1.2)
 
-            fig, ax = plt.subplots(figsize=(14, 8))
+            fig, ax = plt.subplots(figsize=(12, 7))
 
-            # Create gradient color effect
-            lrs = np.array(results["lr"])
-            losses = np.array(results["loss"])
-
-            # Plot with gradient colors based on position
-            colors = sns.color_palette("viridis", len(lrs))
-            for i in range(len(lrs) - 1):
-                ax.plot(lrs[i : i + 2], losses[i : i + 2], color=colors[i], linewidth=3, alpha=0.8)
+            # Plot with seaborn color palette
+            color = sns.color_palette("husl", 1)[0]
+            ax.plot(results["lr"], results["loss"], linewidth=2.5, color=color, alpha=0.8)
 
             ax.set_xscale("log")
-            ax.set_xlabel("Learning Rate", fontsize=16, fontweight="bold")
-            ax.set_ylabel("Loss", fontsize=16, fontweight="bold")
-            ax.set_title("Learning Rate Finder", fontsize=18, fontweight="bold", pad=25)
+            ax.set_xlabel("Learning Rate", fontsize=14, fontweight="bold")
+            ax.set_ylabel("Loss", fontsize=14, fontweight="bold")
+            ax.set_title("Learning Rate Finder", fontsize=16, fontweight="bold", pad=20)
 
-            # Subtle grid
-            ax.grid(True, alpha=0.2, linestyle=":", linewidth=1)
+            # Improve grid
+            ax.grid(True, alpha=0.3, linestyle="--", linewidth=0.7)
 
-            # Mark the suggested LR
+            # Mark the suggested LR if available
             if hasattr(self.optimal_lr, "suggestion"):
                 suggested_lr = self.optimal_lr.suggestion()
-
-                # Vertical line
                 ax.axvline(
                     x=suggested_lr,
-                    color="#E74C3C",  # Vibrant red
+                    color=sns.color_palette("Set1")[0],  # Red from Set1 palette
                     linestyle="--",
-                    linewidth=3,
-                    alpha=0.9,
-                    label=f"Optimal LR: {suggested_lr:.2e}",
+                    linewidth=2.5,
+                    label=f"Suggested LR: {suggested_lr:.2e}",
+                    alpha=0.8,
                 )
 
-                # Add annotation with arrow
-                loss_at_lr = losses[np.argmin(np.abs(lrs - suggested_lr))]
-                ax.annotate(
-                    f"Optimal: {suggested_lr:.2e}",
-                    xy=(suggested_lr, loss_at_lr),
-                    xytext=(suggested_lr * 10, loss_at_lr * 1.2),
-                    fontsize=12,
-                    fontweight="bold",
-                    bbox={"boxstyle": "round,pad=0.5", "facecolor": "#E74C3C", "alpha": 0.2},
-                    arrowprops={"arrowstyle": "->", "color": "#E74C3C", "lw": 2, "connectionstyle": "arc3,rad=0.3"},
-                )
+                # Add a subtle background highlight
+                ax.axvspan(suggested_lr * 0.5, suggested_lr * 2, alpha=0.1, color=sns.color_palette("Set1")[0])
 
-                ax.legend(fontsize=13, loc="best", frameon=True, shadow=True, fancybox=True, framealpha=0.9)
+                ax.legend(fontsize=12, frameon=True, shadow=True, fancybox=True)
 
-            # Clean up spines
-            sns.despine(left=False, bottom=False)
+            # Improve tick labels
+            ax.tick_params(labelsize=11)
+
+            # Add a subtle border
+            for spine in ax.spines.values():
+                spine.set_edgecolor("#CCCCCC")
+                spine.set_linewidth(1.5)
 
             plt.tight_layout()
 
+            # Log to wandb
             if trainer.logger is not None:
                 trainer.logger.experiment.log({"lr_finder_curve": wandb.Image(fig)})
 
