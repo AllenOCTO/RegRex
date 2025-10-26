@@ -95,6 +95,7 @@ def main(cfg: DictConfig):
     if cfg.matmul_precision is not None:
         logger.info(f"  Matmul precision: {cfg.matmul_precision}")
     logger.info(f"  Gradient clip: {trainer.gradient_clip_val}")
+    logger.info(f"  Seed: {cfg.seed}")
 
     # Train
     logger.info("Starting training...")
