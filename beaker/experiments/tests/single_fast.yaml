@@ -1,5 +1,5 @@
 version: v2
-description: Quickly test single-species setup after code modifications
+description: Quickly test single-species setup after code changes
 budget: ai2/ai1
 tasks:
   - name: quick_test
@@ -67,7 +67,7 @@ tasks:
         # Run the training script
         echo "Starting training..."
         export HYDRA_OUTPUT_DIR=/output/hydraruns
-        uv run enhancerdesigner/train.py \
+        uv run python enhancerdesigner/train.py \
           data.zarr_root=/work/basal_ganglia_toy/dataset.zarr \
           data.index_dir=/work/basal_ganglia_toy/index/ \
           trainer.max_epochs=5 \
