@@ -6,7 +6,7 @@ defaults:
   - loss: poisson
   - optimizer: adam
   - scheduler: warmup
-  - callbacks@callbacks.learning_rate_finder: learning_rate_finder
+  # - callbacks@callbacks.learning_rate_finder: learning_rate_finder
   - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.correlation_heatmap: correlation_heatmap
@@ -15,7 +15,7 @@ defaults:
 
 seed: 2301
 
-learning_rate: 5e-4
+learning_rate: 0.0003
 
 matmul_precision:
   _target_: torch.set_float32_matmul_precision

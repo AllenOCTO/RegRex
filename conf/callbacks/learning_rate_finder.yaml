@@ -1,4 +1,4 @@
-_target_: enhancerdesigner.training.callbacks.learning_rate_finder_with_plot.LearningRateFinderWithPlot
+_target_: enhancerdesigner.training.callbacks.LearningRateFinderWithPlot
 min_lr: 1e-8
-max_lr: 1
+max_lr: 1e-2
 num_training_steps: 100
