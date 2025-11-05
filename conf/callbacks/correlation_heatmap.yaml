@@ -1,2 +1,2 @@
-_target_: enhancerdesigner.training.callbacks.correlation_heatmap.CorrelationHeatmapCallback
+_target_: enhancerdesigner.training.callbacks.CorrelationHeatmapCallback
 log_every_n_epochs: 1

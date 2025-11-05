@@ -1,4 +1,4 @@
-_target_: enhancerdesigner.training.schedulers.linear_warmup.LinearWarmupScheduler
+_target_: enhancerdesigner.training.schedulers.LinearWarmupLinearDecayLR
 warmup_steps: 3_000
 total_steps: 23_000
 min_lr_ratio: 0.0

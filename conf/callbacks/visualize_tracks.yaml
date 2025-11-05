@@ -1,4 +1,4 @@
-_target_: enhancerdesigner.training.callbacks.visualize_tracks.VisualizeTracksCallback
+_target_: enhancerdesigner.training.callbacks.VisualizeTracksCallback
 n_samples: 3
 log_every_n_epochs: 1
 seed: ${seed}
