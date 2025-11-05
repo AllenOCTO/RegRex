@@ -74,6 +74,7 @@ tasks:
           data.batch_size=12 \
           data.num_workers=24 \
           optimizer=adamw \
+          scheduler=linear_warmup_linear_decay \
           name=single-species_fast_test
     datasets:
       - mountPath: /output
@@ -87,5 +88,5 @@ tasks:
       priority: normal
       preemptible: true
     constraints:
-      hostname: [squalus.tail2acc6.ts.net]
+      cluster: [ai2/ai1-octo-aws]
     timeout: 96h0m0s

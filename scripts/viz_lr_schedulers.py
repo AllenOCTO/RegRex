@@ -4,10 +4,9 @@ import torch
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR
 
-from enhancerdesigner.training.schedulers.linear_warmup import LinearWarmupScheduler
-
 # Import your schedulers
 from enhancerdesigner.training.schedulers.linear_warmup_cosine import LinearWarmupCosineAnnealingLR
+from enhancerdesigner.training.schedulers.linear_warmup_linear_decay import LinearWarmupScheduler
 
 
 def simulate_scheduler(scheduler_class, scheduler_kwargs, optimizer_lr, total_steps):
