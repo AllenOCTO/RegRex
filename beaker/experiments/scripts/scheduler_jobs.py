@@ -3,7 +3,8 @@ from pathlib import Path
 from ruamel.yaml import YAML
 
 # Configuration
-schedulers = ["linear_warmup", "linear_warmup_cosine_annealing", "warmup", "cosine"]
+schedulers = ["linear_warmup_linear_decay", "linear_warmup_cosine_annealing", "warmup"]  # , "cosine"]
+random_seeds = [7, 9, 2311, 1234, 42, 2021]
 description = "Run experiments with different learning rate schedulers."
 gpu_count = 2
 timeout = "360h0m0s"
@@ -14,7 +15,7 @@ yaml.preserve_quotes = True
 yaml.default_flow_style = False
 
 # Load the template
-with open("../beaker_template.yaml") as f:
+with open("/home/kasia/github/EnhancerDesigner/beaker/experiments/beaker_template.yaml") as f:
     template = yaml.load(f)
 
 # Update top-level fields
@@ -25,7 +26,7 @@ base_task = template["tasks"][0]
 
 # Create tasks for each scheduler
 tasks = []
-for scheduler, seed in zip(schedulers, [7, 9, 2311, 1234], strict=False):
+for scheduler, seed in zip(schedulers, random_seeds[: len(schedulers)], strict=False):
     # Deep copy the base task
     import copy
 
@@ -65,7 +66,7 @@ for scheduler, seed in zip(schedulers, [7, 9, 2311, 1234], strict=False):
 template["tasks"] = tasks
 
 # Save the populated YAML
-output_path = Path("../scheduler_experiment.yaml")
+output_path = Path("/home/kasia/github/EnhancerDesigner/beaker/experiments/scheduler_experiment.yaml")
 output_path.parent.mkdir(parents=True, exist_ok=True)
 
 with open(output_path, "w") as f:
