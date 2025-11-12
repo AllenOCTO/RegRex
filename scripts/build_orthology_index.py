@@ -83,7 +83,17 @@ def parse_args():
         default=1,
         help="Minimum component size to include in splits (default: 1)",
     )
-
+    parser.add_argument(
+        "--skip-within-species-edges",
+        action="store_true",
+        help="Skip adding edges within species in the orthology graph (default: False)",
+    )
+    parser.add_argument(
+        "--overlap-threshold-percent",
+        type=float,
+        default=30.0,
+        help="Overlap threshold percentage for within-species edges (default: 30.0)",
+    )
     return parser.parse_args()
 
 
@@ -133,6 +143,10 @@ def main():
         orthology_graph=orthology_graph,
         species_list=args.species,
         tables_dir=args.tables_dir,
+        add_within_species_edges=not args.skip_within_species_edges
+        if hasattr(args, "skip_within_species_edges")
+        else True,
+        overlap_threshold_percent=args.overlap_threshold_percent,
     )
 
     # Create splits
