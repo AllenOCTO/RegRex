@@ -25,11 +25,67 @@ __all__ = [
 ]
 
 
+def compute_within_species_overlaps(
+    coords_df: pd.DataFrame,
+    threshold_percent: float = 30.0,
+) -> list[tuple[str, str, float]]:
+    """
+    Compute overlapping windows within a species from coordinate table.
+
+    Only checks consecutive windows on each chromosome (assumes sorted order
+    from bedtools makewindows). In this case overlaps can only occur between
+    consecutive windows.
+
+    Args:
+        coords_df: DataFrame with columns ['chrom', 'start', 'end', 'id']
+        threshold_percent: Minimum overlap percentage to include (default: 30.0)
+
+    Returns:
+        List of (window_id_1, window_id_2, overlap_percent) tuples
+        Only includes pairs where overlap_percent >= threshold_percent
+
+    Examples:
+        For windows with 196608 bp size and 98304 bp step (50% overlap):
+        Window 1: chr1:0-196608
+        Window 2: chr1:98304-294912
+        Overlap: 98304 bp (50%)
+    """
+    overlaps = []
+
+    # Group by chromosome to avoid cross-chromosome comparisons
+    for _, group in coords_df.groupby("chrom"):
+        # Sort by start position (should already be sorted, but ensure it)
+        group = group.sort_values("start").reset_index(drop=True)
+
+        # Check each consecutive pair
+        for i in range(len(group) - 1):
+            w1 = group.iloc[i]
+            w2 = group.iloc[i + 1]
+
+            # Calculate overlap
+            overlap_start = max(w1["start"], w2["start"])
+            overlap_end = min(w1["end"], w2["end"])
+            overlap_bp = max(0, overlap_end - overlap_start)
+
+            if overlap_bp > 0:
+                # Calculate overlap as percentage of window size
+                window_size = w1["end"] - w1["start"]
+                overlap_percent = 100.0 * overlap_bp / window_size
+
+                # Only include if meets threshold
+                if overlap_percent >= threshold_percent:
+                    overlaps.append((w1["id"], w2["id"], overlap_percent))
+
+    return overlaps
+
+
 def build_orthology_index(
     zarr_root: Path,
     orthology_graph: nx.Graph,
     species_list: list[str],
     tables_dir: Path | None = None,
+    add_within_species_edges: bool = True,
+    overlap_threshold_percent: float = 30.0,
 ) -> dict:
     """
     Build mapping between orthology graph nodes and zarr array indices.
@@ -39,6 +95,10 @@ def build_orthology_index(
         orthology_graph: NetworkX graph with (species, window_id) nodes
         species_list: List of species names
         tables_dir: Path to tables directory (default: zarr_root.parent / "tables")
+        add_within_species_edges: If True, add edges for overlapping windows
+                                 within each species (default: True)
+        overlap_threshold_percent: Minimum overlap % to add edge (default: 30.0)
+
 
     Returns:
         Dict with keys:
@@ -61,6 +121,27 @@ def build_orthology_index(
             raise FileNotFoundError(f"Coords file not found: {coords_path}")
         species_coords[species] = pd.read_parquet(coords_path)
         logger.info(f"  {species}: {len(species_coords[species])} windows")
+
+    # Add within-species overlap edges
+    if add_within_species_edges:
+        logger.info("")
+        logger.info(f"Adding within-species overlap edges (threshold ≥{overlap_threshold_percent}%)...")
+
+        for species in species_list:
+            coords_df = species_coords[species]
+
+            overlaps = compute_within_species_overlaps(
+                coords_df=coords_df,
+                threshold_percent=overlap_threshold_percent,
+            )
+
+            # Add edges to graph
+            for window_id_1, window_id_2, _ in overlaps:
+                node1 = (species, window_id_1)
+                node2 = (species, window_id_2)
+                orthology_graph.add_edge(node1, node2)
+
+            logger.info(f"  {species}: added {len(overlaps):,} overlap edges")
 
     # Build bidirectional mapping
     node_to_zarr = {}
