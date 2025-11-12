@@ -77,7 +77,7 @@ tasks:
           experiment.species=Macaca_mulatta \
           data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr \
           data.index_dir=/work/basal_ganglia_overlap/index/ \
-          train.num_epochs=100 \
+          trainer.max_epochs=100 \
           data.batch_size=10 \
           train.use_amp=true \
           train.early_stopping.patience=5 \
@@ -173,7 +173,7 @@ tasks:
           experiment.species=Homo_sapiens \
           data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr \
           data.index_dir=/work/basal_ganglia_overlap/index/ \
-          train.num_epochs=100 \
+          trainer.max_epochs=100 \
           data.batch_size=10 \
           train.use_amp=true \
           train.early_stopping.patience=5 \
@@ -269,7 +269,7 @@ tasks:
           experiment.species=Callithrix_jacchus \
           data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr \
           data.index_dir=/work/basal_ganglia_overlap/index/ \
-          train.num_epochs=100 \
+          trainer.max_epochs=100 \
           data.batch_size=10 \
           train.use_amp=true \
           train.early_stopping.patience=5 \

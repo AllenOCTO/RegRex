@@ -74,7 +74,7 @@ tasks:
           experiment.species=Callithrix_jacchus \
           data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr \
           data.index_dir=/work/basal_ganglia_overlap/index/ \
-          train.num_epochs=100 \
+          trainer.max_epochs=100 \
           data.batch_size=10 \
           train.use_amp=true \
           train.early_stopping.patience=10 \
