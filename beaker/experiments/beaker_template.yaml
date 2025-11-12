@@ -36,7 +36,7 @@ tasks:
         git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/EnhancerDesigner.git" /work/EnhancerDesigner
         cd /work/EnhancerDesigner
         git fetch origin
-        git checkout dev/lightning
+        git checkout hotfix/scheduler
 
         # Save commit info
         echo -e "\n=== Code Version ===" 
@@ -79,8 +79,8 @@ tasks:
     resources:
       gpuCount: 2
     context:
-      priority: normal
-      preemptible: true
+      priority: low
+      preemptible: false
     constraints:
-      hostname: [squalus.tail2acc6.ts.net]
+      cluster: [ai2/ai1-octo-aws]
     timeout: ???

@@ -57,6 +57,7 @@ def main(cfg: DictConfig):
         optimizer_config=cfg.optimizer,
         scheduler_config=cfg.scheduler,
         loss_fn_config=cfg.loss,
+        learning_rate=cfg.learning_rate,
     )
 
     # Instantiate callbacks
@@ -95,6 +96,8 @@ def main(cfg: DictConfig):
     if cfg.matmul_precision is not None:
         logger.info(f"  Matmul precision: {cfg.matmul_precision}")
     logger.info(f"  Gradient clip: {trainer.gradient_clip_val}")
+    logger.info(f"  Seed: {cfg.seed}")
+    logger.info(f"  Learning rate: {cfg.learning_rate}")
 
     # Train
     logger.info("Starting training...")
