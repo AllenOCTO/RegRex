@@ -1,5 +1,5 @@
 version: v2
-description: Quickly test multi-species setup after code cheanges
+description: Quickly test multi-species setup after code changes
 budget: ai2/ai1
 tasks:
   - name: quick_test
