@@ -108,7 +108,7 @@ class EnformerLightningModule(L.LightningModule):
     def validation_step(self, batch, batch_idx):
         if self.mode == "single-species":
             loss, output, target, mask = process_single_batch(batch, self.model, self.loss_fn, self.device)
-            self.log("val/loss", loss, prog_bar=True, on_step=True, on_epoch=True, sync_dist=True)
+            self.log("val/loss", loss, prog_bar=True, on_epoch=True, sync_dist=True)
 
             # Calculate correlation
             corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
@@ -121,7 +121,7 @@ class EnformerLightningModule(L.LightningModule):
                     on_epoch=True,
                     sync_dist=True,
                 )
-            self.log("val/corr", corr.mean(), prog_bar=True, on_step=False, on_epoch=True, sync_dist=True)
+            self.log("val/corr", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
 
             return loss
 
@@ -133,7 +133,7 @@ class EnformerLightningModule(L.LightningModule):
             # Log per-species metrics
             total_loss = 0
             for species, loss in losses.items():
-                self.log(f"val/loss/{species}", loss, sync_dist=True, on_step=False, on_epoch=True, prog_bar=True)
+                self.log(f"val/loss/{species}", loss, sync_dist=True, on_epoch=True, prog_bar=True)
                 total_loss += loss
 
                 corr = pearson_correlation_per_sample_per_celltype(outputs[species], targets[species], masks[species])
@@ -147,11 +147,9 @@ class EnformerLightningModule(L.LightningModule):
                         on_epoch=True,
                         sync_dist=True,
                     )
-                self.log(
-                    f"val/corr/{species}", corr.mean(), prog_bar=True, on_step=False, on_epoch=True, sync_dist=True
-                )
+                self.log(f"val/corr/{species}", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
             avg_loss = total_loss / len(losses)
-            self.log("val/loss", avg_loss, prog_bar=True, on_step=False, on_epoch=True, sync_dist=True)
+            self.log("val/loss", avg_loss, prog_bar=True, on_epoch=True, sync_dist=True)
             return avg_loss
 
         elif self.mode == "cross_species":
