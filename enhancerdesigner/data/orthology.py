@@ -220,8 +220,8 @@ def create_component_splits(
     """
     Create train/val/test splits by splitting connected components.
 
-    Components are randomly assigned to splits, ensuring all orthologous
-    sequences stay together.
+    Uses a greedy bin-packing approach to assign components to splits
+    based on their SIZE, trying to match split_ratios by sequence count.
 
     Args:
         orthology_index: Output from build_orthology_index
@@ -230,18 +230,7 @@ def create_component_splits(
         min_component_size: Minimum component size to include (default: 1)
 
     Returns:
-        Dict with structure:
-        {
-            'train': {'human': [idx0, idx1, ...], 'mouse': [...], ...},
-            'val': {...},
-            'test': {...},
-            'metadata': {
-                'split_ratios': (0.8, 0.1, 0.1),
-                'seed': 42,
-                'n_components': {'train': 100, 'val': 12, 'test': 13},
-                'n_sequences': {'train': {'human': 500, ...}, ...}
-            }
-        }
+        Dict with structure similar to before
     """
     rng = np.random.RandomState(seed)
     G = orthology_index["graph"]
@@ -256,20 +245,65 @@ def create_component_splits(
     if not components:
         raise ValueError(f"No components found with min_size={min_component_size}")
 
-    # Shuffle components
-    components = list(components)
-    rng.shuffle(components)
+    # Convert to list of (component, size) tuples
+    component_sizes = [(comp, len(comp)) for comp in components]
+    total_sequences = sum(size for _, size in component_sizes)
 
-    # Calculate split points
-    n = len(components)
-    n_train = int(n * split_ratios[0])
-    n_val = int(n * split_ratios[1])
+    logger.info(f"Total sequences: {total_sequences}")
+    logger.info(
+        f"Component size distribution: min={min(s for _, s in component_sizes)}, "
+        f"max={max(s for _, s in component_sizes)}, "
+        f"median={np.median([s for _, s in component_sizes])}"
+    )
 
-    train_comps = components[:n_train]
-    val_comps = components[n_train : n_train + n_val]
-    test_comps = components[n_train + n_val :]
+    # Shuffle components for randomness
+    rng.shuffle(component_sizes)
+
+    # Sort by size (descending) for better bin-packing
+    # This helps avoid having one giant component dominate a split
+    component_sizes.sort(key=lambda x: x[1], reverse=True)
+
+    # Target sizes for each split
+    target_train = total_sequences * split_ratios[0]
+    target_val = total_sequences * split_ratios[1]
+    target_test = total_sequences * split_ratios[2]
+
+    # Greedy bin-packing: assign each component to the split that's furthest from its target
+    train_comps = []
+    val_comps = []
+    test_comps = []
+
+    train_size = 0
+    val_size = 0
+    test_size = 0
+
+    for comp, size in component_sizes:
+        # Calculate how far each split is from its target (as a ratio)
+        train_deficit = (target_train - train_size) / target_train
+        val_deficit = (target_val - val_size) / target_val if target_val > 0 else -float("inf")
+        test_deficit = (target_test - test_size) / target_test if target_test > 0 else -float("inf")
+
+        # Assign to the split with the largest deficit
+        if train_deficit >= val_deficit and train_deficit >= test_deficit:
+            train_comps.append(comp)
+            train_size += size
+        elif val_deficit >= test_deficit:
+            val_comps.append(comp)
+            val_size += size
+        else:
+            test_comps.append(comp)
+            test_size += size
 
     logger.info(f"Split into {len(train_comps)} train, {len(val_comps)} val, {len(test_comps)} test components")
+    logger.info(
+        f"Sequence counts: train={train_size} ({train_size / total_sequences:.1%}), "
+        f"val={val_size} ({val_size / total_sequences:.1%}), "
+        f"test={test_size} ({test_size / total_sequences:.1%})"
+    )
+
+    import pdb
+
+    pdb.set_trace()
 
     # Convert components to zarr indices
     def comps_to_indices(comps_list, split_name):
