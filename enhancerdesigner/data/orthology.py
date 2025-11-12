@@ -301,10 +301,6 @@ def create_component_splits(
         f"test={test_size} ({test_size / total_sequences:.1%})"
     )
 
-    import pdb
-
-    pdb.set_trace()
-
     # Convert components to zarr indices
     def comps_to_indices(comps_list, split_name):
         indices_by_species = {sp: [] for sp in species_list}

@@ -31,7 +31,7 @@ The pipeline consists of 5 automated stages:
 
 1. **Create genomic windows** - Extract chromosome sizes from HAL and generate windows
 2. **Cross-species liftover** - Use `halLiftover` to map windows between species
-3. **Intersect with targets** - find overlapping windows using `bedtools`
+3. **Intersect with targets** - Find overlapping windows using `bedtools`
 4. **Process overlaps** - Calculate aligned base pairs and filter
 5. **Build orthology graph** - Create graph connecting orthologous windows
 
@@ -177,51 +177,50 @@ bash scripts/prepare_multi_species_data.sh conf/preprocess/pipeline/3species_non
 After successful completion, the output directory contains:
 
 ```
-alignments/3species_196kb_nonoverlap/
-├── .stage1_windows.done           # Checkpoint files
-├── .stage2_liftover.done
-├── .stage3_intersect.done
-├── .stage4_process.done
-├── .stage5_orthology.done
-alignments/3species_196kb_nonoverlap_		/
-├── filtered/                       # Stage 4: Filtered alignments
-│   ├── Callithrix_jacchus_to_Homo_sapiens_paired_aligned_bp_best_only.csv
-│   ├── Callithrix_jacchus_to_Macaca_mulatta_paired_aligned_bp_best_only.csv
-│   ├── Homo_sapiens_to_Callithrix_jacchus_paired_aligned_bp_best_only.csv
-│   ├── Homo_sapiens_to_Macaca_mulatta_paired_aligned_bp_best_only.csv
-│   ├── Macaca_mulatta_to_Callithrix_jacchus_paired_aligned_bp_best_only.csv
-│   └── Macaca_mulatta_to_Homo_sapiens_paired_aligned_bp_best_only.csv
-├── overlaps
-│   ├── combinations.txt  
-│   ├── overlap_regions/            # Stage 2: Lifted regions
-│   │   ├── Callithrix_jacchus_to_Homo_sapiens.bed
-│   │   ├── Callithrix_jacchus_to_Macaca_mulatta.bed
-│   │   ├── Homo_sapiens_to_Callithrix_jacchus.bed
-│   │   ├── Homo_sapiens_to_Macaca_mulatta.bed
-│   │   ├── Macaca_mulatta_to_Callithrix_jacchus.bed
-│   │   └── Macaca_mulatta_to_Homo_sapiens.bed
-│   └── paired/                     # Stage 3: Intersected windows
-│       ├── Callithrix_jacchus_to_Homo_sapiens_paired.bed
-│       ├── Callithrix_jacchus_to_Macaca_mulatta_paired.bed
-│       ├── Homo_sapiens_to_Callithrix_jacchus_paired.bed
-│       ├── Homo_sapiens_to_Macaca_mulatta_paired.bed
-│       ├── Macaca_mulatta_to_Callithrix_jacchus_paired.bed
-│       └── Macaca_mulatta_to_Homo_sapiens_paired.bed
-├── pipeline.log
-├── results/                        # Stage 5: Final orthology graph
-│   ├── conservation_summary.yaml
-│   ├── conserved_triplets.csv # Windows present in all 3 species
-│   ├── orthology_graph.pkl # Graph connecting orthologous windows
-│   ├── pair_only_Callithrix_jacchus_to_Homo_sapiens.csv
-│   ├── pair_only_Callithrix_jacchus_to_Macaca_mulatta.csv
-│   └── pair_only_Homo_sapiens_to_Macaca_mulatta.csv
-└── windows/                        # Stage 1: Genomic windows per species
-    ├── Callithrix_jacchus_196608bp_windows.bed
-    ├── Callithrix_jacchus.genome
-    ├── Homo_sapiens_196608bp_windows.bed
-    ├── Homo_sapiens.genome
-    ├── Macaca_mulatta_196608bp_windows.bed
-    └── Macaca_mulatta.genome
+alignments/3species_196kb_overlap/
+    ├── .stage1_windows.done      # Checkpoint files
+    ├── .stage2_liftover.done
+    ├── .stage3_intersect.done
+    ├── .stage4_process.done
+    ├── .stage5_orthology.done
+    ├── filtered/                 # Stage 4: Filtered alignments
+    │   ├── Callithrix_jacchus_to_Homo_sapiens_paired_aligned_bp_best_only.csv
+    │   ├── Callithrix_jacchus_to_Macaca_mulatta_paired_aligned_bp_best_only.csv
+    │   ├── Homo_sapiens_to_Callithrix_jacchus_paired_aligned_bp_best_only.csv
+    │   ├── Homo_sapiens_to_Macaca_mulatta_paired_aligned_bp_best_only.csv
+    │   ├── Macaca_mulatta_to_Callithrix_jacchus_paired_aligned_bp_best_only.csv
+    │   └── Macaca_mulatta_to_Homo_sapiens_paired_aligned_bp_best_only.csv
+    ├── overlaps/
+    │   ├── combinations.txt
+    │   ├── overlap_regions/       # Stage 2: Lifted regions
+    │   │   ├── Callithrix_jacchus_to_Homo_sapiens.bed
+    │   │   ├── Callithrix_jacchus_to_Macaca_mulatta.bed
+    │   │   ├── Homo_sapiens_to_Callithrix_jacchus.bed
+    │   │   ├── Homo_sapiens_to_Macaca_mulatta.bed
+    │   │   ├── Macaca_mulatta_to_Callithrix_jacchus.bed
+    │   │   └── Macaca_mulatta_to_Homo_sapiens.bed
+    │   └── paired/               #  Stage 3: Intersected windows
+    │       ├── Callithrix_jacchus_to_Homo_sapiens_paired.bed
+    │       ├── Callithrix_jacchus_to_Macaca_mulatta_paired.bed
+    │       ├── Homo_sapiens_to_Callithrix_jacchus_paired.bed
+    │       ├── Homo_sapiens_to_Macaca_mulatta_paired.bed
+    │       ├── Macaca_mulatta_to_Callithrix_jacchus_paired.bed
+    │       └── Macaca_mulatta_to_Homo_sapiens_paired.bed
+    ├── results/                  # Stage 5: Final orthology graph
+    │   ├── conservation_summary.yaml
+    │   ├── conserved_triplets.csv
+    │   ├── orthology_graph.pkl
+    │   ├── orthology_graph_remapped.pkl
+    │   ├── pair_only_Callithrix_jacchus_to_Homo_sapiens.csv
+    │   ├── pair_only_Callithrix_jacchus_to_Macaca_mulatta.csv
+    │   └── pair_only_Homo_sapiens_to_Macaca_mulatta.csv
+    └── windows/                # Stage 1: Genomic windows per species
+        ├── Callithrix_jacchus_196608bp_windows.bed
+        ├── Callithrix_jacchus.genome
+        ├── Homo_sapiens_196608bp_windows.bed
+        ├── Homo_sapiens.genome
+        ├── Macaca_mulatta_196608bp_windows.bed
+        └── Macaca_mulatta.genome
 ```
 
 ## Verification
@@ -444,9 +443,7 @@ This creates train/val/test splits that respect orthology relationships.
 2025-11-12 11:35:54 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Component size distribution: min=2, max=83218, median=2.0
 2025-11-12 11:35:54 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Split into 1 train, 1 val, 35 test components
 2025-11-12 11:35:54 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Sequence counts: train=83218 (93.3%), val=4062 (4.6%), test=1953 (2.2%)
-> /home/kasia/github/EnhancerDesigner/enhancerdesigner/data/orthology.py(309)create_component_splits()
--> def comps_to_indices(comps_list, split_name):
-(Pdb) 2025-11-12 11:36:59 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | train:
+2025-11-12 11:36:59 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | train:
 2025-11-12 11:36:59 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 29473 sequences
 2025-11-12 11:36:59 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 27095 sequences
 2025-11-12 11:36:59 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 26634 sequences
