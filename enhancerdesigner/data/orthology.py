@@ -25,11 +25,67 @@ __all__ = [
 ]
 
 
+def compute_within_species_overlaps(
+    coords_df: pd.DataFrame,
+    threshold_percent: float = 30.0,
+) -> list[tuple[str, str, float]]:
+    """
+    Compute overlapping windows within a species from coordinate table.
+
+    Only checks consecutive windows on each chromosome (assumes sorted order
+    from bedtools makewindows). In this case overlaps can only occur between
+    consecutive windows.
+
+    Args:
+        coords_df: DataFrame with columns ['chrom', 'start', 'end', 'id']
+        threshold_percent: Minimum overlap percentage to include (default: 30.0)
+
+    Returns:
+        List of (window_id_1, window_id_2, overlap_percent) tuples
+        Only includes pairs where overlap_percent >= threshold_percent
+
+    Examples:
+        For windows with 196608 bp size and 98304 bp step (50% overlap):
+        Window 1: chr1:0-196608
+        Window 2: chr1:98304-294912
+        Overlap: 98304 bp (50%)
+    """
+    overlaps = []
+
+    # Group by chromosome to avoid cross-chromosome comparisons
+    for _, group in coords_df.groupby("chrom"):
+        # Sort by start position (should already be sorted, but ensure it)
+        group = group.sort_values("start").reset_index(drop=True)
+
+        # Check each consecutive pair
+        for i in range(len(group) - 1):
+            w1 = group.iloc[i]
+            w2 = group.iloc[i + 1]
+
+            # Calculate overlap
+            overlap_start = max(w1["start"], w2["start"])
+            overlap_end = min(w1["end"], w2["end"])
+            overlap_bp = max(0, overlap_end - overlap_start)
+
+            if overlap_bp > 0:
+                # Calculate overlap as percentage of window size
+                window_size = w1["end"] - w1["start"]
+                overlap_percent = 100.0 * overlap_bp / window_size
+
+                # Only include if meets threshold
+                if overlap_percent >= threshold_percent:
+                    overlaps.append((w1["id"], w2["id"], overlap_percent))
+
+    return overlaps
+
+
 def build_orthology_index(
     zarr_root: Path,
     orthology_graph: nx.Graph,
     species_list: list[str],
     tables_dir: Path | None = None,
+    add_within_species_edges: bool = True,
+    overlap_threshold_percent: float = 30.0,
 ) -> dict:
     """
     Build mapping between orthology graph nodes and zarr array indices.
@@ -39,6 +95,10 @@ def build_orthology_index(
         orthology_graph: NetworkX graph with (species, window_id) nodes
         species_list: List of species names
         tables_dir: Path to tables directory (default: zarr_root.parent / "tables")
+        add_within_species_edges: If True, add edges for overlapping windows
+                                 within each species (default: True)
+        overlap_threshold_percent: Minimum overlap % to add edge (default: 30.0)
+
 
     Returns:
         Dict with keys:
@@ -61,6 +121,27 @@ def build_orthology_index(
             raise FileNotFoundError(f"Coords file not found: {coords_path}")
         species_coords[species] = pd.read_parquet(coords_path)
         logger.info(f"  {species}: {len(species_coords[species])} windows")
+
+    # Add within-species overlap edges
+    if add_within_species_edges:
+        logger.info("")
+        logger.info(f"Adding within-species overlap edges (threshold ≥{overlap_threshold_percent}%)...")
+
+        for species in species_list:
+            coords_df = species_coords[species]
+
+            overlaps = compute_within_species_overlaps(
+                coords_df=coords_df,
+                threshold_percent=overlap_threshold_percent,
+            )
+
+            # Add edges to graph
+            for window_id_1, window_id_2, _ in overlaps:
+                node1 = (species, window_id_1)
+                node2 = (species, window_id_2)
+                orthology_graph.add_edge(node1, node2)
+
+            logger.info(f"  {species}: added {len(overlaps):,} overlap edges")
 
     # Build bidirectional mapping
     node_to_zarr = {}
@@ -139,8 +220,8 @@ def create_component_splits(
     """
     Create train/val/test splits by splitting connected components.
 
-    Components are randomly assigned to splits, ensuring all orthologous
-    sequences stay together.
+    Uses a greedy bin-packing approach to assign components to splits
+    based on their SIZE, trying to match split_ratios by sequence count.
 
     Args:
         orthology_index: Output from build_orthology_index
@@ -149,18 +230,14 @@ def create_component_splits(
         min_component_size: Minimum component size to include (default: 1)
 
     Returns:
-        Dict with structure:
-        {
-            'train': {'human': [idx0, idx1, ...], 'mouse': [...], ...},
-            'val': {...},
-            'test': {...},
-            'metadata': {
-                'split_ratios': (0.8, 0.1, 0.1),
-                'seed': 42,
-                'n_components': {'train': 100, 'val': 12, 'test': 13},
-                'n_sequences': {'train': {'human': 500, ...}, ...}
-            }
-        }
+        dict: Dictionary with keys 'train', 'val', 'test', each mapping to a dict of
+            species names to lists of indices (sequence IDs) assigned to that split.
+            Example:
+                {
+                    "train": { "species1": [idx1, idx2, ...], "species2": [...] },
+                    "val":   { "species1": [...], "species2": [...] },
+                    "test":  { "species1": [...], "species2": [...] }
+                }
     """
     rng = np.random.RandomState(seed)
     G = orthology_index["graph"]
@@ -175,20 +252,61 @@ def create_component_splits(
     if not components:
         raise ValueError(f"No components found with min_size={min_component_size}")
 
-    # Shuffle components
-    components = list(components)
-    rng.shuffle(components)
+    # Convert to list of (component, size) tuples
+    component_sizes = [(comp, len(comp)) for comp in components]
+    total_sequences = sum(size for _, size in component_sizes)
 
-    # Calculate split points
-    n = len(components)
-    n_train = int(n * split_ratios[0])
-    n_val = int(n * split_ratios[1])
+    logger.info(f"Total sequences: {total_sequences}")
+    logger.info(
+        f"Component size distribution: min={min(s for _, s in component_sizes)}, "
+        f"max={max(s for _, s in component_sizes)}, "
+        f"median={np.median([s for _, s in component_sizes])}"
+    )
 
-    train_comps = components[:n_train]
-    val_comps = components[n_train : n_train + n_val]
-    test_comps = components[n_train + n_val :]
+    # Shuffle components for randomness
+    rng.shuffle(component_sizes)
+
+    # Sort by size (descending) for better bin-packing
+    # This helps avoid having one giant component dominate a split
+    component_sizes.sort(key=lambda x: x[1], reverse=True)
+
+    # Target sizes for each split
+    target_train = total_sequences * split_ratios[0]
+    target_val = total_sequences * split_ratios[1]
+    target_test = total_sequences * split_ratios[2]
+
+    # Greedy bin-packing: assign each component to the split that's furthest from its target
+    train_comps = []
+    val_comps = []
+    test_comps = []
+
+    train_size = 0
+    val_size = 0
+    test_size = 0
+
+    for comp, size in component_sizes:
+        # Calculate how far each split is from its target (as a ratio)
+        train_deficit = (target_train - train_size) / target_train
+        val_deficit = (target_val - val_size) / target_val if target_val > 0 else -float("inf")
+        test_deficit = (target_test - test_size) / target_test if target_test > 0 else -float("inf")
+
+        # Assign to the split with the largest deficit
+        if train_deficit >= val_deficit and train_deficit >= test_deficit:
+            train_comps.append(comp)
+            train_size += size
+        elif val_deficit >= test_deficit:
+            val_comps.append(comp)
+            val_size += size
+        else:
+            test_comps.append(comp)
+            test_size += size
 
     logger.info(f"Split into {len(train_comps)} train, {len(val_comps)} val, {len(test_comps)} test components")
+    logger.info(
+        f"Sequence counts: train={train_size} ({train_size / total_sequences:.1%}), "
+        f"val={val_size} ({val_size / total_sequences:.1%}), "
+        f"test={test_size} ({test_size / total_sequences:.1%})"
+    )
 
     # Convert components to zarr indices
     def comps_to_indices(comps_list, split_name):
