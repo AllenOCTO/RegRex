@@ -3,14 +3,18 @@ Integration tests for the training pipeline.
 """
 
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 import lightning as L
 import pytest
 import torch
+from omegaconf import OmegaConf
 
 from enhancerdesigner.data.lightning_datamodule import EnformerDataModule
 from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
+
+LEARNING_RATE = 1e-4
 
 
 class MockEnformerModel(torch.nn.Module):
@@ -18,11 +22,17 @@ class MockEnformerModel(torch.nn.Module):
 
     def __init__(self, species_list, target_names):
         super().__init__()
-        self.species_list = species_list if isinstance(species_list, list) else [species_list]
+        # Convert to plain list to avoid OmegaConf issues
+        if isinstance(species_list, list):
+            self.species_list = list(species_list)
+        else:
+            self.species_list = [species_list]
+
         self.target_names = target_names
         self.dummy_param = torch.nn.Parameter(torch.randn(1))
 
-        if isinstance(target_names, dict):
+        # Determine number of tracks based on target_names structure
+        if isinstance(target_names, Mapping):
             self.num_tracks = {species: len(names) for species, names in target_names.items()}
         else:
             self.num_tracks = len(target_names)
@@ -30,14 +40,22 @@ class MockEnformerModel(torch.nn.Module):
     def forward(self, seq):
         B = seq.size(0)
 
-        if isinstance(self.target_names, dict):
+        if isinstance(self.num_tracks, Mapping):
+            # Multi-species: return dict
             outputs = {}
             for species in self.species_list:
-                num_tracks = self.num_tracks[species]
+                # Handle both string keys and potential index access
+                if species in self.num_tracks:
+                    num_tracks = self.num_tracks[species]
+                else:
+                    # Fallback: try to get from target_names
+                    num_tracks = len(self.target_names[species])
+
                 base = torch.rand(B, 896, num_tracks) * self.dummy_param.abs()
                 outputs[species] = torch.nn.functional.softplus(base) + 1e-6
             return outputs
         else:
+            # Single-species: return tensor
             base = torch.rand(B, 896, self.num_tracks) * self.dummy_param.abs()
             return torch.nn.functional.softplus(base) + 1e-6
 
@@ -180,7 +198,7 @@ class TestSingleSpeciesIntegration:
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
             model_config={},
-            optimizer_config={"_target_": "torch.optim.Adam", "lr": 1e-4},
+            optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
                 "mode": "min",
@@ -188,6 +206,7 @@ class TestSingleSpeciesIntegration:
                 "patience": 2,
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
+            learning_rate=LEARNING_RATE,
         )
 
         # Create trainer
@@ -226,7 +245,7 @@ class TestSingleSpeciesIntegration:
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
             model_config={},
-            optimizer_config={"_target_": "torch.optim.Adam", "lr": 1e-4},
+            optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
                 "mode": "min",
@@ -234,6 +253,7 @@ class TestSingleSpeciesIntegration:
                 "patience": 2,
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
+            learning_rate=LEARNING_RATE,
         )
 
         trainer = L.Trainer(
@@ -265,13 +285,17 @@ class TestSingleSpeciesIntegration:
         )
 
         datamodule.setup(stage="train")
-
         model = EnformerLightningModule(
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
             model_config={},
-            optimizer_config={"_target_": "torch.optim.Adam", "lr": 1e-3},  # Higher LR for observable change
+            optimizer_config=OmegaConf.create(
+                {
+                    "_target_": "torch.optim.Adam",
+                    "lr": LEARNING_RATE * 10,
+                }
+            ),  # Higher LR for observable change
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
                 "mode": "min",
@@ -279,6 +303,7 @@ class TestSingleSpeciesIntegration:
                 "patience": 2,
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
+            learning_rate=LEARNING_RATE * 10,
         )
 
         # Store initial parameters
@@ -322,7 +347,7 @@ class TestSingleSpeciesIntegration:
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
             model_config={},
-            optimizer_config={"_target_": "torch.optim.Adam", "lr": 1e-4},
+            optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
                 "mode": "min",
@@ -330,6 +355,7 @@ class TestSingleSpeciesIntegration:
                 "patience": 2,
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
+            learning_rate=LEARNING_RATE,
         )
 
         # Create checkpoint callback
@@ -374,13 +400,12 @@ class TestMultiSpeciesIntegration:
         )
 
         datamodule.setup(stage="train")
-
         model = EnformerLightningModule(
             mode="multi-species",
             species=["human", "mouse"],
             target_names=datamodule.train_dataset.celltype_names,
             model_config={},
-            optimizer_config={"_target_": "torch.optim.Adam", "lr": 1e-4},
+            optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
                 "mode": "min",
@@ -388,6 +413,7 @@ class TestMultiSpeciesIntegration:
                 "patience": 2,
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
+            learning_rate=LEARNING_RATE,
         )
 
         trainer = L.Trainer(
@@ -417,13 +443,12 @@ class TestMultiSpeciesIntegration:
         )
 
         datamodule.setup(stage="train")
-
         model = EnformerLightningModule(
             mode="multi-species",
             species=["human", "mouse"],
             target_names=datamodule.train_dataset.celltype_names,
             model_config={},
-            optimizer_config={"_target_": "torch.optim.Adam", "lr": 1e-4},
+            optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
                 "mode": "min",
@@ -431,6 +456,7 @@ class TestMultiSpeciesIntegration:
                 "patience": 2,
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
+            learning_rate=LEARNING_RATE,
         )
 
         trainer = L.Trainer(
@@ -468,7 +494,7 @@ class TestIntegrationEdgeCases:
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
             model_config={},
-            optimizer_config={"_target_": "torch.optim.Adam", "lr": 1e-4},
+            optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
                 "mode": "min",
@@ -476,6 +502,7 @@ class TestIntegrationEdgeCases:
                 "patience": 2,
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
+            learning_rate=LEARNING_RATE,
         )
 
         trainer = L.Trainer(
@@ -510,7 +537,7 @@ class TestIntegrationEdgeCases:
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
             model_config={},
-            optimizer_config={"_target_": "torch.optim.Adam", "lr": 1e-4},
+            optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
                 "mode": "min",
@@ -518,6 +545,7 @@ class TestIntegrationEdgeCases:
                 "patience": 2,
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
+            learning_rate=LEARNING_RATE,
         )
 
         trainer = L.Trainer(
