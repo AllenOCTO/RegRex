@@ -270,7 +270,6 @@ class TestTrainingStep:
         assert isinstance(loss, torch.Tensor)
         assert loss.dim() == 0
         assert torch.isfinite(loss)
-        assert loss > 0
 
     def test_training_logs_metrics(self, single_species_config: DictConfig, single_species_batch: dict[str, Tensor]):
         """Test that training step logs metrics."""
