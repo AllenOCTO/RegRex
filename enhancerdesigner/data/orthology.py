@@ -230,7 +230,14 @@ def create_component_splits(
         min_component_size: Minimum component size to include (default: 1)
 
     Returns:
-        Dict with structure similar to before
+        dict: Dictionary with keys 'train', 'val', 'test', each mapping to a dict of
+            species names to lists of indices (sequence IDs) assigned to that split.
+            Example:
+                {
+                    "train": { "species1": [idx1, idx2, ...], "species2": [...] },
+                    "val":   { "species1": [...], "species2": [...] },
+                    "test":  { "species1": [...], "species2": [...] }
+                }
     """
     rng = np.random.RandomState(seed)
     G = orthology_index["graph"]

@@ -143,9 +143,7 @@ def main():
         orthology_graph=orthology_graph,
         species_list=args.species,
         tables_dir=args.tables_dir,
-        add_within_species_edges=not args.skip_within_species_edges
-        if hasattr(args, "skip_within_species_edges")
-        else True,
+        add_within_species_edges=not args.skip_within_species_edges,
         overlap_threshold_percent=args.overlap_threshold_percent,
     )
 
