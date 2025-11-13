@@ -366,7 +366,7 @@ class TestConfigureOptimizers:
 
         assert "optimizer" in optimizer_config
         assert "lr_scheduler" in optimizer_config
-        assert isinstance(optimizer_config["optimizer"], torch.optim.Adam)
+        assert isinstance(optimizer_config["optimizer"], torch.optim.AdamW)
 
     def test_scheduler_configuration(self, single_species_config: DictConfig):
         """Test that scheduler is configured correctly."""
