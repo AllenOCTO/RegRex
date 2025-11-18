@@ -35,7 +35,7 @@ tasks:
         git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/EnhancerDesigner.git" /work/EnhancerDesigner
         cd /work/EnhancerDesigner
         git fetch origin
-        git checkout hotfix/scheduler
+        git checkout hotfix/dataset-bug
 
         # Save commit info
         echo -e "\n=== Code Version ===" 
@@ -83,7 +83,7 @@ tasks:
     result:
       path: ""
     resources:
-      gpuCount: 2
+      gpuCount: 1
     context:
       priority: normal
       preemptible: true
