@@ -10,3 +10,4 @@ pos_dropout: 0.01
 use_convnext: false
 num_downsamples: 7
 use_tf_gamma: false
+use_checkpointing: false
