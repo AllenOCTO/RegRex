@@ -25,9 +25,9 @@ def process_single_batch(
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Process a single-species batch."""
-    seq = batch["seq"].to(device, non_blocking=True)  # B (batch), L (seq len), C (n cell types)
-    target = batch["target"].to(device, non_blocking=True)  # B, L, C
-    mask = batch["mask"].to(device, non_blocking=True)  # B, L, C
+    seq = batch["seq"].to(device, non_blocking=True)  # B (batch), L (seq len), C (4 for one-hot)
+    target = batch["target"].to(device, non_blocking=True)  # B, N (bins), C (target channels)
+    mask = batch["mask"].to(device, non_blocking=True)  # B, N, C
 
     output = model(seq)
 

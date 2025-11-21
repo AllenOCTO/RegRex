@@ -109,7 +109,7 @@ def seq_to_indices(seq: str) -> np.ndarray:
     return np.frombuffer(seq.translate(NUC2IDX).encode(), dtype=np.uint8) - ord("0")
 
 
-def to_one_hot(idx: np.ndarray, vocab=6) -> np.ndarray:
+def to_one_hot(idx: np.ndarray, padding=-1) -> np.ndarray:
     """
     Convert indices to one-hot, enformer-style:
     - A,C,G,T: standard one-hot [1,0,0,0], [0,1,0,0], etc.
@@ -121,13 +121,13 @@ def to_one_hot(idx: np.ndarray, vocab=6) -> np.ndarray:
     oh = np.zeros((len(idx), 4), dtype=np.float32)
 
     # Standard bases (0-3)
-    mask_acgt = idx < 4
+    mask_acgt = (idx >= 0) & (idx < 4)
     oh[mask_acgt] = np.eye(4, dtype=np.float32)[idx[mask_acgt]]
 
     # N's remain [0,0,0,0]
 
     # Padding dots become uniform
-    mask_pad = idx == 5
+    mask_pad = idx == padding
     oh[mask_pad] = 0.25
 
     return oh
