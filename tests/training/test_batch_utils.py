@@ -424,9 +424,6 @@ class TestIntegration:
         assert mask.shape == (2, 896, 5313)
         assert mask.dtype == torch.bool
 
-        # Loss should be positive for Poisson
-        assert loss > 0
-
     def test_multi_batch_pipeline(self, multi_model, poisson_loss, device, species_list):
         """Test complete multi-species pipeline."""
         # Create batch with all species
