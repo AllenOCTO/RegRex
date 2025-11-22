@@ -22,11 +22,13 @@ def toy_zarr_data(tmp_path):
     Create a minimal toy zarr dataset with 3 species for testing.
 
     Returns:
-        dict with keys: zarr_root, index_dir, species_list, dataset_info
+        dict with keys: zarr_root, species_list, split_config, dataset_info
     """
+    import pandas as pd
+
     zarr_root = tmp_path / "test.zarr"
-    index_dir = tmp_path / "index"
-    index_dir.mkdir(parents=True, exist_ok=True)
+    tables_dir = tmp_path / "tables"
+    tables_dir.mkdir(parents=True, exist_ok=True)
 
     # Create zarr store
     root = zarr.open_group(str(zarr_root), mode="w")
@@ -49,60 +51,52 @@ def toy_zarr_data(tmp_path):
         grp = root.create_group(species)
 
         # Sequences (uint8 indices)
-        grp.create_array("seq", data=np.random.randint(0, 5, size=(n, L), dtype=np.uint8))  # shape=(n, L) dtype="uint8"
+        grp.create_array("seq", data=np.random.randint(0, 5, size=(n, L), dtype=np.uint8))
 
-        # Targets (float32), have to be positive (there aren't negative values in real data)
-        grp.create_array(
-            "target", data=np.abs(np.random.randn(n, T, C)).astype(np.float32)
-        )  # shape=(n, T, C)  dtype="float32"
+        # Targets (float32), have to be positive
+        grp.create_array("target", data=np.abs(np.random.randn(n, T, C)).astype(np.float32))
 
-        # Masks (float32)
-        grp.create_array("mask", data=np.ones((n, T, C), dtype=np.float32))  # shape=(n, T, C),  dtype="float32"
+        # Celltype names as metadata
+        grp.attrs["celltype_names"] = [f"celltype_{i}" for i in range(C)]
 
         # Similarity (2 other species)
         n_other = len(species_list) - 1
         similarity_data = np.random.uniform(0, 100, size=(n, n_other)).astype(np.float32)
-        sim_arr = grp.create_array("similarity", data=similarity_data)  # shape=(n, n_other),  dtype="float32"
+        sim_arr = grp.create_array("similarity", data=similarity_data)
         other_species = [s for s in species_list if s != species]
         sim_arr.attrs["target_species"] = other_species
 
-        # check shapes and dtypes
-        assert grp["seq"].shape == (n, L) and grp["seq"].dtype == np.uint8
-        assert grp["target"].shape == (n, T, C) and grp["target"].dtype == np.float32
-        assert grp["mask"].shape == (n, T, C) and grp["mask"].dtype == np.float32
-        assert grp["similarity"].shape == (n, n_other) and grp["similarity"].dtype == np.float32
-        assert grp["similarity"].attrs["target_species"] == other_species
-
-    # Create splits (60/20/20 train/val/test)
-    splits = {
-        "train": {},
-        "val": {},
-        "test": {},
-    }
-
-    for species, n in n_samples.items():
-        indices = np.arange(n)
-        np.random.shuffle(indices)
-
+        # Create coords file for chromosome-based splitting
+        # Assign chromosomes to create 60/20/20 split
         n_train = int(0.6 * n)
         n_val = int(0.2 * n)
 
-        splits["train"][species] = indices[:n_train].tolist()
-        splits["val"][species] = indices[n_train : n_train + n_val].tolist()
-        splits["test"][species] = indices[n_train + n_val :].tolist()
+        chroms = ["chr1"] * n_train + ["chr2"] * n_val + ["chr3"] * (n - n_train - n_val)
+        coords_df = pd.DataFrame(
+            {
+                "chrom": chroms,
+                "start": np.arange(n) * 1000,
+                "end": (np.arange(n) + 1) * 1000,
+                "id": [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)],
+                "left_pad": np.zeros(n, dtype=int),
+                "right_pad": np.zeros(n, dtype=int),
+            }
+        )
+        coords_df.to_parquet(tables_dir / f"{species}_coords.parquet", index=False)
 
-    # Save splits
-    import pickle
-
-    with open(index_dir / "splits.pkl", "wb") as f:
-        pickle.dump(splits, f)
+    # Create split config for chromosome-based splits
+    split_config = {
+        "method": "chromosome",
+        "train_chroms": ["chr1"],
+        "val_chroms": ["chr2"],
+        "test_chroms": ["chr3"],
+    }
 
     return {
         "zarr_root": zarr_root,
-        "index_dir": index_dir,
+        "split_config": split_config,
         "species_list": species_list,
         "n_samples": n_samples,
-        "splits": splits,
         "L": L,
         "T": T,
         "C": C,
@@ -113,42 +107,37 @@ def test_single_specie_dataset_basic(toy_zarr_data):
     """Test basic SingleSpecieDataset functionality."""
     dataset = SingleSpecieDataset(
         zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
+        split_config=toy_zarr_data["split_config"],
         split="train",
         species="human",
     )
 
-    # Check length
-    expected_len = len(toy_zarr_data["splits"]["train"]["human"])
+    # Check length (train split = chr1, which is 60% of 100 = 60)
+    expected_len = int(0.6 * toy_zarr_data["n_samples"]["human"])
     assert len(dataset) == expected_len
 
     # Check sample structure
     sample = dataset[0]
     assert "seq" in sample
     assert "target" in sample
-    assert "mask" in sample
-    assert "species" in sample
     assert "similarity" in sample
     assert "index" in sample
 
     # Check shapes
     assert sample["seq"].shape == (toy_zarr_data["L"],)
     assert sample["target"].shape == (toy_zarr_data["T"], toy_zarr_data["C"])
-    assert sample["mask"].shape == (toy_zarr_data["T"], toy_zarr_data["C"])
     assert sample["similarity"].shape == (2,)  # 2 other species
 
     # Check types
     assert sample["seq"].dtype == torch.int64
     assert sample["target"].dtype == torch.float32
-    assert sample["mask"].dtype == torch.float32
-    assert sample["species"] == "human"
 
 
 def test_single_specie_dataloader_no_shuffle(toy_zarr_data):
     """Test single-species dataloader without shuffling."""
     dataset = SingleSpecieDataset(
         zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
+        split_config=toy_zarr_data["split_config"],
         split="train",
         species="mouse",
     )
@@ -171,9 +160,6 @@ def test_single_specie_dataloader_no_shuffle(toy_zarr_data):
     for batch1, batch2 in zip(loader, loader_second, strict=False):
         assert torch.equal(batch1["seq"], batch2["seq"]), "Expected same sequences in same order"
         assert torch.equal(batch1["target"], batch2["target"]), "Expected same targets in same order"
-        assert torch.equal(batch1["mask"], batch2["mask"]), "Expected same masks in same order"
-        for s1, s2 in zip(batch1["species"], batch2["species"], strict=False):
-            assert s1 == s2, "Expected same species in same order"
 
     # Check metadata
     assert dataset.species == "mouse", "Dataset species should be 'mouse'"
@@ -186,22 +172,22 @@ def test_single_specie_dataloader_no_shuffle(toy_zarr_data):
     # Check batch structure
     assert "seq" in batch, "Batch should contain 'seq'"
     assert "target" in batch, "Batch should contain 'target'"
-    assert "mask" in batch, "Batch should contain 'mask'"
-    assert "species" in batch, "Batch should contain 'species'"
+    # assert "mask" in batch, "Batch should contain 'mask'"
+    # assert "species" in batch, "Batch should contain 'species'"
 
     # Check batch shapes
     assert batch["seq"].shape == (8, toy_zarr_data["L"])
     assert batch["target"].shape == (8, toy_zarr_data["T"], toy_zarr_data["C"])
-    assert batch["mask"].shape == (8, toy_zarr_data["T"], toy_zarr_data["C"])
-    assert len(batch["species"]) == 8
-    assert all(s == "mouse" for s in batch["species"])
+    # assert batch["mask"].shape == (8, toy_zarr_data["T"], toy_zarr_data["C"])
+    # assert len(batch["species"]) == 8
+    # species key removed
 
 
 def test_single_specie_dataloader_with_shuffle(toy_zarr_data):
     """Test that shuffling produces different orders."""
     dataset = SingleSpecieDataset(
         zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
+        split_config=toy_zarr_data["split_config"],
         split="train",
         species="human",
     )
@@ -241,7 +227,7 @@ def test_single_specie_ddp_simulation(toy_zarr_data):
 
     dataset = SingleSpecieDataset(
         zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
+        split_config=toy_zarr_data["split_config"],
         split="train",
         species="human",
     )
@@ -284,13 +270,13 @@ def test_multispecie_random_dataset_basic(toy_zarr_data):
     """Test basic MultiSpecieRandomDataset functionality."""
     dataset = MultiSpecieRandomDataset(
         zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
+        split_config=toy_zarr_data["split_config"],
         split="train",
         species_list=toy_zarr_data["species_list"],
     )
 
     # Check length (should be smallest dataset size)
-    min_size = min(len(toy_zarr_data["splits"]["train"][s]) for s in toy_zarr_data["species_list"])
+    min_size = min(int(0.6 * toy_zarr_data["n_samples"][s]) for s in toy_zarr_data["species_list"])
     assert len(dataset) == min_size
 
     # Get sample (returns bundled dict)
@@ -304,15 +290,15 @@ def test_multispecie_random_dataset_basic(toy_zarr_data):
         sample = bundled_sample[species]
         assert "seq" in sample
         assert "target" in sample
-        assert "mask" in sample
-        assert sample["species"] == species
+        # assert "mask" in sample
+        # mask and species keys removed
 
 
 def test_multispecie_random_dataloader_no_shuffle(toy_zarr_data):
     """Test multi-species dataloader without shuffling."""
     dataset = MultiSpecieRandomDataset(
         zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
+        split_config=toy_zarr_data["split_config"],
         split="train",
         species_list=toy_zarr_data["species_list"],
         seed=42,
@@ -341,17 +327,17 @@ def test_multispecie_random_dataloader_no_shuffle(toy_zarr_data):
         # Check shapes
         assert batch["seq"].shape == (4, toy_zarr_data["L"])
         assert batch["target"].shape == (4, toy_zarr_data["T"], toy_zarr_data["C"])
-        assert batch["mask"].shape == (4, toy_zarr_data["T"], toy_zarr_data["C"])
+        # assert batch["mask"].shape == (4, toy_zarr_data["T"], toy_zarr_data["C"])
 
         # Check all samples are from correct species
-        assert all(s == species for s in batch["species"])
+        # species key removed
 
 
 def test_multispecie_random_dataloader_with_shuffle(toy_zarr_data):
     """Test that shuffling produces different orders."""
     dataset1 = MultiSpecieRandomDataset(
         zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
+        split_config=toy_zarr_data["split_config"],
         split="train",
         species_list=toy_zarr_data["species_list"],
         seed=42,
@@ -359,7 +345,7 @@ def test_multispecie_random_dataloader_with_shuffle(toy_zarr_data):
 
     dataset2 = MultiSpecieRandomDataset(
         zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
+        split_config=toy_zarr_data["split_config"],
         split="train",
         species_list=toy_zarr_data["species_list"],
         seed=99,  # Different seed
@@ -410,7 +396,7 @@ def test_multispecie_random_ddp_simulation(toy_zarr_data):
 
     dataset = MultiSpecieRandomDataset(
         zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
+        split_config=toy_zarr_data["split_config"],
         split="train",
         species_list=toy_zarr_data["species_list"],
         seed=seed,
@@ -462,7 +448,7 @@ def test_multispecie_random_unequal_sizes(toy_zarr_data):
 
     dataset = MultiSpecieRandomDataset(
         zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
+        split_config=toy_zarr_data["split_config"],
         split="train",
         species_list=toy_zarr_data["species_list"],
         samples_per_specie=samples_per_specie,
@@ -480,7 +466,7 @@ def test_multispecie_set_epoch(toy_zarr_data):
     """Test that set_epoch() refreshes indices correctly."""
     dataset = MultiSpecieRandomDataset(
         zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
+        split_config=toy_zarr_data["split_config"],
         split="train",
         species_list=["human", "mouse"],
         seed=42,
@@ -541,7 +527,7 @@ def test_training_loop_simulation(toy_zarr_data):
     """Simulate a simple training loop to catch integration issues."""
     dataset = MultiSpecieRandomDataset(
         zarr_root=toy_zarr_data["zarr_root"],
-        index_dir=toy_zarr_data["index_dir"],
+        split_config=toy_zarr_data["split_config"],
         split="train",
         species_list=toy_zarr_data["species_list"],
     )
@@ -566,15 +552,14 @@ def test_training_loop_simulation(toy_zarr_data):
             # Simulate forward pass
             seq = batch["seq"]
             target = batch["target"]
-            mask = batch["mask"]
+            # mask is now created dynamically from sequence padding in batch_utils
 
             # Check shapes are correct
             assert seq.shape[0] == 4  # batch size
             assert target.shape[0] == 4
-            assert mask.shape[0] == 4
 
-            # Simulate loss calculation
-            loss = (target * mask).mean()
+            # Simulate loss calculation (without mask)
+            loss = target.mean()
             assert loss.item() >= 0
 
         # Only test first few batches

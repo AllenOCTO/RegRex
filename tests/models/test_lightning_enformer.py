@@ -438,11 +438,11 @@ class TestEdgeCases:
         batch = {
             "seq": torch.randint(0, 5, (2, 196608)),
             "target": torch.randn(2, 896, 3).abs() * 10,
-            "mask": torch.ones(2, 896, 3),
         }
-        # Mask out some positions
-        batch["mask"][:, :100, :] = 0
-        batch["mask"][:, 800:, :] = 0
+        # Mask out some sequence positions by setting them to -1 (padding)
+        seq_len = batch["seq"].size(1)
+        batch["seq"][:, : seq_len // 10] = -1
+        batch["seq"][:, -seq_len // 10 :] = -1
 
         loss = module.training_step(batch, batch_idx=0)
         assert torch.isfinite(loss)

@@ -56,7 +56,7 @@ class TestSequenceEncoding:
 
     def test_one_hot_padding(self):
         """Test that padding becomes uniform distribution"""
-        indices = np.array([5], dtype=np.uint8)  # Padding character
+        indices = np.array([5], dtype=np.uint8)  # Padding character (5 or -1)
         result = to_one_hot(indices)
         np.testing.assert_allclose(result[0], [0.25, 0.25, 0.25, 0.25])
 
@@ -146,13 +146,12 @@ class TestBigWigBinning:
         mock_bw = Mock()
         mock_bw.chroms.return_value = {"chr1": 10000}
 
-        vals, mask = bigwig_bins_strict(
+        vals = bigwig_bins_strict(
             bw=mock_bw, chrom="chr2", start=0, end=1000, T=10, agg_name="mean", require_chrom=False
         )
 
         assert len(vals) == 10
         assert np.all(np.isnan(vals))
-        assert np.all(mask == 0)
 
     def test_chr_variant_remapping(self):
         """Test automatic chr/nochr remapping"""
@@ -160,21 +159,20 @@ class TestBigWigBinning:
         mock_bw.chroms.return_value = {"chr1": 10000}
         mock_bw.stats.return_value = [1.0] * 10
 
-        vals, mask = bigwig_bins_strict(bw=mock_bw, chrom="1", start=0, end=1000, T=10, agg_name="mean")
+        vals = bigwig_bins_strict(bw=mock_bw, chrom="1", start=0, end=1000, T=10, agg_name="mean")
 
         # Should have remapped "1" to "chr1"
         mock_bw.stats.assert_called_once_with("chr1", 0, 1000, nBins=10, type="mean")
 
     def test_nan_handling(self):
-        """Test that NaN values are masked correctly"""
+        """Test that NaN values are converted to 0"""
         mock_bw = Mock()
         mock_bw.chroms.return_value = {"chr1": 10000}
         mock_bw.stats.return_value = [1.0, None, 3.0]
 
-        vals, mask = bigwig_bins_strict(mock_bw, chrom="chr1", start=0, end=1000, T=3, agg_name="mean")
+        vals = bigwig_bins_strict(mock_bw, chrom="chr1", start=0, end=1000, T=3, agg_name="mean")
 
-        assert vals[1] == 0.0  # NaN converted to 0
-        assert mask[1] == 1.0  # Not masked since we assume that lack of signal is valid data, not missing data
+        assert vals[1] == 0.0  # None converted to 0
 
 
 class TestBigWigBinningAccuracy:
@@ -199,12 +197,11 @@ class TestBigWigBinningAccuracy:
     def test_mean_binning(self, test_bigwig):
         """Test mean aggregation produces correct values"""
         bw = pyBigWig.open(str(test_bigwig))
-        vals, mask = bigwig_bins_strict(bw=bw, chrom="chr1", start=0, end=900, T=3, agg_name="mean")
+        vals = bigwig_bins_strict(bw=bw, chrom="chr1", start=0, end=900, T=3, agg_name="mean")
 
         # Each bin is 300bp: bin0=4.0, bin1=2.0, bin2=3.0
         expected = np.array([4.0, 2.0, 3.0], dtype=np.float32)
         np.testing.assert_allclose(vals, expected, rtol=1e-5)
-        np.testing.assert_array_equal(mask, [1.0, 1.0, 1.0])
         bw.close()
 
     # def test_sparse_data(self, temp_dir):
@@ -227,29 +224,27 @@ class TestBigWigBinningAccuracy:
     #     bw.close()
 
     def test_no_signal_vs_missing_data(self, temp_dir):
-        """Test that regions with no signal are NOT masked (mask=1, value=0)"""
+        """Test that regions with no signal get value=0"""
         bw_path = temp_dir / "no_signal.bw"
         bw = pyBigWig.open(str(bw_path), "w")
         bw.addHeader([("chr1", 1000)])
-        # Only 200-400 has signal, rest has no coverage (should be 0, not masked)
+        # Only 200-400 has signal, rest has no coverage (should be 0)
         bw.addEntries(["chr1"], [200], ends=[400], values=[5.0])
         bw.close()
 
         bw = pyBigWig.open(str(bw_path))
-        vals, mask = bigwig_bins_strict(bw=bw, chrom="chr1", start=0, end=1000, T=5, agg_name="mean")
+        vals = bigwig_bins_strict(bw=bw, chrom="chr1", start=0, end=1000, T=5, agg_name="mean")
 
         # Bin breakdown (each bin is 200bp):
-        # Bin 0 (0-200):     no coverage → should be value=0, mask=1 (valid region, no signal)
-        # Bin 1 (200-400):   has signal → should be value=5.0, mask=1
-        # Bin 2 (400-600):   no coverage → should be value=0, mask=1 (valid region, no signal)
-        # Bin 3 (600-800):   no coverage → should be value=0, mask=1 (valid region, no signal)
-        # Bin 4 (800-1000):  no coverage → should be value=0, mask=1 (valid region, no signal)
+        # Bin 0 (0-200):     no coverage → value=0
+        # Bin 1 (200-400):   has signal → value=5.0
+        # Bin 2 (400-600):   no coverage → value=0
+        # Bin 3 (600-800):   no coverage → value=0
+        # Bin 4 (800-1000):  no coverage → value=0
 
         expected_vals = np.array([0.0, 5.0, 0.0, 0.0, 0.0], dtype=np.float32)
-        expected_mask = np.array([1.0, 1.0, 1.0, 1.0, 1.0], dtype=np.float32)
 
         np.testing.assert_array_equal(vals, expected_vals)
-        np.testing.assert_array_equal(mask, expected_mask)
         bw.close()
 
 
@@ -274,14 +269,12 @@ class TestReadBigWigForWindows:
         left_pads = [0, 0]
         right_pads = [0, 0]
 
-        targets, masks = read_bigwig_for_windows(
+        targets = read_bigwig_for_windows(
             test_bigwig, chroms, starts, ends, left_pads, right_pads, T=10, L=1000, agg_name="mean"
         )
 
         assert targets.shape == (2, 10)
-        assert masks.shape == (2, 10)
         assert np.all(targets == 2.0)
-        assert np.all(masks == 1.0)
 
     def test_padding_handling(self, test_bigwig):
         """Test that padded regions are zeroed out"""
@@ -293,15 +286,13 @@ class TestReadBigWigForWindows:
         L = 1000
         T = 10
 
-        targets, masks = read_bigwig_for_windows(
+        targets = read_bigwig_for_windows(
             test_bigwig, chroms, starts, ends, left_pads, right_pads, T=T, L=L, agg_name="mean"
         )
 
         # First and last bins should be zeroed due to padding
         assert targets[0, 0] == 0.0
-        assert masks[0, 0] == 0.0
         assert targets[0, -1] == 0.0
-        assert masks[0, -1] == 0.0
 
 
 class TestWriteSpeciesIntegration:
@@ -360,7 +351,6 @@ class TestWriteSpeciesIntegration:
         test_group = root["test"]
         assert test_group["seq"].shape == (2, 1000)
         assert test_group["target"].shape == (2, 10, 1)
-        assert test_group["mask"].shape == (2, 10, 1)
 
         # Verify cell type metadata
         assert test_group.attrs["celltype_names"] == ["Astrocyte"]
