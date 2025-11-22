@@ -19,7 +19,10 @@ logger = setup_logger(__name__, show_stats=False, level="DEBUG")
 logger.info("zarr_build starting...")
 
 # Use enformer-style encoding: A=0, C=1, G=2, T=3, N=4, .=special padding
-NUC2IDX = str.maketrans("ACGTNacgtn.", "01234012345")
+NUC2IDX = str.maketrans(
+    "ACGTNacgtn.", "0123401234/"
+)  # with the integer & substracktin ord('0') it becomes 0-4 and -1 for padding
+
 
 __all__ = [
     "seq_to_indices",
@@ -105,8 +108,8 @@ def translate_chromosome_name(chrom: str, mapping: dict, try_variants: bool = Tr
 
 
 def seq_to_indices(seq: str) -> np.ndarray:
-    """Convert sequence string to indices. '.' maps to 5 for special padding."""
-    return np.frombuffer(seq.translate(NUC2IDX).encode(), dtype=np.uint8) - ord("0")
+    """Convert sequence string to indices. '.' maps to -1 for special padding."""
+    return np.frombuffer(seq.translate(NUC2IDX).encode(), dtype=np.uint8).astype(np.int8) - ord("0")
 
 
 def to_one_hot(idx: np.ndarray) -> np.ndarray:
@@ -476,6 +479,8 @@ def write_species(
                     raise ValueError(msg)
 
                 chrom_len = chrom_lengths[c]
+                # when chromosome is shorter than L, use N padding
+                # otherwise use . padding (i.e., when window is at chrom ends)
                 use_n_padding = s == 0 and e == chrom_len and (lpad > 0 or rpad > 0)
                 pad_char = "N" if use_n_padding else "."
 
