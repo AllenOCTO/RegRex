@@ -98,7 +98,6 @@ class SingleSpecieDataset(Dataset):
         # Get arrays
         self.sequences = self.specie_group["seq"]
         self.targets = self.specie_group["target"]
-        self.masks = self.specie_group["mask"]
 
         if "celltype_names" in self.specie_group.attrs:
             self.celltype_names = self.specie_group.attrs["celltype_names"]
@@ -138,12 +137,10 @@ class SingleSpecieDataset(Dataset):
             seq = torch.from_numpy(self.sequences[zarr_idx])
 
         target = torch.from_numpy(self.targets[zarr_idx])
-        mask = torch.from_numpy(self.masks[zarr_idx])
 
         item = {
             "seq": seq,
             "target": target,
-            "mask": mask,
             "index": zarr_idx,
             "species": self.species,
         }
@@ -308,7 +305,7 @@ class MultiSpecieRandomDataset(Dataset):
         Returns bundled batch: one sample from each species.
 
         Returns:
-            dict: {specie1: {seq, target, mask, ...}, specie2: {...}, ...}
+            dict: {specie1: {seq, target, ...}, specie2: {...}, ...}
         """
         if idx >= self.samples_per_specie:
             # Refresh indices if we've exhausted the epoch
@@ -379,8 +376,8 @@ def collate_multispecies_random(batch_list):
 
     Output: Bundled batch
         {
-            specie1: {seq: (B,L), target: (B,D,C), mask: (B,D,C), ...},
-            specie2: {seq: (B,L), target: (B,D,C), mask: (B,D,C), ...},
+            specie1: {seq: (B,L), target: (B,D,C), ...},
+            specie2: {seq: (B,L), target: (B,D,C), ...},
             ...
         }
     """
