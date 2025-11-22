@@ -109,12 +109,13 @@ def seq_to_indices(seq: str) -> np.ndarray:
     return np.frombuffer(seq.translate(NUC2IDX).encode(), dtype=np.uint8) - ord("0")
 
 
-def to_one_hot(idx: np.ndarray, padding=-1) -> np.ndarray:
+def to_one_hot(idx: np.ndarray) -> np.ndarray:
     """
     Convert indices to one-hot, enformer-style:
     - A,C,G,T: standard one-hot [1,0,0,0], [0,1,0,0], etc.
     - N (idx=4): [0,0,0,0]
-    - . (idx=5): [0.25,0.25,0.25,0.25] for padding
+    - . (idx=5 or -1): [0.25,0.25,0.25,0.25] for padding
+
 
     Returns [L,4] array
     """
@@ -127,7 +128,7 @@ def to_one_hot(idx: np.ndarray, padding=-1) -> np.ndarray:
     # N's remain [0,0,0,0]
 
     # Padding dots become uniform
-    mask_pad = idx == padding
+    mask_pad = (idx > 4) | (idx < 0)
     oh[mask_pad] = 0.25
 
     return oh
@@ -226,7 +227,7 @@ def bigwig_bins_strict(
             logger.error(msg)
             raise ValueError(msg)
         else:
-            return np.full(T, np.nan, dtype=np.float32), np.zeros(T, dtype=np.float32)
+            return np.full(T, np.nan, dtype=np.float32)
 
     chrom_len = chroms[chrom]
     if not (0 <= start < end <= chrom_len):
@@ -305,8 +306,9 @@ def read_bigwig_for_windows(
 
             targets[k] = vals
 
-        except Exception:
-            # Leave as zeros on error ?? what was i thinking here?
+        except Exception as e:
+            msg = f"Error reading bigwig '{bw_path}' for window {c}:{s}-{e}: {e}"
+            logger.error(msg)
             pass
 
     bw.close()

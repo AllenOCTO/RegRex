@@ -75,38 +75,6 @@ def create_synthetic_bigwig(output_file, chrom_sizes, mean_peak_width=500, num_p
     logger.info(f"Created {output_file} with ~{num_peaks_per_mb} peaks/Mb (mean width: {mean_peak_width} bp)")
 
 
-def parse_list_arg(value, length, default_single):
-    """
-    Parse an argument that can be either a single value or a comma-separated list.
-
-    Args:
-        value: The input value (can be int, float, or string with commas)
-        length: Expected length of the list
-        default_single: Default value if not provided
-
-    Returns:
-        List of values of the specified length
-    """
-    if value is None:
-        return [default_single] * length
-
-    # If it's already a list, return it
-    if isinstance(value, list):
-        if len(value) != length:
-            raise ValueError(f"List length {len(value)} doesn't match n_bigwigs {length}")
-        return value
-
-    # If it's a string with commas, split it
-    if isinstance(value, str) and "," in value:
-        parts = [int(x.strip()) for x in value.split(",")]
-        if len(parts) != length:
-            raise ValueError(f"List length {len(parts)} doesn't match n_bigwigs {length}")
-        return parts
-
-    # Otherwise it's a single value - replicate it
-    return [value] * length
-
-
 def main():
     parser = argparse.ArgumentParser(
         description="Create synthetic bigWig files with realistic peak signals",
