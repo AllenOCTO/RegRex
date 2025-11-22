@@ -86,7 +86,7 @@ bigwigs/
 Use the provided script to automatically generate the configuration file:
 
 ```bash
-cd ~/github/EnhancerDesigner
+cd ~/github/enhancer-designer
 
 # Edit scripts/generate_zarr_config.py to set your paths
 uv run python scripts/generate_zarr_config.py
