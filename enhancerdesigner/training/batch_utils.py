@@ -18,6 +18,39 @@ def center_crop_target(target: torch.Tensor, mask: torch.Tensor, output_length: 
     return target[:, start:end, :], mask[:, start:end, :]
 
 
+def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: int) -> torch.Tensor:
+    """
+    Create a bin-level mask from sequence-level padding.
+
+    Args:
+        seq: Sequence tensor [B, L] with -1 for padding
+        n_bins: Number of bins in the target
+        n_channels: Number of channels in the target
+
+    Returns:
+        Mask tensor [B, n_bins, n_channels] where 1=valid, 0=padded
+    """
+    B, L = seq.shape
+
+    # Create sequence-level mask [B, L]
+    seq_mask = (seq != -1).float()
+
+    # Pool mask to bin level: reshape and average
+    # We need to pool L positions into n_bins
+    bins_per_position = L // n_bins
+
+    # Reshape to [B, n_bins, bins_per_position] and check if any position in bin is valid
+    seq_mask_reshaped = seq_mask.view(B, n_bins, bins_per_position)
+
+    # Bin is valid if all positions in it are valid (to be conservative)
+    bin_mask = (seq_mask_reshaped.mean(dim=2) > 0.99).float()  # [B, n_bins]
+
+    # Expand to [B, n_bins, n_channels]
+    bin_mask = bin_mask.unsqueeze(-1).expand(B, n_bins, n_channels)
+
+    return bin_mask
+
+
 def process_single_batch(
     batch: dict[str, torch.Tensor],
     model: torch.nn.Module,
@@ -25,20 +58,22 @@ def process_single_batch(
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Process a single-species batch."""
-    seq = batch["seq"].to(device, non_blocking=True)  # B (batch), L (seq len), C (n cell types)
+    seq = batch["seq"].to(device, non_blocking=True)  # B (batch), L (seq len)
     if seq.max() > 4:
-        logger.warning("Sequence tensor contains values > 4; replacing 5s with -1 for padding.")
-        seq = torch.where(seq > 4, -1, seq)  # Replace any 5s with -1 (padding)
-    target = batch["target"].to(device, non_blocking=True)  # B, L, C
-    # mask, bool where seq is == -1
-    mask = seq != -1
+        logger.warning("Sequence tensor contains values > 4; replacing values > 4 with -1 for padding.")
+        seq = torch.where(seq > 4, -1, seq)  # replace anything above 4 with -1 (padding)
+    target = batch["target"].to(device, non_blocking=True)  # B, bins, C
 
-    output = model(seq)
+    output = model(seq)  # B, bins, C
+
+    # Create bin-level mask from sequence padding
+    mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2))
 
     # Center crop if needed
     if output.size(1) < target.size(1):
         target, mask = center_crop_target(target, mask, output.size(1))
 
+    # Apply mask to exclude padded regions from loss
     mask = mask.bool()
     loss = loss_fn(output[mask], target[mask])
     return loss, output, target, mask
@@ -64,17 +99,20 @@ def process_multi_batch(
         batch = batch_dict[species]
         seq = batch["seq"].to(device, non_blocking=True)
         if seq.max() > 4:
-            logger.warning("Sequence tensor contains values > 4; replacing 5s with -1 for padding.")
-            seq = torch.where(seq > 4, -1, seq)  # Replace any 5s with -1 (padding)
+            logger.warning("Sequence tensor contains values > 4; replacing values > 4 with -1 for padding.")
+            seq = torch.where(seq > 4, -1, seq)  # Replace anything above 4 with -1 (padding)
         target = batch["target"].to(device, non_blocking=True)
-        mask = seq != -1
 
         output = model(seq)[species]
+
+        # Create bin-level mask from sequence padding
+        mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2))
 
         # Center crop if needed
         if output.size(1) < target.size(1):
             target, mask = center_crop_target(target, mask, output.size(1))
 
+        # Apply mask to exclude padded regions from loss
         mask = mask.bool()
         losses[species] = loss_fn(output[mask], target[mask])
         outputs[species] = output
