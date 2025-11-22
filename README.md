@@ -1,6 +1,6 @@
 # enhancer designer
 
-![Tests](badges/tests.svg). ![Coverage](badges/coverage.svg)
+![Tests](badges/tests.svg)  ![Coverage](badges/coverage.svg)
 
 Codebase for designing enhancer sequences and continuously improving models through experimental validation using a lab-in-the-loop approach.
 
@@ -44,8 +44,6 @@ Instructions for generating zarr datasets:
 
 ## Training a model
 
-### Single GPU
-
 Quick test with the toy dataset:
 
 ```bash
@@ -56,19 +54,13 @@ uv run python enhancerdesigner/train.py \
     name=single-species_fast_test
 ```
 
-`lightning` automatically selects available GPUs. To specify one, add:
+`lightning` automatically selects available GPUs. To specify the number of GPUs use the `trainer.devices=N` overwrite.
 
-```
-trainer.devices=N
-```
+## Training on beaker
 
-## Training the model on beaker
+Example Beaker experiment configs are in `beaker/experiments/`. Notes on which beaker image to use or how to special one are in `beaker/image/README.md`.
 
-Example Beaker experiment configs are in `beaker/experiments/`.
-Notes on building the image are in `beaker/image/README.md`.
-
-To run training on Beaker, you’ll need to clone the repository inside the container.
-A read-only token for the repo is stored as the `ED_GITHUB_TOKEN` secret in the `ai2/EnhancerDesigner` workspace.
+To run training on Beaker, you’ll need to clone the repository inside the container. A read-only token for the repo is stored as the `ED_GITHUB_TOKEN` secret in the `ai2/EnhancerDesigner` workspace.
 
 Read it using the CLI:
 
@@ -91,7 +83,7 @@ For example, to clone the repository:
 git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
 ```
 
-More details on Beaker secrets: [https://beaker-docs.apps.allenai.org/concept/secrets.html](https://beaker-docs.apps.allenai.org/concept/secrets.html)
+More details on Beaker secrets: [concept/secrets @ Beaker docs](https://beaker-docs.apps.allenai.org/concept/secrets.html)
 
 The code also uses wandb for experiment tracking.
 Set the `WANDB_API_KEY` secret in the workspace if you want to log runs.
