@@ -33,8 +33,8 @@ tasks:
     mkdir -p /work
     # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
     # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/EnhancerDesigner.git" /work/EnhancerDesigner
-    cd /work/EnhancerDesigner
+    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
+    cd /work/enhancer-designer
     git fetch origin
     git checkout hotfix/scheduler
 
