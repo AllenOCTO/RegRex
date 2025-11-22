@@ -45,7 +45,7 @@ class TestSequenceEncoding:
     def test_seq_to_indices_special_chars(self):
         """Test N and padding character encoding"""
         assert seq_to_indices("N")[0] == 4  # N -> 4
-        assert seq_to_indices(".")[0] == 5  # . -> 5 (padding)
+        assert seq_to_indices(".")[0] == -1  # . -> -1 (padding)
 
     def test_one_hot_acgt(self):
         """Test one-hot encoding for standard bases"""
