@@ -86,9 +86,8 @@ tasks:
     resources:
       gpuCount: 2
     context:
-      priority: normal
-      preemptible: true
+      priority: low
+      preemptible: false
     constraints:
-      # cluster: [ai2/ai1-octo-aws]
-      hostname: [squalus.tail2acc6.ts.net]
+      cluster: [ai2/ai1-octo-aws]
     timeout: 96h0m0s

@@ -61,9 +61,9 @@ class MockEnformerModel(torch.nn.Module):
 
 
 class MockSingleSpecieDataset:
-    def __init__(self, zarr_root, index_dir, split, species):
+    def __init__(self, zarr_root, split, species, split_config):
         self.zarr_root = zarr_root
-        self.index_dir = index_dir
+        self.split_config = split_config
         self.split = split
         self.species = species
         self.celltype_names = ["track1", "track2", "track3"]
@@ -80,9 +80,9 @@ class MockSingleSpecieDataset:
 
 
 class MockMultiSpecieRandomDataset:
-    def __init__(self, zarr_root, index_dir, split, species_list, samples_per_specie=None, seed=42):
+    def __init__(self, zarr_root, split, species_list, split_config, samples_per_specie=None, seed=42):
         self.zarr_root = zarr_root
-        self.index_dir = index_dir
+        self.split_config = split_config
         self.split = split
         self.species_list = species_list
         self.samples_per_specie = samples_per_specie
@@ -145,10 +145,10 @@ def mock_collate_multispecies_random(batch):
 def temp_paths():
     with tempfile.TemporaryDirectory() as tmpdir:
         zarr_root = Path(tmpdir) / "zarr"
-        index_dir = Path(tmpdir) / "index"
+        # index_dir removed
         zarr_root.mkdir()
-        index_dir.mkdir()
-        yield zarr_root, index_dir
+        # index_dir removed
+        yield zarr_root
 
 
 @pytest.fixture(autouse=True)
@@ -177,12 +177,12 @@ def mock_all_components(monkeypatch):
 
 class TestSingleSpeciesIntegration:
     def test_complete_training_loop(self, temp_paths):
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         # Create datamodule
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
             mode="single-species",
             species="Homo_sapiens",
             batch_size=2,
@@ -227,11 +227,11 @@ class TestSingleSpeciesIntegration:
         assert trainer.current_epoch == 2
 
     def test_training_with_validation(self, temp_paths):
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
             mode="single-species",
             species="Homo_sapiens",
             batch_size=2,
@@ -273,11 +273,11 @@ class TestSingleSpeciesIntegration:
         assert trainer.current_epoch == 1
 
     def test_training_updates_parameters(self, temp_paths):
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
             mode="single-species",
             species="Homo_sapiens",
             batch_size=2,
@@ -329,11 +329,11 @@ class TestSingleSpeciesIntegration:
         assert changed, "Parameters should be updated during training"
 
     def test_checkpoint_saving(self, temp_paths):
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
             mode="single-species",
             species="Homo_sapiens",
             batch_size=2,
@@ -359,7 +359,7 @@ class TestSingleSpeciesIntegration:
         )
 
         # Create checkpoint callback
-        checkpoint_dir = temp_paths[0] / "checkpoints"
+        checkpoint_dir = temp_paths / "checkpoints"
         checkpoint_callback = L.pytorch.callbacks.ModelCheckpoint(
             dirpath=checkpoint_dir,
             filename="test-{epoch:02d}",
@@ -388,11 +388,11 @@ class TestSingleSpeciesIntegration:
 
 class TestMultiSpeciesIntegration:
     def test_complete_training_loop(self, temp_paths):
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
             mode="multi-species",
             species=["human", "mouse"],
             batch_size=2,
@@ -431,11 +431,11 @@ class TestMultiSpeciesIntegration:
         assert trainer.current_epoch == 2
 
     def test_multi_species_validation(self, temp_paths):
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
             mode="multi-species",
             species=["human", "mouse"],
             batch_size=2,
@@ -476,11 +476,11 @@ class TestMultiSpeciesIntegration:
 
 class TestIntegrationEdgeCases:
     def test_small_batch_size(self, temp_paths):
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
             mode="single-species",
             species="Homo_sapiens",
             batch_size=1,
@@ -519,11 +519,11 @@ class TestIntegrationEdgeCases:
         trainer.fit(model, datamodule)
 
     def test_fast_dev_run(self, temp_paths):
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
             mode="single-species",
             species="Homo_sapiens",
             batch_size=2,

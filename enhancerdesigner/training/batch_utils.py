@@ -9,13 +9,17 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-def center_crop_target(target: torch.Tensor, mask: torch.Tensor, output_length: int):
-    """Center crop target and mask to match output length."""
+def center_crop_target(target: torch.Tensor, mask: torch.Tensor | None, output_length: int):
+    """Center crop target and optionally mask to match output length."""
     target_center = target.size(1) // 2
     half_output_len = output_length // 2
     start = target_center - half_output_len
     end = target_center + half_output_len
-    return target[:, start:end, :], mask[:, start:end, :]
+
+    if mask is not None:
+        return target[:, start:end, :], mask[:, start:end, :]
+    else:
+        return target[:, start:end, :], None
 
 
 def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: int) -> torch.Tensor:
@@ -35,15 +39,15 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
     # Create sequence-level mask [B, L]
     seq_mask = (seq != -1).float()
 
-    # Pool mask to bin level: reshape and average
-    # We need to pool L positions into n_bins
-    bins_per_position = L // n_bins
+    # Pool mask to bin level using adaptive pooling
+    # This handles cases where L is not perfectly divisible by n_bins
+    import torch.nn.functional as F
 
-    # Reshape to [B, n_bins, bins_per_position] and check if any position in bin is valid
-    seq_mask_reshaped = seq_mask.view(B, n_bins, bins_per_position)
+    # Reshape to [B, 1, L] for adaptive pooling
+    seq_mask_pooled = F.adaptive_avg_pool1d(seq_mask.unsqueeze(1), n_bins)  # [B, 1, n_bins]
 
     # Bin is valid if all positions in it are valid (to be conservative)
-    bin_mask = (seq_mask_reshaped.mean(dim=2) > 0.99).float()  # [B, n_bins]
+    bin_mask = (seq_mask_pooled.squeeze(1) > 0.99).float()  # [B, n_bins]
 
     # Expand to [B, n_bins, n_channels]
     bin_mask = bin_mask.unsqueeze(-1).expand(B, n_bins, n_channels)
@@ -66,12 +70,12 @@ def process_single_batch(
 
     output = model(seq)  # B, bins, C
 
-    # Create bin-level mask from sequence padding
-    mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2))
-
-    # Center crop if needed
+    # Center crop target if needed FIRST
     if output.size(1) < target.size(1):
-        target, mask = center_crop_target(target, mask, output.size(1))
+        target = center_crop_target(target, None, output.size(1))[0]
+
+    # Create bin-level mask from sequence padding (now with correct output size)
+    mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2))
 
     # Apply mask to exclude padded regions from loss
     mask = mask.bool()
@@ -105,12 +109,12 @@ def process_multi_batch(
 
         output = model(seq)[species]
 
-        # Create bin-level mask from sequence padding
-        mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2))
-
-        # Center crop if needed
+        # Center crop target if needed FIRST
         if output.size(1) < target.size(1):
-            target, mask = center_crop_target(target, mask, output.size(1))
+            target, _ = center_crop_target(target, None, output.size(1))
+
+        # Create bin-level mask from sequence padding (now with correct output size)
+        mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2))
 
         # Apply mask to exclude padded regions from loss
         mask = mask.bool()
