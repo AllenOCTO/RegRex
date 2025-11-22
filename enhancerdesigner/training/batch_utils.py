@@ -26,9 +26,12 @@ def process_single_batch(
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Process a single-species batch."""
     seq = batch["seq"].to(device, non_blocking=True)  # B (batch), L (seq len), C (n cell types)
-    seq = torch.where(seq == 5, -1, seq)  # Replace any 5s with -1 (unknown nucleotide) #TODO: change it in data builder!
+    if seq.max() > 4:
+        logger.warning("Sequence tensor contains values > 4; replacing 5s with -1 for padding.")
+        seq = torch.where(seq > 4, -1, seq)  # Replace any 5s with -1 (padding)
     target = batch["target"].to(device, non_blocking=True)  # B, L, C
-    mask = batch["mask"].to(device, non_blocking=True)  # B, L, C
+    # mask, bool where seq is == -1
+    mask = seq != -1
 
     output = model(seq)
 
@@ -36,7 +39,6 @@ def process_single_batch(
     if output.size(1) < target.size(1):
         target, mask = center_crop_target(target, mask, output.size(1))
 
-    # make mask a boolean mask
     mask = mask.bool()
     loss = loss_fn(output[mask], target[mask])
     return loss, output, target, mask
@@ -61,9 +63,11 @@ def process_multi_batch(
 
         batch = batch_dict[species]
         seq = batch["seq"].to(device, non_blocking=True)
-        seq = torch.where(seq == 5, -1, seq)  # Replace any 5s with -1 (unknown nucleotide) # TODO: change it in data builder!
+        if seq.max() > 4:
+            logger.warning("Sequence tensor contains values > 4; replacing 5s with -1 for padding.")
+            seq = torch.where(seq > 4, -1, seq)  # Replace any 5s with -1 (padding)
         target = batch["target"].to(device, non_blocking=True)
-        mask = batch["mask"].to(device, non_blocking=True)
+        mask = seq != -1
 
         output = model(seq)[species]
 
