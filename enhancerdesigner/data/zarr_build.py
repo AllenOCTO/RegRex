@@ -208,7 +208,7 @@ def bigwig_bins_strict(
     T: int,
     agg_name: Literal["mean", "sum", "max", "min", "cov"],
     require_chrom=True,
-):
+) -> np.ndarray:
     # validate agg_name
     if agg_name not in ["mean", "sum", "max", "min", "cov"]:
         msg = f"Unsupported agg_name '{agg_name}'. Use one of: mean, sum, max, min, cov."
@@ -239,10 +239,9 @@ def bigwig_bins_strict(
 
     vals = np.array(bw.stats(chrom, start, end, nBins=T, type=agg_name), dtype=object)
     vals = np.array([0.0 if v is None else float(v) for v in vals], dtype=np.float32)
-    mask = np.ones(T, dtype=np.float32)
     out = np.nan_to_num(vals)
 
-    return out.astype(np.float32), mask
+    return out.astype(np.float32)
 
 
 def read_bigwig_for_windows(
@@ -255,7 +254,7 @@ def read_bigwig_for_windows(
     T: int,
     L: int,
     agg_name: Literal["mean", "sum", "max", "min", "cov"],
-):
+) -> np.ndarray:
     """
     Read a single bigwig file for a batch of windows.
     Designed to be called in parallel via multiprocessing.
@@ -272,7 +271,7 @@ def read_bigwig_for_windows(
         agg_name: Aggregation method ("mean", "sum", "max", "min", "cov").
 
     Returns:
-        tuple: (targets, masks) both of shape (n_windows, T)
+        np.ndarray: targets of shape (n_windows, T)
     """
 
     # Open bigwig
@@ -280,7 +279,6 @@ def read_bigwig_for_windows(
 
     n_windows = len(chroms)
     targets = np.zeros((n_windows, T), dtype=np.float32)
-    masks = np.zeros((n_windows, T), dtype=np.float32)
 
     for k in range(n_windows):
         c = chroms[k]
@@ -290,7 +288,7 @@ def read_bigwig_for_windows(
         rpad = int(right_pads[k])
 
         try:
-            vals, msk = bigwig_bins_strict(bw, c, s, e, T, agg_name=agg_name, require_chrom=False)
+            vals = bigwig_bins_strict(bw, c, s, e, T, agg_name=agg_name, require_chrom=False)
 
             # If we have padding, zero out bins for padded regions
             if lpad > 0 or rpad > 0:
@@ -302,20 +300,17 @@ def read_bigwig_for_windows(
 
                 if left_bins > 0:
                     vals[:left_bins] = 0
-                    msk[:left_bins] = 0
                 if right_bins > 0:
                     vals[-right_bins:] = 0
-                    msk[-right_bins:] = 0
 
             targets[k] = vals
-            masks[k] = msk
 
         except Exception:
-            # Leave as zeros on error
+            # Leave as zeros on error ?? what was i thinking here?
             pass
 
     bw.close()
-    return targets, masks
+    return targets
 
 
 def write_species(
@@ -437,18 +432,14 @@ def write_species(
         del g["seq"]
     if "target" in g:
         del g["target"]
-    if "mask" in g:
-        del g["mask"]
     if "similarity" in g:
         del g["similarity"]
 
     seq_arr = g.create_array("seq", shape=seq_shape, chunks=seq_chunks, dtype=seq_dtype, compressor=comp)
     tgt_arr = g.create_array("target", shape=(N, T, F), chunks=(B, T, min(512, F)), dtype="float32", compressor=comp)
-    msk_arr = g.create_array("mask", shape=(N, T, F), chunks=(B, T, min(512, F)), dtype="float32", compressor=comp)
 
     tgt_arr.attrs["celltype_names"] = celltype_names
     tgt_arr.attrs["n_celltypes"] = F
-    msk_arr.attrs["celltype_names"] = celltype_names
 
     g.attrs["celltype_names"] = celltype_names
     g.attrs["n_celltypes"] = len(celltype_names)
@@ -530,9 +521,8 @@ def write_species(
             tgt_batch = np.zeros((b, T, F), dtype=np.float32)
             msk_batch = np.zeros((b, T, F), dtype=np.float32)
 
-            for f_idx, (targets, masks) in enumerate(results):
+            for f_idx, targets in enumerate(results):
                 tgt_batch[:, :, f_idx] = targets
-                msk_batch[:, :, f_idx] = masks
 
             bw_time = time.time() - bw_time_start
 
@@ -540,7 +530,6 @@ def write_species(
             write_time_start = time.time()
             seq_arr[i:j] = seq_batch
             tgt_arr[i:j] = tgt_batch
-            msk_arr[i:j] = msk_batch
             write_time = time.time() - write_time_start
 
             batch_time = time.time() - batch_start
@@ -568,7 +557,7 @@ def write_species(
     output_coords = tables_dir / f"{name}_coords.parquet"
     coords.to_parquet(output_coords, index=False)
     logger.info(f"[{name}] wrote {output_coords}")
-    
+
     if alignment_dir and other_species:
         logger.info(f"[{name}] Adding cross-species similarity...")
 

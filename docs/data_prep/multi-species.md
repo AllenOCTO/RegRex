@@ -28,7 +28,7 @@ cd ~/github/EnhancerDesigner
 uv run python scripts/generate_zarr_config.py
 ```
 
-This creates zarr build config files at `conf/preprocess/build_dataset/overlap.yaml`.
+This creates zarr build config files at `conf/preprocess/overlap.yaml`.
 
 I then manually edited the config to remove low-quality marmoset SMC cell type.
 
@@ -90,54 +90,6 @@ I then manually edited the config to remove low-quality marmoset SMC cell type.
 # Full dataset
 uv run python -m enhancerdesigner.data.zarr_build preprocess=overlap_build
 ```
-
-Because the calJac4 chromosomes in HAL are different than in fasta, I need to also remap the graph.
-
-```bash
-uv run python scripts/remap_orthology_graph.py \
-  --input-graph /data/datasets/sequence_models/alignments/3species_196kb_overlap/results/orthology_graph.pkl \
-  --mapping-file /data/datasets/sequence_models/genomes/calJac4_hal_to_fasta_mapping.tsv \
-  --species Callithrix_jacchus \
-  --output-graph /data/datasets/sequence_models/alignments/3species_196kb_overlap/results/orthology_graph_remapped.pkl
-```
-
-<details>
-<summary>Example output of remapping</summary>
-
-```console
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | Loading orthology graph from: /data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/results/orthology_graph.pkl
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | Loaded graph with 40,627 nodes
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | Loading chromosome mapping from: /data/datasets/sequence_models/genomes/calJac4_hal_to_fasta_mapping.tsv
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | Loaded 1233 chromosome mappings
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | REMAPPING ORTHOLOGY GRAPH
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | Target species: Callithrix_jacchus
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | Input nodes: 40,627
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | Input edges: 39,829
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | Remapping statistics:
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Nodes remapped:  13,070
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Nodes removed:   0
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Nodes unchanged: 27,557
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Edges kept:      39,829
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Edges removed:   0
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | Output graph:
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Nodes: 40,627
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Edges: 39,829
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | SAVING REMAPPED GRAPH
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | Saved remapped graph to: /data/datasets/sequence_models/alignments/3species_196kb_nonoverlap/results/orthology_graph_remapped.pkl
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-15 03:42:49 | squalus.tail2acc6.ts.net | __main__ | INFO     | ✓ Remapping complete!
-```
-
-</details>
 
 ### 4. Build orthology index and splits
 
