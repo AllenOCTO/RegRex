@@ -31,3 +31,13 @@ docker run --rm -v "${data_dir}:${data_dir}" quay.io/biocontainers/bedtools:2.31
 ```
 
 - bigwig files with signal tracks for each species and assay.
+
+To prepare the zarr dataset for single species, you can use the provided configuration file as a template: `conf/preprocess/toy_single_species.yaml`. Update the paths to point to your data files.
+
+Then run the preprocessing script:
+
+```bash
+uv run python -m enhancerdesigner.data.zarr_build preprocess=single_species
+```
+
+

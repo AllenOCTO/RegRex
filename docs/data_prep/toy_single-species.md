@@ -68,7 +68,6 @@ num_windows=$(wc -l < "${windows_file}")
 echo "Created ${num_windows} windows"
 ```
 
-
 ## 4. Create the YAML configuration
 
 Create a YAML file describing the dataset configuration, the genome FASTA, and the bigWig files. For example:
