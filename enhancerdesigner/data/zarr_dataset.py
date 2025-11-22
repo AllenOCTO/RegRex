@@ -2,10 +2,10 @@
 Multi-mode datasets for single and multi-species Enformer training.
 """
 
-import pickle
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import torch
 import zarr
 from torch.utils.data import Dataset, Sampler
@@ -75,21 +75,16 @@ class SingleSpecieDataset(Dataset):
     def __init__(
         self,
         zarr_root: Path,
-        index_dir: Path,
         split: str,
         species: str,
+        split_config: dict,
     ):
         self.zarr_root = Path(zarr_root)
-        self.index_dir = Path(index_dir)
         self.split = split
         self.species = species
 
-        # Load splits
-        splits_path = self.index_dir / "splits.pkl"
-        with open(splits_path, "rb") as f:
-            splits = pickle.load(f)
-
-        self.indices = splits[split][species]
+        # Compute split indices based on configuration
+        self.indices = self._compute_split_indices(split_config)
 
         # Open zarr
         self.zarr_group = zarr.open(str(self.zarr_root), mode="r")
@@ -122,6 +117,114 @@ class SingleSpecieDataset(Dataset):
         if self.has_similarity:
             logger.info(f"  similarity_species: {self.similarity_species}")
 
+    def _compute_split_indices(self, split_config: dict) -> list[int]:
+        """Compute split indices based on split configuration.
+
+        Args:
+            split_config: Dict with keys:
+                - method: 'chromosome' or 'orthology'
+                - For chromosome: train_chroms, val_chroms, test_chroms
+                - For orthology: splits_dir (path to precomputed splits)
+
+        Returns:
+            List of zarr indices for this split
+        """
+        split_method = split_config.get("method")
+
+        if split_method == "chromosome":
+            return self._split_by_chromosome(split_config)
+        elif split_method == "orthology":
+            return self._split_by_orthology(split_config)
+        else:
+            raise ValueError(f"split_config.method must be 'chromosome' or 'orthology', got: {split_method}")
+
+    def _split_by_chromosome(self, split_config: dict) -> list[int]:
+        """Split by chromosome (declarative, no preprocessing needed).
+
+        Args:
+            split_config: Must contain {split}_chroms for each split
+
+        Returns:
+            List of indices for windows on specified chromosomes
+        """
+        # Load coords
+        tables_dir = self.zarr_root.parent / "tables"
+        coords_path = tables_dir / f"{self.species}_coords.parquet"
+
+        if not coords_path.exists():
+            raise FileNotFoundError(f"Coords file not found: {coords_path}")
+
+        coords = pd.read_parquet(coords_path)
+
+        # Get chromosome list for this split
+        chr_key = f"{self.split}_chroms"
+        chr_list = split_config.get(chr_key)
+
+        if chr_list is None:
+            raise ValueError(
+                f"No '{chr_key}' in split_config. "
+                f"Required keys for chromosome split: train_chroms, val_chroms, test_chroms"
+            )
+
+        # Filter by chromosome
+        indices = coords[coords["chrom"].isin(chr_list)].index.tolist()
+
+        if len(indices) == 0:
+            raise ValueError(
+                f"No windows found for split='{self.split}' with chromosomes {chr_list}. "
+                f"Available chromosomes: {sorted(coords['chrom'].unique())}"
+            )
+
+        logger.debug(f"[{self.species}] {self.split}: {len(indices)} windows on chromosomes {chr_list}")
+        return indices
+
+    def _split_by_orthology(self, split_config: dict) -> list[int]:
+        """Load precomputed orthology splits from disk.
+
+        Args:
+            split_config: Must contain 'splits_dir' pointing to directory
+                         with *_coords_split.parquet files
+
+        Returns:
+            List of indices for this split
+        """
+        splits_dir = Path(split_config.get("splits_dir", ""))
+
+        if not splits_dir:
+            raise ValueError(
+                "split_config.splits_dir is required for orthology splits. "
+                "Run: python scripts/assign_orthology_splits.py ..."
+            )
+
+        # Load precomputed splits
+        coords_split_path = splits_dir / f"{self.species}_coords_split.parquet"
+
+        if not coords_split_path.exists():
+            msg = (
+                f"Orthology splits not found: {coords_split_path}\n"
+                f"Run: python scripts/assign_orthology_splits.py "
+                f"--zarr-root {self.zarr_root} --output-dir {splits_dir} ..."
+            )
+            logger.error(msg)
+            raise FileNotFoundError(msg)
+
+        coords = pd.read_parquet(coords_split_path)
+
+        if "split" not in coords.columns:
+            raise ValueError(f"No 'split' column in {coords_split_path}. File may be corrupted or from old version.")
+
+        # Filter by split
+        indices = coords[coords["split"] == self.split].index.tolist()
+
+        if len(indices) == 0:
+            raise ValueError(
+                f"No windows found for split='{self.split}' in {coords_split_path}. "
+                f"Available splits: {sorted(coords['split'].unique())}"
+            )
+
+        logger.debug(f"[{self.species}] {self.split}: {len(indices)} windows (orthology-aware)")
+        return indices
+
     def __len__(self):
         return len(self.indices)
 
@@ -142,13 +245,13 @@ class SingleSpecieDataset(Dataset):
             "seq": seq,
             "target": target,
             "index": zarr_idx,
-            "species": self.species,
         }
 
         # Add similarity if available
         if self.has_similarity:
             similarity = torch.from_numpy(self.similarity[zarr_idx])
             item["similarity"] = similarity
+            item["similarity_species"] = self.similarity_species
 
         return item
 
@@ -167,23 +270,23 @@ class MultiSpecieRandomDataset(Dataset):
     def __init__(
         self,
         zarr_root: Path,
-        index_dir: Path,
         split: str,
         species_list: list[str],
+        split_config: dict,
         samples_per_specie: int | None = None,
         seed: int = 42,
     ):
         """
         Args:
             zarr_root: Path to zarr root
-            index_dir: Path to index directory with splits
             split: 'train', 'val', or 'test'
             species_list: List of species to include
+            split_config: Split configuration (passed to SingleSpecieDataset)
             samples_per_specie: Number of samples per species per epoch.
                               If None, uses the smallest dataset size.
+            seed: Random seed for epoch sampling
         """
         self.zarr_root = Path(zarr_root)
-        self.index_dir = Path(index_dir)
         self.split = split
         self.species_list = species_list
         self.seed = seed
@@ -197,9 +300,9 @@ class MultiSpecieRandomDataset(Dataset):
         for species in species_list:
             dataset = SingleSpecieDataset(
                 zarr_root=zarr_root,
-                index_dir=index_dir,
                 split=split,
                 species=species,
+                split_config=split_config,
             )
 
             self.datasets[species] = dataset
