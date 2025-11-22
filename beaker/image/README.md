@@ -263,8 +263,8 @@ Each execution of the scripts should include the pull of the repository to ensur
 
 ```bash
 # in the directory of the execution (be mindful to not run this in ~/github to not mess up the dev repo)
-git pull git@github.com:AllenOCTO/EnhancerDesigner.git
-cd EnhancerDesigner
+git pull git@github.com:AllenOCTO/enhancer-designer.git
+cd enhancer-designer
 # change to the branch of interest
 git checkout <branch>
 # make a note of the commit for reproducibility

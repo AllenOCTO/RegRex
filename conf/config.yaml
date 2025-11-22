@@ -4,7 +4,7 @@ defaults:
   - logger: wandb
   - trainer: default
   - loss: poisson
-  - optimizer: adam
+  - optimizer: adamw
   - scheduler: warmup
   # - callbacks@callbacks.learning_rate_finder: learning_rate_finder
   - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor

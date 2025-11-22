@@ -15,11 +15,11 @@ from enhancerdesigner.data.lightning_datamodule import EnformerDataModule
 class MockSingleSpecieDataset:
     """Mock single-species dataset."""
 
-    def __init__(self, zarr_root, index_dir, split, species):
+    def __init__(self, zarr_root, split, species, split_config):
         self.zarr_root = zarr_root
-        self.index_dir = index_dir
         self.split = split
         self.species = species
+        self.split_config = split_config
         self.celltype_names = ["track1", "track2", "track3"]
 
     def __len__(self):
@@ -29,19 +29,18 @@ class MockSingleSpecieDataset:
         return {
             "seq": torch.randint(0, 5, (196608,)),
             "target": torch.randn(896, 3).abs() * 10,
-            "mask": torch.ones(896, 3),
         }
 
 
 class MockMultiSpecieRandomDataset:
     """Mock multi-species random dataset."""
 
-    def __init__(self, zarr_root, index_dir, split, species_list, samples_per_specie=None, seed=42):
+    def __init__(self, zarr_root, split, species_list, split_config, samples_per_specie=None, seed=42):
         self.zarr_root = zarr_root
-        self.index_dir = index_dir
         self.split = split
         self.species_list = species_list
-        self.samples_per_specie = samples_per_specie
+        self.split_config = split_config
+        self.samples_per_specie = samples_per_specie  # Keep None if None
         self.seed = seed
         self.celltype_names = {
             "human": ["track1", "track2"],
@@ -49,20 +48,19 @@ class MockMultiSpecieRandomDataset:
         }
 
     def __len__(self):
-        if self.samples_per_specie:
-            return self.samples_per_specie * len(self.species_list)
-        return 20 if self.split == "train" else 10
+        return self.samples_per_specie if self.samples_per_specie else 10
 
     def __getitem__(self, idx):
-        # Return data for one species
-        species = self.species_list[idx % len(self.species_list)]
-        num_tracks = len(self.celltype_names.get(species, []))
-        return {
-            "species": species,
-            "seq": torch.randint(0, 5, (196608,)),
-            "target": torch.randn(896, num_tracks).abs() * 10,
-            "mask": torch.ones(896, num_tracks),
-        }
+        # Return bundled sample with all species (matching actual implementation)
+        result = {}
+        for species in self.species_list:
+            num_tracks = len(self.celltype_names.get(species, []))
+            result[species] = {
+                "seq": torch.randint(0, 5, (196608,)),
+                "target": torch.randn(896, num_tracks).abs() * 10,
+                "index": idx,
+            }
+        return result
 
 
 class MockMultiSpecieEpochSampler:
@@ -89,10 +87,19 @@ def temp_paths():
     """Create temporary paths for testing."""
     with tempfile.TemporaryDirectory() as tmpdir:
         zarr_root = Path(tmpdir) / "zarr"
-        index_dir = Path(tmpdir) / "index"
         zarr_root.mkdir()
-        index_dir.mkdir()
-        yield zarr_root, index_dir
+        yield zarr_root
+
+
+@pytest.fixture
+def split_config():
+    """Create a basic split config for testing."""
+    return {
+        "method": "chromosome",
+        "train_chroms": ["chr1", "chr2"],
+        "val_chroms": ["chr3"],
+        "test_chroms": ["chr4"],
+    }
 
 
 @pytest.fixture(autouse=True)
@@ -119,13 +126,13 @@ def mock_datasets(monkeypatch):
 class TestInitialization:
     """Test EnformerDataModule initialization."""
 
-    def test_single_species_init(self, temp_paths):
+    def test_single_species_init(self, temp_paths, split_config):
         """Test single-species initialization."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=16,
@@ -137,13 +144,13 @@ class TestInitialization:
         assert datamodule.batch_size == 16
         assert datamodule.num_workers == 0
 
-    def test_multi_species_init(self, temp_paths):
+    def test_multi_species_init(self, temp_paths, split_config):
         """Test multi-species initialization."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="multi-species",
             species=["human", "mouse"],
             batch_size=8,
@@ -154,13 +161,13 @@ class TestInitialization:
         assert set(datamodule.species) == {"human", "mouse"}
         assert datamodule.batch_size == 8
 
-    def test_species_string_converted_to_list(self, temp_paths):
+    def test_species_string_converted_to_list(self, temp_paths, split_config):
         """Test that single species string is converted to list."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=16,
@@ -169,13 +176,13 @@ class TestInitialization:
         assert isinstance(datamodule.species, list)
         assert datamodule.species == ["Homo_sapiens"]
 
-    def test_default_parameters(self, temp_paths):
+    def test_default_parameters(self, temp_paths, split_config):
         """Test default parameters."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=16,
@@ -186,13 +193,13 @@ class TestInitialization:
         assert datamodule.drop_last is False  # default
         assert datamodule.seed == 42  # default
 
-    def test_custom_parameters(self, temp_paths):
+    def test_custom_parameters(self, temp_paths, split_config):
         """Test custom parameters."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="multi-species",
             species=["human", "mouse"],
             batch_size=32,
@@ -214,13 +221,13 @@ class TestInitialization:
 class TestSetup:
     """Test setup method."""
 
-    def test_single_species_setup_train(self, temp_paths):
+    def test_single_species_setup_train(self, temp_paths, split_config):
         """Test single-species setup for training."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=16,
@@ -235,13 +242,13 @@ class TestSetup:
         assert datamodule.train_dataset.split == "train"
         assert datamodule.val_dataset.split == "val"
 
-    def test_single_species_setup_test(self, temp_paths):
+    def test_single_species_setup_test(self, temp_paths, split_config):
         """Test single-species setup for testing."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=16,
@@ -254,13 +261,13 @@ class TestSetup:
         assert isinstance(datamodule.test_dataset, MockSingleSpecieDataset)
         assert datamodule.test_dataset.split == "test"
 
-    def test_multi_species_setup_train(self, temp_paths):
+    def test_multi_species_setup_train(self, temp_paths, split_config):
         """Test multi-species setup for training."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="multi-species",
             species=["human", "mouse"],
             batch_size=8,
@@ -276,13 +283,13 @@ class TestSetup:
         assert datamodule.train_dataset.samples_per_specie == 50
         assert datamodule.val_dataset.samples_per_specie is None  # No sampling for val
 
-    def test_multi_species_setup_test(self, temp_paths):
+    def test_multi_species_setup_test(self, temp_paths, split_config):
         """Test multi-species setup for testing."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="multi-species",
             species=["human", "mouse"],
             batch_size=8,
@@ -294,13 +301,13 @@ class TestSetup:
         assert datamodule.test_dataset is not None
         assert isinstance(datamodule.test_dataset, MockMultiSpecieRandomDataset)
 
-    def test_setup_none_stage(self, temp_paths):
+    def test_setup_none_stage(self, temp_paths, split_config):
         """Test setup with stage=None (should setup everything)."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=16,
@@ -313,13 +320,13 @@ class TestSetup:
         assert datamodule.val_dataset is not None
         assert datamodule.test_dataset is not None
 
-    def test_invalid_mode_raises_error(self, temp_paths):
+    def test_invalid_mode_raises_error(self, temp_paths, split_config):
         """Test that invalid mode raises error."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="invalid-mode",
             species="Homo_sapiens",
             batch_size=16,
@@ -333,13 +340,13 @@ class TestSetup:
 class TestDataLoaders:
     """Test dataloader creation."""
 
-    def test_train_dataloader_single_species(self, temp_paths):
+    def test_train_dataloader_single_species(self, temp_paths, split_config):
         """Test train dataloader for single-species."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=4,
@@ -356,13 +363,13 @@ class TestDataLoaders:
         batch = next(iter(train_loader))
         assert isinstance(batch, dict)
 
-    def test_val_dataloader_single_species(self, temp_paths):
+    def test_val_dataloader_single_species(self, temp_paths, split_config):
         """Test validation dataloader for single-species."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=4,
@@ -375,13 +382,13 @@ class TestDataLoaders:
         assert isinstance(val_loader, DataLoader)
         assert val_loader.batch_size == 4
 
-    def test_test_dataloader_single_species(self, temp_paths):
+    def test_test_dataloader_single_species(self, temp_paths, split_config):
         """Test test dataloader for single-species."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=4,
@@ -394,13 +401,13 @@ class TestDataLoaders:
         assert isinstance(test_loader, DataLoader)
         assert test_loader.batch_size == 4
 
-    def test_train_dataloader_multi_species(self, temp_paths):
+    def test_train_dataloader_multi_species(self, temp_paths, split_config):
         """Test train dataloader for multi-species."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="multi-species",
             species=["human", "mouse"],
             batch_size=4,
@@ -415,13 +422,13 @@ class TestDataLoaders:
         # Multi-species should have custom sampler
         assert train_loader.sampler is not None
 
-    def test_val_dataloader_multi_species(self, temp_paths):
+    def test_val_dataloader_multi_species(self, temp_paths, split_config):
         """Test validation dataloader for multi-species."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="multi-species",
             species=["human", "mouse"],
             batch_size=4,
@@ -433,13 +440,13 @@ class TestDataLoaders:
 
         assert isinstance(val_loader, DataLoader)
 
-    def test_dataloader_shuffle_behavior(self, temp_paths):
+    def test_dataloader_shuffle_behavior(self, temp_paths, split_config):
         """Test that train shuffles but val/test don't."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=4,
@@ -458,14 +465,14 @@ class TestDataLoaders:
         datamodule.test_dataloader()
         # These don't shuffle in the code
 
-    def test_persistent_workers(self, temp_paths):
+    def test_persistent_workers(self, temp_paths, split_config):
         """Test persistent workers configuration."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         # With num_workers > 0
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=4,
@@ -481,7 +488,7 @@ class TestDataLoaders:
         # With num_workers = 0
         datamodule_no_workers = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=4,
@@ -498,13 +505,13 @@ class TestDataLoaders:
 class TestHyperparameters:
     """Test hyperparameter saving."""
 
-    def test_hparams_saved(self, temp_paths):
+    def test_hparams_saved(self, temp_paths, split_config):
         """Test that hyperparameters are saved."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=16,
@@ -515,13 +522,13 @@ class TestHyperparameters:
         assert datamodule.hparams.mode == "single-species"
         assert datamodule.hparams.batch_size == 16
 
-    def test_hparams_include_all_params(self, temp_paths):
+    def test_hparams_include_all_params(self, temp_paths, split_config):
         """Test that all parameters are in hparams."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="multi-species",
             species=["human", "mouse"],
             batch_size=8,
@@ -546,13 +553,13 @@ class TestHyperparameters:
 class TestEdgeCases:
     """Test edge cases and error conditions."""
 
-    def test_setup_before_dataloader(self, temp_paths):
+    def test_setup_before_dataloader(self, temp_paths, split_config):
         """Test that setup must be called before dataloader creation."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=4,
@@ -566,13 +573,13 @@ class TestEdgeCases:
         with pytest.raises((AttributeError, TypeError)):
             datamodule.train_dataloader()
 
-    def test_test_dataloader_returns_none_without_setup(self, temp_paths):
+    def test_test_dataloader_returns_none_without_setup(self, temp_paths, split_config):
         """Test that test_dataloader returns None if test_dataset is None."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=4,
@@ -589,13 +596,13 @@ class TestEdgeCases:
         test_loader = datamodule.test_dataloader()
         assert test_loader is None
 
-    def test_multiple_setup_calls(self, temp_paths):
+    def test_multiple_setup_calls(self, temp_paths, split_config):
         """Test that setup can be called multiple times."""
-        zarr_root, index_dir = temp_paths
+        zarr_root = temp_paths
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            index_dir=index_dir,
+            split_config=split_config,
             mode="single-species",
             species="Homo_sapiens",
             batch_size=4,

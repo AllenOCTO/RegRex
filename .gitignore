@@ -85,3 +85,6 @@ wandb/
 # Hydra runs
 hydraruns/
 hydrarun
+
+# Include toy dataset fixtures
+!tests/fixtures/toy_dataset/**

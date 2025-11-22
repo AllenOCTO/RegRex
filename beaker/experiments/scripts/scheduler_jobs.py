@@ -15,7 +15,7 @@ yaml.preserve_quotes = True
 yaml.default_flow_style = False
 
 # Load the template
-with open("/home/kasia/github/EnhancerDesigner/beaker/experiments/beaker_template.yaml") as f:
+with open("/home/kasia/github/enhancer-designer/beaker/experiments/beaker_template.yaml") as f:
     template = yaml.load(f)
 
 # Update top-level fields
@@ -66,7 +66,7 @@ for scheduler, seed in zip(schedulers, random_seeds[: len(schedulers)], strict=F
 template["tasks"] = tasks
 
 # Save the populated YAML
-output_path = Path("/home/kasia/github/EnhancerDesigner/beaker/experiments/scheduler_experiment.yaml")
+output_path = Path("/home/kasia/github/enhancer-designer/beaker/experiments/scheduler_experiment.yaml")
 output_path.parent.mkdir(parents=True, exist_ok=True)
 
 with open(output_path, "w") as f:

@@ -36,10 +36,10 @@ tasks:
         mkdir -p /work
         # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
         # with `oauth2:`` before the token?
-        git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/EnhancerDesigner.git" /work/EnhancerDesigner
-        cd /work/EnhancerDesigner
+        git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
+        cd /work/enhancer-designer
         git fetch origin
-        git checkout exp/inspect_models
+        git checkout feat/single-species
 
         # Save commit info
         echo -e "\n=== Code Version ===" 
@@ -86,9 +86,8 @@ tasks:
     resources:
       gpuCount: 2
     context:
-      priority: normal
-      preemptible: true
+      priority: low
+      preemptible: false
     constraints:
-      # cluster: [ai2/ai1-octo-aws]
-      hostname: [squalus.tail2acc6.ts.net]
+      cluster: [ai2/ai1-octo-aws]
     timeout: 96h0m0s
