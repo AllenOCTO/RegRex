@@ -476,6 +476,8 @@ def write_species(
                     raise ValueError(msg)
 
                 chrom_len = chrom_lengths[c]
+                # when chromosome is shorter than L, use N padding
+                # otherwise use . padding (i.e., when window is at chrom ends)
                 use_n_padding = s == 0 and e == chrom_len and (lpad > 0 or rpad > 0)
                 pad_char = "N" if use_n_padding else "."
 
