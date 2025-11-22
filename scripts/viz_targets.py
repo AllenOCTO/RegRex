@@ -1,0 +1,83 @@
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import zarr
+
+# TODO: make it into a proper script to visualize different datasets
+dataset = zarr.open("/scratch1/basal_ganglia_overlap/dataset.zarr", mode="r")
+# read in the Homo_sapiens target data
+targets = dataset["Homo_sapiens"]["target"][:]
+# Compute statistics per cell type
+stats_list = []
+for cell_type_idx in range(targets.shape[2]):
+    # Flatten across regions and bins to get all values for this cell type
+    values = targets[:, :, cell_type_idx].flatten()
+
+    stats_list.append(
+        {
+            "cell_type_idx": cell_type_idx,
+            "min": values.min(),
+            "max": values.max(),
+            "mean": values.mean(),
+            "median": np.median(values),
+            "q25": np.percentile(values, 25),
+            "q75": np.percentile(values, 75),
+            "q95": np.percentile(values, 95),
+            "q99": np.percentile(values, 99),
+            "std": values.std(),
+            "n_zeros": (values == 0).sum(),
+            "n_nonzeros": (values != 0).sum(),
+        }
+    )
+
+stats_df = pd.DataFrame(stats_list)
+
+celltype_names = dataset["Homo_sapiens"].attrs["celltype_names"]
+stats_df["cell_type_name"] = celltype_names
+
+print(stats_df.head())
+stats_df.to_csv("celltype_statistics.csv", index=False)
+
+# Create boxplot
+fig, ax = plt.subplots(figsize=(16, 6))
+
+# Sample data for boxplot (all values would be too many points)
+# Take a random sample of 10000 values per cell type for visualization
+sample_size = 10000
+boxplot_data = []
+for cell_type_idx in range(targets.shape[2]):
+    values = targets[:, :, cell_type_idx].flatten()
+    if len(values) > sample_size:
+        sampled = np.random.choice(values, size=sample_size, replace=False)
+    else:
+        sampled = values
+    boxplot_data.append(sampled)
+
+bp = ax.boxplot(boxplot_data, showfliers=False)  # Hide outliers for cleaner plot
+ax.set_xlabel("Cell Type Index")
+ax.set_ylabel("Signal Value")
+ax.set_title("Signal Distribution per Cell Type (mean per bin)")
+ax.grid(True, alpha=0.3)
+
+# Rotate x-labels if you have many cell types
+if targets.shape[2] > 20:
+    plt.xticks(rotation=90)
+
+plt.tight_layout()
+plt.savefig("celltype_boxplots.png", dpi=150, bbox_inches="tight")
+plt.show()
+
+# Alternative: violin plot (often better for comparing distributions)
+fig, ax = plt.subplots(figsize=(16, 6))
+parts = ax.violinplot(boxplot_data, showmeans=True, showmedians=True)
+ax.set_xlabel("Cell Type Index")
+ax.set_ylabel("Signal Value")
+ax.set_title("Signal Distribution per Cell Type (violin plot)")
+ax.grid(True, alpha=0.3)
+plt.tight_layout()
+plt.savefig("celltype_violinplots.png", dpi=150, bbox_inches="tight")
+plt.show()
+
+print("\nStatistics saved to: celltype_statistics.csv")
+print("Boxplot saved to: celltype_boxplots.png")
+print("Violin plot saved to: celltype_violinplots.png")

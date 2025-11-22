@@ -220,7 +220,7 @@ if __name__ == "__main__":
         n_workers=60,
         bed_dir=Path("/data/datasets/sequence_models/alignments/3species_196kb_overlap/windows"),
         fasta_dir=Path("/data/datasets/sequence_models/genomes/fasta"),
-        output_path=Path("conf/preprocess/build_dataset/overlap.yaml"),
+        output_path=Path("conf/preprocess/overlap.yaml"),
         alignment_dir=Path("/data/datasets/sequence_models/alignments/3species_196kb_overlap/filtered"),
         bed_file_suffix="windows",
         agg_name="sum",

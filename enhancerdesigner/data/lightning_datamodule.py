@@ -27,9 +27,9 @@ class EnformerDataModule(L.LightningDataModule):
     def __init__(
         self,
         zarr_root: str | Path,
-        index_dir: str | Path,
         mode: Literal["single-species", "multi-species"],
         species: str | list[str],
+        split_config: dict,
         batch_size: int = 16,
         num_workers: int = 4,
         pin_memory: bool = True,
@@ -41,8 +41,8 @@ class EnformerDataModule(L.LightningDataModule):
         self.save_hyperparameters()
 
         self.zarr_root = Path(zarr_root)
-        self.index_dir = Path(index_dir)
         self.mode = mode
+        self.split_config = split_config
         self.batch_size = batch_size
         self.num_workers = num_workers
         self.samples_per_specie = samples_per_specie
@@ -69,30 +69,30 @@ class EnformerDataModule(L.LightningDataModule):
             if self.mode == "single-species":
                 self.train_dataset = SingleSpecieDataset(
                     zarr_root=self.zarr_root,
-                    index_dir=self.index_dir,
                     split="train",
                     species=self.species[0],
+                    split_config=self.split_config,
                 )
                 self.val_dataset = SingleSpecieDataset(
                     zarr_root=self.zarr_root,
-                    index_dir=self.index_dir,
                     split="val",
                     species=self.species[0],
+                    split_config=self.split_config,
                 )
             elif self.mode == "multi-species":
                 self.train_dataset = MultiSpecieRandomDataset(
                     zarr_root=self.zarr_root,
-                    index_dir=self.index_dir,
                     split="train",
                     species_list=self.species,
+                    split_config=self.split_config,
                     samples_per_specie=self.samples_per_specie,
                     seed=self.seed,
                 )
                 self.val_dataset = MultiSpecieRandomDataset(
                     zarr_root=self.zarr_root,
-                    index_dir=self.index_dir,
                     split="val",
                     species_list=self.species,
+                    split_config=self.split_config,
                     samples_per_specie=None,
                     seed=self.seed,
                 )
@@ -105,16 +105,16 @@ class EnformerDataModule(L.LightningDataModule):
             if self.mode == "single-species":
                 self.test_dataset = SingleSpecieDataset(
                     zarr_root=self.zarr_root,
-                    index_dir=self.index_dir,
                     split="test",
                     species=self.species[0],
+                    split_config=self.split_config,
                 )
             elif self.mode == "multi-species":
                 self.test_dataset = MultiSpecieRandomDataset(
                     zarr_root=self.zarr_root,
-                    index_dir=self.index_dir,
                     split="test",
                     species_list=self.species,
+                    split_config=self.split_config,
                     samples_per_specie=None,
                     seed=self.seed,
                 )

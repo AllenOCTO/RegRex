@@ -1,67 +1,102 @@
-# Enhancer Designer
-![Tests](badges/tests.svg)
-![Coverage](badges/coverage.svg)
+# enhancer designer
 
+![Tests](badges/tests.svg). ![Coverage](badges/coverage.svg)
 
-Codebase for the project to design enhancer sequence, and continuously improve modelling with the experimental validation using lab-in-the-loop approach.
-
-In this project we will use hydra for configuration to allow for modularity and easy experimentation with different model architectures and hyperparameters. We will also use [`uv`](https://docs.astral.sh/uv/) for environment management and reproducibility.
+Codebase for designing enhancer sequences and continuously improving models through experimental validation using a lab-in-the-loop approach.
 
 ## Installing the environment
 
 Make sure you have `uv` installed following the instructions in the [uv documentation](https://docs.astral.sh/uv/).
-
-For example, on a Unix-based system, you can run:
+For example, on a Unix-based system:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-Clone the project repository:
+Clone the repository:
 
 ```bash
-git clone git@github.com:AllenOCTO/EnhancerDesigner.git
+git clone git@github.com:AllenOCTO/enhancer-designer.git
 # or:
-# git clone https://github.com/AllenOCTO/EnhancerDesigner.git
-cd EnhancerDesigner
+# git clone https://github.com/AllenOCTO/enhancer-designer.git
+cd enhancer-designer
 ```
 
-Then install dependencies:
+Install dependencies:
 
 ```bash
-uv sync # optionally: --all-groups
+uv sync  # optionally: --all-groups
 ```
+
+## Preparing the data
+
+This repository includes code for preparing ML-ready zarr datasets from raw genomic data.
+You will need:
+
+* fasta files with genome sequences
+* bed files with genomic regions of interest (e.g., consensus peaks or sliding windows)
+* bigwig files with signal tracks
+
+Instructions for generating zarr datasets:
+
+* Single-species: `./docs/data_prep/single-species.md`
+* Multi-species: `./docs/data_prep/multi-species.md`
 
 ## Training a model
 
 ### Single GPU
 
-Quick test with tiny dataset with a single GPU and single species:
+Quick test with the toy dataset:
 
 ```bash
 uv run python enhancerdesigner/train.py \
-    experiment=single_specie \
-    experiment.species=Homo_sapiens \
-    trainer.max_epochs=3 \
-    data.batch_size=8
+    data=single_species_toy \
+    trainer.max_epochs=5 \
+    scheduler=linear_warmup_linear_decay \
+    name=single-species_fast_test
 ```
 
-Test multi-species
+`lightning` automatically selects available GPUs. To specify one, add:
 
-```bash
-uv run python enhancerdesigner/train.py \
-    experiment=multi \
-    trainer.max_epochs=3 \
-    data.batch_size=2
+```
+trainer.devices=N
 ```
 
-### Multi-GPU
+## Training the model on beaker
 
-To train a model using multiple GPUs, you can use the `torchrun` command. For example, to train the `multi_specie_conservation` experiment on 2 GPUs, run:
+Example Beaker experiment configs are in `beaker/experiments/`.
+Notes on building the image are in `beaker/image/README.md`.
+
+To run training on Beaker, you’ll need to clone the repository inside the container.
+A read-only token for the repo is stored as the `ED_GITHUB_TOKEN` secret in the `ai2/EnhancerDesigner` workspace.
+
+Read it using the CLI:
 
 ```bash
-uv run torchrun --nproc_per_node=2 enhancerdesigner/train.py \
-    experiment=multi \
-    trainer.max_epochs=3 \
-    data.batch_size=4
+beaker secret read ED_GITHUB_TOKEN --workspace ai2/EnhancerDesigner
+```
+
+Or set it in your experiment YAML:
+
+```yaml
+envVars:
+  - name: GITHUB_TOKEN
+    secret: ED_GITHUB_TOKEN
+```
+
+Inside the container, access it via `os.environ` in Python or `$GITHUB_TOKEN` in bash.
+For example, to clone the repository:
+
+```bash
+git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
+```
+
+More details on Beaker secrets: [https://beaker-docs.apps.allenai.org/concept/secrets.html](https://beaker-docs.apps.allenai.org/concept/secrets.html)
+
+The code also uses wandb for experiment tracking.
+Set the `WANDB_API_KEY` secret in the workspace if you want to log runs.
+You can force re-login before training:
+
+```bash
+uv run wandb login --relogin ${WANDB_API_KEY}
 ```

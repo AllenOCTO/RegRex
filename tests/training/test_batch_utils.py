@@ -263,9 +263,12 @@ class TestProcessSingleBatch:
     def test_partial_masking(self, single_model, poisson_loss, device):
         """Test with partial masking."""
         batch = create_batch()
-        # Mask out some positions
-        batch["mask"][:, :100, :] = 0
-        batch["mask"][:, 800:, :] = 0
+        # Mask out some sequence positions by setting them to -1 (padding)
+        # This will create masking at the bin level
+        seq_len = batch["seq"].size(1)
+        # Set first ~10% and last ~10% of sequence to padding
+        batch["seq"][:, : seq_len // 10] = -1
+        batch["seq"][:, -seq_len // 10 :] = -1
 
         loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
 
@@ -469,7 +472,8 @@ class TestEdgeCases:
     def test_fully_masked_batch(self, single_model, poisson_loss, device):
         """Test behavior when all positions are masked."""
         batch = create_batch()
-        batch["mask"] = torch.zeros_like(batch["mask"])
+        # Set all sequence positions to -1 (padding)
+        batch["seq"][:, :] = -1
 
         # When all positions are masked, indexing with boolean mask gives empty tensor
         # PoissonNLLLoss with empty tensor returns NaN with reduction='mean'
