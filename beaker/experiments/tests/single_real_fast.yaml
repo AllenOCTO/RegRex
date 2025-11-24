@@ -69,7 +69,7 @@ tasks:
           data=single_species_from_multi \
           data.zarr_root="/work/basal_ganglia_toy/dataset.zarr" \
           data.split_config.splits_dir="/work/basal_ganglia_toy/tables/" \
-          data.species="[Callithrix_jacchus]" \
+          data.species="[Macaca_mulatta]" \
           trainer.max_epochs=5 \
           name=single-species_real_fast_test
     datasets:
@@ -86,4 +86,4 @@ tasks:
     constraints:
       cluster: [ai2/ai1-octo-aws]
       # hostname: [squalus.tail2acc6.ts.net]
-    timeout: 96h0m0s
+    timeout: 6h0m0s
