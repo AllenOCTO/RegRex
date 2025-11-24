@@ -7,7 +7,7 @@ species:
   - Callithrix_jacchus
 split_config:
   method: orthology
-  splits_dir: "/scratch1/basal_ganglia_overlap/split/"
+  splits_dir: "/scratch1/basal_ganglia_overlap/tables/"
 batch_size: 2
 num_workers: 16
 pin_memory: true
