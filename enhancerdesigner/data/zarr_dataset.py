@@ -183,44 +183,48 @@ class SingleSpecieDataset(Dataset):
 
         Args:
             split_config: Must contain 'splits_dir' pointing to directory
-                         with *_coords_split.parquet files
+                         with *_coords.parquet files including 'split' column.
 
         Returns:
             List of indices for this split
         """
-        splits_dir = Path(split_config.get("splits_dir", ""))
+        # Load coords from tables_dir
+        tables_dir = self.zarr_root.parent / "tables"
+        coords_path = tables_dir / f"{self.species}_coords.parquet"
 
-        if not splits_dir:
-            raise ValueError(
-                "split_config.splits_dir is required for orthology splits. "
-                "Run: python scripts/assign_orthology_splits.py ..."
-            )
+        if not coords_path.exists():
+            raise FileNotFoundError(f"Coords file not found: {coords_path}")
 
         # Load precomputed splits
-        coords_split_path = splits_dir / f"{self.species}_coords_split.parquet"
+        coords_split_path = coords_path / f"{self.species}_coords.parquet"
 
-        if not coords_split_path.exists():
+        # Check if splits have been assigned
+        coords = pd.read_parquet(coords_split_path)
+        if "split" not in coords.columns:
             msg = (
-                f"Orthology splits not found: {coords_split_path}\n"
+                f"No 'split' column in {coords_path}. "
                 f"Run: python scripts/assign_orthology_splits.py "
-                f"--zarr-root {self.zarr_root} --output-dir {splits_dir} ..."
+                f"--zarr-root {self.zarr_root} "
+                f"--orthology-graph <path> "
+                f"--species {' '.join([self.species])} ..."
             )
             logger.error(msg)
-            raise FileNotFoundError(msg)
-
-        coords = pd.read_parquet(coords_split_path)
-
-        if "split" not in coords.columns:
-            raise ValueError(f"No 'split' column in {coords_split_path}. File may be corrupted or from old version.")
+            raise ValueError(msg)
 
         # Filter by split
-        indices = coords[coords["split"] == self.split].index.tolist()
+        split_coords = coords[coords["split"] == self.split]
 
-        if len(indices) == 0:
-            raise ValueError(
-                f"No windows found for split='{self.split}' in {coords_split_path}. "
-                f"Available splits: {sorted(coords['split'].unique())}"
+        if len(split_coords) == 0:
+            available_splits = coords["split"].dropna().unique()
+            msg = (
+                f"No windows found for split='{self.split}' in {coords_path}. "
+                f"Available splits: {sorted(available_splits)}"
             )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        # Use .index which corresponds to zarr indices
+        indices = split_coords.index.tolist()
 
         logger.debug(f"[{self.species}] {self.split}: {len(indices)} windows (orthology-aware)")
         return indices
@@ -232,7 +236,7 @@ class SingleSpecieDataset(Dataset):
         zarr_idx = self.indices[idx]
 
         # Load data
-        if self.sequences.dtype == np.uint8:
+        if self.sequences.dtype == np.uint8 or self.sequences.dtype == np.int8:
             # Indices mode - convert to int64 for embedding lookup
             seq = torch.from_numpy(self.sequences[zarr_idx].astype(np.int64))
         else:

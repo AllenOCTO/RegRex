@@ -68,7 +68,7 @@ tasks:
         uv run python enhancerdesigner/train.py \
           data=single_species_from_multi \
           data.zarr_root="/work/basal_ganglia_toy/dataset.zarr" \
-          data.split_config.splits_dir="/work/basal_ganglia_toy/split/" \
+          data.split_config.splits_dir="/work/basal_ganglia_toy/tables/" \
           data.species="[Callithrix_jacchus]" \
           trainer.max_epochs=5 \
           name=single-species_real_fast_test

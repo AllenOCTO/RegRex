@@ -66,7 +66,7 @@ tasks:
         uv run python enhancerdesigner/train.py \
           data=multi_species_toy \
           data.zarr_root=/work/basal_ganglia_toy/dataset.zarr \
-          data.split_config.splits_dir=/work/basal_ganglia_toy/split/ \
+          data.split_config.splits_dir=/work/basal_ganglia_toy/tables/ \
           trainer.max_epochs=5 \
           name=multi-species_fast_test
     datasets:
