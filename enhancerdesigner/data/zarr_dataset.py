@@ -232,7 +232,7 @@ class SingleSpecieDataset(Dataset):
         zarr_idx = self.indices[idx]
 
         # Load data
-        if self.sequences.dtype == np.uint8:
+        if self.sequences.dtype == np.uint8 or self.sequences.dtype == np.int8:
             # Indices mode - convert to int64 for embedding lookup
             seq = torch.from_numpy(self.sequences[zarr_idx].astype(np.int64))
         else:

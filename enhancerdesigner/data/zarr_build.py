@@ -430,7 +430,7 @@ def write_species(
 
     seq_shape: tuple[int, ...] = (N, L, 4) if store_seq_onehot else (N, L)
     seq_chunks: tuple[int, ...] = (B, L, 4) if store_seq_onehot else (B, L)
-    seq_dtype = "float32" if store_seq_onehot else "uint8"
+    seq_dtype = "float32" if store_seq_onehot else "int8"  # unsigned 8-bit for indices WOULD NOT ALLOW -1 for padding
 
     # Remove existing datasets if present
     if "seq" in g:
