@@ -28,6 +28,108 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__, level="DEBUG")
 
 
+def verify_dataset_integrity(
+    zarr_path: Path,
+    tables_dir: Path,
+    species: str,
+) -> bool:
+    """
+    Verify dataset integrity between zarr and parquet.
+
+    Args:
+        zarr_path: Path to zarr store
+        tables_dir: Path to tables directory
+        species: Species name
+        sample_size: Number of random samples to verify
+
+    Returns:
+        bool: True if integrity checks pass
+    """
+    logger.info(f"[{species}] Verifying dataset integrity...")
+
+    # Load zarr
+    zarr_group = zarr.open(str(zarr_path), mode="r")
+    if species not in zarr_group:
+        logger.error(f"[{species}] species not found in zarr!")
+        return False
+
+    specie_group = zarr_group[species]
+
+    # Load coords
+    coords_path = tables_dir / f"{species}_coords.parquet"
+    if not coords_path.exists():
+        logger.error(f"[{species}] Coords file not found: {coords_path}")
+        return False
+
+    coords = pd.read_parquet(coords_path)
+
+    # Check if lengths match
+    zarr_len = specie_group["seq"].shape[0]
+    coords_len = len(coords)
+
+    if zarr_len != coords_len:
+        logger.error(f"[{species}] Length mismatch! zarr: {zarr_len}, parquet: {coords_len}")
+        return False
+
+    logger.info(f"[{species}] ✓ Lengths match: {zarr_len} samples")
+
+    # Check if index is sequential 0-based
+    if not coords.index.equals(pd.RangeIndex(len(coords))):
+        logger.error(
+            f"[{species}] Parquet index is not sequential 0-based! "
+            f"Index: min={coords.index.min()}, max={coords.index.max()}, len={len(coords)}"
+        )
+        return False
+
+    logger.info(f"[{species}] ✓ Index is sequential 0-based")
+
+    # Check if id in parquet matches id in zarr
+    if "id" not in specie_group:
+        logger.warning(f"[{species}] No 'id' array in zarr, skipping ID verification")
+        logger.info(f"[{species}] ✓ Basic integrity verified")
+        return True
+
+    # Load all IDs at once (more efficient than individual lookups)
+    zarr_ids = specie_group["id"][:]
+    coords_ids = coords["id"].values
+
+    # Compare all IDs
+    logger.info(f"[{species}] Comparing {zarr_len} IDs...")
+    mismatches = []
+
+    for idx in range(zarr_len):
+        if zarr_ids[idx] != coords_ids[idx]:
+            mismatches.append((idx, zarr_ids[idx], coords_ids[idx]))
+            # Only collect first 10 mismatches for reporting
+            if len(mismatches) >= 10:
+                break
+
+    if mismatches:
+        logger.error(f"[{species}] Found ID mismatches (showing first {len(mismatches)}):")
+        for idx, zarr_id, coords_id in mismatches:
+            logger.error(f"  Position {idx}: zarr='{zarr_id}', parquet='{coords_id}'")
+
+        # Count total mismatches if we stopped early
+        if len(mismatches) >= 10:
+            total_mismatches = sum(1 for i in range(zarr_len) if zarr_ids[i] != coords_ids[i])
+            logger.error(f"  Total mismatches: {total_mismatches}/{zarr_len}")
+
+        return False
+
+    logger.info(f"[{species}] ✓ All {zarr_len} IDs match perfectly!")
+
+    # Check if split column exists and has valid values
+    if "split" in coords.columns:
+        splits = coords["split"].unique()
+        split_counts = coords["split"].value_counts()
+        logger.info(f"[{species}] ✓ Found splits: {', '.join(f'{s}={split_counts[s]}' for s in sorted(splits))}")
+    else:
+        logger.warning(f"[{species}] No 'split' column in coords (might be chromosome-split mode)")
+
+    logger.info(f"[{species}] ✓ All integrity checks passed!")
+    return True
+
+
 def create_tiny_multispecie_zarr(
     input_path: Path,
     output_path: Path,
@@ -51,11 +153,9 @@ def create_tiny_multispecie_zarr(
     # Open input zarr
     input_zarr = input_path / "dataset.zarr"
     input_tables_dir = input_path / "tables"
-    input_split_dir = input_path / "split"
     for dname, dpath in {
         "input_zarr": input_zarr,
         "input_tables_dir": input_tables_dir,
-        "input_split_dir": input_split_dir,
     }.items():
         if not dpath.exists():
             msg = f"Expecting {dname} at {dpath}, but not found."
@@ -66,8 +166,6 @@ def create_tiny_multispecie_zarr(
     output_zarr = output_path / "dataset.zarr"
     output_tables_dir = output_path / "tables"
     output_tables_dir.mkdir(parents=True, exist_ok=True)
-    output_split_dir = output_path / "split"
-    output_split_dir.mkdir(parents=True, exist_ok=True)
 
     if output_zarr.exists():
         logger.warning(f"Output zarr exists, removing: {output_zarr}")
@@ -76,7 +174,7 @@ def create_tiny_multispecie_zarr(
     # Open zarr stores (no context manager needed)
     input_root = zarr.open(str(input_zarr), mode="r")
     destination_root = zarr.open(str(output_zarr), mode="w")
-
+    processed_species = []
     try:
         # Process each specie
         for specie in species_list:
@@ -87,30 +185,27 @@ def create_tiny_multispecie_zarr(
                 continue
 
             # read in the parquet splits
-            species_split_parquet = input_split_dir / f"{specie}_coords_split.parquet"
             species_table_parquet = input_tables_dir / f"{specie}_coords.parquet"
 
-            for fname, fpath in {
-                "coords parquet": species_table_parquet,
-                "split parquet": species_split_parquet,
-            }.items():
-                if not fpath.exists():
-                    msg = f"{fname} expected at {fpath}, but not found."
-                    logger.error(msg)
-                    raise FileNotFoundError(msg)
+            # check if table parquet exists
+            if not species_table_parquet.exists():
+                msg = f"Table parquet for specie {specie} not found at {species_table_parquet}"
+                logger.error(msg)
+                raise FileNotFoundError(msg)
 
-            splits_df = pd.read_parquet(species_split_parquet)
+            splits_df = pd.read_parquet(species_table_parquet)
+            # check if 'split' column exists
+            if "split" not in splits_df.columns:
+                msg = f"'split' column not found in {species_table_parquet}"
+                logger.error(msg)
+                raise ValueError(msg)
+
             splits_df = splits_df.groupby("split", group_keys=False).sample(frac=fraction, random_state=seed)
             new_indices = sorted(splits_df.index.tolist())
             splits_df = splits_df.sort_index()
 
-            table_df = pd.read_parquet(species_table_parquet)
-            table_df = table_df.loc[new_indices]
-            # sanity check if ids in tables and splits match
-            if not all(splits_df.index == table_df.index):
-                msg = f"Mismatch between splits and tables indices for specie {specie}"
-                logger.error(msg)
-                raise ValueError(msg)
+            # add original index for verification later
+            splits_df["original_index"] = splits_df.index
 
             # Create the species group in destination
             specie_group = input_root[specie]
@@ -127,10 +222,7 @@ def create_tiny_multispecie_zarr(
                 dest_arr.attrs.update(arr.attrs)
 
             # save new splits
-            splits_df.reset_index(drop=True).to_parquet(
-                output_split_dir / f"{specie}_coords_split.parquet", index=False
-            )
-            table_df.reset_index(drop=True).to_parquet(output_tables_dir / f"{specie}_coords.parquet", index=False)
+            splits_df.reset_index(drop=True).to_parquet(output_tables_dir / f"{specie}_coords.parquet", index=False)
 
             logger.info(f"SUCCESS: {specie} complete: {len(splits_df)} samples total.")
             logger.info(
@@ -138,6 +230,7 @@ def create_tiny_multispecie_zarr(
                 f"val: {len(splits_df[splits_df['split'] == 'val'])}, "
                 f"test: {len(splits_df[splits_df['split'] == 'test'])}"
             )
+            processed_species.append(specie)
 
     finally:
         # Close zarr stores
@@ -146,12 +239,28 @@ def create_tiny_multispecie_zarr(
         if hasattr(destination_root, "store"):
             destination_root.store.close()
 
+    logger.info("=" * 80)
+    logger.info("VERIFYING DATA INTEGRITY")
+    logger.info("=" * 80)
+
+    # Verify integrity of the created tiny dataset
+    all_valid = True
+    for specie in processed_species:
+        is_valid = verify_dataset_integrity(output_zarr, output_tables_dir, specie)
+        if not is_valid:
+            all_valid = False
+
+    if not all_valid:
+        logger.error("Verification FAILED! Dataset may be corrupted.")
+        raise ValueError("Dataset verification failed - alignment issues detected")
+
+    logger.info("SUCCESS: All species verified successfully!")
+
     # Create summary
     logger.info("=" * 80)
     logger.info("SUMMARY")
     logger.info("=" * 80)
     logger.info(f"Created tiny dataset at: {output_zarr}")
-    logger.info(f"Created splits at: {output_split_dir}")
 
 
 def main():
