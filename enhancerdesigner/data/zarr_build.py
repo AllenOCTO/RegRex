@@ -332,8 +332,8 @@ def write_species(
     store_seq_onehot: bool = False,
     n_workers: int = 1,
     chrom_mapping: dict | None = None,
-    alignment_dir: Path | None = None,  # NEW
-    other_species: list[str] | None = None,  # NEW
+    alignment_dir: Path | None = None,
+    other_species: list[str] | None = None,
 ):
     logger.debug(f"[{name}] loading BED: {bed_path}")
     # use only first 3 columns
@@ -439,6 +439,10 @@ def write_species(
         del g["target"]
     if "similarity" in g:
         del g["similarity"]
+    if "id" in g:
+        del g["id"]
+
+    id_list = [f"{c}_{s}_{e}" for c, s, e in zip(chroms, starts, ends, strict=False)]
 
     seq_arr = g.create_array("seq", shape=seq_shape, chunks=seq_chunks, dtype=seq_dtype, compressor=comp)
     tgt_arr = g.create_array("target", shape=(N, T, F), chunks=(B, T, min(512, F)), dtype="float32", compressor=comp)
@@ -526,7 +530,6 @@ def write_species(
 
             # Assemble results
             tgt_batch = np.zeros((b, T, F), dtype=np.float32)
-            msk_batch = np.zeros((b, T, F), dtype=np.float32)
 
             for f_idx, targets in enumerate(results):
                 tgt_batch[:, :, f_idx] = targets
@@ -564,6 +567,18 @@ def write_species(
     output_coords = tables_dir / f"{name}_coords.parquet"
     coords.to_parquet(output_coords, index=False)
     logger.info(f"[{name}] wrote {output_coords}")
+
+    # Add ID array to zarr to match coords for data verification whenever subsetting & potentially plotting
+    id_arr = g.create_array(
+        "id",
+        shape=(N,),
+        chunks=(B,),
+        dtype=object,
+        compressor=comp,
+    )
+    id_arr[:] = np.array(id_list, dtype=object)
+    id_arr.attrs["description"] = "Window identifiers matching coords.parquet"
+    logger.info(f"[{name}] Added id array: shape={id_arr.shape}")
 
     if alignment_dir and other_species:
         logger.info(f"[{name}] Adding cross-species similarity...")
@@ -624,7 +639,6 @@ def write_species(
         sim_arr[:] = similarity_matrix
         sim_arr.attrs["target_species"] = other_species
         sim_arr.attrs["description"] = "Cross-species similarity percentages (aligned_percent from alignments)"
-
         logger.info(f"[{name}] Added similarity array: shape={sim_arr.shape}")
 
 
