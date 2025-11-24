@@ -1,5 +1,5 @@
 _target_: enhancerdesigner.data.lightning_datamodule.EnformerDataModule
-zarr_root: "tests/fixtures/toy_dataset/dataset.zarr"
+zarr_root: ?? # path to zarr dataset, e.g. tests/fixtures/toy_dataset/dataset.zarr
 mode: single-species
 species: Homo_sapiens
 split_config:
@@ -7,8 +7,8 @@ split_config:
   train_chroms: [chr20] 
   val_chroms: [chr21]    
   test_chroms: [chr22]   
-batch_size: 4
-num_workers: 4
+batch_size: 12
+num_workers: 16
 drop_last: true
 pin_memory: false
 seed: ${seed}
