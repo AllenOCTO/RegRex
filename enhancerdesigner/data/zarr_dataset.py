@@ -183,7 +183,7 @@ class SingleSpecieDataset(Dataset):
 
         Args:
             split_config: Must contain 'splits_dir' pointing to directory
-                         with *_coords_split.parquet files
+                         with *_coords.parquet files including 'split' column.
 
         Returns:
             List of indices for this split

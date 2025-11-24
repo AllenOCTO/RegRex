@@ -220,7 +220,6 @@ def main():
     logger.info(f"Species: {', '.join(args.species)}")
     logger.info(f"Split ratios: {args.ratios}")
     logger.info(f"Seed: {args.seed}")
-    logger.info(f"Output dir: {args.output_dir}")
 
     # Validate inputs
     if not args.zarr_root.exists():
@@ -269,24 +268,20 @@ def main():
     )
 
     # Save metadata
-    save_metadata(args.output_dir, args, stats)
+    save_metadata(tables_dir, args, stats)
 
     # Print summary
     logger.info("=" * 80)
     logger.info("SUMMARY")
     logger.info("=" * 80)
-    logger.info("Files created:")
-    logger.info(f"  {args.output_dir}/metadata.yaml")
+    logger.info(f"Created: {tables_dir}/metadata_split.yaml")
+    logger.info("Updated coord parquet files:")
     for species in args.species:
-        logger.info(f"  {args.output_dir}/{species}_coords_split.parquet")
+        logger.info(f"  {tables_dir}/{species}_coords.parquet")
     logger.info("Total sequences:")
     for split_name in ["train", "val", "test"]:
         total = sum(stats[sp].get(split_name, 0) for sp in args.species)
         logger.info(f"  {split_name}: {total:,}")
-    logger.info("Next step: Configure datamodule to use these splits:")
-    logger.info("  split_config:")
-    logger.info("    method: orthology")
-    logger.info(f"    splits_dir: {args.output_dir}")
     logger.info("=" * 80)
 
 
