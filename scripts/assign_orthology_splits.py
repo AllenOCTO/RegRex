@@ -3,10 +3,10 @@
 Compute and save orthology-aware splits for multi-species datasets.
 
 This script:
-1. Loads orthology graph from EDD outputs
+1. Loads orthology graph from enhancer-designer-data outputs
 2. Loads zarr coordinate tables
 3. Computes component-based train/val/test splits using orthology
-4. Saves coords WITH 'split' column to new parquet files
+4. Updates coords WITH 'split' column to new parquet files
 5. Saves metadata for reproducibility
 
 The output files can then be used directly by the datamodule for training.
@@ -17,14 +17,13 @@ Usage:
         --orthology-graph /path/to/orthology_graph.pkl \\
         --species Homo_sapiens Macaca_mulatta \\
         --ratios 0.8 0.1 0.1 \\
-        --seed 42 \\
-        --output-dir /path/to/dataset_splits/
+        --seed 42 
 
 Output:
-    dataset_splits/
-    ├── metadata.yaml                          # Split parameters for reproducibility
-    ├── Homo_sapiens_coords_split.parquet      # Coords with 'split' column
-    └── Macaca_mulatta_coords_split.parquet    # Coords with 'split' column
+    tables-dir/
+    ├── split_metadata.yaml                          # Split parameters for reproducibility
+    ├── Homo_sapiens_coords.parquet      # Updated coords with 'split' column
+    └── Macaca_mulatta_coords.parquet    # Updated coords with 'split' column
 """
 
 import argparse
@@ -58,7 +57,7 @@ def parse_args():
         "--orthology-graph",
         type=Path,
         required=True,
-        help="Path to orthology graph pickle (from EDD)",
+        help="Path to orthology graph pickle (from enhancer-designer-data)",
     )
     parser.add_argument(
         "--species",
@@ -78,12 +77,6 @@ def parse_args():
         type=int,
         default=42,
         help="Random seed for reproducibility (default: 42)",
-    )
-    parser.add_argument(
-        "--output-dir",
-        type=Path,
-        required=True,
-        help="Output directory for split files",
     )
     parser.add_argument(
         "--tables-dir",
@@ -129,7 +122,6 @@ def assign_splits_to_parquets(
     species_list: list[str],
     splits: dict,
     tables_dir: Path,
-    output_dir: Path,
 ) -> dict:
     """Add 'split' column to each species' coords and save to output_dir.
 
@@ -137,12 +129,10 @@ def assign_splits_to_parquets(
         species_list: List of species names
         splits: Output from create_component_splits
         tables_dir: Directory containing original *_coords.parquet files
-        output_dir: Directory to save *_coords_split.parquet files
 
     Returns:
         Dict with split counts per species
     """
-    output_dir.mkdir(parents=True, exist_ok=True)
     stats = {}
 
     for species in species_list:
@@ -159,9 +149,13 @@ def assign_splits_to_parquets(
         # Add split column
         coords["split"] = None
 
+        # Mark which windows are in the orthology graph
+        coords["in_orthology_graph"] = False
+
         for split_name in ["train", "val", "test"]:
             indices = splits[split_name][species]
             coords.loc[indices, "split"] = split_name
+            coords.loc[indices, "in_orthology_graph"] = True
 
         # Check for unassigned windows
         n_unassigned = coords["split"].isna().sum()
@@ -169,12 +163,11 @@ def assign_splits_to_parquets(
             logger.warning(
                 f"[{species}] {n_unassigned}/{len(coords)} windows not in orthology graph (excluded from splits)"
             )
-            # Filter out unassigned
-            coords = coords.dropna(subset=["split"])
 
         # Save
-        output_path = output_dir / f"{species}_coords_split.parquet"
-        coords.to_parquet(output_path, index=False)
+        output_path = tables_dir / f"{species}_coords.parquet"
+        coords.to_parquet(coords_path, index=False)
+        logger.info(f"[{species}] Updated {coords_path} with split assignments")
 
         # Log statistics
         split_counts = coords["split"].value_counts().to_dict()
@@ -189,7 +182,7 @@ def assign_splits_to_parquets(
 
 
 def save_metadata(
-    output_dir: Path,
+    tables_dir: Path,
     args: argparse.Namespace,
     stats: dict,
 ):
@@ -208,7 +201,7 @@ def save_metadata(
         },
     }
 
-    metadata_path = output_dir / "metadata.yaml"
+    metadata_path = tables_dir / "split_metadata.yaml"
     with open(metadata_path, "w") as f:
         yaml.dump(metadata, f, default_flow_style=False, sort_keys=False)
 
@@ -227,7 +220,6 @@ def main():
     logger.info(f"Species: {', '.join(args.species)}")
     logger.info(f"Split ratios: {args.ratios}")
     logger.info(f"Seed: {args.seed}")
-    logger.info(f"Output dir: {args.output_dir}")
 
     # Validate inputs
     if not args.zarr_root.exists():
@@ -267,34 +259,29 @@ def main():
         min_component_size=args.min_component_size,
     )
 
-    # Save splits to parquet files
-    logger.info("Saving splits to parquet files...")
+    # Update coords parquet files
+    logger.info("Adding split assignments to coords.parquet files...")
     stats = assign_splits_to_parquets(
         species_list=args.species,
         splits=splits,
         tables_dir=tables_dir,
-        output_dir=args.output_dir,
     )
 
     # Save metadata
-    save_metadata(args.output_dir, args, stats)
+    save_metadata(tables_dir, args, stats)
 
     # Print summary
     logger.info("=" * 80)
     logger.info("SUMMARY")
     logger.info("=" * 80)
-    logger.info("Files created:")
-    logger.info(f"  {args.output_dir}/metadata.yaml")
+    logger.info(f"Created: {tables_dir}/metadata_split.yaml")
+    logger.info("Updated coord parquet files:")
     for species in args.species:
-        logger.info(f"  {args.output_dir}/{species}_coords_split.parquet")
+        logger.info(f"  {tables_dir}/{species}_coords.parquet")
     logger.info("Total sequences:")
     for split_name in ["train", "val", "test"]:
         total = sum(stats[sp].get(split_name, 0) for sp in args.species)
         logger.info(f"  {split_name}: {total:,}")
-    logger.info("Next step: Configure datamodule to use these splits:")
-    logger.info("  split_config:")
-    logger.info("    method: orthology")
-    logger.info(f"    splits_dir: {args.output_dir}")
     logger.info("=" * 80)
 
 
