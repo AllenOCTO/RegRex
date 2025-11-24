@@ -79,7 +79,7 @@ tasks:
       gpuCount: 2
     context:
       priority: normal
-      preemptible: false
+      preemptible: true
     constraints:
       cluster: [ai2/ai1-octo-aws]
     timeout: 4h0m0s
