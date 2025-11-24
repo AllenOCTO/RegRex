@@ -443,6 +443,12 @@ def write_species(
         del g["id"]
 
     id_list = [f"{c}_{s}_{e}" for c, s, e in zip(chroms, starts, ends, strict=False)]
+    max_len_id = 100
+    # check if max_len_id is sufficient
+    actual_max_len_id = max(len(id_str) for id_str in id_list)
+    if actual_max_len_id > max_len_id:
+        max_len_id = actual_max_len_id
+        logger.warning(f"[{name}] Increasing max_len_id to {max_len_id} to accommodate longest ID")
 
     seq_arr = g.create_array("seq", shape=seq_shape, chunks=seq_chunks, dtype=seq_dtype, compressor=comp)
     tgt_arr = g.create_array("target", shape=(N, T, F), chunks=(B, T, min(512, F)), dtype="float32", compressor=comp)
@@ -573,10 +579,10 @@ def write_species(
         "id",
         shape=(N,),
         chunks=(B,),
-        dtype=object,
+        dtype=f"U{max_len_id}",
         compressor=comp,
     )
-    id_arr[:] = np.array(id_list, dtype=object)
+    id_arr[:] = np.array(id_list, dtype=f"U{max_len_id}")
     id_arr.attrs["description"] = "Window identifiers matching coords.parquet"
     logger.info(f"[{name}] Added id array: shape={id_arr.shape}")
 
