@@ -1,8 +1,8 @@
 version: v2
-description: Quickly test single-species setup after code changes
+description: Train basal ganglia single-species model
 budget: ai2/ai1
 tasks:
-  - name: quick_test
+  - name: human
     image:
       beaker: kasiak/base
     envVars:
