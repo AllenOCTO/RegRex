@@ -1,8 +1,8 @@
 version: v2
-description: Train single species models
+description: Quickly test single-species setup after code changes
 budget: ai2/ai1
 tasks:
-  - name: macaque
+  - name: quick_test
     image:
       beaker: kasiak/base
     envVars:
@@ -13,16 +13,9 @@ tasks:
     command: [bash, -c]
     arguments: 
       - |
-        LOGFILE="/output/${BEAKER_JOB_ID}_info.txt"
-        echo "=== Job Info ($(date)) ===" > ${LOGFILE}
-
         # where am i?
         echo -e "\n=== Current Directory ===" 
         pwd 
-
-        # Create output directory
-        OUTPUT_DIR="/output/hydraruns/"
-        mkdir -p ${OUTPUT_DIR}
 
         # Basic system info
         echo -e "\n=== System Info ===" 
@@ -33,11 +26,12 @@ tasks:
         export HYDRA_FULL_ERROR=1
 
         # Update codebase
+        mkdir -p /work
         # clone the repo using the GITHUB_TOKEN secret
         git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
         cd /work/enhancer-designer
         git fetch origin
-        # git checkout exp/first_models
+        git checkout exp/aibs_s2f
 
         # Save commit info
         echo -e "\n=== Code Version ===" 
@@ -64,26 +58,21 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_overlap/ /work/basal_ganglia_overlap/ && \
+        aws s3 sync s3://s2f-data/datasets/basal_ganglia_overlap/ /work/basal_ganglia_overlap/ && \
         echo "Download completed successfully" || \
         echo "ERROR: Download of the data failed"
 
         # Run the training script
         echo "Starting training..."
-        export HYDRA_OUTPUT_DIR=/output/hydraruns
-        uv run torchrun --nproc_per_node=2 enhancerdesigner/train.py \
-          experiment=single_specie \
-          experiment.name=single_specie \
-          experiment.species=Macaca_mulatta \
-          data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr \
-          data.index_dir=/work/basal_ganglia_overlap/index/ \
-          trainer.max_epochs=100 \
-          data.batch_size=10 \
-          train.use_amp=true \
-          train.early_stopping.patience=5 \
-          train.early_stopping.min_delta=0.0001 \
-          wandb.project=seq2f_enformer
-
+        export HYDRA_OUTPUT_DIR="/output/"
+        uv run python enhancerdesigner/train.py \
+          data=single_species_from_multi \
+          data.zarr_root="/work/basal_ganglia_overlap/dataset.zarr" \
+          data.split_config.splits_dir="/work/basal_ganglia_overlap/tables/" \
+          data.species="[Homo_sapiens]" \
+          scheduler=linear_warmup_cosine_annealing \
+          name=single-species_Homo_sapiens \
+          logger.project=s2f_enformer_exp
     datasets:
       - mountPath: /output
         source:
@@ -91,204 +80,11 @@ tasks:
     result:
       path: ""
     resources:
-      gpuCount: 2
+      gpuCount: 4
     context:
       priority: normal
-      preemptible: true
+      preemptible: false
     constraints:
-      hostname: [squalus.tail2acc6.ts.net]
-    timeout: 396h0m0s  
-  - name: human
-    image:
-      beaker: kasiak/base
-    envVars:
-      - name: WANDB_API_KEY
-        secret: KASIAK_WANDB
-      - name: GITHUB_TOKEN
-        secret: ED_GITHUB_TOKEN
-    command: [bash, -c]
-    arguments: 
-      - |
-        LOGFILE="/output/${BEAKER_JOB_ID}_info.txt"
-        echo "=== Job Info ($(date)) ===" > ${LOGFILE}
-
-        # where am i?
-        echo -e "\n=== Current Directory ===" 
-        pwd 
-
-        # Create output directory
-        OUTPUT_DIR="/output/hydraruns/"
-        mkdir -p ${OUTPUT_DIR}
-
-        # Basic system info
-        echo -e "\n=== System Info ===" 
-        echo "Host: $(hostname) | $(uname -sr)" 
-        echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')" 
-
-        # Configure environment variables
-        export HYDRA_FULL_ERROR=1
-
-        # Update codebase
-        # clone the repo using the GITHUB_TOKEN secret
-        git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-        cd /work/enhancer-designer
-        git fetch origin
-        # git checkout exp/first_models
-
-        # Save commit info
-        echo -e "\n=== Code Version ===" 
-        echo "Branch: $(git rev-parse --abbrev-ref HEAD)" 
-        echo "Commit: $(git rev-parse HEAD)" 
-        echo "Date: $(git log -1 --format=%cd)" 
-
-        # Quick verification
-        echo -e "\n=== GPU Verification ===" 
-        echo "GPU Status:" 
-        nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader 
-
-        # Installing the necessary packages
-        uv sync
-
-        # check if torch installed correctly with GPU support
-        echo -e "\n=== Torch Verification ===" 
-        uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')" 
-
-        # Login to W&B
-        uv run wandb login --relogin ${WANDB_API_KEY}
-
-        # Finish setup
-        echo -e "\nDiagnostics complete - $(date)"
-
-        # Download datasets
-        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_overlap/ /work/basal_ganglia_overlap/ && \
-        echo "Download completed successfully" || \
-        echo "ERROR: Download of the data failed"
-
-        # Run the training script
-        echo "Starting training..."
-        export HYDRA_OUTPUT_DIR=/output/hydraruns
-        uv run torchrun --nproc_per_node=2 enhancerdesigner/train.py \
-          experiment=single_specie \
-          experiment.name=single_specie \
-          experiment.species=Homo_sapiens \
-          data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr \
-          data.index_dir=/work/basal_ganglia_overlap/index/ \
-          trainer.max_epochs=100 \
-          data.batch_size=10 \
-          train.use_amp=true \
-          train.early_stopping.patience=5 \
-          train.early_stopping.min_delta=0.0001 \
-          wandb.project=seq2f_enformer
-
-    datasets:
-      - mountPath: /output
-        source:
-          hostPath: /data/kasia/sequence_models/train/enformer
-    result:
-      path: ""
-    resources:
-      gpuCount: 2
-    context:
-      priority: normal
-      preemptible: true
-    constraints:
-      hostname: [squalus.tail2acc6.ts.net]
-    timeout: 396h0m0s  
-  - name: marmoset
-    image:
-      beaker: kasiak/base
-    envVars:
-      - name: WANDB_API_KEY
-        secret: KASIAK_WANDB
-      - name: GITHUB_TOKEN
-        secret: ED_GITHUB_TOKEN
-    command: [bash, -c]
-    arguments: 
-      - |
-        LOGFILE="/output/${BEAKER_JOB_ID}_info.txt"
-        echo "=== Job Info ($(date)) ===" > ${LOGFILE}
-
-        # where am i?
-        echo -e "\n=== Current Directory ===" 
-        pwd 
-
-        # Create output directory
-        OUTPUT_DIR="/output/hydraruns/"
-        mkdir -p ${OUTPUT_DIR}
-
-        # Basic system info
-        echo -e "\n=== System Info ===" 
-        echo "Host: $(hostname) | $(uname -sr)" 
-        echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')" 
-
-        # Configure environment variables
-        export HYDRA_FULL_ERROR=1
-
-        # Update codebase
-        # clone the repo using the GITHUB_TOKEN secret        
-        git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-        cd /work/enhancer-designer
-        git fetch origin
-        # git checkout exp/first_models
-
-        # Save commit info
-        echo -e "\n=== Code Version ===" 
-        echo "Branch: $(git rev-parse --abbrev-ref HEAD)" 
-        echo "Commit: $(git rev-parse HEAD)" 
-        echo "Date: $(git log -1 --format=%cd)" 
-
-        # Quick verification
-        echo -e "\n=== GPU Verification ===" 
-        echo "GPU Status:" 
-        nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader 
-
-        # Installing the necessary packages
-        uv sync
-
-        # check if torch installed correctly with GPU support
-        echo -e "\n=== Torch Verification ===" 
-        uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')" 
-
-        # Login to W&B
-        uv run wandb login --relogin ${WANDB_API_KEY}
-
-        # Finish setup
-        echo -e "\nDiagnostics complete - $(date)"
-
-        # Download datasets
-        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_overlap/ /work/basal_ganglia_overlap/ && \
-        echo "Download completed successfully" || \
-        echo "ERROR: Download of the data failed"
-
-        # Run the training script
-        echo "Starting training..."
-        export HYDRA_OUTPUT_DIR=/output/hydraruns
-        uv run torchrun --nproc_per_node=2 enhancerdesigner/train.py \
-          experiment=single_specie \
-          experiment.name=single_specie \
-          experiment.species=Callithrix_jacchus \
-          data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr \
-          data.index_dir=/work/basal_ganglia_overlap/index/ \
-          trainer.max_epochs=100 \
-          data.batch_size=10 \
-          train.use_amp=true \
-          train.early_stopping.patience=5 \
-          train.early_stopping.min_delta=0.0001 \
-          wandb.project=seq2f_enformer
-
-    datasets:
-      - mountPath: /output
-        source:
-          hostPath: /data/kasia/sequence_models/train/enformer
-    result:
-      path: ""
-    resources:
-      gpuCount: 2
-    context:
-      priority: normal
-      preemptible: true
-    constraints:
-      hostname: [squalus.tail2acc6.ts.net]
-    timeout: 396h0m0s  
-retry:
-  allowedTaskRetries: 0
+      cluster: [ai2/ai1-octo-aws]
+      # hostname: [squalus.tail2acc6.ts.net]
+    timeout: 24h0m0s
