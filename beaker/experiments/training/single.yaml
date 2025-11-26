@@ -2,7 +2,7 @@ version: v2
 description: Train basal ganglia single-species model
 budget: ai2/ai1
 tasks:
-  - name: human
+  - name: marmoset
     image:
       beaker: kasiak/base
     envVars:
@@ -69,9 +69,10 @@ tasks:
           data=single_species_from_multi \
           data.zarr_root="/work/basal_ganglia_overlap/dataset.zarr" \
           data.split_config.splits_dir="/work/basal_ganglia_overlap/tables/" \
-          data.species="[Homo_sapiens]" \
+          data.species="[Callithrix_jacchus]" \
           scheduler=linear_warmup_cosine_annealing \
-          name=single-species_Homo_sapiens \
+          learning_rate=1e-4 \
+          name=single-species \
           logger.project=s2f_enformer_exp
     datasets:
       - mountPath: /output
