@@ -1,5 +1,6 @@
 _target_: enhancerdesigner.training.schedulers.LinearWarmupCosineAnnealingLR
 warmup_steps: 5_000
+constant_steps: 5_000
 total_steps: 90_000
 min_lr_ratio: 0
 start_factor_linear: 0.01

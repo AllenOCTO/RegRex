@@ -71,8 +71,11 @@ tasks:
           data.split_config.splits_dir="/work/basal_ganglia_toy/tables/" \
           data.species="[Homo_sapiens]" \
           model.dropout_rate=0 \
-          model.attn_drop=0 \
+          model.attn_dropout=0 \
           model.pos_dropout=0 \
+          scheduler=linear_warmup_cosine_annealing \
+          scheduler.warmup_steps=500 \
+          scheduler.total_steps=7500 \
           data.batch_size=1 \
           trainer.max_epochs=50 \
           name=memorize_test
