@@ -135,6 +135,7 @@ def create_tiny_multispecie_zarr(
     output_path: Path,
     species_list: list[str],
     fraction: float = 0.1,
+    n_samples: int = None,
     seed: int = 42,
 ):
     """
@@ -145,6 +146,7 @@ def create_tiny_multispecie_zarr(
         output_path: Path to output directory to save tiny multispecie zarr
         species_list: List of species to include
         fraction: Fraction of samples to include per specie per split
+        n_samples: Number of samples to include per specie per split (overrides fraction if provided)
         seed: Random seed
 
     """
@@ -200,7 +202,13 @@ def create_tiny_multispecie_zarr(
                 logger.error(msg)
                 raise ValueError(msg)
 
-            splits_df = splits_df.groupby("split", group_keys=False).sample(frac=fraction, random_state=seed)
+            if n_samples is not None:
+                splits_df = splits_df.groupby("split", group_keys=False).apply(
+                    lambda x: x.sample(n=min(n_samples, len(x)), random_state=seed)
+                )
+            else:
+                splits_df = splits_df.groupby("split", group_keys=False).sample(frac=fraction, random_state=seed)
+
             new_indices = sorted(splits_df.index.tolist())
             splits_df = splits_df.sort_index()
 
@@ -295,6 +303,13 @@ def main():
         help="Fraction of samples to include per specie per split",
     )
     parser.add_argument(
+        "-n",
+        "--n-samples",
+        type=int,
+        default=None,
+        help="Number of samples to include per specie per split (overrides --fraction)",
+    )
+    parser.add_argument(
         "--seed",
         type=int,
         default=42,
@@ -306,6 +321,7 @@ def main():
         output_path=args.output_path,
         species_list=args.species,
         fraction=args.fraction,
+        n_samples=args.n_samples,
         seed=args.seed,
     )
 
