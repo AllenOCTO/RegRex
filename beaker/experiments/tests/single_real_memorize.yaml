@@ -74,10 +74,12 @@ tasks:
           model.attn_dropout=0 \
           model.pos_dropout=0 \
           scheduler=linear_warmup_cosine_annealing \
-          scheduler.warmup_steps=500 \
-          scheduler.total_steps=7500 \
-          data.batch_size=1 \
-          trainer.max_epochs=50 \
+          scheduler.warmup_steps=300 \
+          scheduler.constant_steps=300 \
+          scheduler.total_steps=6000 \
+          data.batch_size=12 \
+          trainer.max_epochs=500 \
+          logger.project=enformer_debug \
           name=memorize_test
     datasets:
       - mountPath: /output
