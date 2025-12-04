@@ -9,6 +9,9 @@ from omegaconf import DictConfig, ListConfig, OmegaConf
 from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
 from enhancerdesigner.utils.logger import setup_logger
 
+from enhancerdesigner.models.dilated_cnn import DilatedCNNConfig
+from enhancerdesigner.models.lightning_dilated_cnn import DilatedCNNLightningModule
+
 logger = setup_logger(__name__)
 
 latin_to_common = {"Homo_sapiens": "human", "Callithrix_jacchus": "marmoset", "Macaca_mulatta": "macaque"}
@@ -49,6 +52,17 @@ def main(cfg: DictConfig):
 
     # Instantiate model with target_names
     logger.info(f"Initializing model in {cfg.mode} mode...")
+    model = DilatedCNNLightningModule(
+        mode=cfg.mode,
+        species=cfg.data.species,
+        target_names=target_names,
+        model_config=DilatedCNNConfig(seq_len=1024, num_classes=len(target_names), output_length=1536, target_names=target_names),
+        optimizer_config=cfg.optimizer,
+        scheduler_config=cfg.scheduler,
+        loss_fn_config=cfg.loss,
+        learning_rate=cfg.learning_rate,
+    )
+    """
     model = EnformerLightningModule(
         mode=cfg.mode,
         species=cfg.data.species,
@@ -59,6 +73,7 @@ def main(cfg: DictConfig):
         loss_fn_config=cfg.loss,
         learning_rate=cfg.learning_rate,
     )
+    """
 
     # Instantiate callbacks
     logger.info("Setting up callbacks...")
