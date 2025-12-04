@@ -129,7 +129,8 @@ class DilatedCNN(nn.Module):
             )
 
             if config.batch_norm:
-                # keras implementation uses gamma_initializer="ones", not sure if that affects anything here
+                # keras implementation uses gamma_initializer="ones"
+                # not sure if that affects anything here
                 # PyTorch uses (1-momentum compared to keras)
                 layer_dict["bn"] = nn.BatchNorm1d(
                     config.num_filters, momentum=0.1)
@@ -143,8 +144,9 @@ class DilatedCNN(nn.Module):
 
             self.dil_layers.append(layer_dict)
 
-        # Keras implementation used GlobalAveragePooling1D which reduced the sequence dimension to a single value,
-        # resulting in output shape [batch_size, num_classes]. This produced a single prediction per sequence.
+        # Keras implementation used GlobalAveragePooling1D which reduced the sequence dimension
+        # to a single value, resulting in output shape [batch_size, num_classes]. This produced
+        # a single prediction per sequence.
         # self.global_avg_pool = nn.AdaptiveAvgPool1d(1)
 
         # Keras implementation used a Dense layer to map from num_filters to num_classes
@@ -191,7 +193,8 @@ class DilatedCNN(nn.Module):
 
         # check input dimensions, since cnn can process
         assert x.dim() == 3 and x.size(1) == self.config.seq_len, \
-            f"Input tensor must have shape (batch_size, seq_len, num_input_channels) -> ({x.size(0)}, {self.config.seq_len}, {self.num_input_channels}), got {x.shape}"
+            f"Input tensor must have shape (batch_size, seq_len, num_input_channels) \
+                -> ({x.size(0)}, {self.config.seq_len}, {self.num_input_channels}), got {x.shape}"
 
         x = x.transpose(1, 2)
 
@@ -228,7 +231,8 @@ class DilatedCNN(nn.Module):
             if "dropout" in layer_dict:
                 x = layer_dict["dropout"](x)
 
-        # Keras implementation used GlobalAveragePooling1D which reduced sequence to shape [batch, num_filters]
+        # Keras implementation used GlobalAveragePooling1D which reduced sequence to
+        # shape [batch, num_filters]
         # TODO verify if this is equivalent to the keras implementation using global average pooling
         x = self.adaptive_pool(x)  # [batch, num_filters, output_length]
 
