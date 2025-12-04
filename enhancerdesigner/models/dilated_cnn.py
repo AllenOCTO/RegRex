@@ -4,7 +4,6 @@ from dataclasses import dataclass
 
 import torch
 import torch.nn as nn
-
 from enformer_pytorch import seq_indices_to_one_hot
 
 
@@ -100,8 +99,7 @@ class DilatedCNN(nn.Module):
         )
         # PyTorch uses (1-momentum compared to keras)
         self.first_bn = nn.BatchNorm1d(config.first_conv_filters, momentum=0.1)
-        self.first_activation = self._get_activation(
-            config.first_conv_activation)
+        self.first_activation = self._get_activation(config.first_conv_activation)
 
         self.first_pool = None
         if config.first_conv_pool_size > 1:
@@ -132,12 +130,10 @@ class DilatedCNN(nn.Module):
                 # keras implementation uses gamma_initializer="ones"
                 # not sure if that affects anything here
                 # PyTorch uses (1-momentum compared to keras)
-                layer_dict["bn"] = nn.BatchNorm1d(
-                    config.num_filters, momentum=0.1)
+                layer_dict["bn"] = nn.BatchNorm1d(config.num_filters, momentum=0.1)
 
             if config.activation != "none":
-                layer_dict["activation"] = self._get_activation(
-                    config.activation)
+                layer_dict["activation"] = self._get_activation(config.activation)
 
             if config.dropout > 0:
                 layer_dict["dropout"] = nn.Dropout(config.dropout)
@@ -155,8 +151,7 @@ class DilatedCNN(nn.Module):
         # New implementation: Adaptive pooling to output_length and output layer
         self.adaptive_pool = nn.AdaptiveAvgPool1d(config.output_length)
         self.output_activation = self._get_activation(config.output_activation)
-        self.dense = nn.Conv1d(
-            config.num_filters, config.num_classes, kernel_size=1, bias=config.dense_bias)
+        self.dense = nn.Conv1d(config.num_filters, config.num_classes, kernel_size=1, bias=config.dense_bias)
 
     def _get_activation(self, activation: str) -> nn.Module:
         """Get activation function by name."""
@@ -192,9 +187,10 @@ class DilatedCNN(nn.Module):
         x = x[:, : self.config.seq_len, :]
 
         # check input dimensions, since cnn can process
-        assert x.dim() == 3 and x.size(1) == self.config.seq_len, \
+        assert x.dim() == 3 and x.size(1) == self.config.seq_len, (
             f"Input tensor must have shape (batch_size, seq_len, num_input_channels) \
                 -> ({x.size(0)}, {self.config.seq_len}, {self.num_input_channels}), got {x.shape}"
+        )
 
         x = x.transpose(1, 2)
 
@@ -223,7 +219,7 @@ class DilatedCNN(nn.Module):
             conv_x_len = conv_x.size(2)
             assert (x_len - conv_x_len) % 2 == 0, "Cropping amount is not even."
             crop_amount = (x_len - conv_x_len) // 2
-            x = x[:, :, crop_amount: crop_amount + conv_x_len]
+            x = x[:, :, crop_amount : crop_amount + conv_x_len]
 
             # Residual connection
             x = conv_x + x  # keras uses keras.layers.Add()

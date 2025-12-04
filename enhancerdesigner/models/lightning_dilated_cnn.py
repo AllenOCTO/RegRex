@@ -1,21 +1,17 @@
 from typing import Literal
 
 import hydra
-from omegaconf import ListConfig
-
 import lightning as L
-
+from omegaconf import ListConfig
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from enhancerdesigner.models.dilated_cnn import DilatedCNN, DilatedCNNConfig
-
 from enhancerdesigner.training.batch_utils import (
     process_multi_batch,
     process_single_batch,
 )
 from enhancerdesigner.training.metrics import pearson_correlation_per_sample_per_celltype
 from enhancerdesigner.utils.logger import setup_logger
-
 
 logger = setup_logger(__name__)
 
@@ -38,8 +34,7 @@ class DilatedCNNLightningModule(L.LightningModule):
         self.learning_rate = learning_rate
 
         self.mode = mode
-        self.species = species if isinstance(
-            species, list | ListConfig) else [species]
+        self.species = species if isinstance(species, list | ListConfig) else [species]
 
         # Create the model
         self.model = DilatedCNN(model_config)
@@ -61,11 +56,9 @@ class DilatedCNNLightningModule(L.LightningModule):
     def configure_optimizers(self):
         # replace the learning rate with the one set to be updated with lr_finder
         self.optimizer_config.lr = self.learning_rate
-        optimizer = hydra.utils.instantiate(
-            self.optimizer_config, params=self.parameters())
+        optimizer = hydra.utils.instantiate(self.optimizer_config, params=self.parameters())
 
-        scheduler = hydra.utils.instantiate(
-            self.scheduler_config, optimizer=optimizer)
+        scheduler = hydra.utils.instantiate(self.scheduler_config, optimizer=optimizer)
 
         if isinstance(scheduler, ReduceLROnPlateau):
             return {
@@ -91,17 +84,13 @@ class DilatedCNNLightningModule(L.LightningModule):
     # taken directly from lightning_enformer.py (copy-pasted)
     def training_step(self, batch, batch_idx):
         if self.mode == "single-species":
-            loss, output, target, mask = process_single_batch(
-                batch, self.model, self.loss_fn, self.device)
-            self.log("train/loss", loss, prog_bar=True,
-                     on_step=True, on_epoch=True, sync_dist=True)
+            loss, output, target, mask = process_single_batch(batch, self.model, self.loss_fn, self.device)
+            self.log("train/loss", loss, prog_bar=True, on_step=True, on_epoch=True, sync_dist=True)
 
             # Calculate correlation
-            corr = pearson_correlation_per_sample_per_celltype(
-                output, target, mask)
+            corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
             for i, celltype_name in enumerate(self.model.target_names):
-                self.log(f"train/corr/{celltype_name}",
-                         corr[:, i].mean(), prog_bar=False, sync_dist=True)
+                self.log(f"train/corr/{celltype_name}", corr[:, i].mean(), prog_bar=False, sync_dist=True)
             self.log(
                 "train/corr",
                 corr.mean(),
@@ -121,12 +110,10 @@ class DilatedCNNLightningModule(L.LightningModule):
             # Log per-species metrics
             total_loss = 0
             for species, loss in losses.items():
-                self.log(f"train/loss/{species}", loss, prog_bar=False,
-                         on_step=True, on_epoch=True, sync_dist=True)
+                self.log(f"train/loss/{species}", loss, prog_bar=False, on_step=True, on_epoch=True, sync_dist=True)
                 total_loss += loss
 
-                corr = pearson_correlation_per_sample_per_celltype(
-                    outputs[species], targets[species], masks[species])
+                corr = pearson_correlation_per_sample_per_celltype(outputs[species], targets[species], masks[species])
                 # Log per-celltype correlation
                 for i, celltype_name in enumerate(self.model.target_names[species]):
                     self.log(
@@ -142,8 +129,7 @@ class DilatedCNNLightningModule(L.LightningModule):
                 )
 
             avg_loss = total_loss / len(losses)
-            self.log("train/loss", avg_loss, prog_bar=True,
-                     on_step=True, on_epoch=True, sync_dist=True)
+            self.log("train/loss", avg_loss, prog_bar=True, on_step=True, on_epoch=True, sync_dist=True)
             return avg_loss
 
         elif self.mode == "cross-species":
@@ -155,14 +141,11 @@ class DilatedCNNLightningModule(L.LightningModule):
     # taken directly from lightning_enformer.py (copy-pasted)
     def validation_step(self, batch, batch_idx):
         if self.mode == "single-species":
-            loss, output, target, mask = process_single_batch(
-                batch, self.model, self.loss_fn, self.device)
-            self.log("val/loss", loss, prog_bar=True,
-                     on_epoch=True, sync_dist=True)
+            loss, output, target, mask = process_single_batch(batch, self.model, self.loss_fn, self.device)
+            self.log("val/loss", loss, prog_bar=True, on_epoch=True, sync_dist=True)
 
             # Calculate correlation
-            corr = pearson_correlation_per_sample_per_celltype(
-                output, target, mask)
+            corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
             for i, celltype_name in enumerate(self.model.target_names):
                 self.log(
                     f"val/corr/{celltype_name}",
@@ -172,8 +155,7 @@ class DilatedCNNLightningModule(L.LightningModule):
                     on_epoch=True,
                     sync_dist=True,
                 )
-            self.log("val/corr", corr.mean(), prog_bar=True,
-                     on_epoch=True, sync_dist=True)
+            self.log("val/corr", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
 
             return loss
 
@@ -185,12 +167,10 @@ class DilatedCNNLightningModule(L.LightningModule):
             # Log per-species metrics
             total_loss = 0
             for species, loss in losses.items():
-                self.log(f"val/loss/{species}", loss,
-                         sync_dist=True, on_epoch=True, prog_bar=True)
+                self.log(f"val/loss/{species}", loss, sync_dist=True, on_epoch=True, prog_bar=True)
                 total_loss += loss
 
-                corr = pearson_correlation_per_sample_per_celltype(
-                    outputs[species], targets[species], masks[species])
+                corr = pearson_correlation_per_sample_per_celltype(outputs[species], targets[species], masks[species])
                 # Log per-celltype correlation
                 for i, celltype_name in enumerate(self.model.target_names[species]):
                     self.log(
@@ -201,11 +181,9 @@ class DilatedCNNLightningModule(L.LightningModule):
                         on_epoch=True,
                         sync_dist=True,
                     )
-                self.log(f"val/corr/{species}", corr.mean(),
-                         prog_bar=True, on_epoch=True, sync_dist=True)
+                self.log(f"val/corr/{species}", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
             avg_loss = total_loss / len(losses)
-            self.log("val/loss", avg_loss, prog_bar=True,
-                     on_epoch=True, sync_dist=True)
+            self.log("val/loss", avg_loss, prog_bar=True, on_epoch=True, sync_dist=True)
             return avg_loss
 
         elif self.mode == "cross_species":
