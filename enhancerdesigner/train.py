@@ -181,6 +181,16 @@ def main(cfg: DictConfig):
     logger.info(f"  Gradient clip: {trainer.gradient_clip_val}")
     logger.info(f"  Seed: {cfg.seed}")
     logger.info(f"  Learning rate: {cfg.learning_rate}")
+    logger.info(f"  Batch size: {cfg.data.batch_size}")
+
+    # log size of datasets
+    logger.info("Dataset sizes:")
+    if datamodule.train_dataset is not None:
+        logger.info(f"  Train dataset size: {len(datamodule.train_dataset)}")
+    if datamodule.val_dataset is not None:
+        logger.info(f"  Validation dataset size: {len(datamodule.val_dataset)}")
+    if datamodule.test_dataset is not None:
+        logger.info(f"  Test dataset size: {len(datamodule.test_dataset)}")
 
     # Train
     logger.info("Starting training...")
