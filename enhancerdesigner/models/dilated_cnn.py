@@ -186,7 +186,7 @@ class DilatedCNN(nn.Module):
         # TODO generate toy datasets of smaller lengths for faster debugging
         x = x[:, : self.config.seq_len, :]
 
-        # check input dimensions, since cnn can process
+        # check input dimensions, since the model as implemented can process variable length inputs 
         assert x.dim() == 3 and x.size(1) == self.config.seq_len, (
             f"Input tensor must have shape (batch_size, seq_len, num_input_channels) \
                 -> ({x.size(0)}, {self.config.seq_len}, {self.num_input_channels}), got {x.shape}"
