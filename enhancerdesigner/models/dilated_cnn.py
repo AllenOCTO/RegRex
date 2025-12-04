@@ -221,6 +221,7 @@ class DilatedCNN(nn.Module):
                 x = layer_dict["dropout"](x)
         
         # Keras implementation used GlobalAveragePooling1D which reduced sequence to shape [batch, num_filters]
+        # TODO verify if this is equivalent to the keras implementation using global average pooling
         x = self.adaptive_pool(x)  # [batch, num_filters, output_length]
         
         # Keras implementation used Dense layer to project from num_filters to num_classes
