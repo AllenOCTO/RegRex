@@ -83,11 +83,12 @@ class DilatedCNN(nn.Module):
 
     def __init__(self, config: DilatedCNNConfig):
         super().__init__()
-        
+
         self.config = config
-        self.target_names = config.target_names # for compatibility with Enformer implementation
+        # for compatibility with Enformer implementation
+        self.target_names = config.target_names
         self.num_input_channels = 4  # one-hot encoded DNA
-        
+
         # First convolutional block
         self.first_conv = nn.Conv1d(
             in_channels=self.num_input_channels,
@@ -97,23 +98,26 @@ class DilatedCNN(nn.Module):
             padding="same",
             bias=False,
         )
-        self.first_bn = nn.BatchNorm1d(config.first_conv_filters, momentum=0.1)  # PyTorch uses (1-momentum compared to keras)
-        self.first_activation = self._get_activation(config.first_conv_activation)
-        
+        # PyTorch uses (1-momentum compared to keras)
+        self.first_bn = nn.BatchNorm1d(config.first_conv_filters, momentum=0.1)
+        self.first_activation = self._get_activation(
+            config.first_conv_activation)
+
         self.first_pool = None
         if config.first_conv_pool_size > 1:
             self.first_pool = nn.MaxPool1d(
                 kernel_size=config.first_conv_pool_size,
-                padding=config.first_conv_pool_size // 2, # keras implementation uses 'same' padding
+                # keras implementation uses 'same' padding
+                padding=config.first_conv_pool_size // 2,
             )
-        
+
         self.first_dropout = nn.Dropout(config.first_conv_dropout)
-        
+
         # Dilated convolutional layers
         self.dil_layers = nn.ModuleList()
         for i in range(1, config.n_dil_layers + 1):
             layer_dict = nn.ModuleDict()
-            
+
             layer_dict["conv"] = nn.Conv1d(
                 in_channels=config.first_conv_filters if i == 1 else config.num_filters,
                 out_channels=config.num_filters,
@@ -123,31 +127,35 @@ class DilatedCNN(nn.Module):
                 bias=False,
                 dilation=2**i,
             )
-            
+
             if config.batch_norm:
                 # keras implementation uses gamma_initializer="ones", not sure if that affects anything here
-                layer_dict["bn"] = nn.BatchNorm1d(config.num_filters, momentum=0.1) # PyTorch uses (1-momentum compared to keras)
+                # PyTorch uses (1-momentum compared to keras)
+                layer_dict["bn"] = nn.BatchNorm1d(
+                    config.num_filters, momentum=0.1)
 
             if config.activation != "none":
-                layer_dict["activation"] = self._get_activation(config.activation)
-            
+                layer_dict["activation"] = self._get_activation(
+                    config.activation)
+
             if config.dropout > 0:
                 layer_dict["dropout"] = nn.Dropout(config.dropout)
-            
+
             self.dil_layers.append(layer_dict)
-        
+
         # Keras implementation used GlobalAveragePooling1D which reduced the sequence dimension to a single value,
         # resulting in output shape [batch_size, num_classes]. This produced a single prediction per sequence.
         # self.global_avg_pool = nn.AdaptiveAvgPool1d(1)
-        
+
         # Keras implementation used a Dense layer to map from num_filters to num_classes
         # self.dense = nn.Linear(config.num_filters, config.num_classes, bias=config.dense_bias)
-        
+
         # New implementation: Adaptive pooling to output_length and output layer
         self.adaptive_pool = nn.AdaptiveAvgPool1d(config.output_length)
         self.output_activation = self._get_activation(config.output_activation)
-        self.dense = nn.Conv1d(config.num_filters, config.num_classes, kernel_size=1, bias=config.dense_bias)
-    
+        self.dense = nn.Conv1d(
+            config.num_filters, config.num_classes, kernel_size=1, bias=config.dense_bias)
+
     def _get_activation(self, activation: str) -> nn.Module:
         """Get activation function by name."""
         activations = {
@@ -159,7 +167,7 @@ class DilatedCNN(nn.Module):
             "none": nn.Identity(),
         }
         return activations.get(activation.lower(), nn.ReLU())
-    
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
         Forward pass through the network.
@@ -183,10 +191,10 @@ class DilatedCNN(nn.Module):
 
         # check input dimensions, since cnn can process
         assert x.dim() == 3 and x.size(1) == self.config.seq_len, \
-        f"Input tensor must have shape (batch_size, seq_len, num_input_channels) -> ({x.size(0)}, {self.config.seq_len}, {self.num_input_channels}), got {x.shape}"
+            f"Input tensor must have shape (batch_size, seq_len, num_input_channels) -> ({x.size(0)}, {self.config.seq_len}, {self.num_input_channels}), got {x.shape}"
 
         x = x.transpose(1, 2)
-        
+
         # First convolutional block
         x = self.first_conv(x)
         x = self.first_bn(x)
@@ -194,17 +202,17 @@ class DilatedCNN(nn.Module):
         if self.first_pool is not None:
             x = self.first_pool(x)
         x = self.first_dropout(x)
-        
+
         # Dilated convolutional layers with residual connections
         for layer_dict in self.dil_layers:
             conv_x = layer_dict["conv"](x)
-            
+
             if "bn" in layer_dict:
                 conv_x = layer_dict["bn"](conv_x)
-            
+
             if "activation" in layer_dict:
                 conv_x = layer_dict["activation"](conv_x)
-            
+
             # Symmetric cropping to match dimensions
             # keras has a a layer keras.layers.Cropping1D which we replicate here
             # generated by copilot
@@ -212,26 +220,25 @@ class DilatedCNN(nn.Module):
             conv_x_len = conv_x.size(2)
             assert (x_len - conv_x_len) % 2 == 0, "Cropping amount is not even."
             crop_amount = (x_len - conv_x_len) // 2
-            x = x[:, :, crop_amount : crop_amount + conv_x_len]
-            
+            x = x[:, :, crop_amount: crop_amount + conv_x_len]
+
             # Residual connection
-            x = conv_x + x # keras uses keras.layers.Add()
-            
+            x = conv_x + x  # keras uses keras.layers.Add()
+
             if "dropout" in layer_dict:
                 x = layer_dict["dropout"](x)
-        
+
         # Keras implementation used GlobalAveragePooling1D which reduced sequence to shape [batch, num_filters]
         # TODO verify if this is equivalent to the keras implementation using global average pooling
         x = self.adaptive_pool(x)  # [batch, num_filters, output_length]
-        
+
         # Keras implementation used Dense layer to project from num_filters to num_classes
         # Here: Adaptive pooling to output_length and output transformation
         x = self.dense(x)  # [batch, num_classes, output_length]
-        
+
         # Transpose to [batch, output_length, num_classes]
         x = x.transpose(1, 2)
-        
+
         x = self.output_activation(x)
 
-        
         return x

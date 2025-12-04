@@ -45,6 +45,7 @@ alphagenome = { git = "https://github.com/google-deepmind/alphagenome.git" }
 
 [dependency-groups]
 dev = [
+    "autopep8>=2.3.2",
     "boto3>=1.40.54",
     "ipython>=9.6.0",
     "mypy>=1.18.2",
