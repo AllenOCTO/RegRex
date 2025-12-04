@@ -1,16 +1,25 @@
 """
 Main training script using PyTorch Lightning and Hydra.
+
+This module provides a modular training pipeline that supports multiple model architectures.
+Models are instantiated through the `create_model` factory function based on the config.
+
+To add a new model:
+1. Create a Lightning module for your model (e.g., `lightning_my_model.py`)
+2. Add a case for your model in the `create_model` factory function
+3. Create a config file in `conf/model/my_model.yaml` with a `name` field
+4. Use it by specifying `model=my_model` in your command or config
 """
 
 import hydra
 import lightning as L
 from omegaconf import DictConfig, ListConfig, OmegaConf
+from hydra.core.hydra_config import HydraConfig
 
 from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
-from enhancerdesigner.utils.logger import setup_logger
-
-from enhancerdesigner.models.dilated_cnn import DilatedCNNConfig
 from enhancerdesigner.models.lightning_dilated_cnn import DilatedCNNLightningModule
+from enhancerdesigner.models.dilated_cnn import DilatedCNNConfig
+from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -27,9 +36,79 @@ def species_str(species):
 OmegaConf.register_new_resolver("species_str", species_str)
 
 
+def create_model(
+    model_name: str,
+    mode: str,
+    species: str | list[str],
+    target_names: list[str] | dict[str, list[str]],
+    model_config: DictConfig,
+    optimizer_config: DictConfig,
+    scheduler_config: DictConfig,
+    loss_fn_config: DictConfig,
+    learning_rate: float,
+) -> L.LightningModule:
+    """
+    Factory function to create the appropriate Lightning model.
+    
+    Args:
+        model_name: Name of the model architecture ('enformer' or 'dilated_cnn')
+        mode: Training mode ('single-species', 'multi-species', or 'cross-species')
+        species: Species to train on
+        target_names: Target cell type names
+        model_config: Model architecture configuration
+        optimizer_config: Optimizer configuration
+        scheduler_config: Learning rate scheduler configuration
+        loss_fn_config: Loss function configuration
+        learning_rate: Learning rate
+        
+    Returns:
+        Initialized Lightning module
+        
+    Raises:
+        ValueError: If model_name is not recognized
+    """
+    common_args = {
+        "mode": mode,
+        "species": species,
+        "target_names": target_names,
+        "optimizer_config": optimizer_config,
+        "scheduler_config": scheduler_config,
+        "loss_fn_config": loss_fn_config,
+        "learning_rate": learning_rate,
+    }
+    
+    if model_name == "enformer":
+        return EnformerLightningModule(
+            model_config=model_config,
+            **common_args,
+        )
+    elif model_name == "dilated_cnn":
+        # Create DilatedCNNConfig with the necessary parameters
+        dilated_cnn_config = DilatedCNNConfig(
+            seq_len=1024,
+            num_classes=len(target_names) if isinstance(target_names, list) else sum(len(v) for v in target_names.values()),
+            output_length=1536,
+            target_names=target_names,
+            **model_config,
+        )
+        return DilatedCNNLightningModule(
+            model_config=dilated_cnn_config,
+            **common_args,
+        )
+    else:
+        raise ValueError(
+            f"Unknown model name: {model_name}. "
+            f"Supported models: 'enformer', 'dilated_cnn'"
+        )
+
+
 @hydra.main(version_base=None, config_path="../conf", config_name="config")
 def main(cfg: DictConfig):
     """Main training function."""
+
+    # TODO not sure if this is a bad practice w/ hydra
+    hydra_cfg = HydraConfig.get()
+    model_name = hydra_cfg.runtime.choices.model
 
     # Print config for debugging
     logger.info("Configuration:")
@@ -49,21 +128,11 @@ def main(cfg: DictConfig):
     # Setup data to get target_names for model initialization
     datamodule.setup(stage="train")
     target_names = datamodule.train_dataset.celltype_names
-
-    # Instantiate model with target_names
-    logger.info(f"Initializing model in {cfg.mode} mode...")
-    model = DilatedCNNLightningModule(
-        mode=cfg.mode,
-        species=cfg.data.species,
-        target_names=target_names,
-        model_config=DilatedCNNConfig(seq_len=1024, num_classes=len(target_names), output_length=1536, target_names=target_names),
-        optimizer_config=cfg.optimizer,
-        scheduler_config=cfg.scheduler,
-        loss_fn_config=cfg.loss,
-        learning_rate=cfg.learning_rate,
-    )
-    """
-    model = EnformerLightningModule(
+    
+    # Instantiate model using the factory function
+    logger.info(f"Initializing {model_name} model in {cfg.mode} mode...")
+    model = create_model(
+        model_name=model_name,
         mode=cfg.mode,
         species=cfg.data.species,
         target_names=target_names,
@@ -73,7 +142,6 @@ def main(cfg: DictConfig):
         loss_fn_config=cfg.loss,
         learning_rate=cfg.learning_rate,
     )
-    """
 
     # Instantiate callbacks
     logger.info("Setting up callbacks...")

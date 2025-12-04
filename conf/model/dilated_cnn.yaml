@@ -1,0 +1,13 @@
+first_conv_filters: 512
+first_conv_filter_size: 5
+first_conv_pool_size: 0
+first_conv_activation: "gelu"
+first_conv_dropout: 0.1
+n_dil_layers: 8
+num_filters: 512
+filter_size: 3
+activation: "relu"
+output_activation: "softplus"
+dropout: 0.1
+batch_norm: True
+dense_bias: True
