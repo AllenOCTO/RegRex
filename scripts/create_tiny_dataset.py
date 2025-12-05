@@ -40,8 +40,6 @@ def verify_dataset_integrity(
         zarr_path: Path to zarr store
         tables_dir: Path to tables directory
         species: Species name
-        sample_size: Number of random samples to verify
-
     Returns:
         bool: True if integrity checks pass
     """

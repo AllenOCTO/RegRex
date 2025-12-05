@@ -65,9 +65,7 @@ tasks:
         export HYDRA_OUTPUT_DIR="/output/"
         uv run python enhancerdesigner/train.py \
           data=single_species_from_multi \
-          # data.zarr_root="/work/enhancer-designer/tests/fixtures/toy_dataset/dataset.zarr" \
-          data.zarr_root="/work/basal_ganglia_toy/dataset.zarr" \
-          data.split_config.splits_dir="/work/basal_ganglia_toy/tables/" \
+          data.zarr_root="/work/enhancer-designer/tests/fixtures/toy_dataset/dataset.zarr" \
           data.species="[Homo_sapiens]" \
           trainer.max_epochs=5 \
           scheduler=linear_warmup_linear_decay \

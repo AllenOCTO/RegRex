@@ -195,6 +195,10 @@ class SingleSpecieDataset(Dataset):
         """
         # Load coords from tables_dir
         splits_dir = split_config.get("splits_dir")
+        if splits_dir is None:
+            msg = "'splits_dir' must be provided in split_config for orthology-based splitting."
+            logger.error(msg)
+            raise ValueError(msg)
         if not isinstance(splits_dir, Path):
             splits_dir = Path(splits_dir)
         coords_path = splits_dir / f"{self.species}_coords.parquet"
