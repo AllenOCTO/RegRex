@@ -85,9 +85,7 @@ def create_model(
     elif model_name == "dilated_cnn":
         # Create DilatedCNNConfig with the necessary parameters
         dilated_cnn_config = DilatedCNNConfig(
-            seq_len=1024,
             num_classes=len(target_names) if isinstance(target_names, list) else sum(len(v) for v in target_names.values()),
-            output_length=1536,
             target_names=target_names,
             **model_config,
         )
