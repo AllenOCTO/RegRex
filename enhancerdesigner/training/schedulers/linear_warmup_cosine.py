@@ -1,4 +1,4 @@
-from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
+from torch.optim.lr_scheduler import ConstantLR, CosineAnnealingLR, LinearLR, SequentialLR
 
 
 class LinearWarmupCosineAnnealingLR:
@@ -11,8 +11,9 @@ class LinearWarmupCosineAnnealingLR:
         cls,
         optimizer,
         warmup_steps: int,
+        constant_steps: int,
         total_steps: int,
-        min_lr_ratio: float = 0.0,
+        end_cosine_ratio: float = 0.01,
         start_factor_linear: float = 0.01,
         end_factor_linear: float = 1.0,
     ):
@@ -31,17 +32,23 @@ class LinearWarmupCosineAnnealingLR:
             param_group["lr"] = base_lr * end_factor_linear
         optimizer.defaults["lr"] = base_lr * end_factor_linear
 
-        cosine_steps = total_steps - warmup_steps
+        constant_scheduler = ConstantLR(
+            optimizer,
+            factor=1.0,
+            total_iters=constant_steps,
+        )
+
+        cosine_steps = total_steps - warmup_steps - constant_steps
         cosine_scheduler = CosineAnnealingLR(
             optimizer,
             T_max=cosine_steps,
-            eta_min=min_lr_ratio * optimizer.defaults["lr"],
+            eta_min=end_cosine_ratio * optimizer.defaults["lr"],
         )
 
         scheduler = SequentialLR(
             optimizer,
-            schedulers=[warmup_scheduler, cosine_scheduler],
-            milestones=[warmup_steps],
+            schedulers=[warmup_scheduler, constant_scheduler, cosine_scheduler],
+            milestones=[warmup_steps, warmup_steps + constant_steps],
         )
 
         return scheduler
