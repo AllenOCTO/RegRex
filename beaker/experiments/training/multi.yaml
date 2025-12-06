@@ -13,16 +13,9 @@ tasks:
     command: [bash, -c]
     arguments: 
       - |
-        LOGFILE="/output/${BEAKER_JOB_ID}_info.txt"
-        echo "=== Job Info ($(date)) ===" > ${LOGFILE}
-
         # where am i?
         echo -e "\n=== Current Directory ===" 
         pwd 
-
-        # Create output directory
-        OUTPUT_DIR="/output/hydraruns/"
-        mkdir -p ${OUTPUT_DIR}
 
         # Basic system info
         echo -e "\n=== System Info ===" 
@@ -37,7 +30,7 @@ tasks:
         git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
         cd /work/enhancer-designer
         git fetch origin
-        # git checkout exp/first_models
+        git checkout exp/aibs_s2f
 
         # Save commit info
         echo -e "\n=== Code Version ===" 
@@ -64,26 +57,19 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        aws s3 sync s3://seq-to-function-models/datasets/basal_ganglia_overlap/ /work/basal_ganglia_overlap/ && \
+        aws s3 sync s3://s2f-data/datasets/basal_ganglia_overlap /work/basal_ganglia_overlap/ && \
         echo "Download completed successfully" || \
         echo "ERROR: Download of the data failed"
 
         # Run the training script
         echo "Starting training..."
-        export HYDRA_OUTPUT_DIR=/output/hydraruns
-        uv run torchrun --nproc_per_node=6 enhancerdesigner/train.py \
-          experiment=multi \
-          experiment.name=multispecie \
+        export HYDRA_OUTPUT_DIR=/output/
+        uv run python enhancerdesigner/train.py \
+          data=multi_species \
           data.zarr_root=/work/basal_ganglia_overlap/dataset.zarr \
-          data.index_dir=/work/basal_ganglia_overlap/index/ \
-          trainer.max_epochs=100 \
-          data.batch_size=4 \
-          data.num_workers=24 \
-          train.use_amp=true \
-          train.early_stopping.patience=5 \
-          train.early_stopping.min_delta=0.0001 \
-          wandb.project=seq2f_enformer
-
+          data.split_config.splits_dir=/work/basal_ganglia_overlap/split/ \
+          trainer.max_epochs=50 \
+          name=multispecies_experiment
     datasets:
       - mountPath: /output
         source:
