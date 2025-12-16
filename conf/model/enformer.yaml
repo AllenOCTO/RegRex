@@ -1,4 +1,4 @@
-target_length: 896
+target_length: 16
 dim: 1536 # sequence length = dim * bins = 1_536 * 128 = 196_608
 dim_divisible_by: 128
 depth: 11
@@ -11,3 +11,5 @@ use_convnext: false
 num_downsamples: 7
 use_tf_gamma: false
 use_checkpointing: false
+from_pretrained: false
+pretrained_name: EleutherAI/enformer-official-rough

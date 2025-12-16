@@ -6,7 +6,8 @@ from pathlib import Path
 
 import torch
 import torch.nn as nn
-from enformer_pytorch import Enformer
+from enformer_pytorch import Enformer, from_pretrained
+
 
 from enhancerdesigner.utils.logger import setup_logger
 
@@ -27,6 +28,8 @@ class EnformerWrapper(nn.Module):
         heads: int = 8,
         dropout_rate: float = 0.4,
         use_checkpointing: bool = False,
+        from_pretrained: bool = False,
+        pretrained_name: str = "EleutherAI/enformer-official-rough",
         **enformer_kwargs,
     ):
         super().__init__()
@@ -35,24 +38,41 @@ class EnformerWrapper(nn.Module):
         self.is_single_head = len(output_heads) == 1
         self.target_names = None  # to be set later
 
-        self.model = Enformer.from_hparams(
-            dim=dim,
-            depth=depth,
-            heads=heads,
-            output_heads=output_heads,
-            dropout_rate=dropout_rate,
-            use_checkpointing=use_checkpointing,
-            **enformer_kwargs,
-        )
+        if from_pretrained:
+            logger.info(f"Loading pretrained Enformer: {pretrained_name}")
+            self.model = from_pretrained(
+                pretrained_name,
+                output_heads=output_heads,
+                **enformer_kwargs,
+            )
+        else:
+            logger.info("Initializing Enformer from scratch")
+            self.model = Enformer.from_hparams(
+                dim=dim,
+                depth=depth,
+                heads=heads,
+                output_heads=output_heads,
+                dropout_rate=dropout_rate,
+                use_checkpointing=use_checkpointing,
+                **enformer_kwargs,
+            )
 
     def forward(self, seq):
         """
-        Unified interface for single/multi-species training.
-
-        Returns:
-            Single-species: [B, T, F] tensor
-            Multi-species: dict[species, [B, T, F]]
+        Enformer.from_hparams expects [B, L, 4]
         """
+        #print(">>> FORWARD ENTRY SHAPE:", seq.shape)
+
+        if seq.dim() != 3:
+            raise RuntimeError(f"Expected 3D tensor, got {seq.shape}")
+
+        # If channels-first, convert to channels-last
+        if seq.shape[1] == 4:
+            seq = seq.permute(0, 2, 1)  # [B, L, 4]
+
+        #print(">>> FORWARD FINAL SHAPE:", seq.shape)
+        assert seq.shape[-1] == 4
+
         output = self.model(seq)
 
         if self.is_single_head:

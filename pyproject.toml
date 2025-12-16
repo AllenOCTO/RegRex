@@ -26,6 +26,7 @@ dependencies = [
     "pyyaml>=6.0.2",
     "ruamel-yaml>=0.18.16",
     "s3fs>=2025.10.0",
+    "tangermeme>=0.4.0",
     "torch>=2.8.0",
     "wandb>=0.21.1",
     "zarr>=3.1.3",
