@@ -8,9 +8,12 @@ defaults:
 
 seed: 2301
 
-name: generator_run
+name: generator_run_test
+logger:
+  name: ${name}
+  project: ledidi_generaotr_dev
 hydra:
   job:
     chdir: false
   run:
-    dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${species_str:${data.species}}/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${now:%Y-%m-%d}/${now:%H-%M-%S}

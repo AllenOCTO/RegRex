@@ -1,4 +1,0 @@
-__target__: enhancerdesigner.models.enformer.EnformerWrapper.from_pretrained
-model_name: EleutherAI/enformer-official-rough
-targets_dir: null  # Use default data directory
-device: null  # Use default device (CPU or GPU)
