@@ -1,8 +1,7 @@
 defaults:
   - data: generate/random
   - model: enformer_pretrained
-  - generating/ledidi_params: default
-  - generating/generator: default
+  - generator: ledidi
   - logger: wandb
   - override hydra/job_logging: custom
   - _self_
