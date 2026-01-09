@@ -1,0 +1,3 @@
+_target_: enhancerdesigner.generating.inputs.RandomSequenceProvider
+length: 2000
+random_state: 7
