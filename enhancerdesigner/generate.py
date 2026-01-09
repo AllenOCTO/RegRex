@@ -7,12 +7,12 @@ sequence providers, generator classes, and configurable models.
 
 import hydra
 import torch
-import wandb
 from omegaconf import DictConfig, OmegaConf
 
+import wandb
 from enhancerdesigner.utils.logger import setup_logger
 
-logger = setup_logger(__name__)
+logger = setup_logger(__name__, level="DEBUG")
 
 
 @hydra.main(version_base=None, config_path="../conf", config_name="config_generate")
@@ -39,6 +39,7 @@ def main(cfg: DictConfig):
         # Create oracle model
         logger.info("Creating oracle model...")
         model = hydra.utils.instantiate(cfg.model)
+        logger.debug(f"Model architecture:\n{model}")
 
         # move to gpu if available
         device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
@@ -46,12 +47,12 @@ def main(cfg: DictConfig):
 
         # Instantiate sequence provider
         logger.info("Creating sequence provider...")
-        sequence_provider = hydra.utils.instantiate(cfg.generating.sequence_input)
+        sequence_provider = hydra.utils.instantiate(cfg.data)
 
         # Instantiate generator with all components
         logger.info("Creating generator...")
         generator = hydra.utils.instantiate(
-            cfg.generating.generator,
+            cfg.generator,
             model=model,
             sequence_provider=sequence_provider,
         )

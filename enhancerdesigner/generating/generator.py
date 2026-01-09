@@ -12,11 +12,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
 import torch
-import wandb
 from ledidi import ledidi
 from ledidi.plot import plot_history
 from tangermeme.predict import predict
 
+import wandb
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -78,6 +78,7 @@ class LedidiGenerator:
 
         # Get starter sequences
         X = self.sequence_provider.get_sequences(1)
+        X = X.permute(0, 2, 1)  # Ensure shape is (batch, channels, length)
         seq_metadata = self.sequence_provider.get_metadata()
 
         logger.info(f"Generated {X.shape[0]} starter sequences of length {X.shape[2]}")
