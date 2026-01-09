@@ -21,6 +21,46 @@ from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
+class EnformerOracle(torch.nn.Module):
+    def __init__(
+        self,
+        enformer,
+        track_idx: int,
+        bin_start: int,
+        bin_end: int,
+        species: str = "human",
+        reduce: str = "mean",
+    ):
+        super().__init__()
+        self.enformer = enformer
+        self.track_idx = track_idx
+        self.bin_start = bin_start
+        self.bin_end = bin_end
+        self.species = species
+        self.reduce = reduce
+
+    def forward(self, x):
+        # Enformer output: dict[str, Tensor]
+        out = self.enformer(x)[self.species]
+        # out: [B, tracks, bins]
+
+        # select track and bins
+        ## Pull a single track to try to reduce memory use
+        ## Can remove later and input :
+        y = out[:, self.track_idx, self.bin_start:self.bin_end]
+        # y: [B, bins_window]
+
+        if self.reduce == "mean":
+            y = y.mean(dim=-1) #[B]
+        elif self.reduce == "sum":
+            y = y.sum(dim=-1)
+        elif self.reduce == "max":
+            y = y.max(dim=-1).values
+
+        y = y.unsqueeze(-1) # [B, 1]
+
+        return y  # [B, 1]
+
 
 class LedidiGenerator:
     """
@@ -76,15 +116,26 @@ class LedidiGenerator:
         """
         logger.info("Starting sequence generation workflow...")
 
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.model = self.model.to(device)
+        self.model.eval()
+
         # Get starter sequences
         X = self.sequence_provider.get_sequences(1)
-        X = X.permute(0, 2, 1)  # Ensure shape is (batch, channels, length)
+        X2 = self.sequence_provider.get_padded_sequence(batch_size=1, sequence=X)
+
+        X2 = X2.permute(0, 2, 1)  # Ensure shape is (batch, channels, length)
         seq_metadata = self.sequence_provider.get_metadata()
+        X2 = X2.to(device)
 
         logger.info(f"Generated {X.shape[0]} starter sequences of length {X.shape[2]}")
 
+        #Track idx is randomly chosen for dev.
+        oracle = EnformerOracle(self.model, track_idx=511, bin_start=440, bin_end=457, species="human")
+        
         # Get original predictions
-        y_orig = predict(self.model, X)
+        y_orig = predict(oracle, X2)
+        #y_orig = predict(self.model, X2)s
         logger.info(f"Original predictions shape: {y_orig.shape}")
 
         # Set optimization target
@@ -97,7 +148,9 @@ class LedidiGenerator:
 
         # Run ledidi optimization
         logger.info("Running ledidi optimization...")
-        result = ledidi(self.model, X, y_bar, **self.ledidi_params)
+        #result = ledidi(self.model, X2, y_bar, **self.ledidi_params)
+        breakpoint()
+        result = ledidi(oracle, X2, y_bar, **self.ledidi_params)
 
         # Handle ledidi return format
         if isinstance(result, tuple):
