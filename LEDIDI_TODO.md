@@ -10,6 +10,7 @@
 
 - [x] Fix config paths in `conf/config_generate.yaml` (generating/ → generator/)
 - [ ] Handle padding of input seuqnces smaller than model input -- handle centering properly; add padding logic & sequence length settings
+- [ ] Figure out the output of the model and expected model output in ledidi
 - [ ] Implement missing `GenomicRegionProvider` class
 - [ ] Standardize nucleotide encoding between `data/zarr_build.py` and `generating/inputs.py`
 
