@@ -1,0 +1,17 @@
+defaults:
+  - data: generate/random
+  - model: enformer_pretrained
+  - generating/ledidi_params: default
+  - generating/generator: default
+  - logger: wandb
+  - override hydra/job_logging: custom
+  - _self_
+
+seed: 2301
+
+name: generator_run
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${species_str:${data.species}}/${now:%Y-%m-%d}/${now:%H-%M-%S}
