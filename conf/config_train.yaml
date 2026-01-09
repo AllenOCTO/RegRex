@@ -1,7 +1,6 @@
 defaults:
   - data: single_species
   - model: enformer
-  - editor: ledidi
   - logger: wandb
   - trainer: default
   - loss: poisson

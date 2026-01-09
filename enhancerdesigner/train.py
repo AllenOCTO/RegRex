@@ -24,7 +24,7 @@ def species_str(species):
 OmegaConf.register_new_resolver("species_str", species_str)
 
 
-@hydra.main(version_base=None, config_path="../conf", config_name="config")
+@hydra.main(version_base=None, config_path="../conf", config_name="config_train")
 def main(cfg: DictConfig):
     """Main training function."""
 
