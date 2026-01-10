@@ -10,7 +10,7 @@ ledidi_params:
   early_stopping_iter: 100
   report_iter: 100
   lr: 0.1  # Learning rate for optimization
-  batch_size: 64
+  batch_size: 2
   tau: 1.0  # Gumbel-softmax temperature
   return_history: true
 logging_config: {}
