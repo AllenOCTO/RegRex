@@ -201,37 +201,42 @@ class LedidiGenerator:
         result = ledidi(oracle, X, y_bar, **self.ledidi_params)
 
         # Handle result - ledidi
-        if isinstance(result, tuple):
-            # Case 1: (X_bar, history) tuple
-            X_bar, history = result
-        elif isinstance(result, list):
-            # Case 2: List of sequences (when n_samples > 1)
-            X_bar = result[0] if len(result) == 1 else torch.stack(result)
-            history = None
+        if isinstance(result, list):
+            # List format: check what's included based on params
+            if self.ledidi_params.get("return_designer", False) and self.ledidi_params.get("return_history", False):
+                X_bar, designers, history = result
+            elif self.ledidi_params.get("return_history", False):
+                X_bar, history = result
+            elif self.ledidi_params.get("return_designer", False):
+                X_bar, designers = result
+                history = None
+            else:
+                # Shouldn't happen, but handle edge case
+                X_bar = result[0] if len(result) > 0 else result
+                history = None
         else:
-            # Case 3: Single tensor
-            X_bar_short = result
+            # Single tensor returned (no history, no designer)
+            X_bar = result
             history = None
 
-        #
-        if isinstance(X_bar, list):
-            X_bar = X_bar[0]  # Take first sample
+        if X_bar.shape[0] > 1:
+            logger.info(f"Ledidi returned {X_bar.shape[0]} sequences, taking the best one")
+            # The best sequence is the one that ledidi optimized - typically the first
+            # Or we can evaluate all and pick the best
+            with torch.no_grad():
+                y_hats = oracle(X_bar)  # Evaluate all sequences
+                best_idx = torch.argmin(torch.abs(y_hats - y_bar.expand_as(y_hats)))
+                X_bar = X_bar[best_idx : best_idx + 1]  # Keep batch dimension [1, 4, design_length]
+                logger.info(f"Selected sequence {best_idx.item()} as best")
+        else:
+            # Already single sequence [1, 4, design_length]
+            pass
 
-        # ✅ Ensure it's a tensor
-        if not isinstance(X_bar, torch.Tensor):
-            raise TypeError(f"Expected tensor, got {type(X_bar)}")
-
-        X_bar_short = X_bar.detach()
-        logger.info(f"Optimized sequence shape: {X_bar_short.shape}")
+        logger.info(f"Optimized sequence shape: {X_bar.shape}")
 
         # Get final predictions
         with torch.no_grad():
-            y_hat = oracle(X_bar_short)
-        logger.info(f"Final prediction: {y_hat.item():.4f}")
-
-        # Get final predictions
-        with torch.no_grad():
-            y_hat = oracle(X_bar_short)
+            y_hat = oracle(X_bar)
         logger.info(f"Final prediction: {y_hat.item():.4f}")
 
         # Package results
@@ -239,7 +244,7 @@ class LedidiGenerator:
 
         results = {
             "original_sequences": X,
-            "designed_sequences": X_bar_short,
+            "designed_sequences": X_bar,
             "original_predictions": y_orig,
             "designed_predictions": y_hat,
             "target_predictions": y_bar,
@@ -269,4 +274,38 @@ class LedidiGenerator:
         logger.info("Generation Summary:")
         logger.info(f"  Improvement: {improvements.item():.4f}")
 
-    # Keep your existing logging methods (_log_metrics, _log_visualizations, etc.)
+    def log_results(self, results: dict[str, Any]):
+        """Log results to wandb."""
+        import wandb
+
+        if not wandb.run:  # Check if wandb is initialized
+            logger.info("W&B not initialized, skipping logging")
+            return
+
+        logger.info("Logging results to W&B...")
+
+        # Log directly to wandb
+        wandb.log(
+            {
+                "design/improvement": results["improvements"].item(),
+                "design/original_prediction": results["original_predictions"].item(),
+                "design/designed_prediction": results["designed_predictions"].item(),
+                "design/target_prediction": results["target_predictions"].item(),
+                "design/design_length": results["model_info"]["design_length"],
+            }
+        )
+
+        # Log history
+        if results["optimization_history"]:
+            history = results["optimization_history"]
+            if "input_loss" in history:
+                wandb.log(
+                    {
+                        "ledidi/final_input_loss": history["input_loss"][-1],
+                        "ledidi/final_output_loss": history["output_loss"][-1],
+                        "ledidi/final_total_loss": history["total_loss"][-1],
+                        "ledidi/num_iterations": len(history["input_loss"]),
+                    }
+                )
+
+        logger.info("W&B logging complete")

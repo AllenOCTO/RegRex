@@ -64,7 +64,7 @@ def main(cfg: DictConfig):
         # Log results if W&B is configured
         if wandb_logger:
             logger.info("Logging results to W&B...")
-            generator.log_results(results, wandb_logger)
+            generator.log_results(results)
 
         logger.info("Generation workflow completed successfully!")
 
