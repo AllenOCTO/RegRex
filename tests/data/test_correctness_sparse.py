@@ -349,7 +349,3 @@ class TestGroundTruthComparison:
         np.testing.assert_array_equal(vals_mean, expected_mean)
 
         bw.close()
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])

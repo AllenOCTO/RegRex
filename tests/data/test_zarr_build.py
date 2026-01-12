@@ -469,5 +469,3 @@ class TestWriteSpeciesIntegration:
         assert test_group["seq"].dtype == np.float32
 
 
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])

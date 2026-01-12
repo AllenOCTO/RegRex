@@ -484,7 +484,3 @@ class TestComparisonWithStats:
         np.testing.assert_allclose(vals_intervals, vals_stats, rtol=1e-5)
 
         bw.close()
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
