@@ -2,6 +2,7 @@ import multiprocessing as mp
 import time
 from pathlib import Path
 from typing import Literal
+from warnings import deprecated
 
 import hydra
 import numpy as np
@@ -374,6 +375,7 @@ def bigwig_bins_intervals(
     raise RuntimeError("Unreachable")
 
 
+@deprecated("Use bigwig_bins_intervals() instead for reliable sparse bigWig handling.")
 def bigwig_bins_strict(
     bw: pyBigWig.pyBigWig,
     chrom: str,
