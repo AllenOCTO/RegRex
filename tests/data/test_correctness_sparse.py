@@ -285,34 +285,6 @@ class TestEdgeCasesCorrectness:
         np.testing.assert_array_equal(vals, expected)
         bw.close()
 
-    def test_max_min_with_sparse_signals(self, temp_dir):
-        """Test max/min aggregation with sparse 1bp signals"""
-        bw_path = temp_dir / "max_min_sparse.bw"
-        bw = pyBigWig.open(str(bw_path), "w")
-        bw.addHeader([("chr1", 10000)])
-
-        # Multiple 1bp signals with different values in bin 0
-        bw.addEntries(
-            ["chr1", "chr1", "chr1", "chr1"], [10, 30, 50, 70], ends=[11, 31, 51, 71], values=[5.0, 10.0, 3.0, 8.0]
-        )
-        bw.close()
-
-        bw = pyBigWig.open(str(bw_path))
-
-        # Max should be 10.0
-        vals_max = bigwig_bins_intervals(bw=bw, chrom="chr1", start=0, end=1000, T=10, agg_name="max")
-        expected_max = np.zeros(10, dtype=np.float32)
-        expected_max[0] = 10.0
-        np.testing.assert_array_equal(vals_max, expected_max)
-
-        # Min should be 3.0
-        vals_min = bigwig_bins_intervals(bw=bw, chrom="chr1", start=0, end=1000, T=10, agg_name="min")
-        expected_min = np.zeros(10, dtype=np.float32)
-        expected_min[0] = 3.0
-        np.testing.assert_array_equal(vals_min, expected_min)
-
-        bw.close()
-
 
 class TestGroundTruthComparison:
     """Compare against manually calculated ground truth"""

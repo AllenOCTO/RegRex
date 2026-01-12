@@ -1,8 +1,9 @@
 import multiprocessing as mp
 import time
+import warnings
 from pathlib import Path
 from typing import Literal
-from warnings import deprecated
+from deprecated import deprecated
 
 import hydra
 import numpy as np
@@ -212,7 +213,7 @@ def bigwig_bins_intervals(
     start: int,
     end: int,
     T: int,
-    agg_name: Literal["mean", "sum", "max", "min", "cov"],
+    agg_name: Literal["mean", "sum"],
     require_chrom: bool = True,
 ) -> np.ndarray:
     """
@@ -221,25 +222,27 @@ def bigwig_bins_intervals(
     Key semantics (designed for ML targets):
       - Missing data is treated as 0 (gaps in bigWig contribute 0).
       - Uses bw.intervals(...) instead of bw.stats(...), avoiding None-heavy behavior on sparse tracks.
-      - For sum/mean: accumulates area under the curve (value * bp overlap).
-        * sum: returns area per bin
+      - Accumulates area under the curve (value * bp overlap):
+        * sum: returns area per bin (value * bp)
         * mean: returns average value per base in bin (area / bin_size)
-      - For max/min: returns max/min value of any interval overlapping the bin (0 if none).
-      - For cov: returns fraction of bases in bin that are covered by any interval (0..1), ignoring values.
 
     Args:
       bw: open pyBigWig handle
       chrom: contig name
       start/end: 0-based half-open window
       T: number of bins (must evenly divide window length)
-      agg_name: "mean" | "sum" | "max" | "min" | "cov"
+      agg_name: "mean" | "sum"
       require_chrom: if False, missing contig returns zeros
 
     Returns:
       np.ndarray shape (T,), dtype float32
+
+    Note:
+      Currently only mean and sum are supported. Additional aggregations
+      (max, min, coverage) can be added if needed in the future.
     """
-    if agg_name not in ("mean", "sum", "max", "min", "cov"):
-        raise ValueError(f"Unsupported agg_name '{agg_name}'")
+    if agg_name not in ("mean", "sum"):
+        raise ValueError(f"Unsupported agg_name '{agg_name}'. Only 'mean' and 'sum' are currently supported.")
 
     # Validate contig present, with chr<->nochr fallback
     chroms = bw.chroms()
@@ -273,116 +276,54 @@ def bigwig_bins_intervals(
     if ivals is None:
         return np.zeros(T, dtype=np.float32)
 
-    if agg_name in ("sum", "mean"):
-        out = np.zeros(T, dtype=np.float32)
+    # Sum/mean aggregation: accumulate area under curve
+    out = np.zeros(T, dtype=np.float32)
 
-        for s, e, v in ivals:
-            # Clamp to [start,end)
-            s = max(int(s), start)
-            e = min(int(e), end)
-            if e <= s:
-                continue
-            v = float(v)
+    for s, e, v in ivals:
+        # Clamp to [start,end)
+        s = max(int(s), start)
+        e = min(int(e), end)
+        if e <= s:
+            continue
+        v = float(v)
 
-            b0 = (s - start) // bin_size
-            b1 = (e - start - 1) // bin_size
+        b0 = (s - start) // bin_size
+        b1 = (e - start - 1) // bin_size
 
-            if b0 == b1:
-                out[b0] += v * (e - s)
-            else:
-                # left partial
-                left_end = start + (b0 + 1) * bin_size
-                out[b0] += v * (left_end - s)
+        if b0 == b1:
+            # Interval fully within one bin
+            out[b0] += v * (e - s)
+        else:
+            # Interval spans multiple bins
+            # Left partial bin
+            left_end = start + (b0 + 1) * bin_size
+            out[b0] += v * (left_end - s)
 
-                # middle full bins
-                if b1 > b0 + 1:
-                    out[b0 + 1 : b1] += v * bin_size
+            # Middle full bins (if any)
+            if b1 > b0 + 1:
+                out[b0 + 1 : b1] += v * bin_size
 
-                # right partial
-                right_start = start + b1 * bin_size
-                out[b1] += v * (e - right_start)
+            # Right partial bin
+            right_start = start + b1 * bin_size
+            out[b1] += v * (e - right_start)
 
-        if agg_name == "mean":
-            out /= float(bin_size)
+    if agg_name == "mean":
+        out /= float(bin_size)
 
-        return out.astype(np.float32)
-
-    if agg_name == "cov":
-        # coverage fraction per bin (0..1), irrespective of value
-        covered_bp = np.zeros(T, dtype=np.float32)
-
-        for s, e, _v in ivals:
-            s = max(int(s), start)
-            e = min(int(e), end)
-            if e <= s:
-                continue
-
-            b0 = (s - start) // bin_size
-            b1 = (e - start - 1) // bin_size
-
-            if b0 == b1:
-                covered_bp[b0] += e - s
-            else:
-                left_end = start + (b0 + 1) * bin_size
-                covered_bp[b0] += left_end - s
-
-                if b1 > b0 + 1:
-                    covered_bp[b0 + 1 : b1] += bin_size
-
-                right_start = start + b1 * bin_size
-                covered_bp[b1] += e - right_start
-
-        # Convert bp covered to fraction
-        out = np.clip(covered_bp / float(bin_size), 0.0, 1.0)
-        return out.astype(np.float32)
-
-    # max/min
-    # NOTE: For sparse tracks where gaps mean "no signal", returning 0 when no overlap is intentional.
-    if agg_name == "max":
-        out = np.zeros(T, dtype=np.float32)
-        has = np.zeros(T, dtype=bool)
-        for s, e, v in ivals:
-            s = max(int(s), start)
-            e = min(int(e), end)
-            if e <= s:
-                continue
-            v = float(v)
-            b0 = (s - start) // bin_size
-            b1 = (e - start - 1) // bin_size
-            # mark all bins touched
-            has[b0 : b1 + 1] = True
-            out[b0 : b1 + 1] = np.maximum(out[b0 : b1 + 1], v)
-        # bins with no intervals stay 0
-        return out.astype(np.float32)
-
-    if agg_name == "min":
-        # Initialize to +inf, then set to 0 where no overlap
-        out = np.full(T, np.inf, dtype=np.float32)
-        has = np.zeros(T, dtype=bool)
-        for s, e, v in ivals:
-            s = max(int(s), start)
-            e = min(int(e), end)
-            if e <= s:
-                continue
-            v = float(v)
-            b0 = (s - start) // bin_size
-            b1 = (e - start - 1) // bin_size
-            has[b0 : b1 + 1] = True
-            out[b0 : b1 + 1] = np.minimum(out[b0 : b1 + 1], v)
-        out[~has] = 0.0
-        return out.astype(np.float32)
-
-    raise RuntimeError("Unreachable")
+    return out.astype(np.float32)
 
 
-@deprecated("Use bigwig_bins_intervals() instead for reliable sparse bigWig handling.")
+@deprecated(
+    version="1.2.1",
+    reason="bigwig_bins_strict() is deprecated. Use bigwig_bins_intervals() instead for reliable sparse bigWig handling.",
+)
 def bigwig_bins_strict(
     bw: pyBigWig.pyBigWig,
     chrom: str,
     start: int,
     end: int,
     T: int,
-    agg_name: Literal["mean", "sum", "max", "min", "cov"],
+    agg_name: Literal["mean", "sum"],
     require_chrom=True,
 ) -> np.ndarray:
     """
@@ -390,6 +331,8 @@ def bigwig_bins_strict(
 
     This function is kept for backward compatibility but now delegates to
     bigwig_bins_intervals() which uses interval-based binning instead of bw.stats().
+
+    Note: Only mean and sum aggregations are currently supported.
     """
     return bigwig_bins_intervals(bw, chrom, start, end, T, agg_name, require_chrom)
 
@@ -403,7 +346,7 @@ def read_bigwig_for_windows(
     right_pads: list[int],
     T: int,
     L: int,
-    agg_name: Literal["mean", "sum", "max", "min", "cov"],
+    agg_name: Literal["mean", "sum"],
 ) -> np.ndarray:
     """
     Read a single bigwig file for a batch of windows.
@@ -418,7 +361,7 @@ def read_bigwig_for_windows(
         right_pads: List of right padding values.
         T: Number of bins.
         L: Length of the window.
-        agg_name: Aggregation method ("mean", "sum", "max", "min", "cov").
+        agg_name: Aggregation method ("mean" or "sum").
 
     Returns:
         np.ndarray: targets of shape (n_windows, T)
@@ -474,7 +417,7 @@ def write_species(
     bin_size: int,  # size of each bin
     B: int,  # batch size
     tables_dir: Path,
-    agg_name: Literal["mean", "sum", "max", "min", "cov"] = "mean",
+    agg_name: Literal["mean", "sum"] = "mean",
     store_seq_onehot: bool = False,
     n_workers: int = 1,
     chrom_mapping: dict | None = None,
@@ -805,8 +748,8 @@ def build_from_cfg(cfg: dict):
     bin_size = int(cfg["bin_size"])  # TODO: add validation
     B = int(cfg.get("batch_size", 64))
     agg_name = str(cfg.get("aggregation_method", "mean"))  # type: ignore
-    if agg_name not in ["mean", "sum", "max", "min", "cov"]:
-        raise ValueError(f"Invalid aggregation_method: {agg_name}. Must be one of: mean, sum, max, min, cov")
+    if agg_name not in ["mean", "sum"]:
+        raise ValueError(f"Invalid aggregation_method: {agg_name}. Only 'mean' and 'sum' are currently supported.")
     store_seq_onehot = bool(cfg.get("store_seq_onehot", False))
     n_workers = int(cfg.get("n_workers", 1))
 
