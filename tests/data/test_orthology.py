@@ -487,6 +487,3 @@ class TestEdgeCases:
             all_mapped_indices = set(index["zarr_to_node"][species].keys())
             assert all_split_indices == all_mapped_indices
 
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])

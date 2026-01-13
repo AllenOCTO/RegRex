@@ -151,28 +151,44 @@ class TestBigWigBinning:
         )
 
         assert len(vals) == 10
-        assert np.all(np.isnan(vals))
+        # New behavior: missing chromosomes return zeros, not NaNs
+        assert np.all(vals == 0.0)
 
-    def test_chr_variant_remapping(self):
+    def test_chr_variant_remapping(self, temp_dir):
         """Test automatic chr/nochr remapping"""
-        mock_bw = Mock()
-        mock_bw.chroms.return_value = {"chr1": 10000}
-        mock_bw.stats.return_value = [1.0] * 10
+        # Create a real bigWig with chr1
+        bw_path = temp_dir / "test.bw"
+        bw = pyBigWig.open(str(bw_path), "w")
+        bw.addHeader([("chr1", 10000)])
+        bw.addEntries(["chr1"], [0], ends=[1000], values=[2.0])
+        bw.close()
 
-        vals = bigwig_bins_strict(bw=mock_bw, chrom="1", start=0, end=1000, T=10, agg_name="mean")
+        bw = pyBigWig.open(str(bw_path))
+        # Query with "1" instead of "chr1"
+        vals = bigwig_bins_strict(bw=bw, chrom="1", start=0, end=1000, T=10, agg_name="mean")
 
-        # Should have remapped "1" to "chr1"
-        mock_bw.stats.assert_called_once_with("chr1", 0, 1000, nBins=10, type="mean")
+        # Should have remapped "1" to "chr1" and found data
+        expected = np.full(10, 2.0, dtype=np.float32)
+        np.testing.assert_array_equal(vals, expected)
+        bw.close()
 
-    def test_nan_handling(self):
-        """Test that NaN values are converted to 0"""
-        mock_bw = Mock()
-        mock_bw.chroms.return_value = {"chr1": 10000}
-        mock_bw.stats.return_value = [1.0, None, 3.0]
+    def test_sparse_region_handling(self, temp_dir):
+        """Test that sparse regions (gaps) are treated as 0"""
+        bw_path = temp_dir / "sparse.bw"
+        bw = pyBigWig.open(str(bw_path), "w")
+        bw.addHeader([("chr1", 10000)])
+        # Only bins 0 and 2 have data, bin 1 is sparse
+        bw.addEntries(["chr1", "chr1"], [0, 600], ends=[300, 900], values=[1.0, 3.0])
+        bw.close()
 
-        vals = bigwig_bins_strict(mock_bw, chrom="chr1", start=0, end=1000, T=3, agg_name="mean")
+        bw = pyBigWig.open(str(bw_path))
+        vals = bigwig_bins_strict(bw, chrom="chr1", start=0, end=900, T=3, agg_name="mean")
 
-        assert vals[1] == 0.0  # None converted to 0
+        # Bin 1 (300-600) has no data, should be 0
+        assert vals[0] == 1.0
+        assert vals[1] == 0.0  # Gap treated as 0
+        assert vals[2] == 3.0
+        bw.close()
 
 
 class TestBigWigBinningAccuracy:
@@ -453,5 +469,3 @@ class TestWriteSpeciesIntegration:
         assert test_group["seq"].dtype == np.float32
 
 
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
