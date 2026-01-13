@@ -1,7 +1,9 @@
 import multiprocessing as mp
 import time
+import warnings
 from pathlib import Path
 from typing import Literal
+from deprecated import deprecated
 
 import hydra
 import numpy as np
@@ -29,6 +31,7 @@ __all__ = [
     "to_one_hot",
     "adjust_window_to_length",
     "bigwig_bins_strict",
+    "bigwig_bins_intervals",
     "read_bigwig_for_windows",
     "load_chromosome_mapping",
     "translate_chromosome_name",
@@ -204,48 +207,134 @@ def adjust_window_to_length(chrom: str, start: int, end: int, L: int, chrom_leng
     return new_start, new_end, left_pad, right_pad, True
 
 
+def bigwig_bins_intervals(
+    bw: pyBigWig.pyBigWig,
+    chrom: str,
+    start: int,
+    end: int,
+    T: int,
+    agg_name: Literal["mean", "sum"],
+    require_chrom: bool = True,
+) -> np.ndarray:
+    """
+    Bin sparse bigWig signal into T equal-width bins over [start, end).
+
+    Key semantics (designed for ML targets):
+      - Missing data is treated as 0 (gaps in bigWig contribute 0).
+      - Uses bw.intervals(...) instead of bw.stats(...), avoiding None-heavy behavior on sparse tracks.
+      - Accumulates area under the curve (value * bp overlap):
+        * sum: returns area per bin (value * bp)
+        * mean: returns average value per base in bin (area / bin_size)
+
+    Args:
+      bw: open pyBigWig handle
+      chrom: contig name
+      start/end: 0-based half-open window
+      T: number of bins (must evenly divide window length)
+      agg_name: "mean" | "sum"
+      require_chrom: if False, missing contig returns zeros
+
+    Returns:
+      np.ndarray shape (T,), dtype float32
+
+    Note:
+      Currently only mean and sum are supported. Additional aggregations
+      (max, min, coverage) can be added if needed in the future.
+    """
+    if agg_name not in ("mean", "sum"):
+        raise ValueError(f"Unsupported agg_name '{agg_name}'. Only 'mean' and 'sum' are currently supported.")
+
+    # Validate contig present, with chr<->nochr fallback
+    chroms = bw.chroms()
+    if chrom not in chroms:
+        alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
+        if alt in chroms:
+            chrom = alt
+        elif require_chrom:
+            raise ValueError(f"bigWig missing contig '{chrom}' (and alt '{alt}')")
+        else:
+            logger.warning(
+                f"bigWig missing contig '{chrom}' (and alt '{alt}') - returning zeros for {T} bins. "
+                "This may indicate a chromosome name mismatch or missing data."
+            )
+            return np.zeros(T, dtype=np.float32)
+
+    chrom_len = chroms[chrom]
+    if not (0 <= start < end <= chrom_len):
+        raise ValueError(
+            f"Invalid interval for {chrom}: start={start}, end={end}, chromLen={chrom_len} "
+            "(must satisfy 0 <= start < end <= chromLen)"
+        )
+
+    L = end - start
+    if L % T != 0:
+        raise ValueError(f"Window length {L} not divisible by T={T}")
+    bin_size = L // T
+
+    # Fast path: if no intervals at all, return zeros
+    ivals = bw.intervals(chrom, start, end)
+    if ivals is None:
+        return np.zeros(T, dtype=np.float32)
+
+    # Sum/mean aggregation: accumulate area under curve
+    out = np.zeros(T, dtype=np.float32)
+
+    for s, e, v in ivals:
+        # Clamp to [start,end)
+        s = max(int(s), start)
+        e = min(int(e), end)
+        if e <= s:
+            continue
+        v = float(v)
+
+        b0 = (s - start) // bin_size
+        b1 = (e - start - 1) // bin_size
+
+        if b0 == b1:
+            # Interval fully within one bin
+            out[b0] += v * (e - s)
+        else:
+            # Interval spans multiple bins
+            # Left partial bin
+            left_end = start + (b0 + 1) * bin_size
+            out[b0] += v * (left_end - s)
+
+            # Middle full bins (if any)
+            if b1 > b0 + 1:
+                out[b0 + 1 : b1] += v * bin_size
+
+            # Right partial bin
+            right_start = start + b1 * bin_size
+            out[b1] += v * (e - right_start)
+
+    if agg_name == "mean":
+        out /= float(bin_size)
+
+    return out.astype(np.float32)
+
+
+@deprecated(
+    version="1.2.1",
+    reason="bigwig_bins_strict() is deprecated. Use bigwig_bins_intervals() instead for reliable sparse bigWig handling.",
+)
 def bigwig_bins_strict(
     bw: pyBigWig.pyBigWig,
     chrom: str,
     start: int,
     end: int,
     T: int,
-    agg_name: Literal["mean", "sum", "max", "min", "cov"],
+    agg_name: Literal["mean", "sum"],
     require_chrom=True,
 ) -> np.ndarray:
-    # validate agg_name
-    if agg_name not in ["mean", "sum", "max", "min", "cov"]:
-        msg = f"Unsupported agg_name '{agg_name}'. Use one of: mean, sum, max, min, cov."
-        logger.error(msg)
-        raise ValueError(msg)
-    # validate contig present
-    chroms = bw.chroms()
-    if chrom not in chroms:
-        # try chr<->nochr remap
-        alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
-        if alt in chroms:
-            chrom = alt
-        elif require_chrom:
-            msg = f"bigWig missing contig '{chrom}' (and alt '{alt}')"
-            logger.error(msg)
-            raise ValueError(msg)
-        else:
-            return np.full(T, np.nan, dtype=np.float32)
+    """
+    DEPRECATED: Use bigwig_bins_intervals() instead for reliable sparse bigWig handling.
 
-    chrom_len = chroms[chrom]
-    if not (0 <= start < end <= chrom_len):
-        msg = (
-            f"Invalid interval for {chrom}: start={start}, end={end}, chromLen={chrom_len} "
-            "(must satisfy 0 <= start < end <= chromLen)"
-        )
-        logger.error(msg)
-        raise ValueError(msg)
+    This function is kept for backward compatibility but now delegates to
+    bigwig_bins_intervals() which uses interval-based binning instead of bw.stats().
 
-    vals = np.array(bw.stats(chrom, start, end, nBins=T, type=agg_name), dtype=object)
-    vals = np.array([0.0 if v is None else float(v) for v in vals], dtype=np.float32)
-    out = np.nan_to_num(vals)
-
-    return out.astype(np.float32)
+    Note: Only mean and sum aggregations are currently supported.
+    """
+    return bigwig_bins_intervals(bw, chrom, start, end, T, agg_name, require_chrom)
 
 
 def read_bigwig_for_windows(
@@ -257,7 +346,7 @@ def read_bigwig_for_windows(
     right_pads: list[int],
     T: int,
     L: int,
-    agg_name: Literal["mean", "sum", "max", "min", "cov"],
+    agg_name: Literal["mean", "sum"],
 ) -> np.ndarray:
     """
     Read a single bigwig file for a batch of windows.
@@ -272,7 +361,7 @@ def read_bigwig_for_windows(
         right_pads: List of right padding values.
         T: Number of bins.
         L: Length of the window.
-        agg_name: Aggregation method ("mean", "sum", "max", "min", "cov").
+        agg_name: Aggregation method ("mean" or "sum").
 
     Returns:
         np.ndarray: targets of shape (n_windows, T)
@@ -292,7 +381,7 @@ def read_bigwig_for_windows(
         rpad = int(right_pads[k])
 
         try:
-            vals = bigwig_bins_strict(bw, c, s, e, T, agg_name=agg_name, require_chrom=False)
+            vals = bigwig_bins_intervals(bw, c, s, e, T, agg_name=agg_name, require_chrom=False)
 
             # If we have padding, zero out bins for padded regions
             if lpad > 0 or rpad > 0:
@@ -328,7 +417,7 @@ def write_species(
     bin_size: int,  # size of each bin
     B: int,  # batch size
     tables_dir: Path,
-    agg_name: Literal["mean", "sum", "max", "min", "cov"] = "mean",
+    agg_name: Literal["mean", "sum"] = "mean",
     store_seq_onehot: bool = False,
     n_workers: int = 1,
     chrom_mapping: dict | None = None,
@@ -659,8 +748,8 @@ def build_from_cfg(cfg: dict):
     bin_size = int(cfg["bin_size"])  # TODO: add validation
     B = int(cfg.get("batch_size", 64))
     agg_name = str(cfg.get("aggregation_method", "mean"))  # type: ignore
-    if agg_name not in ["mean", "sum", "max", "min", "cov"]:
-        raise ValueError(f"Invalid aggregation_method: {agg_name}. Must be one of: mean, sum, max, min, cov")
+    if agg_name not in ["mean", "sum"]:
+        raise ValueError(f"Invalid aggregation_method: {agg_name}. Only 'mean' and 'sum' are currently supported.")
     store_seq_onehot = bool(cfg.get("store_seq_onehot", False))
     n_workers = int(cfg.get("n_workers", 1))
 
