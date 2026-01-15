@@ -17,11 +17,11 @@
 
 ## 🧪 TESTING INFRASTRUCTURE  
 
-- [ ] Create `tests/generating/` directory
-- [ ] Unit tests for all SequenceProvider classes
-- [ ] Integration tests for `generate.py` workflow
-- [ ] End-to-end generation pipeline tests
-- [ ] Encoding consistency validation tests
+- [x] Create `tests/generating/` directory
+- [x] Unit tests for all SequenceProvider classes
+- [x] Integration tests for `generate.py` workflow
+- [x] End-to-end generation pipeline tests
+- [x] Encoding consistency validation tests
 - [ ] Test ledidi on the ledidi examples
 
 ## 📁 REFACTORING & CLEANUP

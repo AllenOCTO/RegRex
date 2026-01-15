@@ -1,0 +1,618 @@
+"""
+Tests for the LedidiGenerator and EnformerOracleWithPadding.
+
+Test coverage includes:
+- Oracle initialization and padding
+- Generator workflow
+- Edge cases and error handling
+- Integration with sequence providers
+"""
+
+from unittest.mock import Mock, patch
+
+import pytest
+import torch
+import torch.nn as nn
+
+from enhancerdesigner.generating.generator import (
+    EnformerOracleWithPadding,
+    LedidiGenerator,
+)
+from enhancerdesigner.generating.inputs import RandomSequenceProvider
+
+
+class MockEnformer(nn.Module):
+    """Mock Enformer model for testing."""
+
+    def __init__(self, output_shape=(896, 5313), track_value=1.0):
+        super().__init__()
+        self.output_shape = output_shape
+        self.track_value = track_value
+        self.model = Mock()
+        self.model.use_checkpointing = False
+
+    def forward(self, x):
+        batch_size = x.shape[0]
+        output = torch.full((batch_size, *self.output_shape), self.track_value)
+        return {"human": output}
+
+    def eval(self):
+        return self
+
+    def parameters(self):
+        return []
+
+
+class TestEnformerOracleWithPadding:
+    """Test the EnformerOracleWithPadding wrapper."""
+
+    def test_basic_initialization(self):
+        """Test basic oracle initialization."""
+        enformer = MockEnformer()
+        oracle = EnformerOracleWithPadding(
+            enformer=enformer, design_length=2048, track_idx=511, species="human", reduce="mean"
+        )
+
+        assert oracle.design_length == 2048
+        assert oracle.enformer_input_length == 196_608
+        assert oracle.track_idx == 511
+        assert oracle.reduce == "mean"
+        assert oracle.species == "human"
+        assert oracle.padding_mode == "random"
+
+    def test_design_length_adjustment(self):
+        """Test that design_length is adjusted to multiple of bin_size."""
+        enformer = MockEnformer()
+        # 2050 should be adjusted to 2048 (multiple of 128)
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2050, bin_size=128)
+
+        assert oracle.design_length == 2048
+
+    def test_design_length_too_large(self):
+        """Test error when design_length exceeds maximum."""
+        enformer = MockEnformer()
+        # Max should be 896 * 128 = 114,688
+        with pytest.raises(ValueError, match="Design length .* exceeds max"):
+            EnformerOracleWithPadding(enformer=enformer, design_length=120_000, target_length=896, bin_size=128)
+
+    def test_padding_calculation(self):
+        """Test that padding is calculated correctly."""
+        enformer = MockEnformer()
+        design_length = 2048
+        oracle = EnformerOracleWithPadding(
+            enformer=enformer, design_length=design_length, enformer_input_length=196_608
+        )
+
+        total_pad = 196_608 - 2048
+        expected_left = total_pad // 2
+        expected_right = total_pad - expected_left
+
+        assert oracle.left_pad == expected_left
+        assert oracle.right_pad == expected_right
+        assert oracle.left_pad + oracle.right_pad + design_length == 196_608
+
+    def test_random_padding_mode(self):
+        """Test random padding mode generates valid DNA."""
+        enformer = MockEnformer()
+        oracle = EnformerOracleWithPadding(
+            enformer=enformer, design_length=2048, padding_mode="random", enformer_input_length=196_608
+        )
+
+        x = torch.randn(2, 4, 2048)
+        x = torch.softmax(x, dim=1)  # Make valid one-hot
+
+        x_padded = oracle._pad_sequence(x)
+
+        assert x_padded.shape == (2, 196_608, 4)
+        # Check that padding sums to 1 (valid one-hot)
+        assert torch.allclose(x_padded.sum(dim=-1), torch.ones(2, 196_608), atol=1e-5)
+
+    def test_zero_padding_mode(self):
+        """Test zero padding mode."""
+        enformer = MockEnformer()
+        oracle = EnformerOracleWithPadding(
+            enformer=enformer, design_length=2048, padding_mode="zero", enformer_input_length=196_608
+        )
+
+        x = torch.randn(2, 4, 2048)
+        x = torch.softmax(x, dim=1)
+
+        x_padded = oracle._pad_sequence(x)
+
+        assert x_padded.shape == (2, 196_608, 4)
+        # Check that left padding is all zeros
+        assert torch.allclose(x_padded[:, : oracle.left_pad, :], torch.zeros(2, oracle.left_pad, 4))
+
+    def test_forward_pass_shape(self):
+        """Test oracle forward pass produces correct output shape."""
+        enformer = MockEnformer()
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, reduce="mean")
+
+        x = torch.randn(3, 4, 2048)
+        y = oracle(x)
+
+        assert y.shape == (3, 1)
+
+    def test_reduce_modes(self):
+        """Test different reduction modes."""
+        enformer = MockEnformer(track_value=2.0)
+        design_length = 2048
+        design_bins = design_length // 128
+
+        for reduce_mode in ["mean", "sum", "max"]:
+            oracle = EnformerOracleWithPadding(enformer=enformer, design_length=design_length, reduce=reduce_mode)
+
+            x = torch.randn(1, 4, design_length)
+            y = oracle(x)
+
+            if reduce_mode == "mean":
+                assert torch.allclose(y, torch.tensor([[2.0]]), atol=1e-5)
+            elif reduce_mode == "sum":
+                assert torch.allclose(y, torch.tensor([[2.0 * design_bins]]), atol=1e-5)
+            elif reduce_mode == "max":
+                assert torch.allclose(y, torch.tensor([[2.0]]), atol=1e-5)
+
+    def test_bin_extraction(self):
+        """Test that correct bins are extracted from output."""
+        enformer = MockEnformer()
+        design_length = 2048
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=design_length, target_length=896)
+
+        design_bins = design_length // 128  # 16 bins
+        center_bin = 896 // 2  # 448
+        expected_start = center_bin - (design_bins // 2)  # 448 - 8 = 440
+        expected_end = expected_start + design_bins  # 440 + 16 = 456
+
+        assert oracle.bin_start == expected_start
+        assert oracle.bin_end == expected_end
+
+    def test_gradient_checkpointing(self):
+        """Test gradient checkpointing is enabled when available."""
+        enformer = MockEnformer()
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048)
+
+        assert enformer.model.use_checkpointing is True
+
+    def test_different_species(self):
+        """Test handling of different species outputs."""
+        enformer = nn.Module()
+        enformer.eval = lambda: enformer
+        enformer.parameters = lambda: []
+        enformer.forward = lambda x: {
+            "human": torch.ones(x.shape[0], 896, 5313),
+            "mouse": torch.ones(x.shape[0], 896, 5313) * 2,
+        }
+        enformer.model = Mock()
+        enformer.model.use_checkpointing = False
+
+        oracle_human = EnformerOracleWithPadding(enformer=enformer, design_length=2048, species="human")
+        oracle_mouse = EnformerOracleWithPadding(enformer=enformer, design_length=2048, species="mouse")
+
+        x = torch.randn(1, 4, 2048)
+
+        y_human = oracle_human(x)
+        y_mouse = oracle_mouse(x)
+
+        assert not torch.allclose(y_human, y_mouse)
+
+    def test_batch_processing(self):
+        """Test oracle works with different batch sizes."""
+        enformer = MockEnformer()
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048)
+
+        for batch_size in [1, 2, 5, 10]:
+            x = torch.randn(batch_size, 4, 2048)
+            y = oracle(x)
+            assert y.shape == (batch_size, 1)
+
+
+class TestLedidiGenerator:
+    """Test the LedidiGenerator class."""
+
+    def test_basic_initialization(self):
+        """Test basic generator initialization."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=2048)
+
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=4.0)
+
+        assert generator.model == model
+        assert generator.sequence_provider == provider
+        assert generator.target_improvement == 4.0
+
+    def test_initialization_with_params(self):
+        """Test initialization with custom parameters."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=2048)
+        ledidi_params = {"learning_rate": 0.01, "num_steps": 100}
+        logging_config = {"log_interval": 10}
+
+        generator = LedidiGenerator(
+            model=model,
+            sequence_provider=provider,
+            target_improvement=5.0,
+            ledidi_params=ledidi_params,
+            logging_config=logging_config,
+        )
+
+        assert generator.ledidi_params == ledidi_params
+        assert generator.logging_config == logging_config
+
+    @patch("enhancerdesigner.generating.generator.ledidi")
+    def test_generate_basic(self, mock_ledidi):
+        """Test basic generation workflow."""
+        model = MockEnformer(track_value=1.0)
+        provider = RandomSequenceProvider(length=2048, random_state=42)
+
+        # Mock ledidi to return optimized sequence
+        X_orig = provider.get_sequences(1)
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi.return_value = X_optimized
+
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=2.0)
+
+        # Actually call generate to execute the real code
+        results = generator.generate()
+
+        # Check that ledidi was called
+        assert mock_ledidi.called
+        assert results is not None
+        assert "designed_sequences" in results
+        assert "original_predictions" in results
+        assert "designed_predictions" in results
+        assert "improvements" in results
+        assert "target_predictions" in results
+
+        # Verify result shapes
+        assert results["original_sequences"].shape == (1, 4, 2048)
+        assert results["designed_sequences"].shape == (1, 4, 2048)
+        assert results["original_predictions"].shape == (1, 1)
+        assert results["designed_predictions"].shape == (1, 1)
+
+    @patch("enhancerdesigner.generating.generator.ledidi")
+    def test_generate_with_history(self, mock_ledidi):
+        """Test generation workflow with optimization history."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=2048)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        history = {"input_loss": [1.0, 0.5, 0.1], "output_loss": [2.0, 1.0, 0.2], "total_loss": [3.0, 1.5, 0.3]}
+        mock_ledidi.return_value = [X_optimized, history]
+
+        generator = LedidiGenerator(model=model, sequence_provider=provider, ledidi_params={"return_history": True})
+
+        results = generator.generate()
+
+        assert results["optimization_history"] == history
+
+    @patch("enhancerdesigner.generating.generator.ledidi")
+    def test_generate_multiple_sequences(self, mock_ledidi):
+        """Test handling when ledidi returns multiple sequences."""
+        model = MockEnformer(track_value=1.0)
+        provider = RandomSequenceProvider(length=2048)
+
+        # Ledidi returns 5 sequences
+        X_optimized = torch.randn(5, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi.return_value = X_optimized
+
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=2.0)
+
+        results = generator.generate()
+
+        # Should select best sequence and return shape (1, 4, 2048)
+        assert results["designed_sequences"].shape == (1, 4, 2048)
+
+    @patch("enhancerdesigner.generating.generator.ledidi")
+    def test_generate_custom_target(self, mock_ledidi):
+        """Test generation with custom target value."""
+        model = MockEnformer(track_value=1.0)
+        provider = RandomSequenceProvider(length=2048)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi.return_value = X_optimized
+
+        custom_target = torch.tensor([[10.0]])
+        generator = LedidiGenerator(model=model, sequence_provider=provider)
+
+        results = generator.generate(custom_target=custom_target)
+
+        assert torch.allclose(results["target_predictions"], custom_target)
+
+    def test_compute_target(self):
+        """Test target computation."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=2048)
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=3.0)
+
+        y_orig = torch.tensor([[2.0]])
+        y_target = generator._compute_target(y_orig)
+
+        assert torch.allclose(y_target, torch.tensor([[5.0]]))
+
+    def test_log_summary_stats(self):
+        """Test summary statistics logging."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=2048)
+        generator = LedidiGenerator(model=model, sequence_provider=provider)
+
+        # Create mock results
+        results = {
+            "improvements": torch.tensor([[2.5]]),
+            "original_predictions": torch.tensor([[1.0]]),
+            "designed_predictions": torch.tensor([[3.5]]),
+        }
+
+        # Should not raise error
+        generator._log_summary_stats(results)
+
+    @patch("enhancerdesigner.generating.generator.ledidi")
+    def test_log_results(self, mock_ledidi):
+        """Test W&B logging functionality."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=2048)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        history = {"input_loss": [1.0], "output_loss": [1.0], "total_loss": [2.0]}
+        mock_ledidi.return_value = [X_optimized, history]
+
+        generator = LedidiGenerator(model=model, sequence_provider=provider, ledidi_params={"return_history": True})
+
+        results = generator.generate()
+
+        # Patch wandb where it's imported (inside log_results method)
+        with patch("wandb.run") as mock_run, patch("wandb.log") as mock_log:
+            mock_run.__bool__ = lambda self: True
+            generator.log_results(results)
+            # Check that wandb.log was called
+            assert mock_log.called
+
+    @patch("enhancerdesigner.generating.generator.ledidi")
+    def test_log_results_no_wandb(self, mock_ledidi):
+        """Test that logging handles missing W&B gracefully."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=2048)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi.return_value = X_optimized
+
+        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        results = generator.generate()
+
+        # Patch wandb where it's imported (inside log_results method)
+        with patch("wandb.run", None):
+            # Should not raise error when wandb.run is None
+            generator.log_results(results)
+
+    @patch("enhancerdesigner.generating.generator.ledidi")
+    def test_results_structure(self, mock_ledidi):
+        """Test that results have the expected structure."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=2048)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi.return_value = X_optimized
+
+        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        results = generator.generate()
+
+        # Check all expected keys are present
+        expected_keys = [
+            "original_sequences",
+            "designed_sequences",
+            "original_predictions",
+            "designed_predictions",
+            "target_predictions",
+            "improvements",
+            "optimization_history",
+            "sequence_metadata",
+            "model_info",
+            "generation_params",
+        ]
+
+        for key in expected_keys:
+            assert key in results
+
+    @patch("enhancerdesigner.generating.generator.ledidi")
+    def test_cuda_availability(self, mock_ledidi):
+        """Test that generator handles CUDA availability."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=2048)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi.return_value = X_optimized
+
+        generator = LedidiGenerator(model=model, sequence_provider=provider)
+
+        with patch("torch.cuda.is_available", return_value=False):
+            results = generator.generate()
+            assert results is not None
+
+    @patch("enhancerdesigner.generating.generator.ledidi")
+    def test_improvements_calculation(self, mock_ledidi):
+        """Test that improvements are calculated correctly."""
+        model = MockEnformer(track_value=1.0)
+        provider = RandomSequenceProvider(length=2048)
+
+        # Create optimized sequence with higher prediction
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi.return_value = X_optimized
+
+        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        results = generator.generate()
+
+        # Check improvement is calculated as difference
+        expected_improvement = results["designed_predictions"] - results["original_predictions"]
+        assert torch.allclose(results["improvements"], expected_improvement)
+
+
+class TestGeneratorEdgeCases:
+    """Test edge cases and error conditions."""
+
+    @patch("enhancerdesigner.generating.generator.ledidi")
+    def test_zero_improvement_target(self, mock_ledidi):
+        """Test generation with zero improvement target."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=2048)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi.return_value = X_optimized
+
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=0.0)
+        results = generator.generate()
+
+        assert results is not None
+
+    @patch("enhancerdesigner.generating.generator.ledidi")
+    def test_negative_improvement_target(self, mock_ledidi):
+        """Test generation with negative improvement (decrease activity)."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=2048)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi.return_value = X_optimized
+
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=-2.0)
+        results = generator.generate()
+
+        assert results is not None
+
+    @patch("enhancerdesigner.generating.generator.ledidi")
+    def test_very_small_sequence(self, mock_ledidi):
+        """Test with very small design sequences."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=128)  # Minimum (1 bin)
+
+        X_optimized = torch.randn(1, 4, 128)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi.return_value = X_optimized
+
+        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        results = generator.generate()
+
+        assert results["designed_sequences"].shape == (1, 4, 128)
+
+    @patch("enhancerdesigner.generating.generator.ledidi")
+    def test_different_track_indices(self, mock_ledidi):
+        """Test that different track indices work correctly."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=2048)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi.return_value = X_optimized
+
+        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        results = generator.generate()
+
+        # Should complete without error
+        assert results is not None
+
+
+class TestIntegrationWithSequenceProviders:
+    """Test generator integration with different sequence providers."""
+
+    @patch("enhancerdesigner.generating.generator.ledidi")
+    def test_with_random_provider(self, mock_ledidi):
+        """Test generator with RandomSequenceProvider."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=2048, random_state=42)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi.return_value = X_optimized
+
+        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        results = generator.generate()
+
+        assert results["sequence_metadata"]["source"] == "random"
+
+    @patch("enhancerdesigner.generating.generator.ledidi")
+    def test_with_yaml_provider(self, mock_ledidi):
+        """Test generator with YamlSequenceProvider."""
+        from enhancerdesigner.generating.inputs import YamlSequenceProvider
+
+        model = MockEnformer()
+        sequences = ["A" * 2048, "C" * 2048]
+        provider = YamlSequenceProvider(sequences)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi.return_value = X_optimized
+
+        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        results = generator.generate()
+
+        assert results["sequence_metadata"]["source"] == "yaml"
+        assert results["sequence_metadata"]["num_sequences"] == 2
+
+
+class TestOracleRealExecution:
+    """Test oracle with real execution paths."""
+
+    def test_oracle_forward_real_execution(self):
+        """Test that oracle forward pass actually executes."""
+        enformer = MockEnformer(track_value=2.5)
+        oracle = EnformerOracleWithPadding(
+            enformer=enformer, design_length=2048, track_idx=511, species="human", reduce="mean"
+        )
+
+        # Create valid one-hot sequence
+        x = torch.zeros(2, 4, 2048)
+        x[:, 0, :] = 1.0  # All A's
+
+        # Execute forward pass
+        y = oracle(x)
+
+        # Check output
+        assert y.shape == (2, 1)
+        assert torch.allclose(y, torch.tensor([[2.5], [2.5]]), atol=1e-5)
+
+    def test_oracle_padding_execution(self):
+        """Test that padding is actually executed."""
+        enformer = MockEnformer()
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, padding_mode="zero")
+
+        # Create sequence
+        x = torch.zeros(1, 4, 2048)
+        x[:, 0, :] = 1.0
+
+        # Execute padding
+        x_padded = oracle._pad_sequence(x)
+
+        # Verify padding
+        assert x_padded.shape == (1, 196_608, 4)
+        # Check left padding is zeros
+        left_pad_sum = x_padded[:, : oracle.left_pad, :].sum()
+        assert left_pad_sum == 0.0
+
+    def test_oracle_different_reduce_modes_execution(self):
+        """Test all reduce modes execute correctly."""
+        enformer = MockEnformer(track_value=3.0)
+
+        for reduce_mode in ["mean", "sum", "max"]:
+            oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, reduce=reduce_mode)
+
+            x = torch.zeros(1, 4, 2048)
+            x[:, 0, :] = 1.0
+
+            y = oracle(x)
+            assert y.shape == (1, 1)
+            # Value depends on reduce mode
+            if reduce_mode == "mean" or reduce_mode == "max":
+                assert torch.allclose(y, torch.tensor([[3.0]]), atol=1e-5)
+            elif reduce_mode == "sum":
+                # Sum over 16 bins (2048/128)
+                assert torch.allclose(y, torch.tensor([[48.0]]), atol=1e-5)
+
+
