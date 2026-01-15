@@ -82,8 +82,8 @@ class RandomSequenceProvider(SequenceProvider):
     def get_metadata(self) -> dict:
         """Return metadata about random sequences."""
         return {"source": "random", "length": self.length, "random_state": self.random_state}
-    
-    def get_padded_sequence(self, sequence, batch_size:int=1) -> torch.Tensor:
+
+    def get_padded_sequence(self, sequence, batch_size: int = 1) -> torch.Tensor:
         """Generate padded random one-hot encoded sequences."""
         target_len = 196_608
         seq_len = sequence.shape[-1]
@@ -98,8 +98,6 @@ class RandomSequenceProvider(SequenceProvider):
         right_pad = torch.zeros(batch_size, 4, pad_right)
 
         return torch.cat([left_pad, sequence, right_pad], dim=2)
-
-
 
 
 class FileSequenceProvider(SequenceProvider):

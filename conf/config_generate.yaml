@@ -11,7 +11,7 @@ seed: 2301
 name: generator_run_test
 logger:
   name: ${name}
-  project: ledidi_generaotr_dev
+  project: ledidi_generator
 hydra:
   job:
     chdir: false

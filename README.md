@@ -113,7 +113,7 @@ uv run python enhancerdesigner/train.py \
 
 `lightning` automatically selects available GPUs. To specify the number of GPUs use the `trainer.devices=N` overwrite.
 
-## Training on beaker
+### Training on beaker
 
 Example Beaker experiment configs are in `beaker/experiments/`. Notes on which beaker image to use or how to special one are in `beaker/image/README.md`.
 
@@ -148,4 +148,12 @@ You can force re-login before training:
 
 ```bash
 uv run wandb login --relogin ${WANDB_API_KEY}
+```
+
+## Generating sequences
+
+The codebase includes tools for generating synthetic sequences, currently using [ledidi](https://github.com/jmschrei/ledidi/tree/master). To generate sequences, use the `generate` module.
+
+```bash
+uv run python enhancerdesigner/generate.py
 ```
