@@ -13,6 +13,40 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
+def load_pretrained_target_names(filepath: str | Path) -> list[str]:
+    """
+    Load target names from tab-separated file.
+
+    Args:
+        filepath: Path to targets file (e.g., targets_human.txt)
+
+    Returns:
+        List of target descriptions
+    """
+    filepath = Path(filepath)
+
+    with open(filepath) as f:
+        lines = f.readlines()
+
+    # Parse header to find description column
+    header = lines[0].strip().split("\t")
+
+    if "description" not in header:
+        raise ValueError(f"No 'description' column found in {filepath}")
+
+    desc_idx = header.index("description")
+
+    # Extract descriptions
+    descriptions = []
+    for line in lines[1:]:
+        fields = line.strip().split("\t")
+        if len(fields) > desc_idx:
+            descriptions.append(fields[desc_idx])
+
+    logger.debug(f"Loaded {len(descriptions)} target names from {filepath}")
+    return descriptions
+
+
 class EnformerWrapper(nn.Module):
     """
     Enformer wrapper that provides a consistent interface for both
@@ -64,7 +98,6 @@ class EnformerWrapper(nn.Module):
     def from_checkpoint(
         cls,
         checkpoint_path: str | Path,
-        device: str | torch.device = "cpu",
         strict: bool = True,
     ):
         """
@@ -72,13 +105,12 @@ class EnformerWrapper(nn.Module):
 
         Args:
             checkpoint_path: Path to checkpoint file
-            device: Device to load model on
             strict: Whether to strictly enforce state dict keys
 
         Returns:
             EnformerWrapper instance with loaded weights
         """
-        checkpoint = torch.load(checkpoint_path, map_location=device)
+        checkpoint = torch.load(checkpoint_path)
 
         # Extract config to reconstruct model
         config = checkpoint.get("config", {})
@@ -97,7 +129,6 @@ class EnformerWrapper(nn.Module):
 
         # Load weights
         model.load_state_dict(checkpoint["model_state_dict"], strict=strict)
-        model.to(device)
         model.eval()
 
         logger.info(f"Loaded model from {checkpoint_path}")
@@ -105,6 +136,126 @@ class EnformerWrapper(nn.Module):
         logger.info(f"  Val loss: {checkpoint.get('val_loss', 'unknown')}")
 
         return model
+
+    @classmethod
+    def from_pretrained(
+        cls,
+        model_name: str = "EleutherAI/enformer-official-rough",
+        targets_dir: str | Path = None,
+        use_tf_gamma: bool = True,
+    ):
+        """
+        Load pretrained Enformer model with target names from HuggingFace.
+
+        Args:
+            model_name: HuggingFace model identifier (default: EleutherAI/enformer-official-rough)
+            targets_dir: Directory containing targets_human.txt and targets_mouse.txt.
+                        If None, assumes data/ directory in repository root.
+            use_tf_gamma: Whether to use TensorFlow gamma positions
+
+        Returns:
+            EnformerWrapper instance with loaded pretrained weights
+
+        Example:
+            >>> wrapper = EnformerWrapper.from_pretrained()
+            >>> wrapper.target_names['human']  # List of human target names
+            >>> wrapper.target_names['mouse']  # List of mouse target names
+        """
+        from enformer_pytorch.modeling_enformer import from_pretrained as enformer_from_pretrained
+
+        # Load pretrained Enformer
+        logger.info(f"Loading pretrained Enformer model: {model_name}")
+        enformer_model = enformer_from_pretrained(model_name, use_tf_gamma=use_tf_gamma)
+        enformer_model.eval()
+
+        # Determine targets directory
+        if targets_dir is None:
+            # Assume it's in the repository structure: repo_root/data/
+            targets_dir = Path(__file__).parent.parent.parent / "data" / "enformer_targets"
+        else:
+            targets_dir = Path(targets_dir)
+
+        if not targets_dir.exists():
+            logger.warning(f"Targets directory not found: {targets_dir}")
+            logger.warning("Target names will not be loaded. Specify targets_dir if needed.")
+
+        # Load target names
+        target_names = {}
+        for species in ["human", "mouse"]:
+            target_file = targets_dir / f"targets_{species}.txt"
+            if target_file.exists():
+                target_names[species] = load_pretrained_target_names(target_file)
+                logger.info(f"Loaded {len(target_names[species])} {species} targets")
+            else:
+                logger.warning(f"Target file not found: {target_file}")
+
+        # Create wrapper instance without calling __init__
+        # This avoids recreating the model
+        wrapper = cls.__new__(cls)
+        nn.Module.__init__(wrapper)
+
+        wrapper.model = enformer_model
+        wrapper.output_heads = enformer_model.output_heads
+        wrapper.is_single_head = len(enformer_model.output_heads) == 1
+        wrapper.target_names = target_names
+
+        logger.debug("Successfully loaded pretrained Enformer")
+        logger.debug(f"  Output heads: {list(wrapper.output_heads.keys())}")
+        logger.debug(f"  Species with target names: {list(target_names.keys())}")
+
+        return wrapper
+
+    def get_finetuning_wrapper(self, num_tracks: int = None, species: str = None, **adapter_kwargs):
+        """
+        Wrap the Enformer model with HeadAdapterWrapper for fine-tuning.
+
+        This allows fine-tuning the model on new data while optionally
+        freezing the pretrained Enformer backbone.
+
+        Args:
+            num_tracks: Number of output tracks. If None, inferred from species.
+            species: Species to use for determining num_tracks ('human' or 'mouse').
+                    Only used if num_tracks is None.
+            **adapter_kwargs: Additional arguments for HeadAdapterWrapper:
+                - post_transformer_embed (bool): Use embeddings after transformer
+                - discrete_key_value_bottleneck (bool): Use discrete bottleneck
+                - bottleneck_num_memories (int): Number of memories for bottleneck
+                - bottleneck_num_codebooks (int): Number of codebooks
+                - bottleneck_decay (float): Decay rate for bottleneck
+                - output_activation: Activation function for output
+
+        Returns:
+            HeadAdapterWrapper instance ready for fine-tuning
+
+        Example:
+            >>> wrapper = EnformerWrapper.from_pretrained()
+            >>> # Fine-tune on human data
+            >>> finetuner = wrapper.get_finetuning_wrapper(species='human')
+            >>> # During training:
+            >>> loss = finetuner(seq, target=target, freeze_enformer=True)
+        """
+        from enformer_pytorch.finetune import HeadAdapterWrapper
+
+        # Determine num_tracks
+        if num_tracks is None:
+            if species is None:
+                raise ValueError(
+                    f"Must provide either num_tracks or species. Available species: {list(self.target_names.keys())}"
+                )
+            if species not in self.target_names:
+                raise ValueError(
+                    f"Species '{species}' not found in target_names. Available: {list(self.target_names.keys())}"
+                )
+            num_tracks = len(self.target_names[species])
+            logger.info(f"Using {num_tracks} tracks for species '{species}'")
+
+        # Create adapter wrapper
+        adapter = HeadAdapterWrapper(enformer=self.model, num_tracks=num_tracks, **adapter_kwargs)
+
+        logger.info(f"Created fine-tuning wrapper with {num_tracks} output tracks")
+        logger.info("  Use freeze_enformer=True during training to freeze backbone")
+
+        return adapter
 
     @staticmethod
     def _infer_output_heads(state_dict: dict) -> dict[str, int]:
@@ -133,9 +284,7 @@ def create_model(
     else:
         # check if all species in species_list are in target_names
         missing_species = set(species_list) - set(target_names.keys())
-        assert not missing_species, (
-            f"Species {missing_species} not found in target_names"
-        )
+        assert not missing_species, f"Species {missing_species} not found in target_names"
         output_heads = {species: len(target_names[species]) for species in species_list}
         logger.debug(f"Output heads for multi-species: {output_heads}")
 
