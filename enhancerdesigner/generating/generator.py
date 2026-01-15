@@ -26,9 +26,9 @@ class EnformerOracleWithPadding(torch.nn.Module):
         self,
         enformer,
         design_length: int,  # Length of sequence to optimize (e.g., 2048)
-        enformer_input_length: int = 196_608,  # Enformer's required input # should be in the model
-        bin_size: int = 128,  # Enformer's output bin size # should be in the model itself
-        target_length: int = 896,  # bins corresponding to output length # should be in the model itself
+        enformer_input_length: int = 196_608,  # Default Enformer input length (bp). TODO: derive from model if exposed.
+        bin_size: int = 128,  # Enformer output bin size (bp per bin).
+        target_length: int = 896,  # Number of output bins used for the design region.
         track_idx: int = 511,
         species: str = "human",
         reduce: str = "mean",
