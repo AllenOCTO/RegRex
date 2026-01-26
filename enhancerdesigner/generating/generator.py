@@ -197,25 +197,22 @@ class LedidiGenerator:
             y_bar = y_orig + self.target_improvement
         logger.info(f"Target prediction: {y_bar.item():.4f}")
 
-        logger.info(f"Running ledidi optimization on {design_length} bp sequence...")
-        result = ledidi(oracle, X, y_bar, **self.ledidi_params)
+        # Ensure return_history is enabled for logging
+        ledidi_params_with_history = self.ledidi_params.copy()
+        ledidi_params_with_history['return_history'] = True
 
-        # Handle result - ledidi
+        logger.info(f"Running ledidi optimization on {design_length} bp sequence...")
+        result = ledidi(oracle, X, y_bar, **ledidi_params_with_history)
+
+        # Handle result - ledidi (history is always returned now)
         if isinstance(result, list):
             # List format: check what's included based on params
-            if self.ledidi_params.get("return_designer", False) and self.ledidi_params.get("return_history", False):
+            if self.ledidi_params.get("return_designer", False):
                 X_bar, designers, history = result
-            elif self.ledidi_params.get("return_history", False):
-                X_bar, history = result
-            elif self.ledidi_params.get("return_designer", False):
-                X_bar, designers = result
-                history = None
             else:
-                # Shouldn't happen, but handle edge case
-                X_bar = result[0] if len(result) > 0 else result
-                history = None
+                X_bar, history = result
         else:
-            # Single tensor returned (no history, no designer)
+            # Single tensor returned (shouldn't happen since we force return_history)
             X_bar = result
             history = None
 
@@ -274,6 +271,31 @@ class LedidiGenerator:
         logger.info("Generation Summary:")
         logger.info(f"  Improvement: {improvements.item():.4f}")
 
+    def _log_optimization_history(self, history: dict[str, Any]):
+        """Log the complete optimization trajectory to wandb."""
+        import wandb
+
+        if not wandb.run or not history:
+            return
+
+        logger.info("Logging optimization history to W&B...")
+
+        # Log each iteration's metrics
+        for i, (input_loss, output_loss, total_loss) in enumerate(
+            zip(history["input_loss"], history["output_loss"], history["total_loss"])
+        ):
+            wandb.log(
+                {
+                    "ledidi/iteration": i + 1,
+                    "ledidi/input_loss": input_loss,
+                    "ledidi/output_loss": output_loss,
+                    "ledidi/total_loss": total_loss,
+                },
+                step=i + 1,
+            )
+
+        logger.info(f"Logged {len(history['input_loss'])} optimization steps")
+
     def log_results(self, results: dict[str, Any]):
         """Log results to wandb."""
         import wandb
@@ -284,28 +306,34 @@ class LedidiGenerator:
 
         logger.info("Logging results to W&B...")
 
-        # Log directly to wandb
-        wandb.log(
-            {
-                "design/improvement": results["improvements"].item(),
-                "design/original_prediction": results["original_predictions"].item(),
-                "design/designed_prediction": results["designed_predictions"].item(),
-                "design/target_prediction": results["target_predictions"].item(),
-                "design/design_length": results["model_info"]["design_length"],
-            }
-        )
-
-        # Log history
+        # Log optimization history throughout the process (step-by-step)
         if results["optimization_history"]:
-            history = results["optimization_history"]
-            if "input_loss" in history:
-                wandb.log(
-                    {
-                        "ledidi/final_input_loss": history["input_loss"][-1],
-                        "ledidi/final_output_loss": history["output_loss"][-1],
-                        "ledidi/final_total_loss": history["total_loss"][-1],
-                        "ledidi/num_iterations": len(history["input_loss"]),
-                    }
-                )
+            self._log_optimization_history(results["optimization_history"])
+
+        # Log summary metrics (final results)
+        history = results["optimization_history"]
+        summary_metrics = {
+            "design/improvement": results["improvements"].item(),
+            "design/original_prediction": results["original_predictions"].item(),
+            "design/designed_prediction": results["designed_predictions"].item(),
+            "design/target_prediction": results["target_predictions"].item(),
+            "design/design_length": results["model_info"]["design_length"],
+        }
+
+        # Add final history metrics if available
+        if history and "input_loss" in history:
+            summary_metrics.update(
+                {
+                    "ledidi/final_input_loss": history["input_loss"][-1],
+                    "ledidi/final_output_loss": history["output_loss"][-1],
+                    "ledidi/final_total_loss": history["total_loss"][-1],
+                    "ledidi/num_iterations": len(history["input_loss"]),
+                    "ledidi/initial_input_loss": history["input_loss"][0],
+                    "ledidi/initial_output_loss": history["output_loss"][0],
+                    "ledidi/initial_total_loss": history["total_loss"][0],
+                }
+            )
+
+        wandb.log(summary_metrics)
 
         logger.info("W&B logging complete")
