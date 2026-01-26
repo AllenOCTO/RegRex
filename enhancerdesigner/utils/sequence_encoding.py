@@ -91,7 +91,7 @@ def to_one_hot(idx: np.ndarray) -> np.ndarray:
     
     # N's (idx=4) remain [0,0,0,0]
     
-    # Padding dots (negative or > 4) become uniform
+    # Padding dots (periods) (negative or > 4) become uniform
     mask_pad = (idx > 4) | (idx < 0)
     oh[mask_pad] = 0.25
     
