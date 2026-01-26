@@ -53,7 +53,7 @@ def temp_config_dir():
                 "_target_": "tests.generating.test_generate_integration.MockEnformerModel",
             },
             "data": {
-                "_target_": "enhancerdesigner.generating.inputs.RandomSequenceProvider",
+                "_target_": "enhancerdesigner.data.generate_inputs.RandomSequenceProvider",
                 "length": 2048,
                 "random_state": 42,
             },
@@ -136,7 +136,7 @@ class TestGenerateMainFunction:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.generating.inputs.RandomSequenceProvider",
+                    "_target_": "enhancerdesigner.data.generate_inputs.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
@@ -160,7 +160,7 @@ class TestGenerateMainFunction:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.generating.inputs.RandomSequenceProvider",
+                    "_target_": "enhancerdesigner.data.generate_inputs.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
@@ -198,7 +198,7 @@ class TestConfigurationValidation:
         """Test that sequence provider can be instantiated from config."""
         cfg = OmegaConf.create(
             {
-                "_target_": "enhancerdesigner.generating.inputs.RandomSequenceProvider",
+                "_target_": "enhancerdesigner.data.generate_inputs.RandomSequenceProvider",
                 "length": 2048,
                 "random_state": 42,
             }
@@ -213,7 +213,7 @@ class TestConfigurationValidation:
     def test_generator_instantiation(self):
         """Test that generator can be instantiated from config."""
         from enhancerdesigner.generating.generator import LedidiGenerator
-        from enhancerdesigner.generating.inputs import RandomSequenceProvider
+        from enhancerdesigner.data.generate_inputs import RandomSequenceProvider
 
         # Test direct instantiation without OmegaConf (it doesn't support non-primitive objects)
         model = MockEnformerModel()
@@ -245,7 +245,7 @@ class TestEndToEndWorkflow:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.generating.inputs.RandomSequenceProvider",
+                    "_target_": "enhancerdesigner.data.generate_inputs.RandomSequenceProvider",
                     "length": 2048,
                     "random_state": 42,
                 },
@@ -280,7 +280,7 @@ class TestEndToEndWorkflow:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.generating.inputs.YamlSequenceProvider",
+                    "_target_": "enhancerdesigner.data.generate_inputs.YamlSequenceProvider",
                     "sequences": ["A" * 2048, "C" * 2048],
                 },
                 "generator": {
@@ -319,7 +319,7 @@ class TestLoggingAndOutput:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.generating.inputs.RandomSequenceProvider",
+                    "_target_": "enhancerdesigner.data.generate_inputs.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
@@ -353,7 +353,7 @@ class TestLoggingAndOutput:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.generating.inputs.RandomSequenceProvider",
+                    "_target_": "enhancerdesigner.data.generate_inputs.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
@@ -386,7 +386,7 @@ class TestEdgeCasesAndErrors:
             {
                 # Missing model
                 "data": {
-                    "_target_": "enhancerdesigner.generating.inputs.RandomSequenceProvider",
+                    "_target_": "enhancerdesigner.data.generate_inputs.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
@@ -427,7 +427,7 @@ class TestEdgeCasesAndErrors:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.generating.inputs.RandomSequenceProvider",
+                    "_target_": "enhancerdesigner.data.generate_inputs.RandomSequenceProvider",
                     "length": 2048,
                 },
                 # Missing generator
@@ -450,7 +450,7 @@ class TestEdgeCasesAndErrors:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.generating.inputs.RandomSequenceProvider",
+                    "_target_": "enhancerdesigner.data.generate_inputs.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
