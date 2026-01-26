@@ -91,7 +91,7 @@ class RandomSequenceProvider(SequenceProvider):
         pad_left = pad_total // 2
         pad_right = pad_total - pad_left
 
-        # Get one hot encoded N's (all zeros)
+        # Pad with N's, which encode to [0, 0, 0, 0] in the standard defined in sequence_encoding.py
         left_pad = torch.zeros(batch_size, 4, pad_left)
         right_pad = torch.zeros(batch_size, 4, pad_right)
 
