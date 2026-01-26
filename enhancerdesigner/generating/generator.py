@@ -8,11 +8,248 @@ design workflow using any model as an oracle and various sequence providers.
 from typing import Any
 
 import torch
-from ledidi import ledidi
+from ledidi import ledidi, Ledidi
 
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+class LedidiWithCallback(Ledidi):
+    """Extended Ledidi class with callback support for real-time logging."""
+    
+    def __init__(self, *args, callback=None, **kwargs):
+        """
+        Initialize Ledidi with optional callback.
+        
+        Args:
+            callback: Optional callable(iteration, input_loss, output_loss, total_loss)
+                     called after each optimization step.
+        """
+        super().__init__(*args, **kwargs)
+        self.callback = callback
+    
+    def fit_transform(self, X, y_bar):
+        """Apply the Ledidi procedure with callback support."""
+        optimizer = torch.optim.AdamW((self.weights,), lr=self.lr)
+        history = {'edits': [], 'input_loss': [], 'output_loss': [], 
+            'total_loss': [], 'batch_size': self.batch_size}
+
+        if self.input_mask is not None:
+            self.weights.requires_grad = False
+            self.weights[:, :, self.input_mask] = float("-inf")
+            self.weights[X.type(torch.bool)] = 0
+            self.weights.requires_grad = True
+        
+        inpainting_mask = X[0].sum(dim=0) == 1
+        y_hat = self.model(X)[:, self.target]
+        
+        n_iter_wo_improvement = 0
+        output_loss = self.output_loss(y_hat, y_bar).item()
+
+        best_input_loss = 0.0
+        best_output_loss = output_loss
+        best_total_loss = output_loss
+        best_sequence = X
+        best_weights = torch.clone(self.weights)
+        
+        X_ = X.expand(self.batch_size, *X.shape[1:])
+        y_bar = y_bar.expand(self.batch_size, *y_bar.shape[1:])
+        
+        import time
+        tic = time.time()
+        initial_tic = time.time()
+        if self.verbose:
+            print(("iter=I\tinput_loss=0.0\toutput_loss={:4.4}\t" +
+                "total_loss={:4.4}\ttime=0.0").format(output_loss, 
+                    best_total_loss))
+
+        for i in range(1, self.max_iter+1):
+            X_hat = self(X)
+            y_hat = self.model(X_hat)[:, self.target]
+            
+            input_loss = self.input_loss(X_hat[:, :, inpainting_mask], X_[:, :, inpainting_mask]) / (X_hat.shape[0] * 2)
+            output_loss = self.output_loss(y_hat, y_bar)
+            total_loss = output_loss + self.l * input_loss
+
+            optimizer.zero_grad()
+            total_loss.backward()
+            optimizer.step()
+
+            input_loss_val = input_loss.item()
+            output_loss_val = output_loss.item()
+            total_loss_val = total_loss.item()
+            
+            # Call callback for real-time logging
+            if self.callback is not None:
+                self.callback(i, input_loss_val, output_loss_val, total_loss_val)
+            
+            if self.verbose and i % self.report_iter == 0:
+                print(("iter={}\tinput_loss={:4.4}\toutput_loss={:4.4}\t" +
+                    "total_loss={:4.4}\ttime={:4.4}").format(i, input_loss_val, 
+                        output_loss_val, total_loss_val, time.time() - tic))
+            
+                tic = time.time()               
+
+            if self.return_history:
+                history['edits'].append(torch.where(X_hat != X_))
+                history['input_loss'].append(input_loss_val)
+                history['output_loss'].append(output_loss_val)
+                history['total_loss'].append(total_loss_val)
+
+            if total_loss_val < best_total_loss:
+                best_input_loss = input_loss_val
+                best_output_loss = output_loss_val
+                best_total_loss = total_loss_val
+
+                best_sequence = torch.clone(X_hat)
+                best_weights = torch.clone(self.weights)
+
+                n_iter_wo_improvement = 0
+            else:
+                n_iter_wo_improvement += 1
+                if n_iter_wo_improvement == self.early_stopping_iter:
+                    break
+
+        optimizer.zero_grad()
+        self.weights = torch.nn.Parameter(best_weights)
+
+        if self.verbose:
+            print(("iter=F\tinput_loss={:4.4}\toutput_loss={:4.4}\t" +
+                "total_loss={:4.4}\ttime={:4.4}").format(best_input_loss, 
+                    best_output_loss, best_total_loss, 
+                    time.time() - initial_tic))
+
+        if self.return_history:
+            return best_sequence, history
+        return best_sequence
+
+
+def ledidi_with_callback(model, X, y_bar, callback=None, **kwargs):
+    """
+    Wrapper around ledidi that uses LedidiWithCallback for real-time logging.
+    
+    Args:
+        callback: Optional callable(iteration, input_loss, output_loss, total_loss)
+    """
+    return_designer = kwargs.pop('return_designer', False)
+    return_history = kwargs.pop('return_history', False)
+    n_repeats = kwargs.pop('n_repeats', 1)
+    n_samples = kwargs.pop('n_samples', None)
+    device = kwargs.pop('device', 'cuda')
+    
+    if not isinstance(n_repeats, int) or n_repeats <= 0:
+        raise ValueError(f"n_repeats must be a positive integer, not `{n_repeats}`")
+    
+    if n_samples is not None and (not isinstance(n_samples, int) or n_samples <= 0):
+        raise ValueError(f"n_samples must be a positive integer, not `{n_samples}`")
+    
+    if not isinstance(y_bar, list):
+        y_bar = [y_bar]
+    
+    ny = len(y_bar)
+    
+    X = X.to(device)
+    X_bar = [[] for i in range(ny)]
+    designers = [[] for i in range(ny)]
+    histories = [[] for i in range(ny)]
+    
+    for i, y_bar_i in enumerate(y_bar):
+        y_bar_i = y_bar_i.to(device)
+        
+        for j in range(n_repeats):
+            designer = LedidiWithCallback(model, shape=X.shape[-2:], 
+                return_history=return_history, callback=callback, **kwargs).to(device)
+            X_bar_ = designer.fit_transform(X, y_bar_i)
+            
+            if return_history:
+                X_bar_, history = X_bar_
+                histories[i].append(history)
+            
+            designers[i].append(designer)
+            
+            if n_samples is not None:
+                n_iter = n_samples // designer.batch_size + 1
+                X_bar_ = torch.cat([designer(X) for _ in range(n_iter)], dim=0)[:n_samples]
+            
+            X_bar[i].append(X_bar_)
+        
+        X_bar[i] = torch.stack(X_bar[i])
+    
+    X_bar = torch.stack(X_bar)
+    
+    if n_repeats == 1:
+        X_bar = X_bar[:, 0]
+        designers = [d[0] for d in designers]
+        histories = None if not return_history else [h[0] for h in histories]
+    
+    if len(y_bar) == 1:
+        X_bar = X_bar[0]
+        designers = designers[0]
+        histories = None if not return_history else histories[0]
+    
+    ledidi_output = [X_bar]
+    
+    if return_designer:
+        ledidi_output.append(designers)
+    
+    if return_history:
+        ledidi_output.append(histories)
+    
+    return ledidi_output[0] if len(ledidi_output) == 1 else ledidi_output
+
+
+class LoggingWrapper(torch.nn.Module):
+    """Wrapper that logs oracle calls in real-time during optimization."""
+
+    def __init__(self, oracle, original_sequence, log_every_n=10, log_sequences=True):
+        super().__init__()
+        self.oracle = oracle
+        self.original_sequence = original_sequence
+        self.log_every_n = log_every_n
+        self.log_sequences = log_sequences
+        self.call_count = 0
+        self.iteration = 0
+        self.sequence_snapshots = []  # Store sequences at intervals
+        
+    def forward(self, x):
+        """Forward pass with logging."""
+        self.call_count += 1
+        
+        # Log periodically during optimization
+        if self.call_count % self.log_every_n == 0:
+            import wandb
+            if wandb.run:
+                with torch.no_grad():
+                    # Calculate number of edits from original
+                    batch_size = x.shape[0]
+                    orig_expanded = self.original_sequence.expand(batch_size, -1, -1)
+                    n_edits = (x.argmax(dim=1) != orig_expanded.argmax(dim=1)).float().sum(dim=1)
+                    
+                    # Get predictions
+                    y = self.oracle(x)
+                    
+                    # Log metrics
+                    wandb.log({
+                        "ledidi_realtime/call_count": self.call_count,
+                        "ledidi_realtime/mean_edits": n_edits.mean().item(),
+                        "ledidi_realtime/min_edits": n_edits.min().item(),
+                        "ledidi_realtime/max_edits": n_edits.max().item(),
+                        "ledidi_realtime/mean_prediction": y.mean().item(),
+                        "ledidi_realtime/std_prediction": y.std().item(),
+                    })
+                    
+                    # Store sequence snapshot (just the first in batch)
+                    if self.log_sequences:
+                        self.sequence_snapshots.append({
+                            "call_count": self.call_count,
+                            "sequence": x[0].detach().cpu().clone(),
+                            "prediction": y[0].item(),
+                            "n_edits": n_edits[0].item(),
+                        })
+        
+        # Always call oracle
+        return self.oracle(x)
 
 
 class EnformerOracleWithPadding(torch.nn.Module):
@@ -184,6 +421,17 @@ class LedidiGenerator:
             reduce="mean",
             padding_mode="random",
         )
+        
+        # Wrap oracle with logging for real-time tracking
+        import wandb
+        if wandb.run:
+            oracle = LoggingWrapper(
+                oracle=oracle,
+                original_sequence=X,
+                log_every_n=10,  # Log every 10 forward passes
+                log_sequences=True,
+            )
+            logger.info("Enabled real-time optimization logging")
 
         # Get original predictions (oracle handles padding)
         with torch.no_grad():
@@ -200,9 +448,21 @@ class LedidiGenerator:
         # Ensure return_history is enabled for logging
         ledidi_params_with_history = self.ledidi_params.copy()
         ledidi_params_with_history['return_history'] = True
+        
+        # Create callback for real-time loss logging
+        def loss_callback(iteration, input_loss, output_loss, total_loss):
+            """Callback to log losses in real-time during optimization."""
+            import wandb
+            if wandb.run:
+                wandb.log({
+                    "ledidi_realtime/iteration": iteration,
+                    "ledidi_realtime/input_loss": input_loss,
+                    "ledidi_realtime/output_loss": output_loss,
+                    "ledidi_realtime/total_loss": total_loss,
+                }, step=iteration)
 
         logger.info(f"Running ledidi optimization on {design_length} bp sequence...")
-        result = ledidi(oracle, X, y_bar, **ledidi_params_with_history)
+        result = ledidi_with_callback(oracle, X, y_bar, callback=loss_callback, **ledidi_params_with_history)
 
         # Handle result - ledidi (history is always returned now)
         if isinstance(result, list):
@@ -238,6 +498,12 @@ class LedidiGenerator:
 
         # Package results
         improvements = y_hat - y_orig
+        
+        # Extract sequence snapshots if logging wrapper was used
+        sequence_snapshots = None
+        if isinstance(oracle, LoggingWrapper):
+            sequence_snapshots = oracle.sequence_snapshots
+            logger.info(f"Captured {len(sequence_snapshots)} sequence snapshots during optimization")
 
         results = {
             "original_sequences": X,
@@ -247,6 +513,7 @@ class LedidiGenerator:
             "target_predictions": y_bar,
             "improvements": improvements,
             "optimization_history": history,
+            "sequence_snapshots": sequence_snapshots,
             "sequence_metadata": self.sequence_provider.get_metadata(),
             "model_info": {
                 "design_length": design_length,
@@ -296,6 +563,97 @@ class LedidiGenerator:
 
         logger.info(f"Logged {len(history['input_loss'])} optimization steps")
 
+    def _analyze_sequence_changes(self, original_seq, designed_seq, sequence_snapshots=None):
+        """Analyze which positions changed during optimization."""
+        import numpy as np
+        
+        # Convert to nucleotide indices
+        orig_indices = original_seq.argmax(dim=1).cpu().numpy()[0]  # [length]
+        designed_indices = designed_seq.argmax(dim=1).cpu().numpy()[0]  # [length]
+        
+        # Find changed positions
+        changed_mask = orig_indices != designed_indices
+        changed_positions = np.where(changed_mask)[0]
+        
+        # Nucleotide map
+        nt_map = {0: 'A', 1: 'C', 2: 'G', 3: 'T'}
+        
+        # Create change summary
+        changes = {
+            "n_changes": len(changed_positions),
+            "positions": changed_positions.tolist(),
+            "changes_per_position": changed_mask.astype(int).tolist(),
+        }
+        
+        # If we have snapshots, track mutation frequency across time
+        if sequence_snapshots:
+            mutation_frequency = np.zeros(len(orig_indices))
+            for snapshot in sequence_snapshots:
+                snap_indices = snapshot["sequence"].argmax(dim=0).cpu().numpy()
+                mutation_frequency += (snap_indices != orig_indices).astype(int)
+            
+            changes["mutation_frequency"] = mutation_frequency.tolist()
+            changes["most_mutated_positions"] = np.argsort(mutation_frequency)[-10:].tolist()
+        
+        return changes
+
+    def _log_sequence_analysis(self, results: dict[str, Any], sequence_snapshots=None):
+        """Log sequence change analysis and visualizations."""
+        import wandb
+        import numpy as np
+        
+        if not wandb.run:
+            return
+        
+        logger.info("Analyzing and logging sequence changes...")
+        
+        original_seq = results["original_sequences"]
+        designed_seq = results["designed_sequences"]
+        
+        # Analyze changes
+        changes = self._analyze_sequence_changes(original_seq, designed_seq, sequence_snapshots)
+        
+        # Log change statistics
+        wandb.log({
+            "sequence/n_changes": changes["n_changes"],
+            "sequence/percent_changed": 100 * changes["n_changes"] / len(changes["positions"]) if changes["positions"] else 0,
+        })
+        
+        # Log mutation frequency heatmap if available
+        if "mutation_frequency" in changes:
+            mutation_freq = np.array(changes["mutation_frequency"])
+            
+            # Create a simple visualization table
+            table_data = []
+            for pos in changes["most_mutated_positions"]:
+                table_data.append([pos, int(mutation_freq[pos])])
+            
+            if table_data:
+                wandb.log({
+                    "sequence/most_mutated_positions": wandb.Table(
+                        columns=["Position", "Mutation Count"],
+                        data=table_data
+                    )
+                })
+        
+        # Log sequence snapshots over time
+        if sequence_snapshots:
+            snapshot_data = []
+            for i, snapshot in enumerate(sequence_snapshots):
+                n_edits = snapshot["n_edits"]
+                prediction = snapshot["prediction"]
+                call_count = snapshot["call_count"]
+                snapshot_data.append([call_count, n_edits, prediction])
+            
+            if snapshot_data:
+                wandb.log({
+                    "sequence/evolution": wandb.Table(
+                        columns=["Call Count", "N Edits", "Prediction"],
+                        data=snapshot_data
+                    )
+                })
+                logger.info(f"Logged {len(snapshot_data)} sequence snapshots")
+
     def log_results(self, results: dict[str, Any]):
         """Log results to wandb."""
         import wandb
@@ -305,10 +663,9 @@ class LedidiGenerator:
             return
 
         logger.info("Logging results to W&B...")
-
-        # Log optimization history throughout the process (step-by-step)
-        if results["optimization_history"]:
-            self._log_optimization_history(results["optimization_history"])
+        
+        # Log sequence analysis and changes
+        self._log_sequence_analysis(results, results.get("sequence_snapshots"))
 
         # Log summary metrics (final results)
         history = results["optimization_history"]
