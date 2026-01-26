@@ -15,7 +15,7 @@ from tempfile import NamedTemporaryFile
 import pytest
 import torch
 
-from enhancerdesigner.generating.inputs import (
+from enhancerdesigner.data.generate_inputs import (
     FileSequenceProvider,
     RandomSequenceProvider,
     YamlSequenceProvider,

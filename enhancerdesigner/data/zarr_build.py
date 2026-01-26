@@ -15,15 +15,11 @@ from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
 from enhancerdesigner.utils.logger import setup_logger
+from enhancerdesigner.utils.sequence_encoding import seq_to_indices, to_one_hot
 
 logger = setup_logger(__name__, show_stats=False, level="DEBUG")
 
 logger.info("zarr_build starting...")
-
-# Use enformer-style encoding: A=0, C=1, G=2, T=3, N=4, .=special padding
-NUC2IDX = str.maketrans(
-    "ACGTNacgtn.", "0123401234/"
-)  # with the integer & substracktin ord('0') it becomes 0-4 and -1 for padding
 
 
 __all__ = [
@@ -108,36 +104,6 @@ def translate_chromosome_name(chrom: str, mapping: dict, try_variants: bool = Tr
 
     # No mapping found, return original
     return chrom
-
-
-def seq_to_indices(seq: str) -> np.ndarray:
-    """Convert sequence string to indices. '.' maps to -1 for special padding."""
-    return np.frombuffer(seq.translate(NUC2IDX).encode(), dtype=np.uint8).astype(np.int8) - ord("0")
-
-
-def to_one_hot(idx: np.ndarray) -> np.ndarray:
-    """
-    Convert indices to one-hot, enformer-style:
-    - A,C,G,T: standard one-hot [1,0,0,0], [0,1,0,0], etc.
-    - N (idx=4): [0,0,0,0]
-    - . (idx=5 or -1): [0.25,0.25,0.25,0.25] for padding
-
-
-    Returns [L,4] array
-    """
-    oh = np.zeros((len(idx), 4), dtype=np.float32)
-
-    # Standard bases (0-3)
-    mask_acgt = (idx >= 0) & (idx < 4)
-    oh[mask_acgt] = np.eye(4, dtype=np.float32)[idx[mask_acgt]]
-
-    # N's remain [0,0,0,0]
-
-    # Padding dots become uniform
-    mask_pad = (idx > 4) | (idx < 0)
-    oh[mask_pad] = 0.25
-
-    return oh
 
 
 def adjust_window_to_length(chrom: str, start: int, end: int, L: int, chrom_length: int):

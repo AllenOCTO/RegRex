@@ -18,7 +18,7 @@ from enhancerdesigner.generating.generator import (
     EnformerOracleWithPadding,
     LedidiGenerator,
 )
-from enhancerdesigner.generating.inputs import RandomSequenceProvider
+from enhancerdesigner.data.generate_inputs import RandomSequenceProvider
 
 
 class MockEnformer(nn.Module):
@@ -540,7 +540,7 @@ class TestIntegrationWithSequenceProviders:
     @patch("enhancerdesigner.generating.generator.ledidi")
     def test_with_yaml_provider(self, mock_ledidi):
         """Test generator with YamlSequenceProvider."""
-        from enhancerdesigner.generating.inputs import YamlSequenceProvider
+        from enhancerdesigner.data.generate_inputs import YamlSequenceProvider
 
         model = MockEnformer()
         sequences = ["A" * 2048, "C" * 2048]
