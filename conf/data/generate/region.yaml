@@ -1,4 +1,4 @@
-_target_: enhancerdesigner.generating.inputs.GenomicRegionProvider
+_target_: enhancerdesigner.data.generate_inputs.GenomicRegionProvider
 genome_version: hg38
 chr: 1
 start: 1000000
