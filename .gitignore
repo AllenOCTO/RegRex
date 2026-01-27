@@ -94,4 +94,6 @@ hydrarun
 docs/_build/
 site/
 
+# scratch, we should not commit this
 scratch.ipynb
+generated_sequences/
