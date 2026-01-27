@@ -1,21 +1,21 @@
 """
-DEPRECATED: This module has been moved to enhancerdesigner.data.generate_inputs
+DEPRECATED: This module has been moved to enhancerdesigner.data.sequences
 
 This file provides backward compatibility. Please update your imports to:
-    from enhancerdesigner.data.generate_inputs import ...
+    from enhancerdesigner.data.sequences import ...
 """
 
 import warnings
 
 warnings.warn(
     "enhancerdesigner.generating.inputs is deprecated. "
-    "Please use enhancerdesigner.data.generate_inputs instead.",
+    "Please use enhancerdesigner.data.sequences instead.",
     DeprecationWarning,
     stacklevel=2
 )
 
 # Re-export for backward compatibility
-from enhancerdesigner.data.generate_inputs import (  # noqa: F401, E402
+from enhancerdesigner.data.sequences import (  # noqa: F401, E402
     FileSequenceProvider,
     GenomicRegionProvider,
     RandomSequenceProvider,

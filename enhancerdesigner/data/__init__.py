@@ -1,6 +1,6 @@
 """Data preparation & data loading tools."""
 
-from .generate_inputs import (
+from .sequences import (
     FileSequenceProvider,
     GenomicRegionProvider,
     RandomSequenceProvider,

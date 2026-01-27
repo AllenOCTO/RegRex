@@ -14,7 +14,7 @@ import pytest
 import torch
 import torch.nn as nn
 
-from enhancerdesigner.data.generate_inputs import RandomSequenceProvider
+from enhancerdesigner.data.sequences import RandomSequenceProvider
 from enhancerdesigner.generating.generator import (
     EnformerOracleWithPadding,
     LedidiGenerator,
@@ -54,7 +54,7 @@ class TestEnformerOracleWithPadding:
         )
 
         assert oracle.design_length == 2048
-        assert oracle.enformer_input_length == 196_608
+        assert oracle.model_input_length == 196_608
         assert oracle.track_idx == 511
         assert oracle.reduce == "mean"
         assert oracle.species == "human"
@@ -63,24 +63,28 @@ class TestEnformerOracleWithPadding:
     def test_design_length_adjustment(self):
         """Test that design_length is adjusted to multiple of bin_size."""
         enformer = MockEnformer()
-        # 2050 should be adjusted to 2048 (multiple of 128)
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2050, bin_size=128)
+        # 2050 rounds up to 2176 (ceiling(2050/128) = 17 bins, 17 * 128 = 2176)
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2050)
 
-        assert oracle.design_length == 2048
+        assert oracle.design_length == 2176  # Rounded up to multiple of 128
+        
+        # Test that already-aligned length is not changed
+        oracle2 = EnformerOracleWithPadding(enformer=enformer, design_length=2048)
+        assert oracle2.design_length == 2048
 
     def test_design_length_too_large(self):
         """Test error when design_length exceeds maximum."""
         enformer = MockEnformer()
-        # Max should be 896 * 128 = 114,688
-        with pytest.raises(ValueError, match="Design length .* exceeds max"):
-            EnformerOracleWithPadding(enformer=enformer, design_length=120_000, target_length=896, bin_size=128)
+        # Max should be 196608 (the input length)
+        with pytest.raises(ValueError, match="exceeds target length"):
+            EnformerOracleWithPadding(enformer=enformer, design_length=200_000)
 
     def test_padding_calculation(self):
         """Test that padding is calculated correctly."""
         enformer = MockEnformer()
         design_length = 2048
         oracle = EnformerOracleWithPadding(
-            enformer=enformer, design_length=design_length, enformer_input_length=196_608
+            enformer=enformer, design_length=design_length
         )
 
         total_pad = 196_608 - 2048
@@ -95,7 +99,7 @@ class TestEnformerOracleWithPadding:
         """Test random padding mode generates valid DNA."""
         enformer = MockEnformer()
         oracle = EnformerOracleWithPadding(
-            enformer=enformer, design_length=2048, padding_mode="random", enformer_input_length=196_608
+            enformer=enformer, design_length=2048, padding_mode="random"
         )
 
         x = torch.randn(2, 4, 2048)
@@ -111,7 +115,7 @@ class TestEnformerOracleWithPadding:
         """Test zero padding mode."""
         enformer = MockEnformer()
         oracle = EnformerOracleWithPadding(
-            enformer=enformer, design_length=2048, padding_mode="zero", enformer_input_length=196_608
+            enformer=enformer, design_length=2048, padding_mode="N"
         )
 
         x = torch.randn(2, 4, 2048)
@@ -156,7 +160,7 @@ class TestEnformerOracleWithPadding:
         """Test that correct bins are extracted from output."""
         enformer = MockEnformer()
         design_length = 2048
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=design_length, target_length=896)
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=design_length)
 
         design_bins = design_length // 128  # 16 bins
         center_bin = 896 // 2  # 448
@@ -540,7 +544,7 @@ class TestIntegrationWithSequenceProviders:
     @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
     def test_with_yaml_provider(self, mock_ledidi_with_callback):
         """Test generator with YamlSequenceProvider."""
-        from enhancerdesigner.data.generate_inputs import YamlSequenceProvider
+        from enhancerdesigner.data.sequences import YamlSequenceProvider
 
         model = MockEnformer()
         sequences = ["A" * 2048, "C" * 2048]
@@ -581,7 +585,7 @@ class TestOracleRealExecution:
     def test_oracle_padding_execution(self):
         """Test that padding is actually executed."""
         enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, padding_mode="zero")
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, padding_mode="N")
 
         # Create sequence
         x = torch.zeros(1, 4, 2048)

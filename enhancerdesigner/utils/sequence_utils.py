@@ -1,0 +1,429 @@
+"""
+Sequence padding and manipulation utilities.
+
+This module provides functions for padding sequences to match model input requirements,
+with support for different padding modes (random, N-padding, genomic).
+"""
+
+import torch
+from pyfaidx import Fasta
+
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+
+def calculate_padding(
+    sequence_length: int,
+    target_length: int,
+    bin_size: int,
+    align_to_bins: bool = True,
+) -> tuple[int, int, int]:
+    """
+    Calculate padding needed to extend a sequence to target length.
+
+    The function ensures that:
+    1. The sequence_length is adjusted UP to be divisible by bin_size (so it maps to whole bins)
+    2. If align_to_bins=True, padding is adjusted so the sequence region aligns with bin boundaries
+       in the model output. This ensures clean extraction of signal corresponding to the sequence.
+
+    Args:
+        sequence_length: Length of the sequence to be analyzed
+        target_length: Required input length for the model
+        bin_size: Size of output bins (for divisibility check and alignment)
+        align_to_bins: If True, ensure left_pad is divisible by bin_size so sequence
+                      region starts at a bin boundary
+
+    Returns:
+        Tuple of (adjusted_sequence_length, left_pad, right_pad)
+            - adjusted_sequence_length: sequence_length rounded UP to nearest multiple of bin_size
+            - left_pad: number of bases to pad on the left (divisible by bin_size if align_to_bins=True)
+            - right_pad: number of bases to pad on the right
+
+    Raises:
+        ValueError: If sequence_length exceeds target_length
+    """
+    # Adjust sequence length UP to nearest multiple of bin_size (ceiling division)
+    adjusted_sequence_length = ((sequence_length + bin_size - 1) // bin_size) * bin_size
+
+    if adjusted_sequence_length != sequence_length:
+        logger.warning(
+            f"Adjusted sequence length from {sequence_length} to {adjusted_sequence_length} bp "
+            f"to be divisible by bin_size={bin_size}. The region will be padded by "
+            f"{adjusted_sequence_length - sequence_length} bp total."
+        )
+
+    # Check max sequence length
+    if adjusted_sequence_length > target_length:
+        raise ValueError(
+            f"Sequence length {adjusted_sequence_length} exceeds target length {target_length}"
+        )
+
+    # Calculate symmetric padding
+    total_pad = target_length - adjusted_sequence_length
+    left_pad = total_pad // 2
+    right_pad = total_pad - left_pad
+
+    # Adjust padding to align with bin boundaries if requested
+    if align_to_bins and bin_size > 1:
+        # Make left_pad divisible by bin_size
+        left_pad_aligned = (left_pad // bin_size) * bin_size
+        # Adjust right_pad to maintain total_pad
+        right_pad = total_pad - left_pad_aligned
+        
+        if left_pad != left_pad_aligned:
+            logger.info(
+                f"Adjusted left padding from {left_pad} to {left_pad_aligned} bp "
+                f"to align sequence region with bin boundaries"
+            )
+        
+        left_pad = left_pad_aligned
+
+    return adjusted_sequence_length, left_pad, right_pad
+
+
+def calculate_output_bins(sequence_length: int, bin_size: int) -> tuple[int, int, int]:
+    """
+    Calculate which output bins correspond to the sequence region.
+
+    Args:
+        sequence_length: Length of the sequence region in bp
+        bin_size: Size of each output bin in bp
+
+    Returns:
+        Tuple of (sequence_length_bins, bin_start, bin_end)
+            - sequence_length_bins: number of bins covering the sequence region
+            - bin_start: index of first bin covering sequence region
+            - bin_end: index after last bin covering sequence region
+    """
+    sequence_length_bins = sequence_length // bin_size
+
+    # Assuming the sequence region is centered in the output
+    # For standard Enformer: 896 total bins, sequence region centered
+    # This needs to be computed based on model's output_bins
+    # For now, we'll return the sequence_length_bins and let the caller
+    # compute the centering based on their model's output_bins
+    return sequence_length_bins, 0, sequence_length_bins
+
+def pad_sequence(
+    seq: torch.Tensor,
+    left_pad: int,
+    right_pad: int,
+    mode: str = "random",
+    genome: Fasta | None = None,
+    chrom: str | None = None,
+    start: int | None = None,
+    end: int | None = None,
+    chrom_length: int | None = None,
+) -> torch.Tensor:
+    """
+    Pad a sequence tensor to a target length.
+
+    Args:
+        seq: Input sequence tensor [B, 4, L] (channels-first one-hot)
+        left_pad: Number of bases to pad on the left
+        right_pad: Number of bases to pad on the right
+        mode: Padding mode - 'random', 'N', or 'genomic'
+        genome: Fasta object for genomic padding mode (required if mode='genomic')
+        chrom: Chromosome name for genomic padding (required if mode='genomic')
+        start: Start position of sequence in genome (required if mode='genomic')
+        end: End position of sequence in genome (required if mode='genomic')
+        chrom_length: Length of chromosome (required if mode='genomic')
+
+    Returns:
+        Padded sequence tensor [B, target_length, 4] (channels-last)
+
+    Raises:
+        ValueError: If genomic mode is requested but required parameters are missing
+    """
+    batch_size = seq.shape[0]
+    device = seq.device
+
+    if mode == "random":
+        # Random DNA one-hot padding
+        left_padding = torch.nn.functional.one_hot(
+            torch.randint(0, 4, (batch_size, left_pad), device=device),
+            num_classes=4,
+        ).float()
+        right_padding = torch.nn.functional.one_hot(
+            torch.randint(0, 4, (batch_size, right_pad), device=device),
+            num_classes=4,
+        ).float()
+
+    elif mode == "N":
+        # N padding (ambiguous base = all zeros in one-hot)
+        left_padding = torch.zeros(batch_size, left_pad, 4, device=device)
+        right_padding = torch.zeros(batch_size, right_pad, 4, device=device)
+
+    elif mode == "genomic":
+        # Extract flanking sequence from genome
+        if genome is None or chrom is None or start is None or end is None:
+            raise ValueError(
+                "Genomic padding mode requires genome, chrom, start, and end parameters"
+            )
+
+        from enhancerdesigner.utils.sequence_encoding import seq_to_indices, to_one_hot
+
+        # Determine padding characters based on chromosome boundaries
+        # Following zarr_build.py logic:
+        # - Use '.' padding at chromosome ends (when there's enough chromosome)
+        # - Use 'N' padding when chromosome is too short
+        use_n_padding = (
+            chrom_length is not None
+            and start == 0
+            and end == chrom_length
+            and (left_pad > 0 or right_pad > 0)
+        )
+        pad_char = "N" if use_n_padding else "."
+
+        # Extract left flanking sequence
+        if left_pad > 0:
+            left_start = max(0, start - left_pad)
+            left_seq = str(genome[chrom][left_start:start].seq)
+            # Pad if we hit chromosome start
+            if len(left_seq) < left_pad:
+                left_seq = pad_char * (left_pad - len(left_seq)) + left_seq
+            left_indices = seq_to_indices(left_seq)
+            left_onehot = to_one_hot(left_indices)  # numpy [L, 4]
+            left_padding = torch.from_numpy(left_onehot).unsqueeze(0).expand(batch_size, -1, -1).float()
+            left_padding = left_padding.to(device)
+        else:
+            left_padding = torch.zeros(batch_size, 0, 4, device=device)
+
+        # Extract right flanking sequence
+        if right_pad > 0:
+            right_end = end + right_pad
+            if chrom_length is not None:
+                right_end = min(right_end, chrom_length)
+            right_seq = str(genome[chrom][end:right_end].seq)
+            # Pad if we hit chromosome end
+            if len(right_seq) < right_pad:
+                right_seq = right_seq + pad_char * (right_pad - len(right_seq))
+            right_indices = seq_to_indices(right_seq)
+            right_onehot = to_one_hot(right_indices)  # numpy [L, 4]
+            right_padding = torch.from_numpy(right_onehot).unsqueeze(0).expand(batch_size, -1, -1).float()
+            right_padding = right_padding.to(device)
+        else:
+            right_padding = torch.zeros(batch_size, 0, 4, device=device)
+
+    else:
+        raise ValueError(f"Unknown padding mode: {mode}. Use 'random', 'N', or 'genomic'.")
+
+    # Convert input from [B, 4, L] to [B, L, 4]
+    seq_transposed = seq.permute(0, 2, 1)
+
+    # Concatenate: [padding | design_seq | padding]
+    padded_seq = torch.cat([left_padding, seq_transposed, right_padding], dim=1)
+
+    return padded_seq
+
+
+def adjust_sequence_to_length(
+    chrom: str,
+    start: int,
+    end: int,
+    target_length: int,
+    chrom_length: int,
+) -> tuple[int, int, int, int, bool]:
+    """
+    Adjust genomic coordinates to exactly match target length.
+
+    This function mirrors the logic from zarr_build.py's adjust_window_to_length.
+    It extends or crops a genomic window to match the required length, handling
+    chromosome boundaries appropriately.
+
+    Args:
+        chrom: Chromosome name
+        start: Start position (0-based)
+        end: End position (0-based, exclusive)
+        target_length: Required length
+        chrom_length: Total chromosome length
+
+    Returns:
+        Tuple of (new_start, new_end, left_pad, right_pad, success)
+            - new_start: Adjusted start position
+            - new_end: Adjusted end position
+            - left_pad: Number of bases to pad on left (if needed)
+            - right_pad: Number of bases to pad on right (if needed)
+            - success: False if window cannot be properly created
+    """
+    current_length = end - start
+
+    # If already correct length, return as-is
+    if current_length == target_length:
+        return start, end, 0, 0, True
+
+    # Calculate center of current window
+    center = (start + end) // 2
+
+    # Calculate desired start and end centered on current window
+    half_L = target_length // 2
+    new_start = center - half_L
+    new_end = new_start + target_length
+
+    left_pad = 0
+    right_pad = 0
+
+    # Check if we go beyond chromosome boundaries
+    if new_start < 0:
+        # Need left padding
+        left_pad = -new_start
+        new_start = 0
+
+        # Adjust end to ensure we have exactly target_length positions
+        available_bases = chrom_length - new_start
+        if available_bases < target_length - left_pad:
+            right_pad = target_length - left_pad - available_bases
+            new_end = chrom_length
+        else:
+            new_end = new_start + (target_length - left_pad)
+
+    elif new_end > chrom_length:
+        # Need right padding
+        right_pad = new_end - chrom_length
+        new_end = chrom_length
+
+        # Adjust start to ensure we have exactly target_length positions
+        available_bases = new_end - 0
+        if available_bases < target_length - right_pad:
+            left_pad = target_length - right_pad - available_bases
+            new_start = 0
+        else:
+            new_start = new_end - (target_length - right_pad)
+
+    # Final validation
+    actual_length = (new_end - new_start) + left_pad + right_pad
+    if actual_length != target_length:
+        logger.warning(
+            f"Window {chrom}:{start}-{end} adjustment failed: "
+            f"got length {actual_length}, expected {target_length}"
+        )
+        return start, end, 0, 0, False
+
+    return new_start, new_end, left_pad, right_pad, True
+
+
+def validate_bin_divisibility(length: int, bin_size: int, name: str = "sequence") -> None:
+    """
+    Validate that a length is divisible by bin_size.
+
+    Args:
+        length: Length to validate
+        bin_size: Required divisor
+        name: Name of the quantity being validated (for error messages)
+
+    Raises:
+        ValueError: If length is not divisible by bin_size
+    """
+    if length % bin_size != 0:
+        raise ValueError(
+            f"{name} length {length} is not divisible by bin_size {bin_size}. "
+            f"Use calculate_padding() to adjust the design length."
+        )
+
+
+def extract_sequence_signal(
+    model_output: torch.Tensor,
+    metadata: dict,
+    bin_size: int,
+) -> torch.Tensor:
+    """
+    Extract model predictions corresponding to the sequence (original) region.
+    
+    This function uses metadata from get_sequence() to crop the model output
+    to only include predictions for the original region of interest, excluding
+    padding regions.
+    
+    Args:
+        model_output: Model predictions [B, output_bins, tracks] or [B, output_bins]
+        metadata: Metadata dict from GenomicRegionProvider.get_sequence() containing:
+                 - 'left_pad': number of bases padded on left
+                 - 'original_length': length of original region in bp
+        bin_size: Size of each output bin in base pairs
+    
+    Returns:
+        Cropped output tensor [B, sequence_bins, tracks] or [B, sequence_bins]
+        containing only predictions for the sequence region
+    
+    Examples:
+        >>> seq, metadata = seq_provider.get_sequence(region, sequence_length=model.input_length)
+        >>> outputs = model(seq)["human"]  # [1, 896, 5313]
+        >>> sequence_signal = extract_sequence_signal(outputs, metadata, model.bin_size)
+        >>> # sequence_signal shape: [1, sequence_bins, 5313] where sequence_bins = original_length // bin_size
+    """
+    # Calculate which bins correspond to the sequence region
+    # The sequence region starts at 'left_pad' bp and ends at 'left_pad + original_length' bp
+    left_pad = metadata.get('left_pad', 0)
+    original_length = metadata['original_length']
+    
+    # Convert bp positions to bin indices
+    # Note: We need to handle partial bins - if the sequence region doesn't start/end
+    # exactly on a bin boundary, we include the partial bin
+    bin_start = left_pad // bin_size
+    bin_end = (left_pad + original_length + bin_size - 1) // bin_size  # Ceiling division
+    
+    # Ensure we don't exceed model output dimensions
+    if bin_end > model_output.shape[1]:
+        logger.warning(
+            f"Calculated bin_end ({bin_end}) exceeds model output bins ({model_output.shape[1]}). "
+            f"Clamping to model output size."
+        )
+        bin_end = model_output.shape[1]
+    
+    # Extract sequence bins
+    sequence_output = model_output[:, bin_start:bin_end]
+    
+    logger.debug(
+        f"Extracted sequence signal: bins [{bin_start}:{bin_end}] "
+        f"from total {model_output.shape[1]} bins "
+        f"(original region: {original_length} bp, left_pad: {left_pad} bp)"
+    )
+    
+    return sequence_output
+
+
+# Keep backward compatibility alias
+extract_design_signal = extract_sequence_signal
+
+
+def compute_output_bin_mapping(
+    metadata: dict,
+    bin_size: int,
+    model_output_bins: int,
+) -> dict:
+    """
+    Compute detailed mapping between input sequence positions and output bins.
+    
+    This is useful for understanding exactly how your sequence maps to the model output,
+    especially when debugging or visualizing results.
+    
+    Args:
+        metadata: Metadata dict from GenomicRegionProvider.get_sequence()
+        bin_size: Size of each output bin in base pairs
+        model_output_bins: Total number of bins in model output
+    
+    Returns:
+        Dict containing:
+            - 'design_bin_start': First bin index covering design region
+            - 'design_bin_end': Last bin index covering design region (exclusive)
+            - 'design_bins_count': Number of bins covering design region
+            - 'design_bp_start': Start of design region in input (bp)
+            - 'design_bp_end': End of design region in input (bp)
+            - 'total_bins': Total number of output bins
+            - 'bin_size': Bin size in bp
+    """
+    left_pad = metadata.get('left_pad', 0)
+    original_length = metadata['original_length']
+    
+    bin_start = left_pad // bin_size
+    bin_end = (left_pad + original_length + bin_size - 1) // bin_size
+    
+    return {
+        'design_bin_start': bin_start,
+        'design_bin_end': bin_end,
+        'design_bins_count': bin_end - bin_start,
+        'design_bp_start': left_pad,
+        'design_bp_end': left_pad + original_length,
+        'total_bins': model_output_bins,
+        'bin_size': bin_size,
+    }

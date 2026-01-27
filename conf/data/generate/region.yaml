@@ -1,5 +1,5 @@
-_target_: enhancerdesigner.data.generate_inputs.GenomicRegionProvider
-genome_version: hg38
-chr: 1
+_target_: enhancerdesigner.data.sequences.GenomicRegionProvider
+genome_path: ???
+chr: chr1
 start: 1000000
 end: 1002000
