@@ -30,22 +30,11 @@ The API is organized into five main modules:
 **Generation:**
 
 - [`LedidiGenerator`](generating.md#enhancerdesigner.generating.generator.LedidiGenerator): LEDIDI sequence generator
-- [`RandomSequenceProvider`](generating.md#enhancerdesigner.data.generate_inputs.RandomSequenceProvider): Random sequence provider
+- [Sequence Providers](generating.md): Random, file-based, and genomic region providers
 
 **Utilities:**
 
-- [`one_hot_encode`](utils.md#enhancerdesigner.utils.sequence_encoding.one_hot_encode): Encode DNA sequences
-- [`one_hot_decode`](utils.md#enhancerdesigner.utils.sequence_encoding.one_hot_decode): Decode one-hot tensors
-
-### Common Functions
-
-**Pretrained Models:**
-
-- [`load_pretrained_enformer`](models.md#enhancerdesigner.models.enformer.load_pretrained_enformer): Load pretrained Enformer from HuggingFace
-
-**Data Loading:**
-
-- [`create_dataloader`](data.md#enhancerdesigner.data.zarr_dataset.create_dataloader): Create PyTorch DataLoader
+- [Sequence Encoding Functions](utils.md): DNA encoding/decoding utilities
 
 ## Module Structure
 

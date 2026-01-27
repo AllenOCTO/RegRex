@@ -1,4 +1,4 @@
-# Using Pretrained Models
+# Pretrained Models
 
 This guide is under development. Check back soon!
 
@@ -10,4 +10,4 @@ This guide is under development. Check back soon!
 
 ## Coming Soon
 
-Detailed documentation for Using Pretrained Models will be added in future updates.
+Detailed documentation for Pretrained Models will be added in future updates.

@@ -1,4 +1,4 @@
-# Multi-Species Training
+# Multi Species
 
 This guide is under development. Check back soon!
 
@@ -10,4 +10,4 @@ This guide is under development. Check back soon!
 
 ## Coming Soon
 
-Detailed documentation for Multi-Species Training will be added in future updates.
+Detailed documentation for Multi Species will be added in future updates.

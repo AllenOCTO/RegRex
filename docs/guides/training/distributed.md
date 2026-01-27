@@ -1,4 +1,4 @@
-# Distributed Training
+# Distributed
 
 This guide is under development. Check back soon!
 
@@ -10,4 +10,4 @@ This guide is under development. Check back soon!
 
 ## Coming Soon
 
-Detailed documentation for Distributed Training will be added in future updates.
+Detailed documentation for Distributed will be added in future updates.

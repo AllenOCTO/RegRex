@@ -1,4 +1,4 @@
-# LEDIDI Basics
+# Ledidi Basics
 
 This guide is under development. Check back soon!
 
@@ -10,4 +10,4 @@ This guide is under development. Check back soon!
 
 ## Coming Soon
 
-Detailed documentation for LEDIDI Basics will be added in future updates.
+Detailed documentation for Ledidi Basics will be added in future updates.

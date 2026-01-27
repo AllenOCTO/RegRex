@@ -1,4 +1,4 @@
-# Optimization Tuning
+# Optimization
 
 This guide is under development. Check back soon!
 
@@ -10,4 +10,4 @@ This guide is under development. Check back soon!
 
 ## Coming Soon
 
-Detailed documentation for Optimization Tuning will be added in future updates.
+Detailed documentation for Optimization will be added in future updates.

@@ -1,4 +1,4 @@
-# Single-Species Training
+# Single Species
 
 This guide is under development. Check back soon!
 
@@ -10,4 +10,4 @@ This guide is under development. Check back soon!
 
 ## Coming Soon
 
-Detailed documentation for Single-Species Training will be added in future updates.
+Detailed documentation for Single Species will be added in future updates.
