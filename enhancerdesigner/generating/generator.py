@@ -558,11 +558,103 @@ class LedidiGenerator:
 
         logger.info("Generation complete!")
         logger.info(f"  Improvement: {improvements.item():.4f}")
+        
+        # Save sequences to disk
+        save_paths = self._save_sequences(results, output_dir="generated_sequences")
+        results["save_paths"] = save_paths
 
         return results
 
     def _compute_target(self, y_orig: torch.Tensor, target_indices=None) -> torch.Tensor:
         return y_orig + self.target_improvement
+
+    def _one_hot_to_sequence(self, one_hot_tensor: torch.Tensor) -> str:
+        """Convert one-hot encoded tensor to nucleotide string.
+        
+        Args:
+            one_hot_tensor: [4, length] or [1, 4, length] tensor
+            
+        Returns:
+            Nucleotide sequence string
+        """
+        if one_hot_tensor.dim() == 3:
+            one_hot_tensor = one_hot_tensor[0]  # Remove batch dimension
+        
+        nt_map = {0: 'A', 1: 'C', 2: 'G', 3: 'T'}
+        indices = one_hot_tensor.argmax(dim=0).cpu().numpy()
+        return ''.join(nt_map[idx] for idx in indices)
+    
+    def _save_sequences(self, results: dict[str, Any], output_dir: str = "."):
+        """Save designed sequences to simple text files.
+        
+        Args:
+            results: Results dictionary from generate()
+            output_dir: Directory to save sequences (default: current directory)
+        """
+        from pathlib import Path
+        
+        output_path = Path(output_dir)
+        output_path.mkdir(parents=True, exist_ok=True)
+        
+        logger.info(f"Saving sequences to {output_path}...")
+        
+        # Convert sequences to strings
+        original_seq = self._one_hot_to_sequence(results["original_sequences"])
+        designed_seq = self._one_hot_to_sequence(results["designed_sequences"])
+        
+        # Save original sequence
+        original_path = output_path / "original_sequence.txt"
+        with open(original_path, 'w') as f:
+            f.write(f"# Original Sequence (prediction: {results['original_predictions'].item():.4f})\n")
+            f.write(original_seq + "\n")
+        
+        logger.info(f"Saved original sequence to {original_path}")
+        
+        # Save designed sequence
+        designed_path = output_path / "designed_sequence.txt"
+        with open(designed_path, 'w') as f:
+            f.write(f"# Designed Sequence\n")
+            f.write(f"# Prediction: {results['designed_predictions'].item():.4f}\n")
+            f.write(f"# Target: {results['target_predictions'].item():.4f}\n")
+            f.write(f"# Improvement: {results['improvements'].item():.4f}\n")
+            f.write(designed_seq + "\n")
+        
+        logger.info(f"Saved designed sequence to {designed_path}")
+        
+        # Save sequence evolution if snapshots available
+        if results.get("sequence_snapshots"):
+            evolution_path = output_path / "sequence_evolution.txt"
+            with open(evolution_path, 'w') as f:
+                f.write("# Sequence Evolution Throughout Optimization\n")
+                f.write("# Format: [call_count] [n_edits] [prediction] sequence\n\n")
+                
+                for snapshot in results["sequence_snapshots"]:
+                    seq = self._one_hot_to_sequence(snapshot["sequence"])
+                    f.write(f"[{snapshot['call_count']}] ")
+                    f.write(f"[edits: {int(snapshot['n_edits'])}] ")
+                    f.write(f"[pred: {snapshot['prediction']:.4f}] ")
+                    f.write(seq + "\n")
+            
+            logger.info(f"Saved {len(results['sequence_snapshots'])} sequence snapshots to {evolution_path}")
+        
+        # Also save as FASTA for convenience
+        fasta_path = output_path / "sequences.fasta"
+        with open(fasta_path, 'w') as f:
+            f.write(f">original | prediction={results['original_predictions'].item():.4f}\n")
+            f.write(original_seq + "\n")
+            f.write(f">designed | prediction={results['designed_predictions'].item():.4f} | ")
+            f.write(f"improvement={results['improvements'].item():.4f}\n")
+            f.write(designed_seq + "\n")
+        
+        logger.info(f"Saved FASTA to {fasta_path}")
+        logger.info("Sequence saving complete!")
+        
+        return {
+            "original": str(original_path),
+            "designed": str(designed_path),
+            "fasta": str(fasta_path),
+            "evolution": str(output_path / "sequence_evolution.txt") if results.get("sequence_snapshots") else None,
+        }
 
     def _log_summary_stats(self, results: dict[str, Any]):
         improvements = results["improvements"]
@@ -688,6 +780,7 @@ class LedidiGenerator:
     def log_results(self, results: dict[str, Any]):
         """Log results to wandb."""
         import wandb
+        import os
 
         if not wandb.run:  # Check if wandb is initialized
             logger.info("W&B not initialized, skipping logging")
@@ -723,5 +816,17 @@ class LedidiGenerator:
             )
 
         wandb.log(summary_metrics)
+
+        # Log saved files as artifacts if available
+        if results.get("save_paths"):
+            try:
+                artifact = wandb.Artifact("designed_sequences", type="sequences")
+                for file_type, file_path in results["save_paths"].items():
+                    if os.path.exists(file_path):
+                        artifact.add_file(file_path)
+                wandb.log_artifact(artifact)
+                logger.info("Uploaded sequence files as W&B artifacts")
+            except Exception as e:
+                logger.warning(f"Could not upload artifacts to W&B: {e}")
 
         logger.info("W&B logging complete")
