@@ -61,6 +61,9 @@ class EnformerWrapper(nn.Module):
         heads: int = 8,
         dropout_rate: float = 0.4,
         use_checkpointing: bool = False,
+        input_length: int | None = None,
+        bin_size: int | None = None,
+        output_bins: int | None = None,
         **enformer_kwargs,
     ):
         super().__init__()
@@ -68,6 +71,30 @@ class EnformerWrapper(nn.Module):
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
         self.target_names = None  # to be set later
+
+        # Extract model specifications with backward compatibility
+        if input_length is not None:
+            self._input_length = input_length
+        else:
+            # Backward compatibility: compute from dim
+            dim_divisible_by = enformer_kwargs.get('dim_divisible_by', 128)
+            self._input_length = dim * dim_divisible_by
+            logger.warning(
+                f"Using deprecated dim-based computation for input_length: {self._input_length}. "
+                f"Add 'input_length: {self._input_length}' to model config."
+            )
+
+        self._bin_size = bin_size if bin_size is not None else 128
+        self._output_bins = output_bins if output_bins is not None else 896
+
+        # Validate consistency
+        if input_length is not None and bin_size is not None:
+            expected_dim = input_length // bin_size
+            if dim != expected_dim:
+                logger.warning(
+                    f"Model config inconsistency: dim={dim} but input_length//bin_size={expected_dim}. "
+                    f"Using input_length={input_length} as source of truth."
+                )
 
         self.model = Enformer.from_hparams(
             dim=dim,
@@ -83,16 +110,57 @@ class EnformerWrapper(nn.Module):
         """
         Unified interface for single/multi-species training.
 
+        Args:
+            seq: Input sequence tensor [B, L, 4] where L should match input_length
+
         Returns:
             Single-species: [B, T, F] tensor
             Multi-species: dict[species, [B, T, F]]
         """
+        # Validate input size
+        if seq.dim() == 3 and seq.size(1) != self._input_length:
+            raise ValueError(
+                f"Input sequence length {seq.size(1)} does not match model's expected "
+                f"input_length {self._input_length}. Use padding utilities from "
+                f"enhancerdesigner.utils.sequence_utils to adjust sequence length."
+            )
+
         output = self.model(seq)
 
         if self.is_single_head:
             return next(iter(output.values()))
 
         return output
+
+    @property
+    def input_length(self) -> int:
+        """Input sequence length in base pairs."""
+        return self._input_length
+
+    @property
+    def bin_size(self) -> int:
+        """Number of base pairs per output bin."""
+        return self._bin_size
+
+    @property
+    def output_bins(self) -> int:
+        """Number of output bins (temporal dimension)."""
+        return self._output_bins
+
+    @property
+    def output_length_bp(self) -> int:
+        """Output region length in base pairs (central region of input)."""
+        return self._output_bins * self._bin_size
+
+    @property
+    def receptive_field(self) -> int:
+        """
+        Receptive field size in base pairs.
+        
+        For Enformer with default settings, this is approximately the full input length
+        since the model uses global attention patterns.
+        """
+        return self._input_length
 
     @classmethod
     def from_checkpoint(
@@ -199,9 +267,15 @@ class EnformerWrapper(nn.Module):
         wrapper.is_single_head = len(enformer_model.output_heads) == 1
         wrapper.target_names = target_names
 
+        # Set fixed architecture specs for pretrained Enformer
+        wrapper._input_length = 196_608
+        wrapper._bin_size = 128
+        wrapper._output_bins = 896
+
         logger.debug("Successfully loaded pretrained Enformer")
         logger.debug(f"  Output heads: {list(wrapper.output_heads.keys())}")
         logger.debug(f"  Species with target names: {list(target_names.keys())}")
+        logger.debug(f"  Model specs: input_length={wrapper._input_length}, bin_size={wrapper._bin_size}, output_bins={wrapper._output_bins}")
 
         return wrapper
 

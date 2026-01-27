@@ -71,7 +71,8 @@ class LedidiWithCallback(Ledidi):
             X_hat = self(X)
             y_hat = self.model(X_hat)[:, self.target]
 
-            input_loss = self.input_loss(X_hat[:, :, inpainting_mask], X_[:, :, inpainting_mask]) / (X_hat.shape[0] * 2)
+            # by default input_loss = torch.nn.L1Loss(reduction='sum')
+            input_loss = self.input_loss(X_hat[:, :, inpainting_mask], X_[:, :, inpainting_mask]) / (X_hat.shape[0] * 2) 
             output_loss = self.output_loss(y_hat, y_bar)
             total_loss = output_loss + self.l * input_loss
 
@@ -265,56 +266,64 @@ class EnformerOracleWithPadding(torch.nn.Module):
     Oracle that takes SHORT sequence, pads it, runs Enformer, extracts signal.
 
     This ensures ledidi only optimizes the central region, not the padding.
+    Uses model specifications and shared padding utilities.
     """
 
     def __init__(
         self,
         enformer,
         design_length: int,  # Length of sequence to optimize (e.g., 2048)
-        enformer_input_length: int = 196_608,  # Default Enformer input length (bp). TODO: derive from model if exposed.
-        bin_size: int = 128,  # Enformer output bin size (bp per bin).
-        target_length: int = 896,  # Number of output bins used for the design region.
         track_idx: int = 511,
         species: str = "human",
         reduce: str = "mean",
-        padding_mode: str = "random",  # 'random' or 'zero'
+        padding_mode: str = "random",  # 'random', 'N', or 'genomic'
         use_multi_gpu: bool = True,  # Enable DataParallel if multiple GPUs available
     ):
         super().__init__()
+        from enhancerdesigner.utils.sequence_utils import calculate_padding
+
         self.enformer = enformer
         self.use_multi_gpu = use_multi_gpu
 
-        # make design length closest to multiple of 128
-        old_design_length = design_length
-        design_length = (design_length // bin_size) * bin_size
-        if design_length != old_design_length:
+        # Get model specifications
+        if not hasattr(enformer, 'input_length'):
             logger.warning(
-                f"Adjusted design length from {old_design_length} to {design_length} to be multiple of {bin_size}"
+                "Model does not expose input_length, bin_size, output_bins properties. "
+                "Using default Enformer values (196608, 128, 896)."
             )
-        # max design length check (although too generous since this is too big?)
-        if design_length > target_length * bin_size:
-            raise ValueError(f"Design length {design_length} exceeds max {target_length * bin_size} bp")
+            model_input_length = 196_608
+            model_bin_size = 128
+            model_output_bins = 896
+        else:
+            model_input_length = enformer.input_length
+            model_bin_size = enformer.bin_size
+            model_output_bins = enformer.output_bins
 
-        design_length_bins = design_length // bin_size
-        # Calculate central bins corresponding to design region
-        center_bin = target_length // 2
+        # Calculate padding and adjust design length
+        adjusted_design_length, left_pad, right_pad = calculate_padding(
+            design_length, model_input_length, model_bin_size
+        )
+
+        self.design_length = adjusted_design_length
+        self.model_input_length = model_input_length
+        self.bin_size = model_bin_size
+        self.left_pad = left_pad
+        self.right_pad = right_pad
+
+        # Calculate which output bins correspond to design region
+        design_length_bins = adjusted_design_length // model_bin_size
+        center_bin = model_output_bins // 2
         self.bin_start = center_bin - (design_length_bins // 2)
         self.bin_end = self.bin_start + design_length_bins
 
-        self.design_length = design_length
-        self.enformer_input_length = enformer_input_length
         self.track_idx = track_idx
         self.species = species
         self.reduce = reduce
         self.padding_mode = padding_mode
 
-        # Calculate padding needed
-        self.total_pad = enformer_input_length - design_length
-        self.left_pad = self.total_pad // 2
-        self.right_pad = self.total_pad - self.left_pad
-
-        logger.info(f"Oracle will optimize {design_length} bp sequence")
-        logger.info(f"Padding: {self.left_pad} bp left, {self.right_pad} bp right")
+        logger.info(f"Oracle will optimize {adjusted_design_length} bp sequence")
+        logger.info(f"Padding: {left_pad} bp left, {right_pad} bp right")
+        logger.info(f"Output bins: {self.bin_start} to {self.bin_end} (of {model_output_bins})")
 
         self.enformer.eval()
         for param in self.enformer.parameters():
@@ -338,33 +347,23 @@ class EnformerOracleWithPadding(torch.nn.Module):
 
     def _pad_sequence(self, x):
         """
-        Pad short sequence to Enformer input length.
+        Pad short sequence to model input length.
 
         Args:
             x: [B, 4, design_length] - short sequence to optimize
 
         Returns:
-            x_padded: [B, enformer_input_length, 4] - padded sequence
+            x_padded: [B, model_input_length, 4] - padded sequence
         """
-        batch_size = x.shape[0]
-        device = x.device
+        from enhancerdesigner.utils.sequence_utils import pad_sequence
 
-        if self.padding_mode == "random":
-            # Random DNA padding
-            left_padding = torch.nn.functional.one_hot(
-                torch.randint(0, 4, (batch_size, self.left_pad), device=device), num_classes=4
-            ).float()
-
-            right_padding = torch.nn.functional.one_hot(
-                torch.randint(0, 4, (batch_size, self.right_pad), device=device), num_classes=4
-            ).float()
-        else:  # zero padding
-            left_padding = torch.zeros(batch_size, self.left_pad, 4, device=device)
-            right_padding = torch.zeros(batch_size, self.right_pad, 4, device=device)
-
-        x_transposed = x.permute(0, 2, 1)  # [B, design_length, 4]
-        # Concatenate: [padding | design_seq | padding]
-        x_padded = torch.cat([left_padding, x_transposed, right_padding], dim=1)
+        # Use shared padding utility
+        x_padded = pad_sequence(
+            x,
+            self.left_pad,
+            self.right_pad,
+            mode=self.padding_mode,
+        )
         x_padded.requires_grad_(True)
         return x_padded
 
@@ -378,14 +377,14 @@ class EnformerOracleWithPadding(torch.nn.Module):
         Returns:
             y: [B, 1] - prediction for central region
         """
-        # Pad to full Enformer input length
-        x_padded = self._pad_sequence(x)  # [B, 196608, 4]
+        # Pad to full model input length
+        x_padded = self._pad_sequence(x)  # [B, model_input_length, 4]
 
         # Run Enformer
-        out = self.enformer(x_padded)[self.species]  # [B, 896, 5313]
+        out = self.enformer(x_padded)[self.species]  # [B, output_bins, tracks]
 
         # Extract signal from central bins corresponding to design region
-        y = out[:, self.bin_start : self.bin_end, self.track_idx]  # [B, bins_window]
+        y = out[:, self.bin_start : self.bin_end, self.track_idx]  # [B, design_bins]
 
         # Reduce
         if self.reduce == "mean":

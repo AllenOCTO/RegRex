@@ -240,28 +240,226 @@ class YamlSequenceProvider(SequenceProvider):
 
 
 class GenomicRegionProvider(SequenceProvider):
-    """Extract sequences from genomic coordinates (future implementation)."""
+    """
+    Extract sequences from genomic coordinates with automatic padding.
 
-    def __init__(self, genome_version: str = "hg38", regions: list[dict] | None = None):
+    This provider loads sequences from a genome FASTA file and supports
+    automatic padding to match model input requirements.
+    """
+
+    def __init__(
+        self,
+        genome_path: str,
+        regions: list[dict] | None = None,
+        default_padding: str = "genomic",
+        sequence_length: int | None = None,
+        bin_size: int | None = None,
+    ):
         """
         Initialize genomic region provider.
 
         Args:
-            genome_version: Genome assembly version
-            regions: List of genomic regions with chr, start, end
+            genome_path: Path to genome FASTA file
+            regions: List of genomic regions with 'chrom', 'start', 'end' keys
+            default_padding: Default padding mode ('genomic', 'random', or 'N')
+            sequence_length: Target sequence length (for automatic padding)
+            bin_size: Bin size for divisibility validation
         """
-        self.genome_version = genome_version
-        self.regions = regions or []
+        from pyfaidx import Fasta
 
-        # For now, this is a placeholder
-        raise NotImplementedError(
-            "GenomicRegionProvider not yet implemented. Use RandomSequenceProvider or FileSequenceProvider instead."
+        self.genome_path = genome_path
+        self.genome = Fasta(genome_path)
+        self.regions = regions or []
+        self.default_padding = default_padding
+        self.sequence_length = sequence_length
+        self.bin_size = bin_size
+        self.current_index = 0
+
+        # Build chromosome length dict
+        self.chrom_lengths = {chrom_name: len(self.genome[chrom_name]) for chrom_name in self.genome.keys()}
+
+        logger.info(f"Initialized GenomicRegionProvider with {len(self.regions)} regions from {genome_path}")
+
+    def _translate_chrom_name(self, chrom: str) -> str:
+        """
+        Translate chromosome name, handling chr/nochr variants.
+
+        Args:
+            chrom: Chromosome name
+
+        Returns:
+            Translated chromosome name that exists in the genome
+        """
+        # Direct match
+        if chrom in self.chrom_lengths:
+            return chrom
+
+        # Try chr/nochr variants
+        if chrom.startswith("chr"):
+            alt = chrom[3:]
+            if alt in self.chrom_lengths:
+                return alt
+        else:
+            alt = f"chr{chrom}"
+            if alt in self.chrom_lengths:
+                return alt
+
+        # No match found
+        raise ValueError(
+            f"Chromosome '{chrom}' not found in genome. "
+            f"Available: {list(self.chrom_lengths.keys())[:10]}..."
         )
 
+    def get_sequence(
+        self,
+        region: dict,
+        sequence_length: int | None = None,
+        padding_type: str | None = None,
+        bin_size: int | None = None,
+    ) -> tuple[torch.Tensor, dict]:
+        """
+        Get sequence for a specific region with optional padding.
+
+        Args:
+            region: Dict with 'chrom', 'start', 'end' keys
+            sequence_length: Target length (uses self.sequence_length if None)
+            padding_type: Padding mode (uses self.default_padding if None)
+            bin_size: Bin size for validation (uses self.bin_size if None)
+
+        Returns:
+            Tuple of (one_hot_tensor, metadata_dict)
+                - one_hot_tensor: [1, 4, length] one-hot encoded sequence
+                - metadata_dict: Information about the sequence and padding
+        """
+        from enhancerdesigner.utils.sequence_encoding import seq_to_indices, to_one_hot
+        from enhancerdesigner.utils.sequence_utils import adjust_sequence_to_length, pad_sequence
+
+        chrom = region["chrom"]
+        start = region["start"]
+        end = region["end"]
+
+        # Translate chromosome name
+        actual_chrom = self._translate_chrom_name(chrom)
+        chrom_length = self.chrom_lengths[actual_chrom]
+
+        # Use defaults if not specified
+        target_length = sequence_length or self.sequence_length
+        padding = padding_type or self.default_padding
+        bin_sz = bin_size or self.bin_size
+
+        metadata = {
+            "original_chrom": chrom,
+            "actual_chrom": actual_chrom,
+            "original_start": start,
+            "original_end": end,
+            "original_length": end - start,
+        }
+
+        # If target_length specified and different from current length, adjust
+        if target_length is not None and (end - start) != target_length:
+            # Adjust coordinates and calculate padding
+            new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
+                actual_chrom, start, end, target_length, chrom_length
+            )
+
+            if not success:
+                raise ValueError(
+                    f"Could not adjust region {chrom}:{start}-{end} to length {target_length}"
+                )
+
+            # Extract sequence from genome
+            seq_str = str(self.genome[actual_chrom][new_start:new_end].seq)
+            seq_indices = seq_to_indices(seq_str)
+            seq_onehot = to_one_hot(seq_indices)  # [L, 4]
+            seq_tensor = seq_onehot.unsqueeze(0).permute(0, 2, 1)  # [1, 4, L]
+
+            # Apply padding
+            if left_pad > 0 or right_pad > 0:
+                seq_padded = pad_sequence(
+                    seq_tensor,
+                    left_pad,
+                    right_pad,
+                    mode=padding,
+                    genome=self.genome,
+                    chrom=actual_chrom,
+                    start=new_start,
+                    end=new_end,
+                    chrom_length=chrom_length,
+                )
+                # Convert back to channels-first for consistency
+                seq_tensor = seq_padded.permute(0, 2, 1)  # [1, L, 4] -> [1, 4, L]
+
+            metadata.update(
+                {
+                    "adjusted_start": new_start,
+                    "adjusted_end": new_end,
+                    "left_pad": left_pad,
+                    "right_pad": right_pad,
+                    "design_start": left_pad,  # Start of original region in padded sequence
+                    "design_end": left_pad + (end - start),  # End of original region
+                    "final_length": seq_tensor.shape[2],
+                    "padding_mode": padding,
+                }
+            )
+        else:
+            # No padding needed, extract directly
+            seq_str = str(self.genome[actual_chrom][start:end].seq)
+            seq_indices = seq_to_indices(seq_str)
+            seq_onehot = to_one_hot(seq_indices)
+            seq_tensor = seq_onehot.unsqueeze(0).permute(0, 2, 1)  # [1, 4, L]
+
+            metadata.update(
+                {
+                    "adjusted_start": start,
+                    "adjusted_end": end,
+                    "left_pad": 0,
+                    "right_pad": 0,
+                    "design_start": 0,
+                    "design_end": end - start,
+                    "final_length": seq_tensor.shape[2],
+                    "padding_mode": "none",
+                }
+            )
+
+        # Validate bin divisibility if required
+        if bin_sz is not None and seq_tensor.shape[2] % bin_sz != 0:
+            logger.warning(
+                f"Sequence length {seq_tensor.shape[2]} is not divisible by bin_size {bin_sz}"
+            )
+
+        return seq_tensor, metadata
+
     def get_sequences(self, batch_size: int = 1) -> torch.Tensor:
-        """Extract sequences from genomic coordinates."""
-        raise NotImplementedError
+        """
+        Get a batch of sequences from stored regions.
+
+        Args:
+            batch_size: Number of sequences to return
+
+        Returns:
+            Tensor of shape [batch_size, 4, length]
+        """
+        if not self.regions:
+            raise ValueError("No regions provided. Use get_sequence() with explicit region dict.")
+
+        sequences = []
+        for i in range(batch_size):
+            region_idx = (self.current_index + i) % len(self.regions)
+            region = self.regions[region_idx]
+            seq_tensor, _ = self.get_sequence(region)
+            sequences.append(seq_tensor.squeeze(0))
+
+        self.current_index = (self.current_index + batch_size) % len(self.regions)
+        return torch.stack(sequences)
 
     def get_metadata(self) -> dict:
         """Return metadata about genomic regions."""
-        return {"source": "genomic", "genome_version": self.genome_version, "num_regions": len(self.regions)}
+        return {
+            "source": "genomic",
+            "genome_path": self.genome_path,
+            "num_regions": len(self.regions),
+            "default_padding": self.default_padding,
+            "sequence_length": self.sequence_length,
+            "bin_size": self.bin_size,
+        }
+
