@@ -212,6 +212,10 @@ class LoggingWrapper(torch.nn.Module):
         self.iteration = 0
         self.sequence_snapshots = []  # Store sequences at intervals
         
+        # Check if oracle uses DataParallel
+        self.is_data_parallel = isinstance(oracle, torch.nn.DataParallel) or \
+                                (hasattr(oracle, 'enformer') and isinstance(oracle.enformer, torch.nn.DataParallel))
+        
     def forward(self, x):
         """Forward pass with logging."""
         self.call_count += 1
@@ -270,9 +274,11 @@ class EnformerOracleWithPadding(torch.nn.Module):
         species: str = "human",
         reduce: str = "mean",
         padding_mode: str = "random",  # 'random' or 'zero'
+        use_multi_gpu: bool = True,  # Enable DataParallel if multiple GPUs available
     ):
         super().__init__()
         self.enformer = enformer
+        self.use_multi_gpu = use_multi_gpu
 
         # make design length closest to multiple of 128
         old_design_length = design_length
@@ -313,6 +319,16 @@ class EnformerOracleWithPadding(torch.nn.Module):
         if hasattr(self.enformer, "model") and hasattr(self.enformer.model, "use_checkpointing"):
             self.enformer.model.use_checkpointing = True
             logger.info("Enabled gradient checkpointing")
+        
+        # Enable multi-GPU support if available
+        if self.use_multi_gpu and torch.cuda.device_count() > 1:
+            logger.info(f"Using {torch.cuda.device_count()} GPUs with DataParallel")
+            self.enformer = torch.nn.DataParallel(self.enformer)
+            self.is_data_parallel = True
+        else:
+            self.is_data_parallel = False
+            if torch.cuda.is_available():
+                logger.info(f"Using single GPU: {torch.cuda.get_device_name(0)}")
 
     def _pad_sequence(self, x):
         """
@@ -405,6 +421,21 @@ class LedidiGenerator:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.model = self.model.to(device)
         self.model.eval()
+        
+        # Log GPU info
+        if torch.cuda.is_available():
+            n_gpus = torch.cuda.device_count()
+            logger.info(f"Available GPUs: {n_gpus}")
+            if n_gpus > 1:
+                logger.info("Multi-GPU support will be enabled for oracle")
+                # Suggest batch size for multi-GPU
+                current_batch_size = self.ledidi_params.get('batch_size', 16)
+                if current_batch_size < n_gpus * 8:
+                    suggested_batch_size = n_gpus * 16
+                    logger.warning(
+                        f"Current batch_size ({current_batch_size}) may be too small for {n_gpus} GPUs. "
+                        f"Consider increasing to {suggested_batch_size} for better GPU utilization."
+                    )
 
         X = self.sequence_provider.get_sequences(1)  # [1, 4, design_length]
         X = X.to(device)
