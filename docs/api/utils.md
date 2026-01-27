@@ -1,59 +1,35 @@
 # Utils Module
 
-Utility functions and helpers.
+Utility functions and helpers for sequence encoding and processing.
 
 ## Overview
 
 The `utils` module provides:
 
 - DNA sequence encoding/decoding
+- One-hot encoding for PyTorch and NumPy
+- Sequence validation
 - Logging configuration
-- Version management
-- Visualization utilities
 
 ## Sequence Encoding
 
-### One-Hot Encoding
+### Key Functions
 
-::: enhancerdesigner.utils.sequence_encoding.one_hot_encode
-    options:
-      show_root_heading: true
-      heading_level: 3
+- **`seq_to_one_hot_numpy(seq)`**: Convert DNA sequence to one-hot NumPy array
+- **`seq_to_one_hot_torch(seq)`**: Convert DNA sequence to one-hot PyTorch tensor
+- **`one_hot_to_seq_torch(one_hot)`**: Convert one-hot tensor back to DNA sequence
+- **`seq_to_indices(seq)`**: Convert DNA to integer indices (A=0, C=1, G=2, T=3)
+- **`indices_to_seq(indices)`**: Convert integer indices back to DNA
 
-### One-Hot Decoding
+### Encoding Scheme
 
-::: enhancerdesigner.utils.sequence_encoding.one_hot_decode
-    options:
-      show_root_heading: true
-      heading_level: 3
-
-### Integer Encoding
-
-::: enhancerdesigner.utils.sequence_encoding.integer_encode
-    options:
-      show_root_heading: true
-      heading_level: 3
-
-### Integer Decoding
-
-::: enhancerdesigner.utils.sequence_encoding.integer_decode
-    options:
-      show_root_heading: true
-      heading_level: 3
-
-## Logging
-
-::: enhancerdesigner.utils.logger.setup_logger
-    options:
-      show_root_heading: true
-      heading_level: 3
-
-## Versioning
-
-::: enhancerdesigner.utils.versioning
-    options:
-      show_root_heading: true
-      heading_level: 3
+| Base | Index | One-Hot |
+|------|-------|---------|
+| A    | 0     | [1,0,0,0] |
+| C    | 1     | [0,1,0,0] |
+| G    | 2     | [0,0,1,0] |
+| T    | 3     | [0,0,0,1] |
+| N    | 4     | [0,0,0,0] |
 
 ## Usage Examples
 
@@ -61,43 +37,42 @@ The `utils` module provides:
 
 ```python
 from enhancerdesigner.utils.sequence_encoding import (
-    one_hot_encode,
-    one_hot_decode,
-    integer_encode,
-    integer_decode,
+    seq_to_one_hot_torch,
+    one_hot_to_seq_torch,
+    seq_to_indices,
+    indices_to_seq,
 )
 import torch
 
 # DNA sequence
 sequence = "ATCGATCG"
 
-# One-hot encode
-one_hot = one_hot_encode(sequence)
-print(one_hot.shape)  # [8, 4]
-
-# With batch dimension
-one_hot_batch = one_hot_encode(sequence, expand_dims=True)
-print(one_hot_batch.shape)  # [1, 8, 4]
+# One-hot encode to PyTorch tensor
+one_hot = seq_to_one_hot_torch(sequence)  # [4, 8] with channels_first=True
+print(one_hot.shape)
 
 # Decode back
-decoded = one_hot_decode(one_hot)
+decoded = one_hot_to_seq_torch(one_hot)
 print(decoded)  # "ATCGATCG"
 
 # Integer encoding (A=0, C=1, G=2, T=3)
-integers = integer_encode(sequence)
-print(integers)  # tensor([0, 3, 1, 2, 0, 3, 1, 2])
+import numpy as np
+indices = seq_to_indices(sequence)
+print(indices)  # array([0, 3, 1, 2, 0, 3, 1, 2])
 
 # Decode integers
-decoded_int = integer_decode(integers)
+decoded_int = indices_to_seq(indices)
 print(decoded_int)  # "ATCGATCG"
 ```
 
 ### Handling Ambiguous Bases
 
 ```python
+from enhancerdesigner.utils.sequence_encoding import seq_to_one_hot_torch
+
 # Ambiguous base 'N' is encoded as all zeros
 sequence_with_n = "ATNGC"
-encoded = one_hot_encode(sequence_with_n)
+encoded = seq_to_one_hot_torch(sequence_with_n)
 
 # A=[1,0,0,0], T=[0,0,0,1], N=[0,0,0,0], G=[0,0,1,0], C=[0,1,0,0]
 print(encoded)
@@ -106,42 +81,21 @@ print(encoded)
 ### Batch Processing
 
 ```python
+from enhancerdesigner.utils.sequence_encoding import seq_to_one_hot_torch, one_hot_to_seq_torch
 import torch
 
 # Encode multiple sequences
 sequences = ["ATCG", "GCTA", "TGCA"]
 
 # Encode each and stack
-encoded_list = [one_hot_encode(seq) for seq in sequences]
+encoded_list = [seq_to_one_hot_torch(seq, channels_first=False) for seq in sequences]
 batch = torch.stack(encoded_list, dim=0)
 print(batch.shape)  # [3, 4, 4]
 
 # Decode batch
 for i in range(batch.shape[0]):
-    decoded = one_hot_decode(batch[i])
+    decoded = one_hot_to_seq_torch(batch[i], channels_first=False)
     print(f"Sequence {i+1}: {decoded}")
-```
-
-### Using with Models
-
-```python
-from enhancerdesigner.models.enformer import load_pretrained_enformer
-from enhancerdesigner.utils.sequence_encoding import one_hot_encode
-import torch
-
-# Load model
-model = load_pretrained_enformer()
-model.eval()
-
-# Prepare sequence
-sequence = "ATCG" * 49152  # 196,608 bp
-encoded = one_hot_encode(sequence, expand_dims=True)  # [1, 196608, 4]
-
-# Make prediction
-with torch.no_grad():
-    predictions = model(encoded)
-
-print(f"Predictions shape: {predictions.shape}")
 ```
 
 ### Reverse Complement
@@ -200,24 +154,29 @@ print(f"GC content: {gc:.1f}%")  # 50.0%
 ### Incorrect Dimensions
 
 ```python
+from enhancerdesigner.utils.sequence_encoding import seq_to_one_hot_torch
+
 # Wrong: sequence as string directly to model
 sequence = "ATCG"
 # model(sequence)  # Error!
 
 # Correct: encode first
-encoded = one_hot_encode(sequence, expand_dims=True)
+encoded = seq_to_one_hot_torch(sequence).unsqueeze(0)  # Add batch dimension
 predictions = model(encoded)  # Works!
 ```
 
 ### Case Sensitivity
 
 ```python
+from enhancerdesigner.utils.sequence_encoding import seq_to_one_hot_torch
+import torch
+
 # Encoding is case-insensitive
 seq_upper = "ATCG"
 seq_lower = "atcg"
 
-encoded_upper = one_hot_encode(seq_upper)
-encoded_lower = one_hot_encode(seq_lower)
+encoded_upper = seq_to_one_hot_torch(seq_upper)
+encoded_lower = seq_to_one_hot_torch(seq_lower)
 
 print(torch.all(encoded_upper == encoded_lower))  # True
 ```
@@ -225,9 +184,11 @@ print(torch.all(encoded_upper == encoded_lower))  # True
 ### Invalid Characters
 
 ```python
+from enhancerdesigner.utils.sequence_encoding import seq_to_one_hot_torch
+
 # Invalid characters are treated as 'N' (all zeros)
 sequence_with_invalid = "ATCGXYZ"
-encoded = one_hot_encode(sequence_with_invalid)
+encoded = seq_to_one_hot_torch(sequence_with_invalid)
 
 # X, Y, Z will be encoded as [0, 0, 0, 0]
 ```
