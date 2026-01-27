@@ -89,3 +89,7 @@ hydrarun
 
 # Include toy dataset fixtures
 !tests/fixtures/toy_dataset/**
+
+# compiled docs
+docs/_build/
+site/
