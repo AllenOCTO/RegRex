@@ -199,7 +199,7 @@ class EnformerWrapper(nn.Module):
             >>> predictions, info = model.predict_on_sequence(seq, metadata, species="human")
             >>> # predictions shape: [1, design_bins, 5313]
         """
-        from enhancerdesigner.utils.sequence_utils import extract_design_signal, compute_output_bin_mapping
+        from enhancerdesigner.utils.sequence_utils import extract_sequence_signal, compute_output_bin_mapping
         
         # Run model
         output = self.forward(seq)
@@ -211,7 +211,7 @@ class EnformerWrapper(nn.Module):
                 if extract_design:
                     extracted = {}
                     for sp, sp_output in output.items():
-                        extracted[sp] = extract_design_signal(sp_output, metadata, self._bin_size)
+                        extracted[sp] = extract_sequence_signal(sp_output, metadata, self._bin_size)
                     output = extracted
             else:
                 # Return specific species
@@ -221,11 +221,11 @@ class EnformerWrapper(nn.Module):
                     )
                 output = output[species]
                 if extract_design:
-                    output = extract_design_signal(output, metadata, self._bin_size)
+                    output = extract_sequence_signal(output, metadata, self._bin_size)
         else:
             # Single-species output
             if extract_design:
-                output = extract_design_signal(output, metadata, self._bin_size)
+                output = extract_sequence_signal(output, metadata, self._bin_size)
         
         # Compute bin mapping info
         bin_info = compute_output_bin_mapping(metadata, self._bin_size, self._output_bins)

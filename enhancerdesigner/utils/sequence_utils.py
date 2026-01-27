@@ -14,53 +14,53 @@ logger = setup_logger(__name__)
 
 
 def calculate_padding(
-    design_length: int,
+    sequence_length: int,
     target_length: int,
     bin_size: int,
     align_to_bins: bool = True,
 ) -> tuple[int, int, int]:
     """
-    Calculate padding needed to extend a design sequence to target length.
+    Calculate padding needed to extend a sequence to target length.
 
     The function ensures that:
-    1. The design_length is adjusted UP to be divisible by bin_size (so it maps to whole bins)
-    2. If align_to_bins=True, padding is adjusted so the design region aligns with bin boundaries
-       in the model output. This ensures clean extraction of signal corresponding to the design.
+    1. The sequence_length is adjusted UP to be divisible by bin_size (so it maps to whole bins)
+    2. If align_to_bins=True, padding is adjusted so the sequence region aligns with bin boundaries
+       in the model output. This ensures clean extraction of signal corresponding to the sequence.
 
     Args:
-        design_length: Length of the sequence to be optimized/analyzed
+        sequence_length: Length of the sequence to be analyzed
         target_length: Required input length for the model
         bin_size: Size of output bins (for divisibility check and alignment)
-        align_to_bins: If True, ensure left_pad is divisible by bin_size so design
+        align_to_bins: If True, ensure left_pad is divisible by bin_size so sequence
                       region starts at a bin boundary
 
     Returns:
-        Tuple of (adjusted_design_length, left_pad, right_pad)
-            - adjusted_design_length: design_length rounded UP to nearest multiple of bin_size
+        Tuple of (adjusted_sequence_length, left_pad, right_pad)
+            - adjusted_sequence_length: sequence_length rounded UP to nearest multiple of bin_size
             - left_pad: number of bases to pad on the left (divisible by bin_size if align_to_bins=True)
             - right_pad: number of bases to pad on the right
 
     Raises:
-        ValueError: If design_length exceeds target_length
+        ValueError: If sequence_length exceeds target_length
     """
-    # Adjust design length UP to nearest multiple of bin_size (ceiling division)
-    adjusted_design_length = ((design_length + bin_size - 1) // bin_size) * bin_size
+    # Adjust sequence length UP to nearest multiple of bin_size (ceiling division)
+    adjusted_sequence_length = ((sequence_length + bin_size - 1) // bin_size) * bin_size
 
-    if adjusted_design_length != design_length:
+    if adjusted_sequence_length != sequence_length:
         logger.warning(
-            f"Adjusted design length from {design_length} to {adjusted_design_length} bp "
+            f"Adjusted sequence length from {sequence_length} to {adjusted_sequence_length} bp "
             f"to be divisible by bin_size={bin_size}. The region will be padded by "
-            f"{adjusted_design_length - design_length} bp total."
+            f"{adjusted_sequence_length - sequence_length} bp total."
         )
 
-    # Check max design length
-    if adjusted_design_length > target_length:
+    # Check max sequence length
+    if adjusted_sequence_length > target_length:
         raise ValueError(
-            f"Design length {adjusted_design_length} exceeds target length {target_length}"
+            f"Sequence length {adjusted_sequence_length} exceeds target length {target_length}"
         )
 
     # Calculate symmetric padding
-    total_pad = target_length - adjusted_design_length
+    total_pad = target_length - adjusted_sequence_length
     left_pad = total_pad // 2
     right_pad = total_pad - left_pad
 
@@ -74,37 +74,36 @@ def calculate_padding(
         if left_pad != left_pad_aligned:
             logger.info(
                 f"Adjusted left padding from {left_pad} to {left_pad_aligned} bp "
-                f"to align design region with bin boundaries"
+                f"to align sequence region with bin boundaries"
             )
         
         left_pad = left_pad_aligned
 
-    return adjusted_design_length, left_pad, right_pad
+    return adjusted_sequence_length, left_pad, right_pad
 
 
-def calculate_output_bins(design_length: int, bin_size: int) -> tuple[int, int, int]:
+def calculate_output_bins(sequence_length: int, bin_size: int) -> tuple[int, int, int]:
     """
-    Calculate which output bins correspond to the design region.
+    Calculate which output bins correspond to the sequence region.
 
     Args:
-        design_length: Length of the design region in bp
+        sequence_length: Length of the sequence region in bp
         bin_size: Size of each output bin in bp
 
     Returns:
-        Tuple of (design_length_bins, bin_start, bin_end)
-            - design_length_bins: number of bins covering the design region
-            - bin_start: index of first bin covering design region
-            - bin_end: index after last bin covering design region
+        Tuple of (sequence_length_bins, bin_start, bin_end)
+            - sequence_length_bins: number of bins covering the sequence region
+            - bin_start: index of first bin covering sequence region
+            - bin_end: index after last bin covering sequence region
     """
-    design_length_bins = design_length // bin_size
+    sequence_length_bins = sequence_length // bin_size
 
-    # Assuming the design region is centered in the output
-    # For standard Enformer: 896 total bins, design region centered
+    # Assuming the sequence region is centered in the output
+    # For standard Enformer: 896 total bins, sequence region centered
     # This needs to be computed based on model's output_bins
-    # For now, we'll return the design_length_bins and let the caller
+    # For now, we'll return the sequence_length_bins and let the caller
     # compute the centering based on their model's output_bins
-    return design_length_bins, 0, design_length_bins
-
+    return sequence_length_bins, 0, sequence_length_bins
 
 def pad_sequence(
     seq: torch.Tensor,
@@ -323,13 +322,13 @@ def validate_bin_divisibility(length: int, bin_size: int, name: str = "sequence"
         )
 
 
-def extract_design_signal(
+def extract_sequence_signal(
     model_output: torch.Tensor,
     metadata: dict,
     bin_size: int,
 ) -> torch.Tensor:
     """
-    Extract model predictions corresponding to the design (original) region.
+    Extract model predictions corresponding to the sequence (original) region.
     
     This function uses metadata from get_sequence() to crop the model output
     to only include predictions for the original region of interest, excluding
@@ -340,27 +339,25 @@ def extract_design_signal(
         metadata: Metadata dict from GenomicRegionProvider.get_sequence() containing:
                  - 'left_pad': number of bases padded on left
                  - 'original_length': length of original region in bp
-                 - 'design_start': start position in padded sequence (bp)
-                 - 'design_end': end position in padded sequence (bp)
         bin_size: Size of each output bin in base pairs
     
     Returns:
-        Cropped output tensor [B, design_bins, tracks] or [B, design_bins]
-        containing only predictions for the design region
+        Cropped output tensor [B, sequence_bins, tracks] or [B, sequence_bins]
+        containing only predictions for the sequence region
     
     Examples:
         >>> seq, metadata = seq_provider.get_sequence(region, sequence_length=model.input_length)
         >>> outputs = model(seq)["human"]  # [1, 896, 5313]
-        >>> design_signal = extract_design_signal(outputs, metadata, model.bin_size)
-        >>> # design_signal shape: [1, design_bins, 5313] where design_bins = original_length // bin_size
+        >>> sequence_signal = extract_sequence_signal(outputs, metadata, model.bin_size)
+        >>> # sequence_signal shape: [1, sequence_bins, 5313] where sequence_bins = original_length // bin_size
     """
-    # Calculate which bins correspond to the design region
-    # The design region starts at 'left_pad' bp and ends at 'left_pad + original_length' bp
+    # Calculate which bins correspond to the sequence region
+    # The sequence region starts at 'left_pad' bp and ends at 'left_pad + original_length' bp
     left_pad = metadata.get('left_pad', 0)
     original_length = metadata['original_length']
     
     # Convert bp positions to bin indices
-    # Note: We need to handle partial bins - if the design region doesn't start/end
+    # Note: We need to handle partial bins - if the sequence region doesn't start/end
     # exactly on a bin boundary, we include the partial bin
     bin_start = left_pad // bin_size
     bin_end = (left_pad + original_length + bin_size - 1) // bin_size  # Ceiling division
@@ -373,16 +370,20 @@ def extract_design_signal(
         )
         bin_end = model_output.shape[1]
     
-    # Extract design bins
-    design_output = model_output[:, bin_start:bin_end]
+    # Extract sequence bins
+    sequence_output = model_output[:, bin_start:bin_end]
     
     logger.debug(
-        f"Extracted design signal: bins [{bin_start}:{bin_end}] "
+        f"Extracted sequence signal: bins [{bin_start}:{bin_end}] "
         f"from total {model_output.shape[1]} bins "
         f"(original region: {original_length} bp, left_pad: {left_pad} bp)"
     )
     
-    return design_output
+    return sequence_output
+
+
+# Keep backward compatibility alias
+extract_design_signal = extract_sequence_signal
 
 
 def compute_output_bin_mapping(

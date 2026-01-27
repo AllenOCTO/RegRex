@@ -14,7 +14,7 @@ import pytest
 import torch
 import torch.nn as nn
 
-from enhancerdesigner.data.generate_inputs import RandomSequenceProvider
+from enhancerdesigner.data.sequences import RandomSequenceProvider
 from enhancerdesigner.generating.generator import (
     EnformerOracleWithPadding,
     LedidiGenerator,
@@ -540,7 +540,7 @@ class TestIntegrationWithSequenceProviders:
     @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
     def test_with_yaml_provider(self, mock_ledidi_with_callback):
         """Test generator with YamlSequenceProvider."""
-        from enhancerdesigner.data.generate_inputs import YamlSequenceProvider
+        from enhancerdesigner.data.sequences import YamlSequenceProvider
 
         model = MockEnformer()
         sequences = ["A" * 2048, "C" * 2048]
