@@ -52,7 +52,7 @@ class TestGenerateRealExecution:
                     "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
                 },
                 "data": {
-                    "_target_": "enhancerdesigner.data.generate_inputs.RandomSequenceProvider",
+                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
                     "length": 2048,
                     "random_state": 42,
                 },
@@ -84,7 +84,7 @@ class TestGenerateRealExecution:
                     "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
                 },
                 "data": {
-                    "_target_": "enhancerdesigner.data.generate_inputs.RandomSequenceProvider",
+                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
@@ -121,7 +121,7 @@ class TestGenerateRealExecution:
                     "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
                 },
                 "data": {
-                    "_target_": "enhancerdesigner.data.generate_inputs.RandomSequenceProvider",
+                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {

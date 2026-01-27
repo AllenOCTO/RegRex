@@ -22,14 +22,21 @@ def center_crop_target(target: torch.Tensor, mask: torch.Tensor | None, output_l
         return target[:, start:end, :], None
 
 
-def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: int) -> torch.Tensor:
+def create_bin_mask_from_sequence(
+    seq: torch.Tensor, n_bins: int, n_channels: int, bin_size: int = 128
+) -> torch.Tensor:
     """
     Create a bin-level mask from sequence-level padding.
+
+    This function handles variable bin sizes, including base-pair resolution (bin_size=1).
+    For binned models, it pools the sequence mask to bin level. For bp-resolution models,
+    it returns a per-base mask directly.
 
     Args:
         seq: Sequence tensor [B, L] with -1 for padding
         n_bins: Number of bins in the target
         n_channels: Number of channels in the target
+        bin_size: Number of base pairs per bin (default: 128)
 
     Returns:
         Mask tensor [B, n_bins, n_channels] where 1=valid, 0=padded
@@ -38,6 +45,17 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
 
     # Create sequence-level mask [B, L]
     seq_mask = (seq != -1).float()
+
+    # Fast path for base-pair resolution models
+    if bin_size == 1:
+        # No pooling needed, bins = bases
+        if L != n_bins:
+            raise ValueError(
+                f"For bin_size=1, sequence length ({L}) must match n_bins ({n_bins})"
+            )
+        # Expand to [B, n_bins, n_channels]
+        bin_mask = seq_mask.unsqueeze(-1).expand(B, n_bins, n_channels)
+        return bin_mask
 
     # Pool mask to bin level using adaptive pooling
     # This handles cases where L is not perfectly divisible by n_bins
@@ -74,8 +92,11 @@ def process_single_batch(
     if output.size(1) < target.size(1):
         target = center_crop_target(target, None, output.size(1))[0]
 
+    # Get bin_size from model if available, default to 128
+    bin_size = getattr(model, 'bin_size', 128)
+
     # Create bin-level mask from sequence padding (now with correct output size)
-    mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2))
+    mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2), bin_size)
 
     # Apply mask to exclude padded regions from loss
     mask = mask.bool()
@@ -113,8 +134,11 @@ def process_multi_batch(
         if output.size(1) < target.size(1):
             target, _ = center_crop_target(target, None, output.size(1))
 
+        # Get bin_size from model if available, default to 128
+        bin_size = getattr(model, 'bin_size', 128)
+
         # Create bin-level mask from sequence padding (now with correct output size)
-        mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2))
+        mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2), bin_size)
 
         # Apply mask to exclude padded regions from loss
         mask = mask.bool()
