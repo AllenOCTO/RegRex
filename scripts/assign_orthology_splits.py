@@ -17,7 +17,7 @@ Usage:
         --orthology-graph /path/to/orthology_graph.pkl \\
         --species Homo_sapiens Macaca_mulatta \\
         --ratios 0.8 0.1 0.1 \\
-        --seed 42 
+        --seed 42
 
 Output:
     tables-dir/

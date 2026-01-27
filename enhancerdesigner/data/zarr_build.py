@@ -1,15 +1,14 @@
 import multiprocessing as mp
 import time
-import warnings
 from pathlib import Path
 from typing import Literal
-from deprecated import deprecated
 
 import hydra
 import numpy as np
 import pandas as pd
 import pyBigWig
 import zarr
+from deprecated import deprecated
 from omegaconf import DictConfig, OmegaConf
 from pyfaidx import Fasta
 from zarr.codecs import Blosc
@@ -538,10 +537,10 @@ def write_species(
 
                 try:
                     sseq = str(fa[c][s:e].seq)
-                except KeyError:
+                except KeyError as err:
                     msg = f"[{name}] FASTA missing contig '{c}'"
                     logger.error(msg)
-                    raise ValueError(msg)
+                    raise ValueError(msg) from err
 
                 chrom_len = chrom_lengths[c]
                 # when chromosome is shorter than L, use N padding

@@ -31,7 +31,7 @@ def simulate_scheduler(scheduler_class, scheduler_kwargs, optimizer_lr, total_st
 
     # Collect learning rates
     lrs = []
-    for step in range(total_steps):
+    for _step in range(total_steps):
         lrs.append(optimizer.param_groups[0]["lr"])
         optimizer.step()
         scheduler.step()

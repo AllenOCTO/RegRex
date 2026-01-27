@@ -74,13 +74,13 @@ def temp_config_dir():
 class TestGenerateMainFunction:
     """Test the main generate function with various configurations."""
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_main_basic_workflow(self, mock_ledidi, temp_config_dir):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_main_basic_workflow(self, mock_ledidi_with_callback, temp_config_dir):
         """Test basic generation workflow without W&B."""
         # Mock ledidi optimization
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         # Create config without logger
         with initialize_config_dir(version_base=None, config_dir=str(temp_config_dir)):
@@ -98,12 +98,12 @@ class TestGenerateMainFunction:
 
             assert success
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_main_with_wandb_logging(self, mock_ledidi, temp_config_dir):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_main_with_wandb_logging(self, mock_ledidi_with_callback, temp_config_dir):
         """Test generation workflow with W&B logging enabled."""
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         with initialize_config_dir(version_base=None, config_dir=str(temp_config_dir)):
             cfg = compose(config_name="config_generate")
@@ -126,10 +126,10 @@ class TestGenerateMainFunction:
                 # Should have attempted W&B initialization
                 assert mock_wandb.init.called or success
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_main_error_handling(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_main_error_handling(self, mock_ledidi_with_callback):
         """Test error handling in main function."""
-        mock_ledidi.side_effect = RuntimeError("Optimization failed")
+        mock_ledidi_with_callback.side_effect = RuntimeError("Optimization failed")
 
         # Create a minimal config
         cfg = OmegaConf.create(
@@ -149,12 +149,12 @@ class TestGenerateMainFunction:
         with pytest.raises(RuntimeError):
             main.__wrapped__(cfg)
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_cuda_device_selection(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_cuda_device_selection(self, mock_ledidi_with_callback):
         """Test that CUDA device is selected when available."""
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         cfg = OmegaConf.create(
             {
@@ -179,7 +179,7 @@ class TestGenerateMainFunction:
                 success = False
 
             # Should work without CUDA
-            assert success or mock_ledidi.called
+            assert success or mock_ledidi_with_callback.called
 
 
 class TestConfigurationValidation:
@@ -212,8 +212,8 @@ class TestConfigurationValidation:
 
     def test_generator_instantiation(self):
         """Test that generator can be instantiated from config."""
-        from enhancerdesigner.generating.generator import LedidiGenerator
         from enhancerdesigner.data.generate_inputs import RandomSequenceProvider
+        from enhancerdesigner.generating.generator import LedidiGenerator
 
         # Test direct instantiation without OmegaConf (it doesn't support non-primitive objects)
         model = MockEnformerModel()
@@ -230,13 +230,13 @@ class TestEndToEndWorkflow:
     """Test complete end-to-end workflows."""
 
     @patch("enhancerdesigner.generate.wandb")
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_full_workflow_random_sequences(self, mock_ledidi, mock_wandb):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_full_workflow_random_sequences(self, mock_ledidi_with_callback, mock_wandb):
         """Test full workflow with random sequence generation."""
         # Mock optimization
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
         mock_wandb.init.return_value = None
         mock_wandb.run = None
 
@@ -265,15 +265,15 @@ class TestEndToEndWorkflow:
             print(f"Error: {e}")
 
         # Should complete successfully
-        assert success or mock_ledidi.called
+        assert success or mock_ledidi_with_callback.called
 
     @patch("enhancerdesigner.generate.wandb")
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_full_workflow_yaml_sequences(self, mock_ledidi, mock_wandb):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_full_workflow_yaml_sequences(self, mock_ledidi_with_callback, mock_wandb):
         """Test full workflow with YAML-defined sequences."""
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
         mock_wandb.init.return_value = None
 
         cfg = OmegaConf.create(
@@ -296,20 +296,20 @@ class TestEndToEndWorkflow:
         except Exception:
             success = False
 
-        assert success or mock_ledidi.called
+        assert success or mock_ledidi_with_callback.called
 
 
 class TestLoggingAndOutput:
     """Test logging and output functionality."""
 
     @patch("enhancerdesigner.generate.wandb")
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_results_logging(self, mock_ledidi, mock_wandb):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_results_logging(self, mock_ledidi_with_callback, mock_wandb):
         """Test that results are logged correctly."""
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
         history = {"input_loss": [1.0, 0.5], "output_loss": [1.0, 0.5], "total_loss": [2.0, 1.0]}
-        mock_ledidi.return_value = [X_optimized, history]
+        mock_ledidi_with_callback.return_value = [X_optimized, history]
 
         mock_run = MagicMock()
         mock_wandb.init.return_value = mock_run
@@ -341,12 +341,12 @@ class TestLoggingAndOutput:
             assert True
 
     @patch("enhancerdesigner.generate.wandb")
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_config_printing(self, mock_ledidi, mock_wandb, capsys):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_config_printing(self, mock_ledidi_with_callback, mock_wandb, capsys):
         """Test that configuration is printed."""
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
         mock_wandb.init.return_value = None
 
         cfg = OmegaConf.create(
@@ -371,7 +371,7 @@ class TestLoggingAndOutput:
         # Check that some output was produced
         captured = capsys.readouterr()
         # Either stdout or stderr should have output
-        assert len(captured.out) > 0 or len(captured.err) > 0 or mock_ledidi.called
+        assert len(captured.out) > 0 or len(captured.err) > 0 or mock_ledidi_with_callback.called
 
 
 class TestEdgeCasesAndErrors:
@@ -396,7 +396,7 @@ class TestEdgeCasesAndErrors:
             }
         )
 
-        with pytest.raises(Exception):  # Should raise some error
+        with pytest.raises((KeyError, AttributeError, ValueError, RuntimeError)):  # Should raise some error
             main.__wrapped__(cfg)
 
     @patch("enhancerdesigner.generate.wandb")
@@ -415,7 +415,7 @@ class TestEdgeCasesAndErrors:
             }
         )
 
-        with pytest.raises(Exception):
+        with pytest.raises((KeyError, AttributeError, ValueError, RuntimeError)):
             main.__wrapped__(cfg)
 
     @patch("enhancerdesigner.generate.wandb")
@@ -434,14 +434,14 @@ class TestEdgeCasesAndErrors:
             }
         )
 
-        with pytest.raises(Exception):
+        with pytest.raises((KeyError, AttributeError, ValueError, RuntimeError)):
             main.__wrapped__(cfg)
 
     @patch("enhancerdesigner.generate.wandb")
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_wandb_cleanup_on_error(self, mock_ledidi, mock_wandb):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_wandb_cleanup_on_error(self, mock_ledidi_with_callback, mock_wandb):
         """Test that W&B is cleaned up properly on error."""
-        mock_ledidi.side_effect = RuntimeError("Test error")
+        mock_ledidi_with_callback.side_effect = RuntimeError("Test error")
         mock_run = MagicMock()
         mock_wandb.init.return_value = mock_run
         mock_wandb.run = mock_run

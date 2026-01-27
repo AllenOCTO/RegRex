@@ -83,10 +83,10 @@ def main():
 Examples:
   # Create 2 bigWig files with different peak densities
   %(prog)s --fasta-index genome.fa.fai --output-dir ./output --n-bigwigs 2 --peaks-per-mb 20,15
-  
+
   # Create 3 bigWig files with same parameters
   %(prog)s --fasta-index genome.fa.fai --output-dir ./output --n-bigwigs 3
-  
+
   # Create 2 bigWig files with different peak widths and densities
   %(prog)s --fasta-index genome.fa.fai --output-dir ./output --n-bigwigs 2 \\
            --mean-peak-width 500,300 --peaks-per-mb 20,30
