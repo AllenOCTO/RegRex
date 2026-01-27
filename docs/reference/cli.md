@@ -1,4 +1,4 @@
-# Cli
+# CLI
 
 This guide is under development. Check back soon!
 
