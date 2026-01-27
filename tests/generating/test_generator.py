@@ -63,7 +63,7 @@ class TestEnformerOracleWithPadding:
     def test_design_length_adjustment(self):
         """Test that design_length is adjusted to multiple of bin_size."""
         enformer = MockEnformer()
-        # 2050 should be adjusted UP to 2176 (17 * 128, ceiling division)
+        # 2050 rounds up to 2176 (ceiling(2050/128) = 17 bins, 17 * 128 = 2176)
         oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2050)
 
         assert oracle.design_length == 2176  # Rounded up to multiple of 128

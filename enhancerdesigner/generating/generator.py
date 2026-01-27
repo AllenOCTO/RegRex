@@ -71,7 +71,7 @@ class LedidiWithCallback(Ledidi):
             X_hat = self(X)
             y_hat = self.model(X_hat)[:, self.target]
 
-            # by default input_loss = torch.nn.L1Loss(reduction='sum')
+            # by ledidi default input_loss = torch.nn.L1Loss(reduction='sum')
             input_loss = self.input_loss(X_hat[:, :, inpainting_mask], X_[:, :, inpainting_mask]) / (X_hat.shape[0] * 2) 
             output_loss = self.output_loss(y_hat, y_bar)
             total_loss = output_loss + self.l * input_loss
