@@ -430,8 +430,6 @@ AutoModel.from_pretrained("EleutherAI/enformer-official-rough")
 ```bash
 # Ensure all dependencies installed
 uv sync
-# Or
-pip install -e .
 ```
 
 See the [Troubleshooting Guide](../reference/troubleshooting.md) for more solutions.

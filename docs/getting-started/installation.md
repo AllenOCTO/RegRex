@@ -16,125 +16,36 @@ Before installing Enhancer Designer, ensure you have:
 The fastest way to install Enhancer Designer is using [uv](https://docs.astral.sh/uv/), a fast Python package manager:
 
 ```bash
-# Install uv
-pip install uv
+curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # Install enhancer designer
-uv pip install enhancerdesigner
+git clone git@github.com:AllenOCTO/enhancer-designer.git
+# or:
+# git clone https://github.com/AllenOCTO/enhancer-designer.git
+cd enhancer-designer
+uv sync
 ```
 
 !!! tip "Why uv?"
     uv is significantly faster than pip and handles dependency resolution more efficiently. It's the recommended installation method for Enhancer Designer.
 
-## Alternative Installation Methods
-
-=== "pip"
-
-    ```bash
-    pip install enhancerdesigner
-    ```
-
-=== "From Source"
-
-    ```bash
-    # Clone the repository
-    git clone https://github.com/AllenOCTO/enhancer-designer.git
-    cd enhancer-designer
-
-    # Install with uv (recommended)
-    uv sync
-
-    # Or with pip
-    pip install -e .
-    ```
-
-=== "Development Install"
-
-    ```bash
-    # Clone and install with dev dependencies
-    git clone https://github.com/AllenOCTO/enhancer-designer.git
-    cd enhancer-designer
-
-    # Install with dev dependencies
-    uv sync --group dev
-
-    # Or with pip
-    pip install -e ".[dev]"
-    ```
-
-## Platform-Specific Instructions
-
-### Linux
-
-EnhancerDesigner works out of the box on most Linux distributions:
-
-```bash
-# Ubuntu/Debian
-sudo apt-get update
-sudo apt-get install python3.11 python3-pip
-
-# Install enhancer designer
-pip install uv
-uv pip install enhancerdesigner
-```
-
-**CUDA Setup (for GPU support):**
-
-```bash
-# Check CUDA version
-nvidia-smi
-
-# Install PyTorch with matching CUDA version
-# For CUDA 11.8:
-uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu118
-
-# For CUDA 12.1:
-uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
-```
-
-### macOS
-
-```bash
-# Install Python 3.11+ (using Homebrew)
-brew install python@3.11
-
-# Install enhancer designer
-pip install uv
-uv pip install enhancerdesigner
-```
-
-!!! warning "GPU Support on macOS"
-    CUDA is not available on macOS. For GPU acceleration, use Linux or Windows with NVIDIA GPUs, or train on cloud platforms (AWS, GCP, Beaker).
-
-### Windows (WSL Recommended)
-
-We recommend using Windows Subsystem for Linux (WSL2) for the best experience:
-
-```bash
-# In WSL2 Ubuntu
-sudo apt-get update
-sudo apt-get install python3.11 python3-pip
-
-# Install enhancer designer
-pip install uv
-uv pip install enhancerdesigner
-```
-
-For native Windows installation, use the same commands as Linux in PowerShell or Command Prompt.
 
 ## Optional Dependencies
 
-### Flash Attention (Faster Training)
+### Flash Attention (faster training for Borzoi models)
 
-Flash Attention can significantly speed up training but requires specific CUDA versions:
+Flash Attention can significantly speed up training but sadly, for some reason it is missing `Pytorch` as a build dependency, which causes issues when using build isolation.
 
 ```bash
-# Install flash attention (CUDA 11.8 or 12.x required)
-uv pip install flash-attn>=2.8.3
+# first install dependencies w/o flash-attn
+uv sync --no-group flash-attn
 
-# Or via dependency group
-uv sync --group flash-attn
+#  then install flash-attn
+uv sync --all-groups --no-build-isolation
 ```
+
+!!! tip 
+    The `--no-build-isolation` flag allows flash-attn to use the already-installed PyTorch during its build process.
 
 ### Jupyter Notebooks
 
@@ -143,9 +54,6 @@ For interactive development:
 ```bash
 # Install notebook dependencies
 uv sync --group notebooks
-
-# Or with pip
-pip install jupyter ipykernel ipywidgets
 ```
 
 ### Documentation (for Contributors)
@@ -155,9 +63,6 @@ To build documentation locally:
 ```bash
 # Install documentation dependencies
 uv sync --group docs
-
-# Or with pip
-pip install mkdocs mkdocs-material mkdocstrings[python]
 ```
 
 ## Verify Installation
@@ -229,24 +134,14 @@ If you encounter dependency conflicts:
 
 ```bash
 # Create a fresh virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
+rm -rf .venv
 
-# Install with uv (handles conflicts better)
-pip install uv
-uv pip install enhancerdesigner
+# Install uv if not already installed
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# Install enhancerdesigner
+uv sync 
 ```
-
-### Zarr Dataset Errors
-
-If you encounter Zarr-related errors:
-
-```bash
-# Ensure zarr v3 is installed (not v2)
-uv pip install "zarr>=3.1.3"
-```
-
-See the [Troubleshooting Guide](../reference/troubleshooting.md) for more solutions.
 
 ## Next Steps
 

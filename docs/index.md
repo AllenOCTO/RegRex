@@ -40,12 +40,11 @@ Built on PyTorch Lightning with Hydra configuration, W&B logging, and Beaker dep
 Get started with Enhancer Designer in minutes:
 
 ```bash
-# Install with uv (recommended)
-pip install uv
-uv pip install enhancerdesigner
+# Install uv (if not already installed)
+curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Or with pip
-pip install enhancerdesigner
+# Install Enhancer Designer
+uv pip install enhancerdesigner
 ```
 
 Run your first workflow:

@@ -47,11 +47,11 @@ uv sync --group notebooks
 ```bash
 uv sync --group dev --group notebooks
 # Shorthand (installs all groups except flash-attn):
-uv sync --no-group flash-attn
+uv sync --all-groups --no-group flash-attn
 ```
 
 > [!IMPORTANT]
-> Do **not** use `--all-groups` at this stage - it will try to build `flash-attn` with build isolation, which will fail. See the flash-attn section below if you need it.
+> Do **not** use `--all-groups` only at this stage - it will try to build `flash-attn` with build isolation, which will fail. See the flash-attn section below if you need it.
 
 ### Optional: Installing flash-attn for Borzoi
 
