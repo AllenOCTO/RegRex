@@ -331,3 +331,334 @@ class TestIntegration:
 
         # Should extract 4 bins
         assert signal.shape == (1, 4, 5313)
+
+
+class TestAdjustSequenceToLength:
+    """Tests for adjust_sequence_to_length function."""
+
+    def test_no_adjustment_needed(self):
+        """Test when sequence is already correct length."""
+        from enhancerdesigner.utils.sequence_utils import adjust_sequence_to_length
+        
+        new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
+            chrom="chr1", start=100, end=200, target_length=100, chrom_length=1000
+        )
+        
+        assert success
+        assert new_start == 100
+        assert new_end == 200
+        assert left_pad == 0
+        assert right_pad == 0
+
+    def test_extend_centered(self):
+        """Test extending sequence centered on original."""
+        from enhancerdesigner.utils.sequence_utils import adjust_sequence_to_length
+        
+        # 100bp region at 400-500, extend to 200bp
+        new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
+            chrom="chr1", start=400, end=500, target_length=200, chrom_length=1000
+        )
+        
+        assert success
+        # Should center at 450, so 450-100=350 to 450+100=550
+        assert new_start == 350
+        assert new_end == 550
+        assert left_pad == 0
+        assert right_pad == 0
+
+    def test_left_boundary_padding(self):
+        """Test padding when hitting left chromosome boundary."""
+        from enhancerdesigner.utils.sequence_utils import adjust_sequence_to_length
+        
+        # Region at start, need to pad left
+        new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
+            chrom="chr1", start=10, end=60, target_length=200, chrom_length=1000
+        )
+        
+        assert success
+        assert new_start == 0
+        assert left_pad > 0
+        assert new_end - new_start + left_pad + right_pad == 200
+
+    def test_right_boundary_padding(self):
+        """Test padding when hitting right chromosome boundary."""
+        from enhancerdesigner.utils.sequence_utils import adjust_sequence_to_length
+        
+        # Region near end
+        new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
+            chrom="chr1", start=940, end=990, target_length=200, chrom_length=1000
+        )
+        
+        assert success
+        assert new_end == 1000
+        assert right_pad > 0
+        assert new_end - new_start + left_pad + right_pad == 200
+
+    def test_both_boundaries_padding(self):
+        """Test padding when chromosome is shorter than target."""
+        from enhancerdesigner.utils.sequence_utils import adjust_sequence_to_length
+        
+        # Small chromosome
+        new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
+            chrom="chr1", start=20, end=30, target_length=100, chrom_length=50
+        )
+        
+        assert success
+        assert new_start == 0
+        assert new_end == 50
+        assert left_pad + right_pad > 0
+        assert new_end - new_start + left_pad + right_pad == 100
+
+
+class TestGenomicPadding:
+    """Tests for genomic padding mode in pad_sequence."""
+
+    def test_genomic_padding_requires_genome(self):
+        """Test that genomic padding mode requires genome parameter."""
+        seq = torch.randn(1, 4, 100).softmax(dim=1)
+        
+        with pytest.raises(ValueError, match="Genomic padding mode requires"):
+            pad_sequence(seq, left_pad=50, right_pad=50, mode="genomic")
+
+    def test_genomic_padding_with_mock_genome(self):
+        """Test genomic padding with a mock genome object."""
+        from tempfile import NamedTemporaryFile
+        from pathlib import Path
+        from pyfaidx import Fasta
+        
+        # Create a temporary FASTA file
+        with NamedTemporaryFile(mode="w", suffix=".fasta", delete=False) as f:
+            f.write(">chr1\n")
+            f.write("ACGT" * 50 + "\n")  # 200 bp
+            genome_path = f.name
+        
+        try:
+            genome = Fasta(genome_path)
+            seq = torch.randn(1, 4, 50).softmax(dim=1)
+            
+            # Pad with genomic sequence
+            padded = pad_sequence(
+                seq,
+                left_pad=25,
+                right_pad=25,
+                mode="genomic",
+                genome=genome,
+                chrom="chr1",
+                start=50,
+                end=100,
+                chrom_length=200
+            )
+            
+            assert padded.shape == (1, 100, 4)
+            # Check that padding is valid one-hot
+            assert torch.allclose(padded.sum(dim=2), torch.ones(1, 100))
+        finally:
+            Path(genome_path).unlink()
+            fai_path = Path(genome_path + ".fai")
+            if fai_path.exists():
+                fai_path.unlink()
+
+    def test_genomic_padding_at_chromosome_boundary(self):
+        """Test genomic padding behavior at chromosome boundaries."""
+        from tempfile import NamedTemporaryFile
+        from pathlib import Path
+        from pyfaidx import Fasta
+        
+        with NamedTemporaryFile(mode="w", suffix=".fasta", delete=False) as f:
+            f.write(">chr1\n")
+            f.write("AAAA" * 10 + "\n")  # 40 bp
+            genome_path = f.name
+        
+        try:
+            genome = Fasta(genome_path)
+            seq = torch.randn(1, 4, 20).softmax(dim=1)
+            
+            # Try to pad beyond chromosome start
+            padded = pad_sequence(
+                seq,
+                left_pad=30,  # More than available
+                right_pad=10,
+                mode="genomic",
+                genome=genome,
+                chrom="chr1",
+                start=10,
+                end=30,
+                chrom_length=40
+            )
+            
+            assert padded.shape == (1, 60, 4)
+        finally:
+            Path(genome_path).unlink()
+            fai_path = Path(genome_path + ".fai")
+            if fai_path.exists():
+                fai_path.unlink()
+
+
+class TestPaddingModeConsistency:
+    """Tests to ensure all padding modes produce valid sequences."""
+
+    def test_all_modes_produce_valid_onehot(self):
+        """Test that all padding modes produce valid one-hot encoding."""
+        seq = torch.randn(1, 4, 100).softmax(dim=1)
+        
+        for mode in ["random", "N"]:
+            padded = pad_sequence(seq, left_pad=50, right_pad=50, mode=mode)
+            
+            # Check shape
+            assert padded.shape == (1, 200, 4)
+            
+            # For random mode, all positions should sum to 1
+            # For N mode, padding positions sum to 0, but middle sums to 1
+            if mode == "random":
+                assert torch.allclose(padded.sum(dim=2), torch.ones(1, 200))
+            elif mode == "N":
+                # Middle region (original sequence) should sum to 1
+                middle = padded[:, 50:150, :]
+                assert torch.allclose(middle.sum(dim=2), torch.ones(1, 100))
+
+    def test_batch_consistency(self):
+        """Test that padding works consistently across batches."""
+        seq = torch.randn(5, 4, 100).softmax(dim=1)
+        
+        for mode in ["random", "N"]:
+            padded = pad_sequence(seq, left_pad=25, right_pad=25, mode=mode)
+            assert padded.shape == (5, 150, 4)
+            
+            # Check that all batch items have same shape
+            for i in range(5):
+                assert padded[i].shape == (150, 4)
+
+
+class TestBackwardCompatibility:
+    """Tests for backward compatibility aliases."""
+
+    def test_extract_design_signal_alias(self):
+        """Test that extract_design_signal is an alias for extract_sequence_signal."""
+        from enhancerdesigner.utils.sequence_utils import extract_design_signal, extract_sequence_signal
+        
+        assert extract_design_signal is extract_sequence_signal
+
+
+class TestSequenceUtilsEdgeCases:
+    """Test edge cases across all sequence utils functions."""
+
+    def test_zero_padding(self):
+        """Test behavior with zero padding."""
+        seq = torch.randn(1, 4, 100).softmax(dim=1)
+        padded = pad_sequence(seq, left_pad=0, right_pad=0, mode="random")
+        
+        assert padded.shape == (1, 100, 4)
+
+    def test_very_large_padding(self):
+        """Test with very large padding amounts."""
+        seq = torch.randn(1, 4, 10).softmax(dim=1)
+        padded = pad_sequence(seq, left_pad=10000, right_pad=10000, mode="random")
+        
+        assert padded.shape == (1, 20010, 4)
+
+    def test_asymmetric_extreme_padding(self):
+        """Test with highly asymmetric padding."""
+        seq = torch.randn(1, 4, 50).softmax(dim=1)
+        padded = pad_sequence(seq, left_pad=1000, right_pad=10, mode="N")
+        
+        assert padded.shape == (1, 1060, 4)
+
+    def test_calculate_padding_bin_size_one(self):
+        """Test calculate_padding with bin_size=1 (no rounding)."""
+        adjusted, left, right = calculate_padding(123, 1000, bin_size=1, align_to_bins=True)
+        
+        assert adjusted == 123  # No rounding
+        assert left + right == 877
+
+    def test_extract_signal_empty_metadata(self):
+        """Test extract_sequence_signal with minimal metadata."""
+        model_output = torch.randn(1, 896, 100)
+        metadata = {"original_length": 256}  # No left_pad specified
+        
+        signal = extract_sequence_signal(model_output, metadata, bin_size=128)
+        # Should assume left_pad=0
+        assert signal.shape == (1, 2, 100)
+
+
+class TestRealWorldScenarios:
+    """Tests based on real-world usage scenarios."""
+
+    def test_typical_design_workflow(self):
+        """Test a typical sequence design workflow."""
+        # Step 1: Calculate padding for 2048bp design
+        design_length = 2048
+        model_input = 196608
+        bin_size = 128
+        
+        adjusted, left, right = calculate_padding(
+            design_length, model_input, bin_size, align_to_bins=True
+        )
+        
+        assert adjusted == 2048  # Already bin-aligned
+        assert left % bin_size == 0
+        
+        # Step 2: Create mock design sequence
+        design_seq = torch.randn(1, 4, adjusted).softmax(dim=1)
+        
+        # Step 3: Pad sequence
+        padded = pad_sequence(design_seq, left, right, mode="random")
+        assert padded.shape == (1, model_input, 4)
+        
+        # Step 4: Mock model output
+        model_output = torch.randn(1, 896, 5313)
+        
+        # Step 5: Extract design signal
+        metadata = {"original_length": adjusted, "left_pad": left}
+        design_signal = extract_sequence_signal(model_output, metadata, bin_size)
+        
+        expected_bins = adjusted // bin_size
+        assert design_signal.shape == (1, expected_bins, 5313)
+
+    def test_short_sequence_inference(self):
+        """Test inference on a short genomic sequence."""
+        # Short sequence (200bp)
+        sequence_length = 200
+        target_length = 196608
+        bin_size = 128
+        
+        # Calculate padding (should round up to 256)
+        adjusted, left, right = calculate_padding(
+            sequence_length, target_length, bin_size, align_to_bins=True
+        )
+        
+        assert adjusted == 256
+        assert adjusted + left + right == target_length
+        
+        # Simulate extracting the signal
+        metadata = {"original_length": adjusted, "left_pad": left}
+        model_output = torch.randn(1, 896, 5313)
+        signal = extract_sequence_signal(model_output, metadata, bin_size)
+        
+        assert signal.shape == (1, 2, 5313)  # 256bp = 2 bins
+
+    def test_multiple_sequence_batch_processing(self):
+        """Test processing multiple sequences in a batch."""
+        # Process 10 different short sequences
+        batch_size = 10
+        sequence_length = 500
+        bin_size = 128
+        
+        adjusted, left, right = calculate_padding(
+            sequence_length, 196608, bin_size, align_to_bins=True
+        )
+        
+        # 500 rounds to 512
+        assert adjusted == 512
+        
+        # Create batch of sequences
+        seqs = torch.randn(batch_size, 4, adjusted).softmax(dim=1)
+        padded = pad_sequence(seqs, left, right, mode="random")
+        
+        assert padded.shape == (batch_size, 196608, 4)
+        
+        # Extract signals
+        model_output = torch.randn(batch_size, 896, 5313)
+        metadata = {"original_length": adjusted, "left_pad": left}
+        signals = extract_sequence_signal(model_output, metadata, bin_size)
+        
+        assert signals.shape == (batch_size, 4, 5313)
