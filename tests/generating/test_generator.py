@@ -14,11 +14,11 @@ import pytest
 import torch
 import torch.nn as nn
 
+from enhancerdesigner.data.generate_inputs import RandomSequenceProvider
 from enhancerdesigner.generating.generator import (
     EnformerOracleWithPadding,
     LedidiGenerator,
 )
-from enhancerdesigner.data.generate_inputs import RandomSequenceProvider
 
 
 class MockEnformer(nn.Module):
@@ -169,7 +169,7 @@ class TestEnformerOracleWithPadding:
     def test_gradient_checkpointing(self):
         """Test gradient checkpointing is enabled when available."""
         enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048)
+        EnformerOracleWithPadding(enformer=enformer, design_length=2048)
 
         assert enformer.model.use_checkpointing is True
 
@@ -238,17 +238,17 @@ class TestLedidiGenerator:
         assert generator.ledidi_params == ledidi_params
         assert generator.logging_config == logging_config
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_generate_basic(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_generate_basic(self, mock_ledidi_with_callback):
         """Test basic generation workflow."""
         model = MockEnformer(track_value=1.0)
         provider = RandomSequenceProvider(length=2048, random_state=42)
 
         # Mock ledidi to return optimized sequence
-        X_orig = provider.get_sequences(1)
+        _ = provider.get_sequences(1)
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=2.0)
 
@@ -256,7 +256,7 @@ class TestLedidiGenerator:
         results = generator.generate()
 
         # Check that ledidi was called
-        assert mock_ledidi.called
+        assert mock_ledidi_with_callback.called
         assert results is not None
         assert "designed_sequences" in results
         assert "original_predictions" in results
@@ -270,8 +270,8 @@ class TestLedidiGenerator:
         assert results["original_predictions"].shape == (1, 1)
         assert results["designed_predictions"].shape == (1, 1)
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_generate_with_history(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_generate_with_history(self, mock_ledidi_with_callback):
         """Test generation workflow with optimization history."""
         model = MockEnformer()
         provider = RandomSequenceProvider(length=2048)
@@ -279,7 +279,7 @@ class TestLedidiGenerator:
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
         history = {"input_loss": [1.0, 0.5, 0.1], "output_loss": [2.0, 1.0, 0.2], "total_loss": [3.0, 1.5, 0.3]}
-        mock_ledidi.return_value = [X_optimized, history]
+        mock_ledidi_with_callback.return_value = [X_optimized, history]
 
         generator = LedidiGenerator(model=model, sequence_provider=provider, ledidi_params={"return_history": True})
 
@@ -287,8 +287,8 @@ class TestLedidiGenerator:
 
         assert results["optimization_history"] == history
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_generate_multiple_sequences(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_generate_multiple_sequences(self, mock_ledidi_with_callback):
         """Test handling when ledidi returns multiple sequences."""
         model = MockEnformer(track_value=1.0)
         provider = RandomSequenceProvider(length=2048)
@@ -296,7 +296,7 @@ class TestLedidiGenerator:
         # Ledidi returns 5 sequences
         X_optimized = torch.randn(5, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=2.0)
 
@@ -305,15 +305,15 @@ class TestLedidiGenerator:
         # Should select best sequence and return shape (1, 4, 2048)
         assert results["designed_sequences"].shape == (1, 4, 2048)
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_generate_custom_target(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_generate_custom_target(self, mock_ledidi_with_callback):
         """Test generation with custom target value."""
         model = MockEnformer(track_value=1.0)
         provider = RandomSequenceProvider(length=2048)
 
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         custom_target = torch.tensor([[10.0]])
         generator = LedidiGenerator(model=model, sequence_provider=provider)
@@ -349,8 +349,8 @@ class TestLedidiGenerator:
         # Should not raise error
         generator._log_summary_stats(results)
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_log_results(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_log_results(self, mock_ledidi_with_callback):
         """Test W&B logging functionality."""
         model = MockEnformer()
         provider = RandomSequenceProvider(length=2048)
@@ -358,7 +358,7 @@ class TestLedidiGenerator:
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
         history = {"input_loss": [1.0], "output_loss": [1.0], "total_loss": [2.0]}
-        mock_ledidi.return_value = [X_optimized, history]
+        mock_ledidi_with_callback.return_value = [X_optimized, history]
 
         generator = LedidiGenerator(model=model, sequence_provider=provider, ledidi_params={"return_history": True})
 
@@ -371,15 +371,15 @@ class TestLedidiGenerator:
             # Check that wandb.log was called
             assert mock_log.called
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_log_results_no_wandb(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_log_results_no_wandb(self, mock_ledidi_with_callback):
         """Test that logging handles missing W&B gracefully."""
         model = MockEnformer()
         provider = RandomSequenceProvider(length=2048)
 
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         generator = LedidiGenerator(model=model, sequence_provider=provider)
         results = generator.generate()
@@ -389,15 +389,15 @@ class TestLedidiGenerator:
             # Should not raise error when wandb.run is None
             generator.log_results(results)
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_results_structure(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_results_structure(self, mock_ledidi_with_callback):
         """Test that results have the expected structure."""
         model = MockEnformer()
         provider = RandomSequenceProvider(length=2048)
 
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         generator = LedidiGenerator(model=model, sequence_provider=provider)
         results = generator.generate()
@@ -419,15 +419,15 @@ class TestLedidiGenerator:
         for key in expected_keys:
             assert key in results
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_cuda_availability(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_cuda_availability(self, mock_ledidi_with_callback):
         """Test that generator handles CUDA availability."""
         model = MockEnformer()
         provider = RandomSequenceProvider(length=2048)
 
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         generator = LedidiGenerator(model=model, sequence_provider=provider)
 
@@ -435,8 +435,8 @@ class TestLedidiGenerator:
             results = generator.generate()
             assert results is not None
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_improvements_calculation(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_improvements_calculation(self, mock_ledidi_with_callback):
         """Test that improvements are calculated correctly."""
         model = MockEnformer(track_value=1.0)
         provider = RandomSequenceProvider(length=2048)
@@ -444,7 +444,7 @@ class TestLedidiGenerator:
         # Create optimized sequence with higher prediction
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         generator = LedidiGenerator(model=model, sequence_provider=provider)
         results = generator.generate()
@@ -457,60 +457,60 @@ class TestLedidiGenerator:
 class TestGeneratorEdgeCases:
     """Test edge cases and error conditions."""
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_zero_improvement_target(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_zero_improvement_target(self, mock_ledidi_with_callback):
         """Test generation with zero improvement target."""
         model = MockEnformer()
         provider = RandomSequenceProvider(length=2048)
 
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=0.0)
         results = generator.generate()
 
         assert results is not None
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_negative_improvement_target(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_negative_improvement_target(self, mock_ledidi_with_callback):
         """Test generation with negative improvement (decrease activity)."""
         model = MockEnformer()
         provider = RandomSequenceProvider(length=2048)
 
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=-2.0)
         results = generator.generate()
 
         assert results is not None
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_very_small_sequence(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_very_small_sequence(self, mock_ledidi_with_callback):
         """Test with very small design sequences."""
         model = MockEnformer()
         provider = RandomSequenceProvider(length=128)  # Minimum (1 bin)
 
         X_optimized = torch.randn(1, 4, 128)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         generator = LedidiGenerator(model=model, sequence_provider=provider)
         results = generator.generate()
 
         assert results["designed_sequences"].shape == (1, 4, 128)
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_different_track_indices(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_different_track_indices(self, mock_ledidi_with_callback):
         """Test that different track indices work correctly."""
         model = MockEnformer()
         provider = RandomSequenceProvider(length=2048)
 
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         generator = LedidiGenerator(model=model, sequence_provider=provider)
         results = generator.generate()
@@ -522,23 +522,23 @@ class TestGeneratorEdgeCases:
 class TestIntegrationWithSequenceProviders:
     """Test generator integration with different sequence providers."""
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_with_random_provider(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_with_random_provider(self, mock_ledidi_with_callback):
         """Test generator with RandomSequenceProvider."""
         model = MockEnformer()
         provider = RandomSequenceProvider(length=2048, random_state=42)
 
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         generator = LedidiGenerator(model=model, sequence_provider=provider)
         results = generator.generate()
 
         assert results["sequence_metadata"]["source"] == "random"
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_with_yaml_provider(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_with_yaml_provider(self, mock_ledidi_with_callback):
         """Test generator with YamlSequenceProvider."""
         from enhancerdesigner.data.generate_inputs import YamlSequenceProvider
 
@@ -548,7 +548,7 @@ class TestIntegrationWithSequenceProviders:
 
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         generator = LedidiGenerator(model=model, sequence_provider=provider)
         results = generator.generate()

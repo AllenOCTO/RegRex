@@ -37,13 +37,13 @@ class SimpleMockEnformer(torch.nn.Module):
 class TestGenerateRealExecution:
     """Tests that actually execute generate.py code paths."""
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_generate_executes_fully(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_generate_executes_fully(self, mock_ledidi_with_callback):
         """Test that generate.py main function executes completely."""
         # Setup mock
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi.return_value = X_optimized
+        mock_ledidi_with_callback.return_value = X_optimized
 
         # Create configuration
         cfg = OmegaConf.create(
@@ -68,15 +68,15 @@ class TestGenerateRealExecution:
         main.__wrapped__(cfg)
 
         # Verify ledidi was called (code executed)
-        assert mock_ledidi.called
+        assert mock_ledidi_with_callback.called
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_generate_with_wandb(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_generate_with_wandb(self, mock_ledidi_with_callback):
         """Test generate with W&B logging."""
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
         history = {"input_loss": [1.0], "output_loss": [1.0], "total_loss": [2.0]}
-        mock_ledidi.return_value = [X_optimized, history]
+        mock_ledidi_with_callback.return_value = [X_optimized, history]
 
         cfg = OmegaConf.create(
             {
@@ -110,10 +110,10 @@ class TestGenerateRealExecution:
             assert mock_wandb.init.called
             assert mock_wandb.finish.called
 
-    @patch("enhancerdesigner.generating.generator.ledidi")
-    def test_error_propagation(self, mock_ledidi):
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_error_propagation(self, mock_ledidi_with_callback):
         """Test that errors are properly propagated."""
-        mock_ledidi.side_effect = RuntimeError("Optimization failed")
+        mock_ledidi_with_callback.side_effect = RuntimeError("Optimization failed")
 
         cfg = OmegaConf.create(
             {

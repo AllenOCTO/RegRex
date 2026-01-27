@@ -2,8 +2,8 @@ import lightning as L
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-import wandb
 
+import wandb
 from enhancerdesigner.training.batch_utils import center_crop_target
 from enhancerdesigner.utils.visualize_tracks import create_track_plot
 
