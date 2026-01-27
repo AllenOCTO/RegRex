@@ -301,7 +301,7 @@ class EnformerOracleWithPadding(torch.nn.Module):
 
         # Calculate padding and adjust design length
         adjusted_design_length, left_pad, right_pad = calculate_padding(
-            design_length, model_input_length, model_bin_size
+            design_length, model_input_length, model_bin_size, align_to_bins=True
         )
 
         self.design_length = adjusted_design_length

@@ -346,37 +346,43 @@ class GenomicRegionProvider(SequenceProvider):
         sequence_length: int | None = None,
         padding_type: str | None = None,
         bin_size: int | None = None,
+        align_to_bins: bool = True,
     ) -> tuple[torch.Tensor, dict]:
         """
         Get sequence for a specific region with optional padding.
 
         Args:
             region: Either "chr:start-end" string or dict with 'chrom', 'start', 'end' keys
-            sequence_length: Target length (uses self.sequence_length if None)
-            padding_type: Padding mode (uses self.default_padding if None)
-            bin_size: Bin size for validation (uses self.bin_size if None)
+            sequence_length: Target length (uses self.sequence_length if None). If None, 
+                           returns sequence without padding.
+            padding_type: Padding mode ('genomic', 'random', 'N'). Uses self.default_padding if None.
+            bin_size: Bin size for alignment (uses self.bin_size if None)
+            align_to_bins: If True and bin_size > 1, aligns padding to bin boundaries
+                          so design region starts at a bin edge
 
         Returns:
             Tuple of (one_hot_tensor, metadata_dict)
-                - one_hot_tensor: [1, length, 4] one-hot encoded sequence (channels-last for model input)
-                - metadata_dict: Information about the sequence and padding
+                - one_hot_tensor: [1, length, 4] one-hot encoded sequence (channels-last)
+                - metadata_dict: Contains 'original_length', 'left_pad', 'right_pad', etc.
+                  Use with extract_design_signal() to extract model predictions for design region
         """
         from enhancerdesigner.utils.sequence_encoding import seq_to_indices, to_one_hot
-        from enhancerdesigner.utils.sequence_utils import adjust_sequence_to_length, pad_sequence
+        from enhancerdesigner.utils.sequence_utils import calculate_padding, pad_sequence
 
         # Parse region
         region_dict = self._parse_region(region)
         chrom = region_dict["chrom"]
         start = region_dict["start"]
         end = region_dict["end"]
+        original_length = end - start
 
         # Translate chromosome name
         actual_chrom = self._translate_chrom_name(chrom)
         chrom_length = self.chrom_lengths[actual_chrom]
 
-        # Use defaults if not specified
+        # Use defaults
         target_length = sequence_length or self.sequence_length
-        padding = padding_type or self.default_padding
+        padding_mode = padding_type or self.default_padding
         bin_sz = bin_size or self.bin_size
 
         metadata = {
@@ -384,81 +390,90 @@ class GenomicRegionProvider(SequenceProvider):
             "actual_chrom": actual_chrom,
             "original_start": start,
             "original_end": end,
-            "original_length": end - start,
+            "original_length": original_length,
         }
 
-        # If target_length specified and different from current length, adjust
-        if target_length is not None and (end - start) != target_length:
-            # Adjust coordinates and calculate padding
-            new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
-                actual_chrom, start, end, target_length, chrom_length
-            )
+        # Extract original sequence
+        seq_str = str(self.genome[actual_chrom][start:end].seq)
+        seq_indices = seq_to_indices(seq_str)
+        seq_onehot = to_one_hot(seq_indices)  # numpy [L, 4]
+        seq_tensor = torch.from_numpy(seq_onehot).unsqueeze(0).float()  # [1, L, 4]
 
-            if not success:
-                raise ValueError(
-                    f"Could not adjust region {chrom}:{start}-{end} to length {target_length}"
-                )
+        # If no target length, return as-is
+        if target_length is None or original_length == target_length:
+            metadata.update({
+                "left_pad": 0,
+                "right_pad": 0,
+                "final_length": original_length,
+                "padding_mode": "none",
+            })
+            return seq_tensor, metadata
 
-            # Extract sequence from genome
-            seq_str = str(self.genome[actual_chrom][new_start:new_end].seq)
-            seq_indices = seq_to_indices(seq_str)
-            seq_onehot = to_one_hot(seq_indices)  # numpy [L, 4]
-            seq_tensor = torch.from_numpy(seq_onehot).unsqueeze(0)  # [1, L, 4] channels-last
-
-            # Apply padding
-            if left_pad > 0 or right_pad > 0:
-                # pad_sequence expects [B, 4, L] and returns [B, L, 4]
-                seq_tensor_permuted = seq_tensor.permute(0, 2, 1)  # [1, L, 4] -> [1, 4, L]
-                seq_tensor = pad_sequence(
-                    seq_tensor_permuted,
-                    left_pad,
-                    right_pad,
-                    mode=padding,
-                    genome=self.genome,
-                    chrom=actual_chrom,
-                    start=new_start,
-                    end=new_end,
-                    chrom_length=chrom_length,
-                )
-                # pad_sequence returns [B, L, 4] (channels-last), which is what we want
-
-            metadata.update(
-                {
-                    "adjusted_start": new_start,
-                    "adjusted_end": new_end,
-                    "left_pad": left_pad,
-                    "right_pad": right_pad,
-                    "design_start": left_pad,  # Start of original region in padded sequence
-                    "design_end": left_pad + (end - start),  # End of original region
-                    "final_length": seq_tensor.shape[1],  # [B, L, 4] -> L is at index 1
-                    "padding_mode": padding,
-                }
+        # Calculate padding
+        if bin_sz is not None and bin_sz > 1 and align_to_bins:
+            adjusted_length, left_pad, right_pad = calculate_padding(
+                original_length, target_length, bin_sz, align_to_bins=True
             )
         else:
-            # No padding needed, extract directly
-            seq_str = str(self.genome[actual_chrom][start:end].seq)
-            seq_indices = seq_to_indices(seq_str)
-            seq_onehot = to_one_hot(seq_indices)  # numpy [L, 4]
-            seq_tensor = torch.from_numpy(seq_onehot).unsqueeze(0)  # [1, L, 4] channels-last
+            # No bin alignment - just center the sequence
+            adjusted_length = original_length
+            left_pad = (target_length - original_length) // 2
+            right_pad = target_length - original_length - left_pad
 
-            metadata.update(
-                {
-                    "adjusted_start": start,
-                    "adjusted_end": end,
-                    "left_pad": 0,
-                    "right_pad": 0,
-                    "design_start": 0,
-                    "design_end": end - start,
-                    "final_length": seq_tensor.shape[1],  # [B, L, 4] -> L is at index 1
-                    "padding_mode": "none",
-                }
+        # If adjusted_length > original_length, we need to pad the sequence itself first
+        if adjusted_length > original_length:
+            # Pad the sequence symmetrically to reach adjusted_length
+            seq_pad_total = adjusted_length - original_length
+            seq_left_pad = seq_pad_total // 2
+            seq_right_pad = seq_pad_total - seq_left_pad
+            
+            # Extract flanking genomic sequence if using genomic padding
+            if padding_mode == "genomic":
+                # Extract slightly more sequence from the genome to reach adjusted_length
+                left_flank_start = max(0, start - seq_left_pad)
+                left_flank_seq = str(self.genome[actual_chrom][left_flank_start:start].seq)
+                right_flank_end = min(chrom_length, end + seq_right_pad)
+                right_flank_seq = str(self.genome[actual_chrom][end:right_flank_end].seq)
+                
+                # Combine: left_flank + original + right_flank
+                seq_str = left_flank_seq + seq_str + right_flank_seq
+                seq_indices = seq_to_indices(seq_str)
+                seq_onehot = to_one_hot(seq_indices)
+                seq_tensor = torch.from_numpy(seq_onehot).unsqueeze(0).float()
+            else:
+                # Use specified padding mode (random or N)
+                seq_tensor_ch_first = seq_tensor.permute(0, 2, 1)
+                seq_tensor = pad_sequence(
+                    seq_tensor_ch_first,
+                    seq_left_pad,
+                    seq_right_pad,
+                    mode=padding_mode,
+                )
+            
+            # Update metadata to reflect that original_length now includes this padding
+            metadata["original_length"] = adjusted_length
+
+        # Apply final padding to reach target_length
+        if left_pad > 0 or right_pad > 0:
+            seq_tensor_ch_first = seq_tensor.permute(0, 2, 1)  # [1, L, 4] -> [1, 4, L]
+            seq_tensor = pad_sequence(
+                seq_tensor_ch_first,
+                left_pad,
+                right_pad,
+                mode=padding_mode,
+                genome=self.genome if padding_mode == "genomic" else None,
+                chrom=actual_chrom if padding_mode == "genomic" else None,
+                start=start,
+                end=end,
+                chrom_length=chrom_length if padding_mode == "genomic" else None,
             )
 
-        # Validate bin divisibility if required
-        if bin_sz is not None and seq_tensor.shape[1] % bin_sz != 0:  # [B, L, 4] -> L is at index 1
-            logger.warning(
-                f"Sequence length {seq_tensor.shape[1]} is not divisible by bin_size {bin_sz}"
-            )
+        metadata.update({
+            "left_pad": left_pad,
+            "right_pad": right_pad,
+            "final_length": seq_tensor.shape[1],
+            "padding_mode": padding_mode,
+        })
 
         return seq_tensor, metadata
 

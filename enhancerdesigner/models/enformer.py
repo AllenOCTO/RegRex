@@ -162,6 +162,82 @@ class EnformerWrapper(nn.Module):
         """
         return self._input_length
 
+    def predict_on_sequence(
+        self,
+        seq: torch.Tensor,
+        metadata: dict,
+        species: str | None = None,
+        extract_design: bool = True,
+    ) -> tuple[torch.Tensor, dict]:
+        """
+        Convenience method for inference on sequences with automatic signal extraction.
+        
+        This method wraps the forward pass and optionally extracts only the signal
+        corresponding to the original (design) region, excluding padding.
+        
+        Args:
+            seq: Input sequence tensor [B, L, 4] (should match input_length)
+            metadata: Metadata dict from GenomicRegionProvider.get_sequence()
+            species: For multi-species models, which species to return (None = all)
+            extract_design: If True, extract only bins corresponding to design region
+        
+        Returns:
+            Tuple of (predictions, info_dict):
+                - predictions: Model output, either full or cropped to design region
+                    - If extract_design=True: [B, design_bins, tracks]
+                    - If extract_design=False: [B, output_bins, tracks]
+                - info_dict: Dictionary with extraction details
+        
+        Examples:
+            >>> # Get sequence with padding
+            >>> seq, metadata = seq_provider.get_sequence(
+            ...     "chr9:72898724-72898941",
+            ...     sequence_length=model.input_length,
+            ...     bin_size=model.bin_size
+            ... )
+            >>> # Run inference and extract signal for design region only
+            >>> predictions, info = model.predict_on_sequence(seq, metadata, species="human")
+            >>> # predictions shape: [1, design_bins, 5313]
+        """
+        from enhancerdesigner.utils.sequence_utils import extract_design_signal, compute_output_bin_mapping
+        
+        # Run model
+        output = self.forward(seq)
+        
+        # Handle multi-species output
+        if isinstance(output, dict):
+            if species is None:
+                # Return all species
+                if extract_design:
+                    extracted = {}
+                    for sp, sp_output in output.items():
+                        extracted[sp] = extract_design_signal(sp_output, metadata, self._bin_size)
+                    output = extracted
+            else:
+                # Return specific species
+                if species not in output:
+                    raise ValueError(
+                        f"Species '{species}' not in model outputs. Available: {list(output.keys())}"
+                    )
+                output = output[species]
+                if extract_design:
+                    output = extract_design_signal(output, metadata, self._bin_size)
+        else:
+            # Single-species output
+            if extract_design:
+                output = extract_design_signal(output, metadata, self._bin_size)
+        
+        # Compute bin mapping info
+        bin_info = compute_output_bin_mapping(metadata, self._bin_size, self._output_bins)
+        
+        info = {
+            "extracted_design": extract_design,
+            "bin_mapping": bin_info,
+            "metadata": metadata,
+        }
+        
+        return output, info
+
     @classmethod
     def from_checkpoint(
         cls,
