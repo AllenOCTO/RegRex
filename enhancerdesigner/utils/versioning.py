@@ -26,7 +26,7 @@ def get_git_info() -> dict:
             "branch": branch,
             "dirty": dirty,
         }
-    except:
+    except Exception:
         return {
             "commit": "unknown",
             "branch": "unknown",
