@@ -213,3 +213,57 @@ def process_multi_batch_cross_species(
     #     )
     #
     # return losses
+
+def process_finetune_batch(
+    batch: dict[str, torch.Tensor],
+    model,  # HeadAdapterWrapper instance
+    loss_fn,
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """
+    Process a batch for finetuning with HeadAdapterWrapper.
+    
+    Handles one-hot encoding conversion and HeadAdapterWrapper's special forward signature
+    (returns loss when target is provided, predictions otherwise).
+    
+    Args:
+        batch: Batch dict with 'seq' and 'target' keys
+        model: HeadAdapterWrapper instance
+        loss_fn: Loss function (not used directly, HeadAdapterWrapper handles loss internally)
+        device: Device to move tensors to
+        
+    Returns:
+        Tuple of (loss, output, target, mask)
+    """
+    from enformer_pytorch import seq_indices_to_one_hot
+    
+    seq = batch["seq"].to(device, non_blocking=True)  # [B, L] integer encoded
+    if seq.max() > 4:
+        logger.warning("Sequence tensor contains values > 4; replacing values > 4 with -1 for padding.")
+        seq = torch.where(seq > 4, -1, seq)
+    
+    target = batch["target"].to(device, non_blocking=True)  # [B, bins, C]
+    
+    # Convert to one-hot encoding for enformer_pytorch compatibility
+    seq_one_hot = seq_indices_to_one_hot(seq)  # [B, L, 4]
+    
+    # HeadAdapterWrapper returns loss when target is provided
+    loss = model(seq_one_hot, target=target)
+    
+    # Ensure scalar loss
+    if isinstance(loss, torch.Tensor) and loss.dim() > 0:
+        loss = loss.mean()
+    
+    # Get predictions for metrics (forward without target)
+    with torch.no_grad():
+        output = model(seq_one_hot, target=None)
+    
+    # Center crop target if needed
+    if output.size(1) < target.size(1):
+        target, _ = center_crop_target(target, None, output.size(1))
+    
+    # Create bin-level mask from sequence padding
+    # Note: HeadAdapterWrapper uses standard Enformer bin_size=128
+    mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2), bin_size=128)
+    
+    return loss, output, target, mask
