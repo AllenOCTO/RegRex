@@ -73,8 +73,7 @@ tasks:
           scheduler=linear_warmup_cosine_annealing \
           learning_rate=0.0001 \
           name=BG_Enformer \
-          logger.project=oracles \
-          seed=2137
+          logger.project=oracles
     datasets:
       - mountPath: /output
         source:
@@ -88,4 +87,4 @@ tasks:
       preemptible: false
     constraints:
       cluster: [ai1/octo.ai-aws-p5en]
-    timeout: 24h0m0s
+    timeout: 364h0m0s
