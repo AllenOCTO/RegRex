@@ -77,7 +77,7 @@ tasks:
     datasets:
       - mountPath: /output
         source:
-          hostPath: /data/kasia/sequence_models/train/enformer
+          hostPath: /data/kasia/models/brain/enformer/
     result:
       path: ""
     resources:
