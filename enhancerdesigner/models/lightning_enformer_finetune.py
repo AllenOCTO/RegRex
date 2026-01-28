@@ -1,0 +1,174 @@
+"""
+Lightning module for finetuning pretrained Enformer models.
+
+Uses HeadAdapterWrapper from enformer_pytorch.finetune to add new prediction heads
+while optionally freezing the pretrained backbone.
+"""
+
+import hydra
+import lightning as L
+from enformer_pytorch.finetune import HeadAdapterWrapper, freeze_all_but_last_n_layers_
+from torch.optim.lr_scheduler import ReduceLROnPlateau
+
+from enhancerdesigner.models.enformer import EnformerWrapper
+from enhancerdesigner.training.batch_utils import process_finetune_batch
+from enhancerdesigner.training.metrics import pearson_correlation_per_sample_per_celltype
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+
+class EnformerFinetuningModule(L.LightningModule):
+    """
+    Lightning module for finetuning pretrained Enformer models.
+    
+    This module:
+    1. Loads a pretrained Enformer model
+    2. Wraps it with HeadAdapterWrapper for new prediction tasks
+    3. Optionally freezes backbone layers
+    4. Handles one-hot encoding conversion for enformer_pytorch compatibility
+    """
+
+    def __init__(
+        self,
+        target_names: list[str],
+        model_config: dict,
+        optimizer_config: dict,
+        scheduler_config: dict,
+        loss_fn_config: dict,
+        learning_rate: float,
+    ):
+        """
+        Initialize finetuning module.
+        
+        Args:
+            target_names: List of target/celltype names for logging
+            model_config: Model configuration dict with keys:
+                - pretrained_model_name: HuggingFace model name or path
+                - freeze_n_layers: Number of layers from end to keep trainable (default: 2)
+                - use_checkpointing: Enable gradient checkpointing (default: True)
+                - post_transformer_embed: Use embeddings after transformer (default: False)
+            optimizer_config: Hydra config for optimizer
+            scheduler_config: Hydra config for learning rate scheduler
+            loss_fn_config: Hydra config for loss function
+            learning_rate: Learning rate
+        """
+        super().__init__()
+        self.save_hyperparameters()
+
+        self.learning_rate = learning_rate
+        self.target_names = target_names
+        num_tracks = len(target_names)
+
+        # Extract model config parameters
+        pretrained_model_name = model_config.get("pretrained_model_name", "EleutherAI/enformer-official-rough")
+        freeze_n_layers = model_config.get("freeze_n_layers", 2)
+        use_checkpointing = model_config.get("use_checkpointing", True)
+        post_transformer_embed = model_config.get("post_transformer_embed", False)
+
+        logger.info(f"Loading pretrained model: {pretrained_model_name}")
+        
+        # Load pretrained Enformer
+        enformer_wrapper = EnformerWrapper.from_pretrained(
+            model_name=pretrained_model_name,
+            use_tf_gamma=True,
+        )
+        
+        # Enable checkpointing if requested
+        if use_checkpointing and hasattr(enformer_wrapper.model, 'use_checkpointing'):
+            enformer_wrapper.model.use_checkpointing = True
+            logger.info("Enabled gradient checkpointing")
+
+        # Freeze layers
+        if freeze_n_layers > 0:
+            logger.info(f"Freezing all but last {freeze_n_layers} layers of Enformer backbone")
+            freeze_all_but_last_n_layers_(enformer_wrapper.model, n=freeze_n_layers)
+        else:
+            logger.info("All layers will be trainable (no freezing)")
+
+        # Wrap with HeadAdapterWrapper
+        logger.info(f"Creating HeadAdapterWrapper with {num_tracks} output tracks")
+        self.model = HeadAdapterWrapper(
+            enformer=enformer_wrapper.model,
+            num_tracks=num_tracks,
+            post_transformer_embed=post_transformer_embed,
+        )
+
+        # Store configs for later instantiation
+        self.optimizer_config = optimizer_config
+        self.scheduler_config = scheduler_config
+
+        # Instantiate loss function
+        self.loss_fn = hydra.utils.instantiate(loss_fn_config)
+
+        logger.info(f"Finetuning module initialized with {num_tracks} tracks")
+
+    def forward(self, seq):
+        """Forward pass - handled by batch processing utilities."""
+        return self.model(seq)
+
+    def training_step(self, batch, batch_idx):
+        loss, output, target, mask = process_finetune_batch(batch, self.model, self.loss_fn, self.device)
+        self.log("train/loss", loss, prog_bar=True, on_step=True, on_epoch=True, sync_dist=True)
+
+        # Calculate correlation
+        corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
+        for i, celltype_name in enumerate(self.target_names):
+            self.log(f"train/corr/{celltype_name}", corr[:, i].mean(), prog_bar=False, sync_dist=True)
+        self.log(
+            "train/corr",
+            corr.mean(),
+            prog_bar=True,
+            on_step=True,
+            on_epoch=True,
+            sync_dist=True,
+        )
+
+        return loss
+
+    def validation_step(self, batch, batch_idx):
+        loss, output, target, mask = process_finetune_batch(batch, self.model, self.loss_fn, self.device)
+        self.log("val/loss", loss, prog_bar=True, on_epoch=True, sync_dist=True)
+
+        # Calculate correlation
+        corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
+        for i, celltype_name in enumerate(self.target_names):
+            self.log(
+                f"val/corr/{celltype_name}",
+                corr[:, i].mean(),
+                prog_bar=False,
+                on_step=False,
+                on_epoch=True,
+                sync_dist=True,
+            )
+        self.log("val/corr", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
+
+        return loss
+
+    def configure_optimizers(self):
+        # Replace the learning rate with the one set to be updated with lr_finder
+        self.optimizer_config.lr = self.learning_rate
+        optimizer = hydra.utils.instantiate(self.optimizer_config, params=self.parameters())
+
+        scheduler = hydra.utils.instantiate(self.scheduler_config, optimizer=optimizer)
+
+        if isinstance(scheduler, ReduceLROnPlateau):
+            return {
+                "optimizer": optimizer,
+                "lr_scheduler": {
+                    "scheduler": scheduler,
+                    "monitor": "val/loss",
+                    "interval": "epoch",
+                    "frequency": 1,
+                },
+            }
+        else:
+            # For step-based schedulers like the warmup or cosine annealing
+            return {
+                "optimizer": optimizer,
+                "lr_scheduler": {
+                    "scheduler": scheduler,
+                    "interval": "step",
+                    "frequency": 1,
+                },
+            }
