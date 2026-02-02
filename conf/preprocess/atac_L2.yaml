@@ -1,0 +1,20 @@
+sequence_length: 196608      # Length of sequences to extract
+bin_size: 128                # Bin size for aggregating signal
+batch_size: 8                # Training batch size
+n_workers: 4                 # Number of data loading workers
+aggregation_method: mean     # How to aggregate signal within bins (mean, or other operation allowed by pyBigWig.stats type)
+store_seq_onehot: false      # Whether to store one-hot encoded sequences
+alignment_dir: null          # Single-species: no alignments needed
+out_zarr: /home/aland/atac_test/dataset.zarr
+
+species:
+  Homo_sapiens:
+    fasta: /home/aland/genome/hg38.fa
+    bed: /home/aland/genome/genome_windows.bed
+    chrom_mapping: null      # Optional chromosome name mapping
+    bigwigs:
+      B_cell: /data/atac/human_immune/ml_ready/l2/n1000/bigwigs/B_cell.bw
+      CD4_T_cell: /data/atac/human_immune/ml_ready/l2/n1000/bigwigs/CD4_T_cell.bw
+      CD8_T_cell: /data/atac/human_immune/ml_ready/l2/n1000/bigwigs/CD8_T_cell.bw
+      Myeloid_cell: /data/atac/human_immune/ml_ready/l2/n1000/bigwigs/Myeloid_cell.bw
+      NK_cell: /data/atac/human_immune/ml_ready/l2/n1000/bigwigs/NK_cell.bw

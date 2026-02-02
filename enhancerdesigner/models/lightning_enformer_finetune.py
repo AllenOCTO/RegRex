@@ -37,6 +37,8 @@ class EnformerFinetuningModule(L.LightningModule):
         scheduler_config: dict,
         loss_fn_config: dict,
         learning_rate: float,
+        mode: str,
+        species: str | list[str],
     ):
         """
         Initialize finetuning module.
@@ -52,12 +54,16 @@ class EnformerFinetuningModule(L.LightningModule):
             scheduler_config: Hydra config for learning rate scheduler
             loss_fn_config: Hydra config for loss function
             learning_rate: Learning rate
+            mode: Training mode ("single-species" or "multi-species")
+            species: Species name(s) for the dataset
         """
         super().__init__()
         self.save_hyperparameters()
 
         self.learning_rate = learning_rate
         self.target_names = target_names
+        self.mode = mode
+        self.species = species if isinstance(species, list) else [species]
         num_tracks = len(target_names)
 
         # Extract model config parameters
@@ -133,14 +139,19 @@ class EnformerFinetuningModule(L.LightningModule):
         # Calculate correlation
         corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
         for i, celltype_name in enumerate(self.target_names):
+            corr_val = corr[:, i].mean()
             self.log(
                 f"val/corr/{celltype_name}",
-                corr[:, i].mean(),
+                corr_val,
                 prog_bar=False,
                 on_step=False,
                 on_epoch=True,
                 sync_dist=True,
             )
+            # Also log to logger directly to ensure it appears in WandB
+            if self.logger:
+                self.logger.log_metrics({f"val/corr/{celltype_name}": corr_val.item()}, step=self.global_step)
+        
         self.log("val/corr", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
 
         return loss
