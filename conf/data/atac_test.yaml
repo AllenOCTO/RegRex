@@ -1,0 +1,15 @@
+_target_: enhancerdesigner.data.lightning_datamodule.EnformerDataModule
+zarr_root: /home/aland/atac_test/dataset.zarr
+mode: single-species
+species: Homo_sapiens
+split_config:
+  method: chromosome
+  # Only chr1-9, chrX, and chrY have non-zero ATAC targets in this dataset (chr10-22 are all zeros)
+  train_chroms: [chr1, chr2, chr3, chr4, chr5, chr6, chr7]
+  val_chroms: [chr8, chr9]
+  test_chroms: [chrX]
+batch_size: 12
+num_workers: 16
+pin_memory: true
+drop_last: true
+seed: ${seed}
