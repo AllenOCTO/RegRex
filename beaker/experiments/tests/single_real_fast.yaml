@@ -1,22 +1,18 @@
 version: v2
 description: Quickly test single-species setup after code changes
-budget: ai2/ai1
+budget: ai1/octo.ai
 tasks:
   - name: quick_test
     image:
-      beaker: kasiak/base
+      beaker: kasia/base
     envVars:
       - name: WANDB_API_KEY
-        secret: KASIAK_WANDB
+        secret: KASIA_WANDB
       - name: GITHUB_TOKEN
         secret: ED_GITHUB_TOKEN
     command: [bash, -c]
     arguments: 
       - |
-        # where am i?
-        echo -e "\n=== Current Directory ===" 
-        pwd 
-
         # Basic system info
         echo -e "\n=== System Info ===" 
         echo "Host: $(hostname) | $(uname -sr)" 
@@ -27,11 +23,12 @@ tasks:
 
         # Update codebase
         mkdir -p /work
+
         # clone the repo using the GITHUB_TOKEN secret
         git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
         cd /work/enhancer-designer
         git fetch origin
-        git checkout exp/aibs_s2f
+        # git checkout main
 
         # Save commit info
         echo -e "\n=== Code Version ===" 
@@ -69,13 +66,15 @@ tasks:
           data=single_species_from_multi \
           data.zarr_root="/work/basal_ganglia_toy/dataset.zarr" \
           data.split_config.splits_dir="/work/basal_ganglia_toy/tables/" \
-          data.species="[Macaca_mulatta]" \
+          data.species="[Homo_sapiens]" \
           trainer.max_epochs=5 \
-          name=single-species_real_fast_test
+          name=single-species_real_fast_test \
+          logger.project=setting_up_enformer_retrain \
+          callbacks.model_checkpoint.save_top_k=3 
     datasets:
       - mountPath: /output
         source:
-          hostPath: /data/kasia/sequence_models/train/enformer
+          hostPath: /data/kasia/models/brain/enformer/tests
     result:
       path: ""
     resources:
@@ -84,6 +83,5 @@ tasks:
       priority: normal
       preemptible: false
     constraints:
-      cluster: [ai2/ai1-octo-aws]
-      # hostname: [squalus.tail2acc6.ts.net]
+      cluster: [ai1/octo.ai-aws-p5en]
     timeout: 6h0m0s

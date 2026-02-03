@@ -351,7 +351,7 @@ defaults:
   - trainer: default
   - _self_
 
-seed: 2301
+seed: 2137
 learning_rate: 0.0003
 ```
 
