@@ -60,7 +60,31 @@ chr1    108304  304912  chr1_108304_304912
 
 #### Option B: Generate Sliding Windows
 
+
+???+ info "Removing blacklisted regions"
+
+  You might want to remove blacklisted regions or chromosomes before creating windows. To do that, you can use `bedtools subtract` to exclude blacklisted regions from your genome.
+
+  ```bash
+  data_dir=/path/to/data
+  genome_file=${data_dir}/path/to/genome.fa.fai
+  genome_regions_file=${data_dir}/path/to/genome_regions.bed
+  blacklisted_file=${data_dir}/path/to/blacklist.bed
+  genome_filtered_file=${data_dir}/path/to/genome_regions_filtered.bed
+
+  cat ${genome_file} | awk -v OFS="\t" '{print $1, 0, $2}' > "${genome_regions_file}"
+  docker run --rm -v "${data_dir}:${data_dir}" \
+    quay.io/biocontainers/bedtools:2.31.1--h13024bc_3 \
+    bedtools subtract \
+      -a "${genome_regions_file}" \
+      -b "${blacklisted_file}" \
+    > "${genome_filtered_file}"
+  ```
+
+
 To create sliding windows (196,608 bp windows sliding by 98,304 bp):
+
+=== "Sliding windows from genome"
 
 ```bash
 data_dir=/path/to/data
@@ -80,11 +104,35 @@ num_windows=$(wc -l < "${windows_file}")
 echo "Created ${num_windows} windows"
 ```
 
+=== "or blacklisted filtered regions"
+
+```bash
+data_dir=/path/to/data
+genome_filtered_file=${data_dir}/path/to/genome_regions_filtered.bed
+windows_file=${data_dir}/path/to/genome_windows.bed
+
+window_size=196608
+step_size=65536
+
+docker run --rm -v "${data_dir}:${data_dir}" \
+  quay.io/biocontainers/bedtools:2.31.1--h13024bc_3 \
+  bedtools makewindows \
+    -b "${genome_filtered_file}" \
+    -w "${window_size}" \
+    -s "${step_size}" \
+  | awk '{print $0"\t"$1"_"$2"_"$3}' \
+  | awk '($3 - $2) == '"${window_size}"' ' \
+  > "${windows_file}"
+
+num_windows=$(wc -l < "${windows_file}")
+echo "Created ${num_windows} windows"
+```
+
 **Parameters:**
 
 - `-g`: Genome file (FAI format)
 - `-w`: Window size in bp (196,608 bp)
-- `-s`: Step size in bp (98,304 bp = 50% overlap)
+- `-s`: Step size in bp (65,536 bp = ~33% overlap)
 
 ### 3. Prepare Signal Tracks
 
