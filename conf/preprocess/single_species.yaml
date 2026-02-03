@@ -5,7 +5,7 @@ n_workers: 60
 aggregation_method: mean
 store_seq_onehot: false
 alignment_dir: null
-out_zarr: /scratch/kasia/single-species/human/basal_gaanglia/dataset.zarr
+out_zarr: /scratch/kasia/single-species/human/basal_ganglia/dataset.zarr
 species:
   Homo_sapiens:
     fasta: /data/kasia/data/genomes/fasta/hg38.fa
