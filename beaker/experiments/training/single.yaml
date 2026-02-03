@@ -58,7 +58,7 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        aws s3 sync s3://s2f-data/datasets/basal_ganglia_overlap/ /work/basal_ganglia_overlap/ && \
+        aws s3 sync s3://s2f-data/datasets/single-species/human/basal_ganglia/ /work/basal_ganglia/ && \
         echo "Download completed successfully" || \
         echo "ERROR: Download of the data failed"
 
@@ -66,9 +66,9 @@ tasks:
         echo "Starting training..."
         export HYDRA_OUTPUT_DIR="/output/"
         uv run python enhancerdesigner/train.py \
-          data=single_species_from_multi \
-          data.zarr_root="/work/basal_ganglia_overlap/dataset.zarr" \
-          data.split_config.splits_dir="/work/basal_ganglia_overlap/tables/" \
+          data=single_species \
+          data.zarr_root="/work/basal_ganglia/dataset.zarr" \
+          data.split_config.splits_dir="/work/basal_ganglia/tables/" \
           data.species="[Homo_sapiens]" \
           scheduler=linear_warmup_cosine_annealing \
           learning_rate=0.0001 \

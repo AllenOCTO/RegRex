@@ -1,5 +1,5 @@
 _target_: lightning.pytorch.Trainer
-max_epochs: 150
+max_epochs: 100
 accelerator: auto
 devices: auto
 precision: 'bf16-mixed'
