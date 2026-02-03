@@ -364,7 +364,7 @@ class TestSingleSpeciesIntegration:
             dirpath=checkpoint_dir,
             filename="test-{epoch:02d}",
             save_top_k=1,
-            monitor="val/loss",
+            monitor="val__loss",
             mode="min",
         )
 
