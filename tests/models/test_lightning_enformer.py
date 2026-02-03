@@ -377,7 +377,7 @@ class TestConfigureOptimizers:
         lr_scheduler = optimizer_config["lr_scheduler"]
         assert "scheduler" in lr_scheduler
         assert "monitor" in lr_scheduler
-        assert lr_scheduler["monitor"] == "val/loss"
+        assert lr_scheduler["monitor"] == "val__loss"
         assert lr_scheduler["interval"] == "epoch"
         assert lr_scheduler["frequency"] == 1
 
