@@ -19,7 +19,7 @@ learning_rate: 0.0003
 
 matmul_precision:
   _target_: torch.set_float32_matmul_precision
-  precision: medium
+  precision: highest
 
 mode: ${data.mode}
 name: ${mode}

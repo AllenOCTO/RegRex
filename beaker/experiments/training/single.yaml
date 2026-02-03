@@ -68,8 +68,6 @@ tasks:
         uv run python enhancerdesigner/train.py \
           data=single_species \
           data.zarr_root="/work/basal_ganglia/dataset.zarr" \
-          data.split_config.splits_dir="/work/basal_ganglia/tables/" \
-          data.species="[Homo_sapiens]" \
           scheduler=linear_warmup_cosine_annealing \
           learning_rate=0.0001 \
           name=BG_Enformer \
