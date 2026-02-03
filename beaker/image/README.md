@@ -1,28 +1,128 @@
-# Beaker image
+# Beaker image setup guide
 
-Set defaults
+This guide covers setting up and using the Beaker image for the EnhancerDesigner project.
+
+## Overview
+
+The base image is built on `ai1-fab/cuda12.8-dev-ubuntu22.04-notorch` with timezone fixes and lightweight packages pre-installed.
+
+> [!NOTE]
+> This is intentionally a **minimal base image**. It provides the CUDA environment and system dependencies, but you'll need to install your Python environment (via `uv sync`) for each session or experiment. This design keeps the image lightweight and allows flexibility in managing dependencies.
+
+### Environment Setup Differences
+
+**Beaker sessions:**
+
+- The home directory is persistent across executions
+- Run `uv sync` once -- `uv` will track your environment and changes automatically
+
+**Beaker experiments:**
+
+- The environment is ephemeral and recreated for each run
+- Always include environment setup in your experiment scripts
+
+<details>
+<summary>Example experiment setup script</summary>
 
 ```bash
-beaker workspace set-budget ai2/EnhancerDesigner ai2/ai
+# Set up working directory
+mkdir -p /work
+
+# Clone the repository using the GITHUB_TOKEN secret
+git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
+cd /work/enhancer-designer
+git fetch origin
+git checkout <branch_name>
+
+# Record version information
+echo -e "\n=== Code Version ==="
+echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
+echo "Commit: $(git rev-parse HEAD)"
+echo "Date: $(git log -1 --format=%cd)"
+
+# Verify GPU availability
+echo -e "\n=== GPU Verification ==="
+echo "GPU Status:"
+nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
+
+# Install Python dependencies
+uv sync
 ```
 
-I built a base image based of `ai2/cuda12.8-dev-ubuntu22.04-notorch` to fix the timezone & install some lightweight packages.
+</details>
 
+**Default configuration:**
+
+- Workspace: `ai1/EnhancerDesigner`
+- Username: `kasia`
+- Image: `base`
+
+> [!NOTE]
+> If you want to build your own image or the job slots are full, you can create your own workspace. Remember to update the username and workspace accordingly.
+
+## Quick start
+
+If you just want to use the pre-built image with available job slots:
+
+### Interactive session
+
+```bash
+beaker session create --gpus N_GPUS --workspace ai1/EnhancerDesigner --image beaker://kasia/base --detach /bin/bash
+```
+
+> [!TIP]
+> The `--detach` flag is optional. It starts the session in the background so you can attach later (e.g., with VSCode).
+
+### Running experiments
+
+In your experiment configuration file:
+
+```yaml
+image:
+  beaker: kasiak/base
+```
+
+Then run:
+
+```bash
+beaker experiment create --workspace ai1/EnhancerDesigner -f beaker.yaml
+```
+
+## Building your own image
+
+If you need to use a different budget or there are no available slots, follow these instructions.
+
+### Set workspace budget
+
+> [!IMPORTANT]
+> When creating a new workspace, make sure you use the appropriate budget:
+>
+> ```bash
+> beaker workspace set-budget ai1/EnhancerDesigner ai1/octo.ai
+>  ```
+
+### Build the image
+
+We're using a AI2 base image `ai1-fab/cuda12.8-dev-ubuntu22.04-notorch` and fixing the timezone & install some lightweight packages.
 
 ```bash
 cd beaker/image
-beaker image pull ai2/cuda12.8-dev-ubuntu22.04-notorch ai2/cuda12.8-dev-ubuntu22.04-notorch
+beaker image pull ai1-fab/cuda12.8-dev-ubuntu22.04-notorch ai1-fab/cuda12.8-dev-ubuntu22.04-notorch
 docker build . --tag base:cuda12.8-dev-ubuntu22.04-notorch
-beaker image create --name base base:cuda12.8-dev-ubuntu22.04-notorch --workspace ai2/EnhancerDesigner
+beaker image create --name base base:cuda12.8-dev-ubuntu22.04-notorch --workspace ai1/EnhancerDesigner
 ```
 
-Running an interactive session
+## Verifying your setup
+
+### Check NVIDIA Drivers
+
+Run an interactive session with 2 gpus for example:
 
 ```bash
-beaker session create --gpus=2 --workspace ai2/EnhancerDesigner --image beaker://kasiak/base --detach /bin/bash
+beaker session create --gpus 2 --workspace ai1/EnhancerDesigner --image beaker://kasia/base /bin/bash
 ```
 
-`--detach` is optional, it just means the session will start in the background and you can attach to it later. For example with VSCode. 
+After starting a session, verify the GPU setup:
 
 ```console
 $ nvidia-smi
@@ -257,21 +357,30 @@ Tests Passed:
 [INFO] Cleaning up test environment...
 [SUCCESS] Cleanup completed
 ```
+
 </details>
 
-Each execution of the scripts should include the pull of the repository to ensure the latest version is used & the `uv sync` command to ensure the appropriate environment is set up.
+## Running Scripts
+
+> [!WARNING]
+> Be mindful to not run these commands in `~/github` to avoid messing up your development repository.
+
+Each script execution should follow this pattern to ensure the latest code and environment:
 
 ```bash
-# in the directory of the execution (be mindful to not run this in ~/github to not mess up the dev repo)
+# Pull the latest repository (in your execution directory)
 git pull git@github.com:AllenOCTO/enhancer-designer.git
 cd enhancer-designer
-# change to the branch of interest
-git checkout <branch>
-# make a note of the commit for reproducibility
+
+# Checkout the branch of interest
+git checkout <branch_name>
+
+# Record commit for reproducibility
 git rev-parse HEAD
-# sync the environment
+
+# Sync the environment
 uv sync
 ```
 
-
-
+> [!TIP]
+> Always make a note of the commit hash for reproducibility.
