@@ -1,6 +1,15 @@
-target_length: 896
+# Model input/output specifications
+input_length: 196608  # Input sequence length in base pairs
+bin_size: 128         # Base pairs per output bin
+output_bins: 896      # Number of output bins (target_length)
+
+# DEPRECATED: dim is implicit (input_length / bin_size). Specify input_length directly.
+# Kept for backward compatibility, will be removed in future versions.
+target_length: 896 # renamed to output_bins
 dim: 1536 # sequence length = dim * bins = 1_536 * 128 = 196_608
-dim_divisible_by: 128
+dim_divisible_by: 128 # chekc if required by enformer-pytorch 
+
+# other model hyperparameters
 depth: 11
 heads: 8
 attn_dim_key: 64

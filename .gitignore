@@ -24,6 +24,7 @@ wheels/
 *.egg
 
 # Virtual environments
+.venv
 .venv/
 venv/
 ENV/
@@ -88,3 +89,11 @@ hydrarun
 
 # Include toy dataset fixtures
 !tests/fixtures/toy_dataset/**
+
+# compiled docs
+docs/_build/
+site/
+
+# scratch, we should not commit this
+scratch.ipynb
+generated_sequences/

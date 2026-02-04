@@ -179,7 +179,7 @@ def build_orthology_index(
     # Count by species composition
     composition_counts = {}
     for comp in components:
-        species_in_comp = tuple(sorted(set(s for s, _ in comp)))
+        species_in_comp = tuple(sorted({s for s, _ in comp}))
         composition_counts[species_in_comp] = composition_counts.get(species_in_comp, 0) + 1
 
     metadata = {

@@ -6,12 +6,15 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "alphagenome",
+    "biopython>=1.86",
     "borzoi-pytorch>=0.4.4",
     "coloredlogs>=15.0.1",
+    "deprecated>=1.3.1",
     "enformer-pytorch>=0.8.11",
     "gputil>=1.4.0",
     "hydra-core>=1.3.2",
     "kipoiseq>=0.7.1",
+    "ledidi>=2.1.0",
     "lightning>=2.5.5",
     "nbformat>=5.10.4",
     "numcodecs>=0.16.3",
@@ -25,6 +28,7 @@ dependencies = [
     "pyyaml>=6.0.2",
     "ruamel-yaml>=0.18.16",
     "s3fs>=2025.10.0",
+    "tangermeme>=0.4.0",
     "torch>=2.8.0",
     "wandb>=0.21.1",
     "zarr>=3.1.3",
@@ -67,6 +71,16 @@ notebooks = [
     "ipywidgets>=8.1.7",
     "jupyter>=1.1.1",
     "notebook>=7.4.7",
+]
+docs = [
+    "mkdocs>=1.5.3",
+    "mkdocs-material>=9.5.0",
+    "mkdocstrings[python]>=0.24.0",
+    "mkdocs-jupyter>=0.24.6",
+    "pymdown-extensions>=10.7",
+    "mkdocs-awesome-pages-plugin>=2.9.2",
+    "mkdocs-git-revision-date-localized-plugin>=1.2.4",
+    "mkdocs-minify-plugin>=0.8.0",
 ]
 
 

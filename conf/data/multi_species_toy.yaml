@@ -1,5 +1,5 @@
 _target_: enhancerdesigner.data.lightning_datamodule.EnformerDataModule
-zarr_root: "/scratch1/basal_ganglia_toy/dataset.zarr"
+zarr_root: ?? # path to the zarr dataset, e.g., /work/basal_ganglia_toy/dataset.zarr
 mode: multi-species
 species:
   - Homo_sapiens
@@ -7,8 +7,8 @@ species:
   - Callithrix_jacchus
 split_config:
   method: orthology
-  splits_dir: "/scratch1/basal_ganglia_toy/tables/"
-batch_size: 2
+  splits_dir: ?? # specify the splits directory path, e.g., /work/basal_ganglia_toy/tables/
+batch_size: 4
 num_workers: 16
 pin_memory: true
 drop_last: true

@@ -1,0 +1,82 @@
+version: v2
+description: Quickly test single-species setup after code changes
+budget: ai2/ai1
+tasks:
+  - name: quick_test
+    image:
+      beaker: kasiak/base
+    envVars:
+      - name: WANDB_API_KEY
+        secret: KASIAK_WANDB
+      - name: GITHUB_TOKEN
+        secret: ED_GITHUB_TOKEN
+    command: [bash, -c]
+    arguments: 
+      - |
+        # where am i?
+        echo -e "\n=== Current Directory ===" 
+        pwd 
+
+        # Basic system info
+        echo -e "\n=== System Info ===" 
+        echo "Host: $(hostname) | $(uname -sr)" 
+        echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')" 
+
+        # Configure environment variables
+        export HYDRA_FULL_ERROR=1
+
+        # Update codebase
+        mkdir -p /work
+        # clone the repo using the GITHUB_TOKEN secret
+        git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
+        cd /work/enhancer-designer
+        git fetch origin
+        git checkout exp/aibs_s2f
+
+        # Save commit info
+        echo -e "\n=== Code Version ===" 
+        echo "Branch: $(git rev-parse --abbrev-ref HEAD)" 
+        echo "Commit: $(git rev-parse HEAD)" 
+        echo "Date: $(git log -1 --format=%cd)" 
+
+        # Quick verification
+        echo -e "\n=== GPU Verification ===" 
+        echo "GPU Status:" 
+        nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader 
+
+        # Installing the necessary packages
+        uv sync
+
+        # check if torch installed correctly with GPU support
+        echo -e "\n=== Torch Verification ===" 
+        uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')" 
+
+        # Login to W&B
+        uv run wandb login --relogin ${WANDB_API_KEY}
+
+        # Finish setup
+        echo -e "\nDiagnostics complete - $(date)"
+
+        # Run the training script
+        echo "Starting training..."
+        export HYDRA_OUTPUT_DIR="/output/"
+        uv run python enhancerdesigner/train.py \
+          data=single_species_toy \
+          data.zarr_root="/work/enhancer-designer/tests/fixtures/toy_dataset/dataset.zarr" \
+          trainer.max_epochs=5 \
+          name=single-species_toy_fast_test
+    datasets:
+      - mountPath: /output
+        source:
+          hostPath: /data/kasia/sequence_models/train/enformer
+    result:
+      path: ""
+    resources:
+      gpuCount: 1
+    context:
+      priority: normal
+      preemptible: false
+    constraints:
+      cluster: [ai2/ai1-octo-aws]
+      # hostname: [squalus.tail2acc6.ts.net]
+    timeout: 96h0m0s

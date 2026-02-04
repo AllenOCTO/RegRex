@@ -13,6 +13,40 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
+def load_pretrained_target_names(filepath: str | Path) -> list[str]:
+    """
+    Load target names from tab-separated file.
+
+    Args:
+        filepath: Path to targets file (e.g., targets_human.txt)
+
+    Returns:
+        List of target descriptions
+    """
+    filepath = Path(filepath)
+
+    with open(filepath) as f:
+        lines = f.readlines()
+
+    # Parse header to find description column
+    header = lines[0].strip().split("\t")
+
+    if "description" not in header:
+        raise ValueError(f"No 'description' column found in {filepath}")
+
+    desc_idx = header.index("description")
+
+    # Extract descriptions
+    descriptions = []
+    for line in lines[1:]:
+        fields = line.strip().split("\t")
+        if len(fields) > desc_idx:
+            descriptions.append(fields[desc_idx])
+
+    logger.debug(f"Loaded {len(descriptions)} target names from {filepath}")
+    return descriptions
+
+
 class EnformerWrapper(nn.Module):
     """
     Enformer wrapper that provides a consistent interface for both
@@ -27,6 +61,9 @@ class EnformerWrapper(nn.Module):
         heads: int = 8,
         dropout_rate: float = 0.4,
         use_checkpointing: bool = False,
+        input_length: int | None = None,
+        bin_size: int | None = None,
+        output_bins: int | None = None,
         **enformer_kwargs,
     ):
         super().__init__()
@@ -34,6 +71,30 @@ class EnformerWrapper(nn.Module):
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
         self.target_names = None  # to be set later
+
+        # Extract model specifications with backward compatibility
+        if input_length is not None:
+            self._input_length = input_length
+        else:
+            # Backward compatibility: compute from dim
+            dim_divisible_by = enformer_kwargs.get('dim_divisible_by', 128)
+            self._input_length = dim * dim_divisible_by
+            logger.warning(
+                f"Using deprecated dim-based computation for input_length: {self._input_length}. "
+                f"Add 'input_length: {self._input_length}' to model config."
+            )
+
+        self._bin_size = bin_size if bin_size is not None else 128
+        self._output_bins = output_bins if output_bins is not None else 896
+
+        # Validate consistency
+        if input_length is not None and bin_size is not None:
+            expected_dim = input_length // bin_size
+            if dim != expected_dim:
+                logger.warning(
+                    f"Model config inconsistency: dim={dim} but input_length//bin_size={expected_dim}. "
+                    f"Using input_length={input_length} as source of truth."
+                )
 
         self.model = Enformer.from_hparams(
             dim=dim,
@@ -49,10 +110,21 @@ class EnformerWrapper(nn.Module):
         """
         Unified interface for single/multi-species training.
 
+        Args:
+            seq: Input sequence tensor [B, L, 4] where L should match input_length
+
         Returns:
             Single-species: [B, T, F] tensor
             Multi-species: dict[species, [B, T, F]]
         """
+        # Validate input size
+        if seq.dim() == 3 and seq.size(1) != self._input_length:
+            raise ValueError(
+                f"Input sequence length {seq.size(1)} does not match model's expected "
+                f"input_length {self._input_length}. Use padding utilities from "
+                f"enhancerdesigner.utils.sequence_utils to adjust sequence length."
+            )
+
         output = self.model(seq)
 
         if self.is_single_head:
@@ -60,11 +132,116 @@ class EnformerWrapper(nn.Module):
 
         return output
 
+    @property
+    def input_length(self) -> int:
+        """Input sequence length in base pairs."""
+        return self._input_length
+
+    @property
+    def bin_size(self) -> int:
+        """Number of base pairs per output bin."""
+        return self._bin_size
+
+    @property
+    def output_bins(self) -> int:
+        """Number of output bins (temporal dimension)."""
+        return self._output_bins
+
+    @property
+    def output_length_bp(self) -> int:
+        """Output region length in base pairs (central region of input)."""
+        return self._output_bins * self._bin_size
+
+    @property
+    def receptive_field(self) -> int:
+        """
+        Receptive field size in base pairs.
+        
+        For Enformer with default settings, this is approximately the full input length
+        since the model uses global attention patterns.
+        """
+        return self._input_length
+
+    def predict_on_sequence(
+        self,
+        seq: torch.Tensor,
+        metadata: dict,
+        species: str | None = None,
+        extract_design: bool = True,
+    ) -> tuple[torch.Tensor, dict]:
+        """
+        Convenience method for inference on sequences with automatic signal extraction.
+        
+        This method wraps the forward pass and optionally extracts only the signal
+        corresponding to the original (design) region, excluding padding.
+        
+        Args:
+            seq: Input sequence tensor [B, L, 4] (should match input_length)
+            metadata: Metadata dict from GenomicRegionProvider.get_sequence()
+            species: For multi-species models, which species to return (None = all)
+            extract_design: If True, extract only bins corresponding to design region
+        
+        Returns:
+            Tuple of (predictions, info_dict):
+                - predictions: Model output, either full or cropped to design region
+                    - If extract_design=True: [B, design_bins, tracks]
+                    - If extract_design=False: [B, output_bins, tracks]
+                - info_dict: Dictionary with extraction details
+        
+        Examples:
+            >>> # Get sequence with padding
+            >>> seq, metadata = seq_provider.get_sequence(
+            ...     "chr9:72898724-72898941",
+            ...     sequence_length=model.input_length,
+            ...     bin_size=model.bin_size
+            ... )
+            >>> # Run inference and extract signal for design region only
+            >>> predictions, info = model.predict_on_sequence(seq, metadata, species="human")
+            >>> # predictions shape: [1, design_bins, 5313]
+        """
+        from enhancerdesigner.utils.sequence_utils import extract_sequence_signal, compute_output_bin_mapping
+        
+        # Run model
+        output = self.forward(seq)
+        
+        # Handle multi-species output
+        if isinstance(output, dict):
+            if species is None:
+                # Return all species
+                if extract_design:
+                    extracted = {}
+                    for sp, sp_output in output.items():
+                        extracted[sp] = extract_sequence_signal(sp_output, metadata, self._bin_size)
+                    output = extracted
+            else:
+                # Return specific species
+                if species not in output:
+                    raise ValueError(
+                        f"Species '{species}' not in model outputs. Available: {list(output.keys())}"
+                    )
+                output = output[species]
+                if extract_design:
+                    output = extract_sequence_signal(output, metadata, self._bin_size)
+        else:
+            # Single-species output
+            if extract_design:
+                output = extract_sequence_signal(output, metadata, self._bin_size)
+        
+        # Compute bin mapping info
+        bin_info = compute_output_bin_mapping(metadata, self._bin_size, self._output_bins)
+        
+        info = {
+            "extracted_design": extract_design,
+            "bin_mapping": bin_info,
+            "metadata": metadata,
+        }
+        
+        return output, info
+
     @classmethod
     def from_checkpoint(
         cls,
         checkpoint_path: str | Path,
-        device: str | torch.device = "cpu",
         strict: bool = True,
     ):
         """
@@ -72,13 +249,12 @@ class EnformerWrapper(nn.Module):
 
         Args:
             checkpoint_path: Path to checkpoint file
-            device: Device to load model on
             strict: Whether to strictly enforce state dict keys
 
         Returns:
             EnformerWrapper instance with loaded weights
         """
-        checkpoint = torch.load(checkpoint_path, map_location=device)
+        checkpoint = torch.load(checkpoint_path)
 
         # Extract config to reconstruct model
         config = checkpoint.get("config", {})
@@ -97,7 +273,6 @@ class EnformerWrapper(nn.Module):
 
         # Load weights
         model.load_state_dict(checkpoint["model_state_dict"], strict=strict)
-        model.to(device)
         model.eval()
 
         logger.info(f"Loaded model from {checkpoint_path}")
@@ -105,6 +280,132 @@ class EnformerWrapper(nn.Module):
         logger.info(f"  Val loss: {checkpoint.get('val_loss', 'unknown')}")
 
         return model
+
+    @classmethod
+    def from_pretrained(
+        cls,
+        model_name: str = "EleutherAI/enformer-official-rough",
+        targets_dir: str | Path = None,
+        use_tf_gamma: bool = True,
+    ):
+        """
+        Load pretrained Enformer model with target names from HuggingFace.
+
+        Args:
+            model_name: HuggingFace model identifier (default: EleutherAI/enformer-official-rough)
+            targets_dir: Directory containing targets_human.txt and targets_mouse.txt.
+                        If None, assumes data/ directory in repository root.
+            use_tf_gamma: Whether to use TensorFlow gamma positions
+
+        Returns:
+            EnformerWrapper instance with loaded pretrained weights
+
+        Example:
+            >>> wrapper = EnformerWrapper.from_pretrained()
+            >>> wrapper.target_names['human']  # List of human target names
+            >>> wrapper.target_names['mouse']  # List of mouse target names
+        """
+        from enformer_pytorch.modeling_enformer import from_pretrained as enformer_from_pretrained
+
+        # Load pretrained Enformer
+        logger.info(f"Loading pretrained Enformer model: {model_name}")
+        enformer_model = enformer_from_pretrained(model_name, use_tf_gamma=use_tf_gamma)
+        enformer_model.eval()
+
+        # Determine targets directory
+        if targets_dir is None:
+            # Assume it's in the repository structure: repo_root/data/
+            targets_dir = Path(__file__).parent.parent.parent / "data" / "enformer_targets"
+        else:
+            targets_dir = Path(targets_dir)
+
+        if not targets_dir.exists():
+            logger.warning(f"Targets directory not found: {targets_dir}")
+            logger.warning("Target names will not be loaded. Specify targets_dir if needed.")
+
+        # Load target names
+        target_names = {}
+        for species in ["human", "mouse"]:
+            target_file = targets_dir / f"targets_{species}.txt"
+            if target_file.exists():
+                target_names[species] = load_pretrained_target_names(target_file)
+                logger.info(f"Loaded {len(target_names[species])} {species} targets")
+            else:
+                logger.warning(f"Target file not found: {target_file}")
+
+        # Create wrapper instance without calling __init__
+        # This avoids recreating the model
+        wrapper = cls.__new__(cls)
+        nn.Module.__init__(wrapper)
+
+        wrapper.model = enformer_model
+        wrapper.output_heads = enformer_model.output_heads
+        wrapper.is_single_head = len(enformer_model.output_heads) == 1
+        wrapper.target_names = target_names
+
+        # Set fixed architecture specs for pretrained Enformer
+        wrapper._input_length = 196_608
+        wrapper._bin_size = 128
+        wrapper._output_bins = 896
+
+        logger.debug("Successfully loaded pretrained Enformer")
+        logger.debug(f"  Output heads: {list(wrapper.output_heads.keys())}")
+        logger.debug(f"  Species with target names: {list(target_names.keys())}")
+        logger.debug(f"  Model specs: input_length={wrapper._input_length}, bin_size={wrapper._bin_size}, output_bins={wrapper._output_bins}")
+
+        return wrapper
+
+    def get_finetuning_wrapper(self, num_tracks: int = None, species: str = None, **adapter_kwargs):
+        """
+        Wrap the Enformer model with HeadAdapterWrapper for fine-tuning.
+
+        This allows fine-tuning the model on new data while optionally
+        freezing the pretrained Enformer backbone.
+
+        Args:
+            num_tracks: Number of output tracks. If None, inferred from species.
+            species: Species to use for determining num_tracks ('human' or 'mouse').
+                    Only used if num_tracks is None.
+            **adapter_kwargs: Additional arguments for HeadAdapterWrapper:
+                - post_transformer_embed (bool): Use embeddings after transformer
+                - discrete_key_value_bottleneck (bool): Use discrete bottleneck
+                - bottleneck_num_memories (int): Number of memories for bottleneck
+                - bottleneck_num_codebooks (int): Number of codebooks
+                - bottleneck_decay (float): Decay rate for bottleneck
+                - output_activation: Activation function for output
+
+        Returns:
+            HeadAdapterWrapper instance ready for fine-tuning
+
+        Example:
+            >>> wrapper = EnformerWrapper.from_pretrained()
+            >>> # Fine-tune on human data
+            >>> finetuner = wrapper.get_finetuning_wrapper(species='human')
+            >>> # During training:
+            >>> loss = finetuner(seq, target=target, freeze_enformer=True)
+        """
+        from enformer_pytorch.finetune import HeadAdapterWrapper
+
+        # Determine num_tracks
+        if num_tracks is None:
+            if species is None:
+                raise ValueError(
+                    f"Must provide either num_tracks or species. Available species: {list(self.target_names.keys())}"
+                )
+            if species not in self.target_names:
+                raise ValueError(
+                    f"Species '{species}' not found in target_names. Available: {list(self.target_names.keys())}"
+                )
+            num_tracks = len(self.target_names[species])
+            logger.info(f"Using {num_tracks} tracks for species '{species}'")
+
+        # Create adapter wrapper
+        adapter = HeadAdapterWrapper(enformer=self.model, num_tracks=num_tracks, **adapter_kwargs)
+
+        logger.info(f"Created fine-tuning wrapper with {num_tracks} output tracks")
+        logger.info("  Use freeze_enformer=True during training to freeze backbone")
+
+        return adapter
 
     @staticmethod
     def _infer_output_heads(state_dict: dict) -> dict[str, int]:
@@ -133,9 +434,7 @@ def create_model(
     else:
         # check if all species in species_list are in target_names
         missing_species = set(species_list) - set(target_names.keys())
-        assert not missing_species, (
-            f"Species {missing_species} not found in target_names"
-        )
+        assert not missing_species, f"Species {missing_species} not found in target_names"
         output_heads = {species: len(target_names[species]) for species in species_list}
         logger.debug(f"Output heads for multi-species: {output_heads}")
 

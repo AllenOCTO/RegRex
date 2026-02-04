@@ -22,10 +22,67 @@ git clone git@github.com:AllenOCTO/enhancer-designer.git
 cd enhancer-designer
 ```
 
-Install dependencies:
+### Install dependencies
+
+**Basic installation (core dependencies only):**
 
 ```bash
-uv sync  # optionally: --all-groups
+uv sync
+```
+
+**With development tools:**
+
+```bash
+uv sync --group dev
+```
+
+**With Jupyter notebook support:**
+
+```bash
+uv sync --group notebooks
+```
+
+**With both dev and notebooks:**
+
+```bash
+uv sync --group dev --group notebooks
+# Shorthand (installs all groups except flash-attn):
+uv sync --all-groups --no-group flash-attn
+```
+
+> [!IMPORTANT]
+> Only use `--all-groups` with the `-no-group flash-attn` flag at this stage. Simple `--all-groups` will try to build `flash-attn` with build isolation, which will fail. See the flash-attn section below if you need it.
+
+### Optional: Installing flash-attn for Borzoi
+
+If you want to use `borzoi-pytorch` with flash attention support, you'll need to install `flash-attn`. This requires special handling due to build dependencies.
+
+> [!WARNING]
+> Flash-attn has complex build requirements and needs PyTorch to be installed first. Follow these steps exactly:
+
+**Step 1:** Install all dependencies except flash-attn:
+
+```bash
+uv sync --no-group flash-attn
+```
+
+**Step 2:** Install flash-attn without build isolation (so it can find PyTorch):
+
+```bash
+uv sync --all-groups --no-build-isolation
+```
+
+> [!TIP]
+> The `--no-build-isolation` flag allows flash-attn to use the already-installed PyTorch during its build process.
+
+### Verify installation
+
+```bash
+# Test basic imports
+uv run python -c "import torch; import enhancerdesigner; print('✓ Installation successful')"
+
+# If you installed notebooks group:
+uv run ipython --version
 ```
 
 ## Preparing the data
@@ -76,7 +133,7 @@ uv run python enhancerdesigner/train.py \
 
 `lightning` automatically selects available GPUs. To specify the number of GPUs use the `trainer.devices=N` overwrite.
 
-## Training on beaker
+### Training on beaker
 
 Example Beaker experiment configs are in `beaker/experiments/`. Notes on which beaker image to use or how to special one are in `beaker/image/README.md`.
 
@@ -111,4 +168,12 @@ You can force re-login before training:
 
 ```bash
 uv run wandb login --relogin ${WANDB_API_KEY}
+```
+
+## Generating sequences
+
+The codebase includes tools for generating synthetic sequences, currently using [ledidi](https://github.com/jmschrei/ledidi/tree/master). To generate sequences, use the `generate` module.
+
+```bash
+uv run python enhancerdesigner/generate.py
 ```

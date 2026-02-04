@@ -1,0 +1,136 @@
+"""
+Simplified integration tests for generate.py that execute real code paths.
+
+These tests focus on actually running the code to improve coverage.
+"""
+
+from unittest.mock import MagicMock, patch
+
+import pytest
+import torch
+from omegaconf import OmegaConf
+
+from enhancerdesigner.generate import main
+
+
+class SimpleMockEnformer(torch.nn.Module):
+    """Minimal mock Enformer for testing."""
+
+    def __init__(self):
+        super().__init__()
+        self.linear = torch.nn.Linear(4, 4)
+
+    def forward(self, x):
+        batch_size = x.shape[0]
+        return {"human": torch.ones(batch_size, 896, 5313)}
+
+    def eval(self):
+        return self
+
+    def to(self, device):
+        return self
+
+    def parameters(self):
+        return self.linear.parameters()
+
+
+class TestGenerateRealExecution:
+    """Tests that actually execute generate.py code paths."""
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_generate_executes_fully(self, mock_ledidi_with_callback):
+        """Test that generate.py main function executes completely."""
+        # Setup mock
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi_with_callback.return_value = X_optimized
+
+        # Create configuration
+        cfg = OmegaConf.create(
+            {
+                "model": {
+                    "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
+                },
+                "data": {
+                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "length": 2048,
+                    "random_state": 42,
+                },
+                "generator": {
+                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "target_improvement": 2.0,
+                    "ledidi_params": {},
+                },
+            }
+        )
+
+        # Execute main
+        main.__wrapped__(cfg)
+
+        # Verify ledidi was called (code executed)
+        assert mock_ledidi_with_callback.called
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_generate_with_wandb(self, mock_ledidi_with_callback):
+        """Test generate with W&B logging."""
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        history = {"input_loss": [1.0], "output_loss": [1.0], "total_loss": [2.0]}
+        mock_ledidi_with_callback.return_value = [X_optimized, history]
+
+        cfg = OmegaConf.create(
+            {
+                "model": {
+                    "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
+                },
+                "data": {
+                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "length": 2048,
+                },
+                "generator": {
+                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "target_improvement": 2.0,
+                    "ledidi_params": {"return_history": True},
+                },
+                "logger": {
+                    "project": "test-project",
+                    "name": "test-run",
+                },
+            }
+        )
+
+        with patch("enhancerdesigner.generate.wandb") as mock_wandb:
+            mock_run = MagicMock()
+            mock_wandb.init.return_value = mock_run
+            mock_wandb.run = mock_run
+
+            main.__wrapped__(cfg)
+
+            # Verify W&B was initialized
+            assert mock_wandb.init.called
+            assert mock_wandb.finish.called
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_error_propagation(self, mock_ledidi_with_callback):
+        """Test that errors are properly propagated."""
+        mock_ledidi_with_callback.side_effect = RuntimeError("Optimization failed")
+
+        cfg = OmegaConf.create(
+            {
+                "model": {
+                    "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
+                },
+                "data": {
+                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "length": 2048,
+                },
+                "generator": {
+                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "target_improvement": 2.0,
+                },
+            }
+        )
+
+        with pytest.raises(RuntimeError, match="Optimization failed"):
+            main.__wrapped__(cfg)
+

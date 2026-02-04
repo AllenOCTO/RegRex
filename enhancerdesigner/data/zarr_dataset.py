@@ -72,13 +72,15 @@ class SingleSpecieDataset(Dataset):
     weights for cross-species prediction.
     """
 
-    def __init__(
-        self,
-        zarr_root: Path,
-        split: str,
-        species: str,
-        split_config: dict,
-    ):
+    def __init__(self, zarr_root: Path, split: str, species: str, split_config: dict, verify_on_init: bool = True):
+        """
+        Args:
+            zarr_root: Path to zarr root
+            split: 'train', 'val', or 'test'
+            species: Species name
+            split_config: Split configuration (see _compute_split_indices)
+            verify_on_init: If True and split_config method is 'orthology', verify index correspondence on init
+        """
         self.zarr_root = Path(zarr_root)
         self.split = split
         self.species = species
@@ -116,6 +118,9 @@ class SingleSpecieDataset(Dataset):
         logger.info(f"  similarity: {self.has_similarity}")
         if self.has_similarity:
             logger.info(f"  similarity_species: {self.similarity_species}")
+
+        if verify_on_init and split_config.get("method") == "orthology":
+            self._verify_index_correspondence()
 
     def _compute_split_indices(self, split_config: dict) -> list[int]:
         """Compute split indices based on split configuration.
@@ -189,17 +194,20 @@ class SingleSpecieDataset(Dataset):
             List of indices for this split
         """
         # Load coords from tables_dir
-        tables_dir = self.zarr_root.parent / "tables"
-        coords_path = tables_dir / f"{self.species}_coords.parquet"
+        splits_dir = split_config.get("splits_dir")
+        if splits_dir is None:
+            msg = "'splits_dir' must be provided in split_config for orthology-based splitting."
+            logger.error(msg)
+            raise ValueError(msg)
+        if not isinstance(splits_dir, Path):
+            splits_dir = Path(splits_dir)
+        coords_path = splits_dir / f"{self.species}_coords.parquet"
 
         if not coords_path.exists():
             raise FileNotFoundError(f"Coords file not found: {coords_path}")
 
-        # Load precomputed splits
-        coords_split_path = coords_path / f"{self.species}_coords.parquet"
-
         # Check if splits have been assigned
-        coords = pd.read_parquet(coords_split_path)
+        coords = pd.read_parquet(coords_path)
         if "split" not in coords.columns:
             msg = (
                 f"No 'split' column in {coords_path}. "
@@ -228,6 +236,95 @@ class SingleSpecieDataset(Dataset):
 
         logger.debug(f"[{self.species}] {self.split}: {len(indices)} windows (orthology-aware)")
         return indices
+
+    def _verify_index_correspondence(self, n_random_checks: int = 20, check_boundaries: bool = True):
+        """
+        Verify that parquet table indices correspond correctly to zarr array positions when using orthology-based splits.
+
+        Args:
+            n_random_checks: Number of random samples to verify
+            check_boundaries: If True, always check first and last indices
+        """
+        logger.info(f"[{self.species}][{self.split}] Verifying index correspondence...")
+
+        tables_dir = self.zarr_root.parent / "tables"
+        coords_path = tables_dir / f"{self.species}_coords.parquet"
+
+        if not coords_path.exists():
+            logger.warning(f"Cannot verify: {coords_path} not found")
+            return
+
+        coords = pd.read_parquet(coords_path)
+
+        # Check 1: Index must be sequential 0-based (FAST - just metadata check)
+        if not coords.index.equals(pd.RangeIndex(len(coords))):
+            logger.error(
+                f"[{self.species}] Parquet index is not sequential 0-based! "
+                f"Index: min={coords.index.min()}, max={coords.index.max()}, len={len(coords)}"
+            )
+            raise ValueError(
+                f"Parquet index must be sequential 0-based (0 to {len(coords) - 1}) for zarr correspondence. "
+                f"Did you forget reset_index(drop=True) when creating this file?"
+            )
+
+        # Check 2: Lengths must match
+        zarr_len = self.sequences.shape[0]
+        coords_len = len(coords)
+        if zarr_len != coords_len:
+            logger.error(f"[{self.species}] Length mismatch! zarr: {zarr_len}, parquet: {coords_len}")
+            raise ValueError("Zarr and parquet lengths don't match!")
+
+        # Check 3: If 'id' exists in zarr, verify samples
+        if "id" not in self.specie_group:
+            logger.warning(
+                f"[{self.species}] No 'id' array in zarr, skipping detailed verification. "
+                f"Only verified that indices are sequential and lengths match."
+            )
+            return
+
+        # Determine which indices to check
+        check_indices = set()
+
+        # Always check boundaries if requested
+        if check_boundaries and len(self.indices) > 0:
+            check_indices.add(self.indices[0])  # First
+            check_indices.add(self.indices[-1])  # Last
+
+        # Add random samples
+        if len(self.indices) > 2:
+            n_random = min(n_random_checks, len(self.indices) - 2)  # -2 for boundaries
+            random_dataset_indices = np.random.choice(len(self.indices), size=n_random, replace=False)
+            for dataset_idx in random_dataset_indices:
+                check_indices.add(self.indices[dataset_idx])
+
+        # Verify each selected index
+        for zarr_idx in sorted(check_indices):
+            # Bounds check
+            if zarr_idx >= len(coords) or zarr_idx >= self.sequences.shape[0]:
+                logger.error(
+                    f"[{self.species}] Index out of bounds! "
+                    f"zarr_idx={zarr_idx}, coords_len={len(coords)}, zarr_len={self.sequences.shape[0]}"
+                )
+                raise ValueError(f"Index {zarr_idx} out of bounds")
+
+            # ID correspondence check
+            zarr_id = self.specie_group["id"][zarr_idx]
+            coords_id = coords.iloc[zarr_idx]["id"]
+
+            if zarr_id != coords_id:
+                logger.error(
+                    f"[{self.species}] ID mismatch at position {zarr_idx}:\n"
+                    f"  zarr ID:    '{zarr_id}'\n"
+                    f"  parquet ID: '{coords_id}'"
+                )
+                raise ValueError(
+                    "ID mismatch detected - zarr arrays and parquet table are not synchronized! "
+                    "This likely means the dataset was created incorrectly."
+                )
+
+        logger.debug(
+            f"[{self.species}][{self.split}] ✓ Index correspondence verified ({len(check_indices)} positions checked)"
+        )
 
     def __len__(self):
         return len(self.indices)
