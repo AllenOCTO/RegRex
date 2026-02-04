@@ -69,7 +69,9 @@ class DilatedCNNConfig:
     dense_bias: bool = True
 
 
-# TODO match keras implementation weight decay in optimizers in lightning module
+# Note: Keras implementation uses kernel_regularizer=l2(1e-5) on Conv1D layers.
+# PyTorch equivalent is weight_decay in the optimizer. Current config uses 1e-8.
+# To match Keras exactly, set optimizer weight_decay to 1e-5 in conf/optimizer/*.yaml
 class DilatedCNN(nn.Module):
     """
     PyTorch implementation of a CNN using dilated convolutions.
@@ -223,9 +225,10 @@ class DilatedCNN(nn.Module):
             if "dropout" in layer_dict:
                 x = layer_dict["dropout"](x)
 
-        # Keras implementation used GlobalAveragePooling1D which reduced sequence to
-        # shape [batch, num_filters]
-        # TODO verify if this is equivalent to the keras implementation using global average pooling
+        # Note: This implementation  differs from Keras:
+        # - Keras: GlobalAveragePooling1D + Dense → [batch, num_classes] (single prediction/sequence)
+        # - PyTorch: AdaptiveAvgPool1d + Conv1d → [batch, output_length, num_classes] (per-bin predictions)
+        # This enables position-specific predictions for genomic applications (e.g., per-bin peak heights)
         x = self.adaptive_pool(x)  # [batch, num_filters, output_length]
 
         # Keras implementation used Dense layer to project from num_filters to num_classes
