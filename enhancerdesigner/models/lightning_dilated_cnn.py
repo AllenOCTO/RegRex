@@ -49,8 +49,7 @@ class DilatedCNNLightningModule(L.LightningModule):
     def forward(self, seq):
         return self.model(seq)
 
-    # TODO
-    # this is taken from lightning_enformer.py (copy-pasted)
+    # TODO this is taken from lightning_enformer.py (copy-pasted)
     # we should consider adding a base class for shared functionality
     # if we add more models
     def configure_optimizers(self):
