@@ -139,18 +139,14 @@ class EnformerFinetuningModule(L.LightningModule):
         # Calculate correlation
         corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
         for i, celltype_name in enumerate(self.target_names):
-            corr_val = corr[:, i].mean()
             self.log(
                 f"val/corr/{celltype_name}",
-                corr_val,
+                corr[:, i].mean(),
                 prog_bar=False,
                 on_step=False,
                 on_epoch=True,
                 sync_dist=True,
             )
-            # Also log to logger directly to ensure it appears in WandB
-            if self.logger:
-                self.logger.log_metrics({f"val/corr/{celltype_name}": corr_val.item()}, step=self.global_step)
         
         self.log("val/corr", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
 
