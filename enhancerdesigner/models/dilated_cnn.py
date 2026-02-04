@@ -182,10 +182,6 @@ class DilatedCNN(nn.Module):
         # use enformer_pytorch one hot encoding to be consistent with Enformer model
         x = seq_indices_to_one_hot(x, -1)
 
-        # subset to first positions for debugging
-        # TODO generate toy datasets of smaller lengths for faster debugging
-        x = x[:, : self.config.seq_len, :]
-
         # check input dimensions, since the model as implemented can process variable length inputs 
         assert x.dim() == 3 and x.size(1) == self.config.seq_len, (
             f"Input tensor must have shape (batch_size, seq_len, num_input_channels) \
