@@ -44,7 +44,16 @@ Instructions for generating zarr datasets:
 
 ## Training a model
 
-Quick test with the toy dataset:
+### Available Models
+
+The repository supports two model architectures:
+
+* **Enformer** (default): Transformer-based model for genomic sequence prediction
+* **DilatedCNN**: Dilated convolutional neural network for efficient sequence modeling
+
+### Quick Start
+
+Quick test with the toy dataset (Enformer):
 
 ```bash
 uv run python enhancerdesigner/train.py \
@@ -52,6 +61,17 @@ uv run python enhancerdesigner/train.py \
     trainer.max_epochs=5 \
     scheduler=linear_warmup_linear_decay \
     name=single-species_fast_test
+```
+
+Train with DilatedCNN:
+
+```bash
+uv run python enhancerdesigner/train.py \
+    model=dilated_cnn \
+    data=single_species_toy \
+    trainer.max_epochs=5 \
+    scheduler=linear_warmup_linear_decay \
+    name=dilated-cnn_test
 ```
 
 `lightning` automatically selects available GPUs. To specify the number of GPUs use the `trainer.devices=N` overwrite.
