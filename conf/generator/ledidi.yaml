@@ -9,8 +9,8 @@ target_config:
   padding_mode: "random"
   keep_top_k: 5  # Keep top 5 best sequences (default: 1)
 ledidi_params: 
-  n_repeats: 2  # Run optimization 2 times independently
-  n_samples: 5  # Sample 5 sequences from each repeat (total: 2×5=10 sequences)
+  n_repeats: 1  # Run optimization 2 times independently
+  n_samples: 5  # Sample 5 sequences from each repeat 
   input_loss: 
     _target_: torch.nn.L1Loss
     reduction: sum
@@ -20,8 +20,8 @@ ledidi_params:
   tau: 1.0 # Gumbel-softmax temperature
   l: 0.1  # Input loss weight (lower = focus more on output loss)
   batch_size: 4
-  max_iter: 1000
-  early_stopping_iter: 500
+  max_iter: 100
+  early_stopping_iter: 50
   lr: 0.1  # Learning rate for optimization
   report_iter: 100
   input_mask: null
@@ -30,3 +30,4 @@ ledidi_params:
   verbose: true
   return_history: true
 logging_config: {}
+output_path: ${hydra:run.dir}/generated_sequences

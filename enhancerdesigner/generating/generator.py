@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 import torch
 from ledidi import Ledidi
-
+from pathlib import Path
 import wandb
 from enhancerdesigner.utils.logger import setup_logger
 
@@ -443,12 +443,14 @@ class LedidiGenerator:
         target_config: dict,
         ledidi_params: dict | None = None,
         logging_config: dict | None = None,
+        output_path: str = "generated_sequences",
     ):
         self.model = model
         self.sequence_provider = sequence_provider
         self.target_config = target_config
         self.ledidi_params = ledidi_params or {}
         self.logging_config = logging_config or {}
+        self.output_path = Path(output_path)
 
         logger.debug("Initialized LedidiGenerator")
         self.model.eval()
@@ -506,7 +508,7 @@ class LedidiGenerator:
 
         # Get original predictions (oracle handles padding)
         with torch.no_grad():
-            y_orig = oracle(X) # [1, n_tracks]
+            y_orig = oracle(X).to(device) # [1, n_tracks]
             
         logger.info(f"Original predictions: {y_orig.squeeze().cpu().numpy()}")
 
@@ -591,7 +593,7 @@ class LedidiGenerator:
 
         # Get final predictions (for best sequence)
         with torch.no_grad():
-            y_hat = oracle(X_bar[:1])  # Just the best one
+            y_hat = oracle(X_bar[:1]).to(device)  # Just the best one
         logger.info(f"Final predictions (best): {y_hat.squeeze().cpu().numpy()}")
 
         # Package results
@@ -627,7 +629,7 @@ class LedidiGenerator:
         logger.info(f"  Per-track improvements: {improvements.squeeze().cpu().numpy()}")
 
         # Save sequences to disk
-        save_paths = self._save_sequences(results, output_dir="generated_sequences")
+        save_paths = self._save_sequences(results)
         results["save_paths"] = save_paths
 
         return results
@@ -651,26 +653,24 @@ class LedidiGenerator:
         indices = one_hot_tensor.argmax(dim=0).cpu().numpy()
         return ''.join(nt_map[idx] for idx in indices)
 
-    def _save_sequences(self, results: dict[str, Any], output_dir: str = "."):
+    def _save_sequences(self, results: dict[str, Any],):
         """Save designed sequences to simple text files.
 
         Args:
             results: Results dictionary from generate()
-            output_dir: Directory to save sequences (default: current directory)
         """
         from pathlib import Path
 
-        output_path = Path(output_dir)
-        output_path.mkdir(parents=True, exist_ok=True)
+        self.output_path.mkdir(parents=True, exist_ok=True)
 
-        logger.info(f"Saving sequences to {output_path}...")
+        logger.info(f"Saving sequences to {self.output_path}...")
 
         # Convert sequences to strings
         original_seq = self._one_hot_to_sequence(results["original_sequences"])
         designed_seq = self._one_hot_to_sequence(results["designed_sequences"])
 
         # Save original sequence
-        original_path = output_path / "original_sequence.txt"
+        original_path = self.output_path / "original_sequence.txt"
         with open(original_path, 'w') as f:
             orig_pred = results['original_predictions'].squeeze().cpu().numpy()
             f.write(f"# Original Sequence (prediction: {orig_pred})\n")
@@ -679,7 +679,7 @@ class LedidiGenerator:
         logger.info(f"Saved original sequence to {original_path}")
 
         # Save designed sequence
-        designed_path = output_path / "designed_sequence.txt"
+        designed_path = self.output_path / "designed_sequence.txt"
         with open(designed_path, 'w') as f:
             des_pred = results['designed_predictions'].squeeze().cpu().numpy()
             target_pred = results['target_predictions'].squeeze().cpu().numpy()
@@ -694,7 +694,7 @@ class LedidiGenerator:
 
         # Save sequence evolution if snapshots available
         if results.get("sequence_snapshots"):
-            evolution_path = output_path / "sequence_evolution.txt"
+            evolution_path = self.output_path / "sequence_evolution.txt"
             with open(evolution_path, 'w') as f:
                 f.write("# Sequence Evolution Throughout Optimization\n")
                 f.write("# Format: [call_count] [n_edits] [prediction] sequence\n\n")
@@ -709,7 +709,7 @@ class LedidiGenerator:
             logger.info(f"Saved {len(results['sequence_snapshots'])} sequence snapshots to {evolution_path}")
 
         # Also save as FASTA for convenience
-        fasta_path = output_path / "sequences.fasta"
+        fasta_path = self.output_path / "sequences.fasta"
         with open(fasta_path, 'w') as f:
             orig_pred = results['original_predictions'].squeeze().cpu().numpy()
             des_pred = results['designed_predictions'].squeeze().cpu().numpy()
@@ -727,7 +727,7 @@ class LedidiGenerator:
             "original": str(original_path),
             "designed": str(designed_path),
             "fasta": str(fasta_path),
-            "evolution": str(output_path / "sequence_evolution.txt") if results.get("sequence_snapshots") else None,
+            "evolution": str(self.output_path / "sequence_evolution.txt") if results.get("sequence_snapshots") else None,
         }
 
     def _log_summary_stats(self, results: dict[str, Any]):
