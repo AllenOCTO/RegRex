@@ -273,9 +273,9 @@ class EnformerOracleWithPadding(torch.nn.Module):
         self,
         enformer,
         design_length: int,  # Length of sequence to optimize (e.g., 2048)
-        track_idx: int = 511,
+        target_tracks: list[int] | int,  # Track indices to optimize
         species: str = "human",
-        reduce: str = "mean",
+        reduce: str = "mean", # 'mean', 'sum', 'max', or None (keep bins)
         padding_mode: str = "random",  # 'random', 'N', or 'genomic'
         use_multi_gpu: bool = True,  # Enable DataParallel if multiple GPUs available
     ):
@@ -285,8 +285,15 @@ class EnformerOracleWithPadding(torch.nn.Module):
         self.enformer = enformer
         self.use_multi_gpu = use_multi_gpu
 
+        if isinstance(target_tracks, int):
+            target_tracks = [target_tracks]
+        
+        self.target_tracks = target_tracks
+        self.n_tracks = len(target_tracks)
+
         # Get model specifications
         if not hasattr(enformer, 'input_length'):
+            # TODO: bad code, this should be taken from model config/obj!
             logger.warning(
                 "Model does not expose input_length, bin_size, output_bins properties. "
                 "Using default Enformer values (196608, 128, 896)."
@@ -316,14 +323,17 @@ class EnformerOracleWithPadding(torch.nn.Module):
         self.bin_start = center_bin - (design_length_bins // 2)
         self.bin_end = self.bin_start + design_length_bins
 
-        self.track_idx = track_idx
+    
         self.species = species
         self.reduce = reduce
         self.padding_mode = padding_mode
 
-        logger.info(f"Oracle will optimize {adjusted_design_length} bp sequence")
-        logger.info(f"Padding: {left_pad} bp left, {right_pad} bp right")
-        logger.info(f"Output bins: {self.bin_start} to {self.bin_end} (of {model_output_bins})")
+        logger.info(f"Oracle configuration:")
+        logger.info(f"  Design length: {adjusted_design_length} bp")
+        logger.info(f"  Padding: {left_pad} bp left, {right_pad} bp right")
+        logger.info(f"  Output bins: {self.bin_start} to {self.bin_end} (of {model_output_bins})")
+        logger.info(f"  Target tracks: {self.target_tracks} ({self.n_tracks} tracks)")
+        logger.info(f"  Reduce mode: {self.reduce}")
 
         self.enformer.eval()
         for param in self.enformer.parameters():
@@ -375,7 +385,8 @@ class EnformerOracleWithPadding(torch.nn.Module):
             x: [B, 4, design_length] - SHORT sequence being optimized
 
         Returns:
-            y: [B, 1] - prediction for central region
+            y: [B, n_tracks] if reduce is not None
+               [B, design_bins, n_tracks] if reduce is None (keep all bins)
         """
         # Pad to full model input length
         x_padded = self._pad_sequence(x)  # [B, model_input_length, 4]
@@ -383,18 +394,24 @@ class EnformerOracleWithPadding(torch.nn.Module):
         # Run Enformer
         out = self.enformer(x_padded)[self.species]  # [B, output_bins, tracks]
 
-        # Extract signal from central bins corresponding to design region
-        y = out[:, self.bin_start : self.bin_end, self.track_idx]  # [B, design_bins]
+        # Extract signal from central bins for target tracks
+        # out[:, bins, tracks] -> select specific bins and tracks
+        y = out[:, self.bin_start : self.bin_end, self.target_tracks]  # [B, design_bins, n_tracks]
 
-        # Reduce
-        if self.reduce == "mean":
-            y = y.mean(dim=-1)
+        # Reduce across bins if requested
+        if self.reduce is None:
+            # Return full bins: [B, design_bins, n_tracks]
+            return y
+        elif self.reduce == "mean":
+            y = y.mean(dim=1)  # [B, n_tracks]
         elif self.reduce == "sum":
-            y = y.sum(dim=-1)
+            y = y.sum(dim=1)  # [B, n_tracks]
         elif self.reduce == "max":
-            y = y.max(dim=-1).values
+            y = y.max(dim=1).values  # [B, n_tracks]
+        else:
+            raise ValueError(f"Unknown reduce mode: {self.reduce}")
 
-        return y.unsqueeze(-1)  # [B, 1]
+        return y  # [B, n_tracks]
 
 
 class LedidiGenerator:
@@ -404,13 +421,13 @@ class LedidiGenerator:
         self,
         model: torch.nn.Module,
         sequence_provider,
-        target_improvement: float = 4.0,
+        target_config: dict,
         ledidi_params: dict | None = None,
         logging_config: dict | None = None,
     ):
         self.model = model
         self.sequence_provider = sequence_provider
-        self.target_improvement = target_improvement
+        self.target_config = target_config
         self.ledidi_params = ledidi_params or {}
         self.logging_config = logging_config or {}
 
@@ -418,7 +435,7 @@ class LedidiGenerator:
         self.model.eval()
 
     def generate(
-        self, target_indices: int | list | None = None, custom_target: torch.Tensor | None = None
+        self, target_indices: int | list | None = None
     ) -> dict[str, Any]:
         """Run sequence generation workflow."""
         logger.info("Starting sequence generation workflow...")
@@ -452,14 +469,13 @@ class LedidiGenerator:
         oracle = EnformerOracleWithPadding(
             enformer=self.model,
             design_length=design_length,
-            track_idx=511,
-            species="human",
-            reduce="mean",
-            padding_mode="random",
+            target_tracks=self.target_config.get("tracks"),
+            species=self.target_config.get("species", "human"),
+            reduce=self.target_config.get("reduce", "mean"),
+            padding_mode=self.target_config.get("padding_mode", "random"),
         )
 
         # Wrap oracle with logging for real-time tracking
-
         if wandb.run:
             oracle = LoggingWrapper(
                 oracle=oracle,
@@ -471,15 +487,22 @@ class LedidiGenerator:
 
         # Get original predictions (oracle handles padding)
         with torch.no_grad():
-            y_orig = oracle(X)
-        logger.info(f"Original prediction: {y_orig.item():.4f}")
+            y_orig = oracle(X) # [1, n_tracks]
+            
+        logger.info(f"Original predictions: {y_orig.squeeze().cpu().numpy()}")
 
         # Set target
-        if custom_target is not None:
-            y_bar = custom_target
-        else:
-            y_bar = y_orig + self.target_improvement
-        logger.info(f"Target prediction: {y_bar.item():.4f}")
+        y_bar = torch.tensor(self.target_config["signals"], device=device, dtype=torch.float32).unsqueeze(0) # [1, n_tracks]
+
+        # TODO: scale to 0-1? 
+
+        # make sure y_bar is same shape as y_orig
+        if y_bar.shape[1] != y_orig.shape[1]:
+            raise ValueError(
+                f"Target signals shape {y_bar.shape} does not match original predictions shape {y_orig.shape}"
+            )
+
+        logger.info(f"Target predictions: {y_bar.squeeze().cpu().numpy()}")
 
         # Ensure return_history is enabled for logging
         ledidi_params_with_history = self.ledidi_params.copy()
@@ -503,7 +526,7 @@ class LedidiGenerator:
         if isinstance(result, list):
             # List format: check what's included based on params
             if self.ledidi_params.get("return_designer", False):
-                X_bar, designers, history = result
+                X_bar, _, history = result # X_bar, designers, history // not used atm tho
             else:
                 X_bar, history = result
         else:
@@ -512,6 +535,7 @@ class LedidiGenerator:
             history = None
 
         if X_bar.shape[0] > 1:
+            # TODO: report all sequences and their predictions?
             logger.info(f"Ledidi returned {X_bar.shape[0]} sequences, taking the best one")
             # The best sequence is the one that ledidi optimized - typically the first
             # Or we can evaluate all and pick the best
@@ -520,16 +544,13 @@ class LedidiGenerator:
                 best_idx = torch.argmin(torch.abs(y_hats - y_bar.expand_as(y_hats)))
                 X_bar = X_bar[best_idx : best_idx + 1]  # Keep batch dimension [1, 4, design_length]
                 logger.info(f"Selected sequence {best_idx.item()} as best")
-        else:
-            # Already single sequence [1, 4, design_length]
-            pass
 
         logger.info(f"Optimized sequence shape: {X_bar.shape}")
 
         # Get final predictions
         with torch.no_grad():
             y_hat = oracle(X_bar)
-        logger.info(f"Final prediction: {y_hat.item():.4f}")
+        logger.info(f"Final predictions: {y_hat.squeeze().cpu().numpy()}")
 
         # Package results
         improvements = y_hat - y_orig
@@ -555,13 +576,13 @@ class LedidiGenerator:
                 "model_class": self.model.__class__.__name__,
             },
             "generation_params": {
-                "target_improvement": self.target_improvement,
+                "target_config": self.target_config,
                 "ledidi_params": self.ledidi_params,
             },
         }
 
         logger.info("Generation complete!")
-        logger.info(f"  Improvement: {improvements.item():.4f}")
+        logger.info(f"  Per-track improvements: {improvements.squeeze().cpu().numpy()}")
 
         # Save sequences to disk
         save_paths = self._save_sequences(results, output_dir="generated_sequences")
