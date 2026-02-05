@@ -553,23 +553,46 @@ class LedidiGenerator:
             X_bar = result
             history = None
 
-        if X_bar.shape[0] > 1:
-            # TODO: report all sequences and their predictions?
-            logger.info(f"Ledidi returned {X_bar.shape[0]} sequences, taking the best one")
-            # The best sequence is the one that ledidi optimized - typically the first
-            # Or we can evaluate all and pick the best
+        # Handle multiple generated sequences
+        n_sequences = X_bar.shape[0]
+        keep_top_k = self.target_config.get("keep_top_k", 1)  # Default: keep only best
+        
+        if n_sequences > 1:
+            logger.info(f"Ledidi returned {n_sequences} sequences")
+            
+            # Evaluate all sequences
             with torch.no_grad():
-                y_hats = oracle(X_bar)  # Evaluate all sequences
-                best_idx = torch.argmin(torch.abs(y_hats - y_bar.expand_as(y_hats)))
-                X_bar = X_bar[best_idx : best_idx + 1]  # Keep batch dimension [1, 4, design_length]
-                logger.info(f"Selected sequence {best_idx.item()} as best")
+                y_hats = oracle(X_bar)  # [n_sequences, n_tracks]
+                
+                # Calculate distance from target for each sequence
+                # For multi-track, use mean distance across all tracks
+                distances = torch.abs(y_hats - y_bar.expand_as(y_hats)).mean(dim=-1)  # [n_sequences]
+                
+                # Sort by distance (best = smallest distance)
+                sorted_indices = torch.argsort(distances)
+                
+                # Keep top k sequences
+                k = min(keep_top_k, n_sequences)
+                top_k_indices = sorted_indices[:k]
+                
+                X_bar = X_bar[top_k_indices]  # [k, 4, design_length]
+                y_hats = y_hats[top_k_indices]  # [k, n_tracks]
+                distances = distances[top_k_indices]  # [k]
+                
+                logger.info(f"Keeping top {k} sequences out of {n_sequences}")
+                logger.info(f"  Best distance from target: {distances[0].item():.4f}")
+                if k > 1:
+                    logger.info(f"  Worst (of kept): {distances[-1].item():.4f}")
+                    logger.info(f"  Predictions for top {k}:")
+                    for i in range(k):
+                        logger.info(f"    Seq {i+1}: {y_hats[i].cpu().numpy()} (dist={distances[i].item():.4f})")
 
         logger.info(f"Optimized sequence shape: {X_bar.shape}")
 
-        # Get final predictions
+        # Get final predictions (for best sequence)
         with torch.no_grad():
-            y_hat = oracle(X_bar)
-        logger.info(f"Final predictions: {y_hat.squeeze().cpu().numpy()}")
+            y_hat = oracle(X_bar[:1])  # Just the best one
+        logger.info(f"Final predictions (best): {y_hat.squeeze().cpu().numpy()}")
 
         # Package results
         improvements = y_hat - y_orig
