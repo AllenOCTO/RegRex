@@ -591,10 +591,14 @@ class LedidiGenerator:
 
         logger.info(f"Optimized sequence shape: {X_bar.shape}")
 
-        # Get final predictions (for best sequence)
+        # Get final predictions (for all kept sequences)
         with torch.no_grad():
-            y_hat = oracle(X_bar[:1]).to(device)  # Just the best one
-        logger.info(f"Final predictions (best): {y_hat.squeeze().cpu().numpy()}")
+            y_hat = oracle(X_bar).to(device)  # All kept sequences
+        logger.info(f"Final predictions (best): {y_hat[0].squeeze().cpu().numpy()}")
+        if y_hat.shape[0] > 1:
+            logger.info(f"All {y_hat.shape[0]} final predictions:")
+            for i in range(y_hat.shape[0]):
+                logger.info(f"  Seq {i+1}: {y_hat[i].cpu().numpy()}")
 
         # Package results
         improvements = y_hat - y_orig
@@ -637,17 +641,23 @@ class LedidiGenerator:
     def _compute_target(self, y_orig: torch.Tensor, target_indices=None) -> torch.Tensor:
         return y_orig + self.target_improvement
 
-    def _one_hot_to_sequence(self, one_hot_tensor: torch.Tensor) -> str:
-        """Convert one-hot encoded tensor to nucleotide string.
+    def _one_hot_to_sequence(self, one_hot_tensor: torch.Tensor) -> str | list[str]:
+        """Convert one-hot encoded tensor to nucleotide string(s).
 
         Args:
-            one_hot_tensor: [4, length] or [1, 4, length] tensor
+            one_hot_tensor: [4, length], [1, 4, length], or [k, 4, length] tensor
 
         Returns:
-            Nucleotide sequence string
+            Nucleotide sequence string if single sequence, list of strings if multiple
         """
         if one_hot_tensor.dim() == 3:
-            one_hot_tensor = one_hot_tensor[0]  # Remove batch dimension
+            # Check if batch dimension has multiple sequences
+            if one_hot_tensor.shape[0] > 1:
+                # Multiple sequences - return list
+                return [self._one_hot_to_sequence(one_hot_tensor[i]) for i in range(one_hot_tensor.shape[0])]
+            else:
+                # Single sequence in batch - remove batch dimension
+                one_hot_tensor = one_hot_tensor[0]
 
         nt_map = {0: 'A', 1: 'C', 2: 'G', 3: 'T'}
         indices = one_hot_tensor.argmax(dim=0).cpu().numpy()
@@ -667,7 +677,12 @@ class LedidiGenerator:
 
         # Convert sequences to strings
         original_seq = self._one_hot_to_sequence(results["original_sequences"])
-        designed_seq = self._one_hot_to_sequence(results["designed_sequences"])
+        designed_seqs = self._one_hot_to_sequence(results["designed_sequences"])
+        
+        # Handle single vs multiple designed sequences
+        if isinstance(designed_seqs, str):
+            designed_seqs = [designed_seqs]
+        n_designed = len(designed_seqs)
 
         # Save original sequence
         original_path = self.output_path / "original_sequence.txt"
@@ -678,19 +693,25 @@ class LedidiGenerator:
 
         logger.info(f"Saved original sequence to {original_path}")
 
-        # Save designed sequence
-        designed_path = self.output_path / "designed_sequence.txt"
-        with open(designed_path, 'w') as f:
-            des_pred = results['designed_predictions'].squeeze().cpu().numpy()
-            target_pred = results['target_predictions'].squeeze().cpu().numpy()
-            improvements = results['improvements'].squeeze().cpu().numpy()
-            f.write("# Designed Sequence\n")
-            f.write(f"# Prediction: {des_pred}\n")
-            f.write(f"# Target: {target_pred}\n")
-            f.write(f"# Improvement: {improvements}\n")
-            f.write(designed_seq + "\n")
-
-        logger.info(f"Saved designed sequence to {designed_path}")
+        # Save designed sequences (one file per sequence if multiple)
+        designed_paths = []
+        for i, designed_seq in enumerate(designed_seqs):
+            suffix = "" if n_designed == 1 else f"_rank{i+1}"
+            designed_path = self.output_path / f"designed_sequence{suffix}.txt"
+            
+            with open(designed_path, 'w') as f:
+                des_pred = results['designed_predictions'][i].cpu().numpy() if n_designed > 1 else results['designed_predictions'].squeeze().cpu().numpy()
+                target_pred = results['target_predictions'].squeeze().cpu().numpy()
+                improvements = results['improvements'][i].cpu().numpy() if n_designed > 1 else results['improvements'].squeeze().cpu().numpy()
+                
+                f.write(f"# Designed Sequence (Rank {i+1}/{n_designed})\n")
+                f.write(f"# Prediction: {des_pred}\n")
+                f.write(f"# Target: {target_pred}\n")
+                f.write(f"# Improvement: {improvements}\n")
+                f.write(designed_seq + "\n")
+            
+            designed_paths.append(designed_path)
+            logger.info(f"Saved designed sequence {i+1}/{n_designed} to {designed_path}")
 
         # Save sequence evolution if snapshots available
         if results.get("sequence_snapshots"):
@@ -712,20 +733,24 @@ class LedidiGenerator:
         fasta_path = self.output_path / "sequences.fasta"
         with open(fasta_path, 'w') as f:
             orig_pred = results['original_predictions'].squeeze().cpu().numpy()
-            des_pred = results['designed_predictions'].squeeze().cpu().numpy()
-            improvements = results['improvements'].squeeze().cpu().numpy()
             f.write(f">original | prediction={orig_pred}\n")
             f.write(original_seq + "\n")
-            f.write(f">designed | prediction={des_pred} | ")
-            f.write(f"improvement={improvements}\n")
-            f.write(designed_seq + "\n")
+            
+            # Write all designed sequences
+            for i, designed_seq in enumerate(designed_seqs):
+                des_pred = results['designed_predictions'][i].cpu().numpy() if n_designed > 1 else results['designed_predictions'].squeeze().cpu().numpy()
+                improvements = results['improvements'][i].cpu().numpy() if n_designed > 1 else results['improvements'].squeeze().cpu().numpy()
+                rank_suffix = f" | rank={i+1}/{n_designed}" if n_designed > 1 else ""
+                f.write(f">designed{rank_suffix} | prediction={des_pred} | ")
+                f.write(f"improvement={improvements}\n")
+                f.write(designed_seq + "\n")
 
         logger.info(f"Saved FASTA to {fasta_path}")
         logger.info("Sequence saving complete!")
 
         return {
             "original": str(original_path),
-            "designed": str(designed_path),
+            "designed": [str(p) for p in designed_paths],
             "fasta": str(fasta_path),
             "evolution": str(self.output_path / "sequence_evolution.txt") if results.get("sequence_snapshots") else None,
         }
