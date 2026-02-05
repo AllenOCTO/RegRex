@@ -16,7 +16,7 @@ from ledidi import Ledidi
 import wandb
 from enhancerdesigner.utils.logger import setup_logger
 
-logger = setup_logger(__name__)
+logger = setup_logger(__name__, level="DEBUG")
 
 
 class LedidiWithCallback(Ledidi):
@@ -46,10 +46,16 @@ class LedidiWithCallback(Ledidi):
             self.weights.requires_grad = True
 
         inpainting_mask = X[0].sum(dim=0) == 1
-        y_hat = self.model(X)[:, self.target]
+        # Oracle already returns the correct shape [B, n_tracks], no need for indexing
+        y_hat = self.model(X)
+        if hasattr(self, 'target') and self.target is not None:
+            y_hat = y_hat[:, self.target]
 
         n_iter_wo_improvement = 0
-        output_loss = self.output_loss(y_hat, y_bar).item()
+        output_loss_tensor = self.output_loss(y_hat, y_bar)
+        logger.debug(f"y_hat.shape={y_hat.shape}, y_bar.shape={y_bar.shape}, output_loss.shape={output_loss_tensor.shape}, output_loss={output_loss_tensor}")
+        logger.debug(f"output_loss type: {type(self.output_loss)}, reduction: {getattr(self.output_loss, 'reduction', 'N/A')}")
+        output_loss = output_loss_tensor.item()
 
         best_input_loss = 0.0
         best_output_loss = output_loss
@@ -63,17 +69,27 @@ class LedidiWithCallback(Ledidi):
         tic = time.time()
         initial_tic = time.time()
         if self.verbose:
-            print(("iter=I\tinput_loss=0.0\toutput_loss={:4.4}\t" +
+            logger.info(("iter=I\tinput_loss=0.0\toutput_loss={:4.4}\t" +
                 "total_loss={:4.4}\ttime=0.0").format(output_loss,
                     best_total_loss))
 
         for i in range(1, self.max_iter+1):
             X_hat = self(X)
-            y_hat = self.model(X_hat)[:, self.target]
+            # Oracle already returns the correct shape [B, n_tracks], no need for indexing
+            y_hat = self.model(X_hat)
+            if hasattr(self, 'target') and self.target is not None:
+                y_hat = y_hat[:, self.target]
+
+            logger.debug(f"LOOP iter={i}: X_hat.shape={X_hat.shape}, y_hat.shape={y_hat.shape}, y_bar.shape={y_bar.shape}")
+            logger.debug(f"LOOP iter={i}: self.target={getattr(self, 'target', 'NOT SET')}")
 
             # by ledidi default input_loss = torch.nn.L1Loss(reduction='sum')
             input_loss = self.input_loss(X_hat[:, :, inpainting_mask], X_[:, :, inpainting_mask]) / (X_hat.shape[0] * 2) 
             output_loss = self.output_loss(y_hat, y_bar)
+            
+            
+            logger.debug(f"LOOP iter={i}: output_loss.shape={output_loss.shape}, output_loss={output_loss}")
+            
             total_loss = output_loss + self.l * input_loss
 
             optimizer.zero_grad()
@@ -89,7 +105,7 @@ class LedidiWithCallback(Ledidi):
                 self.callback(i, input_loss_val, output_loss_val, total_loss_val)
 
             if self.verbose and i % self.report_iter == 0:
-                print(("iter={}\tinput_loss={:4.4}\toutput_loss={:4.4}\t" +
+                logger.info(("iter={}\tinput_loss={:4.4}\toutput_loss={:4.4}\t" +
                     "total_loss={:4.4}\ttime={:4.4}").format(i, input_loss_val,
                         output_loss_val, total_loss_val, time.time() - tic))
 
@@ -119,7 +135,7 @@ class LedidiWithCallback(Ledidi):
         self.weights = torch.nn.Parameter(best_weights)
 
         if self.verbose:
-            print(("iter=F\tinput_loss={:4.4}\toutput_loss={:4.4}\t" +
+            logger.info(("iter=F\tinput_loss={:4.4}\toutput_loss={:4.4}\t" +
                 "total_loss={:4.4}\ttime={:4.4}").format(best_input_loss,
                     best_output_loss, best_total_loss,
                     time.time() - initial_tic))
@@ -236,7 +252,7 @@ class LoggingWrapper(torch.nn.Module):
                     n_edits = (x.argmax(dim=1) != orig_expanded.argmax(dim=1)).float().sum(dim=1)
 
                     # Get predictions
-                    y = self.oracle(x)
+                    y = self.oracle(x)  # [B, n_tracks]
 
                     # Log metrics
                     wandb.log({
@@ -250,10 +266,12 @@ class LoggingWrapper(torch.nn.Module):
 
                     # Store sequence snapshot (just the first in batch)
                     if self.log_sequences:
+                        # Handle both single-track [B, 1] and multi-track [B, n_tracks]
+                        pred_value = y[0].mean().item() if y[0].numel() > 1 else y[0].item()
                         self.sequence_snapshots.append({
                             "call_count": self.call_count,
                             "sequence": x[0].detach().cpu().clone(),
-                            "prediction": y[0].item(),
+                            "prediction": pred_value,  # Mean across tracks for multi-track
                             "n_edits": n_edits[0].item(),
                         })
 
@@ -504,9 +522,15 @@ class LedidiGenerator:
 
         logger.info(f"Target predictions: {y_bar.squeeze().cpu().numpy()}")
 
-        # Ensure return_history is enabled for logging
+        # Ensure return_history is enabled for logging and instantiate loss functions
         ledidi_params_with_history = self.ledidi_params.copy()
         ledidi_params_with_history['return_history'] = True
+        
+        # check if loss functions are instantiated
+        logger.debug(f"Ledidi parameters: {ledidi_params_with_history}")
+        #check type of input_loss and output_loss
+        logger.debug(f"Type of input_loss: {type(ledidi_params_with_history.get('input_loss'))}")
+        logger.debug(f"Type of output_loss: {type(ledidi_params_with_history.get('output_loss'))}")
 
         # Create callback for real-time loss logging
         def loss_callback(iteration, input_loss, output_loss, total_loss):
@@ -630,7 +654,8 @@ class LedidiGenerator:
         # Save original sequence
         original_path = output_path / "original_sequence.txt"
         with open(original_path, 'w') as f:
-            f.write(f"# Original Sequence (prediction: {results['original_predictions'].item():.4f})\n")
+            orig_pred = results['original_predictions'].squeeze().cpu().numpy()
+            f.write(f"# Original Sequence (prediction: {orig_pred})\n")
             f.write(original_seq + "\n")
 
         logger.info(f"Saved original sequence to {original_path}")
@@ -638,10 +663,13 @@ class LedidiGenerator:
         # Save designed sequence
         designed_path = output_path / "designed_sequence.txt"
         with open(designed_path, 'w') as f:
+            des_pred = results['designed_predictions'].squeeze().cpu().numpy()
+            target_pred = results['target_predictions'].squeeze().cpu().numpy()
+            improvements = results['improvements'].squeeze().cpu().numpy()
             f.write("# Designed Sequence\n")
-            f.write(f"# Prediction: {results['designed_predictions'].item():.4f}\n")
-            f.write(f"# Target: {results['target_predictions'].item():.4f}\n")
-            f.write(f"# Improvement: {results['improvements'].item():.4f}\n")
+            f.write(f"# Prediction: {des_pred}\n")
+            f.write(f"# Target: {target_pred}\n")
+            f.write(f"# Improvement: {improvements}\n")
             f.write(designed_seq + "\n")
 
         logger.info(f"Saved designed sequence to {designed_path}")
@@ -665,10 +693,13 @@ class LedidiGenerator:
         # Also save as FASTA for convenience
         fasta_path = output_path / "sequences.fasta"
         with open(fasta_path, 'w') as f:
-            f.write(f">original | prediction={results['original_predictions'].item():.4f}\n")
+            orig_pred = results['original_predictions'].squeeze().cpu().numpy()
+            des_pred = results['designed_predictions'].squeeze().cpu().numpy()
+            improvements = results['improvements'].squeeze().cpu().numpy()
+            f.write(f">original | prediction={orig_pred}\n")
             f.write(original_seq + "\n")
-            f.write(f">designed | prediction={results['designed_predictions'].item():.4f} | ")
-            f.write(f"improvement={results['improvements'].item():.4f}\n")
+            f.write(f">designed | prediction={des_pred} | ")
+            f.write(f"improvement={improvements}\n")
             f.write(designed_seq + "\n")
 
         logger.info(f"Saved FASTA to {fasta_path}")
@@ -682,9 +713,9 @@ class LedidiGenerator:
         }
 
     def _log_summary_stats(self, results: dict[str, Any]):
-        improvements = results["improvements"]
+        improvements = results["improvements"].squeeze().cpu().numpy()
         logger.info("Generation Summary:")
-        logger.info(f"  Improvement: {improvements.item():.4f}")
+        logger.info(f"  Improvement: {improvements}")
 
     def _log_optimization_history(self, history: dict[str, Any]):
         """Log the complete optimization trajectory to wandb."""
@@ -813,11 +844,18 @@ class LedidiGenerator:
 
         # Log summary metrics (final results)
         history = results["optimization_history"]
+        
+        # Handle multi-track predictions by taking mean
+        improvements = results["improvements"].mean().item()
+        orig_pred = results["original_predictions"].mean().item()
+        des_pred = results["designed_predictions"].mean().item()
+        target_pred = results["target_predictions"].mean().item()
+        
         summary_metrics = {
-            "design/improvement": results["improvements"].item(),
-            "design/original_prediction": results["original_predictions"].item(),
-            "design/designed_prediction": results["designed_predictions"].item(),
-            "design/target_prediction": results["target_predictions"].item(),
+            "design/improvement": improvements,
+            "design/original_prediction": orig_pred,
+            "design/designed_prediction": des_pred,
+            "design/target_prediction": target_pred,
             "design/design_length": results["model_info"]["design_length"],
         }
 
