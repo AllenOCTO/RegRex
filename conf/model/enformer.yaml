@@ -1,3 +1,6 @@
+# Create a fresh Enformer model (not pretrained)
+_target_: enhancerdesigner.models.enformer.Enformer
+
 # Model input/output specifications
 input_length: 196608  # Input sequence length in base pairs
 bin_size: 128         # Base pairs per output bin

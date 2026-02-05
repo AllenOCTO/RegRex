@@ -16,7 +16,7 @@ from ledidi import Ledidi
 import wandb
 from enhancerdesigner.utils.logger import setup_logger
 
-logger = setup_logger(__name__, level="DEBUG")
+logger = setup_logger(__name__)
 
 
 class LedidiWithCallback(Ledidi):
@@ -53,8 +53,7 @@ class LedidiWithCallback(Ledidi):
 
         n_iter_wo_improvement = 0
         output_loss_tensor = self.output_loss(y_hat, y_bar)
-        logger.debug(f"y_hat.shape={y_hat.shape}, y_bar.shape={y_bar.shape}, output_loss.shape={output_loss_tensor.shape}, output_loss={output_loss_tensor}")
-        logger.debug(f"output_loss type: {type(self.output_loss)}, reduction: {getattr(self.output_loss, 'reduction', 'N/A')}")
+
         output_loss = output_loss_tensor.item()
 
         best_input_loss = 0.0
@@ -80,15 +79,11 @@ class LedidiWithCallback(Ledidi):
             if hasattr(self, 'target') and self.target is not None:
                 y_hat = y_hat[:, self.target]
 
-            logger.debug(f"LOOP iter={i}: X_hat.shape={X_hat.shape}, y_hat.shape={y_hat.shape}, y_bar.shape={y_bar.shape}")
-            logger.debug(f"LOOP iter={i}: self.target={getattr(self, 'target', 'NOT SET')}")
 
             # by ledidi default input_loss = torch.nn.L1Loss(reduction='sum')
             input_loss = self.input_loss(X_hat[:, :, inpainting_mask], X_[:, :, inpainting_mask]) / (X_hat.shape[0] * 2) 
             output_loss = self.output_loss(y_hat, y_bar)
             
-            
-            logger.debug(f"LOOP iter={i}: output_loss.shape={output_loss.shape}, output_loss={output_loss}")
             
             total_loss = output_loss + self.l * input_loss
 
@@ -410,7 +405,13 @@ class EnformerOracleWithPadding(torch.nn.Module):
         x_padded = self._pad_sequence(x)  # [B, model_input_length, 4]
 
         # Run Enformer
-        out = self.enformer(x_padded)[self.species]  # [B, output_bins, tracks]
+        out = self.enformer(x_padded)  # Single-head: [B, output_bins, tracks] OR Multi-head: dict{species: [B, output_bins, tracks]}
+        
+        # Handle both single-species (direct tensor) and multi-species (dict) models
+        if isinstance(out, dict):
+            # Multi-species model - extract the specified species
+            out = out[self.species]  # [B, output_bins, tracks]
+        # else: out is already [B, output_bins, tracks] for single-species
 
         # Extract signal from central bins for target tracks
         # out[:, bins, tracks] -> select specific bins and tracks
@@ -525,12 +526,6 @@ class LedidiGenerator:
         # Ensure return_history is enabled for logging and instantiate loss functions
         ledidi_params_with_history = self.ledidi_params.copy()
         ledidi_params_with_history['return_history'] = True
-        
-        # check if loss functions are instantiated
-        logger.debug(f"Ledidi parameters: {ledidi_params_with_history}")
-        #check type of input_loss and output_loss
-        logger.debug(f"Type of input_loss: {type(ledidi_params_with_history.get('input_loss'))}")
-        logger.debug(f"Type of output_loss: {type(ledidi_params_with_history.get('output_loss'))}")
 
         # Create callback for real-time loss logging
         def loss_callback(iteration, input_loss, output_loss, total_loss):

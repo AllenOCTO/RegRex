@@ -1,7 +1,8 @@
 # Default generator configuration
 _target_: enhancerdesigner.generating.generator.LedidiGenerator
 target_config:
-  tracks: [647, 652, 653]  #   DNASE:muscle of arm male embryo (104 days) DNASE:renal pelvis male embryo (113 days) DNASE:prostate gland male adult (37 years)
+  # tracks: [647, 652, 653]  # DNASE:muscle of arm male embryo (104 days) DNASE:renal pelvis male embryo (113 days) DNASE:prostate gland male adult (37 years)
+  tracks: [0, 1, 2]
   signals: [0.0, 4.0, 4.0]  # Target signal values
   species: "human"
   reduce: "mean"

@@ -254,7 +254,9 @@ class EnformerWrapper(nn.Module):
         Returns:
             EnformerWrapper instance with loaded weights
         """
-        checkpoint = torch.load(checkpoint_path)
+        # Use weights_only=False for checkpoints saved with OmegaConf configs
+        # This is safe for your own checkpoints
+        checkpoint = torch.load(checkpoint_path, weights_only=False)
 
         # Extract config to reconstruct model
         config = checkpoint.get("config", {})
@@ -444,3 +446,58 @@ def create_model(
     ew.target_names = target_names
 
     return ew
+
+
+def load_enformer_from_lightning_checkpoint(
+    checkpoint_path: str | Path,
+    map_location: str | None = None,
+) -> "EnformerWrapper":
+    """
+    Load Enformer model from a Lightning checkpoint (.ckpt file).
+    
+    This function loads the EnformerLightningModule and extracts the underlying
+    EnformerWrapper model for use in generation/inference.
+    
+    Args:
+        checkpoint_path: Path to the Lightning .ckpt file
+        map_location: Device to load checkpoint onto (e.g., 'cpu', 'cuda:0').
+                     If None, loads to same device as when saved.
+    
+    Returns:
+        EnformerWrapper instance with loaded weights
+        
+    Example:
+        >>> model = load_enformer_from_lightning_checkpoint("path/to/checkpoint.ckpt")
+        >>> model.eval()
+    """
+    from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
+    
+    checkpoint_path = Path(checkpoint_path)
+    
+    if not checkpoint_path.exists():
+        raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
+    
+    logger.info(f"Loading Lightning checkpoint: {checkpoint_path}")
+    
+    # Use torch.load with weights_only=False to handle OmegaConf configs in checkpoint
+    # This is safe for your own checkpoints
+    checkpoint = torch.load(str(checkpoint_path), map_location=map_location, weights_only=False)
+    
+    # Extract hyperparameters from checkpoint
+    hyper_parameters = checkpoint.get("hyper_parameters", {})
+    
+    # Create Lightning module with the saved hyperparameters
+    lightning_module = EnformerLightningModule(**hyper_parameters)
+    
+    # Load the state dict
+    lightning_module.load_state_dict(checkpoint["state_dict"])
+    
+    # Extract the EnformerWrapper model
+    model = lightning_module.model
+    model.eval()
+    
+    logger.info(f"Successfully loaded model from Lightning checkpoint")
+    logger.info(f"  Model type: {type(model).__name__}")
+    logger.info(f"  Output heads: {model.output_heads}")
+    
+    return model

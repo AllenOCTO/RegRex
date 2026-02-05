@@ -1,6 +1,6 @@
 defaults:
   - data: generate/random
-  - model: enformer_pretrained
+  - model: enformer_from_checkpoint
   - generator: ledidi
   - logger: wandb
   - override hydra/job_logging: custom
