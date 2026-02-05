@@ -555,40 +555,11 @@ class LedidiGenerator:
             X_bar = result
             history = None
 
-        # Handle multiple generated sequences
+        # Log how many sequences were generated
         n_sequences = X_bar.shape[0]
-        keep_top_k = self.target_config.get("keep_top_k", 1)  # Default: keep only best
-        
         if n_sequences > 1:
-            logger.info(f"Ledidi returned {n_sequences} sequences")
-            
-            # Evaluate all sequences
-            with torch.no_grad():
-                y_hats = oracle(X_bar)  # [n_sequences, n_tracks]
-                
-                # Calculate distance from target for each sequence
-                # For multi-track, use mean distance across all tracks
-                distances = torch.abs(y_hats - y_bar.expand_as(y_hats)).mean(dim=-1)  # [n_sequences]
-                
-                # Sort by distance (best = smallest distance)
-                sorted_indices = torch.argsort(distances)
-                
-                # Keep top k sequences
-                k = min(keep_top_k, n_sequences)
-                top_k_indices = sorted_indices[:k]
-                
-                X_bar = X_bar[top_k_indices]  # [k, 4, design_length]
-                y_hats = y_hats[top_k_indices]  # [k, n_tracks]
-                distances = distances[top_k_indices]  # [k]
-                
-                logger.info(f"Keeping top {k} sequences out of {n_sequences}")
-                logger.info(f"  Best distance from target: {distances[0].item():.4f}")
-                if k > 1:
-                    logger.info(f"  Worst (of kept): {distances[-1].item():.4f}")
-                    logger.info(f"  Predictions for top {k}:")
-                    for i in range(k):
-                        logger.info(f"    Seq {i+1}: {y_hats[i].cpu().numpy()} (dist={distances[i].item():.4f})")
-
+            logger.info(f"Generated {n_sequences} sequences (keeping all)")
+        
         logger.info(f"Optimized sequence shape: {X_bar.shape}")
 
         # Get final predictions (for all kept sequences)
