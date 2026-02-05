@@ -12,7 +12,9 @@ fortunes \
 fortune-mod \
 lolcat \
 screen \ 
-tree
+tree \ 
+pkg-config \
+libfreetype6-dev
 
 RUN ln -fs /usr/share/zoneinfo/$TZ /etc/localtime && dpkg-reconfigure --frontend noninteractive tzdata
 
