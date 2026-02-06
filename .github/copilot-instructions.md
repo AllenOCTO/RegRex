@@ -33,5 +33,5 @@ Scientific goals include:
 
 ## Documentation
 - This project should be well-documented, with clear explanations of the purpose and functionality of each module, class, and function.
-- Avoid making writing anything in the documentation that is not directly related to the code or its functionality. Focus on clear, concise explanations of the code and its usage.
+- Avoid writing anything in the documentation that is not directly related to the code or its functionality. Focus on clear, concise explanations of the code and its usage.
 - Document important TODO items in TODO.md.
