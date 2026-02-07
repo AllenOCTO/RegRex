@@ -48,7 +48,7 @@ class VisualizeTracksCallback(L.Callback):
 
             # Center crop targets to match prediction length
             if predictions.size(1) < targets.size(1):
-                targets, _ = center_crop_target(targets, predictions.size(1))
+                targets, _ = center_crop_target(targets, None, predictions.size(1))
             for i in range(batch_size):
                 if len(self.sample_data) < self.n_samples:
                     # Fill up to n_samples
@@ -89,7 +89,7 @@ class VisualizeTracksCallback(L.Callback):
 
                 # Center crop targets to match prediction length
                 if predictions.size(1) < targets.size(1):
-                    targets, _ = center_crop_target(targets, predictions.size(1))
+                    targets, _ = center_crop_target(targets, None, predictions.size(1))
 
                 for i in range(batch_size):
                     if len(self.sample_data[species]) < self.n_samples:
@@ -123,7 +123,8 @@ class VisualizeTracksCallback(L.Callback):
         if not self.sample_data:
             return
 
-        celltype_names = pl_module.model.target_names
+        # Get target names from pl_module (finetuning) or pl_module.model (training)
+        celltype_names = getattr(pl_module, 'target_names', None) or pl_module.model.target_names
 
         # Create and log plots
         for sample_idx, sample in enumerate(self.sample_data):
@@ -149,6 +150,8 @@ class VisualizeTracksCallback(L.Callback):
             if not self.sample_data[species]:
                 continue
 
+            # Get target names - always use model.target_names for multi-species
+            # (multi-species training only, finetuning is single-species)
             celltype_names = pl_module.model.target_names[species]
 
             # Create and log plots for this species

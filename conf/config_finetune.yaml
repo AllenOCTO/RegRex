@@ -10,6 +10,7 @@ defaults:
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.early_stopping: early_stopping
   - callbacks@callbacks.correlation_heatmap: correlation_heatmap
+  - callbacks@callbacks.visualize_tracks: visualize_tracks
   - override hydra/job_logging: custom
   - _self_
 
