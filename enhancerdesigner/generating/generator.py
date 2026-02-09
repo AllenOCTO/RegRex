@@ -993,6 +993,7 @@ class LedidiGenerator:
         # Get track names if available
         target_metadata = results.get("target_metadata", {})
         track_names_resolved = target_metadata.get("track_names_resolved")
+        sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
 
         # Use model track names if available
         if hasattr(self.model, "target_names"):
@@ -1003,6 +1004,14 @@ class LedidiGenerator:
                 all_track_names = all_track_names.get(species, [])
         else:
             all_track_names = [f"Track_{i}" for i in range(len(original_pred))]
+
+        # Decide which tracks to display based on sparsity mode
+        # If sparsity_mode="ignore", only show selected tracks
+        # If sparsity_mode="zero", show all tracks
+        if sparsity_mode == "ignore" and track_names_resolved:
+            display_track_names = track_names_resolved
+        else:
+            display_track_names = all_track_names
 
         # Create comparison data for heatmap
         n_tracks = len(original_pred)
@@ -1021,11 +1030,16 @@ class LedidiGenerator:
         n_shown = min(5, n_seqs)
         row_labels = ["Original", "Target"] + [f"Designed_{i + 1}" for i in range(n_shown)]
 
-        # Create heatmap for all tracks
-        fig, ax = plt.subplots(figsize=(max(12, n_tracks * 0.3), len(row_labels) * 0.8))
+        # Create heatmap
+        heatmap_title = (
+            "Signal Comparison: All Tracks"
+            if sparsity_mode == "zero"
+            else f"Signal Comparison: Selected Tracks ({len(display_track_names)})"
+        )
+        fig, ax = plt.subplots(figsize=(max(12, len(display_track_names) * 0.3), len(row_labels) * 0.8))
         sns.heatmap(
             data_matrix,
-            xticklabels=all_track_names,
+            xticklabels=display_track_names,
             yticklabels=row_labels,
             cmap="RdYlBu_r",
             center=0,
@@ -1034,7 +1048,7 @@ class LedidiGenerator:
         )
         ax.set_xlabel("Tracks", fontsize=10)
         ax.set_ylabel("Sequence", fontsize=10)
-        ax.set_title("Signal Comparison: All Tracks", fontsize=12, fontweight="bold")
+        ax.set_title(heatmap_title, fontsize=12, fontweight="bold")
         plt.xticks(rotation=90, ha="right", fontsize=8)
         plt.yticks(rotation=0, fontsize=10)
         plt.tight_layout()
@@ -1050,10 +1064,15 @@ class LedidiGenerator:
             if row_max - row_min > 1e-10:  # Avoid division by zero
                 data_matrix_norm[i] = (row - row_min) / (row_max - row_min)
 
-        fig, ax = plt.subplots(figsize=(max(12, n_tracks * 0.3), len(row_labels) * 0.8))
+        normalized_title = (
+            "Normalized Signal: All Tracks (Per-Sequence Scaling)"
+            if sparsity_mode == "zero"
+            else "Normalized Signal: Selected Tracks (Per-Sequence Scaling)"
+        )
+        fig, ax = plt.subplots(figsize=(max(12, len(display_track_names) * 0.3), len(row_labels) * 0.8))
         sns.heatmap(
             data_matrix_norm,
-            xticklabels=all_track_names,
+            xticklabels=display_track_names,
             yticklabels=row_labels,
             cmap="viridis",
             vmin=0,
@@ -1063,7 +1082,7 @@ class LedidiGenerator:
         )
         ax.set_xlabel("Tracks", fontsize=10)
         ax.set_ylabel("Sequence", fontsize=10)
-        ax.set_title("Normalized Signal Comparison: All Tracks (Per-Sequence Scaling)", fontsize=12, fontweight="bold")
+        ax.set_title(normalized_title, fontsize=12, fontweight="bold")
         plt.xticks(rotation=90, ha="right", fontsize=8)
         plt.yticks(rotation=0, fontsize=10)
         plt.tight_layout()
@@ -1071,8 +1090,9 @@ class LedidiGenerator:
         wandb.log({"signals/heatmap_all_tracks_normalized": wandb.Image(fig)})
         plt.close(fig)
 
-        # If we have targeted tracks, create a focused heatmap
-        if track_names_resolved and len(track_names_resolved) < n_tracks:
+        # If sparsity_mode="zero", create additional focused heatmaps for just the targeted tracks
+        # (Main heatmaps above already show only selected tracks when sparsity_mode="ignore")
+        if sparsity_mode == "zero" and track_names_resolved and len(track_names_resolved) < n_tracks:
             # NOTE: Oracle already returns only target tracks, so data_matrix is already filtered!
             # We don't need to re-index, just use the resolved track names
             data_matrix_focused = data_matrix  # Already contains only target tracks
