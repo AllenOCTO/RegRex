@@ -946,63 +946,187 @@ class LedidiGenerator:
         return changes
 
     def _log_sequence_analysis(self, results: dict[str, Any], sequence_snapshots=None):
-        """Log sequence change analysis and visualizations."""
+        """Log signal heatmaps comparing original, target, and designed sequences."""
 
         if not wandb.run:
             return
 
-        logger.info("Analyzing and logging sequence changes...")
-
-        original_seq = results["original_sequences"]
-        designed_seq = results["designed_sequences"]
-
-        # Analyze changes
-        changes = self._analyze_sequence_changes(original_seq, designed_seq, sequence_snapshots)
-
-        # Log change statistics
-        seq_length = original_seq.shape[-1] if original_seq.numel() > 0 else 0
-        wandb.log({
-            "sequence/n_changes": changes["n_changes"],
-            "sequence/percent_changed": 100 * changes["n_changes"] / seq_length if seq_length > 0 else 0,
-        })
-
-        # Log mutation frequency heatmap if available
-        if "mutation_frequency" in changes:
-            mutation_freq = np.array(changes["mutation_frequency"])
-
-            # Create a simple visualization table
-            table_data = []
-            for pos in changes["most_mutated_positions"]:
-                table_data.append([pos, int(mutation_freq[pos])])
-
-            if table_data:
-                wandb.log({
-                    "sequence/most_mutated_positions": wandb.Table(
-                        columns=["Position", "Mutation Count"],
-                        data=table_data
-                    )
-                })
-
-        # Log sequence snapshots over time
-        if sequence_snapshots:
-            snapshot_data = []
-            for _i, snapshot in enumerate(sequence_snapshots):
-                n_edits = snapshot["n_edits"]
-                prediction = snapshot["prediction"]
-                call_count = snapshot["call_count"]
-                snapshot_data.append([call_count, n_edits, prediction])
-
-            if snapshot_data:
-                wandb.log({
-                    "sequence/evolution": wandb.Table(
-                        columns=["Call Count", "N Edits", "Prediction"],
-                        data=snapshot_data
-                    )
-                })
-                logger.info(f"Logged {len(snapshot_data)} sequence snapshots")
+        logger.info("Creating signal heatmaps for W&B...")
+        
+        import numpy as np
+        import matplotlib.pyplot as plt
+        import seaborn as sns
+        
+        # Get predictions
+        original_pred = results["original_predictions"].squeeze().cpu().numpy()  # [n_tracks]
+        target_pred = results["target_predictions"].squeeze().cpu().numpy()  # [n_tracks]
+        designed_preds = results["designed_predictions"].cpu().numpy()  # [n_seqs, n_tracks] or [n_tracks]
+        
+        # Handle single vs multiple sequences
+        if designed_preds.ndim == 1:
+            designed_preds = designed_preds[np.newaxis, :]  # [1, n_tracks]
+        
+        # Get track names if available
+        target_metadata = results.get("target_metadata", {})
+        track_names_resolved = target_metadata.get("track_names_resolved")
+        
+        # Use model track names if available
+        if hasattr(self.model, 'target_names'):
+            all_track_names = self.model.target_names
+            if isinstance(all_track_names, dict):
+                # Multi-species model
+                species = self.target_config.get("species", "human")
+                all_track_names = all_track_names.get(species, [])
+        else:
+            all_track_names = [f"Track_{i}" for i in range(len(original_pred))]
+        
+        # Create comparison data for heatmap
+        n_tracks = len(original_pred)
+        n_seqs = designed_preds.shape[0]
+        
+        # Build data matrix: rows are [Original, Target, Designed_1, Designed_2, ...]
+        data_matrix = np.vstack([
+            original_pred[np.newaxis, :],  # [1, n_tracks]
+            target_pred[np.newaxis, :],     # [1, n_tracks]
+            designed_preds[:min(5, n_seqs)]  # Top 5 designed sequences max
+        ])
+        
+        # Create row labels
+        n_shown = min(5, n_seqs)
+        row_labels = ["Original", "Target"] + [f"Designed_{i+1}" for i in range(n_shown)]
+        
+        # Create heatmap for all tracks
+        fig, ax = plt.subplots(figsize=(max(12, n_tracks * 0.3), len(row_labels) * 0.8))
+        sns.heatmap(data_matrix, 
+                   xticklabels=all_track_names,
+                   yticklabels=row_labels,
+                   cmap='RdYlBu_r',
+                   center=0,
+                   cbar_kws={'label': 'Signal Value'},
+                   ax=ax)
+        ax.set_xlabel('Tracks', fontsize=10)
+        ax.set_ylabel('Sequence', fontsize=10)
+        ax.set_title('Signal Comparison: All Tracks', fontsize=12, fontweight='bold')
+        plt.xticks(rotation=90, ha='right', fontsize=8)
+        plt.yticks(rotation=0, fontsize=10)
+        plt.tight_layout()
+        
+        wandb.log({"signals/heatmap_all_tracks": wandb.Image(fig)})
+        plt.close(fig)
+        
+        # Create normalized version (per-sequence scaling)
+        data_matrix_norm = data_matrix.copy()
+        for i in range(data_matrix_norm.shape[0]):
+            row = data_matrix_norm[i]
+            row_min, row_max = row.min(), row.max()
+            if row_max - row_min > 1e-10:  # Avoid division by zero
+                data_matrix_norm[i] = (row - row_min) / (row_max - row_min)
+        
+        fig, ax = plt.subplots(figsize=(max(12, n_tracks * 0.3), len(row_labels) * 0.8))
+        sns.heatmap(data_matrix_norm, 
+                   xticklabels=all_track_names,
+                   yticklabels=row_labels,
+                   cmap='viridis',
+                   vmin=0, vmax=1,
+                   cbar_kws={'label': 'Normalized Signal (0-1 per sequence)'},
+                   ax=ax)
+        ax.set_xlabel('Tracks', fontsize=10)
+        ax.set_ylabel('Sequence', fontsize=10)
+        ax.set_title('Normalized Signal Comparison: All Tracks (Per-Sequence Scaling)', fontsize=12, fontweight='bold')
+        plt.xticks(rotation=90, ha='right', fontsize=8)
+        plt.yticks(rotation=0, fontsize=10)
+        plt.tight_layout()
+        
+        wandb.log({"signals/heatmap_all_tracks_normalized": wandb.Image(fig)})
+        plt.close(fig)
+        
+        # If we have targeted tracks, create a focused heatmap
+        if track_names_resolved and len(track_names_resolved) < n_tracks:
+            # Get indices of targeted tracks
+            track_indices = target_metadata.get("track_indices", [])
+            
+            # Create focused view on targeted tracks
+            data_matrix_focused = data_matrix[:, track_indices]
+            targeted_track_names = [all_track_names[i] for i in track_indices]
+            
+            fig, ax = plt.subplots(figsize=(max(8, len(track_indices) * 0.8), len(row_labels) * 0.8))
+            sns.heatmap(data_matrix_focused,
+                       xticklabels=targeted_track_names,
+                       yticklabels=row_labels,
+                       annot=True,  # Show values on focused heatmap
+                       fmt='.3f',
+                       cmap='RdYlBu_r',
+                       center=target_pred[track_indices].mean() if len(track_indices) > 0 else 0,
+                       cbar_kws={'label': 'Signal Value'},
+                       ax=ax)
+            ax.set_xlabel('Targeted Tracks', fontsize=10)
+            ax.set_ylabel('Sequence', fontsize=10)
+            ax.set_title('Signal Comparison: Targeted Tracks', fontsize=12, fontweight='bold')
+            plt.xticks(rotation=45, ha='right', fontsize=9)
+            plt.yticks(rotation=0, fontsize=10)
+            plt.tight_layout()
+            
+            wandb.log({"signals/heatmap_targeted_tracks": wandb.Image(fig)})
+            plt.close(fig)
+            
+            # Create normalized version for targeted tracks
+            data_matrix_focused_norm = data_matrix_focused.copy()
+            for i in range(data_matrix_focused_norm.shape[0]):
+                row = data_matrix_focused_norm[i]
+                row_min, row_max = row.min(), row.max()
+                if row_max - row_min > 1e-10:
+                    data_matrix_focused_norm[i] = (row - row_min) / (row_max - row_min)
+            
+            fig, ax = plt.subplots(figsize=(max(8, len(track_indices) * 0.8), len(row_labels) * 0.8))
+            sns.heatmap(data_matrix_focused_norm,
+                       xticklabels=targeted_track_names,
+                       yticklabels=row_labels,
+                       annot=True,
+                       fmt='.2f',
+                       cmap='viridis',
+                       vmin=0, vmax=1,
+                       cbar_kws={'label': 'Normalized Signal (0-1 per sequence)'},
+                       ax=ax)
+            ax.set_xlabel('Targeted Tracks', fontsize=10)
+            ax.set_ylabel('Sequence', fontsize=10)
+            ax.set_title('Normalized Signal: Targeted Tracks (Per-Sequence Scaling)', fontsize=12, fontweight='bold')
+            plt.xticks(rotation=45, ha='right', fontsize=9)
+            plt.yticks(rotation=0, fontsize=10)
+            plt.tight_layout()
+            
+            wandb.log({"signals/heatmap_targeted_tracks_normalized": wandb.Image(fig)})
+            plt.close(fig)
+            
+            # Log per-track comparison as table for targeted tracks
+            comparison_data = []
+            for i, track_idx in enumerate(track_indices):
+                track_name = all_track_names[track_idx]
+                orig_val = original_pred[track_idx]
+                target_val = target_pred[track_idx]
+                # Best designed sequence
+                best_designed_val = designed_preds[0, track_idx]
+                improvement = best_designed_val - orig_val
+                
+                comparison_data.append([
+                    track_name,
+                    f"{orig_val:.4f}",
+                    f"{target_val:.4f}",
+                    f"{best_designed_val:.4f}",
+                    f"{improvement:+.4f}"
+                ])
+            
+            wandb.log({
+                "signals/track_comparison_table": wandb.Table(
+                    columns=["Track", "Original", "Target", "Designed (Best)", "Improvement"],
+                    data=comparison_data
+                )
+            })
+        
+        logger.info("Signal heatmaps logged to W&B")
 
     def log_results(self, results: dict[str, Any]):
         """Log results to wandb."""
+        import os
 
         if not wandb.run:  # Check if wandb is initialized
             logger.info("W&B not initialized, skipping logging")
@@ -1050,9 +1174,30 @@ class LedidiGenerator:
         if results.get("save_paths"):
             try:
                 artifact = wandb.Artifact("designed_sequences", type="sequences")
-                for _, file_path in results["save_paths"].items():
-                    if file_path and os.path.exists(file_path):
-                        artifact.add_file(file_path)
+                save_paths = results["save_paths"]
+                
+                # Add original sequence
+                if save_paths.get("original") and os.path.exists(save_paths["original"]):
+                    artifact.add_file(save_paths["original"])
+                
+                # Add designed sequences (handle list)
+                if save_paths.get("designed"):
+                    designed_paths = save_paths["designed"]
+                    if isinstance(designed_paths, list):
+                        for path in designed_paths:
+                            if path and os.path.exists(path):
+                                artifact.add_file(path)
+                    elif os.path.exists(designed_paths):
+                        artifact.add_file(designed_paths)
+                
+                # Add FASTA
+                if save_paths.get("fasta") and os.path.exists(save_paths["fasta"]):
+                    artifact.add_file(save_paths["fasta"])
+                
+                # Add evolution if exists
+                if save_paths.get("evolution") and save_paths["evolution"] and os.path.exists(save_paths["evolution"]):
+                    artifact.add_file(save_paths["evolution"])
+                
                 wandb.log_artifact(artifact)
                 logger.info("Uploaded sequence files as W&B artifacts")
             except Exception as e:
