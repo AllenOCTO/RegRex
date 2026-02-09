@@ -67,6 +67,9 @@ tasks:
       - mountPath: /output
         source:
           hostPath: /data/kasia/generation/experiments
+      - mountPath: /data
+        source:
+          hostPath: /data/
     result:
       path: ""
     resources:
