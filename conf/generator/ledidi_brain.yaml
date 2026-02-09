@@ -20,8 +20,8 @@ ledidi_params:
   tau: 1.0 # Gumbel-softmax temperature
   l: 0.01  # Input loss weight (lower = focus more on output loss)
   batch_size: 4
-  max_iter: 2000
-  early_stopping_iter: 500
+  max_iter: 20 # 2000
+  early_stopping_iter: 5 # 500
   lr: 0.1  # Learning rate for optimization
   report_iter: 50
   input_mask: null
