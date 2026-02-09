@@ -1103,8 +1103,6 @@ class LedidiGenerator:
                 data_matrix_focused,
                 xticklabels=targeted_track_names,
                 yticklabels=row_labels,
-                annot=True,  # Show values on focused heatmap
-                fmt=".3f",
                 cmap="RdYlBu_r",
                 center=target_pred.mean(),  # Target predictions are already filtered
                 cbar_kws={"label": "Signal Value"},
@@ -1133,8 +1131,6 @@ class LedidiGenerator:
                 data_matrix_focused_norm,
                 xticklabels=targeted_track_names,
                 yticklabels=row_labels,
-                annot=True,
-                fmt=".2f",
                 cmap="viridis",
                 vmin=0,
                 vmax=1,
