@@ -31,17 +31,24 @@ def load_pretrained_target_names(filepath: str | Path) -> list[str]:
     # Parse header to find description column
     header = lines[0].strip().split("\t")
 
-    if "description" not in header:
-        raise ValueError(f"No 'description' column found in {filepath}")
+    # we need to columns cause description is NOT unique
+    cols = ["description", "identifier"]
+    for col in cols:
+        if col not in header:
+            raise ValueError(f"No '{col}' column found in {filepath}")
 
-    desc_idx = header.index("description")
+    desc_idx = [header.index(col) for col in cols]
 
     # Extract descriptions
     descriptions = []
     for line in lines[1:]:
         fields = line.strip().split("\t")
-        if len(fields) > desc_idx:
-            descriptions.append(fields[desc_idx])
+        if len(fields) > max(desc_idx):
+            id = fields[desc_idx[1]]
+            desc = fields[desc_idx[0]]
+            # replace spaces with underscores in desc to avoid issues with logging and file naming
+            desc = desc.replace(" ", "_")
+            descriptions.append(desc + "__" + id)
 
     logger.debug(f"Loaded {len(descriptions)} target names from {filepath}")
     return descriptions
@@ -77,7 +84,7 @@ class EnformerWrapper(nn.Module):
             self._input_length = input_length
         else:
             # Backward compatibility: compute from dim
-            dim_divisible_by = enformer_kwargs.get('dim_divisible_by', 128)
+            dim_divisible_by = enformer_kwargs.get("dim_divisible_by", 128)
             self._input_length = dim * dim_divisible_by
             logger.warning(
                 f"Using deprecated dim-based computation for input_length: {self._input_length}. "
@@ -156,7 +163,7 @@ class EnformerWrapper(nn.Module):
     def receptive_field(self) -> int:
         """
         Receptive field size in base pairs.
-        
+
         For Enformer with default settings, this is approximately the full input length
         since the model uses global attention patterns.
         """
@@ -171,23 +178,23 @@ class EnformerWrapper(nn.Module):
     ) -> tuple[torch.Tensor, dict]:
         """
         Convenience method for inference on sequences with automatic signal extraction.
-        
+
         This method wraps the forward pass and optionally extracts only the signal
         corresponding to the original (design) region, excluding padding.
-        
+
         Args:
             seq: Input sequence tensor [B, L, 4] (should match input_length)
             metadata: Metadata dict from GenomicRegionProvider.get_sequence()
             species: For multi-species models, which species to return (None = all)
             extract_design: If True, extract only bins corresponding to design region
-        
+
         Returns:
             Tuple of (predictions, info_dict):
                 - predictions: Model output, either full or cropped to design region
                     - If extract_design=True: [B, design_bins, tracks]
                     - If extract_design=False: [B, output_bins, tracks]
                 - info_dict: Dictionary with extraction details
-        
+
         Examples:
             >>> # Get sequence with padding
             >>> seq, metadata = seq_provider.get_sequence(
@@ -199,11 +206,11 @@ class EnformerWrapper(nn.Module):
             >>> predictions, info = model.predict_on_sequence(seq, metadata, species="human")
             >>> # predictions shape: [1, design_bins, 5313]
         """
-        from enhancerdesigner.utils.sequence_utils import extract_sequence_signal, compute_output_bin_mapping
-        
+        from enhancerdesigner.utils.sequence_utils import compute_output_bin_mapping, extract_sequence_signal
+
         # Run model
         output = self.forward(seq)
-        
+
         # Handle multi-species output
         if isinstance(output, dict):
             if species is None:
@@ -216,9 +223,7 @@ class EnformerWrapper(nn.Module):
             else:
                 # Return specific species
                 if species not in output:
-                    raise ValueError(
-                        f"Species '{species}' not in model outputs. Available: {list(output.keys())}"
-                    )
+                    raise ValueError(f"Species '{species}' not in model outputs. Available: {list(output.keys())}")
                 output = output[species]
                 if extract_design:
                     output = extract_sequence_signal(output, metadata, self._bin_size)
@@ -226,16 +231,16 @@ class EnformerWrapper(nn.Module):
             # Single-species output
             if extract_design:
                 output = extract_sequence_signal(output, metadata, self._bin_size)
-        
+
         # Compute bin mapping info
         bin_info = compute_output_bin_mapping(metadata, self._bin_size, self._output_bins)
-        
+
         info = {
             "extracted_design": extract_design,
             "bin_mapping": bin_info,
             "metadata": metadata,
         }
-        
+
         return output, info
 
     @classmethod
@@ -353,7 +358,9 @@ class EnformerWrapper(nn.Module):
         logger.debug("Successfully loaded pretrained Enformer")
         logger.debug(f"  Output heads: {list(wrapper.output_heads.keys())}")
         logger.debug(f"  Species with target names: {list(target_names.keys())}")
-        logger.debug(f"  Model specs: input_length={wrapper._input_length}, bin_size={wrapper._bin_size}, output_bins={wrapper._output_bins}")
+        logger.debug(
+            f"  Model specs: input_length={wrapper._input_length}, bin_size={wrapper._bin_size}, output_bins={wrapper._output_bins}"
+        )
 
         return wrapper
 
@@ -454,50 +461,50 @@ def load_enformer_from_lightning_checkpoint(
 ) -> "EnformerWrapper":
     """
     Load Enformer model from a Lightning checkpoint (.ckpt file).
-    
+
     This function loads the EnformerLightningModule and extracts the underlying
     EnformerWrapper model for use in generation/inference.
-    
+
     Args:
         checkpoint_path: Path to the Lightning .ckpt file
         map_location: Device to load checkpoint onto (e.g., 'cpu', 'cuda:0').
                      If None, loads to same device as when saved.
-    
+
     Returns:
         EnformerWrapper instance with loaded weights
-        
+
     Example:
         >>> model = load_enformer_from_lightning_checkpoint("path/to/checkpoint.ckpt")
         >>> model.eval()
     """
     from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
-    
+
     checkpoint_path = Path(checkpoint_path)
-    
+
     if not checkpoint_path.exists():
         raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
-    
+
     logger.info(f"Loading Lightning checkpoint: {checkpoint_path}")
-    
+
     # Use torch.load with weights_only=False to handle OmegaConf configs in checkpoint
     # This is safe for your own checkpoints
     checkpoint = torch.load(str(checkpoint_path), map_location=map_location, weights_only=False)
-    
+
     # Extract hyperparameters from checkpoint
     hyper_parameters = checkpoint.get("hyper_parameters", {})
-    
+
     # Create Lightning module with the saved hyperparameters
     lightning_module = EnformerLightningModule(**hyper_parameters)
-    
+
     # Load the state dict
     lightning_module.load_state_dict(checkpoint["state_dict"])
-    
+
     # Extract the EnformerWrapper model
     model = lightning_module.model
     model.eval()
-    
-    logger.info(f"Successfully loaded model from Lightning checkpoint")
+
+    logger.info("Successfully loaded model from Lightning checkpoint")
     logger.info(f"  Model type: {type(model).__name__}")
     logger.info(f"  Output heads: {model.output_heads}")
-    
+
     return model
