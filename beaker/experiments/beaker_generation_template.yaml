@@ -73,10 +73,10 @@ tasks:
     result:
       path: ""
     resources:
-      gpuCount: 2
+      gpuCount: 1
     context:
       priority: normal
-      preemptible: false
+      preemptible: true
     constraints:
-      cluster: [ai1/octo.ai-aws-g6e]
+      cluster: [ai1/octo.ai-aws-p5en]
     timeout: ???

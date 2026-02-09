@@ -1,5 +1,5 @@
 version: v2
-description: (AIPL) Testing generation output loss and more.
+description: (Brain) Testing generation output loss and more.
 budget: ai1/octo.ai
 tasks:
   - name: basic
@@ -62,7 +62,7 @@ tasks:
         # Run the training script
         echo "Starting training..."
         export HYDRA_OUTPUT_DIR=/output/
-        uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained
+        uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.max_iter=500 generator.ledidi_params.early_stopping_iter=100 generator.ledidi_params.report_iter=50 generator.ledidi_params.batch_size=8
     datasets:
       - mountPath: /output
         source:
@@ -73,10 +73,10 @@ tasks:
     result:
       path: ""
     resources:
-      gpuCount: 2
+      gpuCount: 1
     context:
       priority: normal
       preemptible: false
     constraints:
-      cluster: [ai1/octo.ai-aws-g6e]
+      cluster: [ai1/octo.ai-aws-p5en]
     timeout: 48h0m0s

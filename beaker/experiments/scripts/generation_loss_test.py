@@ -1,13 +1,14 @@
-from pathlib import Path
 import itertools
+from pathlib import Path
 
 from ruamel.yaml import YAML
+
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
 # Configuration
-base_command = "uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain"
+base_command = "uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8"
 
 # Parameter combinations to test
 l_values = [0.01, 0.05, 0.1]
@@ -22,8 +23,8 @@ loss_configs = [
     {"loss": "mse", "delta": None},
 ]
 
-description = "(Brain) Testing generation output loss and more."
-gpu_count = 2
+description = "(AIPL) Testing generation output loss and more."
+gpu_count = 1
 timeout = "48h0m0s"
 
 # Initialize YAML handler
@@ -46,20 +47,21 @@ tasks = []
 for loss_config in loss_configs:
     loss = loss_config["loss"]
     delta = loss_config["delta"]
-    
+
     for l_val, lr_val in itertools.product(l_values, lr_values):
         # Deep copy the base task
         import copy
+
         task = copy.deepcopy(base_task)
-        
+
         # Build task name
         if delta is not None:
             task_name = f"gen_loss_{loss}_delta{delta}_l{l_val}_lr{lr_val}"
         else:
             task_name = f"gen_loss_{loss}_l{l_val}_lr{lr_val}"
-        
+
         task["name"] = task_name
-        
+
         # Build the command
         command = (
             f"{base_command} "
@@ -68,20 +70,20 @@ for loss_config in loss_configs:
             f"generator.ledidi_params.lr={lr_val} "
             f"name={task_name}"
         )
-        
+
         # Add delta parameter for huber loss
         if delta is not None:
             command += f" generator.ledidi_params.output_loss.delta={delta}"
-        
+
         # Replace the <COMMAND_TO_REPLACE> placeholder in the arguments
         task["arguments"][0] = task["arguments"][0].replace("<COMMAND_TO_REPLACE>", command)
-        
+
         # Update resources
         task["resources"]["gpuCount"] = gpu_count
-        
+
         # Update timeout
         task["timeout"] = timeout
-        
+
         tasks.append(task)
 
 # Replace tasks in template
@@ -95,11 +97,11 @@ with open(output_path, "w") as f:
     yaml.dump(template, f)
 
 logger.info(f"Generated YAML with {len(tasks)} tasks saved to {output_path}")
-logger.info(f"Task breakdown:")
+logger.info("Task breakdown:")
 logger.info(f"  - Poisson loss: {len([t for t in tasks if 'poisson' in t['name']])} tasks")
 logger.info(f"  - Huber loss: {len([t for t in tasks if 'huber' in t['name']])} tasks")
 logger.info(f"  - MSE loss: {len([t for t in tasks if 'mse' in t['name']])} tasks")
-logger.info(f"First few task names:")
+logger.info("First few task names:")
 for task in tasks[:5]:
     logger.info(f"  - {task['name']}")
-logger.info(f"  ...")
+logger.info("  ...")

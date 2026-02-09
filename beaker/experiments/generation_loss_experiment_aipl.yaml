@@ -1,5 +1,5 @@
 version: v2
-description: (Brain) Testing generation output loss and more.
+description: (AIPL) Testing generation output loss and more.
 budget: ai1/octo.ai
 tasks:
 - name: gen_loss_poisson_l0.01_lr0.01
@@ -62,20 +62,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.01 name=gen_loss_poisson_l0.01_lr0.01
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.01 name=gen_loss_poisson_l0.01_lr0.01
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_poisson_l0.01_lr0.05
   image:
@@ -137,20 +140,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.05 name=gen_loss_poisson_l0.01_lr0.05
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.05 name=gen_loss_poisson_l0.01_lr0.05
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_poisson_l0.01_lr0.1
   image:
@@ -212,20 +218,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.1 name=gen_loss_poisson_l0.01_lr0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.1 name=gen_loss_poisson_l0.01_lr0.1
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_poisson_l0.05_lr0.01
   image:
@@ -287,20 +296,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.01 name=gen_loss_poisson_l0.05_lr0.01
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.01 name=gen_loss_poisson_l0.05_lr0.01
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_poisson_l0.05_lr0.05
   image:
@@ -362,20 +374,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.05 name=gen_loss_poisson_l0.05_lr0.05
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.05 name=gen_loss_poisson_l0.05_lr0.05
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_poisson_l0.05_lr0.1
   image:
@@ -437,20 +452,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.1 name=gen_loss_poisson_l0.05_lr0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.1 name=gen_loss_poisson_l0.05_lr0.1
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_poisson_l0.1_lr0.01
   image:
@@ -512,20 +530,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.01 name=gen_loss_poisson_l0.1_lr0.01
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.01 name=gen_loss_poisson_l0.1_lr0.01
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_poisson_l0.1_lr0.05
   image:
@@ -587,20 +608,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.05 name=gen_loss_poisson_l0.1_lr0.05
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.05 name=gen_loss_poisson_l0.1_lr0.05
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_poisson_l0.1_lr0.1
   image:
@@ -662,20 +686,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.1 name=gen_loss_poisson_l0.1_lr0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.1 name=gen_loss_poisson_l0.1_lr0.1
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta0.1_l0.01_lr0.01
   image:
@@ -737,20 +764,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta0.1_l0.01_lr0.01 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta0.1_l0.01_lr0.01 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta0.1_l0.01_lr0.05
   image:
@@ -812,20 +842,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta0.1_l0.01_lr0.05 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta0.1_l0.01_lr0.05 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta0.1_l0.01_lr0.1
   image:
@@ -887,20 +920,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta0.1_l0.01_lr0.1 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta0.1_l0.01_lr0.1 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta0.1_l0.05_lr0.01
   image:
@@ -962,20 +998,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta0.1_l0.05_lr0.01 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta0.1_l0.05_lr0.01 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta0.1_l0.05_lr0.05
   image:
@@ -1037,20 +1076,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta0.1_l0.05_lr0.05 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta0.1_l0.05_lr0.05 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta0.1_l0.05_lr0.1
   image:
@@ -1112,20 +1154,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta0.1_l0.05_lr0.1 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta0.1_l0.05_lr0.1 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta0.1_l0.1_lr0.01
   image:
@@ -1187,20 +1232,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta0.1_l0.1_lr0.01 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta0.1_l0.1_lr0.01 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta0.1_l0.1_lr0.05
   image:
@@ -1262,20 +1310,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta0.1_l0.1_lr0.05 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta0.1_l0.1_lr0.05 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta0.1_l0.1_lr0.1
   image:
@@ -1337,20 +1388,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta0.1_l0.1_lr0.1 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta0.1_l0.1_lr0.1 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta1.0_l0.01_lr0.01
   image:
@@ -1412,20 +1466,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta1.0_l0.01_lr0.01 generator.ledidi_params.output_loss.delta=1.0
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta1.0_l0.01_lr0.01 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta1.0_l0.01_lr0.05
   image:
@@ -1487,20 +1544,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta1.0_l0.01_lr0.05 generator.ledidi_params.output_loss.delta=1.0
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta1.0_l0.01_lr0.05 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta1.0_l0.01_lr0.1
   image:
@@ -1562,20 +1622,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta1.0_l0.01_lr0.1 generator.ledidi_params.output_loss.delta=1.0
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta1.0_l0.01_lr0.1 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta1.0_l0.05_lr0.01
   image:
@@ -1637,20 +1700,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta1.0_l0.05_lr0.01 generator.ledidi_params.output_loss.delta=1.0
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta1.0_l0.05_lr0.01 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta1.0_l0.05_lr0.05
   image:
@@ -1712,20 +1778,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta1.0_l0.05_lr0.05 generator.ledidi_params.output_loss.delta=1.0
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta1.0_l0.05_lr0.05 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta1.0_l0.05_lr0.1
   image:
@@ -1787,20 +1856,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta1.0_l0.05_lr0.1 generator.ledidi_params.output_loss.delta=1.0
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta1.0_l0.05_lr0.1 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta1.0_l0.1_lr0.01
   image:
@@ -1862,20 +1934,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta1.0_l0.1_lr0.01 generator.ledidi_params.output_loss.delta=1.0
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta1.0_l0.1_lr0.01 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta1.0_l0.1_lr0.05
   image:
@@ -1937,20 +2012,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta1.0_l0.1_lr0.05 generator.ledidi_params.output_loss.delta=1.0
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta1.0_l0.1_lr0.05 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta1.0_l0.1_lr0.1
   image:
@@ -2012,20 +2090,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta1.0_l0.1_lr0.1 generator.ledidi_params.output_loss.delta=1.0
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta1.0_l0.1_lr0.1 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta10_l0.01_lr0.01
   image:
@@ -2087,20 +2168,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta10_l0.01_lr0.01 generator.ledidi_params.output_loss.delta=10
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta10_l0.01_lr0.01 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta10_l0.01_lr0.05
   image:
@@ -2162,20 +2246,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta10_l0.01_lr0.05 generator.ledidi_params.output_loss.delta=10
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta10_l0.01_lr0.05 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta10_l0.01_lr0.1
   image:
@@ -2237,20 +2324,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta10_l0.01_lr0.1 generator.ledidi_params.output_loss.delta=10
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta10_l0.01_lr0.1 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta10_l0.05_lr0.01
   image:
@@ -2312,20 +2402,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta10_l0.05_lr0.01 generator.ledidi_params.output_loss.delta=10
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta10_l0.05_lr0.01 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta10_l0.05_lr0.05
   image:
@@ -2387,20 +2480,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta10_l0.05_lr0.05 generator.ledidi_params.output_loss.delta=10
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta10_l0.05_lr0.05 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta10_l0.05_lr0.1
   image:
@@ -2462,20 +2558,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta10_l0.05_lr0.1 generator.ledidi_params.output_loss.delta=10
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta10_l0.05_lr0.1 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta10_l0.1_lr0.01
   image:
@@ -2537,20 +2636,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta10_l0.1_lr0.01 generator.ledidi_params.output_loss.delta=10
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta10_l0.1_lr0.01 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta10_l0.1_lr0.05
   image:
@@ -2612,20 +2714,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta10_l0.1_lr0.05 generator.ledidi_params.output_loss.delta=10
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta10_l0.1_lr0.05 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_huber_delta10_l0.1_lr0.1
   image:
@@ -2687,20 +2792,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta10_l0.1_lr0.1 generator.ledidi_params.output_loss.delta=10
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta10_l0.1_lr0.1 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_mse_l0.01_lr0.01
   image:
@@ -2762,20 +2870,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.01 name=gen_loss_mse_l0.01_lr0.01
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.01 name=gen_loss_mse_l0.01_lr0.01
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_mse_l0.01_lr0.05
   image:
@@ -2837,20 +2948,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.05 name=gen_loss_mse_l0.01_lr0.05
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.05 name=gen_loss_mse_l0.01_lr0.05
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_mse_l0.01_lr0.1
   image:
@@ -2912,20 +3026,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.1 name=gen_loss_mse_l0.01_lr0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.1 name=gen_loss_mse_l0.01_lr0.1
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_mse_l0.05_lr0.01
   image:
@@ -2987,20 +3104,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.01 name=gen_loss_mse_l0.05_lr0.01
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.01 name=gen_loss_mse_l0.05_lr0.01
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_mse_l0.05_lr0.05
   image:
@@ -3062,20 +3182,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.05 name=gen_loss_mse_l0.05_lr0.05
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.05 name=gen_loss_mse_l0.05_lr0.05
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_mse_l0.05_lr0.1
   image:
@@ -3137,20 +3260,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.1 name=gen_loss_mse_l0.05_lr0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.1 name=gen_loss_mse_l0.05_lr0.1
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_mse_l0.1_lr0.01
   image:
@@ -3212,20 +3338,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.01 name=gen_loss_mse_l0.1_lr0.01
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.01 name=gen_loss_mse_l0.1_lr0.01
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_mse_l0.1_lr0.05
   image:
@@ -3287,20 +3416,23 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.05 name=gen_loss_mse_l0.1_lr0.05
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.05 name=gen_loss_mse_l0.1_lr0.05
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
 - name: gen_loss_mse_l0.1_lr0.1
   image:
@@ -3362,18 +3494,21 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.1 name=gen_loss_mse_l0.1_lr0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.1 name=gen_loss_mse_l0.1_lr0.1
   datasets:
   - mountPath: /output
     source:
       hostPath: /data/kasia/generation/experiments
+  - mountPath: /data
+    source:
+      hostPath: /data/
   result:
     path: ""
   resources:
-    gpuCount: 2
+    gpuCount: 1
   context:
     priority: normal
-    preemptible: false
+    preemptible: true
   constraints:
-    cluster: [ai1/octo.ai-aws-g6e]
+    cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
