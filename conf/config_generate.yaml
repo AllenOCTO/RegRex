@@ -2,6 +2,8 @@ defaults:
   - data: generate/random
   - model: enformer_from_checkpoint
   - generator: ledidi
+  - loss@generator.ledidi_params.input_loss: l1
+  - loss@generator.ledidi_params.output_loss: mse
   - logger: wandb
   - override hydra/job_logging: custom
   - _self_

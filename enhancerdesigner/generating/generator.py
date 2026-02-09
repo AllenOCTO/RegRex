@@ -15,6 +15,11 @@ from ledidi import Ledidi
 from pathlib import Path
 import wandb
 from enhancerdesigner.utils.logger import setup_logger
+from enhancerdesigner.utils.track_utils import (
+    create_target_vector,
+    generate_sequence_description,
+    format_fasta_header,
+)
 
 logger = setup_logger(__name__)
 
@@ -300,6 +305,8 @@ class EnformerOracleWithPadding(torch.nn.Module):
 
         if isinstance(target_tracks, int):
             target_tracks = [target_tracks]
+        elif isinstance(target_tracks, range):
+            target_tracks = list(target_tracks)
         
         self.target_tracks = target_tracks
         self.n_tracks = len(target_tracks)
@@ -455,6 +462,104 @@ class LedidiGenerator:
         logger.debug("Initialized LedidiGenerator")
         self.model.eval()
 
+    def _prepare_target_from_names(self, device: torch.device) -> tuple[list[int], torch.Tensor, dict]:
+        """
+        Prepare target configuration using track names.
+        
+        Returns:
+            Tuple of (target_tracks, y_bar, metadata)
+        """
+        # Get model's track names
+        if not hasattr(self.model, 'target_names'):
+            raise ValueError(
+                "Model does not have 'target_names' attribute. "
+                "Track name-based configuration requires models trained with lightning "
+                "or manually configured with target names."
+            )
+        
+        all_track_names = self.model.target_names
+        if isinstance(all_track_names, dict):
+            # Multi-species model - use specified species
+            species = self.target_config.get("species", "human")
+            if species not in all_track_names:
+                raise ValueError(
+                    f"Species '{species}' not found in model. Available: {list(all_track_names.keys())}"
+                )
+            all_track_names = all_track_names[species]
+        
+        logger.info(f"Model has {len(all_track_names)} tracks")
+        
+        # Get track specification
+        track_targets = self.target_config.get("track_targets", {})
+        if not track_targets:
+            raise ValueError(
+                "track_targets not specified in target_config. "
+                "Expected dict mapping track names to target values."
+            )
+        
+        # Get sparsity settings
+        sparsity_mode = self.target_config.get("sparsity_mode", "ignore")
+        default_value = self.target_config.get("default_value", 0.0)
+        fuzzy_match = self.target_config.get("fuzzy_match", True)
+        
+        # Create target vector
+        y_bar, metadata = create_target_vector(
+            track_spec=track_targets,
+            all_track_names=all_track_names,
+            sparsity_mode=sparsity_mode,
+            default_value=default_value,
+            fuzzy_match=fuzzy_match,
+        )
+        
+        # Move to device and add batch dimension
+        y_bar = y_bar.to(device).unsqueeze(0)  # [1, n_tracks]
+        
+        # Get target tracks for oracle
+        target_tracks = metadata["selected_tracks"]
+        
+        logger.info(f"Configured targets for {metadata['n_specified_tracks']} tracks:")
+        for name, value in track_targets.items():
+            logger.info(f"  {name}: {value}")
+        
+        if sparsity_mode != "ignore":
+            logger.info(f"Sparsity mode: {sparsity_mode} (default value: {default_value})")
+        
+        return target_tracks, y_bar, metadata
+
+    def _prepare_target_from_indices(self, device: torch.device) -> tuple[list[int], torch.Tensor, dict]:
+        """
+        Prepare target configuration using legacy track indices.
+        
+        Returns:
+            Tuple of (target_tracks, y_bar, metadata)
+        """
+        target_tracks = self.target_config.get("tracks")
+        if target_tracks is None:
+            raise ValueError("'tracks' not specified in target_config")
+        
+        signals = self.target_config.get("signals")
+        if signals is None:
+            raise ValueError("'signals' not specified in target_config")
+        
+        # Convert to tensor
+        y_bar = torch.tensor(signals, device=device, dtype=torch.float32).unsqueeze(0)  # [1, n_tracks]
+        
+        # Create minimal metadata for compatibility
+        metadata = {
+            "track_spec": {f"track_{i}": v for i, v in enumerate(signals)},
+            "track_indices": list(range(len(signals))),
+            "signal_values": signals,
+            "selected_tracks": target_tracks if isinstance(target_tracks, list) else list(range(target_tracks)),
+            "sparsity_mode": "ignore",
+            "n_specified_tracks": len(signals),
+            "n_total_tracks": len(signals),
+            "track_names_resolved": None,
+        }
+        
+        logger.info(f"Using legacy index-based configuration with {len(signals)} tracks")
+        
+        return target_tracks, y_bar, metadata
+
     def generate(
         self, target_indices: int | list | None = None
     ) -> dict[str, Any]:
@@ -487,10 +592,20 @@ class LedidiGenerator:
         design_length = X.shape[2]
         logger.info(f"Design sequence length: {design_length} bp")
 
+        # Determine if using track names or indices
+        use_track_names = "track_targets" in self.target_config
+        
+        if use_track_names:
+            # New track name-based configuration
+            target_tracks, y_bar, target_metadata = self._prepare_target_from_names(device)
+        else:
+            # Legacy index-based configuration
+            target_tracks, y_bar, target_metadata = self._prepare_target_from_indices(device)
+
         oracle = EnformerOracleWithPadding(
             enformer=self.model,
             design_length=design_length,
-            target_tracks=self.target_config.get("tracks"),
+            target_tracks=target_tracks,
             species=self.target_config.get("species", "human"),
             reduce=self.target_config.get("reduce", "mean"),
             padding_mode=self.target_config.get("padding_mode", "random"),
@@ -512,15 +627,13 @@ class LedidiGenerator:
             
         logger.info(f"Original predictions: {y_orig.squeeze().cpu().numpy()}")
 
-        # Set target
-        y_bar = torch.tensor(self.target_config["signals"], device=device, dtype=torch.float32).unsqueeze(0) # [1, n_tracks]
-
-        # TODO: scale to 0-1? 
-
+        # y_bar already prepared and moved to device
+        
         # make sure y_bar is same shape as y_orig
         if y_bar.shape[1] != y_orig.shape[1]:
             raise ValueError(
-                f"Target signals shape {y_bar.shape} does not match original predictions shape {y_orig.shape}"
+                f"Target shape {y_bar.shape} does not match oracle output shape {y_orig.shape}. "
+                f"Check track specification."
             )
 
         logger.info(f"Target predictions: {y_bar.squeeze().cpu().numpy()}")
@@ -590,6 +703,7 @@ class LedidiGenerator:
             "optimization_history": history,
             "sequence_snapshots": sequence_snapshots,
             "sequence_metadata": self.sequence_provider.get_metadata(),
+            "target_metadata": target_metadata,
             "model_info": {
                 "design_length": design_length,
                 "model_class": self.model.__class__.__name__,
@@ -701,19 +815,62 @@ class LedidiGenerator:
             logger.info(f"Saved {len(results['sequence_snapshots'])} sequence snapshots to {evolution_path}")
 
         # Also save as FASTA for convenience
+        target_metadata = results.get("target_metadata", {})
+        track_spec = target_metadata.get("track_spec", {})
+        track_names_resolved = target_metadata.get("track_names_resolved")
+        sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
+        
         fasta_path = self.output_path / "sequences.fasta"
         with open(fasta_path, 'w') as f:
+            # Original sequence
             orig_pred = results['original_predictions'].squeeze().cpu().numpy()
-            f.write(f">original | prediction={orig_pred}\n")
+            f.write(f">original sequence\n")
             f.write(original_seq + "\n")
             
-            # Write all designed sequences
+            # Write all designed sequences with detailed track information
             for i, designed_seq in enumerate(designed_seqs):
                 des_pred = results['designed_predictions'][i].cpu().numpy() if n_designed > 1 else results['designed_predictions'].squeeze().cpu().numpy()
-                improvements = results['improvements'][i].cpu().numpy() if n_designed > 1 else results['improvements'].squeeze().cpu().numpy()
-                rank_suffix = f" | rank={i+1}/{n_designed}" if n_designed > 1 else ""
-                f.write(f">designed{rank_suffix} | prediction={des_pred} | ")
-                f.write(f"improvement={improvements}\n")
+                improvements_vec = results['improvements'][i].cpu() if n_designed > 1 else results['improvements'].squeeze().cpu()
+                
+                # Use track-aware header formatting if metadata available
+                if track_spec and track_names_resolved:
+                    # Main header with targeted tracks
+                    header = format_fasta_header(
+                        seq_id=i+1,
+                        track_spec=track_spec,
+                        improvements=None,  # We'll add improvements separately
+                        track_names_resolved=track_names_resolved,
+                        sparsity_mode=sparsity_mode,
+                    )
+                    f.write(f">{header}\n")
+                    
+                    # Additional info lines
+                    track_indices = target_metadata.get("track_indices", [])
+                    
+                    # Line 2: Track names that were optimized
+                    if track_names_resolved:
+                        tracks_line = ", ".join(track_names_resolved)
+                        if sparsity_mode == "zero":
+                            tracks_line += " (+ all others for sparsity)"
+                        f.write(f">tracks: {tracks_line}\n")
+                    
+                    # Line 3: Signal values (targets)
+                    signal_values = target_metadata.get("signal_values", [])
+                    signals_str = ", ".join(f"{v:.1f}" for v in signal_values)
+                    f.write(f">signals: {signals_str}\n")
+                    
+                    # Line 4: Improvements achieved
+                    if len(track_indices) > 0:
+                        selected_improvements = improvements_vec[track_indices]
+                        improvements_str = ", ".join(f"{v:+.2f}" for v in selected_improvements.tolist())
+                        f.write(f">improvements: {improvements_str}\n")
+                    
+                else:
+                    # Legacy format
+                    rank_suffix = f" | rank={i+1}/{n_designed}" if n_designed > 1 else ""
+                    header = f"designed{rank_suffix} | prediction={des_pred} | improvement={improvements_vec.numpy()}"
+                    f.write(f">{header}\n")
+                
                 f.write(designed_seq + "\n")
 
         logger.info(f"Saved FASTA to {fasta_path}")
