@@ -1,13 +1,13 @@
 version: v2
 description: Train multi species models
-budget: ai2/ai1
+budget: ai1/octo.ai
 tasks:
   - name: multispecie_training
     image:
-      beaker: kasiak/base
+      beaker: kasia/base
     envVars:
       - name: WANDB_API_KEY
-        secret: KASIAK_WANDB
+        secret: KASIA_WANDB
       - name: GITHUB_TOKEN
         secret: ED_GITHUB_TOKEN
     command: [bash, -c]
@@ -96,7 +96,7 @@ tasks:
       priority: normal
       preemptible: true
     constraints:
-      cluster: [ai2/ai1-octo-aws]
+      cluster: [ai1/octo.ai-aws-p5en]
     timeout: 396h0m0s  
 retry:
   allowedTaskRetries: 0

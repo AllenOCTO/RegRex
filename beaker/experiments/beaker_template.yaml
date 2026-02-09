@@ -1,13 +1,13 @@
 version: v2
 description: ???
-budget: ai2/ai1
+budget: ai1
 tasks:
   - name: ???
     image:
-      beaker: kasiak/base
+      beaker: kasia/base
     envVars:
       - name: WANDB_API_KEY
-        secret: KASIAK_WANDB
+        secret: KASIA_WANDB
       - name: GITHUB_TOKEN
         secret: ED_GITHUB_TOKEN
     command: [bash, -c]
@@ -82,5 +82,5 @@ tasks:
       priority: low
       preemptible: false
     constraints:
-      cluster: [ai2/ai1-octo-aws]
+      cluster: [ai1/octo.ai-aws-p5en]
     timeout: ???

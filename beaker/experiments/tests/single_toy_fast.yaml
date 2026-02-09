@@ -1,13 +1,13 @@
 version: v2
 description: Quickly test single-species setup after code changes
-budget: ai2/ai1
+budget: ai1/octo.ai
 tasks:
   - name: quick_test
     image:
-      beaker: kasiak/base
+      beaker: kasia/base
     envVars:
       - name: WANDB_API_KEY
-        secret: KASIAK_WANDB
+        secret: KASIA_WANDB
       - name: GITHUB_TOKEN
         secret: ED_GITHUB_TOKEN
     command: [bash, -c]
@@ -77,6 +77,6 @@ tasks:
       priority: normal
       preemptible: false
     constraints:
-      cluster: [ai2/ai1-octo-aws]
+      cluster: [ai1/octo.ai-aws-p5en]
       # hostname: [squalus.tail2acc6.ts.net]
     timeout: 96h0m0s
