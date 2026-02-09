@@ -1072,14 +1072,12 @@ class LedidiGenerator:
 
         # If we have targeted tracks, create a focused heatmap
         if track_names_resolved and len(track_names_resolved) < n_tracks:
-            # Get indices of targeted tracks
-            track_indices = target_metadata.get("track_indices", [])
+            # NOTE: Oracle already returns only target tracks, so data_matrix is already filtered!
+            # We don't need to re-index, just use the resolved track names
+            data_matrix_focused = data_matrix  # Already contains only target tracks
+            targeted_track_names = track_names_resolved  # Already resolved names
 
-            # Create focused view on targeted tracks
-            data_matrix_focused = data_matrix[:, track_indices]
-            targeted_track_names = [all_track_names[i] for i in track_indices]
-
-            fig, ax = plt.subplots(figsize=(max(8, len(track_indices) * 0.8), len(row_labels) * 0.8))
+            fig, ax = plt.subplots(figsize=(max(8, len(targeted_track_names) * 0.8), len(row_labels) * 0.8))
             sns.heatmap(
                 data_matrix_focused,
                 xticklabels=targeted_track_names,
@@ -1087,7 +1085,7 @@ class LedidiGenerator:
                 annot=True,  # Show values on focused heatmap
                 fmt=".3f",
                 cmap="RdYlBu_r",
-                center=target_pred[track_indices].mean() if len(track_indices) > 0 else 0,
+                center=target_pred.mean(),  # Target predictions are already filtered
                 cbar_kws={"label": "Signal Value"},
                 ax=ax,
             )
@@ -1109,7 +1107,7 @@ class LedidiGenerator:
                 if row_max - row_min > 1e-10:
                     data_matrix_focused_norm[i] = (row - row_min) / (row_max - row_min)
 
-            fig, ax = plt.subplots(figsize=(max(8, len(track_indices) * 0.8), len(row_labels) * 0.8))
+            fig, ax = plt.subplots(figsize=(max(8, len(targeted_track_names) * 0.8), len(row_labels) * 0.8))
             sns.heatmap(
                 data_matrix_focused_norm,
                 xticklabels=targeted_track_names,
@@ -1134,12 +1132,12 @@ class LedidiGenerator:
 
             # Log per-track comparison as table for targeted tracks
             comparison_data = []
-            for i, track_idx in enumerate(track_indices):
-                track_name = all_track_names[track_idx]
-                orig_val = original_pred[track_idx]
-                target_val = target_pred[track_idx]
+            for i, track_name in enumerate(targeted_track_names):
+                # Predictions are already filtered to target tracks, so index by position
+                orig_val = original_pred[i]
+                target_val = target_pred[i]
                 # Best designed sequence
-                best_designed_val = designed_preds[0, track_idx]
+                best_designed_val = designed_preds[0, i]
                 improvement = best_designed_val - orig_val
 
                 comparison_data.append(
