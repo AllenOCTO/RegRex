@@ -883,9 +883,10 @@ class LedidiGenerator:
                     f.write(f">signals: {signals_str}\n")
 
                     # Line 4: Improvements achieved
-                    if len(track_indices) > 0:
-                        selected_improvements = improvements_vec[track_indices]
-                        improvements_str = ", ".join(f"{v:+.2f}" for v in selected_improvements.tolist())
+                    # NOTE: improvements_vec is already filtered to target tracks when using sparsity_mode="ignore"
+                    # So we use it directly instead of indexing with track_indices
+                    if len(track_names_resolved) > 0:
+                        improvements_str = ", ".join(f"{v:+.2f}" for v in improvements_vec.tolist())
                         f.write(f">improvements: {improvements_str}\n")
 
                 else:
