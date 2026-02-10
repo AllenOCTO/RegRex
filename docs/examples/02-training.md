@@ -48,6 +48,7 @@ This command:
 - Saves outputs to `outputs/my_first_model/`
 
 **Expected output:**
+
 ```
 Epoch 0: 100%|██████| 10/10 [00:45<00:00,  4.51s/it, loss=2.345, v_num=0]
 Validation: 100%|██████| 5/5 [00:12<00:00,  2.40s/it]
@@ -78,7 +79,7 @@ seed: ${seed}
 ```
 
 !!! warning "Dataset Path"
-    You need to update `zarr_root` in the config file to point to your actual Zarr dataset, or override it on the command line:
+    You need to update `zarr_root` in the config file to point to your actual Zarr dataset, or override it:
     ```bash
     uv run python enhancerdesigner/train.py \
         data=single_species_toy \
@@ -488,4 +489,5 @@ You've learned to:
 - Evaluate models on test data
 - Make predictions with trained models
 
-For production training, see the [Training Guides](../guides/training/basics.md) for best practices, hyperparameter tuning, and advanced techniques.
+For production training, see the [Training Guides](../guides/training/basics.md) for best practices, hyperparameter
+tuning, and advanced techniques.

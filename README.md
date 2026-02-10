@@ -85,19 +85,70 @@ uv run python -c "import torch; import enhancerdesigner; print('✓ Installation
 uv run ipython --version
 ```
 
+## Development
+
+### Pre-commit hooks
+
+This project uses pre-commit hooks to automatically format code and run essential checks before commits. This helps keep the codebase clean without slowing down development.
+
+**Setup:**
+
+1. Install development dependencies (includes pre-commit):
+
+   ```bash
+   uv sync --group dev
+   ```
+
+2. Install the pre-commit hooks:
+
+   ```bash
+   uv run pre-commit install
+   ```
+
+**What the hooks do:**
+
+- **Ruff**: Automatically formats code and fixes common linting issues
+- **Basic file checks**: Removes trailing whitespace, ensures files end with a newline, checks YAML syntax, prevents large files
+- **`uv` check**: Ensures that the `uv.lock` file is up to date with dependencies in `pyproject.toml`
+- **secrets check**: Scans for potential secrets in commits to prevent accidental leaks
+- **makrdownlint**: Lints markdown files for style and formatting issues
+- **Type checking**: Mypy is available but commented out by default to keep commits fast
+
+**Manual usage:**
+
+Run hooks on all files manually:
+
+```bash
+uv run pre-commit run --all-files
+```
+
+Run hooks on specific files:
+
+```bash
+uv run pre-commit run --files path/to/file.py
+```
+
+Update hook versions:
+
+```bash
+uv run pre-commit autoupdate
+```
+
+**Note:** The hooks use the same ruff configuration defined in `pyproject.toml`, ensuring consistency with the project's coding standards.
+
 ## Preparing the data
 
 This repository includes code for preparing ML-ready zarr datasets from raw genomic data.
 You will need:
 
-* fasta files with genome sequences
-* bed files with genomic regions of interest (e.g., consensus peaks or sliding windows)
-* bigwig files with signal tracks
+- fasta files with genome sequences
+- bed files with genomic regions of interest (e.g., consensus peaks or sliding windows)
+- bigwig files with signal tracks
 
 Instructions for generating zarr datasets:
 
-* Single-species: `./docs/data_prep/single-species.md`
-* Multi-species: `./docs/data_prep/multi-species.md`
+- Single-species: `./docs/data_prep/single-species.md`
+- Multi-species: `./docs/data_prep/multi-species.md`
 
 ## Training a model
 

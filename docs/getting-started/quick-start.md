@@ -37,6 +37,7 @@ print(f"Predictions: 896 bins × 5313 tracks (human + mouse)")
 ```
 
 **Expected output:**
+
 ```
 Input shape: torch.Size([1, 196608, 4])
 Output shape: torch.Size([1, 896, 5313])
@@ -153,6 +154,7 @@ print(f"Generated {len(results)} optimized sequences")
 ```
 
 Run it:
+
 ```bash
 uv run python generate_example.py
 ```

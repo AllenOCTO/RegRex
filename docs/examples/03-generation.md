@@ -127,6 +127,7 @@ uv run python generate_example.py
 ```
 
 **Expected output:**
+
 ```
 Using device: cuda
 Loading oracle model...
@@ -203,9 +204,9 @@ Create a sample BED file:
 
 ```bash
 cat > regions.bed << 'EOF'
-chr1	1000000	1002000
-chr2	2000000	2002000
-chr3	3000000	3002000
+chr1 1000000 1002000
+chr2 2000000 2002000
+chr3 3000000 3002000
 EOF
 ```
 

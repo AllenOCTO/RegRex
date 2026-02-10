@@ -55,6 +55,7 @@ print(f"Model parameters: {sum(p.numel() for p in model.parameters()):,}")
 - Cached in `~/.cache/huggingface/`
 
 **Expected output:**
+
 ```
 Using device: cuda
 Loading pretrained Enformer model...
@@ -111,6 +112,7 @@ print(f"Batch dtype: {batch.dtype}")    # float32
 ```
 
 **Expected output:**
+
 ```
 Generated 3 sequences of length 196,608 bp
 Sequence 1 preview: TGACTAGCATGCTAGCATGCTAGCATGCTAGCATGCTAGCATGCTAGC...
@@ -150,6 +152,7 @@ print(f"  Median: {predictions_actual.median().item():.4f}")
 ```
 
 **Expected output:**
+
 ```
 Making predictions...
 Predictions shape: torch.Size([3, 896, 5313])

@@ -98,6 +98,7 @@ graph LR
 **Training Modes:**
 
 1. **Single-Species**: Train on one species (e.g., human only)
+
    ```python
    datamodule = EnformerDataModule(
        mode="single-species",
@@ -107,6 +108,7 @@ graph LR
    ```
 
 2. **Multi-Species**: Joint training across species
+
    ```python
    datamodule = EnformerDataModule(
        mode="multi-species",
@@ -260,21 +262,25 @@ Where:
 Sequences can be initialized from multiple sources:
 
 1. **Random**: Generate random DNA sequences
+
    ```python
    RandomSequenceProvider(length=2048, num_sequences=10)
    ```
 
 2. **File**: Load sequences from FASTA
+
    ```python
    FileSequenceProvider(fasta_path="sequences.fa")
    ```
 
 3. **Genomic Regions**: Extract from reference genome
+
    ```python
    GenomicRegionProvider(bed_file="regions.bed", fasta="hg38.fa")
    ```
 
 4. **YAML**: Pre-defined sequences in config
+
    ```python
    YamlSequenceProvider(sequences=["ATCG...", "GCTA..."])
    ```

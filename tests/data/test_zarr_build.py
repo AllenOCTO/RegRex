@@ -467,5 +467,3 @@ class TestWriteSpeciesIntegration:
         # One-hot shape: (N, L, 4)
         assert test_group["seq"].shape == (2, 1000, 4)
         assert test_group["seq"].dtype == np.float32
-
-

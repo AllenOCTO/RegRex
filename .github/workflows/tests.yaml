@@ -9,13 +9,13 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    
+
     steps:
     - uses: actions/checkout@v4
       with:
         ref: ${{ github.head_ref }}  # Checkout the actual PR branch
         token: ${{ secrets.GITHUB_TOKEN }}
-    
+
     - name: Install uv
       uses: astral-sh/setup-uv@v7
       with:
@@ -24,10 +24,10 @@ jobs:
         cache-dependency-glob: |
           **/pyproject.toml
           **/uv.lock
-    
+
     - name: Set up Python (pinned version)
       run: uv python install
-    
+
     - name: Cache uv environment
       uses: actions/cache@v4
       with:
@@ -35,32 +35,32 @@ jobs:
         key: venv-${{ runner.os }}-${{ hashFiles('**/pyproject.toml', '**/uv.lock') }}
         restore-keys: |
           venv-${{ runner.os }}-
-    
+
     - name: Install dependencies
       run: |
         uv sync --group dev
-    
+
     - name: Run tests
       id: tests
       run: |
         uv run pytest tests/ -v --cov=enhancerdesigner --cov-report=xml --cov-report=term-missing
-    
+
     - name: Generate badges
       if: github.ref == 'refs/heads/main' && github.event_name == 'push'
       run: |
         mkdir -p badges
-        
+
         # Generate coverage badge
         uv pip install coverage-badge
         uv run coverage-badge -o badges/coverage.svg -f
-        
+
         # Generate test status badge
         if [ "${{ steps.tests.outcome }}" == "success" ]; then
           curl -o badges/tests.svg "https://img.shields.io/badge/tests-passing-brightgreen"
         else
           curl -o badges/tests.svg "https://img.shields.io/badge/tests-failing-red"
         fi
-    
+
     - name: Commit badges
       if: github.ref == 'refs/heads/main' && github.event_name == 'push'
       run: |

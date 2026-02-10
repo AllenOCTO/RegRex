@@ -2,7 +2,6 @@ import lightning as L
 import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
-
 import wandb
 
 
@@ -37,7 +36,9 @@ class CorrelationHeatmapCallback(L.Callback):
 
         # Log to wandb
         if trainer.logger:
-            trainer.logger.experiment.log({"val__correlation_heatmap": wandb.Image(fig), "epoch": trainer.current_epoch})
+            trainer.logger.experiment.log(
+                {"val__correlation_heatmap": wandb.Image(fig), "epoch": trainer.current_epoch}
+            )
 
         plt.close(fig)
 

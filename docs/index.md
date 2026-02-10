@@ -13,6 +13,7 @@ Enhancer Designer is a comprehensive framework for training genomic sequence mod
 <div class="feature-card" markdown>
 
 ### Deep Learning for Genomics
+
 Train powerful Enformer models on genomic data with support for single-species and multi-species training. Fine-tune pretrained models or train from scratch with flexible configuration.
 
 </div>
@@ -20,6 +21,7 @@ Train powerful Enformer models on genomic data with support for single-species a
 <div class="feature-card" markdown>
 
 ### Sequence Optimization
+
 Generate optimized DNA sequences using LEDIDI (Likelihood-free Evolutionary Design with Informative Priors). Maximize predicted enhancer activity for specific cell types and tissues.
 
 </div>
@@ -27,6 +29,7 @@ Generate optimized DNA sequences using LEDIDI (Likelihood-free Evolutionary Desi
 <div class="feature-card" markdown>
 
 ### Production-Ready Workflows
+
 Built on PyTorch Lightning with Hydra configuration, W&B logging, and Beaker deployment support. Scale from laptop to cluster with minimal code changes.
 
 </div>

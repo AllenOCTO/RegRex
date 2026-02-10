@@ -185,7 +185,7 @@ species:
       Astrocyte: /data/bigwigs/Homo_sapiens/Astrocyte.bw
       Microglia: /data/bigwigs/Homo_sapiens/Microglia.bw
       # ... more cell types
-      
+
   Macaca_mulatta:
     fasta: /data/genomes/rheMac10.fa
     bed: /data/alignments/3species_196kb_overlap/results/windows/Macaca_mulatta_windows.bed
@@ -194,7 +194,7 @@ species:
       Astrocyte: /data/bigwigs/Macaca_mulatta/Astrocyte.bw
       Microglia: /data/bigwigs/Macaca_mulatta/Microglia.bw
       # ... more cell types
-      
+
   Callithrix_jacchus:
     fasta: /data/genomes/calJac4.fa
     bed: /data/alignments/3species_196kb_overlap/results/windows/Callithrix_jacchus_windows.bed
@@ -290,7 +290,7 @@ uv run python scripts/assign_orthology_splits.py \
 2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 31426 windows
 2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 29739 windows
 2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 28643 windows
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | 
+2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |
 2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Adding within-species overlap edges (threshold ≥30.0%)...
 2025-11-21 19:52:19 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: added 31,402 overlap edges
 2025-11-21 19:52:21 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: added 29,119 overlap edges
@@ -468,11 +468,11 @@ train_loader = datamodule.train_dataloader()
 for batch in train_loader:
     logger.info(f"Batch keys: {list(batch.keys())}")
     logger.info(f"Sequence shape: {batch[list(batch.keys())[0]]['seq'].shape}")
-    
+
     # Check number of cell types for each species
     for species in cfg.species:
         logger.info(f"{species} target shape: {batch[species]['target'].shape[2]}")
-    
+
     break
 ```
 
@@ -510,12 +510,12 @@ import pandas as pd
 # Load split assignments for each species
 for species in ['Homo_sapiens', 'Macaca_mulatta', 'Callithrix_jacchus']:
     df = pd.read_parquet(f'/scratch1/basal_ganglia_overlap/split/{species}_coords_split.parquet')
-    
+
     print(f"\n{species}:")
     print(f"  Total windows: {len(df)}")
     print(f"  Split distribution:")
     print(df['split'].value_counts().sort_index())
-    
+
     # Check for unmapped windows
     unmapped = df[df['split'].isna()]
     if len(unmapped) > 0:
@@ -548,10 +548,10 @@ for edge in list(orth_graph.edges())[:5]:
     species1, idx1 = node1.rsplit('_', 1)
     species2, idx2 = node2.rsplit('_', 1)
     idx1, idx2 = int(idx1), int(idx2)
-    
+
     split1 = coords[species1].iloc[idx1]['split']
     split2 = coords[species2].iloc[idx2]['split']
-    
+
     print(f"  {node1} ({split1}) <-> {node2} ({split2}): {'✓' if split1 == split2 else '✗'}")
 ```
 

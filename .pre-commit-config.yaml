@@ -40,6 +40,7 @@ repos:
     hooks:
       - id: markdownlint
         args: ['--fix']  # Auto-fix issues when possible
+        exclude: '^LICENSE\.md$'  # Exclude LICENSE from linting
 
 
   # Optional: Type checking with mypy (commented out by default for speed)
