@@ -11,9 +11,9 @@ from typing import Any
 
 import numpy as np
 import torch
-import wandb
 from ledidi import Ledidi
 
+import wandb
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
