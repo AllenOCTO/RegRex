@@ -17,7 +17,7 @@ Scientific goals include:
 - Emphasize reproducibility by documenting data download and preprocessing steps.
 - Structure the project in a modular way to facilitate easy experimentation with different data modalities, datasets, models, and parameters.
 - Prioritize clarity and maintainability in code and documentation.
-- Document all code thoroughly.
+- Document all code thoroughly, but not overly verbose.
 - All generated data from experiments should have easy to interpret visualizations.
 - Do not write summaries in language, focus on visualizations.
 - Only create new markdown files for documentation if necessary, otherwise add to existing files.
