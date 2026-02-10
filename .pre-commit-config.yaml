@@ -42,20 +42,6 @@ repos:
         args: ['--fix']  # Auto-fix issues when possible
         exclude: '^LICENSE\.md$'  # Exclude LICENSE from linting
 
-
-  # Optional: Type checking with mypy (commented out by default for speed)
-  # Uncomment if you want strict type checking on every commit
-  # - repo: https://github.com/pre-commit/mirrors-mypy
-  #   rev: v1.18.2
-  #   hooks:
-  #     - id: mypy
-  #       additional_dependencies: [
-  #         types-networkx,
-  #         types-psutil,
-  #         pandas-stubs,
-  #       ]
-  #       args: [--ignore-missing-imports, --no-strict-optional]
-
 # Configuration
 ci:
   autoupdate_schedule: monthly
