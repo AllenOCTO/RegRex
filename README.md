@@ -6,18 +6,20 @@ Codebase for designing enhancer sequences and continuously improving models thro
 
 ## Installing the environment
 
-Make sure you have `uv` installed following the instructions in the [uv documentation](https://docs.astral.sh/uv/).
-For example, on a Unix-based system:
+> [!NOTE]
+> Requires `uv` package manager. Install from [uv documentation](https://docs.astral.sh/uv/).
+
+**Quick install on Unix:**
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-Clone the repository:
+**Clone repository:**
 
 ```bash
 git clone git@github.com:AllenOCTO/enhancer-designer.git
-# or:
+# or with https
 # git clone https://github.com/AllenOCTO/enhancer-designer.git
 cd enhancer-designer
 ```
@@ -89,66 +91,55 @@ uv run ipython --version
 
 ### Pre-commit hooks
 
-This project uses pre-commit hooks to automatically format code and run essential checks before commits. This helps keep the codebase clean without slowing down development.
+Pre-commit hooks automatically format code and run checks before commits to keep the codebase clean.
 
 **Setup:**
 
-1. Install development dependencies (includes pre-commit):
+```bash
+uv sync --group dev
+uv run pre-commit install
+```
 
-   ```bash
-   uv sync --group dev
-   ```
+> [!NOTE]
+> Hooks run automatically on commit and use the ruff configuration from `pyproject.toml`.
 
-2. Install the pre-commit hooks:
+**What gets checked:**
 
-   ```bash
-   uv run pre-commit install
-   ```
+- **Ruff** - Code formatting and linting with auto-fix
+- **File hygiene** - Trailing whitespace, end-of-file fixers, YAML validation
+- **Lock file sync** - Ensures `uv.lock` matches `pyproject.toml`
+- **Markdown linting** - Consistent markdown formatting
 
-**What the hooks do:**
-
-- **Ruff**: Automatically formats code and fixes common linting issues
-- **Basic file checks**: Removes trailing whitespace, ensures files end with a newline, checks YAML syntax, prevents large files
-- **`uv` check**: Ensures that the `uv.lock` file is up to date with dependencies in `pyproject.toml`
-- **secrets check**: Scans for potential secrets in commits to prevent accidental leaks
-- **makrdownlint**: Lints markdown files for style and formatting issues
-- **Type checking**: Mypy is available but commented out by default to keep commits fast
-
-**Manual usage:**
-
-Run hooks on all files manually:
+**Manual commands:**
 
 ```bash
+# Run on all files
 uv run pre-commit run --all-files
-```
 
-Run hooks on specific files:
-
-```bash
+# Run on specific files
 uv run pre-commit run --files path/to/file.py
-```
 
-Update hook versions:
-
-```bash
+# Update hook versions
 uv run pre-commit autoupdate
 ```
 
-**Note:** The hooks use the same ruff configuration defined in `pyproject.toml`, ensuring consistency with the project's coding standards.
+> [!TIP]
+> Mypy type checking is available but commented out in `.pre-commit-config.yaml` for faster commits during rapid development.
 
 ## Preparing the data
 
-This repository includes code for preparing ML-ready zarr datasets from raw genomic data.
-You will need:
+Prepare ML-ready zarr datasets from raw genomic data.
 
-- fasta files with genome sequences
-- bed files with genomic regions of interest (e.g., consensus peaks or sliding windows)
-- bigwig files with signal tracks
+**Required inputs:**
 
-Instructions for generating zarr datasets:
+- Fasta files (genome sequences)
+- BED files (genomic regions of interest)
+- BigWig files (signal tracks)
 
-- Single-species: `./docs/data_prep/single-species.md`
-- Multi-species: `./docs/data_prep/multi-species.md`
+**Instructions:**
+
+- [Single-species datasets](./docs/data_prep/single-species.md)
+- [Multi-species datasets](./docs/data_prep/multi-species.md)
 
 ## Training a model
 
@@ -162,9 +153,10 @@ uv run python enhancerdesigner/train.py \
     name=single-species_fast_test
 ```
 
-`lightning` automatically selects available GPUs. To specify the number of GPUs use the `trainer.devices=N` overwrite.
+> [!TIP]
+> Lightning automatically selects available GPUs. Override with `trainer.devices=N`.
 
-### Training on beaker
+### Training on Beaker
 
 Example Beaker experiment configs are in `beaker/experiments/`. Notes on which beaker image to use or how to special one are in `beaker/image/README.md`.
 
@@ -203,7 +195,7 @@ uv run wandb login --relogin ${WANDB_API_KEY}
 
 ## Generating sequences
 
-The codebase includes tools for generating synthetic sequences, currently using [ledidi](https://github.com/jmschrei/ledidi/tree/master). To generate sequences, use the `generate` module.
+Generate synthetic sequences using [ledidi](https://github.com/jmschrei/ledidi):
 
 ```bash
 uv run python enhancerdesigner/generate.py
