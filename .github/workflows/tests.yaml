@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
       with:
         ref: ${{ github.head_ref }}  # Checkout the actual PR branch
         token: ${{ secrets.GITHUB_TOKEN }}
@@ -21,20 +21,12 @@ jobs:
       with:
         version: "latest"
         enable-cache: true
-        cache-dependency-glob: |
-          **/pyproject.toml
-          **/uv.lock
+        cache-dependency-glob: "uv.lock"
 
-    - name: Set up Python (pinned version)
-      run: uv python install
-
-    - name: Cache uv environment
-      uses: actions/cache@v4
+    - name: Set up Python
+      uses: actions/setup-python@v6
       with:
-        path: .venv
-        key: venv-${{ runner.os }}-${{ hashFiles('**/pyproject.toml', '**/uv.lock') }}
-        restore-keys: |
-          venv-${{ runner.os }}-
+        python-version-file: ".python-version"
 
     - name: Install dependencies
       run: |
@@ -45,27 +37,19 @@ jobs:
       run: |
         uv run pytest tests/ -v --cov=enhancerdesigner --cov-report=xml --cov-report=term-missing
 
-    - name: Generate badges
-      if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    - name: Generate and commit badges
+      if: github.ref == 'refs/heads/main' && github.event_name == 'push' && always()
       run: |
         mkdir -p badges
-
-        # Generate coverage badge
-        uv pip install coverage-badge
         uv run coverage-badge -o badges/coverage.svg -f
 
-        # Generate test status badge
         if [ "${{ steps.tests.outcome }}" == "success" ]; then
           curl -o badges/tests.svg "https://img.shields.io/badge/tests-passing-brightgreen"
         else
           curl -o badges/tests.svg "https://img.shields.io/badge/tests-failing-red"
         fi
 
-    - name: Commit badges
-      if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-      run: |
         git config --local user.email "github-actions[bot]@users.noreply.github.com"
         git config --local user.name "github-actions[bot]"
         git add badges/
-        git diff --quiet && git diff --staged --quiet || git commit -m "Update badges [skip ci]"
-        git push
+        git diff --staged --quiet || git commit -m "Update badges [skip ci]" && git push
