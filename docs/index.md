@@ -1,10 +1,8 @@
 # Enhancer Designer
 
-**Design cell-type specific enhancer sequences using deep learning**
+!!! note "Design cell-type specific enhancer sequences using deep learning."
 
-Enhancer Designer is a comprehensive framework for training genomic sequence models and generating optimized DNA enhancer sequences through lab-in-the-loop design. Built on PyTorch Lightning and Enformer, it enables researchers to train models on single or multi-species data and optimize sequences using the LEDIDI algorithm.
-
----
+  Enhancer Designer is a comprehensive framework for training genomic sequence models and generating optimized DNA enhancer sequences through lab-in-the-loop design. Built on PyTorch Lightning and Enformer, it enables researchers to train models on single or multi-species data and optimize sequences using the LEDIDI algorithm.
 
 ## Key Features
 
@@ -35,8 +33,6 @@ Built on PyTorch Lightning with Hydra configuration, W&B logging, and Beaker dep
 </div>
 
 </div>
-
----
 
 ## Quick Start
 
@@ -88,8 +84,6 @@ Run your first workflow:
 
 See the [Quick Start Guide](getting-started/quick-start.md) for detailed walkthroughs.
 
----
-
 ## Example Workflows
 
 Learn by doing with our complete, runnable examples:
@@ -99,8 +93,6 @@ Learn by doing with our complete, runnable examples:
 - **[Generation](examples/03-generation.md)**: Run LEDIDI optimization end-to-end (15 minutes)
 
 Each example includes complete working code that you can copy and run immediately.
-
----
 
 ## What You Can Do
 
@@ -122,13 +114,11 @@ Each example includes complete working code that you can copy and run immediatel
 **Distributed Training**
 : Scale to multi-GPU and multi-node setups with PyTorch Lightning DDP
 
----
-
 ## Architecture
 
 Enhancer Designer is organized into focused modules:
 
-```
+```console
 enhancerdesigner/
 ├── data/          # Data loading and preprocessing
 ├── models/        # Model architectures (Enformer)
@@ -138,8 +128,6 @@ enhancerdesigner/
 ```
 
 See [Core Concepts](getting-started/core-concepts.md) for a detailed architecture overview.
-
----
 
 ## Next Steps
 
@@ -159,8 +147,6 @@ See [Core Concepts](getting-started/core-concepts.md) for a detailed architectur
 
 </div>
 
----
-
 ## Citation
 
 If you use Enhancer Designer in your research, please cite:
@@ -173,8 +159,6 @@ If you use Enhancer Designer in your research, please cite:
   url = {https://github.com/AllenOCTO/enhancer-designer}
 }
 ```
-
----
 
 ## License
 

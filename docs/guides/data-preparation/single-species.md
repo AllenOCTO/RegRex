@@ -52,7 +52,7 @@ You can either:
 
 If you already have a BED file with your regions of interest, ensure it has 4 columns:
 
-```
+```console
 chr1    10000   206608  chr1_10000_206608
 chr1    108304  304912  chr1_108304_304912
 ...
@@ -172,9 +172,9 @@ echo "Created ${num_windows} windows"
 
 Ensure you have bigWig files for each cell type or assay. These files should contain normalized signal values (e.g., counts per million, RPKM, etc.).
 
-**File naming convention:**
+#### File naming convention
 
-```
+```console
 celltype_A.bw
 celltype_B.bw
 celltype_C.bw
@@ -229,7 +229,7 @@ This will:
 
 **Expected output structure:**
 
-```
+```console
 dataset.zarr/
 ├── Homo_sapiens/
 │   ├── seq/          # Sequences (if store_seq_onehot=true)

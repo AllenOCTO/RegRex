@@ -63,7 +63,7 @@ done
 
 Organize your bigWig files by species and cell type:
 
-```
+```console
 bigwigs/
 ├── Homo_sapiens/
 │   ├── Astrocyte.bw
@@ -101,7 +101,7 @@ This creates `conf/preprocess/overlap.yaml` with:
 
 **Example output:**
 
-```
+```console
 2025-10-25 10:48:33 | INFO | Homo_sapiens: 60 cell types
 2025-10-25 10:48:33 | INFO | Macaca_mulatta: 58 cell types
 2025-10-25 10:48:33 | INFO | Callithrix_jacchus: 55 cell types
@@ -221,7 +221,7 @@ uv run python -m enhancerdesigner.data.zarr_build preprocess=overlap
 
 This creates:
 
-```
+```console
 dataset.zarr/
 ├── Homo_sapiens/
 │   ├── seq/          # Optional: sequences
@@ -367,7 +367,7 @@ uv run python scripts/assign_orthology_splits.py \
 
 **Output files:**
 
-```
+```console
 split/
 ├── metadata.yaml                           # Split statistics and parameters
 ├── Homo_sapiens_coords_split.parquet       # Human windows with split assignments
@@ -587,7 +587,7 @@ print(f"Cell types: {sorted(conserved)}")
 
 When generating the configuration, the script reports cell type overlap:
 
-```
+```console
 All 3 species                           : 52 cell types
 Homo_sapiens + Macaca_mulatta           :  5 cell types
 Homo_sapiens + Callithrix_jacchus       :  2 cell types

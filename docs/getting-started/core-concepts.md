@@ -21,13 +21,11 @@ graph TD
 2. **Training**: Train or fine-tune Enformer models on your data
 3. **Generation**: Optimize sequences using LEDIDI with trained models as oracles
 
----
-
 ## Architecture
 
 ### Module Organization
 
-```
+```console
 enhancerdesigner/
 ├── data/              # Data loading and preprocessing
 │   ├── lightning_datamodule.py    # PyTorch Lightning DataModule
@@ -61,8 +59,6 @@ enhancerdesigner/
 3. **Modular Architecture**: Components can be used independently or together
 4. **Type Safety**: Comprehensive type hints throughout the codebase
 5. **Reproducibility**: Seeded random states and deterministic training
-
----
 
 ## Core Components
 
@@ -119,8 +115,6 @@ graph LR
 
 See [Data Preparation Guide](../guides/data-preparation/overview.md) for details.
 
----
-
 ### 2. Model Architecture
 
 Enhancer Designer uses **Enformer** as its primary model architecture.
@@ -171,8 +165,6 @@ model = load_pretrained_enformer(
   - Output shape: `Dict[species -> [batch, 896, num_tracks]]`
 
 See [Model Guide](../guides/training/pretrained.md) for details.
-
----
 
 ### 3. Training System
 
@@ -225,8 +217,6 @@ graph TD
 - `L1Loss`: For sparse data
 
 See [Training Guide](../guides/training/basics.md) for details.
-
----
 
 ### 4. Generation System
 
@@ -308,15 +298,13 @@ results = generator.generate()
 
 See [Generation Guide](../guides/generation/ledidi-basics.md) for details.
 
----
-
 ## Configuration Management
 
 Enhancer Designer uses [Hydra](https://hydra.cc/) for hierarchical configuration.
 
 ### Configuration Structure
 
-```
+```console
 conf/
 ├── config_train.yaml        # Main training config
 ├── config_generate.yaml     # Main generation config
@@ -378,15 +366,13 @@ uv run python enhancerdesigner/train.py data=multi_species model=enformer_pretra
 
 See [Configuration Reference](../reference/configuration.md) for all options.
 
----
-
 ## Data Formats
 
 ### Zarr Dataset Structure
 
 Enhancer Designer uses Zarr for efficient storage of genomic data:
 
-```
+```console
 dataset.zarr/
 ├── sequence/              # DNA sequences (one-hot encoded)
 │   ├── chr1/
@@ -435,8 +421,6 @@ decoded = one_hot_decode(encoded)  # "ATCG"
 - T = [0, 0, 0, 1]
 - N = [0, 0, 0, 0] (ambiguous)
 
----
-
 ## Experiment Tracking
 
 Enhancer Designer integrates with [Weights & Biases](https://wandb.ai/) for experiment tracking.
@@ -470,8 +454,6 @@ export WANDB_API_KEY=your_key_here
 # Run with logging
 uv run python enhancerdesigner/train.py logger=wandb
 ```
-
----
 
 ## Next Steps
 

@@ -1,6 +1,6 @@
 # Example 2: Training Your First Model
 
-**Time to complete: 15 minutes**
+**Time to complete**: 15 minutes
 
 Learn how to train an Enformer model on genomic data using the toy dataset.
 
@@ -49,7 +49,7 @@ This command:
 
 **Expected output:**
 
-```
+```console
 Epoch 0: 100%|██████| 10/10 [00:45<00:00,  4.51s/it, loss=2.345, v_num=0]
 Validation: 100%|██████| 5/5 [00:12<00:00,  2.40s/it]
 Epoch 1: 100%|██████| 10/10 [00:42<00:00,  4.20s/it, loss=2.123, v_num=0]
@@ -349,7 +349,7 @@ uv run python predict_with_trained.py
 
 ### Console Output
 
-```
+```console
 Epoch 0:  50%|█████     | 5/10 [00:30<00:30,  6.00s/it, loss=2.456, v_num=0]
 ```
 

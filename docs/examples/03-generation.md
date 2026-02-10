@@ -1,6 +1,6 @@
 # Example 3: Generating Optimized Sequences with LEDIDI
 
-**Time to complete: 15 minutes**
+**Time to complete**: 15 minutes
 
 Learn how to use LEDIDI (Likelihood-free Evolutionary Design with Informative Priors) to generate DNA sequences optimized for high enhancer activity.
 
@@ -128,7 +128,7 @@ uv run python generate_example.py
 
 **Expected output:**
 
-```
+```console
 Using device: cuda
 Loading oracle model...
 Oracle loaded!

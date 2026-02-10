@@ -1,6 +1,6 @@
 # Example 1: Inference with Pretrained Models
 
-**Time to complete: 15 minutes**
+**Time to complete**: 15 minutes
 
 Learn how to load pretrained Enformer models and make predictions on DNA sequences.
 
@@ -56,7 +56,7 @@ print(f"Model parameters: {sum(p.numel() for p in model.parameters()):,}")
 
 **Expected output:**
 
-```
+```console
 Using device: cuda
 Loading pretrained Enformer model...
 Model loaded successfully!
@@ -113,7 +113,7 @@ print(f"Batch dtype: {batch.dtype}")    # float32
 
 **Expected output:**
 
-```
+```console
 Generated 3 sequences of length 196,608 bp
 Sequence 1 preview: TGACTAGCATGCTAGCATGCTAGCATGCTAGCATGCTAGCATGCTAGC...
 Sequence 2 preview: ATCGATCGATCGATCGATCGATCGATCGATCGATCGATCGATCGATCG...
@@ -153,7 +153,7 @@ print(f"  Median: {predictions_actual.median().item():.4f}")
 
 **Expected output:**
 
-```
+```console
 Making predictions...
 Predictions shape: torch.Size([3, 896, 5313])
 Number of bins: 896
@@ -385,7 +385,7 @@ uv run python inference_example.py
 
 **Bin Coverage:**
 
-```
+```console
 Input sequence:  |------- 196,608 bp -------|
                      ↓
 Output bins:         |---- 896 bins ---|

@@ -86,7 +86,7 @@ print("Successfully imported EnformerWrapper")
 
 Expected output:
 
-```
+```console
 0.1.1
 PyTorch version: 2.8.0
 CUDA available: True
