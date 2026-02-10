@@ -5,7 +5,7 @@ n_workers: 16                 # Number of data loading workers
 aggregation_method: mean     # How to aggregate signal within bins (mean, or other operation allowed by pyBigWig.stats type)
 store_seq_onehot: false      # Whether to store one-hot encoded sequences
 alignment_dir: null          # Single-species: no alignments needed
-out_zarr: /data/aland/all_from_sydney_dataset.zarr
+out_zarr: /data/aland/L1_and_L2_5.zarr
 
 species:
   Homo_sapiens:
