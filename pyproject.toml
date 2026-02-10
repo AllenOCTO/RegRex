@@ -3,7 +3,7 @@ name = "enhancerdesigner"
 version = "0.1.1"
 description = "Framework for designing cell-type specific enhancers using deep learning"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "alphagenome",
     "biopython>=1.86",
@@ -120,7 +120,7 @@ exclude_lines = [
 ]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.12"
 ignore_missing_imports = true
 strict_optional = false
 warn_redundant_casts = true
