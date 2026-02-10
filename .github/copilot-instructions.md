@@ -24,7 +24,7 @@ Scientific goals include:
 
 ## Testing
 - Whenever a function is added or modified, include unit tests to ensure its correctness.
-- Use `pytest` for running tests.
+- Use `uv run pytest` for running tests.
 - Ensure tests cover edge cases and typical use cases.
 
 ## Linting
