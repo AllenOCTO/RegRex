@@ -37,7 +37,8 @@ print(f"Predictions: 896 bins × 5313 tracks (human + mouse)")
 ```
 
 **Expected output:**
-```
+
+```console
 Input shape: torch.Size([1, 196608, 4])
 Output shape: torch.Size([1, 896, 5313])
 Predictions: 896 bins × 5313 tracks (human + mouse)
@@ -153,6 +154,7 @@ print(f"Generated {len(results)} optimized sequences")
 ```
 
 Run it:
+
 ```bash
 uv run python generate_example.py
 ```
@@ -187,7 +189,7 @@ graph LR
 
 Enhancer Designer uses [Hydra](https://hydra.cc/) for configuration management. All settings are in YAML files under `conf/`:
 
-```
+```console
 conf/
 ├── config_train.yaml        # Main training config
 ├── config_generate.yaml     # Main generation config

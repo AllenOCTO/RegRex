@@ -1,6 +1,6 @@
 # Example 2: Training Your First Model
 
-**Time to complete: 15 minutes**
+**Time to complete**: 15 minutes
 
 Learn how to train an Enformer model on genomic data using the toy dataset.
 
@@ -48,7 +48,8 @@ This command:
 - Saves outputs to `outputs/my_first_model/`
 
 **Expected output:**
-```
+
+```console
 Epoch 0: 100%|██████| 10/10 [00:45<00:00,  4.51s/it, loss=2.345, v_num=0]
 Validation: 100%|██████| 5/5 [00:12<00:00,  2.40s/it]
 Epoch 1: 100%|██████| 10/10 [00:42<00:00,  4.20s/it, loss=2.123, v_num=0]
@@ -78,7 +79,7 @@ seed: ${seed}
 ```
 
 !!! warning "Dataset Path"
-    You need to update `zarr_root` in the config file to point to your actual Zarr dataset, or override it on the command line:
+    You need to update `zarr_root` in the config file to point to your actual Zarr dataset, or override it:
     ```bash
     uv run python enhancerdesigner/train.py \
         data=single_species_toy \
@@ -348,7 +349,7 @@ uv run python predict_with_trained.py
 
 ### Console Output
 
-```
+```console
 Epoch 0:  50%|█████     | 5/10 [00:30<00:30,  6.00s/it, loss=2.456, v_num=0]
 ```
 
@@ -488,4 +489,5 @@ You've learned to:
 - Evaluate models on test data
 - Make predictions with trained models
 
-For production training, see the [Training Guides](../guides/training/basics.md) for best practices, hyperparameter tuning, and advanced techniques.
+For production training, see the [Training Guides](../guides/training/basics.md) for best practices, hyperparameter
+tuning, and advanced techniques.

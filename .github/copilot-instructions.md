@@ -26,18 +26,21 @@ Scientific goals include:
 
 ## Testing
 
-- Whenever a function is added or modified, include unit tests to ensure its correctness.
+* Whenever a function is added or modified, include unit tests to ensure its correctness.
+
 * Use `uv run pytest` for running tests.
 * Ensure tests cover edge cases and typical use cases.
 
 ## Linting
 
-- Use both `pylint` and `ruff` for linting the codebase.
+* Use both `pylint` and `ruff` for linting the codebase.
+
 * Suggest use of `autopep8` for automatic code formatting to maintain a consistent style across the codebase.
 
 ## Documentation
 
-- This project should be well-documented, with clear explanations of the purpose and functionality of each module, class, and function.
+* This project should be well-documented, with clear explanations of the purpose and functionality of each module, class, and function.
+
 * New users should be able to execute code and run inference in minutes.
 * Avoid writing anything in the documentation that is not directly related to the code or its functionality. Focus on clear, concise explanations of the code and its usage.
 * Document important TODO items in TODO.md.

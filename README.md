@@ -6,18 +6,20 @@ Codebase for designing enhancer sequences and continuously improving models thro
 
 ## Installing the environment
 
-Make sure you have `uv` installed following the instructions in the [uv documentation](https://docs.astral.sh/uv/).
-For example, on a Unix-based system:
+> [!NOTE]
+> Requires `uv` package manager. Install from [uv documentation](https://docs.astral.sh/uv/).
+
+**Quick install on Unix:**
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-Clone the repository:
+**Clone repository:**
 
 ```bash
 git clone git@github.com:AllenOCTO/enhancer-designer.git
-# or:
+# or with https
 # git clone https://github.com/AllenOCTO/enhancer-designer.git
 cd enhancer-designer
 ```
@@ -85,19 +87,59 @@ uv run python -c "import torch; import enhancerdesigner; print('✓ Installation
 uv run ipython --version
 ```
 
+## Development
+
+### Pre-commit hooks
+
+Pre-commit hooks automatically format code and run checks before commits to keep the codebase clean.
+
+**Setup:**
+
+```bash
+uv sync --group dev
+uv run pre-commit install
+```
+
+> [!NOTE]
+> Hooks run automatically on commit and use the ruff configuration from `pyproject.toml`.
+
+**What gets checked:**
+
+- **Ruff** - Code formatting and linting with auto-fix
+- **File hygiene** - Trailing whitespace, end-of-file fixers, YAML validation
+- **Lock file sync** - Ensures `uv.lock` matches `pyproject.toml`
+- **Markdown linting** - Consistent markdown formatting
+
+**Manual commands:**
+
+```bash
+# Run on all files
+uv run pre-commit run --all-files
+
+# Run on specific files
+uv run pre-commit run --files path/to/file.py
+
+# Update hook versions
+uv run pre-commit autoupdate
+```
+
+> [!TIP]
+> Mypy type checking is available but commented out in `.pre-commit-config.yaml` for faster commits during rapid development.
+
 ## Preparing the data
 
-This repository includes code for preparing ML-ready zarr datasets from raw genomic data.
-You will need:
+Prepare ML-ready zarr datasets from raw genomic data.
 
-* fasta files with genome sequences
-* bed files with genomic regions of interest (e.g., consensus peaks or sliding windows)
-* bigwig files with signal tracks
+**Required inputs:**
 
-Instructions for generating zarr datasets:
+- Fasta files (genome sequences)
+- BED files (genomic regions of interest)
+- BigWig files (signal tracks)
 
-* Single-species: `./docs/data_prep/single-species.md`
-* Multi-species: `./docs/data_prep/multi-species.md`
+**Instructions:**
+
+- [Single-species datasets](./docs/data_prep/single-species.md)
+- [Multi-species datasets](./docs/data_prep/multi-species.md)
 
 ## Training a model
 
@@ -111,9 +153,10 @@ uv run python enhancerdesigner/train.py \
     name=single-species_fast_test
 ```
 
-`lightning` automatically selects available GPUs. To specify the number of GPUs use the `trainer.devices=N` overwrite.
+> [!TIP]
+> Lightning automatically selects available GPUs. Override with `trainer.devices=N`.
 
-### Training on beaker
+### Training on Beaker
 
 Example Beaker experiment configs are in `beaker/experiments/`. Notes on which beaker image to use or how to special one are in `beaker/image/README.md`.
 
@@ -152,7 +195,7 @@ uv run wandb login --relogin ${WANDB_API_KEY}
 
 ## Generating sequences
 
-The codebase includes tools for generating synthetic sequences, currently using [ledidi](https://github.com/jmschrei/ledidi/tree/master). To generate sequences, use the `generate` module.
+Generate synthetic sequences using [ledidi](https://github.com/jmschrei/ledidi):
 
 ```bash
 uv run python enhancerdesigner/generate.py

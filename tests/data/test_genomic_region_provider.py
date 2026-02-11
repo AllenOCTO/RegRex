@@ -13,6 +13,7 @@ Test coverage includes:
 
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+
 import pytest
 import torch
 
@@ -31,9 +32,9 @@ def test_genome():
         f.write(">1\n")  # Test chromosome without "chr" prefix
         f.write("GGGG" * 25 + "\n")  # 100 bp total
         genome_path = f.name
-    
+
     yield genome_path
-    
+
     # Cleanup
     Path(genome_path).unlink()
     fai_path = Path(genome_path + ".fai")
@@ -63,10 +64,7 @@ class TestBasicInitialization:
     def test_init_with_parameters(self, test_genome):
         """Test initialization with sequence_length and bin_size."""
         provider = GenomicRegionProvider(
-            genome_path=test_genome,
-            sequence_length=1000,
-            bin_size=128,
-            default_padding="random"
+            genome_path=test_genome, sequence_length=1000, bin_size=128, default_padding="random"
         )
         assert provider.sequence_length == 1000
         assert provider.bin_size == 128
@@ -152,7 +150,7 @@ class TestSequenceExtraction:
         """Test extracting a basic sequence."""
         provider = GenomicRegionProvider(genome_path=test_genome)
         seq, metadata = provider.get_sequence("chr1:0-50")
-        
+
         # Should get 50 A's (channels-last format)
         assert seq.shape == (1, 50, 4)
         # Check that it's all A's (index 0 in one-hot)
@@ -164,7 +162,7 @@ class TestSequenceExtraction:
         # chr1: A*50 + C*50 + G*50 + T*50
         # Extract from position 50-60 (should be C's)
         seq, metadata = provider.get_sequence("chr1:50-60")
-        
+
         assert seq.shape == (1, 10, 4)
         # Check that it's all C's (index 1 in one-hot)
         assert torch.all(seq[0, :, 1] == 1.0)
@@ -173,7 +171,7 @@ class TestSequenceExtraction:
         """Test metadata when no padding is applied."""
         provider = GenomicRegionProvider(genome_path=test_genome)
         seq, metadata = provider.get_sequence("chr1:10-50")
-        
+
         assert metadata["original_chrom"] == "chr1"
         assert metadata["original_start"] == 10
         assert metadata["original_end"] == 50
@@ -188,14 +186,11 @@ class TestPaddingModes:
     def test_genomic_padding(self, test_genome):
         """Test genomic padding mode."""
         provider = GenomicRegionProvider(
-            genome_path=test_genome,
-            sequence_length=200,
-            bin_size=128,
-            default_padding="genomic"
+            genome_path=test_genome, sequence_length=200, bin_size=128, default_padding="genomic"
         )
         # Extract 50bp region from middle of chr1
         seq, metadata = provider.get_sequence("chr1:75-125", sequence_length=200, bin_size=128)
-        
+
         assert seq.shape == (1, 200, 4)
         assert metadata["original_length"] == 128  # Rounded up to bin multiple (50 -> 128)
         assert metadata["left_pad"] % 128 == 0  # Aligned to bins
@@ -203,13 +198,9 @@ class TestPaddingModes:
 
     def test_random_padding(self, test_genome):
         """Test random padding mode."""
-        provider = GenomicRegionProvider(
-            genome_path=test_genome,
-            sequence_length=200,
-            default_padding="random"
-        )
+        provider = GenomicRegionProvider(genome_path=test_genome, sequence_length=200, default_padding="random")
         seq, metadata = provider.get_sequence("chr1:10-60", sequence_length=200)
-        
+
         assert seq.shape == (1, 200, 4)
         assert metadata["padding_mode"] == "random"
         # Check one-hot validity (all positions should sum to 1)
@@ -217,13 +208,9 @@ class TestPaddingModes:
 
     def test_n_padding(self, test_genome):
         """Test N-padding mode."""
-        provider = GenomicRegionProvider(
-            genome_path=test_genome,
-            sequence_length=200,
-            default_padding="N"
-        )
+        provider = GenomicRegionProvider(genome_path=test_genome, sequence_length=200, default_padding="N")
         seq, metadata = provider.get_sequence("chr1:50-100", sequence_length=200)
-        
+
         assert seq.shape == (1, 200, 4)
         assert metadata["padding_mode"] == "N"
 
@@ -233,40 +220,27 @@ class TestBinAlignment:
 
     def test_sequence_length_adjusted_to_bin_multiple(self, test_genome):
         """Test that sequence length is adjusted to bin multiple."""
-        provider = GenomicRegionProvider(
-            genome_path=test_genome,
-            sequence_length=1000,
-            bin_size=128
-        )
+        provider = GenomicRegionProvider(genome_path=test_genome, sequence_length=1000, bin_size=128)
         # Request 50bp sequence (not divisible by 128)
         seq, metadata = provider.get_sequence("chr1:0-50", sequence_length=1000, bin_size=128)
-        
+
         # Should be adjusted to 128bp (next bin multiple)
         assert metadata["original_length"] == 128
         assert metadata["original_length"] % 128 == 0
 
     def test_left_padding_aligned_to_bins(self, test_genome):
         """Test that left padding is aligned to bin boundaries."""
-        provider = GenomicRegionProvider(
-            genome_path=test_genome,
-            sequence_length=500,
-            bin_size=128
-        )
+        provider = GenomicRegionProvider(genome_path=test_genome, sequence_length=500, bin_size=128)
         seq, metadata = provider.get_sequence("chr1:0-50", sequence_length=500, bin_size=128)
-        
+
         # Left padding should be divisible by bin_size
         assert metadata["left_pad"] % 128 == 0
 
     def test_no_alignment_when_disabled(self, test_genome):
         """Test that alignment can be disabled."""
         provider = GenomicRegionProvider(genome_path=test_genome)
-        seq, metadata = provider.get_sequence(
-            "chr1:0-50",
-            sequence_length=500,
-            bin_size=128,
-            align_to_bins=False
-        )
-        
+        seq, metadata = provider.get_sequence("chr1:0-50", sequence_length=500, bin_size=128, align_to_bins=False)
+
         # With align_to_bins=False, sequence length is NOT adjusted
         assert metadata["original_length"] == 50  # Not rounded
         # And padding is just centered, not aligned to bins
@@ -280,7 +254,7 @@ class TestEdgeCases:
         """Test extracting sequence at chromosome start."""
         provider = GenomicRegionProvider(genome_path=test_genome, default_padding="genomic")
         seq, metadata = provider.get_sequence("chr1:0-50", sequence_length=200)
-        
+
         assert seq.shape == (1, 200, 4)
         assert metadata["original_start"] == 0
 
@@ -289,7 +263,7 @@ class TestEdgeCases:
         provider = GenomicRegionProvider(genome_path=test_genome, default_padding="genomic")
         # chr1 is 200bp total, extract last 50bp
         seq, metadata = provider.get_sequence("chr1:150-200", sequence_length=300)
-        
+
         assert seq.shape == (1, 300, 4)
 
     def test_sequence_exceeds_chromosome(self, test_genome):
@@ -301,10 +275,12 @@ class TestEdgeCases:
 
     def test_small_sequence_large_target(self, test_genome):
         """Test small sequence with large target length."""
-        provider = GenomicRegionProvider(genome_path=test_genome, sequence_length=300, bin_size=128, default_padding="random")
+        provider = GenomicRegionProvider(
+            genome_path=test_genome, sequence_length=300, bin_size=128, default_padding="random"
+        )
         # Use random padding to avoid chromosome boundary issues
         seq, metadata = provider.get_sequence("chr1:50-60", sequence_length=300, bin_size=128, padding_type="random")
-        
+
         # 10bp should be rounded up to 128bp (nearest bin multiple)
         assert metadata["original_length"] == 128
         assert seq.shape == (1, 300, 4)
@@ -337,7 +313,7 @@ class TestMultipleSequences:
         ]
         provider = GenomicRegionProvider(genome_path=test_genome, regions=regions)
         sequences = provider.get_sequences(batch_size=3)
-        
+
         # Shape is [B, L, 4] (channels-last)
         assert sequences.shape == (3, 50, 4)
 
@@ -348,7 +324,7 @@ class TestMultipleSequences:
         ]
         provider = GenomicRegionProvider(genome_path=test_genome, regions=regions)
         sequences = provider.get_sequences(batch_size=3)
-        
+
         # Should cycle the same region 3 times
         assert sequences.shape == (3, 50, 4)
         assert torch.allclose(sequences[0], sequences[1])
@@ -362,8 +338,15 @@ class TestMetadata:
         """Test that metadata contains all expected fields."""
         provider = GenomicRegionProvider(genome_path=test_genome)
         seq, metadata = provider.get_sequence("chr1:10-60", sequence_length=200)
-        
-        required_fields = ["original_chrom", "original_start", "original_end", "original_length", "left_pad", "right_pad"]
+
+        required_fields = [
+            "original_chrom",
+            "original_start",
+            "original_end",
+            "original_length",
+            "left_pad",
+            "right_pad",
+        ]
         for field in required_fields:
             assert field in metadata
 
@@ -373,14 +356,9 @@ class TestMetadata:
             {"chrom": "chr1", "start": 0, "end": 50},
             {"chrom": "chr2", "start": 0, "end": 30},
         ]
-        provider = GenomicRegionProvider(
-            genome_path=test_genome,
-            regions=regions,
-            sequence_length=1000,
-            bin_size=128
-        )
+        provider = GenomicRegionProvider(genome_path=test_genome, regions=regions, sequence_length=1000, bin_size=128)
         metadata = provider.get_metadata()
-        
+
         assert metadata["source"] == "genomic"
         assert metadata["genome_path"] == test_genome
         assert metadata["num_regions"] == 2
@@ -397,12 +375,12 @@ class TestIntegrationWithEnformer:
             genome_path=test_genome,
             sequence_length=196608,  # Enformer input
             bin_size=128,
-            default_padding="random"
+            default_padding="random",
         )
-        
+
         # Extract small region
         seq, metadata = provider.get_sequence("chr1:75-100", sequence_length=196608, bin_size=128)
-        
+
         assert seq.shape == (1, 196608, 4)
         # 25bp should round to 128bp
         assert metadata["original_length"] == 128
@@ -411,17 +389,17 @@ class TestIntegrationWithEnformer:
     def test_bin_mapping_calculation(self, test_genome):
         """Test that bin mapping can be calculated from metadata."""
         from enhancerdesigner.utils.sequence_utils import compute_output_bin_mapping
-        
+
         provider = GenomicRegionProvider(
             genome_path=test_genome,
             sequence_length=896 * 128,  # Enformer output bins * bin_size
-            bin_size=128
+            bin_size=128,
         )
-        
+
         seq, metadata = provider.get_sequence("chr1:50-150", sequence_length=896 * 128, bin_size=128)
-        
+
         # Compute bin mapping
         mapping = compute_output_bin_mapping(metadata, bin_size=128, model_output_bins=896)
-        
+
         assert mapping["design_bins_count"] == 1  # 100bp rounds to 128bp = 1 bin
         assert mapping["bin_size"] == 128
