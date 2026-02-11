@@ -7,9 +7,9 @@ sequence providers, generator classes, and configurable models.
 
 import hydra
 import torch
+import wandb
 from omegaconf import DictConfig, OmegaConf
 
-import wandb
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__, level="DEBUG")
