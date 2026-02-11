@@ -70,7 +70,7 @@ class EnformerWrapper(nn.Module):
 
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
-        self.target_names = None  # to be set later
+        self.target_names: dict[str, list[str]] | list[str] | None = None  # to be set later
 
         # Extract model specifications with backward compatibility
         if input_length is not None:
@@ -388,10 +388,9 @@ class EnformerWrapper(nn.Module):
 
         # Determine num_tracks
         if num_tracks is None:
-            if species is None:
-                raise ValueError(
-                    f"Must provide either num_tracks or species. Available species: {list(self.target_names.keys())}"
-                )
+            if species is None or self.target_names is None or not isinstance(self.target_names, dict):
+                available = list(self.target_names.keys()) if isinstance(self.target_names, dict) else "(not set)"
+                raise ValueError(f"Must provide either num_tracks or species. Available species: {available}")
             if species not in self.target_names:
                 raise ValueError(
                     f"Species '{species}' not found in target_names. Available: {list(self.target_names.keys())}"
@@ -433,6 +432,8 @@ def create_model(
         output_heads = {"head": len(target_names)}
     else:
         # check if all species in species_list are in target_names
+        if not isinstance(target_names, dict):
+            raise ValueError("target_names must be a dict for multi-species mode")
         missing_species = set(species_list) - set(target_names.keys())
         assert not missing_species, f"Species {missing_species} not found in target_names"
         output_heads = {species: len(target_names[species]) for species in species_list}

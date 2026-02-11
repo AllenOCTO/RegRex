@@ -86,7 +86,7 @@ def process_single_batch(
 
     # Center crop target if needed FIRST
     if output.size(1) < target.size(1):
-        target = center_crop_target(target, None, output.size(1))[0]
+        target = center_crop_target(target=target, mask=None, output_length=output.size(1))[0]
 
     # Get bin_size from model if available, default to 128
     bin_size = getattr(model, "bin_size", 128)
@@ -128,7 +128,7 @@ def process_multi_batch(
 
         # Center crop target if needed FIRST
         if output.size(1) < target.size(1):
-            target, _ = center_crop_target(target, None, output.size(1))
+            target, _ = center_crop_target(target=target, mask=None, output_length=output.size(1))
 
         # Get bin_size from model if available, default to 128
         bin_size = getattr(model, "bin_size", 128)

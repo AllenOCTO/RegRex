@@ -30,6 +30,7 @@ class LedidiWithCallback(Ledidi):
             callback: Optional callable(iteration, input_loss, output_loss, total_loss)
                      called after each optimization step.
         """
+        self.weights: torch.Tensor | None = None  # This will be initialized in the parent class
         super().__init__(*args, **kwargs)
         self.callback = callback
 
@@ -158,9 +159,9 @@ def ledidi_with_callback(model, X, y_bar, callback=None, **kwargs):
     ny = len(y_bar)
 
     X = X.to(device)
-    X_bar = [[] for _ in range(ny)]
-    designers = [[] for _ in range(ny)]
-    histories = [[] for _ in range(ny)]
+    X_bar: list[Any] = [[] for _ in range(ny)]
+    designers: list[Any] = [[] for _ in range(ny)]
+    histories: list[Any] = [[] for _ in range(ny)]
 
     for i, y_bar_i in enumerate(y_bar):
         y_bar_i = y_bar_i.to(device)
@@ -185,10 +186,10 @@ def ledidi_with_callback(model, X, y_bar, callback=None, **kwargs):
 
         X_bar[i] = torch.stack(X_bar[i])
 
-    X_bar = torch.stack(X_bar)
+    X_bar = torch.stack(X_bar)  # type: ignore[assignment]
 
     if n_repeats == 1:
-        X_bar = X_bar[:, 0]
+        X_bar = X_bar[:, 0]  # type: ignore[call-overload]
         designers = [d[0] for d in designers]
         histories = None if not return_history else [h[0] for h in histories]
 
@@ -469,9 +470,9 @@ class LedidiGenerator:
         )
 
         # Wrap oracle with logging for real-time tracking
-
+        oracle_wrapped: EnformerOracleWithPadding | LoggingWrapper = oracle
         if wandb.run:
-            oracle = LoggingWrapper(
+            oracle_wrapped = LoggingWrapper(
                 oracle=oracle,
                 original_sequence=X,
                 log_every_n=10,  # Log every 10 forward passes
@@ -481,7 +482,7 @@ class LedidiGenerator:
 
         # Get original predictions (oracle handles padding)
         with torch.no_grad():
-            y_orig = oracle(X)
+            y_orig = oracle_wrapped(X)
         logger.info(f"Original prediction: {y_orig.item():.4f}")
 
         # Set target
@@ -510,7 +511,7 @@ class LedidiGenerator:
                 )
 
         logger.info(f"Running ledidi optimization on {design_length} bp sequence...")
-        result = ledidi_with_callback(oracle, X, y_bar, callback=loss_callback, **ledidi_params_with_history)
+        result = ledidi_with_callback(oracle_wrapped, X, y_bar, callback=loss_callback, **ledidi_params_with_history)
 
         # Handle result - ledidi (history is always returned now)
         if isinstance(result, list):
@@ -529,7 +530,7 @@ class LedidiGenerator:
             # The best sequence is the one that ledidi optimized - typically the first
             # Or we can evaluate all and pick the best
             with torch.no_grad():
-                y_hats = oracle(X_bar)  # Evaluate all sequences
+                y_hats = oracle_wrapped(X_bar)  # Evaluate all sequences
                 best_idx = torch.argmin(torch.abs(y_hats - y_bar.expand_as(y_hats)))
                 X_bar = X_bar[best_idx : best_idx + 1]  # Keep batch dimension [1, 4, design_length]
                 logger.info(f"Selected sequence {best_idx.item()} as best")
@@ -541,7 +542,7 @@ class LedidiGenerator:
 
         # Get final predictions
         with torch.no_grad():
-            y_hat = oracle(X_bar)
+            y_hat = oracle_wrapped(X_bar)
         logger.info(f"Final prediction: {y_hat.item():.4f}")
 
         # Package results

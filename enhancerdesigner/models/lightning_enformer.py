@@ -56,8 +56,9 @@ class EnformerLightningModule(L.LightningModule):
 
             # Calculate correlation
             corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
-            for i, celltype_name in enumerate(self.model.target_names):
-                self.log(f"train__corr__{celltype_name}", corr[:, i].mean(), prog_bar=False, sync_dist=True)
+            if isinstance(self.model.target_names, list):
+                for i, celltype_name in enumerate(self.model.target_names):
+                    self.log(f"train__corr__{celltype_name}", corr[:, i].mean(), prog_bar=False, sync_dist=True)
             self.log(
                 "train__corr",
                 corr.mean(),
@@ -75,25 +76,27 @@ class EnformerLightningModule(L.LightningModule):
             )
 
             # Log per-species metrics
-            total_loss = 0
+            total_loss = 0.0
             for species, loss in losses.items():
                 self.log(f"train__loss__{species}", loss, prog_bar=False, on_step=True, on_epoch=True, sync_dist=True)
-                total_loss += loss
+                total_loss = total_loss + loss  # type: ignore[assignment]
 
-                corr = pearson_correlation_per_sample_per_celltype(outputs[species], targets[species], masks[species])
-                # Log per-celltype correlation
-                for i, celltype_name in enumerate(self.model.target_names[species]):
+                # Only log per-celltype correlations if we have target names
+                if isinstance(self.model.target_names, dict) and species in self.model.target_names:
+                    corr = pearson_correlation_per_sample_per_celltype(outputs[species], targets[species], masks[species])
+                    # Log per-celltype correlation
+                    for i, celltype_name in enumerate(self.model.target_names[species]):
+                        self.log(
+                            f"train__corr__{species}__{celltype_name}",
+                            corr[:, i].mean(),
+                            prog_bar=False,
+                            sync_dist=True,
+                            on_step=True,
+                            on_epoch=True,
+                        )
                     self.log(
-                        f"train__corr__{species}__{celltype_name}",
-                        corr[:, i].mean(),
-                        prog_bar=False,
-                        sync_dist=True,
-                        on_step=True,
-                        on_epoch=True,
+                        f"train__corr__{species}", corr.mean(), prog_bar=True, on_step=True, on_epoch=True, sync_dist=True
                     )
-                self.log(
-                    f"train__corr__{species}", corr.mean(), prog_bar=True, on_step=True, on_epoch=True, sync_dist=True
-                )
 
             avg_loss = total_loss / len(losses)
             self.log("train__loss", avg_loss, prog_bar=True, on_step=True, on_epoch=True, sync_dist=True)
@@ -112,14 +115,15 @@ class EnformerLightningModule(L.LightningModule):
 
             # Calculate correlation
             corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
-            for i, celltype_name in enumerate(self.model.target_names):
-                self.log(
-                    f"val__corr__{celltype_name}",
-                    corr[:, i].mean(),
-                    prog_bar=False,
-                    on_step=False,
-                    on_epoch=True,
-                    sync_dist=True,
+            if isinstance(self.model.target_names, list):
+                for i, celltype_name in enumerate(self.model.target_names):
+                    self.log(
+                        f"val__corr__{celltype_name}",
+                        corr[:, i].mean(),
+                        prog_bar=False,
+                        on_step=False,
+                        on_epoch=True,
+                        sync_dist=True,
                 )
             self.log("val__corr", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
 
@@ -131,23 +135,25 @@ class EnformerLightningModule(L.LightningModule):
             )
 
             # Log per-species metrics
-            total_loss = 0
+            total_loss = 0.0
             for species, loss in losses.items():
                 self.log(f"val__loss__{species}", loss, sync_dist=True, on_epoch=True, prog_bar=True)
-                total_loss += loss
+                total_loss = total_loss + loss  # type: ignore[assignment]
 
-                corr = pearson_correlation_per_sample_per_celltype(outputs[species], targets[species], masks[species])
-                # Log per-celltype correlation
-                for i, celltype_name in enumerate(self.model.target_names[species]):
-                    self.log(
-                        f"val__corr__{species}__{celltype_name}",
-                        corr[:, i].mean(),
-                        prog_bar=False,
-                        on_step=False,
-                        on_epoch=True,
-                        sync_dist=True,
-                    )
-                self.log(f"val__corr__{species}", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
+                # Only log per-celltype correlations if we have target names
+                if isinstance(self.model.target_names, dict) and species in self.model.target_names:
+                    corr = pearson_correlation_per_sample_per_celltype(outputs[species], targets[species], masks[species])
+                    # Log per-celltype correlation
+                    for i, celltype_name in enumerate(self.model.target_names[species]):
+                        self.log(
+                            f"val__corr__{species}__{celltype_name}",
+                            corr[:, i].mean(),
+                            prog_bar=False,
+                            on_step=False,
+                            on_epoch=True,
+                            sync_dist=True,
+                        )
+                    self.log(f"val__corr__{species}", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
             avg_loss = total_loss / len(losses)
             self.log("val__loss", avg_loss, prog_bar=True, on_epoch=True, sync_dist=True)
             return avg_loss
@@ -160,7 +166,7 @@ class EnformerLightningModule(L.LightningModule):
 
     def configure_optimizers(self):
         # replace the learning rate with the one set to be updated with lr_finder
-        self.optimizer_config.lr = self.learning_rate
+        self.optimizer_config["lr"] = self.learning_rate
         optimizer = hydra.utils.instantiate(self.optimizer_config, params=self.parameters())
 
         scheduler = hydra.utils.instantiate(self.scheduler_config, optimizer=optimizer)

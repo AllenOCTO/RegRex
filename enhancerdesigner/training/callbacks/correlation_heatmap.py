@@ -71,7 +71,7 @@ class CorrelationHeatmapCallback(L.Callback):
         # Organize by species
         from collections import defaultdict
 
-        species_correlations = defaultdict(dict)
+        species_correlations: dict[str, dict[str, float]] = defaultdict(dict)
 
         for key, value in correlations.items():
             # Parse "species/celltype" format

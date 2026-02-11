@@ -31,7 +31,7 @@ def main(cfg: DictConfig):
         wandb_logger = wandb.init(
             project=cfg.logger.project,
             name=cfg.logger.name,
-            config=resolved_cfg,
+            config=resolved_cfg,  # type: ignore[arg-type]
             reinit=True,
         )
 
