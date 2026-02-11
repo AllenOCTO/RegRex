@@ -1,7 +1,7 @@
 _target_: lightning.pytorch.callbacks.ModelCheckpoint
 dirpath: ${hydra:runtime.output_dir}/checkpoints
 filename: '{epoch:02d}-{val__loss:.2f}' # force val_loss instead of val__loss which creates a dir
-monitor: 'val__loss' 
+monitor: 'val__loss'
 mode: min
 save_top_k: 10
 save_last: true

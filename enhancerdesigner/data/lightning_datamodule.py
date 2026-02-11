@@ -56,11 +56,11 @@ class EnformerDataModule(L.LightningDataModule):
         else:
             self.species = species
 
-        self.train_dataset = None
-        self.val_dataset = None
-        self.test_dataset = None
+        self.train_dataset: SingleSpecieDataset | MultiSpecieRandomDataset | None = None
+        self.val_dataset: SingleSpecieDataset | MultiSpecieRandomDataset | None = None
+        self.test_dataset: SingleSpecieDataset | MultiSpecieRandomDataset | None = None
 
-    def setup(self, stage: Literal["train", "val", "test", None] = None):
+    def setup(self, stage: str | None = None) -> None:
         """
         Create datasets for each split.
         Called on every GPU in distributed training.
@@ -137,7 +137,7 @@ class EnformerDataModule(L.LightningDataModule):
             )
         elif self.mode == "multi-species":
             # Use custom sampler to handle epoch tracking
-            sampler = MultiSpecieEpochSampler(self.train_dataset, shuffle=True)
+            sampler = MultiSpecieEpochSampler(self.train_dataset, shuffle=True)  # type: ignore[arg-type]
 
             return DataLoader(
                 self.train_dataset,
@@ -195,6 +195,7 @@ class EnformerDataModule(L.LightningDataModule):
                 persistent_workers=(self.num_workers > 0),
             )
         elif self.mode == "multi-species":
+            assert isinstance(self.test_dataset, MultiSpecieRandomDataset)
             sampler = MultiSpecieEpochSampler(self.test_dataset, shuffle=False)
 
             return DataLoader(

@@ -21,7 +21,7 @@ The `utils` module provides:
 - **`seq_to_indices(seq)`**: Convert DNA to integer indices (A=0, C=1, G=2, T=3)
 - **`indices_to_seq(indices)`**: Convert integer indices back to DNA
 
-### Encoding Scheme
+### Encoding Scheme details
 
 | Base | Index | One-Hot |
 |------|-------|---------|
@@ -33,7 +33,7 @@ The `utils` module provides:
 
 ## Usage Examples
 
-### Sequence Encoding
+### Sequence encoding details
 
 ```python
 from enhancerdesigner.utils.sequence_encoding import (
