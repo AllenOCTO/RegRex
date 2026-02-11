@@ -36,6 +36,9 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           git diff --name-only origin/${{ github.base_ref }}...HEAD
+      
+      - name: Debug - run ruff directly
+        run: uv run ruff check . --diff
 
       - name: Run pre-commit
         run: |
