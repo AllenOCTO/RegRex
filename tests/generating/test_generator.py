@@ -67,7 +67,7 @@ class TestEnformerOracleWithPadding:
         oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2050)
 
         assert oracle.design_length == 2176  # Rounded up to multiple of 128
-        
+
         # Test that already-aligned length is not changed
         oracle2 = EnformerOracleWithPadding(enformer=enformer, design_length=2048)
         assert oracle2.design_length == 2048
@@ -83,9 +83,7 @@ class TestEnformerOracleWithPadding:
         """Test that padding is calculated correctly."""
         enformer = MockEnformer()
         design_length = 2048
-        oracle = EnformerOracleWithPadding(
-            enformer=enformer, design_length=design_length
-        )
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=design_length)
 
         total_pad = 196_608 - 2048
         expected_left = total_pad // 2
@@ -98,9 +96,7 @@ class TestEnformerOracleWithPadding:
     def test_random_padding_mode(self):
         """Test random padding mode generates valid DNA."""
         enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(
-            enformer=enformer, design_length=2048, padding_mode="random"
-        )
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, padding_mode="random")
 
         x = torch.randn(2, 4, 2048)
         x = torch.softmax(x, dim=1)  # Make valid one-hot
@@ -114,9 +110,7 @@ class TestEnformerOracleWithPadding:
     def test_zero_padding_mode(self):
         """Test zero padding mode."""
         enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(
-            enformer=enformer, design_length=2048, padding_mode="N"
-        )
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, padding_mode="N")
 
         x = torch.randn(2, 4, 2048)
         x = torch.softmax(x, dim=1)
@@ -618,5 +612,3 @@ class TestOracleRealExecution:
             elif reduce_mode == "sum":
                 # Sum over 16 bins (2048/128)
                 assert torch.allclose(y, torch.tensor([[48.0]]), atol=1e-5)
-
-

@@ -13,7 +13,7 @@ This guide is under development. For now, see:
 ## Topics Covered
 
 - PyTorch Lightning training loop
-- Hydra configuration management  
+- Hydra configuration management
 - Monitoring with W&B
 - Checkpointing and resuming
 - Common training patterns

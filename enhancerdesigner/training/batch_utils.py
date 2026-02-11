@@ -22,9 +22,7 @@ def center_crop_target(target: torch.Tensor, mask: torch.Tensor | None, output_l
         return target[:, start:end, :], None
 
 
-def create_bin_mask_from_sequence(
-    seq: torch.Tensor, n_bins: int, n_channels: int, bin_size: int = 128
-) -> torch.Tensor:
+def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: int, bin_size: int = 128) -> torch.Tensor:
     """
     Create a bin-level mask from sequence-level padding.
 
@@ -50,9 +48,7 @@ def create_bin_mask_from_sequence(
     if bin_size == 1:
         # No pooling needed, bins = bases
         if L != n_bins:
-            raise ValueError(
-                f"For bin_size=1, sequence length ({L}) must match n_bins ({n_bins})"
-            )
+            raise ValueError(f"For bin_size=1, sequence length ({L}) must match n_bins ({n_bins})")
         # Expand to [B, n_bins, n_channels]
         bin_mask = seq_mask.unsqueeze(-1).expand(B, n_bins, n_channels)
         return bin_mask
@@ -90,10 +86,10 @@ def process_single_batch(
 
     # Center crop target if needed FIRST
     if output.size(1) < target.size(1):
-        target = center_crop_target(target, None, output.size(1))[0]
+        target = center_crop_target(target=target, mask=None, output_length=output.size(1))[0]
 
     # Get bin_size from model if available, default to 128
-    bin_size = getattr(model, 'bin_size', 128)
+    bin_size = getattr(model, "bin_size", 128)
 
     # Create bin-level mask from sequence padding (now with correct output size)
     mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2), bin_size)
@@ -132,10 +128,10 @@ def process_multi_batch(
 
         # Center crop target if needed FIRST
         if output.size(1) < target.size(1):
-            target, _ = center_crop_target(target, None, output.size(1))
+            target, _ = center_crop_target(target=target, mask=None, output_length=output.size(1))
 
         # Get bin_size from model if available, default to 128
-        bin_size = getattr(model, 'bin_size', 128)
+        bin_size = getattr(model, "bin_size", 128)
 
         # Create bin-level mask from sequence padding (now with correct output size)
         mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2), bin_size)

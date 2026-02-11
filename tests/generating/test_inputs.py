@@ -381,4 +381,3 @@ class TestEdgeCases:
         provider = RandomSequenceProvider(length=100)
         sequences = provider.get_sequences(batch_size=0)
         assert sequences.shape == (0, 4, 100)
-
