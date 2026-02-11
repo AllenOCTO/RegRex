@@ -43,7 +43,6 @@ class LedidiWithCallback(Ledidi):
         """Apply the Ledidi procedure with callback support."""
         optimizer = torch.optim.AdamW((self.weights,), lr=self.lr)
         history = {"edits": [], "input_loss": [], "output_loss": [], "total_loss": [], "batch_size": self.batch_size}
-        history = {"edits": [], "input_loss": [], "output_loss": [], "total_loss": [], "batch_size": self.batch_size}
 
         if self.input_mask is not None:
             self.weights.requires_grad = False
@@ -116,10 +115,6 @@ class LedidiWithCallback(Ledidi):
                 tic = time.time()
 
             if self.return_history:
-                history["edits"].append(torch.where(X_hat != X_))
-                history["input_loss"].append(input_loss_val)
-                history["output_loss"].append(output_loss_val)
-                history["total_loss"].append(total_loss_val)
                 history["edits"].append(torch.where(X_hat != X_))
                 history["input_loss"].append(input_loss_val)
                 history["output_loss"].append(output_loss_val)
@@ -277,16 +272,6 @@ class LoggingWrapper(torch.nn.Module):
                     y = self.oracle(x)  # [B, n_tracks]
 
                     # Log metrics
-                    wandb.log(
-                        {
-                            "ledidi_realtime/call_count": self.call_count,
-                            "ledidi_realtime/mean_edits": n_edits.mean().item(),
-                            "ledidi_realtime/min_edits": n_edits.min().item(),
-                            "ledidi_realtime/max_edits": n_edits.max().item(),
-                            "ledidi_realtime/mean_prediction": y.mean().item(),
-                            "ledidi_realtime/std_prediction": y.std().item(),
-                        }
-                    )
                     wandb.log(
                         {
                             "ledidi_realtime/call_count": self.call_count,
@@ -674,21 +659,11 @@ class LedidiGenerator:
         # Ensure return_history is enabled for logging and instantiate loss functions
         ledidi_params_with_history = self.ledidi_params.copy()
         ledidi_params_with_history["return_history"] = True
-        ledidi_params_with_history["return_history"] = True
 
         # Create callback for real-time loss logging
         def loss_callback(iteration, input_loss, output_loss, total_loss):
             """Callback to log losses in real-time during optimization."""
             if wandb.run:
-                wandb.log(
-                    {
-                        "ledidi_realtime/iteration": iteration,
-                        "ledidi_realtime/input_loss": input_loss,
-                        "ledidi_realtime/output_loss": output_loss,
-                        "ledidi_realtime/total_loss": total_loss,
-                    },
-                    step=iteration,
-                )
                 wandb.log(
                     {
                         "ledidi_realtime/iteration": iteration,
@@ -791,9 +766,7 @@ class LedidiGenerator:
                 one_hot_tensor = one_hot_tensor[0]
 
         nt_map = {0: "A", 1: "C", 2: "G", 3: "T"}
-        nt_map = {0: "A", 1: "C", 2: "G", 3: "T"}
         indices = one_hot_tensor.argmax(dim=0).cpu().numpy()
-        return "".join(nt_map[idx] for idx in indices)
         return "".join(nt_map[idx] for idx in indices)
 
     def _save_sequences(
