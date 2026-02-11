@@ -127,7 +127,8 @@ class VisualizeTracksCallback(L.Callback):
         if not self.sample_data:
             return
 
-        celltype_names = pl_module.model.target_names
+        # Get target_names - from pl_module for finetuning, from pl_module.model for training
+        celltype_names = getattr(pl_module, "target_names", None) or pl_module.model.target_names
         # Ensure celltype_names is a list (could be dict or Collection)
         if isinstance(celltype_names, dict):
             # For multi-species, get the first species' names as fallback
@@ -160,10 +161,10 @@ class VisualizeTracksCallback(L.Callback):
             if not self.sample_data[species]:
                 continue
 
-            # Get target names - always use model.target_names for multi-species
+            # Get target names - from pl_module for finetuning, from pl_module.model for training
             # (multi-species training only, finetuning is single-species)
             # Get celltype_names for this species
-            target_names = pl_module.model.target_names
+            target_names = getattr(pl_module, "target_names", None) or pl_module.model.target_names
             if isinstance(target_names, dict):
                 celltype_names = list(target_names[species])
             else:
