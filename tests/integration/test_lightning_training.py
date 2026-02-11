@@ -182,7 +182,12 @@ class TestSingleSpeciesIntegration:
         # Create datamodule
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
+            split_config={
+                "method": "chromosome",
+                "train_chroms": ["chr1"],
+                "val_chroms": ["chr2"],
+                "test_chroms": ["chr3"],
+            },
             mode="single-species",
             species="Homo_sapiens",
             batch_size=2,
@@ -231,7 +236,12 @@ class TestSingleSpeciesIntegration:
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
+            split_config={
+                "method": "chromosome",
+                "train_chroms": ["chr1"],
+                "val_chroms": ["chr2"],
+                "test_chroms": ["chr3"],
+            },
             mode="single-species",
             species="Homo_sapiens",
             batch_size=2,
@@ -277,7 +287,12 @@ class TestSingleSpeciesIntegration:
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
+            split_config={
+                "method": "chromosome",
+                "train_chroms": ["chr1"],
+                "val_chroms": ["chr2"],
+                "test_chroms": ["chr3"],
+            },
             mode="single-species",
             species="Homo_sapiens",
             batch_size=2,
@@ -333,7 +348,12 @@ class TestSingleSpeciesIntegration:
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
+            split_config={
+                "method": "chromosome",
+                "train_chroms": ["chr1"],
+                "val_chroms": ["chr2"],
+                "test_chroms": ["chr3"],
+            },
             mode="single-species",
             species="Homo_sapiens",
             batch_size=2,
@@ -364,7 +384,7 @@ class TestSingleSpeciesIntegration:
             dirpath=checkpoint_dir,
             filename="test-{epoch:02d}",
             save_top_k=1,
-            monitor="val/loss",
+            monitor="val__loss",
             mode="min",
         )
 
@@ -392,7 +412,12 @@ class TestMultiSpeciesIntegration:
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
+            split_config={
+                "method": "chromosome",
+                "train_chroms": ["chr1"],
+                "val_chroms": ["chr2"],
+                "test_chroms": ["chr3"],
+            },
             mode="multi-species",
             species=["human", "mouse"],
             batch_size=2,
@@ -435,7 +460,12 @@ class TestMultiSpeciesIntegration:
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
+            split_config={
+                "method": "chromosome",
+                "train_chroms": ["chr1"],
+                "val_chroms": ["chr2"],
+                "test_chroms": ["chr3"],
+            },
             mode="multi-species",
             species=["human", "mouse"],
             batch_size=2,
@@ -480,7 +510,12 @@ class TestIntegrationEdgeCases:
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
+            split_config={
+                "method": "chromosome",
+                "train_chroms": ["chr1"],
+                "val_chroms": ["chr2"],
+                "test_chroms": ["chr3"],
+            },
             mode="single-species",
             species="Homo_sapiens",
             batch_size=1,
@@ -523,7 +558,12 @@ class TestIntegrationEdgeCases:
 
         datamodule = EnformerDataModule(
             zarr_root=zarr_root,
-            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": ["chr3"]},
+            split_config={
+                "method": "chromosome",
+                "train_chroms": ["chr1"],
+                "val_chroms": ["chr2"],
+                "test_chroms": ["chr3"],
+            },
             mode="single-species",
             species="Homo_sapiens",
             batch_size=2,

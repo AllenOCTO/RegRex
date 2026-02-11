@@ -55,9 +55,7 @@ def calculate_padding(
 
     # Check max sequence length
     if adjusted_sequence_length > target_length:
-        raise ValueError(
-            f"Sequence length {adjusted_sequence_length} exceeds target length {target_length}"
-        )
+        raise ValueError(f"Sequence length {adjusted_sequence_length} exceeds target length {target_length}")
 
     # Calculate symmetric padding
     total_pad = target_length - adjusted_sequence_length
@@ -70,13 +68,13 @@ def calculate_padding(
         left_pad_aligned = (left_pad // bin_size) * bin_size
         # Adjust right_pad to maintain total_pad
         right_pad = total_pad - left_pad_aligned
-        
+
         if left_pad != left_pad_aligned:
             logger.info(
                 f"Adjusted left padding from {left_pad} to {left_pad_aligned} bp "
                 f"to align sequence region with bin boundaries"
             )
-        
+
         left_pad = left_pad_aligned
 
     return adjusted_sequence_length, left_pad, right_pad
@@ -104,6 +102,7 @@ def calculate_output_bins(sequence_length: int, bin_size: int) -> tuple[int, int
     # For now, we'll return the sequence_length_bins and let the caller
     # compute the centering based on their model's output_bins
     return sequence_length_bins, 0, sequence_length_bins
+
 
 def pad_sequence(
     seq: torch.Tensor,
@@ -158,9 +157,7 @@ def pad_sequence(
     elif mode == "genomic":
         # Extract flanking sequence from genome
         if genome is None or chrom is None or start is None or end is None:
-            raise ValueError(
-                "Genomic padding mode requires genome, chrom, start, and end parameters"
-            )
+            raise ValueError("Genomic padding mode requires genome, chrom, start, and end parameters")
 
         from enhancerdesigner.utils.sequence_encoding import seq_to_indices, to_one_hot
 
@@ -169,10 +166,7 @@ def pad_sequence(
         # - Use '.' padding at chromosome ends (when there's enough chromosome)
         # - Use 'N' padding when chromosome is too short
         use_n_padding = (
-            chrom_length is not None
-            and start == 0
-            and end == chrom_length
-            and (left_pad > 0 or right_pad > 0)
+            chrom_length is not None and start == 0 and end == chrom_length and (left_pad > 0 or right_pad > 0)
         )
         pad_char = "N" if use_n_padding else "."
 
@@ -295,8 +289,7 @@ def adjust_sequence_to_length(
     actual_length = (new_end - new_start) + left_pad + right_pad
     if actual_length != target_length:
         logger.warning(
-            f"Window {chrom}:{start}-{end} adjustment failed: "
-            f"got length {actual_length}, expected {target_length}"
+            f"Window {chrom}:{start}-{end} adjustment failed: got length {actual_length}, expected {target_length}"
         )
         return start, end, 0, 0, False
 
@@ -329,22 +322,22 @@ def extract_sequence_signal(
 ) -> torch.Tensor:
     """
     Extract model predictions corresponding to the sequence (original) region.
-    
+
     This function uses metadata from get_sequence() to crop the model output
     to only include predictions for the original region of interest, excluding
     padding regions.
-    
+
     Args:
         model_output: Model predictions [B, output_bins, tracks] or [B, output_bins]
         metadata: Metadata dict from GenomicRegionProvider.get_sequence() containing:
                  - 'left_pad': number of bases padded on left
                  - 'original_length': length of original region in bp
         bin_size: Size of each output bin in base pairs
-    
+
     Returns:
         Cropped output tensor [B, sequence_bins, tracks] or [B, sequence_bins]
         containing only predictions for the sequence region
-    
+
     Examples:
         >>> seq, metadata = seq_provider.get_sequence(region, sequence_length=model.input_length)
         >>> outputs = model(seq)["human"]  # [1, 896, 5313]
@@ -353,15 +346,15 @@ def extract_sequence_signal(
     """
     # Calculate which bins correspond to the sequence region
     # The sequence region starts at 'left_pad' bp and ends at 'left_pad + original_length' bp
-    left_pad = metadata.get('left_pad', 0)
-    original_length = metadata['original_length']
-    
+    left_pad = metadata.get("left_pad", 0)
+    original_length = metadata["original_length"]
+
     # Convert bp positions to bin indices
     # Note: We need to handle partial bins - if the sequence region doesn't start/end
     # exactly on a bin boundary, we include the partial bin
     bin_start = left_pad // bin_size
     bin_end = (left_pad + original_length + bin_size - 1) // bin_size  # Ceiling division
-    
+
     # Ensure we don't exceed model output dimensions
     if bin_end > model_output.shape[1]:
         logger.warning(
@@ -369,16 +362,16 @@ def extract_sequence_signal(
             f"Clamping to model output size."
         )
         bin_end = model_output.shape[1]
-    
+
     # Extract sequence bins
     sequence_output = model_output[:, bin_start:bin_end]
-    
+
     logger.debug(
         f"Extracted sequence signal: bins [{bin_start}:{bin_end}] "
         f"from total {model_output.shape[1]} bins "
         f"(original region: {original_length} bp, left_pad: {left_pad} bp)"
     )
-    
+
     return sequence_output
 
 
@@ -393,15 +386,15 @@ def compute_output_bin_mapping(
 ) -> dict:
     """
     Compute detailed mapping between input sequence positions and output bins.
-    
+
     This is useful for understanding exactly how your sequence maps to the model output,
     especially when debugging or visualizing results.
-    
+
     Args:
         metadata: Metadata dict from GenomicRegionProvider.get_sequence()
         bin_size: Size of each output bin in base pairs
         model_output_bins: Total number of bins in model output
-    
+
     Returns:
         Dict containing:
             - 'design_bin_start': First bin index covering design region
@@ -412,18 +405,18 @@ def compute_output_bin_mapping(
             - 'total_bins': Total number of output bins
             - 'bin_size': Bin size in bp
     """
-    left_pad = metadata.get('left_pad', 0)
-    original_length = metadata['original_length']
-    
+    left_pad = metadata.get("left_pad", 0)
+    original_length = metadata["original_length"]
+
     bin_start = left_pad // bin_size
     bin_end = (left_pad + original_length + bin_size - 1) // bin_size
-    
+
     return {
-        'design_bin_start': bin_start,
-        'design_bin_end': bin_end,
-        'design_bins_count': bin_end - bin_start,
-        'design_bp_start': left_pad,
-        'design_bp_end': left_pad + original_length,
-        'total_bins': model_output_bins,
-        'bin_size': bin_size,
+        "design_bin_start": bin_start,
+        "design_bin_end": bin_end,
+        "design_bins_count": bin_end - bin_start,
+        "design_bp_start": left_pad,
+        "design_bp_end": left_pad + original_length,
+        "total_bins": model_output_bins,
+        "bin_size": bin_size,
     }

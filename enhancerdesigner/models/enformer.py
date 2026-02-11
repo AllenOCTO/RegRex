@@ -70,14 +70,14 @@ class EnformerWrapper(nn.Module):
 
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
-        self.target_names = None  # to be set later
+        self.target_names: dict[str, list[str]] | list[str] | None = None  # to be set later
 
         # Extract model specifications with backward compatibility
         if input_length is not None:
             self._input_length = input_length
         else:
             # Backward compatibility: compute from dim
-            dim_divisible_by = enformer_kwargs.get('dim_divisible_by', 128)
+            dim_divisible_by = enformer_kwargs.get("dim_divisible_by", 128)
             self._input_length = dim * dim_divisible_by
             logger.warning(
                 f"Using deprecated dim-based computation for input_length: {self._input_length}. "
@@ -156,7 +156,7 @@ class EnformerWrapper(nn.Module):
     def receptive_field(self) -> int:
         """
         Receptive field size in base pairs.
-        
+
         For Enformer with default settings, this is approximately the full input length
         since the model uses global attention patterns.
         """
@@ -171,23 +171,23 @@ class EnformerWrapper(nn.Module):
     ) -> tuple[torch.Tensor, dict]:
         """
         Convenience method for inference on sequences with automatic signal extraction.
-        
+
         This method wraps the forward pass and optionally extracts only the signal
         corresponding to the original (design) region, excluding padding.
-        
+
         Args:
             seq: Input sequence tensor [B, L, 4] (should match input_length)
             metadata: Metadata dict from GenomicRegionProvider.get_sequence()
             species: For multi-species models, which species to return (None = all)
             extract_design: If True, extract only bins corresponding to design region
-        
+
         Returns:
             Tuple of (predictions, info_dict):
                 - predictions: Model output, either full or cropped to design region
                     - If extract_design=True: [B, design_bins, tracks]
                     - If extract_design=False: [B, output_bins, tracks]
                 - info_dict: Dictionary with extraction details
-        
+
         Examples:
             >>> # Get sequence with padding
             >>> seq, metadata = seq_provider.get_sequence(
@@ -199,11 +199,11 @@ class EnformerWrapper(nn.Module):
             >>> predictions, info = model.predict_on_sequence(seq, metadata, species="human")
             >>> # predictions shape: [1, design_bins, 5313]
         """
-        from enhancerdesigner.utils.sequence_utils import extract_sequence_signal, compute_output_bin_mapping
-        
+        from enhancerdesigner.utils.sequence_utils import compute_output_bin_mapping, extract_sequence_signal
+
         # Run model
         output = self.forward(seq)
-        
+
         # Handle multi-species output
         if isinstance(output, dict):
             if species is None:
@@ -216,9 +216,7 @@ class EnformerWrapper(nn.Module):
             else:
                 # Return specific species
                 if species not in output:
-                    raise ValueError(
-                        f"Species '{species}' not in model outputs. Available: {list(output.keys())}"
-                    )
+                    raise ValueError(f"Species '{species}' not in model outputs. Available: {list(output.keys())}")
                 output = output[species]
                 if extract_design:
                     output = extract_sequence_signal(output, metadata, self._bin_size)
@@ -226,16 +224,16 @@ class EnformerWrapper(nn.Module):
             # Single-species output
             if extract_design:
                 output = extract_sequence_signal(output, metadata, self._bin_size)
-        
+
         # Compute bin mapping info
         bin_info = compute_output_bin_mapping(metadata, self._bin_size, self._output_bins)
-        
+
         info = {
             "extracted_design": extract_design,
             "bin_mapping": bin_info,
             "metadata": metadata,
         }
-        
+
         return output, info
 
     @classmethod
@@ -351,7 +349,9 @@ class EnformerWrapper(nn.Module):
         logger.debug("Successfully loaded pretrained Enformer")
         logger.debug(f"  Output heads: {list(wrapper.output_heads.keys())}")
         logger.debug(f"  Species with target names: {list(target_names.keys())}")
-        logger.debug(f"  Model specs: input_length={wrapper._input_length}, bin_size={wrapper._bin_size}, output_bins={wrapper._output_bins}")
+        logger.debug(
+            f"  Model specs: input_length={wrapper._input_length}, bin_size={wrapper._bin_size}, output_bins={wrapper._output_bins}"
+        )
 
         return wrapper
 
@@ -388,10 +388,9 @@ class EnformerWrapper(nn.Module):
 
         # Determine num_tracks
         if num_tracks is None:
-            if species is None:
-                raise ValueError(
-                    f"Must provide either num_tracks or species. Available species: {list(self.target_names.keys())}"
-                )
+            if species is None or self.target_names is None or not isinstance(self.target_names, dict):
+                available = list(self.target_names.keys()) if isinstance(self.target_names, dict) else "(not set)"
+                raise ValueError(f"Must provide either num_tracks or species. Available species: {available}")
             if species not in self.target_names:
                 raise ValueError(
                     f"Species '{species}' not found in target_names. Available: {list(self.target_names.keys())}"
@@ -433,6 +432,8 @@ def create_model(
         output_heads = {"head": len(target_names)}
     else:
         # check if all species in species_list are in target_names
+        if not isinstance(target_names, dict):
+            raise ValueError("target_names must be a dict for multi-species mode")
         missing_species = set(species_list) - set(target_names.keys())
         assert not missing_species, f"Species {missing_species} not found in target_names"
         output_heads = {species: len(target_names[species]) for species in species_list}

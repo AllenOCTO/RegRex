@@ -2,4 +2,3 @@ defaults:
   - preprocess: overlap
   - override hydra/job_logging: custom # log hydra to a file, keep pretty logging in console
   - _self_
-  
