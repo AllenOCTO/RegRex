@@ -21,7 +21,7 @@ logger = setup_logger(__name__)
 class EnformerFinetuningModule(L.LightningModule):
     """
     Lightning module for finetuning pretrained Enformer models.
-    
+
     This module:
     1. Loads a pretrained Enformer model
     2. Wraps it with HeadAdapterWrapper for new prediction tasks
@@ -42,7 +42,7 @@ class EnformerFinetuningModule(L.LightningModule):
     ):
         """
         Initialize finetuning module.
-        
+
         Args:
             target_names: List of target/celltype names for logging
             model_config: Model configuration dict with keys:
@@ -73,15 +73,15 @@ class EnformerFinetuningModule(L.LightningModule):
         post_transformer_embed = model_config.get("post_transformer_embed", False)
 
         logger.info(f"Loading pretrained model: {pretrained_model_name}")
-        
+
         # Load pretrained Enformer
         enformer_wrapper = EnformerWrapper.from_pretrained(
             model_name=pretrained_model_name,
             use_tf_gamma=True,
         )
-        
+
         # Enable checkpointing if requested
-        if use_checkpointing and hasattr(enformer_wrapper.model, 'use_checkpointing'):
+        if use_checkpointing and hasattr(enformer_wrapper.model, "use_checkpointing"):
             enformer_wrapper.model.use_checkpointing = True
             logger.info("Enabled gradient checkpointing")
 
@@ -147,7 +147,7 @@ class EnformerFinetuningModule(L.LightningModule):
                 on_epoch=True,
                 sync_dist=True,
             )
-        
+
         self.log("val/corr", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
 
         return loss
