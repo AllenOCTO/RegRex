@@ -7,11 +7,11 @@ and zarr array indices, enabling train/val/test splits that respect orthology.
 
 import pickle
 from pathlib import Path
+from typing import Any
 
 import networkx as nx
 import numpy as np
 import pandas as pd
-from typing import Any
 
 from enhancerdesigner.utils.logger import setup_logger
 

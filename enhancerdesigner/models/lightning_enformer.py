@@ -83,7 +83,9 @@ class EnformerLightningModule(L.LightningModule):
 
                 # Only log per-celltype correlations if we have target names
                 if isinstance(self.model.target_names, dict) and species in self.model.target_names:
-                    corr = pearson_correlation_per_sample_per_celltype(outputs[species], targets[species], masks[species])
+                    corr = pearson_correlation_per_sample_per_celltype(
+                        outputs[species], targets[species], masks[species]
+                    )
                     # Log per-celltype correlation
                     for i, celltype_name in enumerate(self.model.target_names[species]):
                         self.log(
@@ -95,7 +97,12 @@ class EnformerLightningModule(L.LightningModule):
                             on_epoch=True,
                         )
                     self.log(
-                        f"train__corr__{species}", corr.mean(), prog_bar=True, on_step=True, on_epoch=True, sync_dist=True
+                        f"train__corr__{species}",
+                        corr.mean(),
+                        prog_bar=True,
+                        on_step=True,
+                        on_epoch=True,
+                        sync_dist=True,
                     )
 
             avg_loss = total_loss / len(losses)
@@ -124,7 +131,7 @@ class EnformerLightningModule(L.LightningModule):
                         on_step=False,
                         on_epoch=True,
                         sync_dist=True,
-                )
+                    )
             self.log("val__corr", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
 
             return loss
@@ -142,7 +149,9 @@ class EnformerLightningModule(L.LightningModule):
 
                 # Only log per-celltype correlations if we have target names
                 if isinstance(self.model.target_names, dict) and species in self.model.target_names:
-                    corr = pearson_correlation_per_sample_per_celltype(outputs[species], targets[species], masks[species])
+                    corr = pearson_correlation_per_sample_per_celltype(
+                        outputs[species], targets[species], masks[species]
+                    )
                     # Log per-celltype correlation
                     for i, celltype_name in enumerate(self.model.target_names[species]):
                         self.log(

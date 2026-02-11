@@ -1,8 +1,9 @@
+from typing import Any
+
 import lightning as L
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-from typing import Any
 
 import wandb
 from enhancerdesigner.training.batch_utils import center_crop_target
@@ -37,7 +38,7 @@ class VisualizeTracksCallback(L.Callback):
     def _process_single_species_batch(self, pl_module, batch):
         """Process single-species batch."""
         assert isinstance(self.sample_data, list), "sample_data should be a list for single-species mode"
-        
+
         if len(self.sample_data) >= self.n_samples:
             return
 
