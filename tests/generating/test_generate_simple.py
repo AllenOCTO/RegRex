@@ -148,4 +148,3 @@ class TestGenerateRealExecution:
 
         with pytest.raises(RuntimeError, match="Optimization failed"):
             main.__wrapped__(cfg)
-

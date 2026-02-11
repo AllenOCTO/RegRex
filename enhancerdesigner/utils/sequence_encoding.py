@@ -198,9 +198,7 @@ def one_hot_to_seq_torch(one_hot: torch.Tensor, channels_first: bool = True) -> 
 
 
 def create_random_one_hot_torch(
-    shape: tuple[int, ...],
-    device: str | torch.device = "cpu",
-    random_state: int | None = None
+    shape: tuple[int, ...], device: str | torch.device = "cpu", random_state: int | None = None
 ) -> torch.Tensor:
     """
     Create random one-hot encoded DNA sequences (PyTorch).

@@ -11,8 +11,8 @@ cowsay \
 fortunes \
 fortune-mod \
 lolcat \
-screen \ 
-tree \ 
+screen \
+tree \
 pkg-config \
 libfreetype6-dev
 

@@ -14,17 +14,17 @@ tasks:
   arguments:
   - |
     # where am i?
-    echo -e "\n=== Current Directory ===" 
-    pwd 
+    echo -e "\n=== Current Directory ==="
+    pwd
 
     # Create output directory
     OUTPUT_DIR="/output/hydraruns/"
     mkdir -p "${OUTPUT_DIR}"
 
     # Basic system info
-    echo -e "\n=== System Info ===" 
-    echo "Host: $(hostname) | $(uname -sr)" 
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')" 
+    echo -e "\n=== System Info ==="
+    echo "Host: $(hostname) | $(uname -sr)"
+    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
 
     # Configure environment variables
     export HYDRA_FULL_ERROR=1
@@ -39,23 +39,23 @@ tasks:
     git checkout hotfix/scheduler
 
     # Save commit info
-    echo -e "\n=== Code Version ===" 
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)" 
-    echo "Commit: $(git rev-parse HEAD)" 
-    echo "Date: $(git log -1 --format=%cd)" 
+    echo -e "\n=== Code Version ==="
+    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
+    echo "Commit: $(git rev-parse HEAD)"
+    echo "Date: $(git log -1 --format=%cd)"
 
     # Quick verification
-    echo -e "\n=== GPU Verification ===" 
-    echo "GPU Status:" 
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader 
+    echo -e "\n=== GPU Verification ==="
+    echo "GPU Status:"
+    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
 
     # Installing the necessary packages
     echo -e "\n=== Package Installation ==="
     uv sync
 
     # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ===" 
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')" 
+    echo -e "\n=== Torch Verification ==="
+    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
 
     # Login to W&B
     uv run wandb login --relogin ${WANDB_API_KEY}

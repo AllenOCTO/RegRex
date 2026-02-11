@@ -58,11 +58,7 @@ def resolve_track_names_to_indices(
         # Try fuzzy match if enabled
         if fuzzy_match:
             track_name_lower = track_name.lower()
-            matches = [
-                (i, name)
-                for i, name in enumerate(all_track_names)
-                if track_name_lower in name.lower()
-            ]
+            matches = [(i, name) for i, name in enumerate(all_track_names) if track_name_lower in name.lower()]
 
             if len(matches) == 1:
                 idx, matched_name = matches[0]
@@ -75,7 +71,7 @@ def resolve_track_names_to_indices(
                 raise ValueError(
                     f"Ambiguous track name '{track_name}'. Multiple matches found:\n"
                     + "\n".join(f"  - {name}" for name in matched_names)
-                    + f"\nPlease use a more specific name."
+                    + "\nPlease use a more specific name."
                 )
 
         # No match found
@@ -123,9 +119,7 @@ def create_target_vector(
         ... )
     """
     # Resolve track names to indices
-    track_indices, signal_values = resolve_track_names_to_indices(
-        track_spec, all_track_names, fuzzy_match=fuzzy_match
-    )
+    track_indices, signal_values = resolve_track_names_to_indices(track_spec, all_track_names, fuzzy_match=fuzzy_match)
 
     n_total_tracks = len(all_track_names)
 
@@ -149,10 +143,7 @@ def create_target_vector(
         )
 
     else:
-        raise ValueError(
-            f"Invalid sparsity_mode: '{sparsity_mode}'. "
-            f"Must be one of: 'ignore', 'zero'"
-        )
+        raise ValueError(f"Invalid sparsity_mode: '{sparsity_mode}'. Must be one of: 'ignore', 'zero'")
 
     # Create metadata
     metadata = {
@@ -195,6 +186,7 @@ def generate_sequence_description(
         >>> print(desc)
         'DNASEmuscle_4.0_DNASEprostate_2.0_sparsity_zero'
     """
+
     # Sanitize track names for filenames (remove special chars)
     def sanitize(name: str) -> str:
         """Remove non-alphanumeric characters except underscore."""
@@ -265,14 +257,14 @@ def format_fasta_header(
             display_name = track_names_resolved[i]
         else:
             display_name = track_name
-        
+
         target_parts.append(f"{display_name}: {value}")
-    
+
     targets_str = ", ".join(target_parts)
-    
+
     # Build sparsity suffix
     sparsity_suffix = " & sparsity otherwise" if sparsity_mode == "zero" else ""
-    
+
     return f"designed seq {seq_id} | targeted tracks: {targets_str}{sparsity_suffix}"
 
 
@@ -300,16 +292,10 @@ def list_matching_tracks(
         ...     print(f"{idx}: {name}")
     """
     query_lower = query.lower()
-    matches = [
-        (i, name)
-        for i, name in enumerate(all_track_names)
-        if query_lower in name.lower()
-    ]
+    matches = [(i, name) for i, name in enumerate(all_track_names) if query_lower in name.lower()]
 
     if len(matches) > max_results:
-        logger.warning(
-            f"Found {len(matches)} matches for '{query}', showing first {max_results}"
-        )
+        logger.warning(f"Found {len(matches)} matches for '{query}', showing first {max_results}")
         matches = matches[:max_results]
 
     return matches

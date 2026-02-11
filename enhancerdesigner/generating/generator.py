@@ -12,9 +12,9 @@ from typing import Any
 
 import numpy as np
 import torch
+import wandb
 from ledidi import Ledidi
 
-import wandb
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.track_utils import (
     create_target_vector,
@@ -35,12 +35,14 @@ class LedidiWithCallback(Ledidi):
             callback: Optional callable(iteration, input_loss, output_loss, total_loss)
                      called after each optimization step.
         """
+        self.weights: torch.Tensor | None = None  # This will be initialized in the parent class
         super().__init__(*args, **kwargs)
         self.callback = callback
 
     def fit_transform(self, X, y_bar):
         """Apply the Ledidi procedure with callback support."""
         optimizer = torch.optim.AdamW((self.weights,), lr=self.lr)
+        history = {"edits": [], "input_loss": [], "output_loss": [], "total_loss": [], "batch_size": self.batch_size}
         history = {"edits": [], "input_loss": [], "output_loss": [], "total_loss": [], "batch_size": self.batch_size}
 
         if self.input_mask is not None:
@@ -87,6 +89,7 @@ class LedidiWithCallback(Ledidi):
 
             # by ledidi default input_loss = torch.nn.L1Loss(reduction='sum')
             input_loss = self.input_loss(X_hat[:, :, inpainting_mask], X_[:, :, inpainting_mask]) / (X_hat.shape[0] * 2)
+            input_loss = self.input_loss(X_hat[:, :, inpainting_mask], X_[:, :, inpainting_mask]) / (X_hat.shape[0] * 2)
             output_loss = self.output_loss(y_hat, y_bar)
 
             total_loss = output_loss + self.l * input_loss
@@ -113,6 +116,10 @@ class LedidiWithCallback(Ledidi):
                 tic = time.time()
 
             if self.return_history:
+                history["edits"].append(torch.where(X_hat != X_))
+                history["input_loss"].append(input_loss_val)
+                history["output_loss"].append(output_loss_val)
+                history["total_loss"].append(total_loss_val)
                 history["edits"].append(torch.where(X_hat != X_))
                 history["input_loss"].append(input_loss_val)
                 history["output_loss"].append(output_loss_val)
@@ -159,6 +166,11 @@ def ledidi_with_callback(model, X, y_bar, callback=None, **kwargs):
     n_repeats = kwargs.pop("n_repeats", 1)
     n_samples = kwargs.pop("n_samples", None)
     device = kwargs.pop("device", "cuda")
+    return_designer = kwargs.pop("return_designer", False)
+    return_history = kwargs.pop("return_history", False)
+    n_repeats = kwargs.pop("n_repeats", 1)
+    n_samples = kwargs.pop("n_samples", None)
+    device = kwargs.pop("device", "cuda")
 
     if not isinstance(n_repeats, int) or n_repeats <= 0:
         raise ValueError(f"n_repeats must be a positive integer, not `{n_repeats}`")
@@ -172,14 +184,17 @@ def ledidi_with_callback(model, X, y_bar, callback=None, **kwargs):
     ny = len(y_bar)
 
     X = X.to(device)
-    X_bar = [[] for _ in range(ny)]
-    designers = [[] for _ in range(ny)]
-    histories = [[] for _ in range(ny)]
+    X_bar: list[Any] = [[] for _ in range(ny)]
+    designers: list[Any] = [[] for _ in range(ny)]
+    histories: list[Any] = [[] for _ in range(ny)]
 
     for i, y_bar_i in enumerate(y_bar):
         y_bar_i = y_bar_i.to(device)
 
         for _j in range(n_repeats):
+            designer = LedidiWithCallback(
+                model, shape=X.shape[-2:], return_history=return_history, callback=callback, **kwargs
+            ).to(device)
             designer = LedidiWithCallback(
                 model, shape=X.shape[-2:], return_history=return_history, callback=callback, **kwargs
             ).to(device)
@@ -199,10 +214,10 @@ def ledidi_with_callback(model, X, y_bar, callback=None, **kwargs):
 
         X_bar[i] = torch.stack(X_bar[i])
 
-    X_bar = torch.stack(X_bar)
+    X_bar = torch.stack(X_bar)  # type: ignore[assignment]
 
     if n_repeats == 1:
-        X_bar = X_bar[:, 0]
+        X_bar = X_bar[:, 0]  # type: ignore[call-overload]
         designers = [d[0] for d in designers]
         histories = None if not return_history else [h[0] for h in histories]
 
@@ -239,6 +254,9 @@ class LoggingWrapper(torch.nn.Module):
         self.is_data_parallel = isinstance(oracle, torch.nn.DataParallel) or (
             hasattr(oracle, "enformer") and isinstance(oracle.enformer, torch.nn.DataParallel)
         )
+        self.is_data_parallel = isinstance(oracle, torch.nn.DataParallel) or (
+            hasattr(oracle, "enformer") and isinstance(oracle.enformer, torch.nn.DataParallel)
+        )
 
     def forward(self, x):
         """Forward pass with logging."""
@@ -259,6 +277,16 @@ class LoggingWrapper(torch.nn.Module):
                     y = self.oracle(x)  # [B, n_tracks]
 
                     # Log metrics
+                    wandb.log(
+                        {
+                            "ledidi_realtime/call_count": self.call_count,
+                            "ledidi_realtime/mean_edits": n_edits.mean().item(),
+                            "ledidi_realtime/min_edits": n_edits.min().item(),
+                            "ledidi_realtime/max_edits": n_edits.max().item(),
+                            "ledidi_realtime/mean_prediction": y.mean().item(),
+                            "ledidi_realtime/std_prediction": y.std().item(),
+                        }
+                    )
                     wandb.log(
                         {
                             "ledidi_realtime/call_count": self.call_count,
@@ -582,6 +610,7 @@ class LedidiGenerator:
                 logger.info("Multi-GPU support will be enabled for oracle")
                 # Suggest batch size for multi-GPU
                 current_batch_size = self.ledidi_params.get("batch_size", 16)
+                current_batch_size = self.ledidi_params.get("batch_size", 16)
                 if current_batch_size < n_gpus * 8:
                     suggested_batch_size = n_gpus * 16
                     logger.warning(
@@ -617,7 +646,7 @@ class LedidiGenerator:
 
         # Wrap oracle with logging for real-time tracking
         if wandb.run:
-            oracle = LoggingWrapper(
+            oracle_wrapped = LoggingWrapper(
                 oracle=oracle,
                 original_sequence=X,
                 log_every_n=10,  # Log every 10 forward passes
@@ -645,6 +674,7 @@ class LedidiGenerator:
         # Ensure return_history is enabled for logging and instantiate loss functions
         ledidi_params_with_history = self.ledidi_params.copy()
         ledidi_params_with_history["return_history"] = True
+        ledidi_params_with_history["return_history"] = True
 
         # Create callback for real-time loss logging
         def loss_callback(iteration, input_loss, output_loss, total_loss):
@@ -659,9 +689,18 @@ class LedidiGenerator:
                     },
                     step=iteration,
                 )
+                wandb.log(
+                    {
+                        "ledidi_realtime/iteration": iteration,
+                        "ledidi_realtime/input_loss": input_loss,
+                        "ledidi_realtime/output_loss": output_loss,
+                        "ledidi_realtime/total_loss": total_loss,
+                    },
+                    step=iteration,
+                )
 
         logger.info(f"Running ledidi optimization on {design_length} bp sequence...")
-        result = ledidi_with_callback(oracle, X, y_bar, callback=loss_callback, **ledidi_params_with_history)
+        result = ledidi_with_callback(oracle_wrapped, X, y_bar, callback=loss_callback, **ledidi_params_with_history)
 
         # Handle result - ledidi (history is always returned now)
         if isinstance(result, list):
@@ -752,7 +791,9 @@ class LedidiGenerator:
                 one_hot_tensor = one_hot_tensor[0]
 
         nt_map = {0: "A", 1: "C", 2: "G", 3: "T"}
+        nt_map = {0: "A", 1: "C", 2: "G", 3: "T"}
         indices = one_hot_tensor.argmax(dim=0).cpu().numpy()
+        return "".join(nt_map[idx] for idx in indices)
         return "".join(nt_map[idx] for idx in indices)
 
     def _save_sequences(
@@ -868,7 +909,7 @@ class LedidiGenerator:
                     f.write(f">{header}\n")
 
                     # Additional info lines
-                    track_indices = target_metadata.get("track_indices", [])
+                    _ = target_metadata.get("track_indices", [])
 
                     # Line 2: Track names that were optimized
                     if track_names_resolved:

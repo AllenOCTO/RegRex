@@ -1,7 +1,7 @@
 # Default generator configuration
 _target_: enhancerdesigner.generating.generator.LedidiGenerator
 target_config:
-  track_targets: 
+  track_targets:
     "DNASE:HepG2__ENCFF577SOF": 4.0
     "DNASE:HepG2__ENCFF136DBS": 4.0
     "DNASE:K562__ENCFF413AHU": 0.0
@@ -16,12 +16,12 @@ target_config:
   reduce: "mean"
   padding_mode: "random"
 
-ledidi_params: 
+ledidi_params:
   input_loss: ??? # need to be specified in the config that calls the generator, e.g. conf/config_generate.yaml to allow for easy overriding (e.g. to compare different losses)
   output_loss: ??? # same here
   # TODO: doesn't work since it crashes W&B
-  n_repeats: 1  # Run optimization 2 times independently 
-  n_samples: 10  # Sample 10 sequences from each repeat 
+  n_repeats: 1  # Run optimization 2 times independently
+  n_samples: 10  # Sample 10 sequences from each repeat
   tau: 1.0 # Gumbel-softmax temperature
   l: 0.01  # Input loss weight (lower = focus more on output loss)
   batch_size: 4

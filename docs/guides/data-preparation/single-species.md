@@ -52,14 +52,13 @@ You can either:
 
 If you already have a BED file with your regions of interest, ensure it has 4 columns:
 
-```
+```console
 chr1    10000   206608  chr1_10000_206608
 chr1    108304  304912  chr1_108304_304912
 ...
 ```
 
 #### Option B: Generate Sliding Windows
-
 
 ???+ info "Removing blacklisted regions"
 
@@ -80,7 +79,6 @@ chr1    108304  304912  chr1_108304_304912
       -b "${blacklisted_file}" \
     > "${genome_filtered_file}"
   ```
-
 
 To create sliding windows (196,608 bp windows sliding by 98,304 bp):
 
@@ -134,7 +132,6 @@ echo "Created ${num_windows} windows"
 - `-w`: Window size in bp (196,608 bp)
 - `-s`: Step size in bp (65,536 bp = ~33% overlap)
 
-
 ??? note "Why these sizes?"
 
   The window sizes in Enformer come from the original Basenji2 setup, with one important modification.
@@ -151,23 +148,23 @@ echo "Created ${num_windows} windows"
 
   The final dataset sizes reported in the paper (human genome) are:
 
-  * 34,021 training
-  * 2,213 validation
-  * 1,937 test
+- 34,021 training
+- 2,213 validation
+- 1,937 test
     (Total: 38,171 sequences)
 
   When we generate 196,608 bp sliding windows ourselves with a step size of 65,536 bp, we obtain **43,359 windows**, which is larger than the 38,171 reported. This difference is expected because:
 
-  * The paper’s dataset is restricted to 1 Mb regions that pass the cross-species alignment (>100 kb synteny).
-  * Regions are partitioned at the 1 Mb level before extracting sequences.
-  * Some regions are excluded due to the homology constraint.
-  * We currently do not apply cross-species filtering.
+- The paper’s dataset is restricted to 1 Mb regions that pass the cross-species alignment (>100 kb synteny).
+- Regions are partitioned at the 1 Mb level before extracting sequences.
+- Some regions are excluded due to the homology constraint.
+- We currently do not apply cross-species filtering.
 
   When using 196,608 bp windows with a 98,304 bp step (~50% overlap) and without filtering blacklisted regions, we obtained 31,669 windows, which is also different from the published number. This discrepancy likely comes from:
 
-  * Not reproducing the 1 Mb partitioning procedure.
-  * Not enforcing the syntenic alignment requirement.
-  * Differences in filtering and genome masking steps.
+- Not reproducing the 1 Mb partitioning procedure.
+- Not enforcing the syntenic alignment requirement.
+- Differences in filtering and genome masking steps.
 
   In our setup, we will generate all windows first and then perform chromosome-based train/val/test splits later. This differs from Enformer’s cross-species graph-based splitting strategy.
 
@@ -175,9 +172,9 @@ echo "Created ${num_windows} windows"
 
 Ensure you have bigWig files for each cell type or assay. These files should contain normalized signal values (e.g., counts per million, RPKM, etc.).
 
-**File naming convention:**
+#### File naming convention
 
-```
+```console
 celltype_A.bw
 celltype_B.bw
 celltype_C.bw
@@ -232,7 +229,7 @@ This will:
 
 **Expected output structure:**
 
-```
+```console
 dataset.zarr/
 ├── Homo_sapiens/
 │   ├── seq/          # Sequences (if store_seq_onehot=true)

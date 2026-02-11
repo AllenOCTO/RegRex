@@ -68,7 +68,7 @@ class TestEnformerOracleWithPadding:
         oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2050, target_tracks=[0])
 
         assert oracle.design_length == 2176  # Rounded up to multiple of 128
-        
+
         # Test that already-aligned length is not changed
         oracle2 = EnformerOracleWithPadding(enformer=enformer, design_length=2048, target_tracks=[0])
         assert oracle2.design_length == 2048
@@ -84,9 +84,7 @@ class TestEnformerOracleWithPadding:
         """Test that padding is calculated correctly."""
         enformer = MockEnformer()
         design_length = 2048
-        oracle = EnformerOracleWithPadding(
-            enformer=enformer, design_length=design_length, target_tracks=[0]
-        )
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=design_length, target_tracks=[0])
 
         total_pad = 196_608 - 2048
         expected_left = total_pad // 2
@@ -115,9 +113,7 @@ class TestEnformerOracleWithPadding:
     def test_zero_padding_mode(self):
         """Test zero padding mode."""
         enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(
-            enformer=enformer, design_length=2048, padding_mode="N", target_tracks=[0]
-        )
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, padding_mode="N", target_tracks=[0])
 
         x = torch.randn(2, 4, 2048)
         x = torch.softmax(x, dim=1)
@@ -145,7 +141,9 @@ class TestEnformerOracleWithPadding:
         design_bins = design_length // 128
 
         for reduce_mode in ["mean", "sum", "max"]:
-            oracle = EnformerOracleWithPadding(enformer=enformer, design_length=design_length, reduce=reduce_mode, target_tracks=[0])
+            oracle = EnformerOracleWithPadding(
+                enformer=enformer, design_length=design_length, reduce=reduce_mode, target_tracks=[0]
+            )
 
             x = torch.randn(1, 4, design_length)
             y = oracle(x)
@@ -190,8 +188,12 @@ class TestEnformerOracleWithPadding:
         enformer.model = Mock()
         enformer.model.use_checkpointing = False
 
-        oracle_human = EnformerOracleWithPadding(enformer=enformer, design_length=2048, species="human", target_tracks=[0])
-        oracle_mouse = EnformerOracleWithPadding(enformer=enformer, design_length=2048, species="mouse", target_tracks=[0])
+        oracle_human = EnformerOracleWithPadding(
+            enformer=enformer, design_length=2048, species="human", target_tracks=[0]
+        )
+        oracle_mouse = EnformerOracleWithPadding(
+            enformer=enformer, design_length=2048, species="mouse", target_tracks=[0]
+        )
 
         x = torch.randn(1, 4, 2048)
 
@@ -290,7 +292,9 @@ class TestLedidiGenerator:
         mock_ledidi_with_callback.return_value = [X_optimized, history]
 
         target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
-        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config, ledidi_params={"return_history": True})
+        generator = LedidiGenerator(
+            model=model, sequence_provider=provider, target_config=target_config, ledidi_params={"return_history": True}
+        )
 
         results = generator.generate()
 
@@ -377,7 +381,9 @@ class TestLedidiGenerator:
         mock_ledidi_with_callback.return_value = [X_optimized, history]
 
         target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
-        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config, ledidi_params={"return_history": True})
+        generator = LedidiGenerator(
+            model=model, sequence_provider=provider, target_config=target_config, ledidi_params={"return_history": True}
+        )
 
         results = generator.generate()
 
@@ -628,7 +634,9 @@ class TestOracleRealExecution:
         enformer = MockEnformer(track_value=3.0)
 
         for reduce_mode in ["mean", "sum", "max"]:
-            oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, reduce=reduce_mode, target_tracks=[0])
+            oracle = EnformerOracleWithPadding(
+                enformer=enformer, design_length=2048, reduce=reduce_mode, target_tracks=[0]
+            )
 
             x = torch.zeros(1, 4, 2048)
             x[:, 0, :] = 1.0
@@ -641,5 +649,3 @@ class TestOracleRealExecution:
             elif reduce_mode == "sum":
                 # Sum over 16 bins (2048/128)
                 assert torch.allclose(y, torch.tensor([[48.0]]), atol=1e-5)
-
-
