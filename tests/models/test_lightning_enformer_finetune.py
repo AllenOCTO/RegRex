@@ -263,7 +263,7 @@ class TestEnformerFinetuningModule:
         # Check scheduler config
         assert "scheduler" in result["lr_scheduler"]
         assert "monitor" in result["lr_scheduler"]
-        assert result["lr_scheduler"]["monitor"] == "val/loss"
+        assert result["lr_scheduler"]["monitor"] == "val__loss"
         assert result["lr_scheduler"]["interval"] == "epoch"
 
     @patch("enhancerdesigner.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)

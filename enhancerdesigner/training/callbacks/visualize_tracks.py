@@ -150,7 +150,7 @@ class VisualizeTracksCallback(L.Callback):
 
             if trainer.logger:
                 trainer.logger.experiment.log(
-                    {f"val/predictions/sample_{sample_idx}": wandb.Image(fig), "epoch": trainer.current_epoch}
+                    {f"val__predictions__sample_{sample_idx}": wandb.Image(fig), "epoch": trainer.current_epoch}
                 )
 
             plt.close(fig)
@@ -185,7 +185,7 @@ class VisualizeTracksCallback(L.Callback):
                 if trainer.logger:
                     trainer.logger.experiment.log(
                         {
-                            f"val/predictions/{species}/sample_{sample_idx}": wandb.Image(fig),
+                            f"val__predictions__{species}__sample_{sample_idx}": wandb.Image(fig),
                             "epoch": trainer.current_epoch,
                         }
                     )

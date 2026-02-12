@@ -164,7 +164,7 @@ class EnformerFinetuningModule(L.LightningModule):
                 "optimizer": optimizer,
                 "lr_scheduler": {
                     "scheduler": scheduler,
-                    "monitor": "val/loss",
+                    "monitor": "val__loss",
                     "interval": "epoch",
                     "frequency": 1,
                 },
