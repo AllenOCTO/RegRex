@@ -505,3 +505,199 @@ class TestEdgeCases:
         # Should work even with non_blocking (though on CPU it doesn't matter)
         loss, _, _, _ = process_single_batch(batch, single_model, poisson_loss, device)
         assert_valid_loss(loss)
+
+
+class MockHeadAdapterWrapper(torch.nn.Module):
+    """
+    Mock HeadAdapterWrapper for testing process_finetune_batch.
+    Mimics the dual-mode forward signature (returns loss when target provided).
+    """
+
+    def __init__(self, num_tracks=3):
+        super().__init__()
+        self.num_tracks = num_tracks
+        self.dummy_param = torch.nn.Parameter(torch.randn(1))
+
+    def forward(self, seq_one_hot, target=None):
+        """
+        Simulate HeadAdapterWrapper forward pass.
+
+        Args:
+            seq_one_hot: One-hot encoded sequence [B, L, 4]
+            target: Optional target for loss calculation [B, bins, C]
+
+        Returns:
+            If target provided: loss tensor
+            If target is None: predictions [B, bins, C]
+        """
+        B = seq_one_hot.size(0)
+        # Generate predictions (896 bins for Enformer)
+        base = torch.rand(B, 896, self.num_tracks) * self.dummy_param.abs()
+        output = torch.nn.functional.softplus(base) + 1e-6
+
+        if target is not None:
+            # Return loss when target is provided
+            loss_fn = torch.nn.PoissonNLLLoss(log_input=False, reduction="mean")
+            # Center crop target if needed
+            if output.size(1) < target.size(1):
+                target_center = target.size(1) // 2
+                half_output_len = output.size(1) // 2
+                start = target_center - half_output_len
+                end = target_center + half_output_len
+                target = target[:, start:end, :]
+            return loss_fn(output, target)
+        else:
+            # Return predictions when no target
+            return output
+
+
+class TestProcessFinetuneBatch:
+    """Test suite for process_finetune_batch function."""
+
+    @pytest.fixture
+    def finetune_model(self):
+        """Mock HeadAdapterWrapper model."""
+        return MockHeadAdapterWrapper(num_tracks=3)
+
+    @pytest.fixture
+    def finetune_loss(self):
+        """Loss function for finetuning."""
+        return torch.nn.PoissonNLLLoss(log_input=False, reduction="mean")
+
+    @pytest.fixture
+    def finetune_batch(self):
+        """Batch for finetuning testing."""
+        B = 2
+        return {
+            "seq": torch.randint(0, 5, (B, 196608)),
+            "target": torch.randn(B, 896, 3).abs() * 10,
+        }
+
+    def test_process_finetune_batch_basic(self, finetune_model, finetune_loss, finetune_batch, device):
+        """Test basic process_finetune_batch functionality."""
+        from enhancerdesigner.training.batch_utils import process_finetune_batch
+
+        loss, output, target, mask = process_finetune_batch(finetune_batch, finetune_model, finetune_loss, device)
+
+        # Check loss
+        assert isinstance(loss, torch.Tensor)
+        assert loss.dim() == 0  # Scalar
+        assert not torch.isnan(loss)
+        assert not torch.isinf(loss)
+
+        # Check output shape
+        assert output.shape == (2, 896, 3)
+        assert torch.all(output >= 0)  # Should be non-negative
+
+        # Check target shape (should be center-cropped to match output)
+        assert target.shape == (2, 896, 3)
+
+        # Check mask shape and dtype
+        assert mask.shape == (2, 896, 3)
+        assert mask.dtype == torch.float32
+
+    def test_process_finetune_batch_with_padding(self, finetune_model, finetune_loss, device):
+        """Test process_finetune_batch with sequence padding."""
+        from enhancerdesigner.training.batch_utils import process_finetune_batch
+
+        # Create batch with padding (-1 values)
+        B = 2
+        batch = {
+            "seq": torch.randint(0, 5, (B, 196608)),
+            "target": torch.randn(B, 896, 3).abs() * 10,
+        }
+        # Add padding to last 1000 positions
+        batch["seq"][:, -1000:] = -1
+
+        loss, output, target, mask = process_finetune_batch(batch, finetune_model, finetune_loss, device)
+
+        # Check that mask reflects padding
+        # Last bins should have lower mask values
+        assert torch.any(mask < 1.0), "Expected some masked positions due to padding"
+
+        # Check that valid positions have mask=1
+        # First bins should be fully unmasked
+        assert torch.all(mask[:, :800, :] == 1.0), "Expected early bins to be fully unmasked"
+
+    def test_process_finetune_batch_one_hot_conversion(self, finetune_model, finetune_loss, finetune_batch, device):
+        """Test that integer sequences are properly converted to one-hot."""
+        from enhancerdesigner.training.batch_utils import process_finetune_batch
+
+        # Ensure we have valid integer-encoded sequences
+        finetune_batch["seq"] = torch.randint(0, 4, (2, 196608))
+
+        loss, output, target, mask = process_finetune_batch(finetune_batch, finetune_model, finetune_loss, device)
+
+        # Should execute without errors
+        assert_valid_loss(loss)
+        assert output.shape == (2, 896, 3)
+
+    def test_process_finetune_batch_large_target(self, finetune_model, finetune_loss, device):
+        """Test process_finetune_batch with target larger than output."""
+        from enhancerdesigner.training.batch_utils import process_finetune_batch
+
+        B = 2
+        batch = {
+            "seq": torch.randint(0, 5, (B, 196608)),
+            "target": torch.randn(B, 2000, 3).abs() * 10,  # Large target
+        }
+
+        loss, output, target, mask = process_finetune_batch(batch, finetune_model, finetune_loss, device)
+
+        # Target should be center-cropped to match output
+        assert target.shape == (2, 896, 3)
+        assert output.shape == (2, 896, 3)
+        assert_valid_loss(loss)
+
+    def test_process_finetune_batch_values_above_4(self, finetune_model, finetune_loss, device):
+        """Test handling of sequence values > 4 (should be replaced with -1)."""
+        from enhancerdesigner.training.batch_utils import process_finetune_batch
+
+        B = 2
+        batch = {
+            "seq": torch.randint(0, 10, (B, 196608)),  # Values 0-9, some > 4
+            "target": torch.randn(B, 896, 3).abs() * 10,
+        }
+
+        # Should not raise an error, values > 4 should be treated as padding
+        loss, output, target, mask = process_finetune_batch(batch, finetune_model, finetune_loss, device)
+
+        assert_valid_loss(loss)
+        # Mask should reflect that some positions were replaced
+        assert torch.any(mask < 1.0), "Expected some masked positions for values > 4"
+
+    def test_process_finetune_batch_all_valid_seq(self, finetune_model, finetune_loss, device):
+        """Test with all valid sequence positions (no padding)."""
+        from enhancerdesigner.training.batch_utils import process_finetune_batch
+
+        B = 2
+        batch = {
+            "seq": torch.randint(0, 4, (B, 196608)),  # All valid nucleotides
+            "target": torch.randn(B, 896, 3).abs() * 10,
+        }
+
+        loss, output, target, mask = process_finetune_batch(batch, finetune_model, finetune_loss, device)
+
+        # All positions should be unmasked
+        assert torch.all(mask == 1.0), "Expected all positions to be unmasked"
+        assert_valid_loss(loss)
+
+    def test_process_finetune_batch_different_num_tracks(self, finetune_loss, device):
+        """Test process_finetune_batch with different number of output tracks."""
+        from enhancerdesigner.training.batch_utils import process_finetune_batch
+
+        # Create model with 5 tracks instead of 3
+        model = MockHeadAdapterWrapper(num_tracks=5)
+
+        B = 2
+        batch = {
+            "seq": torch.randint(0, 4, (B, 196608)),
+            "target": torch.randn(B, 896, 5).abs() * 10,
+        }
+
+        loss, output, target, mask = process_finetune_batch(batch, model, finetune_loss, device)
+
+        assert output.shape == (2, 896, 5)
+        assert target.shape == (2, 896, 5)
+        assert mask.shape == (2, 896, 5)
+        assert_valid_loss(loss)
