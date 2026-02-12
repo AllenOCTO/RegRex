@@ -23,11 +23,21 @@ def create_track_plot(
     n_bins = output.shape[0]
     n_celltypes = len(celltype_names)
 
-    # Create figure with subplots for each celltype
-    fig, axes = plt.subplots(n_celltypes, 2, figsize=(20, n_celltypes * 2), sharex=True, sharey="row")
+    # Grid layout: 6 columns, with pairs of rows (target row, then prediction row)
+    n_cols = 8
+    n_groups = int(np.ceil(n_celltypes / n_cols))
+    n_rows = n_groups * 2  # Each group needs 2 rows (target + prediction)
 
-    if n_celltypes == 1:
+    # Create figure with subplots
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(8 * n_cols, 2 * n_rows), sharex=True)
+
+    # Ensure axes is always 2D
+    if n_rows == 1 and n_cols == 1:
+        axes = np.array([[axes]])
+    elif n_rows == 1:
         axes = axes.reshape(1, -1)
+    elif n_cols == 1:
+        axes = axes.reshape(-1, 1)
 
     # Create title
     title = f"Sample {sample_idx}"
@@ -37,34 +47,49 @@ def create_track_plot(
 
     # Plot each celltype
     for idx, celltype in enumerate(celltype_names):
+        group = idx // n_cols
+        col = idx % n_cols
+        row_target = group * 2
+        row_pred = group * 2 + 1
+
         # Target
-        ax_target = axes[idx, 0]
+        ax_target = axes[row_target, col]
         target_data = target[:, idx]
         x = np.arange(len(target_data))
 
         ax_target.fill_between(x, 0, target_data, color="royalblue", linewidth=0, alpha=0.8)
-        ax_target.set_ylabel(f"{celltype}\n(Target)", fontsize=9, rotation=0, ha="right", va="center")
+        ax_target.set_ylabel(f"{celltype}\n(Target)", fontsize=9, rotation=90, ha="right", va="center")
         ax_target.set_xlim(0, n_bins)
         ax_target.set_ylim(0, max(np.max(target_data), np.max(output[:, idx])) * 1.1)
         style_axis(ax_target)
 
         # Prediction
-        ax_pred = axes[idx, 1]
+        ax_pred = axes[row_pred, col]
         pred_data = output[:, idx]
 
         ax_pred.fill_between(x, 0, pred_data, color="darkorange", linewidth=0, alpha=0.8)
-        ax_pred.set_ylabel("Prediction", fontsize=9, rotation=0, ha="right", va="center")
+        ax_pred.set_ylabel("Prediction", fontsize=9, rotation=90, ha="right", va="center")
         ax_pred.set_xlim(0, n_bins)
+        ax_pred.set_ylim(0, max(np.max(target_data), np.max(output[:, idx])) * 1.1)
         style_axis(ax_pred)
 
-    # X-axis labels only on bottom
-    axes[-1, 0].set_xlabel("Bin position", fontsize=10)
-    axes[-1, 1].set_xlabel("Bin position", fontsize=10)
-    axes[-1, 0].spines["bottom"].set_visible(True)
-    axes[-1, 1].spines["bottom"].set_visible(True)
+    # Hide unused subplots if n_celltypes is not a multiple of n_cols
+    for idx in range(n_celltypes, n_groups * n_cols):
+        group = idx // n_cols
+        col = idx % n_cols
+        row_target = group * 2
+        row_pred = group * 2 + 1
+        axes[row_target, col].axis("off")
+        axes[row_pred, col].axis("off")
+
+    # X-axis labels only on bottom row
+    for col in range(n_cols):
+        if n_celltypes > (n_groups - 1) * n_cols + col:  # Check if column is used
+            axes[-1, col].set_xlabel("Bin position", fontsize=10)
+            axes[-1, col].spines["bottom"].set_visible(True)
 
     plt.tight_layout()
-    plt.subplots_adjust(hspace=0.15, top=0.97)
+    plt.subplots_adjust(hspace=0.15, wspace=0.5, top=0.97)
 
     return fig
 
