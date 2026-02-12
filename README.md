@@ -153,8 +153,43 @@ uv run python enhancerdesigner/train.py \
     name=single-species_fast_test
 ```
 
-> [!TIP]
-> Lightning automatically selects available GPUs. Override with `trainer.devices=N`.
+`lightning` automatically selects available GPUs. To specify the number of GPUs use the `trainer.devices=N` overwrite.
+
+## Fine-tuning a pretrained model
+
+The repository includes a dedicated finetuning module that adapts pretrained Enformer models to your custom datasets. This is faster and often more effective than training from scratch, especially with limited data.
+
+### Basic usage
+
+```bash
+uv run python enhancerdesigner/finetune.py \
+    data=your_data_config \
+    trainer.max_epochs=10 \
+    name=finetuned_enformer
+```
+
+### Key configuration options
+
+The finetuning module provides several important parameters (defined in `conf/model/finetune.yaml`):
+
+- **`model.pretrained_model_name`**: HuggingFace model identifier (default: `EleutherAI/enformer-official-rough`)
+- **`model.freeze_n_layers`**: Number of transformer layers to freeze from the beginning. Set to `0` to train all layers, or e.g. `2` to freeze all but the last 2 layers (default: `2`)
+- **`model.use_checkpointing`**: Enable gradient checkpointing to reduce memory usage (default: `true`)
+- **`model.post_transformer_embed`**: Use embeddings directly after the transformer block instead of after final pointwise layers (default: `false`)
+- **`learning_rate`**: Learning rate for finetuning (default: `1e-4`, lower than the `3e-4` used for training from scratch)
+
+### Example: Fine-tune with custom settings
+
+```bash
+uv run python enhancerdesigner/finetune.py \
+    data=your_data_config \
+    model.pretrained_model_name=EleutherAI/enformer-official-rough \
+    model.freeze_n_layers=4 \
+    learning_rate=5e-5 \
+    trainer.max_epochs=15 \
+    trainer.devices=2 \
+    name=custom_finetuned_model
+```
 
 ### Training on Beaker
 
