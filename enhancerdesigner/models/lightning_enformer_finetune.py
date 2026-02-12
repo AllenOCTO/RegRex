@@ -120,7 +120,7 @@ class EnformerFinetuningModule(L.LightningModule):
         # Calculate correlation
         corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
         for i, celltype_name in enumerate(self.target_names):
-            self.log(f"train__corr/{celltype_name}", corr[:, i].mean(), prog_bar=False, sync_dist=True)
+            self.log(f"train__corr__{celltype_name}", corr[:, i].mean(), prog_bar=False, sync_dist=True)
         self.log(
             "train__corr",
             corr.mean(),

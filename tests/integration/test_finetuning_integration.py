@@ -296,7 +296,7 @@ class TestFinetuningIntegration:
         assert "lr_scheduler" in opt_config
         assert "scheduler" in opt_config["lr_scheduler"]
         assert "monitor" in opt_config["lr_scheduler"]
-        assert opt_config["lr_scheduler"]["monitor"] == "val/loss"
+        assert opt_config["lr_scheduler"]["monitor"] == "val__loss"
 
     @patch("enhancerdesigner.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
     @patch("enhancerdesigner.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
