@@ -1,0 +1,26 @@
+# Configuration for interpretability analysis
+# Customize via CLI: analysis.attribution.n_shuffles=5 analysis.marginalization.position_testing.enabled=false
+defaults:
+  - model: interpret/enformer_finetune
+  - analysis: interpret/standard
+  - override hydra/job_logging: custom
+  - _self_
+
+# Checkpoint to analyze (override via CLI with checkpoint=path/to/checkpoint.ckpt)
+# For paths with special characters, use quotes: checkpoint='path/with=equals.ckpt'
+checkpoint: /home/aland/enhancer-designer/hydraruns/interpret_test/human/2026-02-09/20-28-20/checkpoints/epoch=09-val_lossval/loss=0.04.ckpt
+
+# Device settings
+device: cuda
+seed: 42
+
+# Output settings
+output_dir: interpretability_plots
+name: interpret_run
+
+# Hydra output directory
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${now:%Y-%m-%d}/${now:%H-%M-%S}

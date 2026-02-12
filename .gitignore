@@ -76,6 +76,9 @@ dotenv
 *.log
 logs/
 
+# Generated plots and images
+*.png
+
 # Data directories
 outputs/
 checkpoints/

@@ -1,0 +1,21 @@
+# Enformer finetuned model configuration for interpretability
+
+# Model class to load
+model_class: enhancerdesigner.models.lightning_enformer_finetune.EnformerFinetuningModule
+
+# Sequence length expected by the model
+seq_length: 196608
+
+# Input format: how the model expects input tensors
+# "length_first" = (batch, length, 4)
+# "channels_first" = (batch, 4, length)
+input_format: length_first
+
+# Whether a wrapper is needed for tangermeme compatibility
+# tangermeme expects (batch, 4, length)
+requires_wrapper: true
+
+# Wrapper configuration
+wrapper:
+  transpose_input: true  # Transpose from (batch, 4, length) to (batch, length, 4)
+  disable_checkpointing: true  # Gradient checkpointing incompatible with DeepLIFT
