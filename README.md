@@ -150,6 +150,118 @@ You can force re-login before training:
 uv run wandb login --relogin ${WANDB_API_KEY}
 ```
 
+## Interpretability
+
+Tools for interpreting enhancer-designer models using [tangermeme](https://github.com/jmschrei/tangermeme).
+
+### DeepLIFT/SHAP Attribution
+
+Compute importance scores for each nucleotide:
+
+```python
+from enhancerdesigner.interpretability import deep_lift_shap
+from enhancerdesigner.models import EnformerLightningModule
+
+# Load your model
+model = EnformerLightningModule.load_from_checkpoint('path/to/checkpoint.ckpt')
+
+# Load sequences (shape: batch, 4, length)
+# X should be one-hot encoded sequences
+
+# Compute DeepLIFT attributions for output index 0
+attributions = deep_lift_shap(model, X, target=0, random_state=42)
+
+# attributions has shape (batch, 4, length)
+# Positive values = nucleotides that increase the prediction
+```
+
+### Motif Marginalization
+
+Marginalization reveals what sequence features a model has learned by substituting motifs into background sequences and measuring the effect on predictions. The approach "marginalizes" over the background sequence to isolate the marginal effect of a specific motif without confounding interactions. This is useful for testing known transcription factor binding sites to determine which are relevant for model predictions.
+
+The `marginalize` function makes predictions on background sequences both before and after substituting in a motif, returning both sets of predictions. You can then compare them (e.g., by taking differences or Euclidean distances) to quantify the motif's effect.
+
+Test the effect of adding a motif to sequences:
+
+```python
+from enhancerdesigner.interpretability import marginalize
+
+# Test GATA motif effect
+y_before, y_after = marginalize(model, X, "GATAA")
+
+# Compute effect size (average across batch and positions)
+effect = (y_after - y_before).mean(dim=(0, 1))
+
+# Test motif at specific position
+y_before, y_after = marginalize(model, X, "GATAA", start=5000)
+```
+
+### Finding Important Regions
+
+```python
+# Compute attributions
+attr = deep_lift_shap(model, X, target=0)
+
+# Sum importance across nucleotides
+importance = attr.abs().sum(dim=1)  # (batch, length)
+
+# Find top 10 most important positions per sequence
+top_positions = importance.topk(10, dim=1)
+```
+
+### Testing Multiple Motifs
+
+```python
+motifs = ["GATAA", "CACGTG", "CAGCTG"]  # GATA, E-box, Ets
+
+effects = {}
+for motif in motifs:
+    y_before, y_after = marginalize(model, X, motif)
+    effects[motif] = (y_after - y_before).mean()
+    
+# Find most effective motif
+best_motif = max(effects, key=effects.get)
+print(f"Strongest effect: {best_motif} ({effects[best_motif]:.3f})")
+```
+
+### Running a Complete Analysis
+
+For a complete interpretability analysis on a finetuned checkpoint:
+
+```bash
+# Use default settings (uses checkpoint path from config)
+uv run python scripts/interpret_model.py
+
+# Use quick analysis preset (faster, fewer shuffles)
+uv run python scripts/interpret_model.py analysis=interpret/quick
+
+# Override device setting
+uv run python scripts/interpret_model.py device=cuda
+
+# Combine multiple overrides
+uv run python scripts/interpret_model.py analysis=interpret/quick device=cuda
+```
+
+The script is configured using Hydra with the following configurable options:
+
+**Analysis presets:**
+- `standard` (default): 20 shuffles for attribution, tests 3 motifs, position-specific testing
+- `quick`: 5 shuffles for attribution, tests 2 motifs, skips position testing (faster)
+
+**Key overrides:**
+- `device=cpu` or `device=cuda`: Device to run analysis on
+- `analysis.attribution.n_shuffles=N`: Number of background shuffles
+- `analysis.marginalization.motifs=[MOTIF1,MOTIF2,...]`: Motifs to test
+- `output_dir=path`: Where to save plots (default: `interpretability_plots/`)
+
+Output:
+- Computes DeepLIFT/SHAP attributions and identifies important positions
+- Creates visualization plots (attribution logos, importance tracks)
+- Tests multiple regulatory motifs (GATA, E-box, Ets)
+- Evaluates motif effects at different positions
+- Saves plots to `interpretability_plots/` and config to `hydraruns/interpret_run/`
+
+
 ## Generating sequences
 
 The codebase includes tools for generating synthetic sequences, currently using [ledidi](https://github.com/jmschrei/ledidi/tree/master). To generate sequences, use the `generate` module.

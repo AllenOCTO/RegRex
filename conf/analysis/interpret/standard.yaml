@@ -1,0 +1,52 @@
+# Interpretability analysis configuration
+# Optimized for large models like Enformer
+# To customize: override via CLI, e.g., analysis.attribution.n_shuffles=20
+
+# DeepLIFT/SHAP attribution analysis
+attribution:
+  enabled: true
+  target: 0  # Output index to compute attributions for
+  n_shuffles: 10  # Increase for more robust results, decrease for speed (e.g., 5)
+  batch_size: 1  # Use 1 to avoid OOM with large models
+  random_state: 42
+  
+  # Visualization settings
+  visualization:
+    enabled: true
+    window_size: 100  # Region size around important positions
+    top_k_positions: 10  # Number of top positions to identify
+
+# Motif marginalization analysis
+marginalization:
+  enabled: true
+  batch_size: 1
+  
+  # Motifs to test (key regulatory motifs)
+  motifs:
+    - GATAA    # GATA transcription factor
+    - CACGTG   # E-box (bHLH binding)
+    - CAGCTG   # Ets transcription factor
+  
+  # Test motif effects at different positions
+  position_testing:
+    enabled: true  # Set to false for faster analysis
+    # Positions as fractions of sequence length
+    positions:
+      - name: "first quarter"
+        fraction: 0.25
+      - name: "middle"
+        fraction: 0.5
+      - name: "third quarter"
+        fraction: 0.75
+
+# Test sequence generation
+sequence:
+  # Generate random sequence with embedded motifs
+  random_seed: 42
+  embed_motifs: true
+  
+  # Positions to embed GATA motifs (absolute positions)
+  gata_positions: [50000, 98000, 146000]
+  
+  # Positions to embed E-box motifs (absolute positions)
+  ebox_positions: [60000, 110000, 160000]
