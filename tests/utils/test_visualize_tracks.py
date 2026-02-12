@@ -2,7 +2,6 @@
 
 import matplotlib.pyplot as plt
 import numpy as np
-import pytest
 
 from enhancerdesigner.utils.visualize_tracks import create_track_plot
 
