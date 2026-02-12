@@ -115,14 +115,14 @@ class EnformerFinetuningModule(L.LightningModule):
 
     def training_step(self, batch, batch_idx):
         loss, output, target, mask = process_finetune_batch(batch, self.model, self.loss_fn, self.device)
-        self.log("train/loss", loss, prog_bar=True, on_step=True, on_epoch=True, sync_dist=True)
+        self.log("train__loss", loss, prog_bar=True, on_step=True, on_epoch=True, sync_dist=True)
 
         # Calculate correlation
         corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
         for i, celltype_name in enumerate(self.target_names):
-            self.log(f"train/corr/{celltype_name}", corr[:, i].mean(), prog_bar=False, sync_dist=True)
+            self.log(f"train__corr/{celltype_name}", corr[:, i].mean(), prog_bar=False, sync_dist=True)
         self.log(
-            "train/corr",
+            "train__corr",
             corr.mean(),
             prog_bar=True,
             on_step=True,
@@ -134,13 +134,13 @@ class EnformerFinetuningModule(L.LightningModule):
 
     def validation_step(self, batch, batch_idx):
         loss, output, target, mask = process_finetune_batch(batch, self.model, self.loss_fn, self.device)
-        self.log("val/loss", loss, prog_bar=True, on_epoch=True, sync_dist=True)
+        self.log("val__loss", loss, prog_bar=True, on_epoch=True, sync_dist=True)
 
         # Calculate correlation
         corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
         for i, celltype_name in enumerate(self.target_names):
             self.log(
-                f"val/corr/{celltype_name}",
+                f"val__corr__{celltype_name}",
                 corr[:, i].mean(),
                 prog_bar=False,
                 on_step=False,
@@ -148,7 +148,7 @@ class EnformerFinetuningModule(L.LightningModule):
                 sync_dist=True,
             )
 
-        self.log("val/corr", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
+        self.log("val__corr", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
 
         return loss
 

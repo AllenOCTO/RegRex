@@ -374,9 +374,9 @@ class TestFinetuningIntegration:
         module.training_step(batch, batch_idx=0)
 
         # Check that expected metrics were logged
-        assert "train/loss" in logged_metrics
-        assert "train/corr" in logged_metrics
+        assert "train__loss" in logged_metrics
+        assert "train__corr" in logged_metrics
 
         # Check per-celltype correlations
         for track_name in ["track0", "track1", "track2"]:
-            assert f"train/corr/{track_name}" in logged_metrics
+            assert f"train__corr__{track_name}" in logged_metrics
