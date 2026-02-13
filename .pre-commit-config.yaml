@@ -43,6 +43,15 @@ repos:
         args: ['--fix']  # Auto-fix issues when possible
         exclude: '^LICENSE\.md$'  # Exclude LICENSE from linting
 
+  - repo: local
+    hooks:
+      - id: sync-copilot-instructions
+        name: Sync copilot instructions from AGENTS.md
+        entry: bash -c 'cp AGENTS.md .github/copilot-instructions.md'
+        language: system
+        files: ^AGENTS\.md$
+        stages: [pre-commit]
+
 # Configuration
 ci:
   autoupdate_schedule: monthly

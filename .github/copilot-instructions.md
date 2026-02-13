@@ -1,6 +1,8 @@
-# Project: Enhancer-Designer
+# Project context: Enhancer Designer
 
-See `AGENTS.md` at the repo root for technical conventions, directory structure, and coding standards.
+## What this is
+
+Modular codebase for training, evaluating, and running inference on sequence-to-function models (e.g., predicting regulatory activity from DNA sequence). Supports generative modeling of regulatory sequences (enhancer design) and training new generation models. Designed for experimentation: swap components (encoders, losses, data loaders) without rewriting the pipeline.
 
 Scientific goals include:
 
@@ -8,6 +10,65 @@ Scientific goals include:
 * Designing synthetic enhancers that have cell type specific activity
 * General framework for interpreting s2f models, focusing on sequence features that drive predictions
 * Multiple model architectures: CNNs, transformer-based models (Enformer, Borzoi, etc.), and generative models (LEDIDI, Diffusion, etc.)
+
+## Key technical goals
+
+* Modularity: components (models, data, training loops, evaluation) are interchangeable.
+* Reproducibility: every experiment must be fully reproducible from config.
+* Benchmarking: easy comparison of different model architectures and training strategies.
+
+## Stack
+
+* PyTorch + PyTorch Lightning
+* Hydra for config management
+* W&B for experiment tracking
+* pytest for testing
+* uv for environment management
+* ruff + pylint for linting
+* MkDocs for documentation
+
+## Directory structure
+
+```console
+enhancerdesigner/
+  models/        # Model architectures (Enformer)
+  data/          # Data loading, preprocessing, sequence providers
+  training/      # Callbacks, schedulers, metrics, batch utilities
+  generating/    # atm LEDIDI sequence generation and samplers but will be expanded to other generation methods
+  utils/         # Logger, sequence encoding, versioning
+conf/            # Experiment configs (YAML, Hydra)
+tests/           # Mirrors enhancerdesigner/ structure
+scripts/         # Utility scripts (zarr config generation, checkpoint inspection, etc.) to be cleaned up in the future
+data/            # Helper target files, enformer target metadata
+docs/            # MkDocs documentation site, currently a work in progress
+beaker/          # Beaker deployment configs and Docker image, to be moved to a separate repo in the future
+```
+
+## Conventions specific to this project
+
+* Sequences are stored as integer-encoded vectors, converted on the fly to one-hot: shape `(B, 4, L)` where B=batch, 4=nucleotides (ACGT), L=sequence length..
+* One-hot encoding: A=[1,0,0,0], C=[0,1,0,0], G=[0,0,1,0], T=[0,0,0,1], N=[0,0,0,0].
+* Model-specific input/output shapes (sequence length, bin count, number of tracks) are defined in each model's config and documented in its class docstring. Do not hardcode these values outside of configs.
+* All models must implement a common interface.
+* Configs are the single source of truth for experiment parameters. No magic numbers in code.
+* W&B metric keys use double underscores to separate groups: `train__loss`, `eval__corr__{track_name}`.
+* Use the project logger (`enhancerdesigner.utils.logger.setup_logger`), never `print`.
+* Every function addition or modification must include unit tests.
+
+## Gotchas
+
+* Whenever handling of models in training or finetuning changes, we need to carefully think whether checkpoints are still compatible. We should version checkpoints and include model architecture info in the checkpoint metadata. It is acceptable to make breaking changes, especially when fixing bugs, but we should make a note of it in the release notes and update the checkpoint version accordingly.
+
+## How to run
+
+```bash
+uv run pytest                              # run tests
+uv run python enhancerdesigner/train.py    # run training, defaults to conf/config_train.yaml
+uv run python enhancerdesigner/generate.py # run evaluation, defaults to conf/config_generate.yaml
+uv run python enhancerdesigner/finetune.py # run fine-tuning, defaults to conf/config_finetune.yaml
+# Hydra overrides can be appended to any command above, e.g.:
+#   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
+```
 
 ## Documentation policy
 
