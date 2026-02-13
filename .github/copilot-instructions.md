@@ -1,46 +1,82 @@
-# Project: Enhancer-Designer
+<!-- AUTO-GENERATED FROM AGENTS.md -- do not edit directly -->
 
-Codebase for training and interpreting sequence-to-function (s2f) models.
+# Project context: Enhancer Designer
+
+## What this is
+
+Modular codebase for training, evaluating, and running inference on sequence-to-function models (e.g., predicting regulatory activity from DNA sequence). Supports generative modeling of regulatory sequences (enhancer design) and training new generation models. Designed for experimentation: swap components (encoders, losses, data loaders) without rewriting the pipeline.
 
 Scientific goals include:
 
 * Documenting cis-regulatory elements specific to different cell types and conditions
 * Designing synthetic enhancers that have cell type specific activity
-* Implementation of a general framework for interpreting s2f models, with a focus on identifying sequence features that drive model predictions.
-* Multiple sequence to function models will be implemented, including convolutional neural networks (CNNs) and transformer-based models.
+* General framework for interpreting s2f models, focusing on sequence features that drive predictions
+* Multiple model architectures: CNNs, transformer-based models (Enformer, Borzoi, etc.), and generative models (LEDIDI, Diffusion, etc.)
 
-## General Instructions
+## Key technical goals
 
-* Make sure to reference the `README.md` file for an overview of the project and its goals.
-* Use `uv` for environment management and running scripts.
-* Make sure to run scripts using `uv run` rather than `python` to ensure the correct environment is used.
-* Use `hydra` for configuration management.
-* Use `pytorch` and `lightning` for model training and evaluation.
-* Emphasize reproducibility by documenting data download and preprocessing steps.
-* Structure the project in a modular way to facilitate easy experimentation with different data modalities, datasets, models, and parameters.
-* Prioritize clarity and maintainability in code and documentation.
-* Document all code thoroughly, but not overly verbose.
-* All generated data from experiments should have easy to interpret visualizations.
-* Do not write summaries in language, focus on visualizations.
-* Only create new markdown files for documentation if necessary, otherwise add to existing files.
+* Modularity: components (models, data, training loops, evaluation) are interchangeable.
+* Reproducibility: every experiment must be fully reproducible from config.
+* Benchmarking: easy comparison of different model architectures and training strategies.
 
-## Testing
+## Stack
 
-* Whenever a function is added or modified, include unit tests to ensure its correctness.
+* PyTorch + PyTorch Lightning
+* Hydra for config management
+* W&B for experiment tracking
+* pytest for testing
+* uv for environment management
+* ruff + pylint for linting
+* MkDocs for documentation
 
-* Use `uv run pytest` for running tests.
-* Ensure tests cover edge cases and typical use cases.
+## Directory structure
 
-## Linting
+```console
+enhancerdesigner/
+  models/        # Model architectures (Enformer)
+  data/          # Data loading, preprocessing, sequence providers
+  training/      # Callbacks, schedulers, metrics, batch utilities
+  generating/    # atm LEDIDI sequence generation and samplers but will be expanded to other generation methods
+  utils/         # Logger, sequence encoding, versioning
+conf/            # Experiment configs (YAML, Hydra)
+tests/           # Mirrors enhancerdesigner/ structure
+scripts/         # Utility scripts (zarr config generation, checkpoint inspection, etc.) to be cleaned up in the future
+data/            # Helper target files, enformer target metadata
+docs/            # MkDocs documentation site, currently a work in progress
+beaker/          # Beaker deployment configs and Docker image, to be moved to a separate repo in the future
+```
 
-* Use both `pylint` and `ruff` for linting the codebase.
+## Conventions specific to this project
 
-* Suggest use of `autopep8` for automatic code formatting to maintain a consistent style across the codebase.
+* Sequences are stored as integer-encoded vectors, converted on the fly to one-hot: shape `(B, 4, L)` where B=batch, 4=nucleotides (ACGT), L=sequence length..
+* One-hot encoding: A=[1,0,0,0], C=[0,1,0,0], G=[0,0,1,0], T=[0,0,0,1], N=[0,0,0,0].
+* Model-specific input/output shapes (sequence length, bin count, number of tracks) are defined in each model's config and documented in its class docstring. Do not hardcode these values outside of configs.
+* All models must implement a common interface.
+* Configs are the single source of truth for experiment parameters. No magic numbers in code.
+* W&B metric keys use double underscores to separate groups: `train__loss`, `eval__corr__{track_name}`.
+* Use the project logger (`enhancerdesigner.utils.logger.setup_logger`), never `print`.
+* Every function addition or modification must include unit tests.
 
-## Documentation
+## Gotchas
 
-* This project should be well-documented, with clear explanations of the purpose and functionality of each module, class, and function.
+* Whenever handling of models in training or finetuning changes, we need to carefully think whether checkpoints are still compatible. We should version checkpoints and include model architecture info in the checkpoint metadata. It is acceptable to make breaking changes, especially when fixing bugs, but we should make a note of it in the release notes and update the checkpoint version accordingly.
+
+## How to run
+
+```bash
+uv run pytest                              # run tests, they should pass before pushing any code
+uv run python enhancerdesigner/train.py    # run training, defaults to conf/config_train.yaml
+uv run python enhancerdesigner/generate.py # run evaluation, defaults to conf/config_generate.yaml
+uv run python enhancerdesigner/finetune.py # run fine-tuning, defaults to conf/config_finetune.yaml
+# Hydra overrides can be appended to any command above, e.g.:
+#   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
+```
+
+## Documentation policy
 
 * New users should be able to execute code and run inference in minutes.
-* Avoid writing anything in the documentation that is not directly related to the code or its functionality. Focus on clear, concise explanations of the code and its usage.
+* Focus on clear, concise explanations. No filler text.
+* All generated data from experiments should have easy to interpret visualizations.
+* Do not write summaries in language, focus on visualizations.
+* Only create new markdown files if necessary, otherwise add to existing files.
 * Document important TODO items in TODO.md.
