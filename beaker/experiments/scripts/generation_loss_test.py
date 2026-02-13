@@ -7,12 +7,15 @@ from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
+which_one = "aipl"
+which_one = "brain"
 # Configuration
-base_command = "uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_aipl model=enformer_pretrained generator.ledidi_params.batch_size=8"
+base_command = f"uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_{which_one} model=enformer_pretrained generator.ledidi_params.batch_size=8"
 
 # Parameter combinations to test
 l_values = [0.01, 0.05, 0.1]
-lr_values = [0.01, 0.05, 0.1]
+l_values = [0]
+lr_values = [0.001, 0.01, 0.05, 0.1]
 
 # Loss configurations
 loss_configs = [
@@ -23,7 +26,7 @@ loss_configs = [
     {"loss": "mse", "delta": None},
 ]
 
-description = "(AIPL) Testing generation output loss and more."
+description = f"({which_one.upper()}) Testing generation output loss and more."
 gpu_count = 1
 timeout = "48h0m0s"
 
@@ -68,7 +71,7 @@ for loss_config in loss_configs:
             f"loss@generator.ledidi_params.output_loss={loss} "
             f"generator.ledidi_params.l={l_val} "
             f"generator.ledidi_params.lr={lr_val} "
-            f"name={task_name}"
+            f"name={which_one}_{task_name}"
         )
 
         # Add delta parameter for huber loss
@@ -90,7 +93,9 @@ for loss_config in loss_configs:
 template["tasks"] = tasks
 
 # Save the populated YAML
-output_path = Path("/home/kasia/github/enhancer-designer/beaker/experiments/generation_loss_experiment.yaml")
+output_path = Path(
+    f"/home/kasia/github/enhancer-designer/beaker/experiments/generation_loss_experiment_{which_one}.yaml"
+)
 output_path.parent.mkdir(parents=True, exist_ok=True)
 
 with open(output_path, "w") as f:

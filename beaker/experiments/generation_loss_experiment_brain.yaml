@@ -1,8 +1,8 @@
 version: v2
-description: (Brain) Testing generation output loss and more.
+description: (BRAIN) Testing generation output loss and more.
 budget: ai1/octo.ai
 tasks:
-- name: gen_loss_poisson_l0.01_lr0.01
+- name: gen_loss_poisson_l0_lr0.001
   image:
     beaker: kasia/base
   envVars:
@@ -62,7 +62,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.01 name=gen_loss_poisson_l0.01_lr0.01
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0 generator.ledidi_params.lr=0.001 name=brain_gen_loss_poisson_l0_lr0.001
   datasets:
   - mountPath: /output
     source:
@@ -80,7 +80,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_poisson_l0.01_lr0.05
+- name: gen_loss_poisson_l0_lr0.01
   image:
     beaker: kasia/base
   envVars:
@@ -140,7 +140,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.05 name=gen_loss_poisson_l0.01_lr0.05
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0 generator.ledidi_params.lr=0.01 name=brain_gen_loss_poisson_l0_lr0.01
   datasets:
   - mountPath: /output
     source:
@@ -158,7 +158,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_poisson_l0.01_lr0.1
+- name: gen_loss_poisson_l0_lr0.05
   image:
     beaker: kasia/base
   envVars:
@@ -218,7 +218,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.1 name=gen_loss_poisson_l0.01_lr0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0 generator.ledidi_params.lr=0.05 name=brain_gen_loss_poisson_l0_lr0.05
   datasets:
   - mountPath: /output
     source:
@@ -236,7 +236,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_poisson_l0.05_lr0.01
+- name: gen_loss_poisson_l0_lr0.1
   image:
     beaker: kasia/base
   envVars:
@@ -296,7 +296,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.01 name=gen_loss_poisson_l0.05_lr0.01
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0 generator.ledidi_params.lr=0.1 name=brain_gen_loss_poisson_l0_lr0.1
   datasets:
   - mountPath: /output
     source:
@@ -314,7 +314,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_poisson_l0.05_lr0.05
+- name: gen_loss_huber_delta0.1_l0_lr0.001
   image:
     beaker: kasia/base
   envVars:
@@ -374,7 +374,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.05 name=gen_loss_poisson_l0.05_lr0.05
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.001 name=brain_gen_loss_huber_delta0.1_l0_lr0.001 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
@@ -392,7 +392,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_poisson_l0.05_lr0.1
+- name: gen_loss_huber_delta0.1_l0_lr0.01
   image:
     beaker: kasia/base
   envVars:
@@ -452,7 +452,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.1 name=gen_loss_poisson_l0.05_lr0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.01 name=brain_gen_loss_huber_delta0.1_l0_lr0.01 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
@@ -470,7 +470,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_poisson_l0.1_lr0.01
+- name: gen_loss_huber_delta0.1_l0_lr0.05
   image:
     beaker: kasia/base
   envVars:
@@ -530,7 +530,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.01 name=gen_loss_poisson_l0.1_lr0.01
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.05 name=brain_gen_loss_huber_delta0.1_l0_lr0.05 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
@@ -548,7 +548,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_poisson_l0.1_lr0.05
+- name: gen_loss_huber_delta0.1_l0_lr0.1
   image:
     beaker: kasia/base
   envVars:
@@ -608,7 +608,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.05 name=gen_loss_poisson_l0.1_lr0.05
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.1 name=brain_gen_loss_huber_delta0.1_l0_lr0.1 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
@@ -626,7 +626,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_poisson_l0.1_lr0.1
+- name: gen_loss_huber_delta1.0_l0_lr0.001
   image:
     beaker: kasia/base
   envVars:
@@ -686,7 +686,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.1 name=gen_loss_poisson_l0.1_lr0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.001 name=brain_gen_loss_huber_delta1.0_l0_lr0.001 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
@@ -704,7 +704,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_huber_delta0.1_l0.01_lr0.01
+- name: gen_loss_huber_delta1.0_l0_lr0.01
   image:
     beaker: kasia/base
   envVars:
@@ -764,7 +764,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta0.1_l0.01_lr0.01 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.01 name=brain_gen_loss_huber_delta1.0_l0_lr0.01 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
@@ -782,7 +782,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_huber_delta0.1_l0.01_lr0.05
+- name: gen_loss_huber_delta1.0_l0_lr0.05
   image:
     beaker: kasia/base
   envVars:
@@ -842,7 +842,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta0.1_l0.01_lr0.05 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.05 name=brain_gen_loss_huber_delta1.0_l0_lr0.05 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
@@ -860,7 +860,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_huber_delta0.1_l0.01_lr0.1
+- name: gen_loss_huber_delta1.0_l0_lr0.1
   image:
     beaker: kasia/base
   envVars:
@@ -920,7 +920,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta0.1_l0.01_lr0.1 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.1 name=brain_gen_loss_huber_delta1.0_l0_lr0.1 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
@@ -938,7 +938,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_huber_delta0.1_l0.05_lr0.01
+- name: gen_loss_huber_delta10_l0_lr0.001
   image:
     beaker: kasia/base
   envVars:
@@ -998,7 +998,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta0.1_l0.05_lr0.01 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.001 name=brain_gen_loss_huber_delta10_l0_lr0.001 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
@@ -1016,7 +1016,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_huber_delta0.1_l0.05_lr0.05
+- name: gen_loss_huber_delta10_l0_lr0.01
   image:
     beaker: kasia/base
   envVars:
@@ -1076,7 +1076,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta0.1_l0.05_lr0.05 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.01 name=brain_gen_loss_huber_delta10_l0_lr0.01 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
@@ -1094,7 +1094,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_huber_delta0.1_l0.05_lr0.1
+- name: gen_loss_huber_delta10_l0_lr0.05
   image:
     beaker: kasia/base
   envVars:
@@ -1154,7 +1154,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta0.1_l0.05_lr0.1 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.05 name=brain_gen_loss_huber_delta10_l0_lr0.05 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
@@ -1172,7 +1172,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_huber_delta0.1_l0.1_lr0.01
+- name: gen_loss_huber_delta10_l0_lr0.1
   image:
     beaker: kasia/base
   envVars:
@@ -1232,7 +1232,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta0.1_l0.1_lr0.01 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.1 name=brain_gen_loss_huber_delta10_l0_lr0.1 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
@@ -1250,7 +1250,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_huber_delta0.1_l0.1_lr0.05
+- name: gen_loss_mse_l0_lr0.001
   image:
     beaker: kasia/base
   envVars:
@@ -1310,7 +1310,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta0.1_l0.1_lr0.05 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0 generator.ledidi_params.lr=0.001 name=brain_gen_loss_mse_l0_lr0.001
   datasets:
   - mountPath: /output
     source:
@@ -1328,7 +1328,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_huber_delta0.1_l0.1_lr0.1
+- name: gen_loss_mse_l0_lr0.01
   image:
     beaker: kasia/base
   envVars:
@@ -1388,7 +1388,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta0.1_l0.1_lr0.1 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0 generator.ledidi_params.lr=0.01 name=brain_gen_loss_mse_l0_lr0.01
   datasets:
   - mountPath: /output
     source:
@@ -1406,7 +1406,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_huber_delta1.0_l0.01_lr0.01
+- name: gen_loss_mse_l0_lr0.05
   image:
     beaker: kasia/base
   envVars:
@@ -1466,7 +1466,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta1.0_l0.01_lr0.01 generator.ledidi_params.output_loss.delta=1.0
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0 generator.ledidi_params.lr=0.05 name=brain_gen_loss_mse_l0_lr0.05
   datasets:
   - mountPath: /output
     source:
@@ -1484,7 +1484,7 @@ tasks:
   constraints:
     cluster: [ai1/octo.ai-aws-p5en]
   timeout: 48h0m0s
-- name: gen_loss_huber_delta1.0_l0.01_lr0.05
+- name: gen_loss_mse_l0_lr0.1
   image:
     beaker: kasia/base
   envVars:
@@ -1544,1957 +1544,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta1.0_l0.01_lr0.05 generator.ledidi_params.output_loss.delta=1.0
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta1.0_l0.01_lr0.1
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta1.0_l0.01_lr0.1 generator.ledidi_params.output_loss.delta=1.0
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta1.0_l0.05_lr0.01
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta1.0_l0.05_lr0.01 generator.ledidi_params.output_loss.delta=1.0
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta1.0_l0.05_lr0.05
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta1.0_l0.05_lr0.05 generator.ledidi_params.output_loss.delta=1.0
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta1.0_l0.05_lr0.1
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta1.0_l0.05_lr0.1 generator.ledidi_params.output_loss.delta=1.0
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta1.0_l0.1_lr0.01
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta1.0_l0.1_lr0.01 generator.ledidi_params.output_loss.delta=1.0
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta1.0_l0.1_lr0.05
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta1.0_l0.1_lr0.05 generator.ledidi_params.output_loss.delta=1.0
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta1.0_l0.1_lr0.1
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta1.0_l0.1_lr0.1 generator.ledidi_params.output_loss.delta=1.0
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta10_l0.01_lr0.01
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta10_l0.01_lr0.01 generator.ledidi_params.output_loss.delta=10
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta10_l0.01_lr0.05
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta10_l0.01_lr0.05 generator.ledidi_params.output_loss.delta=10
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta10_l0.01_lr0.1
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta10_l0.01_lr0.1 generator.ledidi_params.output_loss.delta=10
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta10_l0.05_lr0.01
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta10_l0.05_lr0.01 generator.ledidi_params.output_loss.delta=10
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta10_l0.05_lr0.05
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta10_l0.05_lr0.05 generator.ledidi_params.output_loss.delta=10
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta10_l0.05_lr0.1
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta10_l0.05_lr0.1 generator.ledidi_params.output_loss.delta=10
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta10_l0.1_lr0.01
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.01 name=gen_loss_huber_delta10_l0.1_lr0.01 generator.ledidi_params.output_loss.delta=10
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta10_l0.1_lr0.05
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.05 name=gen_loss_huber_delta10_l0.1_lr0.05 generator.ledidi_params.output_loss.delta=10
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_huber_delta10_l0.1_lr0.1
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.1 name=gen_loss_huber_delta10_l0.1_lr0.1 generator.ledidi_params.output_loss.delta=10
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_mse_l0.01_lr0.01
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.01 name=gen_loss_mse_l0.01_lr0.01
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_mse_l0.01_lr0.05
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.05 name=gen_loss_mse_l0.01_lr0.05
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_mse_l0.01_lr0.1
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.01 generator.ledidi_params.lr=0.1 name=gen_loss_mse_l0.01_lr0.1
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_mse_l0.05_lr0.01
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.01 name=gen_loss_mse_l0.05_lr0.01
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_mse_l0.05_lr0.05
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.05 name=gen_loss_mse_l0.05_lr0.05
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_mse_l0.05_lr0.1
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.05 generator.ledidi_params.lr=0.1 name=gen_loss_mse_l0.05_lr0.1
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_mse_l0.1_lr0.01
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.01 name=gen_loss_mse_l0.1_lr0.01
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_mse_l0.1_lr0.05
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.05 name=gen_loss_mse_l0.1_lr0.05
-  datasets:
-  - mountPath: /output
-    source:
-      hostPath: /data/kasia/generation/experiments
-  - mountPath: /data
-    source:
-      hostPath: /data/
-  result:
-    path: ""
-  resources:
-    gpuCount: 1
-  context:
-    priority: normal
-    preemptible: true
-  constraints:
-    cluster: [ai1/octo.ai-aws-p5en]
-  timeout: 48h0m0s
-- name: gen_loss_mse_l0.1_lr0.1
-  image:
-    beaker: kasia/base
-  envVars:
-  - name: WANDB_API_KEY
-    secret: KASIA_WANDB
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-  command: [bash, -c]
-  arguments:
-  - |
-    # where am i?
-    echo -e "\n=== Current Directory ==="
-    pwd
-
-    # Basic system info
-    echo -e "\n=== System Info ==="
-    echo "Host: $(hostname) | $(uname -sr)"
-    echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
-
-    # Configure environment variables
-    export HYDRA_FULL_ERROR=1
-
-    # Update codebase
-    mkdir -p /work
-    # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-    # with `oauth2:`` before the token?
-    git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-    cd /work/enhancer-designer
-    git fetch origin
-    git checkout feat/gen_custom
-
-    # Save commit info
-    echo -e "\n=== Code Version ==="
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse HEAD)"
-    echo "Date: $(git log -1 --format=%cd)"
-
-    # Quick verification
-    echo -e "\n=== GPU Verification ==="
-    echo "GPU Status:"
-    nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
-
-    # Installing the necessary packages
-    echo -e "\n=== Package Installation ==="
-    uv sync
-
-    # check if torch installed correctly with GPU support
-    echo -e "\n=== Torch Verification ==="
-    uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
-
-    # Login to W&B
-    uv run wandb login --relogin ${WANDB_API_KEY}
-
-    # Finish setup
-    echo -e "\nDiagnostics complete - $(date)"
-
-    # Run the training script
-    echo "Starting training..."
-    export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0.1 generator.ledidi_params.lr=0.1 name=gen_loss_mse_l0.1_lr0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0 generator.ledidi_params.lr=0.1 name=brain_gen_loss_mse_l0_lr0.1
   datasets:
   - mountPath: /output
     source:
