@@ -12,9 +12,9 @@ from typing import Any
 
 import numpy as np
 import torch
-import wandb
 from ledidi import Ledidi
 
+import wandb
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.track_utils import (
     create_target_vector,
@@ -334,14 +334,20 @@ class EnformerOracleWithPadding(torch.nn.Module):
 
         # Get model specifications
         if not hasattr(enformer, "input_length"):
-            # TODO: bad code, this should be taken from model config/obj!
+            from enhancerdesigner.models.enformer import (
+                ENFORMER_DEFAULT_BIN_SIZE,
+                ENFORMER_DEFAULT_INPUT_LENGTH,
+                ENFORMER_DEFAULT_OUTPUT_BINS,
+            )
+
             logger.warning(
                 "Model does not expose input_length, bin_size, output_bins properties. "
-                "Using default Enformer values (196608, 128, 896)."
+                f"Using default Enformer values ({ENFORMER_DEFAULT_INPUT_LENGTH}, "
+                f"{ENFORMER_DEFAULT_BIN_SIZE}, {ENFORMER_DEFAULT_OUTPUT_BINS})."
             )
-            model_input_length = 196_608
-            model_bin_size = 128
-            model_output_bins = 896
+            model_input_length = ENFORMER_DEFAULT_INPUT_LENGTH
+            model_bin_size = ENFORMER_DEFAULT_BIN_SIZE
+            model_output_bins = ENFORMER_DEFAULT_OUTPUT_BINS
         else:
             model_input_length = enformer.input_length
             model_bin_size = enformer.bin_size
