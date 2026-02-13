@@ -12,9 +12,9 @@ from typing import Any
 
 import numpy as np
 import torch
-import wandb
 from ledidi import Ledidi
 
+import wandb
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.track_utils import (
     create_target_vector,
