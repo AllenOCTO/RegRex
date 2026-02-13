@@ -1,3 +1,5 @@
+<!-- AUTO-GENERATED FROM AGENTS.md -- do not edit directly -->
+
 # Project context: Enhancer Designer
 
 ## What this is
@@ -62,7 +64,7 @@ beaker/          # Beaker deployment configs and Docker image, to be moved to a 
 ## How to run
 
 ```bash
-uv run pytest                              # run tests
+uv run pytest                              # run tests, they should pass before pushing any code
 uv run python enhancerdesigner/train.py    # run training, defaults to conf/config_train.yaml
 uv run python enhancerdesigner/generate.py # run evaluation, defaults to conf/config_generate.yaml
 uv run python enhancerdesigner/finetune.py # run fine-tuning, defaults to conf/config_finetune.yaml

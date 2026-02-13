@@ -47,7 +47,7 @@ repos:
     hooks:
       - id: sync-copilot-instructions
         name: Sync copilot instructions from AGENTS.md
-        entry: bash -c 'cp AGENTS.md .github/copilot-instructions.md'
+        entry: bash -c 'printf "<!-- AUTO-GENERATED FROM AGENTS.md -- do not edit directly -->\n\n" > .github/copilot-instructions.md && cat AGENTS.md >> .github/copilot-instructions.md'
         language: system
         files: ^AGENTS\.md$
         stages: [pre-commit]
