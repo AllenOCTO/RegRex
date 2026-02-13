@@ -459,12 +459,16 @@ def create_model(
 def load_enformer_from_lightning_checkpoint(
     checkpoint_path: str | Path,
     map_location: str | None = None,
-) -> "EnformerWrapper":
+) -> torch.nn.Module:
     """
     Load Enformer model from a Lightning checkpoint (.ckpt file).
 
-    This function loads the EnformerLightningModule and extracts the underlying
-    EnformerWrapper model for use in generation/inference.
+    This function loads the EnformerLightningModule or EnformerFinetuningModule
+    and extracts the underlying model for use in generation/inference.
+
+    For retrained models, returns an EnformerWrapper (already has target_names).
+    For finetuned models, returns a HeadAdapterWrapper with target_names and
+    model spec attributes propagated from the Lightning module.
 
     Args:
         checkpoint_path: Path to the Lightning .ckpt file
@@ -472,7 +476,7 @@ def load_enformer_from_lightning_checkpoint(
                      If None, loads to same device as when saved.
 
     Returns:
-        EnformerWrapper instance with loaded weights
+        Model instance (EnformerWrapper or HeadAdapterWrapper) with loaded weights
 
     Example:
         >>> model = load_enformer_from_lightning_checkpoint("path/to/checkpoint.ckpt")
@@ -504,12 +508,28 @@ def load_enformer_from_lightning_checkpoint(
     # Load the state dict
     lightning_module.load_state_dict(checkpoint["state_dict"])
 
-    # Extract the EnformerWrapper model
+    # Extract the underlying model
     model = lightning_module.model
     model.eval()
 
+    # Propagate metadata from the Lightning module to the model when missing.
+    # This is needed for finetuned models where the inner model is a
+    # HeadAdapterWrapper (third-party) that doesn't carry target_names or
+    # model spec attributes, but the Lightning module stores them.
+    if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
+        model.target_names = lightning_module.target_names
+        logger.info(f"  Propagated target_names ({len(model.target_names)} tracks) to model")
+
+    # Set standard Enformer model specs on models that don't expose them,
+    # so downstream consumers (e.g., EnformerOracleWithPadding) don't need
+    # to fall back to hardcoded defaults with warnings.
+    if not hasattr(model, "input_length"):
+        model.input_length = 196_608
+        model.bin_size = 128
+        model.output_bins = 896
+        logger.info("  Set default Enformer model specs (input_length=196608, bin_size=128, output_bins=896)")
+
     logger.info("Successfully loaded model from Lightning checkpoint")
     logger.info(f"  Model type: {type(model).__name__}")
-    # logger.info(f"  Output heads: {model.output_heads}")
 
     return model

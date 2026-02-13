@@ -649,3 +649,68 @@ class TestOracleRealExecution:
             elif reduce_mode == "sum":
                 # Sum over 16 bins (2048/128)
                 assert torch.allclose(y, torch.tensor([[48.0]]), atol=1e-5)
+
+
+class TestPrepareTargetFromNames:
+    """Test _prepare_target_from_names with different model types."""
+
+    def _make_generator(self, model, track_targets):
+        """Helper to create a LedidiGenerator with track name-based config."""
+        provider = RandomSequenceProvider(length=2048)
+        target_config = {
+            "track_targets": track_targets,
+            "sparsity_mode": "zero",
+            "default_value": 0.0,
+            "fuzzy_match": False,
+            "species": "human",
+            "reduce": "mean",
+        }
+        return LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
+
+    def test_flat_list_target_names(self):
+        """Test with flat list target_names (finetuned model style)."""
+        model = MockEnformer()
+        model.target_names = ["track_A", "track_B", "track_C"]
+
+        generator = self._make_generator(model, {"track_B": 5.0})
+        target_tracks, y_bar, metadata = generator._prepare_target_from_names(torch.device("cpu"))
+
+        # sparsity_mode="zero" returns all tracks
+        assert target_tracks == [0, 1, 2]
+        assert y_bar.shape[0] == 1  # batch dim
+        assert y_bar.shape[1] == 3  # all 3 tracks
+        assert metadata["n_specified_tracks"] == 1
+        assert metadata["track_indices"] == [1]  # track_B is at index 1
+
+    def test_dict_target_names(self):
+        """Test with dict target_names (pretrained/retrained model style)."""
+        model = MockEnformer()
+        model.target_names = {"human": ["track_X", "track_Y"], "mouse": ["track_Z"]}
+
+        generator = self._make_generator(model, {"track_Y": 3.0})
+        target_tracks, y_bar, metadata = generator._prepare_target_from_names(torch.device("cpu"))
+
+        # sparsity_mode="zero" returns all tracks for the species
+        assert target_tracks == [0, 1]
+        assert y_bar.shape[0] == 1
+        assert y_bar.shape[1] == 2  # 2 human tracks
+        assert metadata["track_indices"] == [1]  # track_Y is at index 1
+
+    def test_missing_target_names_raises(self):
+        """Test that model without target_names raises ValueError."""
+        model = MockEnformer()
+        # MockEnformer does not have target_names
+
+        generator = self._make_generator(model, {"some_track": 1.0})
+        with pytest.raises(ValueError, match="target_names"):
+            generator._prepare_target_from_names(torch.device("cpu"))
+
+    def test_wrong_species_raises(self):
+        """Test that specifying a missing species raises ValueError."""
+        model = MockEnformer()
+        model.target_names = {"mouse": ["track_Z"]}
+
+        generator = self._make_generator(model, {"track_Z": 1.0})
+        # target_config has species="human" but model only has "mouse"
+        with pytest.raises(ValueError, match="human"):
+            generator._prepare_target_from_names(torch.device("cpu"))
