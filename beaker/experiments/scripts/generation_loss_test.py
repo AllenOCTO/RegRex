@@ -9,8 +9,10 @@ logger = setup_logger(__name__)
 
 which_one = "aipl"
 which_one = "brain"
+
+enformers = {"aipl": "enformer_pretrained", "brain": "enformer_from_checkpoint"}
 # Configuration
-base_command = f"uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_{which_one} model=enformer_pretrained generator.ledidi_params.batch_size=8"
+base_command = f"uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_{which_one} model={enformers[which_one]} generator.ledidi_params.batch_size=8"
 
 # Parameter combinations to test
 l_values = [0.01, 0.05, 0.1]

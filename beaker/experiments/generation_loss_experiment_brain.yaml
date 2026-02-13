@@ -62,7 +62,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0 generator.ledidi_params.lr=0.001 name=brain_gen_loss_poisson_l0_lr0.001
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0 generator.ledidi_params.lr=0.001 name=brain_gen_loss_poisson_l0_lr0.001
   datasets:
   - mountPath: /output
     source:
@@ -140,7 +140,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0 generator.ledidi_params.lr=0.01 name=brain_gen_loss_poisson_l0_lr0.01
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0 generator.ledidi_params.lr=0.01 name=brain_gen_loss_poisson_l0_lr0.01
   datasets:
   - mountPath: /output
     source:
@@ -218,7 +218,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0 generator.ledidi_params.lr=0.05 name=brain_gen_loss_poisson_l0_lr0.05
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0 generator.ledidi_params.lr=0.05 name=brain_gen_loss_poisson_l0_lr0.05
   datasets:
   - mountPath: /output
     source:
@@ -296,7 +296,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0 generator.ledidi_params.lr=0.1 name=brain_gen_loss_poisson_l0_lr0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=poisson generator.ledidi_params.l=0 generator.ledidi_params.lr=0.1 name=brain_gen_loss_poisson_l0_lr0.1
   datasets:
   - mountPath: /output
     source:
@@ -374,7 +374,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.001 name=brain_gen_loss_huber_delta0.1_l0_lr0.001 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.001 name=brain_gen_loss_huber_delta0.1_l0_lr0.001 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
@@ -452,7 +452,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.01 name=brain_gen_loss_huber_delta0.1_l0_lr0.01 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.01 name=brain_gen_loss_huber_delta0.1_l0_lr0.01 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
@@ -530,7 +530,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.05 name=brain_gen_loss_huber_delta0.1_l0_lr0.05 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.05 name=brain_gen_loss_huber_delta0.1_l0_lr0.05 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
@@ -608,7 +608,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.1 name=brain_gen_loss_huber_delta0.1_l0_lr0.1 generator.ledidi_params.output_loss.delta=0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.1 name=brain_gen_loss_huber_delta0.1_l0_lr0.1 generator.ledidi_params.output_loss.delta=0.1
   datasets:
   - mountPath: /output
     source:
@@ -686,7 +686,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.001 name=brain_gen_loss_huber_delta1.0_l0_lr0.001 generator.ledidi_params.output_loss.delta=1.0
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.001 name=brain_gen_loss_huber_delta1.0_l0_lr0.001 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
@@ -764,7 +764,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.01 name=brain_gen_loss_huber_delta1.0_l0_lr0.01 generator.ledidi_params.output_loss.delta=1.0
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.01 name=brain_gen_loss_huber_delta1.0_l0_lr0.01 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
@@ -842,7 +842,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.05 name=brain_gen_loss_huber_delta1.0_l0_lr0.05 generator.ledidi_params.output_loss.delta=1.0
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.05 name=brain_gen_loss_huber_delta1.0_l0_lr0.05 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
@@ -920,7 +920,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.1 name=brain_gen_loss_huber_delta1.0_l0_lr0.1 generator.ledidi_params.output_loss.delta=1.0
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.1 name=brain_gen_loss_huber_delta1.0_l0_lr0.1 generator.ledidi_params.output_loss.delta=1.0
   datasets:
   - mountPath: /output
     source:
@@ -998,7 +998,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.001 name=brain_gen_loss_huber_delta10_l0_lr0.001 generator.ledidi_params.output_loss.delta=10
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.001 name=brain_gen_loss_huber_delta10_l0_lr0.001 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
@@ -1076,7 +1076,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.01 name=brain_gen_loss_huber_delta10_l0_lr0.01 generator.ledidi_params.output_loss.delta=10
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.01 name=brain_gen_loss_huber_delta10_l0_lr0.01 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
@@ -1154,7 +1154,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.05 name=brain_gen_loss_huber_delta10_l0_lr0.05 generator.ledidi_params.output_loss.delta=10
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.05 name=brain_gen_loss_huber_delta10_l0_lr0.05 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
@@ -1232,7 +1232,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.1 name=brain_gen_loss_huber_delta10_l0_lr0.1 generator.ledidi_params.output_loss.delta=10
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=huber generator.ledidi_params.l=0 generator.ledidi_params.lr=0.1 name=brain_gen_loss_huber_delta10_l0_lr0.1 generator.ledidi_params.output_loss.delta=10
   datasets:
   - mountPath: /output
     source:
@@ -1310,7 +1310,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0 generator.ledidi_params.lr=0.001 name=brain_gen_loss_mse_l0_lr0.001
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0 generator.ledidi_params.lr=0.001 name=brain_gen_loss_mse_l0_lr0.001
   datasets:
   - mountPath: /output
     source:
@@ -1388,7 +1388,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0 generator.ledidi_params.lr=0.01 name=brain_gen_loss_mse_l0_lr0.01
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0 generator.ledidi_params.lr=0.01 name=brain_gen_loss_mse_l0_lr0.01
   datasets:
   - mountPath: /output
     source:
@@ -1466,7 +1466,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0 generator.ledidi_params.lr=0.05 name=brain_gen_loss_mse_l0_lr0.05
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0 generator.ledidi_params.lr=0.05 name=brain_gen_loss_mse_l0_lr0.05
   datasets:
   - mountPath: /output
     source:
@@ -1544,7 +1544,7 @@ tasks:
     # Run the training script
     echo "Starting training..."
     export HYDRA_OUTPUT_DIR=/output/
-    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_pretrained generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0 generator.ledidi_params.lr=0.1 name=brain_gen_loss_mse_l0_lr0.1
+    uv run python enhancerdesigner/generate.py logger.project=ledidi_exp generator=ledidi_brain model=enformer_from_checkpoint generator.ledidi_params.batch_size=8 loss@generator.ledidi_params.output_loss=mse generator.ledidi_params.l=0 generator.ledidi_params.lr=0.1 name=brain_gen_loss_mse_l0_lr0.1
   datasets:
   - mountPath: /output
     source:

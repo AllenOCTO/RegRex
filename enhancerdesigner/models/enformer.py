@@ -479,6 +479,7 @@ def load_enformer_from_lightning_checkpoint(
         >>> model.eval()
     """
     from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
+    from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
 
     checkpoint_path = Path(checkpoint_path)
 
@@ -494,8 +495,11 @@ def load_enformer_from_lightning_checkpoint(
     # Extract hyperparameters from checkpoint
     hyper_parameters = checkpoint.get("hyper_parameters", {})
 
-    # Create Lightning module with the saved hyperparameters
-    lightning_module = EnformerLightningModule(**hyper_parameters)
+    # check if finetuned or normal model:
+    if "pretrained_model_name" in hyper_parameters.get("model_config", {}).keys():
+        lightning_module = EnformerFinetuningModule(**hyper_parameters)
+    else:
+        lightning_module = EnformerLightningModule(**hyper_parameters)
 
     # Load the state dict
     lightning_module.load_state_dict(checkpoint["state_dict"])
@@ -506,6 +510,6 @@ def load_enformer_from_lightning_checkpoint(
 
     logger.info("Successfully loaded model from Lightning checkpoint")
     logger.info(f"  Model type: {type(model).__name__}")
-    logger.info(f"  Output heads: {model.output_heads}")
+    # logger.info(f"  Output heads: {model.output_heads}")
 
     return model
