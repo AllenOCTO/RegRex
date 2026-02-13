@@ -27,7 +27,7 @@ jobs:
         run: uv sync --only-group dev
 
       - name: Run pre-commit
-        run: uv run pre-commit run --all-files --verbose
+        run: uv run --no-sync pre-commit run --all-files --verbose
 
   mypy:
     runs-on: ubuntu-latest
