@@ -12,6 +12,12 @@ from unittest.mock import MagicMock, patch
 import torch
 import torch.nn as nn
 
+from enhancerdesigner.models.enformer import (
+    ENFORMER_DEFAULT_BIN_SIZE,
+    ENFORMER_DEFAULT_INPUT_LENGTH,
+    ENFORMER_DEFAULT_OUTPUT_BINS,
+)
+
 
 class FakeHeadAdapterWrapper(nn.Module):
     """Mimics enformer_pytorch.finetune.HeadAdapterWrapper without target_names."""
@@ -123,9 +129,9 @@ class TestCheckpointMetadataPropagation:
             ):
                 model = load_enformer_from_lightning_checkpoint("fake/path.ckpt")
 
-        assert model.input_length == 196_608
-        assert model.bin_size == 128
-        assert model.output_bins == 896
+        assert model.input_length == ENFORMER_DEFAULT_INPUT_LENGTH
+        assert model.bin_size == ENFORMER_DEFAULT_BIN_SIZE
+        assert model.output_bins == ENFORMER_DEFAULT_OUTPUT_BINS
 
     @patch("enhancerdesigner.models.enformer.torch.load")
     @patch("enhancerdesigner.models.enformer.Path")
@@ -137,7 +143,7 @@ class TestCheckpointMetadataPropagation:
 
         inner_model = MagicMock()
         inner_model.target_names = original_names
-        inner_model.input_length = 196_608
+        inner_model.input_length = ENFORMER_DEFAULT_INPUT_LENGTH
 
         fake_lightning = MagicMock()
         fake_lightning.model = inner_model

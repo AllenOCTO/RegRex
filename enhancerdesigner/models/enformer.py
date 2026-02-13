@@ -1,6 +1,4 @@
-"""
-Enformer wrapper for single-species training (Mode 1).
-"""
+"""Enformer wrapper for single-species training (Mode 1)."""
 
 from pathlib import Path
 
@@ -11,6 +9,13 @@ from enformer_pytorch import Enformer
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+# Canonical architecture specs for the published Enformer model.
+# Used as defaults when configs don't specify values explicitly.
+# All call sites should prefer config-provided values over these.
+ENFORMER_DEFAULT_INPUT_LENGTH: int = 196_608
+ENFORMER_DEFAULT_BIN_SIZE: int = 128
+ENFORMER_DEFAULT_OUTPUT_BINS: int = 896
 
 
 def load_pretrained_target_names(filepath: str | Path) -> list[str]:
@@ -91,8 +96,8 @@ class EnformerWrapper(nn.Module):
                 f"Add 'input_length: {self._input_length}' to model config."
             )
 
-        self._bin_size = bin_size if bin_size is not None else 128
-        self._output_bins = output_bins if output_bins is not None else 896
+        self._bin_size = bin_size if bin_size is not None else ENFORMER_DEFAULT_BIN_SIZE
+        self._output_bins = output_bins if output_bins is not None else ENFORMER_DEFAULT_OUTPUT_BINS
 
         # Validate consistency
         if input_length is not None and bin_size is not None:
@@ -294,6 +299,9 @@ class EnformerWrapper(nn.Module):
         model_name: str = "EleutherAI/enformer-official-rough",
         targets_dir: str | Path = None,
         use_tf_gamma: bool = True,
+        input_length: int = ENFORMER_DEFAULT_INPUT_LENGTH,
+        bin_size: int = ENFORMER_DEFAULT_BIN_SIZE,
+        output_bins: int = ENFORMER_DEFAULT_OUTPUT_BINS,
     ):
         """
         Load pretrained Enformer model with target names from HuggingFace.
@@ -303,6 +311,9 @@ class EnformerWrapper(nn.Module):
             targets_dir: Directory containing targets_human.txt and targets_mouse.txt.
                         If None, assumes data/ directory in repository root.
             use_tf_gamma: Whether to use TensorFlow gamma positions
+            input_length: Input sequence length in base pairs
+            bin_size: Base pairs per output bin
+            output_bins: Number of output bins
 
         Returns:
             EnformerWrapper instance with loaded pretrained weights
@@ -350,10 +361,10 @@ class EnformerWrapper(nn.Module):
         wrapper.is_single_head = len(enformer_model.output_heads) == 1
         wrapper.target_names = target_names
 
-        # Set fixed architecture specs for pretrained Enformer
-        wrapper._input_length = 196_608
-        wrapper._bin_size = 128
-        wrapper._output_bins = 896
+        # Set architecture specs from config (or defaults)
+        wrapper._input_length = input_length
+        wrapper._bin_size = bin_size
+        wrapper._output_bins = output_bins
 
         logger.debug("Successfully loaded pretrained Enformer")
         logger.debug(f"  Output heads: {list(wrapper.output_heads.keys())}")
@@ -459,6 +470,9 @@ def create_model(
 def load_enformer_from_lightning_checkpoint(
     checkpoint_path: str | Path,
     map_location: str | None = None,
+    input_length: int = ENFORMER_DEFAULT_INPUT_LENGTH,
+    bin_size: int = ENFORMER_DEFAULT_BIN_SIZE,
+    output_bins: int = ENFORMER_DEFAULT_OUTPUT_BINS,
 ) -> torch.nn.Module:
     """
     Load Enformer model from a Lightning checkpoint (.ckpt file).
@@ -474,6 +488,9 @@ def load_enformer_from_lightning_checkpoint(
         checkpoint_path: Path to the Lightning .ckpt file
         map_location: Device to load checkpoint onto (e.g., 'cpu', 'cuda:0').
                      If None, loads to same device as when saved.
+        input_length: Input sequence length in base pairs
+        bin_size: Base pairs per output bin
+        output_bins: Number of output bins
 
     Returns:
         Model instance (EnformerWrapper or HeadAdapterWrapper) with loaded weights
@@ -524,10 +541,10 @@ def load_enformer_from_lightning_checkpoint(
     # so downstream consumers (e.g., EnformerOracleWithPadding) don't need
     # to fall back to hardcoded defaults with warnings.
     if not hasattr(model, "input_length"):
-        model.input_length = 196_608
-        model.bin_size = 128
-        model.output_bins = 896
-        logger.info("  Set default Enformer model specs (input_length=196608, bin_size=128, output_bins=896)")
+        model.input_length = input_length
+        model.bin_size = bin_size
+        model.output_bins = output_bins
+        logger.info(f"  Set model specs (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})")
 
     logger.info("Successfully loaded model from Lightning checkpoint")
     logger.info(f"  Model type: {type(model).__name__}")

@@ -1,5 +1,12 @@
-# Load Enformer from Lightning checkpoint using EnformerWrapper.from_checkpoint()
+# Load Enformer from Lightning checkpoint
 _target_: enhancerdesigner.models.enformer.load_enformer_from_lightning_checkpoint
 # checkpoint_path: /data/kasia/models/brain/enformer/BG_Enformer/human/2026-02-02/21-53-52/checkpoints/epoch=12-val_lossval/loss=0.21.ckpt
 checkpoint_path: /data/kasia/models/brain/enformer/finetune/finetune_aibs/human/2026-02-11/22-08-19/checkpoints/epoch=11-val__loss=0.20.ckpt
 map_location: null  # Optional: 'cpu', 'cuda', etc.
+
+# Architecture specs — used when the checkpoint model doesn't expose them
+# (e.g., finetuned HeadAdapterWrapper models).
+# For finetuned models, target_names are propagated from checkpoint metadata.
+input_length: 196608  # Input sequence length in base pairs
+bin_size: 128          # Base pairs per output bin
+output_bins: 896       # Number of output bins
