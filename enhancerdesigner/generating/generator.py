@@ -88,7 +88,6 @@ class LedidiWithCallback(Ledidi):
 
             # by ledidi default input_loss = torch.nn.L1Loss(reduction='sum')
             input_loss = self.input_loss(X_hat[:, :, inpainting_mask], X_[:, :, inpainting_mask]) / (X_hat.shape[0] * 2)
-            input_loss = self.input_loss(X_hat[:, :, inpainting_mask], X_[:, :, inpainting_mask]) / (X_hat.shape[0] * 2)
             output_loss = self.output_loss(y_hat, y_bar)
 
             total_loss = output_loss + self.l * input_loss
@@ -161,11 +160,6 @@ def ledidi_with_callback(model, X, y_bar, callback=None, **kwargs):
     n_repeats = kwargs.pop("n_repeats", 1)
     n_samples = kwargs.pop("n_samples", None)
     device = kwargs.pop("device", "cuda")
-    return_designer = kwargs.pop("return_designer", False)
-    return_history = kwargs.pop("return_history", False)
-    n_repeats = kwargs.pop("n_repeats", 1)
-    n_samples = kwargs.pop("n_samples", None)
-    device = kwargs.pop("device", "cuda")
 
     if not isinstance(n_repeats, int) or n_repeats <= 0:
         raise ValueError(f"n_repeats must be a positive integer, not `{n_repeats}`")
@@ -187,9 +181,6 @@ def ledidi_with_callback(model, X, y_bar, callback=None, **kwargs):
         y_bar_i = y_bar_i.to(device)
 
         for _j in range(n_repeats):
-            designer = LedidiWithCallback(
-                model, shape=X.shape[-2:], return_history=return_history, callback=callback, **kwargs
-            ).to(device)
             designer = LedidiWithCallback(
                 model, shape=X.shape[-2:], return_history=return_history, callback=callback, **kwargs
             ).to(device)
@@ -246,9 +237,6 @@ class LoggingWrapper(torch.nn.Module):
         self.sequence_snapshots = []  # Store sequences at intervals
 
         # Check if oracle uses DataParallel
-        self.is_data_parallel = isinstance(oracle, torch.nn.DataParallel) or (
-            hasattr(oracle, "enformer") and isinstance(oracle.enformer, torch.nn.DataParallel)
-        )
         self.is_data_parallel = isinstance(oracle, torch.nn.DataParallel) or (
             hasattr(oracle, "enformer") and isinstance(oracle.enformer, torch.nn.DataParallel)
         )
@@ -513,7 +501,7 @@ class LedidiGenerator:
                 raise ValueError(f"Species '{species}' not found in model. Available: {list(all_track_names.keys())}")
             all_track_names = all_track_names[species]
 
-        logger.info(f"Model has {len(all_track_names)} tracks")
+        logger.info(f"Model has {len(all_track_names)} tracks")  # type: ignore[arg-type]
 
         # Get track specification
         track_targets = self.target_config.get("track_targets", {})
@@ -528,6 +516,7 @@ class LedidiGenerator:
         fuzzy_match = self.target_config.get("fuzzy_match", True)
 
         # Create target vector
+        assert isinstance(all_track_names, list)
         y_bar, metadata = create_target_vector(
             track_spec=track_targets,
             all_track_names=all_track_names,
@@ -574,7 +563,9 @@ class LedidiGenerator:
             "track_spec": {f"track_{i}": v for i, v in enumerate(signals)},
             "track_indices": list(range(len(signals))),
             "signal_values": signals,
-            "selected_tracks": target_tracks if isinstance(target_tracks, list) else list(range(target_tracks)),
+            "selected_tracks": list(target_tracks)
+            if not isinstance(target_tracks, int)
+            else list(range(target_tracks)),
             "sparsity_mode": "ignore",
             "n_specified_tracks": len(signals),
             "n_total_tracks": len(signals),
@@ -600,7 +591,6 @@ class LedidiGenerator:
             if n_gpus > 1:
                 logger.info("Multi-GPU support will be enabled for oracle")
                 # Suggest batch size for multi-GPU
-                current_batch_size = self.ledidi_params.get("batch_size", 16)
                 current_batch_size = self.ledidi_params.get("batch_size", 16)
                 if current_batch_size < n_gpus * 8:
                     suggested_batch_size = n_gpus * 16
@@ -636,6 +626,7 @@ class LedidiGenerator:
         )
 
         # Wrap oracle with logging for real-time tracking
+        oracle_wrapped: torch.nn.Module = oracle
         if wandb.run:
             oracle_wrapped = LoggingWrapper(
                 oracle=oracle,
@@ -750,10 +741,12 @@ class LedidiGenerator:
 
         return results
 
-    def _compute_target(self, y_orig: torch.Tensor, target_indices=None) -> torch.Tensor:
-        return y_orig + self.target_improvement
+    def _compute_target(
+        self, y_orig: torch.Tensor, target_improvement: torch.Tensor, target_indices=None
+    ) -> torch.Tensor:
+        return y_orig + target_improvement
 
-    def _one_hot_to_sequence(self, one_hot_tensor: torch.Tensor) -> str | list[str]:
+    def _one_hot_to_sequence(self, one_hot_tensor: torch.Tensor) -> str:
         """Convert one-hot encoded tensor to nucleotide string(s).
 
         Args:
@@ -763,17 +756,24 @@ class LedidiGenerator:
             Nucleotide sequence string if single sequence, list of strings if multiple
         """
         if one_hot_tensor.dim() == 3:
-            # Check if batch dimension has multiple sequences
-            if one_hot_tensor.shape[0] > 1:
-                # Multiple sequences - return list
-                return [self._one_hot_to_sequence(one_hot_tensor[i]) for i in range(one_hot_tensor.shape[0])]
-            else:
-                # Single sequence in batch - remove batch dimension
-                one_hot_tensor = one_hot_tensor[0]
+            one_hot_tensor = one_hot_tensor[0]
 
         nt_map = {0: "A", 1: "C", 2: "G", 3: "T"}
         indices = one_hot_tensor.argmax(dim=0).cpu().numpy()
         return "".join(nt_map[idx] for idx in indices)
+
+    def _one_hot_to_sequences(self, one_hot_tensor: torch.Tensor) -> list[str]:
+        """Convert batch of one-hot tensors to list of nucleotide strings.
+
+        Args:
+            one_hot_tensor: [B, 4, length] tensor
+
+        Returns:
+            List of nucleotide sequence strings
+        """
+        if one_hot_tensor.dim() == 2:
+            return [self._one_hot_to_sequence(one_hot_tensor)]
+        return [self._one_hot_to_sequence(one_hot_tensor[i]) for i in range(one_hot_tensor.shape[0])]
 
     def _save_sequences(
         self,
@@ -791,11 +791,7 @@ class LedidiGenerator:
 
         # Convert sequences to strings
         original_seq = self._one_hot_to_sequence(results["original_sequences"])
-        designed_seqs = self._one_hot_to_sequence(results["designed_sequences"])
-
-        # Handle single vs multiple designed sequences
-        if isinstance(designed_seqs, str):
-            designed_seqs = [designed_seqs]
+        designed_seqs = self._one_hot_to_sequences(results["designed_sequences"])
         n_designed = len(designed_seqs)
 
         # Save original sequence
@@ -1001,9 +997,9 @@ class LedidiGenerator:
         import matplotlib.pyplot as plt
         import seaborn as sns
 
-        # Get predictions
-        original_pred = results["original_predictions"].squeeze().cpu().numpy()  # [n_tracks]
-        target_pred = results["target_predictions"].squeeze().cpu().numpy()  # [n_tracks]
+        # Get predictions — ensure at least 1-D after squeeze for single-track cases
+        original_pred = np.atleast_1d(results["original_predictions"].squeeze().cpu().numpy())  # [n_tracks]
+        target_pred = np.atleast_1d(results["target_predictions"].squeeze().cpu().numpy())  # [n_tracks]
         designed_preds = results["designed_predictions"].cpu().numpy()  # [n_seqs, n_tracks] or [n_tracks]
 
         # Handle single vs multiple sequences
@@ -1016,12 +1012,15 @@ class LedidiGenerator:
         sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
 
         # Use model track names if available
+        all_track_names: list[str]
         if hasattr(self.model, "target_names"):
-            all_track_names = self.model.target_names
-            if isinstance(all_track_names, dict):
+            _names = self.model.target_names
+            if isinstance(_names, dict):
                 # Multi-species model
                 species = self.target_config.get("species", "human")
-                all_track_names = all_track_names.get(species, [])
+                all_track_names = _names.get(species, [])
+            else:
+                all_track_names = list(_names)  # type: ignore[arg-type]
         else:
             all_track_names = [f"Track_{i}" for i in range(len(original_pred))]
 

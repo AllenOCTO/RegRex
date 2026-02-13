@@ -318,8 +318,8 @@ class TestLedidiGenerator:
 
         results = generator.generate()
 
-        # Should select best sequence and return shape (1, 4, 2048)
-        assert results["designed_sequences"].shape == (1, 4, 2048)
+        # Should keep all sequences returned by ledidi
+        assert results["designed_sequences"].shape == (5, 4, 2048)
 
     @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
     def test_generate_custom_target(self, mock_ledidi_with_callback):
