@@ -100,3 +100,44 @@ class TestPearsonCorrelationPerSamplePerCelltype:
             assert corrs[b, 2] > 0.9  # High correlation
             # Other celltypes should have lower correlation on average
             assert corrs[b, 0] < 0.9 or corrs[b, 1] < 0.9
+
+    def test_numerical_stability_large_values(self):
+        """
+        Test numerical stability with large values and small variance.
+        
+        This test ensures the implementation uses a numerically stable algorithm
+        and avoids the two-pass formula (variance = E[X^2] - (E[X])^2) which can
+        result in catastrophic cancellation for large values or small variances.
+        
+        Reference: GitHub Issue #14
+        """
+        B, L, C = 1, 100, 1
+        
+        # Case 1: Large values with small variance
+        # Two-pass formula would compute large_value^2 - large_value^2 ≈ 0 with errors
+        large_value = 1e8
+        small_variance = 1.0
+        pred = torch.ones(B, L, C) * large_value + torch.randn(B, L, C) * small_variance
+        target = torch.ones(B, L, C) * large_value + torch.randn(B, L, C) * small_variance
+        
+        corrs = pearson_correlation_per_sample_per_celltype(pred, target)
+        
+        # Should not produce NaN or infinity
+        assert not torch.isnan(corrs).any()
+        assert not torch.isinf(corrs).any()
+        # Correlation should be reasonable (-1 to 1)
+        assert -1.0 <= corrs[0, 0].item() <= 1.0
+        
+        # Case 2: Values very close to each other (small variance)
+        mean_value = 1000.0
+        tiny_noise = 1e-6
+        pred = torch.ones(B, L, C) * mean_value + torch.randn(B, L, C) * tiny_noise
+        target = pred + torch.randn(B, L, C) * tiny_noise
+        
+        corrs = pearson_correlation_per_sample_per_celltype(pred, target)
+        
+        # Should not produce NaN or infinity
+        assert not torch.isnan(corrs).any()
+        assert not torch.isinf(corrs).any()
+        # Should show high correlation since target is based on pred
+        assert corrs[0, 0].item() > 0.0

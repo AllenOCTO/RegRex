@@ -47,6 +47,7 @@ These require more development effort or design work but will improve scalabilit
 
 * [x] Stop calling single-species mode 1, multi-species mode 2 — use clearer names like `single_species` and `multi_species`. Modes only matter for experimentation, not for code logic.
 * [x] Fix the typos: it should be `species`, not `specie` (singular of species is still species). Make sure it's always `single-species` or `multi-species`.
+* [x] **Numerical instability in variance calculation (GitHub Issue #14):** The MetricsAccumulator class that used the numerically unstable two-pass variance formula was removed during the PyTorch Lightning refactoring (commit 5dd4d59, Oct 2025). Current code uses numerically stable one-pass method in `pearson_correlation_per_sample_per_celltype`.
 
 ## 💭 Open questions and considerations
 
