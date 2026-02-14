@@ -23,21 +23,13 @@ def create_track_plot(
     n_bins = output.shape[0]
     n_celltypes = len(celltype_names)
 
-    # Grid layout: 6 columns, with pairs of rows (target row, then prediction row)
+    # Grid layout: 8 columns, with pairs of rows (target row, then prediction row)
     n_cols = 8
     n_groups = int(np.ceil(n_celltypes / n_cols))
     n_rows = n_groups * 2  # Each group needs 2 rows (target + prediction)
 
-    # Create figure with subplots
+    # Create figure with subplots; with n_rows >= 2 and n_cols >= 2, axes is already 2D
     fig, axes = plt.subplots(n_rows, n_cols, figsize=(8 * n_cols, 2 * n_rows), sharex=True)
-
-    # Ensure axes is always 2D
-    if n_rows == 1 and n_cols == 1:
-        axes = np.array([[axes]])
-    elif n_rows == 1:
-        axes = axes.reshape(1, -1)
-    elif n_cols == 1:
-        axes = axes.reshape(-1, 1)
 
     # Create title
     title = f"Sample {sample_idx}"
