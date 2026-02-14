@@ -24,10 +24,10 @@ jobs:
           python-version-file: ".python-version"
 
       - name: Install dependencies
-        run: uv sync --only-group dev
+        run: uv sync --group dev
 
       - name: Run pre-commit
-        run: uv run --no-sync pre-commit run --all-files --verbose
+        run: uv run pre-commit run --all-files --verbose
 
   mypy:
     runs-on: ubuntu-latest

@@ -3,14 +3,6 @@
 exclude: '^badges/'
 
 repos:
-  - repo: local
-    hooks:
-      - id: ruff-debug
-        name: Debug ruff config
-        entry: bash -c 'echo "=== ruff version ===" && ruff version && echo "=== ruff config ===" && ruff check --show-settings 2>&1 | head -50 && echo "=== ruff.toml / pyproject.toml ruff section ===" && cat pyproject.toml 2>/dev/null | grep -A 30 "\[tool.ruff\]" || echo "no pyproject.toml ruff config" && cat ruff.toml 2>/dev/null || echo "no ruff.toml"'
-        language: system
-        always_run: true
-        pass_filenames: false
   # Ruff - fast Python linter and formatter
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.15.1
