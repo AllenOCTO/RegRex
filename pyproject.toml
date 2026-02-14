@@ -166,3 +166,6 @@ ignore = [
     "E501", # line too long (handled by formatter)
     "B008", # do not perform function calls in argument defaults
 ]
+
+[tool.ruff.lint.isort]
+known-third-party = ["wandb", "omegaconf", "hydra", "torch"]
