@@ -15,6 +15,7 @@ import numpy as np
 import torch
 from Bio import SeqIO
 
+from enhancerdesigner.models.enformer import ENFORMER_DEFAULT_INPUT_LENGTH
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import (
     create_random_one_hot_torch,
@@ -78,9 +79,11 @@ class RandomSequenceProvider(SequenceProvider):
         """Return metadata about random sequences."""
         return {"source": "random", "length": self.length, "random_state": self.random_state}
 
-    def get_padded_sequence(self, sequence, batch_size: int = 1) -> torch.Tensor:
+    def get_padded_sequence(
+        self, sequence, batch_size: int = 1, target_len: int = ENFORMER_DEFAULT_INPUT_LENGTH
+    ) -> torch.Tensor:
         """Generate padded random one-hot encoded sequences."""
-        target_len = 196_608
+
         seq_len = sequence.shape[-1]
 
         # Figure out how much padding to add on either side
