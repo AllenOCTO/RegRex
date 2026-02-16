@@ -79,7 +79,7 @@ In your experiment configuration file:
 
 ```yaml
 image:
-  beaker: kasiak/base
+  beaker: kasia/base
 ```
 
 Then run:

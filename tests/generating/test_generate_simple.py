@@ -58,7 +58,12 @@ class TestGenerateRealExecution:
                 },
                 "generator": {
                     "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
-                    "target_improvement": 2.0,
+                    "target_config": {
+                        "tracks": [0],
+                        "signals": [2.0],
+                        "species": "human",
+                        "reduce": "mean",
+                    },
                     "ledidi_params": {},
                 },
             }
@@ -89,7 +94,12 @@ class TestGenerateRealExecution:
                 },
                 "generator": {
                     "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
-                    "target_improvement": 2.0,
+                    "target_config": {
+                        "tracks": [0],
+                        "signals": [2.0],
+                        "species": "human",
+                        "reduce": "mean",
+                    },
                     "ledidi_params": {"return_history": True},
                 },
                 "logger": {
@@ -126,7 +136,12 @@ class TestGenerateRealExecution:
                 },
                 "generator": {
                     "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
-                    "target_improvement": 2.0,
+                    "target_config": {
+                        "tracks": [0],
+                        "signals": [2.0],
+                        "species": "human",
+                        "reduce": "mean",
+                    },
                 },
             }
         )

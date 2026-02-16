@@ -33,7 +33,8 @@ class MockEnformer(nn.Module):
 
     def forward(self, x):
         batch_size = x.shape[0]
-        output = torch.full((batch_size, *self.output_shape), self.track_value)
+        # Use same device as input
+        output = torch.full((batch_size, *self.output_shape), self.track_value, device=x.device)
         return {"human": output}
 
     def eval(self):
@@ -50,12 +51,12 @@ class TestEnformerOracleWithPadding:
         """Test basic oracle initialization."""
         enformer = MockEnformer()
         oracle = EnformerOracleWithPadding(
-            enformer=enformer, design_length=2048, track_idx=511, species="human", reduce="mean"
+            enformer=enformer, design_length=2048, target_tracks=[511], species="human", reduce="mean"
         )
 
         assert oracle.design_length == 2048
         assert oracle.model_input_length == 196_608
-        assert oracle.track_idx == 511
+        assert oracle.target_tracks == [511]
         assert oracle.reduce == "mean"
         assert oracle.species == "human"
         assert oracle.padding_mode == "random"
@@ -64,12 +65,12 @@ class TestEnformerOracleWithPadding:
         """Test that design_length is adjusted to multiple of bin_size."""
         enformer = MockEnformer()
         # 2050 rounds up to 2176 (ceiling(2050/128) = 17 bins, 17 * 128 = 2176)
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2050)
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2050, target_tracks=[0])
 
         assert oracle.design_length == 2176  # Rounded up to multiple of 128
 
         # Test that already-aligned length is not changed
-        oracle2 = EnformerOracleWithPadding(enformer=enformer, design_length=2048)
+        oracle2 = EnformerOracleWithPadding(enformer=enformer, design_length=2048, target_tracks=[0])
         assert oracle2.design_length == 2048
 
     def test_design_length_too_large(self):
@@ -77,13 +78,13 @@ class TestEnformerOracleWithPadding:
         enformer = MockEnformer()
         # Max should be 196608 (the input length)
         with pytest.raises(ValueError, match="exceeds target length"):
-            EnformerOracleWithPadding(enformer=enformer, design_length=200_000)
+            EnformerOracleWithPadding(enformer=enformer, design_length=200_000, target_tracks=[0])
 
     def test_padding_calculation(self):
         """Test that padding is calculated correctly."""
         enformer = MockEnformer()
         design_length = 2048
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=design_length)
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=design_length, target_tracks=[0])
 
         total_pad = 196_608 - 2048
         expected_left = total_pad // 2
@@ -96,7 +97,9 @@ class TestEnformerOracleWithPadding:
     def test_random_padding_mode(self):
         """Test random padding mode generates valid DNA."""
         enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, padding_mode="random")
+        oracle = EnformerOracleWithPadding(
+            enformer=enformer, design_length=2048, padding_mode="random", target_tracks=[0]
+        )
 
         x = torch.randn(2, 4, 2048)
         x = torch.softmax(x, dim=1)  # Make valid one-hot
@@ -110,7 +113,7 @@ class TestEnformerOracleWithPadding:
     def test_zero_padding_mode(self):
         """Test zero padding mode."""
         enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, padding_mode="N")
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, padding_mode="N", target_tracks=[0])
 
         x = torch.randn(2, 4, 2048)
         x = torch.softmax(x, dim=1)
@@ -124,7 +127,7 @@ class TestEnformerOracleWithPadding:
     def test_forward_pass_shape(self):
         """Test oracle forward pass produces correct output shape."""
         enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, reduce="mean")
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, reduce="mean", target_tracks=[0])
 
         x = torch.randn(3, 4, 2048)
         y = oracle(x)
@@ -138,7 +141,9 @@ class TestEnformerOracleWithPadding:
         design_bins = design_length // 128
 
         for reduce_mode in ["mean", "sum", "max"]:
-            oracle = EnformerOracleWithPadding(enformer=enformer, design_length=design_length, reduce=reduce_mode)
+            oracle = EnformerOracleWithPadding(
+                enformer=enformer, design_length=design_length, reduce=reduce_mode, target_tracks=[0]
+            )
 
             x = torch.randn(1, 4, design_length)
             y = oracle(x)
@@ -154,7 +159,7 @@ class TestEnformerOracleWithPadding:
         """Test that correct bins are extracted from output."""
         enformer = MockEnformer()
         design_length = 2048
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=design_length)
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=design_length, target_tracks=[0])
 
         design_bins = design_length // 128  # 16 bins
         center_bin = 896 // 2  # 448
@@ -167,7 +172,7 @@ class TestEnformerOracleWithPadding:
     def test_gradient_checkpointing(self):
         """Test gradient checkpointing is enabled when available."""
         enformer = MockEnformer()
-        EnformerOracleWithPadding(enformer=enformer, design_length=2048)
+        EnformerOracleWithPadding(enformer=enformer, design_length=2048, target_tracks=[0])
 
         assert enformer.model.use_checkpointing is True
 
@@ -183,8 +188,12 @@ class TestEnformerOracleWithPadding:
         enformer.model = Mock()
         enformer.model.use_checkpointing = False
 
-        oracle_human = EnformerOracleWithPadding(enformer=enformer, design_length=2048, species="human")
-        oracle_mouse = EnformerOracleWithPadding(enformer=enformer, design_length=2048, species="mouse")
+        oracle_human = EnformerOracleWithPadding(
+            enformer=enformer, design_length=2048, species="human", target_tracks=[0]
+        )
+        oracle_mouse = EnformerOracleWithPadding(
+            enformer=enformer, design_length=2048, species="mouse", target_tracks=[0]
+        )
 
         x = torch.randn(1, 4, 2048)
 
@@ -196,7 +205,7 @@ class TestEnformerOracleWithPadding:
     def test_batch_processing(self):
         """Test oracle works with different batch sizes."""
         enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048)
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, target_tracks=[0])
 
         for batch_size in [1, 2, 5, 10]:
             x = torch.randn(batch_size, 4, 2048)
@@ -212,11 +221,12 @@ class TestLedidiGenerator:
         model = MockEnformer()
         provider = RandomSequenceProvider(length=2048)
 
-        generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=4.0)
+        target_config = {"tracks": [0], "signals": [4.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
 
         assert generator.model == model
         assert generator.sequence_provider == provider
-        assert generator.target_improvement == 4.0
+        assert generator.target_config == target_config
 
     def test_initialization_with_params(self):
         """Test initialization with custom parameters."""
@@ -225,10 +235,11 @@ class TestLedidiGenerator:
         ledidi_params = {"learning_rate": 0.01, "num_steps": 100}
         logging_config = {"log_interval": 10}
 
+        target_config = {"tracks": [0], "signals": [5.0], "species": "human", "reduce": "mean"}
         generator = LedidiGenerator(
             model=model,
             sequence_provider=provider,
-            target_improvement=5.0,
+            target_config=target_config,
             ledidi_params=ledidi_params,
             logging_config=logging_config,
         )
@@ -248,7 +259,8 @@ class TestLedidiGenerator:
         X_optimized = torch.softmax(X_optimized, dim=1)
         mock_ledidi_with_callback.return_value = X_optimized
 
-        generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=2.0)
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
 
         # Actually call generate to execute the real code
         results = generator.generate()
@@ -279,7 +291,10 @@ class TestLedidiGenerator:
         history = {"input_loss": [1.0, 0.5, 0.1], "output_loss": [2.0, 1.0, 0.2], "total_loss": [3.0, 1.5, 0.3]}
         mock_ledidi_with_callback.return_value = [X_optimized, history]
 
-        generator = LedidiGenerator(model=model, sequence_provider=provider, ledidi_params={"return_history": True})
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(
+            model=model, sequence_provider=provider, target_config=target_config, ledidi_params={"return_history": True}
+        )
 
         results = generator.generate()
 
@@ -292,16 +307,19 @@ class TestLedidiGenerator:
         provider = RandomSequenceProvider(length=2048)
 
         # Ledidi returns 5 sequences
-        X_optimized = torch.randn(5, 4, 2048)
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        X_optimized = torch.randn(5, 4, 2048, device=device)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        mock_ledidi_with_callback.return_value = X_optimized
+        history = {"input_loss": [1.0], "output_loss": [1.0], "total_loss": [2.0]}
+        mock_ledidi_with_callback.return_value = [X_optimized, history]
 
-        generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=2.0)
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
 
         results = generator.generate()
 
-        # Should select best sequence and return shape (1, 4, 2048)
-        assert results["designed_sequences"].shape == (1, 4, 2048)
+        # Should keep all sequences returned by ledidi
+        assert results["designed_sequences"].shape == (5, 4, 2048)
 
     @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
     def test_generate_custom_target(self, mock_ledidi_with_callback):
@@ -313,29 +331,33 @@ class TestLedidiGenerator:
         X_optimized = torch.softmax(X_optimized, dim=1)
         mock_ledidi_with_callback.return_value = X_optimized
 
-        custom_target = torch.tensor([[10.0]])
-        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        custom_target = 10.0
+        target_config = {"tracks": [0], "signals": [custom_target], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
 
-        results = generator.generate(custom_target=custom_target)
+        results = generator.generate()
 
-        assert torch.allclose(results["target_predictions"], custom_target)
+        # Move to CPU for comparison
+        target_predictions_cpu = results["target_predictions"].cpu()
+        assert torch.allclose(target_predictions_cpu, torch.tensor([[custom_target]]))
 
-    def test_compute_target(self):
-        """Test target computation."""
+    def test_target_config_validation(self):
+        """Test that target_config is properly used."""
         model = MockEnformer()
         provider = RandomSequenceProvider(length=2048)
-        generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=3.0)
+        target_config = {"tracks": [0], "signals": [3.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
 
-        y_orig = torch.tensor([[2.0]])
-        y_target = generator._compute_target(y_orig)
-
-        assert torch.allclose(y_target, torch.tensor([[5.0]]))
+        # Verify target config is stored
+        assert generator.target_config["signals"] == [3.0]
+        assert generator.target_config["tracks"] == [0]
 
     def test_log_summary_stats(self):
         """Test summary statistics logging."""
         model = MockEnformer()
         provider = RandomSequenceProvider(length=2048)
-        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
 
         # Create mock results
         results = {
@@ -358,7 +380,10 @@ class TestLedidiGenerator:
         history = {"input_loss": [1.0], "output_loss": [1.0], "total_loss": [2.0]}
         mock_ledidi_with_callback.return_value = [X_optimized, history]
 
-        generator = LedidiGenerator(model=model, sequence_provider=provider, ledidi_params={"return_history": True})
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(
+            model=model, sequence_provider=provider, target_config=target_config, ledidi_params={"return_history": True}
+        )
 
         results = generator.generate()
 
@@ -379,7 +404,8 @@ class TestLedidiGenerator:
         X_optimized = torch.softmax(X_optimized, dim=1)
         mock_ledidi_with_callback.return_value = X_optimized
 
-        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
         results = generator.generate()
 
         # Patch wandb where it's imported (inside log_results method)
@@ -397,7 +423,8 @@ class TestLedidiGenerator:
         X_optimized = torch.softmax(X_optimized, dim=1)
         mock_ledidi_with_callback.return_value = X_optimized
 
-        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
         results = generator.generate()
 
         # Check all expected keys are present
@@ -427,7 +454,8 @@ class TestLedidiGenerator:
         X_optimized = torch.softmax(X_optimized, dim=1)
         mock_ledidi_with_callback.return_value = X_optimized
 
-        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
 
         with patch("torch.cuda.is_available", return_value=False):
             results = generator.generate()
@@ -444,7 +472,8 @@ class TestLedidiGenerator:
         X_optimized = torch.softmax(X_optimized, dim=1)
         mock_ledidi_with_callback.return_value = X_optimized
 
-        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
         results = generator.generate()
 
         # Check improvement is calculated as difference
@@ -465,7 +494,8 @@ class TestGeneratorEdgeCases:
         X_optimized = torch.softmax(X_optimized, dim=1)
         mock_ledidi_with_callback.return_value = X_optimized
 
-        generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=0.0)
+        target_config = {"tracks": [0], "signals": [0.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
         results = generator.generate()
 
         assert results is not None
@@ -480,7 +510,8 @@ class TestGeneratorEdgeCases:
         X_optimized = torch.softmax(X_optimized, dim=1)
         mock_ledidi_with_callback.return_value = X_optimized
 
-        generator = LedidiGenerator(model=model, sequence_provider=provider, target_improvement=-2.0)
+        target_config = {"tracks": [0], "signals": [-2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
         results = generator.generate()
 
         assert results is not None
@@ -495,7 +526,8 @@ class TestGeneratorEdgeCases:
         X_optimized = torch.softmax(X_optimized, dim=1)
         mock_ledidi_with_callback.return_value = X_optimized
 
-        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
         results = generator.generate()
 
         assert results["designed_sequences"].shape == (1, 4, 128)
@@ -510,7 +542,8 @@ class TestGeneratorEdgeCases:
         X_optimized = torch.softmax(X_optimized, dim=1)
         mock_ledidi_with_callback.return_value = X_optimized
 
-        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        target_config = {"tracks": [0, 100, 511], "signals": [2.0, 3.0, 1.5], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
         results = generator.generate()
 
         # Should complete without error
@@ -530,7 +563,8 @@ class TestIntegrationWithSequenceProviders:
         X_optimized = torch.softmax(X_optimized, dim=1)
         mock_ledidi_with_callback.return_value = X_optimized
 
-        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
         results = generator.generate()
 
         assert results["sequence_metadata"]["source"] == "random"
@@ -548,7 +582,8 @@ class TestIntegrationWithSequenceProviders:
         X_optimized = torch.softmax(X_optimized, dim=1)
         mock_ledidi_with_callback.return_value = X_optimized
 
-        generator = LedidiGenerator(model=model, sequence_provider=provider)
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
         results = generator.generate()
 
         assert results["sequence_metadata"]["source"] == "yaml"
@@ -562,7 +597,7 @@ class TestOracleRealExecution:
         """Test that oracle forward pass actually executes."""
         enformer = MockEnformer(track_value=2.5)
         oracle = EnformerOracleWithPadding(
-            enformer=enformer, design_length=2048, track_idx=511, species="human", reduce="mean"
+            enformer=enformer, design_length=2048, target_tracks=[511], species="human", reduce="mean"
         )
 
         # Create valid one-hot sequence
@@ -579,7 +614,7 @@ class TestOracleRealExecution:
     def test_oracle_padding_execution(self):
         """Test that padding is actually executed."""
         enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, padding_mode="N")
+        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, padding_mode="N", target_tracks=[0])
 
         # Create sequence
         x = torch.zeros(1, 4, 2048)
@@ -599,7 +634,9 @@ class TestOracleRealExecution:
         enformer = MockEnformer(track_value=3.0)
 
         for reduce_mode in ["mean", "sum", "max"]:
-            oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, reduce=reduce_mode)
+            oracle = EnformerOracleWithPadding(
+                enformer=enformer, design_length=2048, reduce=reduce_mode, target_tracks=[0]
+            )
 
             x = torch.zeros(1, 4, 2048)
             x[:, 0, :] = 1.0
@@ -612,3 +649,68 @@ class TestOracleRealExecution:
             elif reduce_mode == "sum":
                 # Sum over 16 bins (2048/128)
                 assert torch.allclose(y, torch.tensor([[48.0]]), atol=1e-5)
+
+
+class TestPrepareTargetFromNames:
+    """Test _prepare_target_from_names with different model types."""
+
+    def _make_generator(self, model, track_targets):
+        """Helper to create a LedidiGenerator with track name-based config."""
+        provider = RandomSequenceProvider(length=2048)
+        target_config = {
+            "track_targets": track_targets,
+            "sparsity_mode": "zero",
+            "default_value": 0.0,
+            "fuzzy_match": False,
+            "species": "human",
+            "reduce": "mean",
+        }
+        return LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
+
+    def test_flat_list_target_names(self):
+        """Test with flat list target_names (finetuned model style)."""
+        model = MockEnformer()
+        model.target_names = ["track_A", "track_B", "track_C"]
+
+        generator = self._make_generator(model, {"track_B": 5.0})
+        target_tracks, y_bar, metadata = generator._prepare_target_from_names(torch.device("cpu"))
+
+        # sparsity_mode="zero" returns all tracks
+        assert target_tracks == [0, 1, 2]
+        assert y_bar.shape[0] == 1  # batch dim
+        assert y_bar.shape[1] == 3  # all 3 tracks
+        assert metadata["n_specified_tracks"] == 1
+        assert metadata["track_indices"] == [1]  # track_B is at index 1
+
+    def test_dict_target_names(self):
+        """Test with dict target_names (pretrained/retrained model style)."""
+        model = MockEnformer()
+        model.target_names = {"human": ["track_X", "track_Y"], "mouse": ["track_Z"]}
+
+        generator = self._make_generator(model, {"track_Y": 3.0})
+        target_tracks, y_bar, metadata = generator._prepare_target_from_names(torch.device("cpu"))
+
+        # sparsity_mode="zero" returns all tracks for the species
+        assert target_tracks == [0, 1]
+        assert y_bar.shape[0] == 1
+        assert y_bar.shape[1] == 2  # 2 human tracks
+        assert metadata["track_indices"] == [1]  # track_Y is at index 1
+
+    def test_missing_target_names_raises(self):
+        """Test that model without target_names raises ValueError."""
+        model = MockEnformer()
+        # MockEnformer does not have target_names
+
+        generator = self._make_generator(model, {"some_track": 1.0})
+        with pytest.raises(ValueError, match="target_names"):
+            generator._prepare_target_from_names(torch.device("cpu"))
+
+    def test_wrong_species_raises(self):
+        """Test that specifying a missing species raises ValueError."""
+        model = MockEnformer()
+        model.target_names = {"mouse": ["track_Z"]}
+
+        generator = self._make_generator(model, {"track_Z": 1.0})
+        # target_config has species="human" but model only has "mouse"
+        with pytest.raises(ValueError, match="human"):
+            generator._prepare_target_from_names(torch.device("cpu"))

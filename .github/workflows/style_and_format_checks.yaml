@@ -26,17 +26,8 @@ jobs:
       - name: Install dependencies
         run: uv sync --group dev
 
-      - name: Fetch base branch for PR
-        if: github.event_name == 'pull_request'
-        run: git fetch origin ${{ github.base_ref }}
-
       - name: Run pre-commit
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            uv run pre-commit run --from-ref origin/${{ github.base_ref }} --to-ref HEAD --verbose
-          else
-            uv run pre-commit run --all-files
-          fi
+        run: uv run pre-commit run --all-files --verbose
 
   mypy:
     runs-on: ubuntu-latest
