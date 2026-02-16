@@ -1,13 +1,13 @@
 version: v2
 description: Quickly test multi-species setup after code changes
-budget: ai2/ai1
+budget: ai1/octo.ai
 tasks:
   - name: quick_test
     image:
-      beaker: kasiak/base
+      beaker: kasia/base
     envVars:
       - name: WANDB_API_KEY
-        secret: KASIAK_WANDB
+        secret: KASIA_WANDB
       - name: GITHUB_TOKEN
         secret: ED_GITHUB_TOKEN
     command: [bash, -c]
@@ -81,5 +81,5 @@ tasks:
       priority: normal
       preemptible: true
     constraints:
-      cluster: [ai2/ai1-octo-aws]
+      cluster: [ai1/octo.ai-aws-p5en]
     timeout: 4h0m0s

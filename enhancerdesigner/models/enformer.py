@@ -1,6 +1,4 @@
-"""
-Enformer wrapper for single-species training (Mode 1).
-"""
+"""Enformer wrapper for single-species training (Mode 1)."""
 
 from pathlib import Path
 
@@ -11,6 +9,13 @@ from enformer_pytorch import Enformer
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+# Canonical architecture specs for the published Enformer model.
+# Used as defaults when configs don't specify values explicitly.
+# All call sites should prefer config-provided values over these.
+ENFORMER_DEFAULT_INPUT_LENGTH: int = 196_608
+ENFORMER_DEFAULT_BIN_SIZE: int = 128
+ENFORMER_DEFAULT_OUTPUT_BINS: int = 896
 
 
 def load_pretrained_target_names(filepath: str | Path) -> list[str]:
@@ -31,17 +36,24 @@ def load_pretrained_target_names(filepath: str | Path) -> list[str]:
     # Parse header to find description column
     header = lines[0].strip().split("\t")
 
-    if "description" not in header:
-        raise ValueError(f"No 'description' column found in {filepath}")
+    # we need both columns cause description is NOT unique
+    cols = ["description", "identifier"]
+    for col in cols:
+        if col not in header:
+            raise ValueError(f"No '{col}' column found in {filepath}")
 
-    desc_idx = header.index("description")
+    desc_idx = [header.index(col) for col in cols]
 
     # Extract descriptions
     descriptions = []
     for line in lines[1:]:
         fields = line.strip().split("\t")
-        if len(fields) > desc_idx:
-            descriptions.append(fields[desc_idx])
+        if len(fields) > max(desc_idx):
+            track_id = fields[desc_idx[1]]
+            desc = fields[desc_idx[0]]
+            # replace spaces with underscores in desc to avoid issues with logging and file naming
+            desc = desc.replace(" ", "_")
+            descriptions.append(desc + "__" + track_id)
 
     logger.debug(f"Loaded {len(descriptions)} target names from {filepath}")
     return descriptions
@@ -84,8 +96,8 @@ class EnformerWrapper(nn.Module):
                 f"Add 'input_length: {self._input_length}' to model config."
             )
 
-        self._bin_size = bin_size if bin_size is not None else 128
-        self._output_bins = output_bins if output_bins is not None else 896
+        self._bin_size = bin_size if bin_size is not None else ENFORMER_DEFAULT_BIN_SIZE
+        self._output_bins = output_bins if output_bins is not None else ENFORMER_DEFAULT_OUTPUT_BINS
 
         # Validate consistency
         if input_length is not None and bin_size is not None:
@@ -252,7 +264,9 @@ class EnformerWrapper(nn.Module):
         Returns:
             EnformerWrapper instance with loaded weights
         """
-        checkpoint = torch.load(checkpoint_path)
+        # Use weights_only=False for checkpoints saved with OmegaConf configs
+        # This is safe for your own checkpoints
+        checkpoint = torch.load(checkpoint_path, weights_only=False)
 
         # Extract config to reconstruct model
         config = checkpoint.get("config", {})
@@ -285,6 +299,9 @@ class EnformerWrapper(nn.Module):
         model_name: str = "EleutherAI/enformer-official-rough",
         targets_dir: str | Path = None,
         use_tf_gamma: bool = True,
+        input_length: int = ENFORMER_DEFAULT_INPUT_LENGTH,
+        bin_size: int = ENFORMER_DEFAULT_BIN_SIZE,
+        output_bins: int = ENFORMER_DEFAULT_OUTPUT_BINS,
     ):
         """
         Load pretrained Enformer model with target names from HuggingFace.
@@ -294,6 +311,9 @@ class EnformerWrapper(nn.Module):
             targets_dir: Directory containing targets_human.txt and targets_mouse.txt.
                         If None, assumes data/ directory in repository root.
             use_tf_gamma: Whether to use TensorFlow gamma positions
+            input_length: Input sequence length in base pairs
+            bin_size: Base pairs per output bin
+            output_bins: Number of output bins
 
         Returns:
             EnformerWrapper instance with loaded pretrained weights
@@ -341,10 +361,10 @@ class EnformerWrapper(nn.Module):
         wrapper.is_single_head = len(enformer_model.output_heads) == 1
         wrapper.target_names = target_names
 
-        # Set fixed architecture specs for pretrained Enformer
-        wrapper._input_length = 196_608
-        wrapper._bin_size = 128
-        wrapper._output_bins = 896
+        # Set architecture specs from config (or defaults)
+        wrapper._input_length = input_length
+        wrapper._bin_size = bin_size
+        wrapper._output_bins = output_bins
 
         logger.debug("Successfully loaded pretrained Enformer")
         logger.debug(f"  Output heads: {list(wrapper.output_heads.keys())}")
@@ -445,3 +465,89 @@ def create_model(
     ew.target_names = target_names
 
     return ew
+
+
+def load_enformer_from_lightning_checkpoint(
+    checkpoint_path: str | Path,
+    map_location: str | None = None,
+    input_length: int = ENFORMER_DEFAULT_INPUT_LENGTH,
+    bin_size: int = ENFORMER_DEFAULT_BIN_SIZE,
+    output_bins: int = ENFORMER_DEFAULT_OUTPUT_BINS,
+) -> torch.nn.Module:
+    """
+    Load Enformer model from a Lightning checkpoint (.ckpt file).
+
+    This function loads the EnformerLightningModule or EnformerFinetuningModule
+    and extracts the underlying model for use in generation/inference.
+
+    For retrained models, returns an EnformerWrapper (already has target_names).
+    For finetuned models, returns a HeadAdapterWrapper with target_names and
+    model spec attributes propagated from the Lightning module.
+
+    Args:
+        checkpoint_path: Path to the Lightning .ckpt file
+        map_location: Device to load checkpoint onto (e.g., 'cpu', 'cuda:0').
+                     If None, loads to same device as when saved.
+        input_length: Input sequence length in base pairs
+        bin_size: Base pairs per output bin
+        output_bins: Number of output bins
+
+    Returns:
+        Model instance (EnformerWrapper or HeadAdapterWrapper) with loaded weights
+
+    Example:
+        >>> model = load_enformer_from_lightning_checkpoint("path/to/checkpoint.ckpt")
+        >>> model.eval()
+    """
+    from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
+    from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
+
+    checkpoint_path = Path(checkpoint_path)
+
+    if not checkpoint_path.exists():
+        raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
+
+    logger.info(f"Loading Lightning checkpoint: {checkpoint_path}")
+
+    # Use torch.load with weights_only=False to handle OmegaConf configs in checkpoint
+    # This is safe for your own checkpoints
+    checkpoint = torch.load(str(checkpoint_path), map_location=map_location, weights_only=False)
+
+    # Extract hyperparameters from checkpoint
+    hyper_parameters = checkpoint.get("hyper_parameters", {})
+
+    # check if finetuned or normal model:
+    lightning_module: EnformerLightningModule | EnformerFinetuningModule
+    if "pretrained_model_name" in hyper_parameters.get("model_config", {}).keys():
+        lightning_module = EnformerFinetuningModule(**hyper_parameters)
+    else:
+        lightning_module = EnformerLightningModule(**hyper_parameters)
+
+    # Load the state dict
+    lightning_module.load_state_dict(checkpoint["state_dict"])
+
+    # Extract the underlying model
+    model = lightning_module.model
+    model.eval()
+
+    # Propagate metadata from the Lightning module to the model when missing.
+    # This is needed for finetuned models where the inner model is a
+    # HeadAdapterWrapper (third-party) that doesn't carry target_names or
+    # model spec attributes, but the Lightning module stores them.
+    if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
+        model.target_names = lightning_module.target_names
+        logger.info(f"  Propagated target_names ({len(model.target_names)} tracks) to model")  # type: ignore[arg-type]
+
+    # Set standard Enformer model specs on models that don't expose them,
+    # so downstream consumers (e.g., EnformerOracleWithPadding) don't need
+    # to fall back to hardcoded defaults with warnings.
+    if not hasattr(model, "input_length"):
+        model.input_length = input_length  # type: ignore[misc]
+        model.bin_size = bin_size  # type: ignore[misc]
+        model.output_bins = output_bins  # type: ignore[misc]
+        logger.info(f"  Set model specs (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})")
+
+    logger.info("Successfully loaded model from Lightning checkpoint")
+    logger.info(f"  Model type: {type(model).__name__}")
+
+    return model
