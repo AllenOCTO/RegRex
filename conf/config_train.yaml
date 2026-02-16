@@ -9,17 +9,19 @@ defaults:
   # - callbacks@callbacks.learning_rate_finder: learning_rate_finder
   - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
   - callbacks@callbacks.model_checkpoint: model_checkpoint
+  - callbacks@callbacks.early_stopping: early_stopping
   - callbacks@callbacks.correlation_heatmap: correlation_heatmap
+  - callbacks@callbacks.visualize_tracks: visualize_tracks
   - override hydra/job_logging: custom
   - _self_
 
-seed: 2301
+seed: 2137
 
-learning_rate: 0.0003
+learning_rate: 0.0001
 
 matmul_precision:
   _target_: torch.set_float32_matmul_precision
-  precision: medium
+  precision: highest
 
 mode: ${data.mode}
 name: ${mode}

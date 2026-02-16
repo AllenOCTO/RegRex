@@ -3,7 +3,7 @@ name = "enhancerdesigner"
 version = "0.1.1"
 description = "Framework for designing cell-type specific enhancers using deep learning"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "alphagenome",
     "biopython>=1.86",
@@ -51,14 +51,16 @@ alphagenome = { git = "https://github.com/google-deepmind/alphagenome.git" }
 dev = [
     "autopep8>=2.3.2",
     "boto3>=1.40.54",
+    "coverage-badge>=1.1.2",
     "ipython>=9.6.0",
     "mypy>=1.18.2",
     "pandas-stubs>=2.3.2.250926",
     "pylint>=4.0.4",
+    "pre-commit>=4.5.1",
     "pytest>=8.4.2",
     "pytest-cov>=7.0.0",
     "pytest-mock>=3.15.1",
-    "ruff>=0.14.0",
+    "ruff==0.15.1",
     "types-networkx>=3.5.0.20251001",
     "types-psutil>=7.0.0.20251001",
 ]
@@ -119,6 +121,34 @@ exclude_lines = [
     "logger.error",  # Don't require testing error logging
     "logger.warning",  # Don't require testing warnings
 ]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+strict_optional = false
+warn_redundant_casts = true
+warn_unused_ignores = true
+check_untyped_defs = true
+no_implicit_optional = true
+
+# Exclude scripts folder
+exclude = [
+    "scripts/",
+]
+
+# Files with complex zarr/numpy typing issues that would require significant refactoring
+# These represent technical debt - focus on typing new code properly
+[[tool.mypy.overrides]]
+module = [
+    "enhancerdesigner.data.zarr_dataset",
+    "enhancerdesigner.data.zarr_build",
+]
+ignore_errors = true
+
+# Tests can be pragmatic about typing - focus on testing behavior, not types
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+ignore_errors = true
 
 [tool.ruff]
 line-length = 120

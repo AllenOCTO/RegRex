@@ -1,9 +1,11 @@
+from typing import Any
+
 import lightning as L
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-
 import wandb
+
 from enhancerdesigner.training.batch_utils import center_crop_target
 from enhancerdesigner.utils.visualize_tracks import create_track_plot
 
@@ -17,12 +19,12 @@ class VisualizeTracksCallback(L.Callback):
 
     def on_validation_epoch_start(self, trainer, pl_module):
         if pl_module.mode == "single-species":
-            self.sample_data = []
+            self.sample_data: list[dict[str, Any]] | dict[str, list[dict[str, Any]]] = []
         else:  # multi-species
             self.sample_data = {species: [] for species in pl_module.species}
         self.batches_seen = 0
 
-    def on_validation_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
+    def on_validation_batch_end(self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0):
         if trainer.current_epoch % self.log_every_n_epochs != 0:
             return
 
@@ -35,6 +37,8 @@ class VisualizeTracksCallback(L.Callback):
 
     def _process_single_species_batch(self, pl_module, batch):
         """Process single-species batch."""
+        assert isinstance(self.sample_data, list), "sample_data should be a list for single-species mode"
+
         if len(self.sample_data) >= self.n_samples:
             return
 
@@ -48,7 +52,7 @@ class VisualizeTracksCallback(L.Callback):
 
             # Center crop targets to match prediction length
             if predictions.size(1) < targets.size(1):
-                targets, _ = center_crop_target(targets, predictions.size(1))
+                targets, _ = center_crop_target(target=targets, mask=None, output_length=predictions.size(1))
             for i in range(batch_size):
                 if len(self.sample_data) < self.n_samples:
                     # Fill up to n_samples
@@ -89,7 +93,7 @@ class VisualizeTracksCallback(L.Callback):
 
                 # Center crop targets to match prediction length
                 if predictions.size(1) < targets.size(1):
-                    targets, _ = center_crop_target(targets, predictions.size(1))
+                    targets, _ = center_crop_target(target=targets, mask=None, output_length=predictions.size(1))
 
                 for i in range(batch_size):
                     if len(self.sample_data[species]) < self.n_samples:
@@ -123,9 +127,17 @@ class VisualizeTracksCallback(L.Callback):
         if not self.sample_data:
             return
 
-        celltype_names = pl_module.model.target_names
+        # Get target_names - from pl_module for finetuning, from pl_module.model for training
+        celltype_names = getattr(pl_module, "target_names", None) or pl_module.model.target_names
+        # Ensure celltype_names is a list (could be dict or Collection)
+        if isinstance(celltype_names, dict):
+            # For multi-species, get the first species' names as fallback
+            celltype_names = list(celltype_names.values())[0]
+        elif not isinstance(celltype_names, list):
+            celltype_names = list(celltype_names) if celltype_names else []
 
         # Create and log plots
+        assert isinstance(self.sample_data, list), "sample_data should be a list for single-species mode"
         for sample_idx, sample in enumerate(self.sample_data):
             title_prefix = f"Epoch {trainer.current_epoch}"
             fig = create_track_plot(
@@ -138,7 +150,7 @@ class VisualizeTracksCallback(L.Callback):
 
             if trainer.logger:
                 trainer.logger.experiment.log(
-                    {f"val/predictions/sample_{sample_idx}": wandb.Image(fig), "epoch": trainer.current_epoch}
+                    {f"val__predictions__sample_{sample_idx}": wandb.Image(fig), "epoch": trainer.current_epoch}
                 )
 
             plt.close(fig)
@@ -149,9 +161,17 @@ class VisualizeTracksCallback(L.Callback):
             if not self.sample_data[species]:
                 continue
 
-            celltype_names = pl_module.model.target_names[species]
+            # Get target names - from pl_module for finetuning, from pl_module.model for training
+            # (multi-species training only, finetuning is single-species)
+            # Get celltype_names for this species
+            target_names = getattr(pl_module, "target_names", None) or pl_module.model.target_names
+            if isinstance(target_names, dict):
+                celltype_names = list(target_names[species])
+            else:
+                celltype_names = list(target_names) if target_names else []
 
             # Create and log plots for this species
+            assert isinstance(self.sample_data, dict), "sample_data should be a dict for multi-species mode"
             for sample_idx, sample in enumerate(self.sample_data[species]):
                 title_prefix = f"{species} - Epoch {trainer.current_epoch}"
                 fig = create_track_plot(
@@ -165,7 +185,7 @@ class VisualizeTracksCallback(L.Callback):
                 if trainer.logger:
                     trainer.logger.experiment.log(
                         {
-                            f"val/predictions/{species}/sample_{sample_idx}": wandb.Image(fig),
+                            f"val__predictions__{species}__sample_{sample_idx}": wandb.Image(fig),
                             "epoch": trainer.current_epoch,
                         }
                     )

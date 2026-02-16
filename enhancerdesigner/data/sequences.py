@@ -15,6 +15,7 @@ import numpy as np
 import torch
 from Bio import SeqIO
 
+from enhancerdesigner.models.enformer import ENFORMER_DEFAULT_INPUT_LENGTH
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import (
     create_random_one_hot_torch,
@@ -72,18 +73,17 @@ class RandomSequenceProvider(SequenceProvider):
 
     def get_sequences(self, batch_size: int = 1) -> torch.Tensor:
         """Generate random one-hot encoded sequences."""
-        return create_random_one_hot_torch(
-            (batch_size, 4, self.length),
-            random_state=self.random_state
-        )
+        return create_random_one_hot_torch((batch_size, 4, self.length), random_state=self.random_state)
 
     def get_metadata(self) -> dict:
         """Return metadata about random sequences."""
         return {"source": "random", "length": self.length, "random_state": self.random_state}
 
-    def get_padded_sequence(self, sequence, batch_size: int = 1) -> torch.Tensor:
+    def get_padded_sequence(
+        self, sequence, batch_size: int = 1, target_len: int = ENFORMER_DEFAULT_INPUT_LENGTH
+    ) -> torch.Tensor:
         """Generate padded random one-hot encoded sequences."""
-        target_len = 196_608
+
         seq_len = sequence.shape[-1]
 
         # Figure out how much padding to add on either side
@@ -294,21 +294,15 @@ class GenomicRegionProvider(SequenceProvider):
             return region
 
         # Parse string format: "chr9:72898724-72898941" or "chr9:72,898,724-72,898,941"
-        region_str = region.replace(',', '')  # Remove commas
-        
-        if ':' not in region_str or '-' not in region_str:
-            raise ValueError(
-                f"Invalid region format: '{region}'. Expected 'chr:start-end' format."
-            )
-        
-        chrom, coords = region_str.split(':', 1)
-        start_str, end_str = coords.split('-', 1)
-        
-        return {
-            'chrom': chrom,
-            'start': int(start_str),
-            'end': int(end_str)
-        }
+        region_str = region.replace(",", "")  # Remove commas
+
+        if ":" not in region_str or "-" not in region_str:
+            raise ValueError(f"Invalid region format: '{region}'. Expected 'chr:start-end' format.")
+
+        chrom, coords = region_str.split(":", 1)
+        start_str, end_str = coords.split("-", 1)
+
+        return {"chrom": chrom, "start": int(start_str), "end": int(end_str)}
 
     def _translate_chrom_name(self, chrom: str) -> str:
         """
@@ -336,8 +330,7 @@ class GenomicRegionProvider(SequenceProvider):
 
         # No match found
         raise ValueError(
-            f"Chromosome '{chrom}' not found in genome. "
-            f"Available: {list(self.chrom_lengths.keys())[:10]}..."
+            f"Chromosome '{chrom}' not found in genome. Available: {list(self.chrom_lengths.keys())[:10]}..."
         )
 
     def get_sequence(
@@ -353,7 +346,7 @@ class GenomicRegionProvider(SequenceProvider):
 
         Args:
             region: Either "chr:start-end" string or dict with 'chrom', 'start', 'end' keys
-            sequence_length: Target length (uses self.sequence_length if None). If None, 
+            sequence_length: Target length (uses self.sequence_length if None). If None,
                            returns sequence without padding.
             padding_type: Padding mode ('genomic', 'random', 'N'). Uses self.default_padding if None.
             bin_size: Bin size for alignment (uses self.bin_size if None)
@@ -401,12 +394,14 @@ class GenomicRegionProvider(SequenceProvider):
 
         # If no target length, return as-is
         if target_length is None or original_length == target_length:
-            metadata.update({
-                "left_pad": 0,
-                "right_pad": 0,
-                "final_length": original_length,
-                "padding_mode": "none",
-            })
+            metadata.update(
+                {
+                    "left_pad": 0,
+                    "right_pad": 0,
+                    "final_length": original_length,
+                    "padding_mode": "none",
+                }
+            )
             return seq_tensor, metadata
 
         # Calculate padding
@@ -426,7 +421,7 @@ class GenomicRegionProvider(SequenceProvider):
             seq_pad_total = adjusted_length - original_length
             seq_left_pad = seq_pad_total // 2
             seq_right_pad = seq_pad_total - seq_left_pad
-            
+
             # Extract flanking genomic sequence if using genomic padding
             if padding_mode == "genomic":
                 # Extract slightly more sequence from the genome to reach adjusted_length
@@ -434,7 +429,7 @@ class GenomicRegionProvider(SequenceProvider):
                 left_flank_seq = str(self.genome[actual_chrom][left_flank_start:start].seq)
                 right_flank_end = min(chrom_length, end + seq_right_pad)
                 right_flank_seq = str(self.genome[actual_chrom][end:right_flank_end].seq)
-                
+
                 # Combine: left_flank + original + right_flank
                 seq_str = left_flank_seq + seq_str + right_flank_seq
                 seq_indices = seq_to_indices(seq_str)
@@ -449,7 +444,7 @@ class GenomicRegionProvider(SequenceProvider):
                     seq_right_pad,
                     mode=padding_mode,
                 )
-            
+
             # Update metadata to reflect that original_length now includes this padding
             metadata["original_length"] = adjusted_length
 
@@ -468,12 +463,14 @@ class GenomicRegionProvider(SequenceProvider):
                 chrom_length=chrom_length if padding_mode == "genomic" else None,
             )
 
-        metadata.update({
-            "left_pad": left_pad,
-            "right_pad": right_pad,
-            "final_length": seq_tensor.shape[1],
-            "padding_mode": padding_mode,
-        })
+        metadata.update(
+            {
+                "left_pad": left_pad,
+                "right_pad": right_pad,
+                "final_length": seq_tensor.shape[1],
+                "padding_mode": padding_mode,
+            }
+        )
 
         return seq_tensor, metadata
 
@@ -488,9 +485,7 @@ class GenomicRegionProvider(SequenceProvider):
             Tensor of shape [batch_size, 4, length]
         """
         if not self.regions:
-            raise ValueError(
-                "No regions provided. Use get_sequence() with explicit region string or dict."
-            )
+            raise ValueError("No regions provided. Use get_sequence() with explicit region string or dict.")
 
         sequences = []
         for i in range(batch_size):
@@ -512,4 +507,3 @@ class GenomicRegionProvider(SequenceProvider):
             "sequence_length": self.sequence_length,
             "bin_size": self.bin_size,
         }
-
