@@ -100,7 +100,6 @@ def create_target_vector(
         sparsity_mode: How to handle non-specified tracks:
             - "ignore": Don't include non-specified tracks in target (default)
             - "zero": Set non-specified tracks to default_value
-            - "penalize": Similar to "zero" but returns info for penalty term
         default_value: Value to use for non-specified tracks in "zero" mode
         fuzzy_match: If True, use partial matching for track names
 

@@ -36,7 +36,7 @@ def load_pretrained_target_names(filepath: str | Path) -> list[str]:
     # Parse header to find description column
     header = lines[0].strip().split("\t")
 
-    # we need to columns cause description is NOT unique
+    # we need both columns cause description is NOT unique
     cols = ["description", "identifier"]
     for col in cols:
         if col not in header:
@@ -49,11 +49,11 @@ def load_pretrained_target_names(filepath: str | Path) -> list[str]:
     for line in lines[1:]:
         fields = line.strip().split("\t")
         if len(fields) > max(desc_idx):
-            id = fields[desc_idx[1]]
+            track_id = fields[desc_idx[1]]
             desc = fields[desc_idx[0]]
             # replace spaces with underscores in desc to avoid issues with logging and file naming
             desc = desc.replace(" ", "_")
-            descriptions.append(desc + "__" + id)
+            descriptions.append(desc + "__" + track_id)
 
     logger.debug(f"Loaded {len(descriptions)} target names from {filepath}")
     return descriptions
