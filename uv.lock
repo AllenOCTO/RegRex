@@ -1200,6 +1200,7 @@ notebooks = [
     { name = "ipynbname" },
     { name = "ipywidgets" },
     { name = "jupyter" },
+    { name = "jupytext" },
     { name = "notebook" },
 ]
 
@@ -1271,6 +1272,7 @@ notebooks = [
     { name = "ipynbname", specifier = ">=2025.8.0.0" },
     { name = "ipywidgets", specifier = ">=8.1.7" },
     { name = "jupyter", specifier = ">=1.1.1" },
+    { name = "jupytext", specifier = ">=1.19.1" },
     { name = "notebook", specifier = ">=7.4.7" },
 ]
 

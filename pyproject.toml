@@ -72,6 +72,7 @@ notebooks = [
     "ipynbname>=2025.8.0.0",
     "ipywidgets>=8.1.7",
     "jupyter>=1.1.1",
+    "jupytext>=1.19.1",
     "notebook>=7.4.7",
 ]
 docs = [
