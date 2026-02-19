@@ -139,6 +139,7 @@ no_implicit_optional = true
 # Exclude scripts folder
 exclude = [
     "scripts/",
+    "tutorials/",
 ]
 
 # Files with complex zarr/numpy typing issues that would require significant refactoring
@@ -158,6 +159,7 @@ ignore_errors = true
 [tool.ruff]
 line-length = 120
 target-version = "py310"
+exclude = ["tutorials"]
 
 [tool.ruff.lint]
 select = [
