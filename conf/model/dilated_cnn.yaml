@@ -1,7 +1,7 @@
-seq_len: 196_608 # tmp value, enformer uses:  196_608 = 1_536 * 128
-output_length: 1536 # = 196_608 / 128, where 128 is the bin size
+seq_len: 2114 #196_608 # tmp value, enformer uses:  196_608 = 1_536 * 128
+output_length: 1057 # = 2114 / 2 (matches bin_size=2 in preprocessing)
 first_conv_filters: 512
-first_conv_filter_size: 5
+first_conv_filter_size: 21
 first_conv_pool_size: 0
 first_conv_activation: "gelu"
 first_conv_dropout: 0.1
@@ -11,5 +11,5 @@ filter_size: 3
 activation: "relu"
 output_activation: "softplus"
 dropout: 0.1
-batch_norm: True
+batch_norm: False
 dense_bias: True
