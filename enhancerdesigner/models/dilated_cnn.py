@@ -1,7 +1,6 @@
 """PyTorch implementation of dilated CNN architecture for peak regression."""
 
 from dataclasses import dataclass
-from typing import Optional, cast
 
 import torch
 import torch.nn as nn
@@ -45,7 +44,7 @@ class DilatedCNNConfig:
     output_activation
         Activation function for the output layer.
     output_kernel_size
-        Kernel size for output convolution (1 for simple projection, 
+        Kernel size for output convolution (1 for simple projection,
         larger values like 75 similar to BPNet's profile head).
     dropout
         Dropout rate for the dilated convolutional layers.
@@ -106,7 +105,7 @@ class DilatedCNN(nn.Module):
             bias=False,
         )
         # PyTorch uses (1-momentum compared to keras)
-        self.first_bn = nn.BatchNorm1d(config.first_conv_filters, momentum=0.1)
+        self.first_bn = nn.BatchNorm1d(config.first_conv_filters, momentum=0.1, eps=1e-3)
         self.first_activation = self._get_activation(config.first_conv_activation)
 
         self.first_pool = None
@@ -138,7 +137,7 @@ class DilatedCNN(nn.Module):
                 # keras implementation uses gamma_initializer="ones"
                 # not sure if that affects anything here
                 # PyTorch uses (1-momentum compared to keras)
-                layer_dict["bn"] = nn.BatchNorm1d(config.num_filters, momentum=0.1)
+                layer_dict["bn"] = nn.BatchNorm1d(config.num_filters, momentum=0.1, eps=1e-3)
 
             if config.activation != "none":
                 layer_dict["activation"] = self._get_activation(config.activation)
@@ -148,17 +147,8 @@ class DilatedCNN(nn.Module):
 
             self.dil_layers.append(layer_dict)
 
-        # Output head: convolution to map from num_filters to num_classes
-        # Can use larger kernel for profile-style predictions (like BPNet's kernel_size=75)
-        # or kernel_size=1 for simpler 1x1 projection
-        output_padding = 'same' if config.output_kernel_size > 1 else 'valid'
-        self.output_conv = nn.Conv1d(
-            config.num_filters, 
-            config.num_classes, 
-            kernel_size=config.output_kernel_size,
-            padding=output_padding,
-            bias=config.dense_bias
-        )
+        self.gap = nn.AdaptiveAvgPool1d(1)
+        self.output_linear = nn.Linear(config.num_filters, config.num_classes, bias=config.dense_bias)
         self.output_activation = self._get_activation(config.output_activation)
 
     def _get_activation(self, activation: str) -> nn.Module:
@@ -191,7 +181,7 @@ class DilatedCNN(nn.Module):
         # use enformer_pytorch one hot encoding to be consistent with Enformer model
         x = seq_indices_to_one_hot(x, -1)
 
-        # check input dimensions, since the model as implemented can process variable length inputs 
+        # check input dimensions, since the model as implemented can process variable length inputs
         assert x.dim() == 3 and x.size(1) == self.config.seq_len, (
             f"Input tensor must have shape (batch_size, seq_len, num_input_channels) \
                 -> ({x.size(0)}, {self.config.seq_len}, {self.num_input_channels}), got {x.shape}"
@@ -240,26 +230,8 @@ class DilatedCNN(nn.Module):
                 assert isinstance(dropout, nn.Module)
                 x = dropout(x)
 
-        # Output projection: convolution from num_filters to num_classes
-        x = self.output_conv(x)  # [batch, num_classes, sequence_length]
-
-        # Center crop to configured output_length (similar to BPNet's cropping)
-        current_length = x.size(2)
-        if current_length > self.config.output_length:
-            center = current_length // 2
-            start = center - self.config.output_length // 2
-            end = start + self.config.output_length
-            x = x[:, :, start:end]
-        elif current_length < self.config.output_length:
-            raise ValueError(
-                f"Output length from dilated convolutions ({current_length}) is smaller than "
-                f"configured output_length ({self.config.output_length}). "
-                f"Increase seq_len or reduce n_dil_layers."
-            )
-
-        # Transpose to [batch, output_length, num_classes]
-        x = x.transpose(1, 2)
-
+        x = self.gap(x).squeeze(-1)  # [batch, num_filters]
+        x = self.output_linear(x)  # [batch, num_classes]
         x = self.output_activation(x)
 
         return x
