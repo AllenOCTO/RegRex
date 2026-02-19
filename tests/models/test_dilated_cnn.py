@@ -380,8 +380,8 @@ class TestPoolingLayers:
         
         assert model.first_pool is None
 
-    def test_adaptive_pooling(self, basic_config):
-        """Test that adaptive pooling creates correct output length."""
+    def test_output_length_consistency(self, basic_config):
+        """Test that output length matches config."""
         model = DilatedCNN(basic_config)
         model.eval()
         

@@ -1,6 +1,7 @@
 """PyTorch implementation of dilated CNN architecture for peak regression."""
 
 from dataclasses import dataclass
+from typing import Optional, cast
 
 import torch
 import torch.nn as nn
@@ -21,7 +22,8 @@ class DilatedCNNConfig:
     target_names
         Names of the target classes.
     output_length
-        Length of the output prediction.
+        Length of the output prediction. The model will center crop to this length
+        after dilated convolutions.
     first_conv_filters
         Number of filters in the first convolutional layer.
     first_conv_filter_size
@@ -42,12 +44,15 @@ class DilatedCNNConfig:
         Activation function in the dilated convolutional layers.
     output_activation
         Activation function for the output layer.
+    output_kernel_size
+        Kernel size for output convolution (1 for simple projection, 
+        larger values like 75 similar to BPNet's profile head).
     dropout
         Dropout rate for the dilated convolutional layers.
     batch_norm
         Whether or not to use batch normalization.
     dense_bias
-        Whether or not to add a bias to the dense layer.
+        Whether or not to add a bias to the output layer.
     """
 
     seq_len: int
@@ -55,7 +60,7 @@ class DilatedCNNConfig:
     target_names: list[str]
     output_length: int
     first_conv_filters: int = 512
-    first_conv_filter_size: int = 5
+    first_conv_filter_size: int = 21
     first_conv_pool_size: int = 0
     first_conv_activation: str = "gelu"
     first_conv_dropout: float = 0.1
@@ -64,8 +69,9 @@ class DilatedCNNConfig:
     filter_size: int = 3
     activation: str = "relu"
     output_activation: str = "softplus"
+    output_kernel_size: int = 1
     dropout: float = 0.1
-    batch_norm: bool = True
+    batch_norm: bool = False
     dense_bias: bool = True
 
 
@@ -142,18 +148,18 @@ class DilatedCNN(nn.Module):
 
             self.dil_layers.append(layer_dict)
 
-        # Keras implementation used GlobalAveragePooling1D which reduced the sequence dimension
-        # to a single value, resulting in output shape [batch_size, num_classes]. This produced
-        # a single prediction per sequence.
-        # self.global_avg_pool = nn.AdaptiveAvgPool1d(1)
-
-        # Keras implementation used a Dense layer to map from num_filters to num_classes
-        # self.dense = nn.Linear(config.num_filters, config.num_classes, bias=config.dense_bias)
-
-        # New implementation: Adaptive pooling to output_length and output layer
-        self.adaptive_pool = nn.AdaptiveAvgPool1d(config.output_length)
+        # Output head: convolution to map from num_filters to num_classes
+        # Can use larger kernel for profile-style predictions (like BPNet's kernel_size=75)
+        # or kernel_size=1 for simpler 1x1 projection
+        output_padding = 'same' if config.output_kernel_size > 1 else 'valid'
+        self.output_conv = nn.Conv1d(
+            config.num_filters, 
+            config.num_classes, 
+            kernel_size=config.output_kernel_size,
+            padding=output_padding,
+            bias=config.dense_bias
+        )
         self.output_activation = self._get_activation(config.output_activation)
-        self.dense = nn.Conv1d(config.num_filters, config.num_classes, kernel_size=1, bias=config.dense_bias)
 
     def _get_activation(self, activation: str) -> nn.Module:
         """Get activation function by name."""
@@ -179,6 +185,7 @@ class DilatedCNN(nn.Module):
         Returns
         -------
         Output tensor of shape (batch_size, output_length, num_classes)
+        where output_length is specified in config
         """
 
         # use enformer_pytorch one hot encoding to be consistent with Enformer model
@@ -202,17 +209,23 @@ class DilatedCNN(nn.Module):
 
         # Dilated convolutional layers with residual connections
         for layer_dict in self.dil_layers:
-            conv_x = layer_dict["conv"](x)
+            if "conv" not in layer_dict:  # type: ignore[operator]
+                raise RuntimeError("Missing 'conv' layer in dilated block")
+            conv = layer_dict["conv"]  # type: ignore[index]
+            assert isinstance(conv, nn.Module)
+            conv_x = conv(x)
 
-            if "bn" in layer_dict:
-                conv_x = layer_dict["bn"](conv_x)
+            if "bn" in layer_dict:  # type: ignore[operator]
+                bn = layer_dict["bn"]  # type: ignore[index]
+                assert isinstance(bn, nn.Module)
+                conv_x = bn(conv_x)
 
-            if "activation" in layer_dict:
-                conv_x = layer_dict["activation"](conv_x)
+            if "activation" in layer_dict:  # type: ignore[operator]
+                activation = layer_dict["activation"]  # type: ignore[index]
+                assert isinstance(activation, nn.Module)
+                conv_x = activation(conv_x)
 
             # Symmetric cropping to match dimensions
-            # keras has a a layer keras.layers.Cropping1D which we replicate here
-            # generated by copilot
             x_len = x.size(2)
             conv_x_len = conv_x.size(2)
             assert (x_len - conv_x_len) % 2 == 0, "Cropping amount is not even."
@@ -222,18 +235,27 @@ class DilatedCNN(nn.Module):
             # Residual connection
             x = conv_x + x  # keras uses keras.layers.Add()
 
-            if "dropout" in layer_dict:
-                x = layer_dict["dropout"](x)
+            if "dropout" in layer_dict:  # type: ignore[operator]
+                dropout = layer_dict["dropout"]  # type: ignore[index]
+                assert isinstance(dropout, nn.Module)
+                x = dropout(x)
 
-        # Note: This implementation  differs from Keras:
-        # - Keras: GlobalAveragePooling1D + Dense → [batch, num_classes] (single prediction/sequence)
-        # - PyTorch: AdaptiveAvgPool1d + Conv1d → [batch, output_length, num_classes] (per-bin predictions)
-        # This enables position-specific predictions for genomic applications (e.g., per-bin peak heights)
-        x = self.adaptive_pool(x)  # [batch, num_filters, output_length]
+        # Output projection: convolution from num_filters to num_classes
+        x = self.output_conv(x)  # [batch, num_classes, sequence_length]
 
-        # Keras implementation used Dense layer to project from num_filters to num_classes
-        # Here: Adaptive pooling to output_length and output transformation
-        x = self.dense(x)  # [batch, num_classes, output_length]
+        # Center crop to configured output_length (similar to BPNet's cropping)
+        current_length = x.size(2)
+        if current_length > self.config.output_length:
+            center = current_length // 2
+            start = center - self.config.output_length // 2
+            end = start + self.config.output_length
+            x = x[:, :, start:end]
+        elif current_length < self.config.output_length:
+            raise ValueError(
+                f"Output length from dilated convolutions ({current_length}) is smaller than "
+                f"configured output_length ({self.config.output_length}). "
+                f"Increase seq_len or reduce n_dil_layers."
+            )
 
         # Transpose to [batch, output_length, num_classes]
         x = x.transpose(1, 2)

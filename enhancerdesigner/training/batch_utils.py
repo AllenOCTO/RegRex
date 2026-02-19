@@ -12,9 +12,8 @@ logger = setup_logger(__name__)
 def center_crop_target(target: torch.Tensor, mask: torch.Tensor | None, output_length: int):
     """Center crop target and optionally mask to match output length."""
     target_center = target.size(1) // 2
-    half_output_len = output_length // 2
-    start = target_center - half_output_len
-    end = target_center + half_output_len
+    start = target_center - output_length // 2
+    end = start + output_length
 
     if mask is not None:
         return target[:, start:end, :], mask[:, start:end, :]
