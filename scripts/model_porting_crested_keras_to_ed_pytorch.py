@@ -1,0 +1,130 @@
+import numpy as np
+import tensorflow as tf
+import torch
+from crested.tl.losses._cosinemse_log import CosineMSELogLoss
+
+from enhancerdesigner.models.dilated_cnn import DilatedCNN, DilatedCNNConfig
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger("model_porting_crested_keras_to_ed_pytorch")
+
+MODEL_PATH = "/data/kasia/models/brain/crested/human_BG_20260204_finetune_epoch_12.keras"
+
+
+def load_keras_model(path: str) -> tf.keras.Model:
+    return tf.keras.models.load_model(path, custom_objects={"CosineMSELogLoss": CosineMSELogLoss}, compile=False)
+
+
+def build_pytorch_model(num_classes: int) -> DilatedCNN:
+    config = DilatedCNNConfig(
+        seq_len=2114,
+        num_classes=num_classes,
+        target_names=[f"class_{i}" for i in range(num_classes)],
+        output_length=1,  # unused in GAP+Linear architecture
+        first_conv_filters=512,
+        first_conv_filter_size=5,
+        first_conv_activation="gelu",
+        first_conv_pool_size=0,
+        first_conv_dropout=0.1,
+        n_dil_layers=8,
+        num_filters=512,
+        filter_size=3,
+        activation="relu",
+        output_activation="softplus",  # matches activation inside Keras Dense
+        dropout=0.1,
+        batch_norm=True,
+        dense_bias=True,
+    )
+    return DilatedCNN(config)
+
+
+def transfer_weights(keras_model: tf.keras.Model, pytorch_model: DilatedCNN) -> None:
+    def conv_w(k):
+        # Keras: [W, in, out] -> PyTorch: [out, in, W]
+        return torch.tensor(k).permute(2, 1, 0)
+
+    def load_bn(pt_bn, k_weights):
+        gamma, beta, mean, var = k_weights
+        pt_bn.weight.data = torch.tensor(gamma)
+        pt_bn.bias.data = torch.tensor(beta)
+        pt_bn.running_mean.data = torch.tensor(mean)
+        pt_bn.running_var.data = torch.tensor(var)
+
+    layers = {layer.name: layer for layer in keras_model.layers}
+
+    # First conv block
+    pytorch_model.first_conv.weight.data = conv_w(layers["conv1d"].get_weights()[0])
+    load_bn(pytorch_model.first_bn, layers["batch_normalization"].get_weights())
+
+    # Dilated residual blocks
+    for i, pt_block in enumerate(pytorch_model.dil_layers, start=1):
+        pt_block["conv"].weight.data = conv_w(layers[f"bpnet_{i}conv"].get_weights()[0])
+        load_bn(pt_block["bn"], layers[f"bpnet_{i}bn"].get_weights())
+
+    # Output head: Keras Dense kernel [512, 59] -> PyTorch Linear weight [59, 512]
+    k_dense = layers["dense_out"].get_weights()
+    pytorch_model.output_linear.weight.data = torch.tensor(k_dense[0]).T
+    pytorch_model.output_linear.bias.data = torch.tensor(k_dense[1])
+
+
+def verify_transfer(keras_model: tf.keras.Model, pytorch_model: DilatedCNN) -> None:
+    """Spot-check that weights were copied correctly (should all be ~0)."""
+    layers = {layer.name: layer for layer in keras_model.layers}
+
+    k_w = layers["conv1d"].get_weights()[0]
+    pt_w = pytorch_model.first_conv.weight.data.permute(2, 1, 0).numpy()
+    logger.info(f"First conv weight max diff:     {np.max(np.abs(k_w - pt_w)):.2e}")
+
+    k_bn = layers["batch_normalization"].get_weights()
+    logger.info(
+        f"First BN gamma max diff:        {np.max(np.abs(k_bn[0] - pytorch_model.first_bn.weight.data.numpy())):.2e}"
+    )
+    logger.info(
+        f"First BN running_mean max diff: {np.max(np.abs(k_bn[2] - pytorch_model.first_bn.running_mean.data.numpy())):.2e}"
+    )
+
+    k_dense = layers["dense_out"].get_weights()
+    pt_w = pytorch_model.output_linear.weight.data.numpy()
+    logger.info(f"Dense weight max diff:          {np.max(np.abs(k_dense[0].T - pt_w)):.2e}")
+
+
+def validate(keras_model: tf.keras.Model, pytorch_model: DilatedCNN) -> None:
+    """Compare outputs on identical input. Uses proper one-hot DNA sequences."""
+    # Use valid one-hot DNA (not random floats) to avoid argmax ambiguity
+    x_np = np.eye(4)[np.random.randint(0, 4, size=(2, 2114))].astype(np.float32)  # [2, 2114, 4]
+
+    # Keras: one-hot float input, softplus inside Dense
+    keras_model.trainable = False
+    keras_out = keras_model.predict(x_np, verbose=0)  # [2, num_classes]
+
+    # PyTorch: integer-encoded input, softplus applied by output_activation
+    pytorch_model.eval()
+    x_pt = torch.tensor(x_np).argmax(dim=-1)  # [2, 2114] LongTensor
+    with torch.no_grad():
+        pt_out = pytorch_model(x_pt).numpy()  # [2, num_classes]
+
+    max_abs = float(np.max(np.abs(keras_out - pt_out)))
+    max_rel = float(np.max(np.abs(keras_out - pt_out) / (np.abs(keras_out) + 1e-8)))
+    logger.info(f"Output range (Keras):   [{keras_out.min():.3f}, {keras_out.max():.3f}]")
+    logger.info(f"Output range (PyTorch): [{pt_out.min():.3f}, {pt_out.max():.3f}]")
+    logger.info(f"Max absolute diff:      {max_abs:.2e}")
+    logger.info(f"Max relative diff:      {max_rel:.2e}")
+
+    if max_rel > 1e-2:
+        logger.error("Validation failed: relative diff too large")
+        raise ValueError("Validation failed")
+    logger.info("Validation passed.")
+
+
+keras_model = load_keras_model(MODEL_PATH)
+num_classes = keras_model.output_shape[-1]
+logger.info(f"Loaded Keras model with {num_classes} output classes")
+
+pytorch_model = build_pytorch_model(num_classes)
+transfer_weights(keras_model, pytorch_model)
+verify_transfer(keras_model, pytorch_model)
+validate(keras_model, pytorch_model)
+
+out_path = MODEL_PATH.replace(".keras", "_pytorch.pt")
+torch.save(pytorch_model.state_dict(), out_path)
+logger.info(f"Saved PyTorch model to {out_path}")
