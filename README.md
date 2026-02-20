@@ -124,7 +124,7 @@ uv run pre-commit autoupdate
 ```
 
 > [!TIP]
-> Mypy type checking is available but commented out in `.pre-commit-config.yaml` for faster commits during rapid development.
+> Mypy type checking is run as a workflow in CI, but you can also run it locally with `uv run mypy .` in case there are type errors that pre-commit doesn't catch.
 
 ## Preparing the data
 
@@ -147,8 +147,8 @@ Prepare ML-ready zarr datasets from raw genomic data.
 
 The repository supports two model architectures:
 
-* **Enformer** (default): Transformer-based model for genomic sequence prediction
-* **DilatedCNN**: Dilated convolutional neural network for efficient sequence modeling
+- **Enformer** (default): Transformer-based model for genomic sequence prediction
+- **DilatedCNN**: Dilated convolutional neural network for efficient sequence modeling
 
 ### Quick Start
 
