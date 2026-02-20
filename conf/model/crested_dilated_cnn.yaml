@@ -1,4 +1,4 @@
-# CrESTED-style DilatedCNN with BatchNorm in dilated layers.
+# CREsted-style DilatedCNN with BatchNorm in dilated layers.
 _target_: enhancerdesigner.models.dilated_cnn.create_dilated_cnn
 
 # target_names: null means injected at runtime from the data module.
