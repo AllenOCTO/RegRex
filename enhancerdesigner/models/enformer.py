@@ -505,12 +505,10 @@ def load_enformer_from_lightning_checkpoint(
     """
     Load Enformer model from a Lightning checkpoint (.ckpt file).
 
-    This function loads the EnformerLightningModule or EnformerFinetuningModule
-    and extracts the underlying model for use in generation/inference.
-
-    For retrained models, returns an EnformerWrapper (already has target_names).
-    For finetuned models, returns a HeadAdapterWrapper with target_names and
-    model spec attributes propagated from the Lightning module.
+    For retrained models (BaseLightningModule checkpoints), returns an
+    EnformerWrapper.  For finetuned models (EnformerFinetuningModule checkpoints),
+    returns a HeadAdapterWrapper with target_names and model spec attributes
+    propagated from the Lightning module.
 
     Args:
         checkpoint_path: Path to the Lightning .ckpt file
@@ -527,8 +525,8 @@ def load_enformer_from_lightning_checkpoint(
         >>> model = load_enformer_from_lightning_checkpoint("path/to/checkpoint.ckpt")
         >>> model.eval()
     """
-    from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
     from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
+    from enhancerdesigner.models.lightning_module import BaseLightningModule
 
     checkpoint_path = Path(checkpoint_path)
 
@@ -544,12 +542,18 @@ def load_enformer_from_lightning_checkpoint(
     # Extract hyperparameters from checkpoint
     hyper_parameters = checkpoint.get("hyper_parameters", {})
 
-    # check if finetuned or normal model:
-    lightning_module: EnformerLightningModule | EnformerFinetuningModule
-    if "pretrained_model_name" in hyper_parameters.get("model_config", {}).keys():
+    # Finetuned checkpoints have pretrained_model_name in model_config
+    is_finetuned = "pretrained_model_name" in hyper_parameters.get("model_config", {})
+
+    if is_finetuned:
         lightning_module = EnformerFinetuningModule(**hyper_parameters)
     else:
-        lightning_module = EnformerLightningModule(**hyper_parameters)
+        # Ensure model_config has _target_ for Hydra instantiation
+        model_config = hyper_parameters.get("model_config", {})
+        if "_target_" not in model_config:
+            model_config["_target_"] = "enhancerdesigner.models.enformer.create_enformer"
+            hyper_parameters["model_config"] = model_config
+        lightning_module = BaseLightningModule(**hyper_parameters)
 
     # Load the state dict
     lightning_module.load_state_dict(checkpoint["state_dict"])

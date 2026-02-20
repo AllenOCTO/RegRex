@@ -1,7 +1,4 @@
-"""
-Tests for DilatedCNNLightningModule (backward-compatible shim)
-and BaseLightningModule with a DilatedCNN _target_ config.
-"""
+"""Tests for BaseLightningModule with a DilatedCNN _target_ config."""
 
 from collections.abc import Mapping
 
@@ -10,7 +7,6 @@ import torch
 from omegaconf import DictConfig, ListConfig
 from torch import Tensor
 
-from enhancerdesigner.models.lightning_dilated_cnn import DilatedCNNLightningModule
 from enhancerdesigner.models.lightning_module import BaseLightningModule
 
 # ---------------------------------------------------------------------------
@@ -155,26 +151,6 @@ def sample_multi_batch():
             "mask": torch.ones(4, 1, 8, dtype=torch.bool),
         },
     }
-
-
-# ---------------------------------------------------------------------------
-# Test the backward-compatible shim
-# ---------------------------------------------------------------------------
-
-
-class TestDilatedCNNLightningModuleShim:
-    """Verify the backward-compatible DilatedCNNLightningModule alias."""
-
-    def test_is_base_lightning_module(self, single_species_config):
-        module = DilatedCNNLightningModule(**single_species_config)
-        assert isinstance(module, BaseLightningModule)
-
-    def test_single_species_forward(self, single_species_config):
-        module = DilatedCNNLightningModule(**single_species_config)
-        seq = torch.randint(0, 4, (4, 1024))
-        output = module(seq)
-        assert isinstance(output, Tensor)
-        assert output.shape == (4, 1, 10)
 
 
 # ---------------------------------------------------------------------------

@@ -1,9 +1,10 @@
 """
 Base Lightning module for all sequence-to-function models.
 
-Extracts the shared training / validation / optimizer logic that was
-previously copy-pasted across EnformerLightningModule, DilatedCNNLightningModule,
-and EnformerFinetuningModule.
+All model architectures (Enformer, DilatedCNN, etc.) use this single
+Lightning module.  The underlying ``nn.Module`` is built via
+``hydra.utils.instantiate`` on the ``model_config`` dict, which must
+contain a ``_target_`` key pointing to the model factory function.
 """
 
 import copy

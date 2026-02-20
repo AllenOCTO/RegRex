@@ -163,12 +163,12 @@ class TestCheckpointMetadataPropagation:
         mock_path_cls.return_value = mock_path_instance
 
         with patch(
-            "enhancerdesigner.models.enformer.EnformerLightningModule",
+            "enhancerdesigner.models.enformer.BaseLightningModule",
             return_value=fake_lightning,
             create=True,
         ):
             with patch(
-                "enhancerdesigner.models.lightning_enformer.EnformerLightningModule",
+                "enhancerdesigner.models.lightning_module.BaseLightningModule",
                 return_value=fake_lightning,
                 create=True,
             ):
@@ -204,12 +204,12 @@ class TestCheckpointMetadataPropagation:
         mock_path_cls.return_value = mock_path_instance
 
         with patch(
-            "enhancerdesigner.models.enformer.EnformerLightningModule",
+            "enhancerdesigner.models.enformer.BaseLightningModule",
             return_value=fake_lightning,
             create=True,
         ):
             with patch(
-                "enhancerdesigner.models.lightning_enformer.EnformerLightningModule",
+                "enhancerdesigner.models.lightning_module.BaseLightningModule",
                 return_value=fake_lightning,
                 create=True,
             ):
