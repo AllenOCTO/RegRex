@@ -1,195 +1,219 @@
-"""PyTorch implementation of dilated CNN architecture for peak regression."""
+"""PyTorch implementation of dilated CNN architecture for peak regression.
 
-from dataclasses import dataclass
+Note on Keras weight porting
+----------------------------
+The original Keras implementation uses ``kernel_regularizer=l2(1e-5)`` on Conv1D layers.
+The PyTorch equivalent is ``weight_decay`` in the optimizer.
+To match Keras exactly, set ``optimizer.weight_decay: 1e-5`` in ``conf/optimizer/*.yaml``.
+"""
 
+from pathlib import Path
+
+import hydra
 import torch
 import torch.nn as nn
 from enformer_pytorch import seq_indices_to_one_hot
+from omegaconf import DictConfig
+
+from enhancerdesigner.models.base import BaseModel
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 
-@dataclass
-class DilatedCNNConfig:
+class DilatedCNN(BaseModel):
     """
-    Configuration for DilatedCNN model.
+    Dilated CNN for sequence-to-function prediction.
+
+    Uses exponentially increasing dilation rates with residual connections.
+    All sub-modules (activations, normalization, dropout, pooling) are
+    instantiated via Hydra ``_target_`` configs so nothing is hardcoded.
 
     Parameters
     ----------
     seq_len
-        Width of the input region.
+        Input sequence length in base pairs.
     num_classes
-        Number of classes to predict (i.e. the number of output tracks).
+        Number of output tracks.
     target_names
-        Names of the target classes.
+        Names of the output tracks.
     output_length
-        Length of the output prediction. The model will center crop to this length
-        after dilated convolutions.
+        Number of output bins. 1 for scalar (GAP) prediction.
     first_conv_filters
         Number of filters in the first convolutional layer.
     first_conv_filter_size
-        Size of the kernel in the first convolutional layer.
-    first_conv_pool_size
-        Size of the pooling kernel in the first convolutional layer.
+        Kernel size for the first convolutional layer.
+    first_conv_pool
+        Hydra config for pooling after the first conv (e.g., MaxPool1d).
+        ``null`` to disable pooling.
     first_conv_activation
-        Activation function in the first convolutional layer.
+        Hydra config for activation after first conv
+        (e.g., ``{_target_: torch.nn.GELU}``).
+    first_conv_normalization
+        Hydra config for normalization after first conv.
+        ``num_features`` is injected automatically.
+        ``null`` to disable.
     first_conv_dropout
-        Dropout rate for the first convolutional layer.
+        Hydra config for dropout after first conv. ``null`` to disable.
     n_dil_layers
         Number of dilated convolutional layers.
     num_filters
-        Number of filters in the dilated convolutional layers.
+        Number of filters in dilated layers.
     filter_size
-        Size of the kernel in the dilated convolutional layers.
+        Kernel size in dilated layers.
     activation
-        Activation function in the dilated convolutional layers.
-    output_activation
-        Activation function for the output layer.
-    output_kernel_size
-        Kernel size for output convolution (1 for simple projection,
-        larger values like 75 similar to BPNet's profile head).
+        Hydra config for activation in dilated layers.
+    normalization
+        Hydra config for normalization in dilated layers (e.g., BatchNorm1d).
+        ``null`` to disable. ``num_features`` is injected automatically.
     dropout
-        Dropout rate for the dilated convolutional layers.
-    batch_norm
-        Whether or not to use batch normalization.
+        Hydra config for dropout in dilated layers. ``null`` to disable.
+    output_activation
+        Hydra config for output activation.
     dense_bias
-        Whether or not to add a bias to the output layer.
+        Whether to add bias to the output linear layer.
     """
 
-    seq_len: int
-    num_classes: int
-    target_names: list[str]
-    output_length: int
-    first_conv_filters: int = 512
-    first_conv_filter_size: int = 21
-    first_conv_pool_size: int = 0
-    first_conv_activation: str = "gelu"
-    first_conv_dropout: float = 0.1
-    n_dil_layers: int = 8
-    num_filters: int = 512
-    filter_size: int = 3
-    activation: str = "relu"
-    output_activation: str = "softplus"
-    output_kernel_size: int = 1
-    dropout: float = 0.1
-    batch_norm: bool = False
-    dense_bias: bool = True
-
-
-# Note: Keras implementation uses kernel_regularizer=l2(1e-5) on Conv1D layers.
-# PyTorch equivalent is weight_decay in the optimizer. Current config uses 1e-8.
-# To match Keras exactly, set optimizer weight_decay to 1e-5 in conf/optimizer/*.yaml
-class DilatedCNN(nn.Module):
-    """
-    PyTorch implementation of a CNN using dilated convolutions.
-
-    Parameters
-    ----------
-    config
-        Configuration object containing all model parameters.
-    """
-
-    def __init__(self, config: DilatedCNNConfig):
+    def __init__(
+        self,
+        seq_len: int,
+        num_classes: int,
+        target_names: list[str],
+        output_length: int = 1,
+        first_conv_filters: int = 512,
+        first_conv_filter_size: int = 21,
+        first_conv_pool: dict | DictConfig | None = None,
+        first_conv_activation: dict | DictConfig | None = None,
+        first_conv_normalization: dict | DictConfig | None = None,
+        first_conv_dropout: dict | DictConfig | None = None,
+        n_dil_layers: int = 8,
+        num_filters: int = 512,
+        filter_size: int = 3,
+        activation: dict | DictConfig | None = None,
+        normalization: dict | DictConfig | None = None,
+        dropout: dict | DictConfig | None = None,
+        output_activation: dict | DictConfig | None = None,
+        dense_bias: bool = True,
+    ):
         super().__init__()
 
-        self.config = config
-        # for compatibility with Enformer implementation
-        self.target_names = config.target_names
+        self._seq_len = seq_len
+        self._num_classes = num_classes
+        self._target_names = list(target_names) if not isinstance(target_names, list) else target_names
+        self._output_length = output_length
         self.num_input_channels = 4  # one-hot encoded DNA
 
-        # First convolutional block
+        # ----- first convolutional block -----
         self.first_conv = nn.Conv1d(
             in_channels=self.num_input_channels,
-            out_channels=config.first_conv_filters,
-            kernel_size=config.first_conv_filter_size,
+            out_channels=first_conv_filters,
+            kernel_size=first_conv_filter_size,
             stride=1,
             padding="same",
             bias=False,
         )
-        # PyTorch uses (1-momentum compared to keras)
-        self.first_bn = nn.BatchNorm1d(config.first_conv_filters, momentum=0.1, eps=1e-3)
-        self.first_activation = self._get_activation(config.first_conv_activation)
 
-        self.first_pool = None
-        if config.first_conv_pool_size > 1:
-            self.first_pool = nn.MaxPool1d(
-                kernel_size=config.first_conv_pool_size,
-                # keras implementation uses 'same' padding
-                padding=config.first_conv_pool_size // 2,
-            )
+        self.first_bn = hydra.utils.instantiate(first_conv_normalization, num_features=first_conv_filters)
 
-        self.first_dropout = nn.Dropout(config.first_conv_dropout)
+        # Activation
+        self.first_activation = (
+            hydra.utils.instantiate(first_conv_activation) if first_conv_activation is not None else nn.GELU()
+        )
 
-        # Dilated convolutional layers
+        # Pooling
+        self.first_pool = hydra.utils.instantiate(first_conv_pool) if first_conv_pool is not None else None
+
+        # Dropout
+        self.first_dropout = (
+            hydra.utils.instantiate(first_conv_dropout) if first_conv_dropout is not None else nn.Identity()
+        )
+
+        # ----- dilated convolutional layers -----
         self.dil_layers = nn.ModuleList()
-        for i in range(1, config.n_dil_layers + 1):
+        for i in range(1, n_dil_layers + 1):
             layer_dict = nn.ModuleDict()
 
             layer_dict["conv"] = nn.Conv1d(
-                in_channels=config.first_conv_filters if i == 1 else config.num_filters,
-                out_channels=config.num_filters,
-                kernel_size=config.filter_size,
+                in_channels=first_conv_filters if i == 1 else num_filters,
+                out_channels=num_filters,
+                kernel_size=filter_size,
                 stride=1,
-                padding=0,  # valid padding
+                padding=0,
                 bias=False,
                 dilation=2**i,
             )
 
-            if config.batch_norm:
-                # keras implementation uses gamma_initializer="ones"
-                # not sure if that affects anything here
-                # PyTorch uses (1-momentum compared to keras)
-                layer_dict["bn"] = nn.BatchNorm1d(config.num_filters, momentum=0.1, eps=1e-3)
+            if normalization is not None:
+                layer_dict["bn"] = hydra.utils.instantiate(normalization, num_features=num_filters)
 
-            if config.activation != "none":
-                layer_dict["activation"] = self._get_activation(config.activation)
+            if activation is not None:
+                layer_dict["activation"] = hydra.utils.instantiate(activation)
+            else:
+                layer_dict["activation"] = nn.GELU()
 
-            if config.dropout > 0:
-                layer_dict["dropout"] = nn.Dropout(config.dropout)
+            if dropout is not None:
+                layer_dict["dropout"] = hydra.utils.instantiate(dropout)
 
             self.dil_layers.append(layer_dict)
 
+        # ----- output head -----
         self.gap = nn.AdaptiveAvgPool1d(1)
-        self.output_linear = nn.Linear(config.num_filters, config.num_classes, bias=config.dense_bias)
-        self.output_activation = self._get_activation(config.output_activation)
+        self.output_linear = nn.Linear(num_filters, num_classes, bias=dense_bias)
+        self.output_activation = (
+            hydra.utils.instantiate(output_activation) if output_activation is not None else nn.Softplus()
+        )
 
-    def _get_activation(self, activation: str) -> nn.Module:
-        """Get activation function by name."""
-        activations = {
-            "relu": nn.ReLU(),
-            "gelu": nn.GELU(),
-            "softplus": nn.Softplus(),
-            "sigmoid": nn.Sigmoid(),
-            "tanh": nn.Tanh(),
-            "none": nn.Identity(),
-        }
-        return activations.get(activation.lower(), nn.ReLU())
+    # ------------------------------------------------------------------
+    # BaseModel interface
+    # ------------------------------------------------------------------
+
+    @property
+    def target_names(self) -> list[str]:
+        return self._target_names
+
+    @target_names.setter
+    def target_names(self, value: list[str]) -> None:
+        self._target_names = value
+
+    @property
+    def input_length(self) -> int:
+        return self._seq_len
+
+    @property
+    def bin_size(self) -> int:
+        """DilatedCNN uses GAP pooling → scalar output per track, bin_size=1."""
+        return 1
+
+    @property
+    def output_bins(self) -> int:
+        return self._output_length
+
+    # ------------------------------------------------------------------
+    # Forward
+    # ------------------------------------------------------------------
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
-        Forward pass through the network.
+        Forward pass.
 
         Parameters
         ----------
         x
-            Input tensor of shape (batch_size, seq_len, 4)
+            Integer-encoded sequence of shape ``(B, L)``, values in ``{0..3}``.
 
         Returns
         -------
-        Output tensor of shape (batch_size, output_length, num_classes)
-        where output_length is specified in config
+        Predictions of shape ``(B, 1, num_classes)``.
         """
-
-        # use enformer_pytorch one hot encoding to be consistent with Enformer model
+        # One-hot encode: (B, L) -> (B, L, 4)
         x = seq_indices_to_one_hot(x, -1)
 
-        # check input dimensions, since the model as implemented can process variable length inputs
-        assert x.dim() == 3 and x.size(1) == self.config.seq_len, (
-            f"Input tensor must have shape (batch_size, seq_len, num_input_channels) \
-                -> ({x.size(0)}, {self.config.seq_len}, {self.num_input_channels}), got {x.shape}"
-        )
+        assert x.dim() == 3 and x.size(1) == self._seq_len, f"Expected shape (B, {self._seq_len}, 4), got {x.shape}"
 
+        # (B, L, 4) -> (B, 4, L) for Conv1d
         x = x.transpose(1, 2)
 
-        # First convolutional block
+        # First conv block
         x = self.first_conv(x)
         x = self.first_bn(x)
         x = self.first_activation(x)
@@ -197,41 +221,190 @@ class DilatedCNN(nn.Module):
             x = self.first_pool(x)
         x = self.first_dropout(x)
 
-        # Dilated convolutional layers with residual connections
+        # Dilated conv layers with residual connections
         for layer_dict in self.dil_layers:
-            if "conv" not in layer_dict:  # type: ignore[operator]
-                raise RuntimeError("Missing 'conv' layer in dilated block")
-            conv = layer_dict["conv"]  # type: ignore[index]
-            assert isinstance(conv, nn.Module)
-            conv_x = conv(x)
+            conv_x = layer_dict["conv"](x)
 
             if "bn" in layer_dict:  # type: ignore[operator]
-                bn = layer_dict["bn"]  # type: ignore[index]
-                assert isinstance(bn, nn.Module)
-                conv_x = bn(conv_x)
+                conv_x = layer_dict["bn"](conv_x)
 
             if "activation" in layer_dict:  # type: ignore[operator]
-                activation = layer_dict["activation"]  # type: ignore[index]
-                assert isinstance(activation, nn.Module)
-                conv_x = activation(conv_x)
+                conv_x = layer_dict["activation"](conv_x)
 
-            # Symmetric cropping to match dimensions
+            # Symmetric crop for residual connection
             x_len = x.size(2)
             conv_x_len = conv_x.size(2)
             assert (x_len - conv_x_len) % 2 == 0, "Cropping amount is not even."
-            crop_amount = (x_len - conv_x_len) // 2
-            x = x[:, :, crop_amount : crop_amount + conv_x_len]
+            crop = (x_len - conv_x_len) // 2
+            x = x[:, :, crop : crop + conv_x_len]
 
-            # Residual connection
-            x = conv_x + x  # keras uses keras.layers.Add()
+            x = conv_x + x  # residual
 
             if "dropout" in layer_dict:  # type: ignore[operator]
-                dropout = layer_dict["dropout"]  # type: ignore[index]
-                assert isinstance(dropout, nn.Module)
-                x = dropout(x)
+                x = layer_dict["dropout"](x)
 
-        x = self.gap(x).squeeze(-1)  # [batch, num_filters]
-        x = self.output_linear(x)  # [batch, num_classes]
+        # GAP -> linear -> activation
+        x = self.gap(x).squeeze(-1)  # (B, num_filters)
+        x = self.output_linear(x)  # (B, num_classes)
         x = self.output_activation(x)
 
+        # Reshape to (B, 1, num_classes) for consistency with binned models
+        x = x.unsqueeze(1)
+
         return x
+
+    # ------------------------------------------------------------------
+    # Checkpoint utilities
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def from_checkpoint(
+        cls,
+        checkpoint_path: str | Path,
+        map_location: str | None = None,
+    ) -> "DilatedCNN":
+        """
+        Load model from a state_dict checkpoint (``.pt`` file).
+
+        Parameters
+        ----------
+        checkpoint_path
+            Path to checkpoint saved via ``torch.save(model.state_dict(), ...)``.
+        map_location
+            Device mapping (e.g. ``'cpu'``).
+
+        Returns
+        -------
+        DilatedCNN with loaded weights, in eval mode.
+        """
+        checkpoint_path = Path(checkpoint_path)
+        if not checkpoint_path.exists():
+            raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
+
+        state = torch.load(str(checkpoint_path), map_location=map_location, weights_only=True)
+
+        if isinstance(state, dict) and "model_config" in state:
+            config = state["model_config"]
+            weights = state["model_state_dict"]
+        else:
+            weights = state
+            config = cls._infer_config_from_state_dict(weights)
+
+        model = cls(**config)
+        model.load_state_dict(weights, strict=True)
+        model.eval()
+        logger.info(f"Loaded DilatedCNN from {checkpoint_path}")
+        return model
+
+    @staticmethod
+    def _infer_config_from_state_dict(state_dict: dict) -> dict:
+        """Best-effort config inference from a bare state_dict."""
+        first_conv_w = state_dict["first_conv.weight"]
+        first_conv_filters = first_conv_w.shape[0]
+        first_conv_filter_size = first_conv_w.shape[2]
+
+        n_dil = 0
+        while f"dil_layers.{n_dil}.conv.weight" in state_dict:
+            n_dil += 1
+
+        dil_w = state_dict[f"dil_layers.{n_dil - 1}.conv.weight"]
+        num_filters = dil_w.shape[0]
+        filter_size = dil_w.shape[2]
+
+        out_w = state_dict["output_linear.weight"]
+        num_classes = out_w.shape[0]
+
+        has_bn = "dil_layers.0.bn.weight" in state_dict
+
+        return {
+            "seq_len": -1,  # caller must override
+            "num_classes": num_classes,
+            "target_names": [f"track_{i}" for i in range(num_classes)],
+            "output_length": 1,
+            "first_conv_filters": first_conv_filters,
+            "first_conv_filter_size": first_conv_filter_size,
+            "n_dil_layers": n_dil,
+            "num_filters": num_filters,
+            "filter_size": filter_size,
+            "dense_bias": "output_linear.bias" in state_dict,
+            "normalization": {"_target_": "torch.nn.BatchNorm1d", "momentum": 0.1, "eps": 1e-3} if has_bn else None,
+            "activation": {"_target_": "torch.nn.ReLU"},
+            "output_activation": {"_target_": "torch.nn.Softplus"},
+            "first_conv_activation": {"_target_": "torch.nn.GELU"},
+        }
+
+
+def load_dilated_cnn_from_lightning_checkpoint(
+    checkpoint_path: str | Path,
+    map_location: str | None = None,
+) -> DilatedCNN:
+    """
+    Load DilatedCNN from a Lightning checkpoint (``.ckpt`` file).
+
+    Parameters
+    ----------
+    checkpoint_path
+        Path to the Lightning ``.ckpt`` file.
+    map_location
+        Device mapping (e.g. ``'cpu'``, ``'cuda:0'``).
+
+    Returns
+    -------
+    DilatedCNN model with loaded weights, in eval mode.
+    """
+    from enhancerdesigner.models.lightning_module import BaseLightningModule
+
+    checkpoint_path = Path(checkpoint_path)
+    if not checkpoint_path.exists():
+        raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
+
+    logger.info(f"Loading Lightning checkpoint: {checkpoint_path}")
+
+    checkpoint = torch.load(str(checkpoint_path), map_location=map_location, weights_only=False)
+    hyper_parameters = checkpoint.get("hyper_parameters", {})
+
+    lightning_module = BaseLightningModule(**hyper_parameters)
+    lightning_module.load_state_dict(checkpoint["state_dict"])
+
+    model = lightning_module.model
+    model.eval()
+
+    logger.info("Loaded DilatedCNN from Lightning checkpoint")
+    logger.info(f"  Model type: {type(model).__name__}")
+    if hasattr(model, "target_names"):
+        logger.info(f"  Tracks: {len(model.target_names)}")
+
+    return model
+
+
+def create_dilated_cnn(
+    target_names: list[str] | dict[str, list[str]],
+    **model_config,
+) -> DilatedCNN:
+    """
+    Factory function to create a DilatedCNN from config kwargs.
+
+    Infers ``num_classes`` from ``target_names`` so it doesn't
+    need to be specified in the YAML config.
+
+    Parameters
+    ----------
+    target_names
+        Track names (list for single-species, dict for multi-species).
+    **model_config
+        All other DilatedCNN constructor kwargs (from Hydra config).
+
+    Returns
+    -------
+    Initialized DilatedCNN.
+    """
+    if isinstance(target_names, dict):
+        num_classes = sum(len(v) for v in target_names.values())
+    else:
+        num_classes = len(target_names)
+
+    return DilatedCNN(
+        num_classes=num_classes,
+        target_names=target_names,
+        **model_config,
+    )

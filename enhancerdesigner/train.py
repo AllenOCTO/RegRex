@@ -2,23 +2,21 @@
 Main training script using PyTorch Lightning and Hydra.
 
 This module provides a modular training pipeline that supports multiple model architectures.
-Models are instantiated through the `create_model` factory function based on the config.
+Models are instantiated through ``BaseLightningModule`` which dispatches to the right
+model constructor based on the ``model_name`` (inferred from the Hydra model config choice).
 
 To add a new model:
-1. Create a Lightning module for your model (e.g., `lightning_my_model.py`)
-2. Add a case for your model in the `create_model` factory function
-3. Create a config file in `conf/model/my_model.yaml` with a `name` field
-4. Use it by specifying `model=my_model` in your command or config
+1. Add a factory branch in ``BaseLightningModule._build_model``
+2. Create a config file in ``conf/model/my_model.yaml``
+3. Use it: ``uv run python enhancerdesigner/train.py model=my_model``
 """
 
 import hydra
 import lightning as L
-from omegaconf import DictConfig, ListConfig, OmegaConf
 from hydra.core.hydra_config import HydraConfig
+from omegaconf import DictConfig, ListConfig, OmegaConf
 
-from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
-from enhancerdesigner.models.lightning_dilated_cnn import DilatedCNNLightningModule
-from enhancerdesigner.models.dilated_cnn import DilatedCNNConfig
+from enhancerdesigner.models.lightning_module import BaseLightningModule
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -49,55 +47,21 @@ def create_model(
 ) -> L.LightningModule:
     """
     Factory function to create the appropriate Lightning model.
-    
-    Args:
-        model_name: Name of the model architecture ('enformer' or 'dilated_cnn')
-        mode: Training mode ('single-species', 'multi-species', or 'cross-species')
-        species: Species to train on
-        target_names: Target cell type names
-        model_config: Model architecture configuration
-        optimizer_config: Optimizer configuration
-        scheduler_config: Learning rate scheduler configuration
-        loss_fn_config: Loss function configuration
-        learning_rate: Learning rate
-        
-    Returns:
-        Initialized Lightning module
-        
-    Raises:
-        ValueError: If model_name is not recognized
+
+    Delegates to ``BaseLightningModule`` which dispatches to the right
+    model constructor based on ``model_name``.
     """
-    common_args = {
-        "mode": mode,
-        "species": species,
-        "target_names": target_names,
-        "optimizer_config": optimizer_config,
-        "scheduler_config": scheduler_config,
-        "loss_fn_config": loss_fn_config,
-        "learning_rate": learning_rate,
-    }
-    
-    if model_name == "enformer":
-        return EnformerLightningModule(
-            model_config=model_config,
-            **common_args,
-        )
-    elif model_name == "dilated_cnn":
-        # Create DilatedCNNConfig with the necessary parameters
-        dilated_cnn_config = DilatedCNNConfig(
-            num_classes=len(target_names) if isinstance(target_names, list) else sum(len(v) for v in target_names.values()),
-            target_names=target_names,
-            **model_config,
-        )
-        return DilatedCNNLightningModule(
-            model_config=dilated_cnn_config,
-            **common_args,
-        )
-    else:
-        raise ValueError(
-            f"Unknown model name: {model_name}. "
-            f"Supported models: 'enformer', 'dilated_cnn'"
-        )
+    return BaseLightningModule(
+        mode=mode,
+        species=species,
+        target_names=target_names,
+        model_config=model_config,
+        optimizer_config=optimizer_config,
+        scheduler_config=scheduler_config,
+        loss_fn_config=loss_fn_config,
+        learning_rate=learning_rate,
+        model_name=model_name,
+    )
 
 
 @hydra.main(version_base=None, config_path="../conf", config_name="config_train")
@@ -126,7 +90,7 @@ def main(cfg: DictConfig):
     # Setup data to get target_names for model initialization
     datamodule.setup(stage="train")
     target_names = datamodule.train_dataset.celltype_names
-    
+
     # Instantiate model using the factory function
     logger.info(f"Initializing {model_name} model in {cfg.mode} mode...")
     model = create_model(
