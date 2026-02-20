@@ -57,10 +57,13 @@ class BaseLightningModule(L.LightningModule):
         # Build the underlying model via Hydra instantiate.
         # The model_config must contain _target_ pointing to the factory.
         # target_names (and species_list for Enformer) are injected as overrides.
+        # _convert_="all" ensures Hydra passes plain Python dicts/lists,
+        # not OmegaConf DictConfig/ListConfig, to the factory function.
         self.model = hydra.utils.instantiate(
             model_config,
             target_names=target_names,
             species_list=self.species,
+            _convert_="all",
         )
 
         # Copy configs so Hydra doesn't mutate them later

@@ -293,7 +293,7 @@ class TestTrainingStep:
         single_species_config["mode"] = "cross-species"
         module = BaseLightningModule(**single_species_config)
 
-        with pytest.raises(NotImplementedError, match="Cross-species training not yet implemented"):
+        with pytest.raises(NotImplementedError, match="cross-species training not yet implemented"):
             module.training_step(single_species_batch, batch_idx=0)
 
     def test_gradient_computation(self, single_species_config: DictConfig, single_species_batch: dict[str, Tensor]):
