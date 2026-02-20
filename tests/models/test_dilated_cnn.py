@@ -33,6 +33,9 @@ def _basic_kwargs(**overrides) -> dict:
         "first_conv_filters": 64,
         "first_conv_filter_size": 5,
         "first_conv_pool": {"_target_": "torch.nn.MaxPool1d", "kernel_size": 2, "padding": 1},
+        "first_conv_activation": {"_target_": "torch.nn.GELU"},
+        "first_conv_normalization": None,
+        "first_conv_dropout": {"_target_": "torch.nn.Dropout", "p": 0.1},
         "n_dil_layers": 4,
         "num_filters": 64,
         "filter_size": 3,
@@ -40,8 +43,7 @@ def _basic_kwargs(**overrides) -> dict:
         "normalization": None,
         "dropout": {"_target_": "torch.nn.Dropout", "p": 0.1},
         "output_activation": {"_target_": "torch.nn.Softplus"},
-        "first_conv_activation": {"_target_": "torch.nn.GELU"},
-        "first_conv_dropout": {"_target_": "torch.nn.Dropout", "p": 0.1},
+        "dense_bias": True,
     }
     defaults.update(overrides)
     return defaults
@@ -55,13 +57,19 @@ def _minimal_kwargs(**overrides) -> dict:
         "target_names": ["track_0", "track_1"],
         "output_length": 1,
         "first_conv_filters": 16,
+        "first_conv_filter_size": 5,
+        "first_conv_pool": None,
+        "first_conv_activation": {"_target_": "torch.nn.GELU"},
+        "first_conv_normalization": None,
+        "first_conv_dropout": {"_target_": "torch.nn.Dropout", "p": 0.1},
         "n_dil_layers": 2,
         "num_filters": 16,
+        "filter_size": 3,
         "activation": {"_target_": "torch.nn.ReLU"},
+        "normalization": None,
         "dropout": {"_target_": "torch.nn.Dropout", "p": 0.1},
         "output_activation": {"_target_": "torch.nn.Softplus"},
-        "first_conv_activation": {"_target_": "torch.nn.GELU"},
-        "first_conv_dropout": {"_target_": "torch.nn.Dropout", "p": 0.1},
+        "dense_bias": True,
     }
     defaults.update(overrides)
     return defaults

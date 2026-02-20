@@ -76,24 +76,25 @@ class DilatedCNN(BaseModel):
 
     def __init__(
         self,
+        *,
         seq_len: int,
         num_classes: int,
         target_names: list[str],
-        output_length: int = 1,
-        first_conv_filters: int = 512,
-        first_conv_filter_size: int = 21,
-        first_conv_pool: dict | DictConfig | None = None,
-        first_conv_activation: dict | DictConfig | None = None,
-        first_conv_normalization: dict | DictConfig | None = None,
-        first_conv_dropout: dict | DictConfig | None = None,
-        n_dil_layers: int = 8,
-        num_filters: int = 512,
-        filter_size: int = 3,
-        activation: dict | DictConfig | None = None,
-        normalization: dict | DictConfig | None = None,
-        dropout: dict | DictConfig | None = None,
-        output_activation: dict | DictConfig | None = None,
-        dense_bias: bool = True,
+        output_length: int,
+        first_conv_filters: int,
+        first_conv_filter_size: int,
+        first_conv_pool: dict | DictConfig | None,
+        first_conv_activation: dict | DictConfig | None,
+        first_conv_normalization: dict | DictConfig | None,
+        first_conv_dropout: dict | DictConfig | None,
+        n_dil_layers: int,
+        num_filters: int,
+        filter_size: int,
+        activation: dict | DictConfig | None,
+        normalization: dict | DictConfig | None,
+        dropout: dict | DictConfig | None,
+        output_activation: dict | DictConfig | None,
+        dense_bias: bool,
     ):
         super().__init__()
 
@@ -113,20 +114,22 @@ class DilatedCNN(BaseModel):
             bias=False,
         )
 
-        self.first_bn = hydra.utils.instantiate(first_conv_normalization, num_features=first_conv_filters)
+        self.first_bn = (
+            hydra.utils.instantiate(first_conv_normalization, num_features=first_conv_filters)
+            if first_conv_normalization is not None
+            else None
+        )
 
         # Activation
         self.first_activation = (
-            hydra.utils.instantiate(first_conv_activation) if first_conv_activation is not None else nn.GELU()
+            hydra.utils.instantiate(first_conv_activation) if first_conv_activation is not None else None
         )
 
         # Pooling
         self.first_pool = hydra.utils.instantiate(first_conv_pool) if first_conv_pool is not None else None
 
         # Dropout
-        self.first_dropout = (
-            hydra.utils.instantiate(first_conv_dropout) if first_conv_dropout is not None else nn.Identity()
-        )
+        self.first_dropout = hydra.utils.instantiate(first_conv_dropout) if first_conv_dropout is not None else None
 
         # ----- dilated convolutional layers -----
         self.dil_layers = nn.ModuleList()
@@ -148,8 +151,6 @@ class DilatedCNN(BaseModel):
 
             if activation is not None:
                 layer_dict["activation"] = hydra.utils.instantiate(activation)
-            else:
-                layer_dict["activation"] = nn.GELU()
 
             if dropout is not None:
                 layer_dict["dropout"] = hydra.utils.instantiate(dropout)
@@ -159,9 +160,7 @@ class DilatedCNN(BaseModel):
         # ----- output head -----
         self.gap = nn.AdaptiveAvgPool1d(1)
         self.output_linear = nn.Linear(num_filters, num_classes, bias=dense_bias)
-        self.output_activation = (
-            hydra.utils.instantiate(output_activation) if output_activation is not None else nn.Softplus()
-        )
+        self.output_activation = hydra.utils.instantiate(output_activation) if output_activation is not None else None
 
     # ------------------------------------------------------------------
     # BaseModel interface
@@ -215,11 +214,14 @@ class DilatedCNN(BaseModel):
 
         # First conv block
         x = self.first_conv(x)
-        x = self.first_bn(x)
-        x = self.first_activation(x)
+        if self.first_bn is not None:
+            x = self.first_bn(x)
+        if self.first_activation is not None:
+            x = self.first_activation(x)
         if self.first_pool is not None:
             x = self.first_pool(x)
-        x = self.first_dropout(x)
+        if self.first_dropout is not None:
+            x = self.first_dropout(x)
 
         # Dilated conv layers with residual connections
         for layer_dict in self.dil_layers:
@@ -246,7 +248,8 @@ class DilatedCNN(BaseModel):
         # GAP -> linear -> activation
         x = self.gap(x).squeeze(-1)  # (B, num_filters)
         x = self.output_linear(x)  # (B, num_classes)
-        x = self.output_activation(x)
+        if self.output_activation is not None:
+            x = self.output_activation(x)
 
         # Reshape to (B, 1, num_classes) for consistency with binned models
         x = x.unsqueeze(1)

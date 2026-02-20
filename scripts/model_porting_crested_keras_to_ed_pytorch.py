@@ -3,7 +3,7 @@ import tensorflow as tf
 import torch
 from crested.tl.losses._cosinemse_log import CosineMSELogLoss
 
-from enhancerdesigner.models.dilated_cnn import DilatedCNN, DilatedCNNConfig
+from enhancerdesigner.models.dilated_cnn import DilatedCNN
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger("model_porting_crested_keras_to_ed_pytorch")
@@ -16,7 +16,7 @@ def load_keras_model(path: str) -> tf.keras.Model:
 
 
 def build_pytorch_model(num_classes: int) -> DilatedCNN:
-    config = DilatedCNNConfig(
+    return DilatedCNN(
         seq_len=2114,
         num_classes=num_classes,
         target_names=[
@@ -80,22 +80,22 @@ def build_pytorch_model(num_classes: int) -> DilatedCNN:
             "VTR-HTH_Glut",
             "ZI-HTH_GABA",
         ],
-        output_length=1,  # unused in GAP+Linear architecture
+        output_length=1,
         first_conv_filters=512,
         first_conv_filter_size=5,
-        first_conv_activation="gelu",
-        first_conv_pool_size=0,
-        first_conv_dropout=0.1,
+        first_conv_activation={"_target_": "torch.nn.GELU"},
+        first_conv_normalization={"_target_": "torch.nn.BatchNorm1d", "momentum": 0.1, "eps": 0.001},
+        first_conv_pool=None,
+        first_conv_dropout={"_target_": "torch.nn.Dropout", "p": 0.1},
         n_dil_layers=8,
         num_filters=512,
         filter_size=3,
-        activation="relu",
-        output_activation="softplus",  # matches activation inside Keras Dense
-        dropout=0.1,
-        batch_norm=True,
+        activation={"_target_": "torch.nn.ReLU"},
+        normalization={"_target_": "torch.nn.BatchNorm1d", "momentum": 0.1, "eps": 0.001},
+        dropout={"_target_": "torch.nn.Dropout", "p": 0.1},
+        output_activation={"_target_": "torch.nn.Softplus"},
         dense_bias=True,
     )
-    return DilatedCNN(config)
 
 
 def transfer_weights(keras_model: tf.keras.Model, pytorch_model: DilatedCNN) -> None:

@@ -34,7 +34,7 @@ import pysam
 import torch
 from scipy.stats import pearsonr
 
-from enhancerdesigner.models.dilated_cnn import DilatedCNN, DilatedCNNConfig
+from enhancerdesigner.models.dilated_cnn import DilatedCNN
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import seq_to_indices
 
@@ -79,27 +79,27 @@ logger.info(f"Cell type names: {cell_type_names[:5]} ... ({len(cell_type_names)}
 # %%
 NUM_CLASSES = len(cell_type_names)
 
-config = DilatedCNNConfig(
+model = DilatedCNN(
     seq_len=SEQ_LEN,
     num_classes=NUM_CLASSES,
     target_names=cell_type_names,
     output_length=1,
     first_conv_filters=512,
     first_conv_filter_size=5,
-    first_conv_activation="gelu",
-    first_conv_pool_size=0,
-    first_conv_dropout=0.1,
+    first_conv_activation={"_target_": "torch.nn.GELU"},
+    first_conv_normalization={"_target_": "torch.nn.BatchNorm1d", "momentum": 0.1, "eps": 0.001},
+    first_conv_pool=None,
+    first_conv_dropout={"_target_": "torch.nn.Dropout", "p": 0.1},
     n_dil_layers=8,
     num_filters=512,
     filter_size=3,
-    activation="relu",
-    output_activation="softplus",
-    dropout=0.1,
-    batch_norm=True,
+    activation={"_target_": "torch.nn.ReLU"},
+    normalization={"_target_": "torch.nn.BatchNorm1d", "momentum": 0.1, "eps": 0.001},
+    dropout={"_target_": "torch.nn.Dropout", "p": 0.1},
+    output_activation={"_target_": "torch.nn.Softplus"},
     dense_bias=True,
 )
 
-model = DilatedCNN(config)
 state_dict = torch.load(CHECKPOINT_PATH, map_location=DEVICE, weights_only=True)
 model.load_state_dict(state_dict)
 model.to(DEVICE)
