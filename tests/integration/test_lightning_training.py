@@ -154,7 +154,7 @@ def temp_paths():
 @pytest.fixture(autouse=True)
 def mock_all_components(monkeypatch):
     monkeypatch.setattr(
-        "enhancerdesigner.models.lightning_enformer.create_model",
+        "enhancerdesigner.models.lightning_enformer.create_enformer",
         lambda species_list, target_names, **kwargs: MockEnformerModel(species_list, target_names),
     )
     monkeypatch.setattr(

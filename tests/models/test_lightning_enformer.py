@@ -157,12 +157,12 @@ def multi_species_batch():
 
 @pytest.fixture(autouse=True)
 def mock_create_model(monkeypatch: pytest.MonkeyPatch):
-    """Automatically replace create_model with mock version."""
+    """Automatically replace create_enformer with mock version."""
 
-    def _mock_create_model(species_list, target_names, **kwargs):
+    def _mock_create_enformer(species_list, target_names, **kwargs):
         return MockEnformerModel(species_list, target_names)
 
-    monkeypatch.setattr("enhancerdesigner.models.lightning_enformer.create_model", _mock_create_model)
+    monkeypatch.setattr("enhancerdesigner.models.lightning_enformer.create_enformer", _mock_create_enformer)
 
 
 class TestInitialization:

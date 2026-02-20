@@ -1,6 +1,6 @@
 """
 Tests for DilatedCNNLightningModule (backward-compatible shim)
-and BaseLightningModule with model_name='dilated_cnn'.
+and BaseLightningModule with a DilatedCNN _target_ config.
 """
 
 from collections.abc import Mapping
@@ -62,7 +62,7 @@ class MockDilatedCNN(torch.nn.Module):
         return torch.randn(B, 1, self._num_tracks)
 
 
-def _mock_create_dilated_cnn(target_names, **model_config):
+def _mock_create_dilated_cnn(target_names, *, species_list=None, **model_config):
     """Drop-in replacement for create_dilated_cnn used by BaseLightningModule."""
     if isinstance(target_names, dict):
         nc = sum(len(v) for v in target_names.values())
@@ -75,7 +75,7 @@ def _mock_create_dilated_cnn(target_names, **model_config):
 def patch_create(monkeypatch):
     """Patch create_dilated_cnn so tests don't build the real model."""
     monkeypatch.setattr(
-        "enhancerdesigner.models.lightning_module.create_dilated_cnn",
+        "enhancerdesigner.models.dilated_cnn.create_dilated_cnn",
         _mock_create_dilated_cnn,
     )
 
@@ -91,7 +91,11 @@ def single_species_config():
         "mode": "single-species",
         "species": "human",
         "target_names": [f"track_{i}" for i in range(10)],
-        "model_config": {"seq_len": 1024, "output_length": 1},
+        "model_config": {
+            "_target_": "enhancerdesigner.models.dilated_cnn.create_dilated_cnn",
+            "seq_len": 1024,
+            "output_length": 1,
+        },
         "optimizer_config": {"_target_": "torch.optim.Adam", "lr": 1e-4},
         "scheduler_config": {
             "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -112,7 +116,11 @@ def multi_species_config():
             "human": [f"human_track_{i}" for i in range(10)],
             "mouse": [f"mouse_track_{i}" for i in range(8)],
         },
-        "model_config": {"seq_len": 1024, "output_length": 1},
+        "model_config": {
+            "_target_": "enhancerdesigner.models.dilated_cnn.create_dilated_cnn",
+            "seq_len": 1024,
+            "output_length": 1,
+        },
         "optimizer_config": {"_target_": "torch.optim.Adam", "lr": 1e-4},
         "scheduler_config": {
             "_target_": "torch.optim.lr_scheduler.StepLR",
@@ -170,49 +178,49 @@ class TestDilatedCNNLightningModuleShim:
 
 
 # ---------------------------------------------------------------------------
-# Tests against BaseLightningModule(model_name='dilated_cnn')
+# Tests against BaseLightningModule with DilatedCNN _target_ config
 # ---------------------------------------------------------------------------
 
 
 class TestInitialization:
     def test_single_species_init(self, single_species_config):
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         assert module.mode == "single-species"
         assert module.species == ["human"]
         assert module.learning_rate == 1e-4
         assert module.model is not None
 
     def test_multi_species_init(self, multi_species_config):
-        module = BaseLightningModule(**multi_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**multi_species_config)
         assert module.mode == "multi-species"
         assert set(module.species) == {"human", "mouse"}
 
     def test_hyperparameters_saved(self, single_species_config):
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         assert hasattr(module, "hparams")
         assert module.hparams.learning_rate == 1e-4
 
     def test_species_list_conversion(self, single_species_config):
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         assert isinstance(module.species, list)
         assert len(module.species) == 1
 
     def test_with_omegaconf_listconfig(self, multi_species_config):
         multi_species_config["species"] = ListConfig(["human", "mouse"])
-        module = BaseLightningModule(**multi_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**multi_species_config)
         assert set(module.species) == {"human", "mouse"}
 
 
 class TestForward:
     def test_single_species_forward(self, single_species_config):
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         seq = torch.randint(0, 4, (4, 1024))
         output = module(seq)
         assert isinstance(output, Tensor)
         assert output.shape == (4, 1, 10)
 
     def test_multi_species_forward(self, multi_species_config):
-        module = BaseLightningModule(**multi_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**multi_species_config)
         seq = torch.randint(0, 4, (4, 1024))
         output = module(seq)
         assert isinstance(output, dict)
@@ -222,20 +230,20 @@ class TestForward:
 
 class TestTrainingStep:
     def test_single_species_training_step(self, single_species_config, sample_single_batch):
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         loss = module.training_step(sample_single_batch, 0)
         assert isinstance(loss, Tensor)
         assert loss.ndim == 0
         assert loss.item() >= 0
 
     def test_multi_species_training_step(self, multi_species_config, sample_multi_batch):
-        module = BaseLightningModule(**multi_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**multi_species_config)
         loss = module.training_step(sample_multi_batch, 0)
         assert isinstance(loss, Tensor)
         assert loss.ndim == 0
 
     def test_training_logs_metrics(self, single_species_config, sample_single_batch):
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         logged = {}
         module.log = lambda name, value, **kw: logged.update({name: value})
         module.training_step(sample_single_batch, 0)
@@ -244,7 +252,7 @@ class TestTrainingStep:
 
     def test_cross_species_not_implemented(self, single_species_config):
         single_species_config["mode"] = "cross-species"
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         batch = {"seq": torch.randn(4, 1024), "target": torch.randn(4, 1, 10)}
         with pytest.raises(NotImplementedError):
             module.training_step(batch, 0)
@@ -252,13 +260,13 @@ class TestTrainingStep:
 
 class TestValidationStep:
     def test_single_species(self, single_species_config, sample_single_batch):
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         loss = module.validation_step(sample_single_batch, 0)
         assert isinstance(loss, Tensor)
         assert loss.ndim == 0
 
     def test_multi_species(self, multi_species_config, sample_multi_batch):
-        module = BaseLightningModule(**multi_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**multi_species_config)
         loss = module.validation_step(sample_multi_batch, 0)
         assert isinstance(loss, Tensor)
         assert loss.ndim == 0
@@ -268,7 +276,7 @@ class TestConfigureOptimizers:
     def test_optimizer_creation(self, single_species_config):
         single_species_config["optimizer_config"] = DictConfig(single_species_config["optimizer_config"])
         single_species_config["scheduler_config"] = DictConfig(single_species_config["scheduler_config"])
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         opt_cfg = module.configure_optimizers()
         assert "optimizer" in opt_cfg
         assert isinstance(opt_cfg["optimizer"], torch.optim.Adam)
@@ -276,7 +284,7 @@ class TestConfigureOptimizers:
     def test_scheduler_configuration(self, single_species_config):
         single_species_config["optimizer_config"] = DictConfig(single_species_config["optimizer_config"])
         single_species_config["scheduler_config"] = DictConfig(single_species_config["scheduler_config"])
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         opt_cfg = module.configure_optimizers()
         assert "lr_scheduler" in opt_cfg
         assert opt_cfg["lr_scheduler"]["monitor"] == "val__loss"
@@ -290,7 +298,7 @@ class TestConfigureOptimizers:
                 "gamma": 0.1,
             }
         )
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         opt_cfg = module.configure_optimizers()
         assert opt_cfg["lr_scheduler"]["interval"] == "step"
 
@@ -303,14 +311,14 @@ class TestConfigureOptimizers:
             }
         )
         single_species_config["scheduler_config"] = DictConfig(single_species_config["scheduler_config"])
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         opt_cfg = module.configure_optimizers()
         assert isinstance(opt_cfg["optimizer"], torch.optim.SGD)
 
 
 class TestEdgeCases:
     def test_partial_masking(self, single_species_config):
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         batch = {
             "seq": torch.randint(0, 4, (4, 1024)),
             "target": torch.randn(4, 1, 10),
@@ -322,13 +330,13 @@ class TestEdgeCases:
 
 class TestLightningIntegration:
     def test_required_methods(self, single_species_config):
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         for method in ["forward", "training_step", "validation_step", "configure_optimizers"]:
             assert hasattr(module, method) and callable(getattr(module, method))
 
     def test_state_dict_save_load(self, single_species_config):
-        m1 = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
-        m2 = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        m1 = BaseLightningModule(**single_species_config)
+        m2 = BaseLightningModule(**single_species_config)
         m2.load_state_dict(m1.state_dict())
         for p1, p2 in zip(m1.parameters(), m2.parameters(), strict=True):
             assert torch.allclose(p1, p2)
@@ -336,7 +344,7 @@ class TestLightningIntegration:
 
 class TestMultiSpeciesSpecific:
     def test_loss_aggregation(self, multi_species_config, sample_multi_batch):
-        module = BaseLightningModule(**multi_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**multi_species_config)
         logged = {}
         module.log = lambda name, value, **kw: logged.update({name: value})
         module.training_step(sample_multi_batch, 0)
@@ -345,7 +353,7 @@ class TestMultiSpeciesSpecific:
         assert "train__loss" in logged
 
     def test_per_species_correlations(self, multi_species_config, sample_multi_batch):
-        module = BaseLightningModule(**multi_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**multi_species_config)
         logged = {}
         module.log = lambda name, value, **kw: logged.update({name: value})
         module.training_step(sample_multi_batch, 0)
@@ -364,10 +372,10 @@ class TestLossFunctionIntegration:
     )
     def test_different_loss_functions(self, single_species_config, loss_cfg):
         single_species_config["loss_fn_config"] = loss_cfg
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         assert module.loss_fn is not None
 
     def test_loss_function_applied(self, single_species_config, sample_single_batch):
-        module = BaseLightningModule(**single_species_config, model_name="dilated_cnn")
+        module = BaseLightningModule(**single_species_config)
         loss = module.training_step(sample_single_batch, 0)
         assert loss.item() >= 0

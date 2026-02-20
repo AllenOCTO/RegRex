@@ -15,8 +15,6 @@ import torch
 from omegaconf import ListConfig
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
-from enhancerdesigner.models.dilated_cnn import create_dilated_cnn
-from enhancerdesigner.models.enformer import create_model as create_enformer
 from enhancerdesigner.training.batch_utils import (
     process_multi_batch,
     process_single_batch,
@@ -32,8 +30,9 @@ class BaseLightningModule(L.LightningModule):
     Shared Lightning module for training any sequence-to-function model.
 
     Handles single-species and multi-species modes.
-    The underlying ``nn.Module`` is built via a factory keyed on
-    ``model_name`` (``'enformer'`` | ``'dilated_cnn'``).
+    The underlying ``nn.Module`` is built via ``hydra.utils.instantiate``
+    on the ``model_config`` dict, which must contain a ``_target_`` key
+    pointing to the model factory function.
     """
 
     def __init__(
@@ -46,7 +45,6 @@ class BaseLightningModule(L.LightningModule):
         scheduler_config: dict,
         loss_fn_config: dict,
         learning_rate: float,
-        model_name: str = "enformer",
     ):
         super().__init__()
         self.save_hyperparameters()
@@ -55,8 +53,14 @@ class BaseLightningModule(L.LightningModule):
         self.mode = mode
         self.species = species if isinstance(species, (list, ListConfig)) else [species]
 
-        # Build the underlying model
-        self.model = self._build_model(model_name, self.species, target_names, model_config)
+        # Build the underlying model via Hydra instantiate.
+        # The model_config must contain _target_ pointing to the factory.
+        # target_names (and species_list for Enformer) are injected as overrides.
+        self.model = hydra.utils.instantiate(
+            model_config,
+            target_names=target_names,
+            species_list=self.species,
+        )
 
         # Copy configs so Hydra doesn't mutate them later
         self.optimizer_config = copy.deepcopy(optimizer_config)
@@ -64,32 +68,6 @@ class BaseLightningModule(L.LightningModule):
 
         # Instantiate loss function
         self.loss_fn = hydra.utils.instantiate(loss_fn_config)
-
-    # ------------------------------------------------------------------
-    # Model factory
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _build_model(
-        model_name: str,
-        species_list: list[str],
-        target_names: list[str] | dict[str, list[str]],
-        model_config: dict,
-    ):
-        """Dispatch to the right model constructor."""
-        if model_name == "enformer":
-            return create_enformer(
-                species_list=species_list,
-                target_names=target_names,
-                **model_config,
-            )
-        elif model_name == "dilated_cnn":
-            return create_dilated_cnn(
-                target_names=target_names,
-                **model_config,
-            )
-        else:
-            raise ValueError(f"Unknown model_name: {model_name!r}. Supported: 'enformer', 'dilated_cnn'.")
 
     # ------------------------------------------------------------------
     # Forward

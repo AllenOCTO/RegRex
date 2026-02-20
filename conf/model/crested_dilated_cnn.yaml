@@ -1,5 +1,9 @@
 # CrESTED-style DilatedCNN with BatchNorm in dilated layers.
-# num_classes and target_names are injected by the training script.
+_target_: enhancerdesigner.models.dilated_cnn.create_dilated_cnn
+
+# target_names: null means injected at runtime from the data module.
+# For pretrained/inference configs, set explicitly.
+target_names: null
 
 seq_len: 2114
 output_length: 1  # scalar (GAP) prediction

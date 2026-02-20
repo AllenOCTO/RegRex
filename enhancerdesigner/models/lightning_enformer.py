@@ -5,7 +5,7 @@ import lightning as L
 from omegaconf import ListConfig
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
-from enhancerdesigner.models.enformer import create_model
+from enhancerdesigner.models.enformer import create_enformer
 from enhancerdesigner.training.batch_utils import (
     process_multi_batch,
     process_single_batch,
@@ -37,7 +37,7 @@ class EnformerLightningModule(L.LightningModule):
         self.species = species if isinstance(species, list | ListConfig) else [species]
 
         # Create the model
-        self.model = create_model(species_list=self.species, target_names=target_names, **model_config)
+        self.model = create_enformer(species_list=self.species, target_names=target_names, **model_config)
 
         # Store configs for later instantiation
         self.optimizer_config = optimizer_config

@@ -2,12 +2,13 @@
 Main training script using PyTorch Lightning and Hydra.
 
 This module provides a modular training pipeline that supports multiple model architectures.
-Models are instantiated through ``BaseLightningModule`` which dispatches to the right
-model constructor based on the ``model_name`` (inferred from the Hydra model config choice).
+Models are instantiated through ``BaseLightningModule`` which uses
+``hydra.utils.instantiate`` on the model config's ``_target_`` to build the
+underlying ``nn.Module``.
 
 To add a new model:
-1. Add a factory branch in ``BaseLightningModule._build_model``
-2. Create a config file in ``conf/model/my_model.yaml``
+1. Create a factory function (e.g., ``create_my_model(target_names, ...)``)
+2. Create a config file in ``conf/model/my_model.yaml`` with ``_target_:`` pointing to the factory
 3. Use it: ``uv run python enhancerdesigner/train.py model=my_model``
 """
 
@@ -34,43 +35,12 @@ def species_str(species):
 OmegaConf.register_new_resolver("species_str", species_str)
 
 
-def create_model(
-    model_name: str,
-    mode: str,
-    species: str | list[str],
-    target_names: list[str] | dict[str, list[str]],
-    model_config: DictConfig,
-    optimizer_config: DictConfig,
-    scheduler_config: DictConfig,
-    loss_fn_config: DictConfig,
-    learning_rate: float,
-) -> L.LightningModule:
-    """
-    Factory function to create the appropriate Lightning model.
-
-    Delegates to ``BaseLightningModule`` which dispatches to the right
-    model constructor based on ``model_name``.
-    """
-    return BaseLightningModule(
-        mode=mode,
-        species=species,
-        target_names=target_names,
-        model_config=model_config,
-        optimizer_config=optimizer_config,
-        scheduler_config=scheduler_config,
-        loss_fn_config=loss_fn_config,
-        learning_rate=learning_rate,
-        model_name=model_name,
-    )
-
-
 @hydra.main(version_base=None, config_path="../conf", config_name="config_train")
 def main(cfg: DictConfig):
     """Main training function."""
 
-    # TODO not sure if this is a bad practice w/ hydra
     hydra_cfg = HydraConfig.get()
-    model_name = hydra_cfg.runtime.choices.model
+    model_choice = hydra_cfg.runtime.choices.model
 
     # Print config for debugging
     logger.info("Configuration:")
@@ -91,10 +61,16 @@ def main(cfg: DictConfig):
     datamodule.setup(stage="train")
     target_names = datamodule.train_dataset.celltype_names
 
-    # Instantiate model using the factory function
-    logger.info(f"Initializing {model_name} model in {cfg.mode} mode...")
-    model = create_model(
-        model_name=model_name,
+    # Use target_names from config if explicitly set, otherwise from data module
+    if cfg.model.get("target_names") is not None:
+        target_names = cfg.model.target_names
+        logger.info(f"Using target_names from model config ({len(target_names)} tracks)")
+    else:
+        logger.info(f"Using target_names from data module ({len(target_names)} tracks)")
+
+    # Instantiate model
+    logger.info(f"Initializing {model_choice} model in {cfg.mode} mode...")
+    model = BaseLightningModule(
         mode=cfg.mode,
         species=cfg.data.species,
         target_names=target_names,

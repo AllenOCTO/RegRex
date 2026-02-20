@@ -440,28 +440,56 @@ class EnformerWrapper(nn.Module):
         return output_heads
 
 
-def create_model(
-    species_list: list[str], target_names: list[str] | dict[str, list[str]], **model_config
+def create_enformer(
+    target_names: list[str] | dict[str, list[str]],
+    species_list: list[str] | None = None,
+    **model_config,
 ) -> EnformerWrapper:
-    """Create model with appropriate heads for training mode."""
+    """
+    Factory function to create an EnformerWrapper from config kwargs.
+
+    Parameters
+    ----------
+    target_names
+        Track names. List for single-species, dict for multi-species.
+    species_list
+        Species names. ``None`` infers single-species (list target_names)
+        or multi-species (dict target_names) automatically.
+    **model_config
+        All other EnformerWrapper constructor kwargs (from Hydra config).
+
+    Returns
+    -------
+    Initialized EnformerWrapper with output heads and target_names set.
+    """
+    # Infer species_list from target_names if not provided
+    if species_list is None:
+        if isinstance(target_names, dict):
+            species_list = list(target_names.keys())
+        else:
+            species_list = ["head"]
+
     logger.debug(f"Creating Enformer model for species: {species_list}")
     logger.debug(f"Target names: {target_names}")
 
-    # Normalize target_names to always be a dict for consistency
-    if len(species_list) == 1:
-        output_heads = {"head": len(target_names)}
-    else:
-        # check if all species in species_list are in target_names
-        if not isinstance(target_names, dict):
-            raise ValueError("target_names must be a dict for multi-species mode")
+    # Build output_heads from target_names
+    if isinstance(target_names, dict):
         missing_species = set(species_list) - set(target_names.keys())
-        assert not missing_species, f"Species {missing_species} not found in target_names"
+        if missing_species:
+            msg = f"Species in species_list not found in target_names: {missing_species}"
+            logger.error(msg)
+            raise ValueError(msg)
         output_heads = {species: len(target_names[species]) for species in species_list}
         logger.debug(f"Output heads for multi-species: {output_heads}")
+    else:
+        if len(species_list) == 1:
+            output_heads = {species_list[0]: len(target_names)}
+        else:
+            msg = f"target_names must be a dict for multi-species mode (species_list={species_list})"
+            logger.error(msg)
+            raise ValueError(msg)
 
     ew = EnformerWrapper(output_heads=output_heads, **model_config)
-
-    # Always store as dict for consistent access
     ew.target_names = target_names
 
     return ew

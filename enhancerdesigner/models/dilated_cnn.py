@@ -382,6 +382,7 @@ def load_dilated_cnn_from_lightning_checkpoint(
 
 def create_dilated_cnn(
     target_names: list[str] | dict[str, list[str]],
+    species_list: list[str] | None = None,  # noqa: ARG001 — accepted for API parity with create_enformer
     **model_config,
 ) -> DilatedCNN:
     """
@@ -394,6 +395,9 @@ def create_dilated_cnn(
     ----------
     target_names
         Track names (list for single-species, dict for multi-species).
+    species_list
+        Ignored. Accepted for API parity with Enformer factory so that
+        ``BaseLightningModule`` can call all factories uniformly.
     **model_config
         All other DilatedCNN constructor kwargs (from Hydra config).
 
