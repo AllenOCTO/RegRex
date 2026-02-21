@@ -175,7 +175,10 @@ with torch.no_grad():
         preds = model(batch).cpu().numpy()
         all_preds.append(preds)
 
-predictions = np.concatenate(all_preds, axis=0)  # (N_REGIONS, NUM_CLASSES)
+predictions = np.concatenate(all_preds, axis=0)  # (N_REGIONS, 1, NUM_CLASSES)
+# for compatibility all models output (B, output_bins, num_classes) even if output_bins=1,
+# so we squeeze that dimension here from (N_REGIONS, 1, NUM_CLASSES) to (N_REGIONS, NUM_CLASSES)
+predictions = predictions.squeeze(1)  # remove length-1 dimension
 logger.info(f"Predictions shape: {predictions.shape}")
 logger.info(f"Value range: [{predictions.min():.2f}, {predictions.max():.2f}]")
 

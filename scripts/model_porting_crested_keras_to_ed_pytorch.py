@@ -161,7 +161,7 @@ def validate(keras_model: tf.keras.Model, pytorch_model: DilatedCNN) -> None:
     pytorch_model.eval()
     x_pt = torch.tensor(x_np).argmax(dim=-1)  # [2, 2114] LongTensor
     with torch.no_grad():
-        pt_out = pytorch_model(x_pt).numpy()  # [2, num_classes]
+        pt_out = pytorch_model(x_pt).squeeze(1).numpy()  # [2, num_classes]
 
     max_abs = float(np.max(np.abs(keras_out - pt_out)))
     max_rel = float(np.max(np.abs(keras_out - pt_out) / (np.abs(keras_out) + 1e-8)))

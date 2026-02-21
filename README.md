@@ -248,6 +248,24 @@ You can force re-login before training:
 uv run wandb login --relogin ${WANDB_API_KEY}
 ```
 
+## Tutorials
+
+> [!NOTE]
+> Tutorials are in development. They live in the `tutorials/` directory as Python scripts and are converted to Jupyter notebooks with [jupytext](https://jupytext.readthedocs.io/).
+> Requires the `notebooks` dependency group: `uv sync --group notebooks`.
+
+Tutorials are authored as `.py` scripts to simplify reviewing diffs in git. To convert a script to a notebook:
+
+```bash
+uv run jupytext --to notebook tutorials/dilated_cnn_inference.py
+```
+
+Changes made directly in a `.ipynb` can be synced back to the script:
+
+```bash
+uv run jupytext --to py:percent tutorials/dilated_cnn_inference.ipynb
+```
+
 ## Generating sequences
 
 Generate synthetic sequences using [ledidi](https://github.com/jmschrei/ledidi):
