@@ -40,7 +40,7 @@ def main(cfg: DictConfig):
     """Main training function."""
 
     hydra_cfg = HydraConfig.get()
-    model_choice = hydra_cfg.runtime.choices.model
+    model_choice = hydra_cfg.runtime.choices["model"]
 
     # Print config for debugging
     logger.info("Configuration:")

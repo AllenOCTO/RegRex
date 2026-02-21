@@ -8,6 +8,7 @@ To match Keras exactly, set ``optimizer.weight_decay: 1e-5`` in ``conf/optimizer
 """
 
 from pathlib import Path
+from typing import cast
 
 import hydra
 import torch
@@ -224,13 +225,14 @@ class DilatedCNN(BaseModel):
             x = self.first_dropout(x)
 
         # Dilated conv layers with residual connections
-        for layer_dict in self.dil_layers:
+        for layer_module in self.dil_layers:
+            layer_dict = cast(nn.ModuleDict, layer_module)
             conv_x = layer_dict["conv"](x)
 
-            if "bn" in layer_dict:  # type: ignore[operator]
+            if "bn" in layer_dict:
                 conv_x = layer_dict["bn"](conv_x)
 
-            if "activation" in layer_dict:  # type: ignore[operator]
+            if "activation" in layer_dict:
                 conv_x = layer_dict["activation"](conv_x)
 
             # Symmetric crop for residual connection
@@ -242,7 +244,7 @@ class DilatedCNN(BaseModel):
 
             x = conv_x + x  # residual
 
-            if "dropout" in layer_dict:  # type: ignore[operator]
+            if "dropout" in layer_dict:
                 x = layer_dict["dropout"](x)
 
         # GAP -> linear -> activation
@@ -407,11 +409,13 @@ def create_dilated_cnn(
     """
     if isinstance(target_names, dict):
         num_classes = sum(len(v) for v in target_names.values())
+        flat_names = [name for names in target_names.values() for name in names]
     else:
         num_classes = len(target_names)
+        flat_names = target_names
 
     return DilatedCNN(
         num_classes=num_classes,
-        target_names=target_names,
+        target_names=flat_names,
         **model_config,
     )

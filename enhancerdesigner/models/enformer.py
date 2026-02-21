@@ -545,6 +545,7 @@ def load_enformer_from_lightning_checkpoint(
     # Finetuned checkpoints have pretrained_model_name in model_config
     is_finetuned = "pretrained_model_name" in hyper_parameters.get("model_config", {})
 
+    lightning_module: BaseLightningModule | EnformerFinetuningModule
     if is_finetuned:
         lightning_module = EnformerFinetuningModule(**hyper_parameters)
     else:
@@ -568,15 +569,15 @@ def load_enformer_from_lightning_checkpoint(
     # model spec attributes, but the Lightning module stores them.
     if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
         model.target_names = lightning_module.target_names
-        logger.info(f"  Propagated target_names ({len(model.target_names)} tracks) to model")  # type: ignore[arg-type]
+        logger.info(f"  Propagated target_names ({len(model.target_names)} tracks) to model")
 
     # Set standard Enformer model specs on models that don't expose them,
     # so downstream consumers (e.g., EnformerOracleWithPadding) don't need
     # to fall back to hardcoded defaults with warnings.
     if not hasattr(model, "input_length"):
-        model.input_length = input_length  # type: ignore[misc]
-        model.bin_size = bin_size  # type: ignore[misc]
-        model.output_bins = output_bins  # type: ignore[misc]
+        model.input_length = input_length
+        model.bin_size = bin_size
+        model.output_bins = output_bins
         logger.info(f"  Set model specs (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})")
 
     logger.info("Successfully loaded model from Lightning checkpoint")
