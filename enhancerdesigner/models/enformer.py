@@ -562,9 +562,6 @@ def load_enformer_from_lightning_checkpoint(
         model.target_names = lightning_module.target_names
         logger.info(f"  Propagated target_names ({len(model.target_names)} tracks) to model")
 
-    # Set standard Enformer model specs on models that don't expose them,
-    # so downstream consumers (e.g., EnformerOracleWithPadding) don't need
-    # to fall back to hardcoded defaults with warnings.
     if not hasattr(model, "input_length"):
         model.input_length = input_length
         model.bin_size = bin_size

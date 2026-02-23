@@ -1,4 +1,4 @@
-"""Tests for the LedidiGenerator, EnformerOracleWithPadding, and DesignOracle.
+"""Tests for the LedidiGenerator and DesignOracle.
 
 Test coverage includes:
 - Oracle initialization and padding
@@ -17,7 +17,6 @@ import torch.nn as nn
 from enhancerdesigner.data.sequences import RandomSequenceProvider
 from enhancerdesigner.generating.generator import (
     DesignOracle,
-    EnformerOracleWithPadding,
     LedidiGenerator,
 )
 
@@ -26,7 +25,7 @@ class MockEnformer(nn.Module):
     """Mock Enformer model for testing.
 
     Implements forward() returning a dict (like real Enformer) for
-    EnformerOracleWithPadding tests, AND predict_on_design() for
+    DesignOracle tests, AND predict_on_design() for
     DesignOracle / LedidiGenerator tests.
     """
 
@@ -64,175 +63,6 @@ class MockEnformer(nn.Module):
 
     def parameters(self):
         return []
-
-
-class TestEnformerOracleWithPadding:
-    """Test the EnformerOracleWithPadding wrapper."""
-
-    def test_basic_initialization(self):
-        """Test basic oracle initialization."""
-        enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(
-            enformer=enformer, design_length=2048, target_tracks=[511], species="human", reduce="mean"
-        )
-
-        assert oracle.design_length == 2048
-        assert oracle.model_input_length == 196_608
-        assert oracle.target_tracks == [511]
-        assert oracle.reduce == "mean"
-        assert oracle.species == "human"
-        assert oracle.padding_mode == "random"
-
-    def test_design_length_adjustment(self):
-        """Test that design_length is adjusted to multiple of bin_size."""
-        enformer = MockEnformer()
-        # 2050 rounds up to 2176 (ceiling(2050/128) = 17 bins, 17 * 128 = 2176)
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2050, target_tracks=[0])
-
-        assert oracle.design_length == 2176  # Rounded up to multiple of 128
-
-        # Test that already-aligned length is not changed
-        oracle2 = EnformerOracleWithPadding(enformer=enformer, design_length=2048, target_tracks=[0])
-        assert oracle2.design_length == 2048
-
-    def test_design_length_too_large(self):
-        """Test error when design_length exceeds maximum."""
-        enformer = MockEnformer()
-        # Max should be 196608 (the input length)
-        with pytest.raises(ValueError, match="exceeds target length"):
-            EnformerOracleWithPadding(enformer=enformer, design_length=200_000, target_tracks=[0])
-
-    def test_padding_calculation(self):
-        """Test that padding is calculated correctly."""
-        enformer = MockEnformer()
-        design_length = 2048
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=design_length, target_tracks=[0])
-
-        total_pad = 196_608 - 2048
-        expected_left = total_pad // 2
-        expected_right = total_pad - expected_left
-
-        assert oracle.left_pad == expected_left
-        assert oracle.right_pad == expected_right
-        assert oracle.left_pad + oracle.right_pad + design_length == 196_608
-
-    def test_random_padding_mode(self):
-        """Test random padding mode generates valid DNA."""
-        enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(
-            enformer=enformer, design_length=2048, padding_mode="random", target_tracks=[0]
-        )
-
-        x = torch.randn(2, 4, 2048)
-        x = torch.softmax(x, dim=1)  # Make valid one-hot
-
-        x_padded = oracle._pad_sequence(x)
-
-        assert x_padded.shape == (2, 196_608, 4)
-        # Check that padding sums to 1 (valid one-hot)
-        assert torch.allclose(x_padded.sum(dim=-1), torch.ones(2, 196_608), atol=1e-5)
-
-    def test_zero_padding_mode(self):
-        """Test zero padding mode."""
-        enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, padding_mode="N", target_tracks=[0])
-
-        x = torch.randn(2, 4, 2048)
-        x = torch.softmax(x, dim=1)
-
-        x_padded = oracle._pad_sequence(x)
-
-        assert x_padded.shape == (2, 196_608, 4)
-        # Check that left padding is all zeros
-        assert torch.allclose(x_padded[:, : oracle.left_pad, :], torch.zeros(2, oracle.left_pad, 4))
-
-    def test_forward_pass_shape(self):
-        """Test oracle forward pass produces correct output shape."""
-        enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, reduce="mean", target_tracks=[0])
-
-        x = torch.randn(3, 4, 2048)
-        y = oracle(x)
-
-        assert y.shape == (3, 1)
-
-    def test_reduce_modes(self):
-        """Test different reduction modes."""
-        enformer = MockEnformer(track_value=2.0)
-        design_length = 2048
-        design_bins = design_length // 128
-
-        for reduce_mode in ["mean", "sum", "max"]:
-            oracle = EnformerOracleWithPadding(
-                enformer=enformer, design_length=design_length, reduce=reduce_mode, target_tracks=[0]
-            )
-
-            x = torch.randn(1, 4, design_length)
-            y = oracle(x)
-
-            if reduce_mode == "mean":
-                assert torch.allclose(y, torch.tensor([[2.0]]), atol=1e-5)
-            elif reduce_mode == "sum":
-                assert torch.allclose(y, torch.tensor([[2.0 * design_bins]]), atol=1e-5)
-            elif reduce_mode == "max":
-                assert torch.allclose(y, torch.tensor([[2.0]]), atol=1e-5)
-
-    def test_bin_extraction(self):
-        """Test that correct bins are extracted from output."""
-        enformer = MockEnformer()
-        design_length = 2048
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=design_length, target_tracks=[0])
-
-        design_bins = design_length // 128  # 16 bins
-        center_bin = 896 // 2  # 448
-        expected_start = center_bin - (design_bins // 2)  # 448 - 8 = 440
-        expected_end = expected_start + design_bins  # 440 + 16 = 456
-
-        assert oracle.bin_start == expected_start
-        assert oracle.bin_end == expected_end
-
-    def test_gradient_checkpointing(self):
-        """Test gradient checkpointing is enabled when available."""
-        enformer = MockEnformer()
-        EnformerOracleWithPadding(enformer=enformer, design_length=2048, target_tracks=[0])
-
-        assert enformer.model.use_checkpointing is True
-
-    def test_different_species(self):
-        """Test handling of different species outputs."""
-        enformer = nn.Module()
-        enformer.eval = lambda: enformer
-        enformer.parameters = lambda: []
-        enformer.forward = lambda x: {
-            "human": torch.ones(x.shape[0], 896, 5313),
-            "mouse": torch.ones(x.shape[0], 896, 5313) * 2,
-        }
-        enformer.model = Mock()
-        enformer.model.use_checkpointing = False
-
-        oracle_human = EnformerOracleWithPadding(
-            enformer=enformer, design_length=2048, species="human", target_tracks=[0]
-        )
-        oracle_mouse = EnformerOracleWithPadding(
-            enformer=enformer, design_length=2048, species="mouse", target_tracks=[0]
-        )
-
-        x = torch.randn(1, 4, 2048)
-
-        y_human = oracle_human(x)
-        y_mouse = oracle_mouse(x)
-
-        assert not torch.allclose(y_human, y_mouse)
-
-    def test_batch_processing(self):
-        """Test oracle works with different batch sizes."""
-        enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, target_tracks=[0])
-
-        for batch_size in [1, 2, 5, 10]:
-            x = torch.randn(batch_size, 4, 2048)
-            y = oracle(x)
-            assert y.shape == (batch_size, 1)
 
 
 class TestLedidiGenerator:
@@ -618,9 +448,7 @@ class TestOracleRealExecution:
     def test_oracle_forward_real_execution(self):
         """Test that oracle forward pass actually executes."""
         enformer = MockEnformer(track_value=2.5)
-        oracle = EnformerOracleWithPadding(
-            enformer=enformer, design_length=2048, target_tracks=[511], species="human", reduce="mean"
-        )
+        oracle = DesignOracle(model=enformer, target_tracks=[511], species="human", reduce="mean")
 
         # Create valid one-hot sequence
         x = torch.zeros(2, 4, 2048)
@@ -632,45 +460,6 @@ class TestOracleRealExecution:
         # Check output
         assert y.shape == (2, 1)
         assert torch.allclose(y, torch.tensor([[2.5], [2.5]]), atol=1e-5)
-
-    def test_oracle_padding_execution(self):
-        """Test that padding is actually executed."""
-        enformer = MockEnformer()
-        oracle = EnformerOracleWithPadding(enformer=enformer, design_length=2048, padding_mode="N", target_tracks=[0])
-
-        # Create sequence
-        x = torch.zeros(1, 4, 2048)
-        x[:, 0, :] = 1.0
-
-        # Execute padding
-        x_padded = oracle._pad_sequence(x)
-
-        # Verify padding
-        assert x_padded.shape == (1, 196_608, 4)
-        # Check left padding is zeros
-        left_pad_sum = x_padded[:, : oracle.left_pad, :].sum()
-        assert left_pad_sum == 0.0
-
-    def test_oracle_different_reduce_modes_execution(self):
-        """Test all reduce modes execute correctly."""
-        enformer = MockEnformer(track_value=3.0)
-
-        for reduce_mode in ["mean", "sum", "max"]:
-            oracle = EnformerOracleWithPadding(
-                enformer=enformer, design_length=2048, reduce=reduce_mode, target_tracks=[0]
-            )
-
-            x = torch.zeros(1, 4, 2048)
-            x[:, 0, :] = 1.0
-
-            y = oracle(x)
-            assert y.shape == (1, 1)
-            # Value depends on reduce mode
-            if reduce_mode == "mean" or reduce_mode == "max":
-                assert torch.allclose(y, torch.tensor([[3.0]]), atol=1e-5)
-            elif reduce_mode == "sum":
-                # Sum over 16 bins (2048/128)
-                assert torch.allclose(y, torch.tensor([[48.0]]), atol=1e-5)
 
 
 class TestPrepareTargetFromNames:
