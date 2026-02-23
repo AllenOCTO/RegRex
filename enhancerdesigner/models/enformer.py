@@ -489,12 +489,21 @@ def create_enformer(
         output_heads = {species: len(target_names[species]) for species in species_list}
         logger.debug(f"Output heads for multi-species: {output_heads}")
     else:
+        # Single-species mode: keep a stable head name for checkpoint compatibility.
+        single_head_name = "head"
         if len(species_list) == 1:
-            output_heads = {species_list[0]: len(target_names)}
+            if species_list[0] != single_head_name:
+                logger.warning(
+                    f"Single-species model with species_list={species_list} should use head name '{single_head_name}' "
+                    f"for checkpoint compatibility. Overriding head name to '{single_head_name}'."
+                )
         else:
             msg = f"target_names must be a dict for multi-species mode (species_list={species_list})"
             logger.error(msg)
             raise ValueError(msg)
+        # Normalize species_list and construct output_heads with a fixed head name.
+        species_list = [single_head_name]
+        output_heads = {single_head_name: len(target_names)}
 
     ew = EnformerWrapper(output_heads=output_heads, **model_config)
     ew.target_names = target_names

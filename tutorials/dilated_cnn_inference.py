@@ -197,7 +197,7 @@ pred_df.head()
 
 # %%
 # adata.X is (cell_types, regions) — transpose to (regions, cell_types) to match pred_df
-selected_var_indices = [list(adata.var_names).index(r) for r in selected.index]
+selected_var_indices = selected_var_indices = adata.var_names.get_indexer(selected.index)
 measured = adata.X[:, selected_var_indices].T
 if hasattr(measured, "toarray"):
     measured = measured.toarray()

@@ -103,6 +103,19 @@ class DilatedCNN(BaseModel):
         self._num_classes = num_classes
         self._target_names = list(target_names) if not isinstance(target_names, list) else target_names
         self._output_length = output_length
+
+        if self._output_length != 1:
+            msg = (
+                "DilatedCNN currently supports only output_length == 1, "
+                f"but got output_length={self._output_length}. "
+                "This model applies global average pooling over the sequence "
+                "dimension, resulting in a single output bin. "
+                "Either set output_length=1 for this architecture or use "
+                "a model that implements multi-bin outputs."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
         self.num_input_channels = 4  # one-hot encoded DNA
 
         # ----- first convolutional block -----
