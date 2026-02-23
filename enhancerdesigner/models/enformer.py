@@ -256,60 +256,6 @@ class EnformerWrapper(BaseModel):
         return output, info
 
     @classmethod
-    def from_checkpoint(
-        cls,
-        checkpoint_path: str | Path,
-        strict: bool = True,
-    ):
-        """
-        Load model from checkpoint for inference/evaluation.
-
-        The checkpoint must be a dict with keys:
-
-        - ``model_config``: full constructor kwargs for
-          :class:`EnformerWrapper` (must include ``output_heads``).
-        - ``model_state_dict``: the ``state_dict()`` of the model.
-
-        Optional metadata keys (``epoch``, ``val_loss``) are logged when
-        present.
-
-        Args:
-            checkpoint_path: Path to checkpoint file.
-            strict: Whether to strictly enforce state dict keys.
-
-        Returns:
-            EnformerWrapper instance with loaded weights.
-        """
-        checkpoint_path = Path(checkpoint_path)
-        if not checkpoint_path.exists():
-            msg = f"Checkpoint not found: {checkpoint_path}"
-            logger.error(msg)
-            raise FileNotFoundError(msg)
-
-        # weights_only=False is needed for checkpoints that store
-        # OmegaConf config objects.  Safe for our own checkpoints.
-        checkpoint = torch.load(str(checkpoint_path), weights_only=False)
-
-        if not isinstance(checkpoint, dict) or "model_config" not in checkpoint:
-            msg = (
-                f"Checkpoint {checkpoint_path} does not contain 'model_config'. "
-                "Expected a dict with 'model_config' and 'model_state_dict' keys. "
-                "Re-save the checkpoint with the full Hydra model config."
-            )
-            logger.error(msg)
-            raise ValueError(msg)
-
-        model = cls(**checkpoint["model_config"])
-        model.load_state_dict(checkpoint["model_state_dict"], strict=strict)
-        model.eval()
-
-        logger.info(f"Loaded model from {checkpoint_path}")
-        logger.info(f"  Epoch: {checkpoint.get('epoch', 'unknown')}")
-        logger.info(f"  Val loss: {checkpoint.get('val_loss', 'unknown')}")
-
-        return model
-
-    @classmethod
     def from_pretrained(
         cls,
         model_name: str = "EleutherAI/enformer-official-rough",

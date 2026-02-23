@@ -271,60 +271,6 @@ class DilatedCNN(BaseModel):
 
         return x
 
-    # ------------------------------------------------------------------
-    # Checkpoint utilities
-    # ------------------------------------------------------------------
-
-    @classmethod
-    def from_checkpoint(
-        cls,
-        checkpoint_path: str | Path,
-        map_location: str | None = None,
-    ) -> "DilatedCNN":
-        """
-        Load model from a checkpoint (``.ckpt`` file). Assumes that the model was trained with this codebase and saved with a dict containing both the model config and state dict.
-
-        The checkpoint must be a dict with keys:
-
-        - ``model_config``: full constructor kwargs for :class:`DilatedCNN`
-          (as produced by Hydra config).
-        - ``model_state_dict``: the ``state_dict()`` of the model.
-
-        Use :func:`save_checkpoint` (or save in this format manually) to
-        create compatible checkpoints.
-
-        Parameters
-        ----------
-        checkpoint_path
-            Path to the ``.ckpt`` checkpoint file.
-        map_location
-            Device mapping (e.g. ``'cpu'``).
-
-        Returns
-        -------
-        DilatedCNN with loaded weights, in eval mode.
-        """
-        checkpoint_path = Path(checkpoint_path)
-        if not checkpoint_path.exists():
-            raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
-
-        state = torch.load(str(checkpoint_path), map_location=map_location, weights_only=True)
-
-        if not isinstance(state, dict) or "model_config" not in state:
-            msg = (
-                f"Checkpoint {checkpoint_path} does not contain 'model_config'. "
-                "Expected a dict with 'model_config' and 'model_state_dict' keys. "
-                "Re-save the checkpoint with the full Hydra model config."
-            )
-            logger.error(msg)
-            raise ValueError(msg)
-
-        model = cls(**state["model_config"])
-        model.load_state_dict(state["model_state_dict"], strict=True)
-        model.eval()
-        logger.info(f"Loaded DilatedCNN from {checkpoint_path}")
-        return model
-
 
 def load_dilated_cnn_from_lightning_checkpoint(
     checkpoint_path: str | Path,

@@ -550,33 +550,3 @@ class TestCreateDilatedCnn:
         )
         assert isinstance(model, DilatedCNN)
         assert model.target_names == ["a", "b"]
-
-
-class TestFromCheckpoint:
-    """Test from_checkpoint requires model_config in checkpoint."""
-
-    def test_bare_state_dict_raises(self, minimal_kwargs, tmp_path):
-        """Bare state_dict checkpoint (no model_config) must raise ValueError."""
-        model = DilatedCNN(**minimal_kwargs)
-        path = tmp_path / "bare.pt"
-        torch.save(model.state_dict(), path)
-
-        with pytest.raises(ValueError, match="does not contain 'model_config'"):
-            DilatedCNN.from_checkpoint(path)
-
-    def test_checkpoint_with_model_config(self, minimal_kwargs, tmp_path):
-        """Checkpoint with model_config should load correctly."""
-        model_a = DilatedCNN(**minimal_kwargs)
-        model_a.eval()
-        x = torch.randint(0, 4, (2, minimal_kwargs["seq_len"]))
-        with torch.no_grad():
-            out_a = model_a(x)
-
-        path = tmp_path / "full.pt"
-        torch.save({"model_config": minimal_kwargs, "model_state_dict": model_a.state_dict()}, path)
-
-        model_b = DilatedCNN.from_checkpoint(path)
-        with torch.no_grad():
-            out_b = model_b(x)
-
-        assert torch.allclose(out_a, out_b)
