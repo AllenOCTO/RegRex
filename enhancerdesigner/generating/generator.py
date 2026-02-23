@@ -15,6 +15,7 @@ import torch
 import wandb
 from ledidi import Ledidi
 
+from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.track_utils import (
     create_target_vector,
@@ -303,7 +304,7 @@ class DesignOracle(torch.nn.Module):
 
     def __init__(
         self,
-        model: torch.nn.Module,
+        model: BaseModel,
         target_tracks: list[int] | None = None,
         reduce: str | None = "mean",
         padding_mode: str = "random",
@@ -354,7 +355,7 @@ class LedidiGenerator:
 
     def __init__(
         self,
-        model: torch.nn.Module,
+        model: BaseModel,
         sequence_provider,
         target_config: dict,
         ledidi_params: dict | None = None,
@@ -394,7 +395,7 @@ class LedidiGenerator:
                 raise ValueError(f"Species '{species}' not found in model. Available: {list(all_track_names.keys())}")
             all_track_names = all_track_names[species]
 
-        logger.info(f"Model has {len(all_track_names)} tracks")  # type: ignore[arg-type]
+        logger.info(f"Model has {len(all_track_names)} tracks")
 
         # Get track specification
         track_targets = self.target_config.get("track_targets", {})
@@ -912,7 +913,7 @@ class LedidiGenerator:
                 species = self.target_config.get("species", "human")
                 all_track_names = _names.get(species, [])
             else:
-                all_track_names = list(_names)  # type: ignore[arg-type]
+                all_track_names = list(_names)
         else:
             all_track_names = [f"Track_{i}" for i in range(len(original_pred))]
 
