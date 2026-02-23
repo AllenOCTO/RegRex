@@ -26,15 +26,10 @@ jobs:
       - name: Install dependencies
         run: uv sync --group dev
 
-      - name: Debug git state
-        run: |
-          git log --oneline -5
-          git show HEAD:enhancerdesigner/generating/generator.py | head -20
-
       - name: Run pre-commit
         run: uv run pre-commit run --all-files --verbose
 
-      - name: Show ruff diff
+      - name: Debug show ruff diff
         if: failure()
         run: git diff
 
