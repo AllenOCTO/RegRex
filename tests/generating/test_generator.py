@@ -1,8 +1,8 @@
-"""
-Tests for the LedidiGenerator and EnformerOracleWithPadding.
+"""Tests for the LedidiGenerator, EnformerOracleWithPadding, and DesignOracle.
 
 Test coverage includes:
 - Oracle initialization and padding
+- DesignOracle model-agnostic delegation
 - Generator workflow
 - Edge cases and error handling
 - Integration with sequence providers
@@ -16,13 +16,19 @@ import torch.nn as nn
 
 from enhancerdesigner.data.sequences import RandomSequenceProvider
 from enhancerdesigner.generating.generator import (
+    DesignOracle,
     EnformerOracleWithPadding,
     LedidiGenerator,
 )
 
 
 class MockEnformer(nn.Module):
-    """Mock Enformer model for testing."""
+    """Mock Enformer model for testing.
+
+    Implements forward() returning a dict (like real Enformer) for
+    EnformerOracleWithPadding tests, AND predict_on_design() for
+    DesignOracle / LedidiGenerator tests.
+    """
 
     def __init__(self, output_shape=(896, 5313), track_value=1.0):
         super().__init__()
@@ -36,6 +42,22 @@ class MockEnformer(nn.Module):
         # Use same device as input
         output = torch.full((batch_size, *self.output_shape), self.track_value, device=x.device)
         return {"human": output}
+
+    def predict_on_design(
+        self,
+        x,
+        padding_mode="random",
+        reduce="mean",
+        target_tracks=None,
+        species=None,
+    ):
+        """Minimal predict_on_design for DesignOracle compatibility."""
+        batch_size = x.shape[0]
+        n_tracks = len(target_tracks) if target_tracks is not None else self.output_shape[1]
+        if reduce is not None:
+            return torch.full((batch_size, n_tracks), self.track_value, device=x.device)
+        # No reduce: return arbitrary number of bins
+        return torch.full((batch_size, 16, n_tracks), self.track_value, device=x.device)
 
     def eval(self):
         return self
@@ -714,3 +736,110 @@ class TestPrepareTargetFromNames:
         # target_config has species="human" but model only has "mouse"
         with pytest.raises(ValueError, match="human"):
             generator._prepare_target_from_names(torch.device("cpu"))
+
+
+class TestDesignOracle:
+    """Test the DesignOracle wrapper."""
+
+    def test_initialization(self):
+        """Test basic DesignOracle initialization."""
+        model = MockEnformer()
+        oracle = DesignOracle(
+            model=model,
+            target_tracks=[0, 1],
+            reduce="mean",
+            padding_mode="random",
+            species="human",
+        )
+        assert oracle.target_tracks == [0, 1]
+        assert oracle.reduce == "mean"
+        assert oracle.padding_mode == "random"
+        assert oracle.species == "human"
+
+    def test_forward_delegates_to_predict_on_design(self):
+        """Test that forward() calls model.predict_on_design()."""
+        model = MockEnformer(track_value=2.5)
+        oracle = DesignOracle(
+            model=model,
+            target_tracks=[0],
+            reduce="mean",
+            species="human",
+        )
+
+        x = torch.zeros(2, 4, 2048)
+        x[:, 0, :] = 1.0  # All A's
+        y = oracle(x)
+
+        assert y.shape == (2, 1)
+        assert torch.allclose(y, torch.tensor([[2.5], [2.5]]))
+
+    def test_forward_multiple_tracks(self):
+        """Test with multiple target tracks."""
+        model = MockEnformer(track_value=1.0)
+        oracle = DesignOracle(
+            model=model,
+            target_tracks=[0, 100, 500],
+            reduce="mean",
+            species="human",
+        )
+
+        x = torch.zeros(1, 4, 2048)
+        x[:, 0, :] = 1.0
+        y = oracle(x)
+
+        assert y.shape == (1, 3)
+
+    def test_forward_no_reduce(self):
+        """Test with reduce=None returns bins."""
+        model = MockEnformer(track_value=1.0)
+        oracle = DesignOracle(
+            model=model,
+            target_tracks=[0],
+            reduce=None,
+            species="human",
+        )
+
+        x = torch.zeros(1, 4, 2048)
+        x[:, 0, :] = 1.0
+        y = oracle(x)
+
+        assert y.dim() == 3  # (B, bins, n_tracks)
+        assert y.shape[0] == 1
+        assert y.shape[2] == 1
+
+    def test_all_tracks_when_none(self):
+        """Test that target_tracks=None passes all tracks."""
+        model = MockEnformer(output_shape=(896, 10), track_value=1.0)
+        oracle = DesignOracle(
+            model=model,
+            target_tracks=None,
+            reduce="mean",
+            species="human",
+        )
+
+        x = torch.zeros(1, 4, 2048)
+        x[:, 0, :] = 1.0
+        y = oracle(x)
+
+        assert y.shape == (1, 10)
+
+    def test_freezes_model_parameters(self):
+        """Test that DesignOracle freezes model parameters."""
+        model = nn.Linear(4, 4)  # has real parameters
+        # Give it predict_on_design
+        model.predict_on_design = lambda x, **kw: torch.ones(x.shape[0], 1)
+
+        oracle = DesignOracle(model=model, target_tracks=[0])
+
+        for param in oracle.model.parameters():
+            assert not param.requires_grad
+
+    def test_batch_processing(self):
+        """Test that oracle handles different batch sizes."""
+        model = MockEnformer(track_value=3.0)
+        oracle = DesignOracle(model=model, target_tracks=[0], reduce="mean")
+
+        for batch_size in [1, 4, 8]:
+            x = torch.randn(batch_size, 4, 2048)
+            y = oracle(x)
+            assert y.shape == (batch_size, 1)

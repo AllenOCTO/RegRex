@@ -236,9 +236,9 @@ class LoggingWrapper(torch.nn.Module):
         self.iteration = 0
         self.sequence_snapshots = []  # Store sequences at intervals
 
-        # Check if oracle uses DataParallel
+        # Check if oracle or its inner model uses DataParallel
         self.is_data_parallel = isinstance(oracle, torch.nn.DataParallel) or (
-            hasattr(oracle, "enformer") and isinstance(oracle.enformer, torch.nn.DataParallel)
+            hasattr(oracle, "model") and isinstance(oracle.model, torch.nn.DataParallel)
         )
 
     def forward(self, x):
@@ -286,176 +286,6 @@ class LoggingWrapper(torch.nn.Module):
 
         # Always call oracle
         return self.oracle(x)
-
-
-class EnformerOracleWithPadding(torch.nn.Module):
-    """
-    Oracle that takes SHORT sequence, pads it, runs Enformer, extracts signal.
-
-    .. deprecated::
-        Use :class:`DesignOracle` instead, which works with any model that
-        implements ``predict_on_design()``.  This class is kept for backward
-        compatibility.
-    """
-
-    def __init__(
-        self,
-        enformer,
-        design_length: int,  # Length of sequence to optimize (e.g., 2048)
-        target_tracks: list[int] | int,  # Track indices to optimize
-        species: str = "human",
-        reduce: str = "mean",  # 'mean', 'sum', 'max', or None (keep bins)
-        padding_mode: str = "random",  # 'random', 'N', or 'genomic'
-        use_multi_gpu: bool = True,  # Enable DataParallel if multiple GPUs available
-    ):
-        super().__init__()
-        from enhancerdesigner.utils.sequence_utils import calculate_padding
-
-        self.enformer = enformer
-        self.use_multi_gpu = use_multi_gpu
-
-        if isinstance(target_tracks, int):
-            target_tracks = [target_tracks]
-        elif isinstance(target_tracks, range):
-            target_tracks = list(target_tracks)
-
-        self.target_tracks = target_tracks
-        self.n_tracks = len(target_tracks)
-
-        # Get model specifications
-        if not hasattr(enformer, "input_length"):
-            from enhancerdesigner.models.enformer import (
-                ENFORMER_DEFAULT_BIN_SIZE,
-                ENFORMER_DEFAULT_INPUT_LENGTH,
-                ENFORMER_DEFAULT_OUTPUT_BINS,
-            )
-
-            logger.warning(
-                "Model does not expose input_length, bin_size, output_bins properties. "
-                f"Using default Enformer values ({ENFORMER_DEFAULT_INPUT_LENGTH}, "
-                f"{ENFORMER_DEFAULT_BIN_SIZE}, {ENFORMER_DEFAULT_OUTPUT_BINS})."
-            )
-            model_input_length = ENFORMER_DEFAULT_INPUT_LENGTH
-            model_bin_size = ENFORMER_DEFAULT_BIN_SIZE
-            model_output_bins = ENFORMER_DEFAULT_OUTPUT_BINS
-        else:
-            model_input_length = enformer.input_length
-            model_bin_size = enformer.bin_size
-            model_output_bins = enformer.output_bins
-
-        # Calculate padding and adjust design length
-        adjusted_design_length, left_pad, right_pad = calculate_padding(
-            design_length, model_input_length, model_bin_size, align_to_bins=True
-        )
-
-        self.design_length = adjusted_design_length
-        self.model_input_length = model_input_length
-        self.bin_size = model_bin_size
-        self.left_pad = left_pad
-        self.right_pad = right_pad
-
-        # Calculate which output bins correspond to design region
-        design_length_bins = adjusted_design_length // model_bin_size
-        center_bin = model_output_bins // 2
-        self.bin_start = center_bin - (design_length_bins // 2)
-        self.bin_end = self.bin_start + design_length_bins
-
-        self.species = species
-        self.reduce = reduce
-        self.padding_mode = padding_mode
-
-        logger.info("Oracle configuration:")
-        logger.info(f"  Design length: {adjusted_design_length} bp")
-        logger.info(f"  Padding: {left_pad} bp left, {right_pad} bp right")
-        logger.info(f"  Output bins: {self.bin_start} to {self.bin_end} (of {model_output_bins})")
-        logger.info(f"  Target tracks: {self.target_tracks} ({self.n_tracks} tracks)")
-        logger.info(f"  Reduce mode: {self.reduce}")
-
-        self.enformer.eval()
-        for param in self.enformer.parameters():
-            param.requires_grad = False
-
-        if hasattr(self.enformer, "model") and hasattr(self.enformer.model, "use_checkpointing"):
-            self.enformer.model.use_checkpointing = True
-            logger.info("Enabled gradient checkpointing")
-
-        # Enable multi-GPU support if available and model is on CUDA
-        # Check if model is on CUDA by inspecting its parameters
-        model_on_cuda = next(iter(self.enformer.parameters()), torch.tensor([0.0])).is_cuda
-        if self.use_multi_gpu and model_on_cuda and torch.cuda.device_count() > 1:
-            logger.info(f"Using {torch.cuda.device_count()} GPUs with DataParallel")
-            self.enformer = torch.nn.DataParallel(self.enformer)
-            self.is_data_parallel = True
-        else:
-            self.is_data_parallel = False
-            if model_on_cuda:
-                logger.info(f"Using single GPU: {torch.cuda.get_device_name(0)}")
-
-    def _pad_sequence(self, x):
-        """
-        Pad short sequence to model input length.
-
-        Args:
-            x: [B, 4, design_length] - short sequence to optimize
-
-        Returns:
-            x_padded: [B, model_input_length, 4] - padded sequence
-        """
-        from enhancerdesigner.utils.sequence_utils import pad_sequence
-
-        # Use shared padding utility
-        x_padded = pad_sequence(
-            x,
-            self.left_pad,
-            self.right_pad,
-            mode=self.padding_mode,
-        )
-        x_padded.requires_grad_(True)
-        return x_padded
-
-    def forward(self, x):
-        """
-        Forward pass: pad -> Enformer -> extract central bins.
-
-        Args:
-            x: [B, 4, design_length] - SHORT sequence being optimized
-
-        Returns:
-            y: [B, n_tracks] if reduce is not None
-               [B, design_bins, n_tracks] if reduce is None (keep all bins)
-        """
-        # Pad to full model input length
-        x_padded = self._pad_sequence(x)  # [B, model_input_length, 4]
-
-        # Run Enformer
-        out = self.enformer(
-            x_padded
-        )  # Single-head: [B, output_bins, tracks] OR Multi-head: dict{species: [B, output_bins, tracks]}
-
-        # Handle both single-species (direct tensor) and multi-species (dict) models
-        if isinstance(out, dict):
-            # Multi-species model - extract the specified species
-            out = out[self.species]  # [B, output_bins, tracks]
-        # else: out is already [B, output_bins, tracks] for single-species
-
-        # Extract signal from central bins for target tracks
-        # out[:, bins, tracks] -> select specific bins and tracks
-        y = out[:, self.bin_start : self.bin_end, self.target_tracks]  # [B, design_bins, n_tracks]
-
-        # Reduce across bins if requested
-        if self.reduce is None:
-            # Return full bins: [B, design_bins, n_tracks]
-            return y
-        elif self.reduce == "mean":
-            y = y.mean(dim=1)  # [B, n_tracks]
-        elif self.reduce == "sum":
-            y = y.sum(dim=1)  # [B, n_tracks]
-        elif self.reduce == "max":
-            y = y.max(dim=1).values  # [B, n_tracks]
-        else:
-            raise ValueError(f"Unknown reduce mode: {self.reduce}")
-
-        return y  # [B, n_tracks]
 
 
 class DesignOracle(torch.nn.Module):
@@ -679,13 +509,12 @@ class LedidiGenerator:
             # Legacy index-based configuration
             target_tracks, y_bar, target_metadata = self._prepare_target_from_indices(device)
 
-        oracle = EnformerOracleWithPadding(
-            enformer=self.model,
-            design_length=design_length,
+        oracle = DesignOracle(
+            model=self.model,
             target_tracks=target_tracks,
-            species=self.target_config.get("species", "human"),
             reduce=self.target_config.get("reduce", "mean"),
             padding_mode=self.target_config.get("padding_mode", "random"),
+            species=self.target_config.get("species", "human"),
         )
 
         # Wrap oracle with logging for real-time tracking
