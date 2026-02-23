@@ -510,17 +510,13 @@ class DesignOracle(torch.nn.Module):
         Returns:
             ``(B, n_tracks)`` if reduce is set, else ``(B, design_bins, n_tracks)``.
         """
-        # Build kwargs — EnformerWrapper accepts `species`, BaseModel does not
-        kwargs: dict = {
-            "padding_mode": self.padding_mode,
-            "reduce": self.reduce,
-            "target_tracks": self.target_tracks,
-        }
-        if hasattr(self.model, "is_single_head"):
-            # EnformerWrapper — pass species
-            kwargs["species"] = self.species
-
-        return self.model.predict_on_design(x, **kwargs)
+        return self.model.predict_on_design(
+            x,
+            padding_mode=self.padding_mode,
+            reduce=self.reduce,
+            target_tracks=self.target_tracks,
+            species=self.species,
+        )
 
 
 class LedidiGenerator:

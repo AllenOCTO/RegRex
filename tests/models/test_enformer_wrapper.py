@@ -557,6 +557,32 @@ class TestPredictOnDesign:
         y = wrapper.predict_on_design(x, species="human", reduce="mean")
         assert y.shape == (1, 5313)
 
+    def test_multi_species_no_species_raises(self, mock_enformer_multi_species):
+        """Multi-species model without species kwarg raises ValueError."""
+        wrapper = EnformerWrapper(
+            output_heads={"human": 5313, "mouse": 5313},
+            input_length=196608,
+            bin_size=128,
+            output_bins=896,
+        )
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+
+        with pytest.raises(ValueError, match="requires 'species'"):
+            wrapper.predict_on_design(x, reduce="mean")
+
+    def test_multi_species_invalid_species_raises(self, mock_enformer_multi_species):
+        """Multi-species model with invalid species raises ValueError."""
+        wrapper = EnformerWrapper(
+            output_heads={"human": 5313, "mouse": 5313},
+            input_length=196608,
+            bin_size=128,
+            output_bins=896,
+        )
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+
+        with pytest.raises(ValueError, match="not in model outputs"):
+            wrapper.predict_on_design(x, species="dog", reduce="mean")
+
     def test_reduce_modes(self, mock_enformer_from_hparams):
         """All reduce modes produce correct shapes."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)

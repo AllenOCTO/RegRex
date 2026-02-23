@@ -103,6 +103,7 @@ class BaseModel(ABC, nn.Module):
         padding_mode: str = "random",
         reduce: str | None = "mean",
         target_tracks: list[int] | None = None,
+        species: str | None = None,
     ) -> torch.Tensor:
         """
         Run inference on a short design sequence.
@@ -127,6 +128,9 @@ class BaseModel(ABC, nn.Module):
             or ``None`` to keep all bins.
         target_tracks
             Indices of tracks to return.  ``None`` returns all tracks.
+        species
+            For multi-species models (e.g., Enformer with multiple output heads),
+            which species head to use.  Ignored by single-species models.
 
         Returns
         -------
@@ -149,8 +153,8 @@ class BaseModel(ABC, nn.Module):
         x_padded.requires_grad_(True)
 
         # Forward pass — subclasses may override _forward_padded for
-        # model-specific input conventions
-        out = self._forward_padded(x_padded)  # (B, output_bins, num_tracks)
+        # model-specific input conventions (e.g., channels-last, species selection)
+        out = self._forward_padded(x_padded, species=species)  # (B, output_bins, num_tracks)
 
         # Extract bins corresponding to the design region
         design_bins = adjusted_design_length // self.bin_size
@@ -176,7 +180,7 @@ class BaseModel(ABC, nn.Module):
         else:
             raise ValueError(f"Unknown reduce mode: {reduce}")
 
-    def _forward_padded(self, x_padded: torch.Tensor) -> torch.Tensor:
+    def _forward_padded(self, x_padded: torch.Tensor, species: str | None = None) -> torch.Tensor:
         """
         Run the model on a padded, channels-last sequence.
 
@@ -188,6 +192,9 @@ class BaseModel(ABC, nn.Module):
         ----------
         x_padded
             Padded one-hot sequence, channels-last: ``(B, input_length, 4)``.
+        species
+            For multi-species models, which species head to use.
+            Ignored in the default implementation.
 
         Returns
         -------
