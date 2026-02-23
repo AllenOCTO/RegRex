@@ -1,0 +1,229 @@
+"""
+Tests for BaseModel.predict_on_design() and _forward_padded().
+
+Uses a minimal concrete subclass to test the default implementation.
+"""
+
+import pytest
+import torch
+
+from enhancerdesigner.models.base import BaseModel
+
+
+class SimpleScalarModel(BaseModel):
+    """
+    Minimal model: takes integer-encoded (B, L), returns (B, 1, num_tracks).
+
+    Always returns ones — sufficient for testing shape contracts.
+    """
+
+    def __init__(self, seq_len: int = 256, num_tracks: int = 3):
+        super().__init__()
+        self._seq_len = seq_len
+        self._target_names = [f"track_{i}" for i in range(num_tracks)]
+        # Dummy parameter so model has parameters
+        self._dummy = torch.nn.Linear(1, 1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        B = x.shape[0]
+        return torch.ones(B, 1, len(self._target_names), device=x.device)
+
+    @property
+    def target_names(self) -> list[str]:
+        return self._target_names
+
+    @property
+    def input_length(self) -> int:
+        return self._seq_len
+
+    @property
+    def bin_size(self) -> int:
+        return 1
+
+    @property
+    def output_bins(self) -> int:
+        return 1
+
+
+class SimpleBinnedModel(BaseModel):
+    """
+    Minimal binned model: takes integer-encoded (B, L), returns (B, output_bins, num_tracks).
+
+    Returns constant values per bin for shape testing.
+    """
+
+    def __init__(
+        self,
+        seq_len: int = 1024,
+        num_tracks: int = 4,
+        bin_size: int = 128,
+        output_bins: int = 8,
+    ):
+        super().__init__()
+        self._seq_len = seq_len
+        self._target_names = [f"track_{i}" for i in range(num_tracks)]
+        self._bin_size = bin_size
+        self._output_bins = output_bins
+        self._dummy = torch.nn.Linear(1, 1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        B = x.shape[0]
+        # Return incrementing values per bin so we can verify extraction
+        bins = torch.arange(self._output_bins, device=x.device, dtype=torch.float32)
+        out = bins.unsqueeze(0).unsqueeze(-1).expand(B, -1, len(self._target_names))
+        return out.clone()
+
+    @property
+    def target_names(self) -> list[str]:
+        return self._target_names
+
+    @property
+    def input_length(self) -> int:
+        return self._seq_len
+
+    @property
+    def bin_size(self) -> int:
+        return self._bin_size
+
+    @property
+    def output_bins(self) -> int:
+        return self._output_bins
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+
+class TestPredictOnDesignScalar:
+    """Test predict_on_design for scalar (output_bins=1) models."""
+
+    def test_output_shape_with_reduce(self):
+        """Scalar model with reduce='mean' -> (B, num_tracks)."""
+        model = SimpleScalarModel(seq_len=256, num_tracks=3)
+        model.eval()
+
+        # Design sequence shorter than input_length
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, 4, (2, 128)), num_classes=4).float().permute(0, 2, 1)
+        )  # (B, 4, 128)
+
+        y = model.predict_on_design(x, reduce="mean")
+        assert y.shape == (2, 3)
+
+    def test_output_shape_no_reduce(self):
+        """Scalar model with reduce=None -> (B, 1, num_tracks)."""
+        model = SimpleScalarModel(seq_len=256, num_tracks=3)
+        model.eval()
+
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 128)), num_classes=4).float().permute(0, 2, 1)
+
+        y = model.predict_on_design(x, reduce=None)
+        assert y.shape == (1, 1, 3)
+
+    def test_target_tracks_subset(self):
+        """Selecting specific tracks reduces the last dimension."""
+        model = SimpleScalarModel(seq_len=256, num_tracks=5)
+        model.eval()
+
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 128)), num_classes=4).float().permute(0, 2, 1)
+
+        y = model.predict_on_design(x, target_tracks=[0, 2], reduce="mean")
+        assert y.shape == (1, 2)
+
+    def test_design_length_equals_input_length(self):
+        """When design_length == input_length, no padding needed."""
+        model = SimpleScalarModel(seq_len=256, num_tracks=2)
+        model.eval()
+
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 256)), num_classes=4).float().permute(0, 2, 1)
+
+        y = model.predict_on_design(x, reduce="mean")
+        assert y.shape == (1, 2)
+
+
+class TestPredictOnDesignBinned:
+    """Test predict_on_design for binned (output_bins > 1) models."""
+
+    def test_output_shape_with_reduce(self):
+        """Binned model with reduce='mean' -> (B, n_tracks)."""
+        model = SimpleBinnedModel(seq_len=1024, num_tracks=4, bin_size=128, output_bins=8)
+        model.eval()
+
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, 4, (2, 256)), num_classes=4).float().permute(0, 2, 1)
+        )  # design_length=256
+
+        y = model.predict_on_design(x, reduce="mean")
+        assert y.shape == (2, 4)
+
+    def test_output_shape_no_reduce(self):
+        """Binned model with reduce=None -> (B, design_bins, n_tracks)."""
+        model = SimpleBinnedModel(seq_len=1024, num_tracks=4, bin_size=128, output_bins=8)
+        model.eval()
+
+        # 256 bp / 128 bin_size = 2 design bins
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 256)), num_classes=4).float().permute(0, 2, 1)
+
+        y = model.predict_on_design(x, reduce=None)
+        assert y.shape == (1, 2, 4)  # 2 design bins
+
+    def test_reduce_modes(self):
+        """All reduce modes produce correct shapes."""
+        model = SimpleBinnedModel(seq_len=1024, num_tracks=4, bin_size=128, output_bins=8)
+        model.eval()
+
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 256)), num_classes=4).float().permute(0, 2, 1)
+
+        for mode in ["mean", "sum", "max"]:
+            y = model.predict_on_design(x, reduce=mode)
+            assert y.shape == (1, 4), f"Failed for reduce={mode}"
+
+    def test_invalid_reduce_raises(self):
+        """Invalid reduce mode raises ValueError."""
+        model = SimpleBinnedModel()
+        model.eval()
+
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 256)), num_classes=4).float().permute(0, 2, 1)
+
+        with pytest.raises(ValueError, match="Unknown reduce mode"):
+            model.predict_on_design(x, reduce="median")
+
+    def test_bin_extraction_is_centered(self):
+        """Extracted bins come from the center of the output."""
+        model = SimpleBinnedModel(seq_len=1024, num_tracks=1, bin_size=128, output_bins=8)
+        model.eval()
+
+        # 256 bp / 128 = 2 design bins, total 8 bins -> center bins are [3, 4]
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 256)), num_classes=4).float().permute(0, 2, 1)
+
+        y = model.predict_on_design(x, reduce=None)
+        # SimpleBinnedModel returns bin index as value: center_bin=4, start=3, end=5
+        # So values should be [3.0, 4.0]
+        assert y.shape == (1, 2, 1)
+        assert y[0, 0, 0].item() == 3.0
+        assert y[0, 1, 0].item() == 4.0
+
+    def test_design_too_large_raises(self):
+        """Design sequence longer than input_length raises ValueError."""
+        model = SimpleBinnedModel(seq_len=1024, num_tracks=2, bin_size=128, output_bins=8)
+        model.eval()
+
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+
+        with pytest.raises(ValueError, match="exceeds target length"):
+            model.predict_on_design(x)
+
+
+class TestForwardPadded:
+    """Test the default _forward_padded implementation."""
+
+    def test_converts_onehot_to_integer(self):
+        """Default _forward_padded converts (B, L, 4) -> argmax -> forward."""
+        model = SimpleScalarModel(seq_len=256, num_tracks=2)
+        model.eval()
+
+        x_padded = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 256)), num_classes=4).float()  # (1, 256, 4)
+
+        out = model._forward_padded(x_padded)
+        assert out.shape == (1, 1, 2)
