@@ -6,6 +6,7 @@ import torch
 import torch.nn as nn
 from enformer_pytorch import Enformer
 
+from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -59,10 +60,12 @@ def load_pretrained_target_names(filepath: str | Path) -> list[str]:
     return descriptions
 
 
-class EnformerWrapper(nn.Module):
+class EnformerWrapper(BaseModel):
     """
     Enformer wrapper that provides a consistent interface for both
     single-species and multi-species training modes.
+
+    Inherits from :class:`BaseModel` to satisfy the common model API.
     """
 
     def __init__(
@@ -82,7 +85,7 @@ class EnformerWrapper(nn.Module):
 
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
-        self.target_names: dict[str, list[str]] | list[str] | None = None  # to be set later
+        self._target_names: dict[str, list[str]] | list[str] = []  # to be set via property
 
         # Extract model specifications with backward compatibility
         if input_length is not None:
@@ -145,6 +148,15 @@ class EnformerWrapper(nn.Module):
         return output
 
     @property
+    def target_names(self) -> list[str] | dict[str, list[str]]:
+        """Names of output tracks (list or per-species dict)."""
+        return self._target_names
+
+    @target_names.setter
+    def target_names(self, value: list[str] | dict[str, list[str]]) -> None:
+        self._target_names = value
+
+    @property
     def input_length(self) -> int:
         """Input sequence length in base pairs."""
         return self._input_length
@@ -158,11 +170,6 @@ class EnformerWrapper(nn.Module):
     def output_bins(self) -> int:
         """Number of output bins (temporal dimension)."""
         return self._output_bins
-
-    @property
-    def output_length_bp(self) -> int:
-        """Output region length in base pairs (central region of input)."""
-        return self._output_bins * self._bin_size
 
     @property
     def receptive_field(self) -> int:
@@ -359,7 +366,7 @@ class EnformerWrapper(nn.Module):
         wrapper.model = enformer_model
         wrapper.output_heads = enformer_model.output_heads
         wrapper.is_single_head = len(enformer_model.output_heads) == 1
-        wrapper.target_names = target_names
+        wrapper._target_names = target_names
 
         # Set architecture specs from config (or defaults)
         wrapper._input_length = input_length
@@ -408,7 +415,7 @@ class EnformerWrapper(nn.Module):
 
         # Determine num_tracks
         if num_tracks is None:
-            if species is None or self.target_names is None or not isinstance(self.target_names, dict):
+            if species is None or not isinstance(self.target_names, dict):
                 available = list(self.target_names.keys()) if isinstance(self.target_names, dict) else "(not set)"
                 raise ValueError(f"Must provide either num_tracks or species. Available species: {available}")
             if species not in self.target_names:
