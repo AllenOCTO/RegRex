@@ -44,6 +44,8 @@ scripts/         # Utility scripts (zarr config generation, checkpoint inspectio
 data/            # Helper target files, enformer target metadata
 docs/            # MkDocs documentation site, currently a work in progress
 beaker/          # Beaker deployment configs and Docker image, to be moved to a separate repo in the future
+tutorials/       # jupyter notebooks showcasing how to use the codebase, they jupyter notebooks are created from
+                 # accompanying python scripts to allow for easier tracking of changes and version control.
 ```
 
 ## Conventions specific to this project

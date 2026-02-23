@@ -2,23 +2,22 @@
 Main training script using PyTorch Lightning and Hydra.
 
 This module provides a modular training pipeline that supports multiple model architectures.
-Models are instantiated through the `create_model` factory function based on the config.
+Models are instantiated through ``BaseLightningModule`` which uses
+``hydra.utils.instantiate`` on the model config's ``_target_`` to build the
+underlying ``nn.Module``.
 
 To add a new model:
-1. Create a Lightning module for your model (e.g., `lightning_my_model.py`)
-2. Add a case for your model in the `create_model` factory function
-3. Create a config file in `conf/model/my_model.yaml` with a `name` field
-4. Use it by specifying `model=my_model` in your command or config
+1. Create a factory function (e.g., ``create_my_model(target_names, ...)``)
+2. Create a config file in ``conf/model/my_model.yaml`` with ``_target_:`` pointing to the factory
+3. Use it: ``uv run python enhancerdesigner/train.py model=my_model``
 """
 
 import hydra
 import lightning as L
-from omegaconf import DictConfig, ListConfig, OmegaConf
 from hydra.core.hydra_config import HydraConfig
+from omegaconf import DictConfig, ListConfig, OmegaConf
 
-from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
-from enhancerdesigner.models.lightning_dilated_cnn import DilatedCNNLightningModule
-from enhancerdesigner.models.dilated_cnn import DilatedCNNConfig
+from enhancerdesigner.models.lightning_module import BaseLightningModule
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -36,77 +35,12 @@ def species_str(species):
 OmegaConf.register_new_resolver("species_str", species_str)
 
 
-def create_model(
-    model_name: str,
-    mode: str,
-    species: str | list[str],
-    target_names: list[str] | dict[str, list[str]],
-    model_config: DictConfig,
-    optimizer_config: DictConfig,
-    scheduler_config: DictConfig,
-    loss_fn_config: DictConfig,
-    learning_rate: float,
-) -> L.LightningModule:
-    """
-    Factory function to create the appropriate Lightning model.
-    
-    Args:
-        model_name: Name of the model architecture ('enformer' or 'dilated_cnn')
-        mode: Training mode ('single-species', 'multi-species', or 'cross-species')
-        species: Species to train on
-        target_names: Target cell type names
-        model_config: Model architecture configuration
-        optimizer_config: Optimizer configuration
-        scheduler_config: Learning rate scheduler configuration
-        loss_fn_config: Loss function configuration
-        learning_rate: Learning rate
-        
-    Returns:
-        Initialized Lightning module
-        
-    Raises:
-        ValueError: If model_name is not recognized
-    """
-    common_args = {
-        "mode": mode,
-        "species": species,
-        "target_names": target_names,
-        "optimizer_config": optimizer_config,
-        "scheduler_config": scheduler_config,
-        "loss_fn_config": loss_fn_config,
-        "learning_rate": learning_rate,
-    }
-    
-    if model_name == "enformer":
-        return EnformerLightningModule(
-            model_config=model_config,
-            **common_args,
-        )
-    elif model_name == "dilated_cnn":
-        # Create DilatedCNNConfig with the necessary parameters
-        dilated_cnn_config = DilatedCNNConfig(
-            num_classes=len(target_names) if isinstance(target_names, list) else sum(len(v) for v in target_names.values()),
-            target_names=target_names,
-            **model_config,
-        )
-        return DilatedCNNLightningModule(
-            model_config=dilated_cnn_config,
-            **common_args,
-        )
-    else:
-        raise ValueError(
-            f"Unknown model name: {model_name}. "
-            f"Supported models: 'enformer', 'dilated_cnn'"
-        )
-
-
 @hydra.main(version_base=None, config_path="../conf", config_name="config_train")
 def main(cfg: DictConfig):
     """Main training function."""
 
-    # TODO not sure if this is a bad practice w/ hydra
     hydra_cfg = HydraConfig.get()
-    model_name = hydra_cfg.runtime.choices.model
+    model_choice = hydra_cfg.runtime.choices["model"]
 
     # Print config for debugging
     logger.info("Configuration:")
@@ -126,11 +60,17 @@ def main(cfg: DictConfig):
     # Setup data to get target_names for model initialization
     datamodule.setup(stage="train")
     target_names = datamodule.train_dataset.celltype_names
-    
-    # Instantiate model using the factory function
-    logger.info(f"Initializing {model_name} model in {cfg.mode} mode...")
-    model = create_model(
-        model_name=model_name,
+
+    # Use target_names from config if explicitly set, otherwise from data module
+    if cfg.model.get("target_names") is not None:
+        target_names = cfg.model.target_names
+        logger.info(f"Using target_names from model config ({len(target_names)} tracks)")
+    else:
+        logger.info(f"Using target_names from data module ({len(target_names)} tracks)")
+
+    # Instantiate model
+    logger.info(f"Initializing {model_choice} model in {cfg.mode} mode...")
+    model = BaseLightningModule(
         mode=cfg.mode,
         species=cfg.data.species,
         target_names=target_names,

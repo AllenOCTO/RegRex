@@ -12,7 +12,7 @@ import torch
 from omegaconf import OmegaConf
 
 from enhancerdesigner.data.lightning_datamodule import EnformerDataModule
-from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
+from enhancerdesigner.models.lightning_module import BaseLightningModule
 
 LEARNING_RATE = 1e-4
 
@@ -154,8 +154,11 @@ def temp_paths():
 @pytest.fixture(autouse=True)
 def mock_all_components(monkeypatch):
     monkeypatch.setattr(
-        "enhancerdesigner.models.lightning_enformer.create_model",
-        lambda species_list, target_names, **kwargs: MockEnformerModel(species_list, target_names),
+        "enhancerdesigner.models.enformer.create_enformer",
+        lambda target_names, species_list=None, **kwargs: MockEnformerModel(
+            species_list or (list(target_names.keys()) if isinstance(target_names, Mapping) else ["Homo_sapiens"]),
+            target_names,
+        ),
     )
     monkeypatch.setattr(
         "enhancerdesigner.data.lightning_datamodule.SingleSpecieDataset",
@@ -198,11 +201,11 @@ class TestSingleSpeciesIntegration:
         datamodule.setup(stage="train")
 
         # Create model
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -250,11 +253,11 @@ class TestSingleSpeciesIntegration:
 
         datamodule.setup(stage="train")
 
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -300,11 +303,11 @@ class TestSingleSpeciesIntegration:
         )
 
         datamodule.setup(stage="train")
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create(
                 {
                     "_target_": "torch.optim.Adam",
@@ -362,11 +365,11 @@ class TestSingleSpeciesIntegration:
 
         datamodule.setup(stage="train")
 
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -425,11 +428,11 @@ class TestMultiSpeciesIntegration:
         )
 
         datamodule.setup(stage="train")
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="multi-species",
             species=["human", "mouse"],
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -473,11 +476,11 @@ class TestMultiSpeciesIntegration:
         )
 
         datamodule.setup(stage="train")
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="multi-species",
             species=["human", "mouse"],
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -524,11 +527,11 @@ class TestIntegrationEdgeCases:
 
         datamodule.setup(stage="train")
 
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -572,11 +575,11 @@ class TestIntegrationEdgeCases:
 
         datamodule.setup(stage="train")
 
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",

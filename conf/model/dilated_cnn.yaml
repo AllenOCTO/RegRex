@@ -1,15 +1,48 @@
-seq_len: 2114 #196_608 # tmp value, enformer uses:  196_608 = 1_536 * 128
-output_length: 1057 # = 2114 / 2 (matches bin_size=2 in preprocessing)
+# DilatedCNN — all sub-modules use Hydra _target_ instantiation.
+_target_: enhancerdesigner.models.dilated_cnn.create_dilated_cnn
+
+# target_names: null means injected at runtime from the data module.
+# For pretrained/inference configs, set explicitly.
+target_names: null
+
+seq_len: 2114
+output_length: 1  # scalar (GAP) prediction
+
+# --- first conv block ---
 first_conv_filters: 512
 first_conv_filter_size: 21
-first_conv_pool_size: 0
-first_conv_activation: "gelu"
-first_conv_dropout: 0.1
+
+first_conv_activation:
+  _target_: torch.nn.GELU
+
+first_conv_normalization:
+  _target_: torch.nn.BatchNorm1d
+  momentum: 0.1
+  eps: 0.001
+  # num_features is injected by the model
+
+first_conv_pool: null  # no pooling
+
+first_conv_dropout:
+  _target_: torch.nn.Dropout
+  p: 0.1
+
+# --- dilated conv layers ---
 n_dil_layers: 8
 num_filters: 512
 filter_size: 3
-activation: "relu"
-output_activation: "softplus"
-dropout: 0.1
-batch_norm: False
-dense_bias: True
+
+activation:
+  _target_: torch.nn.ReLU
+
+normalization: null  # no batch norm in dilated layers by default
+
+dropout:
+  _target_: torch.nn.Dropout
+  p: 0.1
+
+# --- output head ---
+output_activation:
+  _target_: torch.nn.Softplus
+
+dense_bias: true
