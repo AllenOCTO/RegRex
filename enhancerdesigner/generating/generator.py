@@ -12,9 +12,9 @@ from typing import Any
 
 import numpy as np
 import torch
-import wandb
 from ledidi import Ledidi
 
+import wandb
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.track_utils import (
     create_target_vector,
@@ -292,8 +292,10 @@ class EnformerOracleWithPadding(torch.nn.Module):
     """
     Oracle that takes SHORT sequence, pads it, runs Enformer, extracts signal.
 
-    This ensures ledidi only optimizes the central region, not the padding.
-    Uses model specifications and shared padding utilities.
+    .. deprecated::
+        Use :class:`DesignOracle` instead, which works with any model that
+        implements ``predict_on_design()``.  This class is kept for backward
+        compatibility.
     """
 
     def __init__(
@@ -454,6 +456,71 @@ class EnformerOracleWithPadding(torch.nn.Module):
             raise ValueError(f"Unknown reduce mode: {self.reduce}")
 
         return y  # [B, n_tracks]
+
+
+class DesignOracle(torch.nn.Module):
+    """
+    Model-agnostic oracle for Ledidi sequence optimization.
+
+    Wraps any model that implements ``predict_on_design()`` (i.e. any
+    :class:`~enhancerdesigner.models.base.BaseModel` subclass or
+    :class:`~enhancerdesigner.models.enformer.EnformerWrapper`).
+
+    The model handles its own padding, forward pass, bin extraction,
+    and species selection internally.  This wrapper just freezes the
+    model and delegates.
+    """
+
+    def __init__(
+        self,
+        model: torch.nn.Module,
+        target_tracks: list[int] | None = None,
+        reduce: str | None = "mean",
+        padding_mode: str = "random",
+        species: str = "human",
+    ):
+        super().__init__()
+        self.model = model
+        self.target_tracks = target_tracks
+        self.reduce = reduce
+        self.padding_mode = padding_mode
+        self.species = species
+
+        # Freeze model parameters
+        self.model.eval()
+        for param in self.model.parameters():
+            param.requires_grad = False
+
+        # Log configuration
+        n_tracks = len(target_tracks) if target_tracks is not None else "all"
+        logger.info("DesignOracle configuration:")
+        logger.info(f"  Model: {model.__class__.__name__}")
+        logger.info(f"  Target tracks: {n_tracks}")
+        logger.info(f"  Reduce mode: {reduce}")
+        logger.info(f"  Padding mode: {padding_mode}")
+        logger.info(f"  Species: {species}")
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Forward pass: delegates to model.predict_on_design().
+
+        Args:
+            x: ``(B, 4, design_length)`` — channels-first one-hot sequence.
+
+        Returns:
+            ``(B, n_tracks)`` if reduce is set, else ``(B, design_bins, n_tracks)``.
+        """
+        # Build kwargs — EnformerWrapper accepts `species`, BaseModel does not
+        kwargs: dict = {
+            "padding_mode": self.padding_mode,
+            "reduce": self.reduce,
+            "target_tracks": self.target_tracks,
+        }
+        if hasattr(self.model, "is_single_head"):
+            # EnformerWrapper — pass species
+            kwargs["species"] = self.species
+
+        return self.model.predict_on_design(x, **kwargs)
 
 
 class LedidiGenerator:

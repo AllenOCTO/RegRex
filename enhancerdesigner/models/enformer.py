@@ -255,6 +255,83 @@ class EnformerWrapper(BaseModel):
 
         return output, info
 
+    def predict_on_design(
+        self,
+        x: torch.Tensor,
+        padding_mode: str = "random",
+        reduce: str | None = "mean",
+        target_tracks: list[int] | None = None,
+        species: str = "human",
+    ) -> torch.Tensor:
+        """
+        Run inference on a short design sequence.
+
+        Takes a one-hot encoded sequence shorter than input_length, pads it,
+        runs the forward pass, extracts bins for the design region, and
+        optionally reduces across bins and selects tracks.
+
+        This is the primary interface for generation (Ledidi oracle) and for
+        inference on regions shorter than the model's full input window.
+
+        Parameters
+        ----------
+        x
+            One-hot encoded sequence, channels-first: ``(B, 4, design_length)``.
+        padding_mode
+            How to pad: ``'random'``, ``'N'``, or ``'genomic'``.
+        reduce
+            Reduce across bins: ``'mean'``, ``'sum'``, ``'max'``, or ``None``.
+        target_tracks
+            Track indices to return. ``None`` returns all tracks.
+        species
+            For multi-species models, which species head to use.
+
+        Returns
+        -------
+        ``(B, n_tracks)`` if reduce is not None, else ``(B, design_bins, n_tracks)``.
+        """
+        from enhancerdesigner.utils.sequence_utils import calculate_padding, pad_sequence
+
+        design_length = x.shape[2]
+
+        adjusted_design_length, left_pad, right_pad = calculate_padding(
+            design_length, self._input_length, self._bin_size, align_to_bins=True
+        )
+
+        # pad_sequence: (B, 4, L) -> (B, input_length, 4) channels-last
+        x_padded = pad_sequence(x, left_pad, right_pad, mode=padding_mode)
+        x_padded.requires_grad_(True)
+
+        # Enformer takes channels-last directly
+        out = self.forward(x_padded)
+
+        # Handle multi-species dict output
+        if isinstance(out, dict):
+            out = out[species]
+
+        # Extract central bins for the design region
+        design_bins = adjusted_design_length // self._bin_size
+        center_bin = self._output_bins // 2
+        bin_start = center_bin - (design_bins // 2)
+        bin_end = bin_start + design_bins
+
+        if target_tracks is not None:
+            y = out[:, bin_start:bin_end, target_tracks]
+        else:
+            y = out[:, bin_start:bin_end, :]
+
+        # Reduce across bins
+        if reduce is None:
+            return y
+        elif reduce == "mean":
+            return y.mean(dim=1)
+        elif reduce == "sum":
+            return y.sum(dim=1)
+        elif reduce == "max":
+            return y.max(dim=1).values
+        else:
+            raise ValueError(f"Unknown reduce mode: {reduce}")
+
     @classmethod
     def from_pretrained(
         cls,

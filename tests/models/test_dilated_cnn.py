@@ -550,3 +550,62 @@ class TestCreateDilatedCnn:
         )
         assert isinstance(model, DilatedCNN)
         assert model.target_names == ["a", "b"]
+
+
+class TestPredictOnDesign:
+    """Test inherited BaseModel.predict_on_design for DilatedCNN."""
+
+    def test_output_shape_with_reduce(self, minimal_kwargs):
+        """Short design -> (B, num_tracks) with reduce='mean'."""
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+
+        # Design shorter than seq_len (256), e.g. 128
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, 4, (2, 128)), num_classes=4).float().permute(0, 2, 1)
+        )  # (2, 4, 128)
+
+        with torch.no_grad():
+            y = model.predict_on_design(x, reduce="mean")
+
+        assert y.shape == (2, minimal_kwargs["num_classes"])
+
+    def test_output_shape_no_reduce(self, minimal_kwargs):
+        """Short design -> (B, 1, num_tracks) without reduce (output_bins=1)."""
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 128)), num_classes=4).float().permute(0, 2, 1)
+
+        with torch.no_grad():
+            y = model.predict_on_design(x, reduce=None)
+
+        assert y.shape == (1, 1, minimal_kwargs["num_classes"])
+
+    def test_target_tracks_subset(self, minimal_kwargs):
+        """Selecting specific tracks reduces the last dimension."""
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 128)), num_classes=4).float().permute(0, 2, 1)
+
+        with torch.no_grad():
+            y = model.predict_on_design(x, target_tracks=[0], reduce="mean")
+
+        assert y.shape == (1, 1)
+
+    def test_full_length_design(self, minimal_kwargs):
+        """Design length == input_length should work (no padding needed)."""
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, 4, (1, minimal_kwargs["seq_len"])), num_classes=4)
+            .float()
+            .permute(0, 2, 1)
+        )
+
+        with torch.no_grad():
+            y = model.predict_on_design(x, reduce="mean")
+
+        assert y.shape == (1, minimal_kwargs["num_classes"])
