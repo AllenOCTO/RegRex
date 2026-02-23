@@ -264,33 +264,42 @@ class EnformerWrapper(BaseModel):
         """
         Load model from checkpoint for inference/evaluation.
 
+        The checkpoint must be a dict with keys:
+
+        - ``model_config``: full constructor kwargs for
+          :class:`EnformerWrapper` (must include ``output_heads``).
+        - ``model_state_dict``: the ``state_dict()`` of the model.
+
+        Optional metadata keys (``epoch``, ``val_loss``) are logged when
+        present.
+
         Args:
-            checkpoint_path: Path to checkpoint file
-            strict: Whether to strictly enforce state dict keys
+            checkpoint_path: Path to checkpoint file.
+            strict: Whether to strictly enforce state dict keys.
 
         Returns:
-            EnformerWrapper instance with loaded weights
+            EnformerWrapper instance with loaded weights.
         """
-        # Use weights_only=False for checkpoints saved with OmegaConf configs
-        # This is safe for your own checkpoints
-        checkpoint = torch.load(checkpoint_path, weights_only=False)
+        checkpoint_path = Path(checkpoint_path)
+        if not checkpoint_path.exists():
+            msg = f"Checkpoint not found: {checkpoint_path}"
+            logger.error(msg)
+            raise FileNotFoundError(msg)
 
-        # Extract config to reconstruct model
-        config = checkpoint.get("config", {})
-        model_config = config.get("model", {})
+        # weights_only=False is needed for checkpoints that store
+        # OmegaConf config objects.  Safe for our own checkpoints.
+        checkpoint = torch.load(str(checkpoint_path), weights_only=False)
 
-        # Reconstruct output heads from checkpoint
-        # Option 1: If saved in checkpoint
-        if "output_heads" in checkpoint:
-            output_heads = checkpoint["output_heads"]
-        # Option 2: Infer from state dict
-        else:
-            output_heads = cls._infer_output_heads(checkpoint["model_state_dict"])
+        if not isinstance(checkpoint, dict) or "model_config" not in checkpoint:
+            msg = (
+                f"Checkpoint {checkpoint_path} does not contain 'model_config'. "
+                "Expected a dict with 'model_config' and 'model_state_dict' keys. "
+                "Re-save the checkpoint with the full Hydra model config."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
 
-        # Create model instance
-        model = cls(output_heads=output_heads, **model_config)
-
-        # Load weights
+        model = cls(**checkpoint["model_config"])
         model.load_state_dict(checkpoint["model_state_dict"], strict=strict)
         model.eval()
 
@@ -432,19 +441,6 @@ class EnformerWrapper(BaseModel):
         logger.info("  Use freeze_enformer=True during training to freeze backbone")
 
         return adapter
-
-    @staticmethod
-    def _infer_output_heads(state_dict: dict) -> dict[str, int]:
-        """Infer output_heads structure from state dict."""
-        output_heads = {}
-        for key in state_dict.keys():
-            if key.startswith("model._to_heads."):
-                # e.g., "model._to_heads.human.weight" -> "human"
-                head_name = key.split(".")[2]
-                if head_name not in output_heads:
-                    # Get number of output features from weight shape
-                    output_heads[head_name] = state_dict[key].shape[0]
-        return output_heads
 
 
 def create_enformer(

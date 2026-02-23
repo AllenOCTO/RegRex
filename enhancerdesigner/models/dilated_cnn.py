@@ -282,12 +282,21 @@ class DilatedCNN(BaseModel):
         map_location: str | None = None,
     ) -> "DilatedCNN":
         """
-        Load model from a state_dict checkpoint (``.pt`` file).
+        Load model from a checkpoint (``.ckpt`` file). Assumes that the model was trained with this codebase and saved with a dict containing both the model config and state dict.
+
+        The checkpoint must be a dict with keys:
+
+        - ``model_config``: full constructor kwargs for :class:`DilatedCNN`
+          (as produced by Hydra config).
+        - ``model_state_dict``: the ``state_dict()`` of the model.
+
+        Use :func:`save_checkpoint` (or save in this format manually) to
+        create compatible checkpoints.
 
         Parameters
         ----------
         checkpoint_path
-            Path to checkpoint saved via ``torch.save(model.state_dict(), ...)``.
+            Path to the ``.ckpt`` checkpoint file.
         map_location
             Device mapping (e.g. ``'cpu'``).
 
@@ -301,55 +310,20 @@ class DilatedCNN(BaseModel):
 
         state = torch.load(str(checkpoint_path), map_location=map_location, weights_only=True)
 
-        if isinstance(state, dict) and "model_config" in state:
-            config = state["model_config"]
-            weights = state["model_state_dict"]
-        else:
-            weights = state
-            config = cls._infer_config_from_state_dict(weights)
+        if not isinstance(state, dict) or "model_config" not in state:
+            msg = (
+                f"Checkpoint {checkpoint_path} does not contain 'model_config'. "
+                "Expected a dict with 'model_config' and 'model_state_dict' keys. "
+                "Re-save the checkpoint with the full Hydra model config."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
 
-        model = cls(**config)
-        model.load_state_dict(weights, strict=True)
+        model = cls(**state["model_config"])
+        model.load_state_dict(state["model_state_dict"], strict=True)
         model.eval()
         logger.info(f"Loaded DilatedCNN from {checkpoint_path}")
         return model
-
-    @staticmethod
-    def _infer_config_from_state_dict(state_dict: dict) -> dict:
-        """Best-effort config inference from a bare state_dict."""
-        first_conv_w = state_dict["first_conv.weight"]
-        first_conv_filters = first_conv_w.shape[0]
-        first_conv_filter_size = first_conv_w.shape[2]
-
-        n_dil = 0
-        while f"dil_layers.{n_dil}.conv.weight" in state_dict:
-            n_dil += 1
-
-        dil_w = state_dict[f"dil_layers.{n_dil - 1}.conv.weight"]
-        num_filters = dil_w.shape[0]
-        filter_size = dil_w.shape[2]
-
-        out_w = state_dict["output_linear.weight"]
-        num_classes = out_w.shape[0]
-
-        has_bn = "dil_layers.0.bn.weight" in state_dict
-
-        return {
-            "seq_len": -1,  # caller must override
-            "num_classes": num_classes,
-            "target_names": [f"track_{i}" for i in range(num_classes)],
-            "output_length": 1,
-            "first_conv_filters": first_conv_filters,
-            "first_conv_filter_size": first_conv_filter_size,
-            "n_dil_layers": n_dil,
-            "num_filters": num_filters,
-            "filter_size": filter_size,
-            "dense_bias": "output_linear.bias" in state_dict,
-            "normalization": {"_target_": "torch.nn.BatchNorm1d", "momentum": 0.1, "eps": 1e-3} if has_bn else None,
-            "activation": {"_target_": "torch.nn.ReLU"},
-            "output_activation": {"_target_": "torch.nn.Softplus"},
-            "first_conv_activation": {"_target_": "torch.nn.GELU"},
-        }
 
 
 def load_dilated_cnn_from_lightning_checkpoint(
@@ -421,14 +395,16 @@ def create_dilated_cnn(
     Initialized DilatedCNN.
     """
     if isinstance(target_names, dict):
-        num_classes = sum(len(v) for v in target_names.values())
-        flat_names = [name for names in target_names.values() for name in names]
-    else:
-        num_classes = len(target_names)
-        flat_names = target_names
+        msg = (
+            "DilatedCNN does not support multi-species target_names (dict). "
+            "Pass a flat list of track names instead. "
+            "Multi-species CNN support is planned in the future."
+        )
+        logger.error(msg)
+        raise NotImplementedError(msg)
 
     return DilatedCNN(
-        num_classes=num_classes,
-        target_names=flat_names,
+        num_classes=len(target_names),
+        target_names=target_names,
         **model_config,
     )
