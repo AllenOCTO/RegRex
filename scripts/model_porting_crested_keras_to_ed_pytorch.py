@@ -10,6 +10,92 @@ logger = setup_logger("model_porting_crested_keras_to_ed_pytorch")
 
 MODEL_PATH = "/data/kasia/models/brain/crested/human_BG_20260204_finetune_epoch_12.keras"
 
+# Target names for the brain cell types — must stay in sync with the
+# AnnData obs_names used during training.
+TARGET_NAMES = [
+    "AMY-SLEA-BNST_D1_GABA",
+    "AMY-SLEA-BNST_GABA",
+    "Astrocyte",
+    "BAM",
+    "BF_SKOR1_Glut",
+    "B_cells",
+    "COP",
+    "Endo",
+    "Ependymal",
+    "GPe-NDB-SI_LHX6-LHX8-GBX1_GABA",
+    "GPe_MEIS2-SOX6_GABA",
+    "GPe_SOX6-CTXND1_GABA",
+    "GPi_Core",
+    "GPi_Shell",
+    "GPin-BF_Cholinergic_GABA",
+    "ImAstro",
+    "ImOligo",
+    "LAMP5-CXCL14_GABA",
+    "LAMP5-LHX6_GABA",
+    "Microglia",
+    "Monocyte",
+    "OB_Dopa-GABA",
+    "OB_FRMD7_GABA",
+    "OPC",
+    "OT_D1_ICj",
+    "Oligo_OPALIN",
+    "Oligo_PLEKHG1",
+    "Pericyte",
+    "SMC",
+    "SN-VTR-HTH_GATA3-TCF7L2_GABA",
+    "SN-VTR_CALB1_Dopa",
+    "SN-VTR_GAD2_Dopa",
+    "SN_EBF2_GABA",
+    "SN_SEMA5A_GABA",
+    "SN_SOX6_Dopa",
+    "STH_PVALB-PITX2_Glut",
+    "STR-BF_TAC3-PLPP4-LHX8_GABA",
+    "STR_Cholinergic_GABA",
+    "STR_D1D2_Hybrid_MSN",
+    "STR_FS_PTHLH-PVALB_GABA",
+    "STR_LYPD6-RSPO2_GABA",
+    "STR_SST-ADARB2_GABA",
+    "STR_SST-CHODL_GABA",
+    "STR_SST-RSPO2_GABA",
+    "STR_TAC3-PLPP4_GABA",
+    "STRd_Cholinergic_GABA",
+    "STRd_D1_Matrix_MSN",
+    "STRd_D1_Striosome_MSN",
+    "STRd_D2_Matrix_MSN",
+    "STRd_D2_StrioMat_Hybrid_MSN",
+    "STRd_D2_Striosome_MSN",
+    "STRv_D1_MSN",
+    "STRv_D1_NUDAP_MSN",
+    "STRv_D2_MSN",
+    "T_cells",
+    "VIP_GABA",
+    "VLMC",
+    "VTR-HTH_Glut",
+    "ZI-HTH_GABA",
+]
+
+# Model config dict — matches conf/model/crested_dilated_cnn.yaml exactly.
+# This is the single source of truth for the architecture.
+MODEL_CONFIG = {
+    "_target_": "enhancerdesigner.models.dilated_cnn.create_dilated_cnn",
+    "seq_len": 2114,
+    "output_length": 1,
+    "first_conv_filters": 512,
+    "first_conv_filter_size": 5,
+    "first_conv_activation": {"_target_": "torch.nn.GELU"},
+    "first_conv_normalization": {"_target_": "torch.nn.BatchNorm1d", "momentum": 0.1, "eps": 0.001},
+    "first_conv_pool": None,
+    "first_conv_dropout": {"_target_": "torch.nn.Dropout", "p": 0.1},
+    "n_dil_layers": 8,
+    "num_filters": 512,
+    "filter_size": 3,
+    "activation": {"_target_": "torch.nn.ReLU"},
+    "normalization": {"_target_": "torch.nn.BatchNorm1d", "momentum": 0.1, "eps": 0.001},
+    "dropout": {"_target_": "torch.nn.Dropout", "p": 0.1},
+    "output_activation": {"_target_": "torch.nn.Softplus"},
+    "dense_bias": True,
+}
+
 
 def load_keras_model(path: str) -> tf.keras.Model:
     return tf.keras.models.load_model(path, custom_objects={"CosineMSELogLoss": CosineMSELogLoss}, compile=False)
@@ -17,84 +103,24 @@ def load_keras_model(path: str) -> tf.keras.Model:
 
 def build_pytorch_model(num_classes: int) -> DilatedCNN:
     return DilatedCNN(
-        seq_len=2114,
+        seq_len=MODEL_CONFIG["seq_len"],
         num_classes=num_classes,
-        target_names=[
-            "AMY-SLEA-BNST_D1_GABA",
-            "AMY-SLEA-BNST_GABA",
-            "Astrocyte",
-            "BAM",
-            "BF_SKOR1_Glut",
-            "B_cells",
-            "COP",
-            "Endo",
-            "Ependymal",
-            "GPe-NDB-SI_LHX6-LHX8-GBX1_GABA",
-            "GPe_MEIS2-SOX6_GABA",
-            "GPe_SOX6-CTXND1_GABA",
-            "GPi_Core",
-            "GPi_Shell",
-            "GPin-BF_Cholinergic_GABA",
-            "ImAstro",
-            "ImOligo",
-            "LAMP5-CXCL14_GABA",
-            "LAMP5-LHX6_GABA",
-            "Microglia",
-            "Monocyte",
-            "OB_Dopa-GABA",
-            "OB_FRMD7_GABA",
-            "OPC",
-            "OT_D1_ICj",
-            "Oligo_OPALIN",
-            "Oligo_PLEKHG1",
-            "Pericyte",
-            "SMC",
-            "SN-VTR-HTH_GATA3-TCF7L2_GABA",
-            "SN-VTR_CALB1_Dopa",
-            "SN-VTR_GAD2_Dopa",
-            "SN_EBF2_GABA",
-            "SN_SEMA5A_GABA",
-            "SN_SOX6_Dopa",
-            "STH_PVALB-PITX2_Glut",
-            "STR-BF_TAC3-PLPP4-LHX8_GABA",
-            "STR_Cholinergic_GABA",
-            "STR_D1D2_Hybrid_MSN",
-            "STR_FS_PTHLH-PVALB_GABA",
-            "STR_LYPD6-RSPO2_GABA",
-            "STR_SST-ADARB2_GABA",
-            "STR_SST-CHODL_GABA",
-            "STR_SST-RSPO2_GABA",
-            "STR_TAC3-PLPP4_GABA",
-            "STRd_Cholinergic_GABA",
-            "STRd_D1_Matrix_MSN",
-            "STRd_D1_Striosome_MSN",
-            "STRd_D2_Matrix_MSN",
-            "STRd_D2_StrioMat_Hybrid_MSN",
-            "STRd_D2_Striosome_MSN",
-            "STRv_D1_MSN",
-            "STRv_D1_NUDAP_MSN",
-            "STRv_D2_MSN",
-            "T_cells",
-            "VIP_GABA",
-            "VLMC",
-            "VTR-HTH_Glut",
-            "ZI-HTH_GABA",
-        ],
-        output_length=1,
-        first_conv_filters=512,
-        first_conv_filter_size=5,
-        first_conv_activation={"_target_": "torch.nn.GELU"},
-        first_conv_normalization={"_target_": "torch.nn.BatchNorm1d", "momentum": 0.1, "eps": 0.001},
-        first_conv_pool=None,
-        first_conv_dropout={"_target_": "torch.nn.Dropout", "p": 0.1},
-        n_dil_layers=8,
-        num_filters=512,
-        filter_size=3,
-        activation={"_target_": "torch.nn.ReLU"},
-        normalization={"_target_": "torch.nn.BatchNorm1d", "momentum": 0.1, "eps": 0.001},
-        dropout={"_target_": "torch.nn.Dropout", "p": 0.1},
-        output_activation={"_target_": "torch.nn.Softplus"},
-        dense_bias=True,
+        target_names=TARGET_NAMES,
+        output_length=MODEL_CONFIG["output_length"],
+        first_conv_filters=MODEL_CONFIG["first_conv_filters"],
+        first_conv_filter_size=MODEL_CONFIG["first_conv_filter_size"],
+        first_conv_activation=MODEL_CONFIG["first_conv_activation"],
+        first_conv_normalization=MODEL_CONFIG["first_conv_normalization"],
+        first_conv_pool=MODEL_CONFIG["first_conv_pool"],
+        first_conv_dropout=MODEL_CONFIG["first_conv_dropout"],
+        n_dil_layers=MODEL_CONFIG["n_dil_layers"],
+        num_filters=MODEL_CONFIG["num_filters"],
+        filter_size=MODEL_CONFIG["filter_size"],
+        activation=MODEL_CONFIG["activation"],
+        normalization=MODEL_CONFIG["normalization"],
+        dropout=MODEL_CONFIG["dropout"],
+        output_activation=MODEL_CONFIG["output_activation"],
+        dense_bias=MODEL_CONFIG["dense_bias"],
     )
 
 
@@ -185,6 +211,29 @@ transfer_weights(keras_model, pytorch_model)
 verify_transfer(keras_model, pytorch_model)
 validate(keras_model, pytorch_model)
 
-out_path = MODEL_PATH.replace(".keras", "_pytorch.pt")
-torch.save(pytorch_model.state_dict(), out_path)
-logger.info(f"Saved PyTorch model to {out_path}")
+# Save as a Lightning-compatible checkpoint so
+# load_dilated_cnn_from_lightning_checkpoint() can load it directly.
+# BaseLightningModule requires these hyper_parameters; optimizer/scheduler/loss
+# configs use no-op defaults since this checkpoint is inference-only.
+hyper_parameters = {
+    "mode": "single-species",
+    "species": "human",
+    "target_names": TARGET_NAMES,
+    "model_config": MODEL_CONFIG,
+    "optimizer_config": {"_target_": "torch.optim.Adam", "lr": 1e-4},
+    "scheduler_config": {"_target_": "torch.optim.lr_scheduler.ConstantLR", "factor": 1.0},
+    "loss_fn_config": {"_target_": "torch.nn.MSELoss"},
+    "learning_rate": 1e-4,
+}
+
+# Lightning stores model weights under the "model." prefix
+state_dict = {f"model.{k}": v for k, v in pytorch_model.state_dict().items()}
+
+lightning_checkpoint = {
+    "hyper_parameters": hyper_parameters,
+    "state_dict": state_dict,
+}
+
+out_path = MODEL_PATH.replace(".keras", "_pytorch.ckpt")
+torch.save(lightning_checkpoint, out_path)
+logger.info(f"Saved Lightning checkpoint to {out_path}")

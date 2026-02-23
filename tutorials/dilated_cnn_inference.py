@@ -34,7 +34,7 @@ import pysam
 import torch
 from scipy.stats import pearsonr
 
-from enhancerdesigner.models.dilated_cnn import DilatedCNN
+from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import seq_to_indices
 
@@ -44,11 +44,10 @@ logger = setup_logger("dilated_cnn_inference")
 # ## Configuration
 
 # %%
-CHECKPOINT_PATH = "/data/kasia/models/brain/crested/human_BG_20260204_finetune_epoch_12_pytorch.pt"
+CHECKPOINT_PATH = "/data/kasia/models/brain/crested/human_BG_20260204_finetune_epoch_12_pytorch.ckpt"
 ADATA_PATH = "/data/kasia/models/brain/crested/human_basalganglia_hmba_pre-print_crested.h5ad"
 GENOME_FASTA = "/data/kasia/data/genomes/fasta/hg38.fa"
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-SEQ_LEN = 2114
 BATCH_SIZE = 256
 
 # %% [markdown]
@@ -65,46 +64,18 @@ logger.info(f"AnnData shape: {adata.shape} (cell types x regions)")
 logger.info(f"Cell types: {len(adata.obs_names)}")
 logger.info(f"Regions: {len(adata.var_names)}")
 
-cell_type_names = list(adata.obs_names)
-logger.info(f"Cell type names: {cell_type_names[:5]} ... ({len(cell_type_names)} total)")
-
 # %% [markdown]
-# ## Build model and load checkpoint
+# ## Load model from Lightning checkpoint
 #
-# Architecture parameters match `conf/model/crested_dilated_cnn.yaml`, with
-# `output_activation="softplus"` to match the original Keras model.
-#
-# TODO: build from hydra config instead of hardcoding.
+# The checkpoint contains the full model config (architecture, target names)
+# so no manual reconstruction is needed.
 
 # %%
-NUM_CLASSES = len(cell_type_names)
-
-model = DilatedCNN(
-    seq_len=SEQ_LEN,
-    num_classes=NUM_CLASSES,
-    target_names=cell_type_names,
-    output_length=1,
-    first_conv_filters=512,
-    first_conv_filter_size=5,
-    first_conv_activation={"_target_": "torch.nn.GELU"},
-    first_conv_normalization={"_target_": "torch.nn.BatchNorm1d", "momentum": 0.1, "eps": 0.001},
-    first_conv_pool=None,
-    first_conv_dropout={"_target_": "torch.nn.Dropout", "p": 0.1},
-    n_dil_layers=8,
-    num_filters=512,
-    filter_size=3,
-    activation={"_target_": "torch.nn.ReLU"},
-    normalization={"_target_": "torch.nn.BatchNorm1d", "momentum": 0.1, "eps": 0.001},
-    dropout={"_target_": "torch.nn.Dropout", "p": 0.1},
-    output_activation={"_target_": "torch.nn.Softplus"},
-    dense_bias=True,
-)
-
-state_dict = torch.load(CHECKPOINT_PATH, map_location=DEVICE, weights_only=True)
-model.load_state_dict(state_dict)
+model = load_dilated_cnn_from_lightning_checkpoint(CHECKPOINT_PATH, map_location=DEVICE)
 model.to(DEVICE)
-model.eval()
-logger.info(f"Loaded model onto {DEVICE}")
+cell_type_names = model.target_names
+SEQ_LEN = model.input_length
+logger.info(f"Loaded model onto {DEVICE} ({len(cell_type_names)} cell types, seq_len={SEQ_LEN})")
 
 # %% [markdown]
 # ## Select regions for inference
@@ -197,7 +168,7 @@ pred_df.head()
 
 # %%
 # adata.X is (cell_types, regions) — transpose to (regions, cell_types) to match pred_df
-selected_var_indices = [list(adata.var_names).index(r) for r in selected.index]
+selected_var_indices = selected_var_indices = adata.var_names.get_indexer(selected.index)
 measured = adata.X[:, selected_var_indices].T
 if hasattr(measured, "toarray"):
     measured = measured.toarray()
@@ -253,7 +224,7 @@ fig, ax = plt.subplots(figsize=(16, 6))
 im = ax.imshow(predictions[:50].T, aspect="auto", cmap="viridis")
 ax.set_xlabel("Region index")
 ax.set_ylabel("Cell type")
-ax.set_yticks(range(NUM_CLASSES))
+ax.set_yticks(range(len(cell_type_names)))
 ax.set_yticklabels(cell_type_names, fontsize=5)
 ax.set_title("Predicted accessibility (first 50 regions)")
 plt.colorbar(im, ax=ax, label="Predicted value")

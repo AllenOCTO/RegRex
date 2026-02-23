@@ -54,8 +54,12 @@ class BaseModel(ABC, nn.Module):
 
     @property
     @abstractmethod
-    def target_names(self) -> list[str]:
-        """Names of output tracks."""
+    def target_names(self) -> list[str] | dict[str, list[str]]:
+        """Names of output tracks.
+
+        Returns a flat list for single-species models or a
+        ``{species: [names]}`` dict for multi-species models.
+        """
         ...
 
     @property
@@ -77,9 +81,16 @@ class BaseModel(ABC, nn.Module):
         ...
 
     @property
-    def num_tracks(self) -> int:
-        """Number of output tracks."""
-        return len(self.target_names)
+    def num_tracks(self) -> int | dict[str, int]:
+        """Number of output tracks.
+
+        Returns an int for single-species models or a
+        ``{species: count}`` dict for multi-species models.
+        """
+        names = self.target_names
+        if isinstance(names, dict):
+            return {sp: len(v) for sp, v in names.items()}
+        return len(names)
 
     @property
     def output_length_bp(self) -> int:

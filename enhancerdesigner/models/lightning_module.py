@@ -59,11 +59,15 @@ class BaseLightningModule(L.LightningModule):
         # target_names (and species_list for Enformer) are injected as overrides.
         # _convert_="all" ensures Hydra passes plain Python dicts/lists,
         # not OmegaConf DictConfig/ListConfig, to the factory function.
+        # _recursive_=False prevents Hydra from eagerly instantiating nested
+        # _target_ dicts (e.g. BatchNorm1d, Dropout configs in DilatedCNN)
+        # before the factory can inject required args like num_features.
         self.model = hydra.utils.instantiate(
             model_config,
             target_names=target_names,
             species_list=self.species,
             _convert_="all",
+            _recursive_=False,
         )
 
         # Copy configs so Hydra doesn't mutate them later
