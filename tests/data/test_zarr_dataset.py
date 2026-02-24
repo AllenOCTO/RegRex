@@ -150,7 +150,7 @@ def test_reverse_complement_index_mode(toy_zarr_data):
     torch.manual_seed(42)
     seen_rc = False
     seen_normal = False
-    for i in range(100):
+    for _ in range(100):
         sample = dataset[0]
         if sample["reverse_complemented"]:
             seen_rc = True
