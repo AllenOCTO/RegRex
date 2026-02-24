@@ -342,10 +342,24 @@ class SingleSpecieDataset(Dataset):
 
         target = torch.from_numpy(self.targets[zarr_idx])
 
+        # Random reverse complement augmentation (training only, 50% probability)
+        reverse_complemented = False
+        if self.split == "train" and torch.rand(1).item() < 0.5:
+            reverse_complemented = True
+            if self.sequences.dtype == np.uint8 or self.sequences.dtype == np.int8:
+                # Index mode (L,): complement via 3 - x, then reverse
+                seq = (3 - seq).flip(0)
+            else:
+                # One-hot mode (L, 4): reverse then complement (ACGT→TGCA)
+                seq = seq.flip(0).flip(1)
+            # Flip target bin axis to match strand
+            target = target.flip(0)
+
         item = {
             "seq": seq,
             "target": target,
             "index": zarr_idx,
+            "reverse_complemented": reverse_complemented,
         }
 
         # Add similarity if available
@@ -602,7 +616,7 @@ def collate_multispecies_random(batch_list):
 
         # Stack each field
         for key in specie_samples[0].keys():
-            if key in ["species", "index"]:
+            if key in ["species", "index", "reverse_complemented"]:
                 # Non-tensor fields: keep as list
                 specie_batch[key] = [s[key] for s in specie_samples]
             elif key == "similarity_species":
