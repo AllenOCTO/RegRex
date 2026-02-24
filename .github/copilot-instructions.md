@@ -81,4 +81,4 @@ uv run python enhancerdesigner/finetune.py # run fine-tuning, defaults to conf/c
 * All generated data from experiments should have easy to interpret visualizations.
 * Do not write summaries in language, focus on visualizations.
 * Only create new markdown files if necessary, otherwise add to existing files.
-* Document important TODO items in TODO.md.
+* Document important TODO items in issues.
