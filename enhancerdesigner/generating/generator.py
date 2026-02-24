@@ -43,7 +43,13 @@ class LedidiWithCallback(Ledidi):
     def fit_transform(self, X, y_bar):
         """Apply the Ledidi procedure with callback support."""
         optimizer = torch.optim.AdamW((self.weights,), lr=self.lr)
-        history = {"edits": [], "input_loss": [], "output_loss": [], "total_loss": [], "batch_size": self.batch_size}
+        history = {
+            "mean_edits": [],
+            "input_loss": [],
+            "output_loss": [],
+            "total_loss": [],
+            "batch_size": self.batch_size,
+        }
 
         if self.input_mask is not None:
             self.weights.requires_grad = False
@@ -100,22 +106,22 @@ class LedidiWithCallback(Ledidi):
             input_loss_val = input_loss.item()
             output_loss_val = output_loss.item()
             total_loss_val = total_loss.item()
+            mean_edits_val = (X_hat.argmax(dim=1) != X_.argmax(dim=1)).float().sum(dim=1).mean().item()
 
             # Call callback for real-time logging
             if self.callback is not None:
-                self.callback(i, input_loss_val, output_loss_val, total_loss_val)
+                self.callback(i, input_loss_val, output_loss_val, total_loss_val, mean_edits_val)
 
             if self.verbose and i % self.report_iter == 0:
                 logger.info(
-                    ("iter={}\tinput_loss={:4.4}\toutput_loss={:4.4}\t" + "total_loss={:4.4}\ttime={:4.4}").format(
-                        i, input_loss_val, output_loss_val, total_loss_val, time.time() - tic
-                    )
+                    f"iter={i}\tmean_edits={mean_edits_val:4.1f}\tinput_loss={input_loss_val:4.4}\toutput_loss={output_loss_val:4.4}\t"
+                    f"total_loss={total_loss_val:4.4}\ttime={time.time() - tic:4.4}"
                 )
 
                 tic = time.time()
 
             if self.return_history:
-                history["edits"].append(torch.where(X_hat != X_))
+                history["mean_edits"].append(mean_edits_val)
                 history["input_loss"].append(input_loss_val)
                 history["output_loss"].append(output_loss_val)
                 history["total_loss"].append(total_loss_val)
@@ -551,8 +557,8 @@ class LedidiGenerator:
         ledidi_params_with_history["return_history"] = True
 
         # Create callback for real-time loss logging
-        def loss_callback(iteration, input_loss, output_loss, total_loss):
-            """Callback to log losses in real-time during optimization."""
+        def loss_callback(iteration, input_loss, output_loss, total_loss, mean_edits):
+            """Callback to log losses and edit count in real-time during optimization."""
             if wandb.run:
                 wandb.log(
                     {
@@ -560,6 +566,7 @@ class LedidiGenerator:
                         "ledidi_realtime/input_loss": input_loss,
                         "ledidi_realtime/output_loss": output_loss,
                         "ledidi_realtime/total_loss": total_loss,
+                        "ledidi_realtime/mean_edits": mean_edits,
                     },
                     step=iteration,
                 )
@@ -832,18 +839,19 @@ class LedidiGenerator:
         logger.info("Logging optimization history to W&B...")
 
         # Log each iteration's metrics
+        mean_edits_list = history.get("mean_edits", [])
         for i, (input_loss, output_loss, total_loss) in enumerate(
             zip(history["input_loss"], history["output_loss"], history["total_loss"], strict=False)
         ):
-            wandb.log(
-                {
-                    "ledidi/iteration": i + 1,
-                    "ledidi/input_loss": input_loss,
-                    "ledidi/output_loss": output_loss,
-                    "ledidi/total_loss": total_loss,
-                },
-                step=i + 1,
-            )
+            entry = {
+                "ledidi/iteration": i + 1,
+                "ledidi/input_loss": input_loss,
+                "ledidi/output_loss": output_loss,
+                "ledidi/total_loss": total_loss,
+            }
+            if i < len(mean_edits_list):
+                entry["ledidi/mean_edits"] = mean_edits_list[i]
+            wandb.log(entry, step=i + 1)
 
         logger.info(f"Logged {len(history['input_loss'])} optimization steps")
 
@@ -1129,6 +1137,13 @@ class LedidiGenerator:
                     "ledidi/initial_input_loss": history["input_loss"][0],
                     "ledidi/initial_output_loss": history["output_loss"][0],
                     "ledidi/initial_total_loss": history["total_loss"][0],
+                }
+            )
+        if history and "mean_edits" in history and history["mean_edits"]:
+            summary_metrics.update(
+                {
+                    "ledidi/final_mean_edits": history["mean_edits"][-1],
+                    "ledidi/max_mean_edits": max(history["mean_edits"]),
                 }
             )
 

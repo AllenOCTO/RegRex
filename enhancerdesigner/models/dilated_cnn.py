@@ -205,6 +205,33 @@ class DilatedCNN(BaseModel):
     # Forward
     # ------------------------------------------------------------------
 
+    def _forward_padded(self, x_padded: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        """
+        Run DilatedCNN on a padded, channels-last one-hot sequence.
+
+        Overrides the default ``BaseModel._forward_padded`` which uses
+        ``argmax`` to convert one-hot to integer encoding.  That breaks
+        gradient flow (``argmax`` is not differentiable), which prevents
+        Ledidi and other gradient-based design methods from optimising
+        through this model.
+
+        Instead, this override transposes ``(B, L, 4)`` → ``(B, 4, L)``
+        and feeds the one-hot tensor directly into the convolutional
+        stack, preserving the computation graph.
+
+        Parameters
+        ----------
+        x_padded
+            Padded one-hot sequence, channels-last: ``(B, input_length, 4)``.
+        species
+            Ignored.  Accepted for API compatibility.
+
+        Returns
+        -------
+        Predictions: ``(B, 1, num_classes)``.
+        """
+        return self._forward_onehot(x_padded.transpose(1, 2))
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
         Forward pass.
@@ -226,6 +253,14 @@ class DilatedCNN(BaseModel):
         # (B, L, 4) -> (B, 4, L) for Conv1d
         x = x.transpose(1, 2)
 
+        return self._forward_onehot(x)
+
+    def _forward_onehot(self, x: torch.Tensor) -> torch.Tensor:
+        """Shared conv stack on channels-first one-hot input ``(B, 4, L)``.
+
+        Both ``forward`` (integer path) and ``_forward_padded`` (one-hot
+        path) delegate here after converting to ``(B, 4, L)``.
+        """
         # First conv block
         x = self.first_conv(x)
         if self.first_bn is not None:
