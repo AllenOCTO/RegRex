@@ -132,6 +132,150 @@ def test_single_specie_dataset_basic(toy_zarr_data):
     assert sample["seq"].dtype == torch.int64
     assert sample["target"].dtype == torch.float32
 
+    # Check reverse_complemented key exists
+    assert "reverse_complemented" in sample
+    assert isinstance(sample["reverse_complemented"], bool)
+
+
+def test_reverse_complement_index_mode(toy_zarr_data):
+    """Test reverse complement augmentation with index-encoded sequences (uint8)."""
+    dataset = SingleSpecieDataset(
+        zarr_root=toy_zarr_data["zarr_root"],
+        split_config=toy_zarr_data["split_config"],
+        split="train",
+        species="human",
+    )
+
+    # Collect samples until we see both augmented and non-augmented
+    torch.manual_seed(42)
+    seen_rc = False
+    seen_normal = False
+    for i in range(100):
+        sample = dataset[0]
+        if sample["reverse_complemented"]:
+            seen_rc = True
+        else:
+            seen_normal = True
+        if seen_rc and seen_normal:
+            break
+
+    assert seen_rc, "Expected at least one reverse-complemented sample"
+    assert seen_normal, "Expected at least one non-augmented sample"
+
+
+def test_reverse_complement_index_mode_correctness(toy_zarr_data):
+    """Test that reverse complement on index-encoded seqs applies 3-x then flip."""
+    dataset = SingleSpecieDataset(
+        zarr_root=toy_zarr_data["zarr_root"],
+        split_config=toy_zarr_data["split_config"],
+        split="train",
+        species="human",
+    )
+
+    # Get the raw sequence and target for the first sample
+    zarr_idx = dataset.indices[0]
+    raw_seq = torch.from_numpy(dataset.sequences[zarr_idx].astype(np.int64))
+    raw_target = torch.from_numpy(dataset.targets[zarr_idx])
+
+    # Force reverse complement by controlling the RNG
+    found = False
+    for _ in range(200):
+        sample = dataset[0]
+        if sample["reverse_complemented"]:
+            expected_seq = (3 - raw_seq).flip(0)
+            expected_target = raw_target.flip(0)
+            assert torch.equal(sample["seq"], expected_seq), "Index-mode RC seq mismatch"
+            assert torch.equal(sample["target"], expected_target), "RC target mismatch"
+            found = True
+            break
+
+    assert found, "Never got a reverse-complemented sample"
+
+
+def test_reverse_complement_onehot_mode(toy_zarr_data, tmp_path):
+    """Test reverse complement augmentation with one-hot encoded sequences (float32)."""
+    import pandas as pd
+
+    zarr_root = tmp_path / "onehot.zarr"
+    tables_dir = tmp_path / "tables"
+    tables_dir.mkdir(parents=True, exist_ok=True)
+
+    root = zarr.open_group(str(zarr_root), mode="w")
+    L, T, C, n = 100, 8, 5, 40
+    grp = root.create_group("human")
+
+    # Create one-hot encoded sequences (L, 4) per sample
+    seqs = np.zeros((n, L, 4), dtype=np.float32)
+    for i in range(n):
+        indices = np.random.randint(0, 4, size=L)
+        seqs[i, np.arange(L), indices] = 1.0
+    grp.create_array("seq", data=seqs)
+    grp.create_array("target", data=np.abs(np.random.randn(n, T, C)).astype(np.float32))
+    grp.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
+
+    n_train = int(0.6 * n)
+    n_val = int(0.2 * n)
+    chroms = ["chr1"] * n_train + ["chr2"] * n_val + ["chr3"] * (n - n_train - n_val)
+    coords_df = pd.DataFrame({
+        "chrom": chroms,
+        "start": np.arange(n) * 1000,
+        "end": (np.arange(n) + 1) * 1000,
+        "id": [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)],
+        "left_pad": np.zeros(n, dtype=int),
+        "right_pad": np.zeros(n, dtype=int),
+    })
+    coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
+
+    split_config = {
+        "method": "chromosome",
+        "train_chroms": ["chr1"],
+        "val_chroms": ["chr2"],
+        "test_chroms": ["chr3"],
+    }
+
+    dataset = SingleSpecieDataset(
+        zarr_root=zarr_root,
+        split_config=split_config,
+        split="train",
+        species="human",
+    )
+
+    # Get raw data
+    zarr_idx = dataset.indices[0]
+    raw_seq = torch.from_numpy(dataset.sequences[zarr_idx])
+    raw_target = torch.from_numpy(dataset.targets[zarr_idx])
+
+    found = False
+    for _ in range(200):
+        sample = dataset[0]
+        if sample["reverse_complemented"]:
+            expected_seq = raw_seq.flip(0).flip(1)
+            expected_target = raw_target.flip(0)
+            assert torch.equal(sample["seq"], expected_seq), "One-hot RC seq mismatch"
+            assert torch.equal(sample["target"], expected_target), "One-hot RC target mismatch"
+            assert sample["seq"].shape == raw_seq.shape, "Shape should be preserved"
+            found = True
+            break
+
+    assert found, "Never got a reverse-complemented sample in one-hot mode"
+
+
+def test_reverse_complement_disabled_for_val_test(toy_zarr_data):
+    """Test that reverse complement augmentation is NOT applied for val/test splits."""
+    for split in ["val", "test"]:
+        dataset = SingleSpecieDataset(
+            zarr_root=toy_zarr_data["zarr_root"],
+            split_config=toy_zarr_data["split_config"],
+            split=split,
+            species="human",
+        )
+
+        for i in range(min(10, len(dataset))):
+            sample = dataset[i]
+            assert sample["reverse_complemented"] is False, (
+                f"reverse_complemented should be False for {split} split"
+            )
+
 
 def test_single_specie_dataloader_no_shuffle(toy_zarr_data):
     """Test single-species dataloader without shuffling."""
