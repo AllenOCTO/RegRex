@@ -616,7 +616,7 @@ def collate_multispecies_random(batch_list):
 
         # Stack each field
         for key in specie_samples[0].keys():
-            if key in ["species", "index"]:
+            if key in ["species", "index", "reverse_complemented"]:
                 # Non-tensor fields: keep as list
                 specie_batch[key] = [s[key] for s in specie_samples]
             elif key == "similarity_species":
