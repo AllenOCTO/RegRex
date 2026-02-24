@@ -282,7 +282,7 @@ def test_single_specie_dataloader_no_shuffle(toy_zarr_data):
     dataset = SingleSpecieDataset(
         zarr_root=toy_zarr_data["zarr_root"],
         split_config=toy_zarr_data["split_config"],
-        split="train",
+        split="val",
         species="mouse",
     )
 
