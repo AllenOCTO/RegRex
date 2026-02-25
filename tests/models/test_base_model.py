@@ -1,7 +1,7 @@
 """
-Tests for BaseModel.predict_on_design() and _forward_padded().
+Tests for BaseModel.predict_on_design() and forward_onehot().
 
-Uses a minimal concrete subclass to test the default implementation.
+Uses a minimal concrete subclass to test the abstract interface.
 """
 
 import pytest
@@ -25,6 +25,10 @@ class SimpleScalarModel(BaseModel):
         self._dummy = torch.nn.Linear(1, 1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        B = x.shape[0]
+        return torch.ones(B, 1, len(self._target_names), device=x.device)
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
         B = x.shape[0]
         return torch.ones(B, 1, len(self._target_names), device=x.device)
 
@@ -69,6 +73,12 @@ class SimpleBinnedModel(BaseModel):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         B = x.shape[0]
         # Return incrementing values per bin so we can verify extraction
+        bins = torch.arange(self._output_bins, device=x.device, dtype=torch.float32)
+        out = bins.unsqueeze(0).unsqueeze(-1).expand(B, -1, len(self._target_names))
+        return out.clone()
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        B = x.shape[0]
         bins = torch.arange(self._output_bins, device=x.device, dtype=torch.float32)
         out = bins.unsqueeze(0).unsqueeze(-1).expand(B, -1, len(self._target_names))
         return out.clone()
@@ -215,15 +225,15 @@ class TestPredictOnDesignBinned:
             model.predict_on_design(x)
 
 
-class TestForwardPadded:
-    """Test the default _forward_padded implementation."""
+class TestForwardOnehot:
+    """Test the abstract forward_onehot interface."""
 
-    def test_converts_onehot_to_integer(self):
-        """Default _forward_padded converts (B, L, 4) -> argmax -> forward."""
+    def test_accepts_channels_last_onehot(self):
+        """forward_onehot accepts (B, L, 4) one-hot and returns correct shape."""
         model = SimpleScalarModel(seq_len=256, num_tracks=2)
         model.eval()
 
         x_padded = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 256)), num_classes=4).float()  # (1, 256, 4)
 
-        out = model._forward_padded(x_padded)
+        out = model.forward_onehot(x_padded)
         assert out.shape == (1, 1, 2)

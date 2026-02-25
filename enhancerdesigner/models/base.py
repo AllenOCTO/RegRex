@@ -19,36 +19,86 @@ class BaseModel(ABC, nn.Module):
     """
     Abstract base class for sequence-to-function models.
 
-    All models must expose:
-    - forward(x) -> predictions
-    - target_names: list of output track names
-    - input_length: expected input sequence length in bp
-    - bin_size: base pairs per output bin (1 for scalar/GAP models)
-    - output_bins: number of output bins (1 for scalar/GAP models)
+    All models must expose two forward paths and a set of properties:
 
-    Input convention:
-        Integer-encoded sequences of shape (B, L), values in {0,1,2,3}
-        for A,C,G,T. Value -1 indicates padding.
-        Models convert to one-hot internally: shape (B, 4, L).
+    Forward paths
+    -------------
+    ``forward(x)``
+        Training path. Takes integer-encoded ``(B, L)`` input.
+        Non-differentiable w.r.t. input (integers have no gradient).
 
-    Output convention:
-        Predictions of shape (B, output_bins, num_tracks).
-        For scalar models (e.g., GAP pooling), output_bins=1.
+    ``forward_onehot(x)``
+        Design/generation path. Takes channels-last one-hot ``(B, L, 4)``
+        input.  **Must** preserve gradient flow so that gradient-based
+        design methods (e.g. Ledidi) can optimise through the model.
+        This is abstract — every subclass must implement it.
+
+    Properties
+    ----------
+    - ``target_names``: list of output track names
+    - ``input_length``: expected input sequence length in bp
+    - ``bin_size``: base pairs per output bin (1 for scalar/GAP models)
+    - ``output_bins``: number of output bins (1 for scalar/GAP models)
+
+    Input convention
+    ----------------
+    Integer-encoded sequences: shape ``(B, L)``, values in ``{0,1,2,3}``
+    for A,C,G,T.  ``4`` = N, ``-1`` = padding.
+    Models convert to one-hot internally using
+    :func:`~enhancerdesigner.utils.sequence_encoding.indices_to_onehot`.
+
+    One-hot sequences: shape ``(B, L, 4)`` channels-last.
+    Encoding follows :mod:`~enhancerdesigner.utils.sequence_encoding`
+    constants (``ONEHOT_N``, ``ONEHOT_PAD``).
+
+    Output convention
+    -----------------
+    Predictions of shape ``(B, output_bins, num_tracks)``.
+    For scalar models (e.g., GAP pooling), ``output_bins=1``.
     """
 
     @abstractmethod
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
-        Forward pass.
+        Forward pass (training path).
 
         Parameters
         ----------
         x
-            Integer-encoded sequence tensor of shape (B, L).
+            Integer-encoded sequence tensor of shape ``(B, L)``.
 
         Returns
         -------
-        Predictions of shape (B, output_bins, num_tracks).
+        Predictions of shape ``(B, output_bins, num_tracks)``.
+        """
+        ...
+
+    @abstractmethod
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        """
+        Forward pass on one-hot input (design/generation path).
+
+        This is the differentiable path used by gradient-based sequence
+        design methods (e.g. Ledidi).  Unlike ``forward()``, this accepts
+        a float one-hot tensor so that gradients flow back to the input.
+
+        Every subclass **must** implement this.  There is no default
+        implementation — the previous ``_forward_padded`` default used
+        ``argmax`` which silently killed gradients.
+
+        Parameters
+        ----------
+        x
+            One-hot encoded sequence, channels-last: ``(B, L, 4)``.
+            Encoding must follow :mod:`~enhancerdesigner.utils.sequence_encoding`
+            conventions.
+        species
+            For multi-species models, which species head to use.
+            Single-species models should accept and ignore this parameter.
+
+        Returns
+        -------
+        Model predictions: ``(B, output_bins, num_tracks)``.
         """
         ...
 
@@ -109,7 +159,8 @@ class BaseModel(ABC, nn.Module):
         Run inference on a short design sequence.
 
         Takes a one-hot encoded sequence shorter than the model's input_length,
-        pads it to the required length, runs the forward pass, extracts only the
+        pads it to the required length, runs the forward pass via
+        :meth:`forward_onehot` (preserving gradient flow), extracts only the
         output bins corresponding to the design region, and optionally reduces
         across bins and selects specific tracks.
 
@@ -152,9 +203,8 @@ class BaseModel(ABC, nn.Module):
         x_padded = pad_sequence(x, left_pad, right_pad, mode=padding_mode)
         x_padded.requires_grad_(True)
 
-        # Forward pass — subclasses may override _forward_padded for
-        # model-specific input conventions (e.g., channels-last, species selection)
-        out = self._forward_padded(x_padded, species=species)  # (B, output_bins, num_tracks)
+        # Forward pass via the differentiable one-hot path
+        out = self.forward_onehot(x_padded, species=species)  # (B, output_bins, num_tracks)
 
         # Extract bins corresponding to the design region
         design_bins = adjusted_design_length // self.bin_size
@@ -179,27 +229,3 @@ class BaseModel(ABC, nn.Module):
             return y.max(dim=1).values
         else:
             raise ValueError(f"Unknown reduce mode: {reduce}")
-
-    def _forward_padded(self, x_padded: torch.Tensor, species: str | None = None) -> torch.Tensor:
-        """
-        Run the model on a padded, channels-last sequence.
-
-        Default implementation converts channels-last ``(B, L, 4)`` to
-        integer-encoded ``(B, L)`` (via argmax) and calls ``forward()``.
-        Models with different input conventions should override this.
-
-        Parameters
-        ----------
-        x_padded
-            Padded one-hot sequence, channels-last: ``(B, input_length, 4)``.
-        species
-            For multi-species models, which species head to use.
-            Ignored in the default implementation.
-
-        Returns
-        -------
-        Model predictions: ``(B, output_bins, num_tracks)``.
-        """
-        # Convert one-hot (B, L, 4) to integer-encoded (B, L)
-        x_int = x_padded.argmax(dim=-1)
-        return self.forward(x_int)

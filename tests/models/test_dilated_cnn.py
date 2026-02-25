@@ -628,11 +628,11 @@ class TestPredictOnDesign:
         loss = y.sum()
         loss.backward()
 
-        assert x.grad is not None, "No gradient on input — _forward_padded likely uses argmax"
+        assert x.grad is not None, "No gradient on input — forward_onehot likely uses argmax"
         assert x.grad.norm().item() > 0, "Gradient is zero — model is not differentiable through design path"
 
-    def test_forward_padded_matches_forward(self, minimal_kwargs):
-        """_forward_padded and forward must produce identical outputs on the same input."""
+    def test_forward_onehot_matches_forward(self, minimal_kwargs):
+        """forward_onehot and forward must produce identical outputs on the same input."""
         model = DilatedCNN(**minimal_kwargs)
         model.eval()
 
@@ -642,6 +642,6 @@ class TestPredictOnDesign:
 
         with torch.no_grad():
             y_forward = model.forward(indices)  # integer path
-            y_padded = model._forward_padded(x_onehot)  # one-hot path
+            y_onehot = model.forward_onehot(x_onehot)  # one-hot path
 
-        torch.testing.assert_close(y_forward, y_padded, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(y_forward, y_onehot, atol=1e-5, rtol=1e-5)

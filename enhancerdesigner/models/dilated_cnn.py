@@ -13,11 +13,11 @@ from typing import cast
 import hydra
 import torch
 import torch.nn as nn
-from enformer_pytorch import seq_indices_to_one_hot
 from omegaconf import DictConfig
 
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
+from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
 
 logger = setup_logger(__name__)
 
@@ -205,32 +205,26 @@ class DilatedCNN(BaseModel):
     # Forward
     # ------------------------------------------------------------------
 
-    def _forward_padded(self, x_padded: torch.Tensor, species: str | None = None) -> torch.Tensor:
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
         """
-        Run DilatedCNN on a padded, channels-last one-hot sequence.
+        Forward pass on one-hot input (design/generation path).
 
-        Overrides the default ``BaseModel._forward_padded`` which uses
-        ``argmax`` to convert one-hot to integer encoding.  That breaks
-        gradient flow (``argmax`` is not differentiable), which prevents
-        Ledidi and other gradient-based design methods from optimising
-        through this model.
-
-        Instead, this override transposes ``(B, L, 4)`` → ``(B, 4, L)``
-        and feeds the one-hot tensor directly into the convolutional
-        stack, preserving the computation graph.
+        Transposes ``(B, L, 4)`` → ``(B, 4, L)`` and feeds the one-hot
+        tensor directly into the convolutional stack, preserving gradient
+        flow for Ledidi and other gradient-based design methods.
 
         Parameters
         ----------
-        x_padded
-            Padded one-hot sequence, channels-last: ``(B, input_length, 4)``.
+        x
+            One-hot sequence, channels-last: ``(B, input_length, 4)``.
         species
-            Ignored.  Accepted for API compatibility.
+            Ignored.  Accepted for API compatibility with multi-species models.
 
         Returns
         -------
         Predictions: ``(B, 1, num_classes)``.
         """
-        return self._forward_onehot(x_padded.transpose(1, 2))
+        return self._forward_onehot(x.transpose(1, 2))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
@@ -245,8 +239,8 @@ class DilatedCNN(BaseModel):
         -------
         Predictions of shape ``(B, 1, num_classes)``.
         """
-        # One-hot encode: (B, L) -> (B, L, 4)
-        x = seq_indices_to_one_hot(x, -1)
+        # One-hot encode using the project's canonical encoding function
+        x = indices_to_onehot(x)  # (B, L) -> (B, L, 4)
 
         assert x.dim() == 3 and x.size(1) == self._seq_len, f"Expected shape (B, {self._seq_len}, 4), got {x.shape}"
 
@@ -258,7 +252,7 @@ class DilatedCNN(BaseModel):
     def _forward_onehot(self, x: torch.Tensor) -> torch.Tensor:
         """Shared conv stack on channels-first one-hot input ``(B, 4, L)``.
 
-        Both ``forward`` (integer path) and ``_forward_padded`` (one-hot
+        Both ``forward`` (integer path) and ``forward_onehot`` (one-hot
         path) delegate here after converting to ``(B, 4, L)``.
         """
         # First conv block
