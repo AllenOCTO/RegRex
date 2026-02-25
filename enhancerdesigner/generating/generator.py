@@ -28,17 +28,22 @@ logger = setup_logger(__name__)
 class LedidiWithCallback(Ledidi):
     """Extended Ledidi class with callback support for real-time logging."""
 
-    def __init__(self, *args, callback=None, **kwargs):
+    def __init__(self, *args, callback=None, min_improvement=1e-4, **kwargs):
         """
         Initialize Ledidi with optional callback.
 
         Args:
-            callback: Optional callable(iteration, input_loss, output_loss, total_loss)
+            callback: Optional callable(iteration, input_loss, output_loss,
+                     total_loss, mean_edits, n_iter_wo_improvement)
                      called after each optimization step.
+            min_improvement: Minimum relative improvement in total_loss to
+                     count as progress and reset early stopping counter.
+                     E.g. 1e-4 means loss must drop by 0.01%.
         """
         self.weights: torch.Tensor | None = None  # This will be initialized in the parent class
         super().__init__(*args, **kwargs)
         self.callback = callback
+        self.min_improvement = min_improvement
 
     def fit_transform(self, X, y_bar):
         """Apply the Ledidi procedure with callback support."""
@@ -110,12 +115,12 @@ class LedidiWithCallback(Ledidi):
 
             # Call callback for real-time logging
             if self.callback is not None:
-                self.callback(i, input_loss_val, output_loss_val, total_loss_val, mean_edits_val)
+                self.callback(i, input_loss_val, output_loss_val, total_loss_val, mean_edits_val, n_iter_wo_improvement)
 
             if self.verbose and i % self.report_iter == 0:
                 logger.info(
                     f"iter={i}\tmean_edits={mean_edits_val:4.1f}\tinput_loss={input_loss_val:4.4}\toutput_loss={output_loss_val:4.4}\t"
-                    f"total_loss={total_loss_val:4.4}\ttime={time.time() - tic:4.4}"
+                    f"total_loss={total_loss_val:4.4}\tpatience={n_iter_wo_improvement}/{self.early_stopping_iter}\ttime={time.time() - tic:4.4}"
                 )
 
                 tic = time.time()
@@ -126,7 +131,7 @@ class LedidiWithCallback(Ledidi):
                 history["output_loss"].append(output_loss_val)
                 history["total_loss"].append(total_loss_val)
 
-            if total_loss_val < best_total_loss:
+            if total_loss_val < best_total_loss * (1 - self.min_improvement):
                 best_input_loss = input_loss_val
                 best_output_loss = output_loss_val
                 best_total_loss = total_loss_val
@@ -598,7 +603,7 @@ class LedidiGenerator:
         ledidi_params_with_history["return_history"] = True
 
         # Create callback for real-time loss logging
-        def loss_callback(iteration, input_loss, output_loss, total_loss, mean_edits):
+        def loss_callback(iteration, input_loss, output_loss, total_loss, mean_edits, n_iter_wo_improvement):
             """Callback to log losses and edit count in real-time during optimization."""
             if wandb.run:
                 wandb.log(
@@ -608,6 +613,7 @@ class LedidiGenerator:
                         "ledidi_realtime/output_loss": output_loss,
                         "ledidi_realtime/total_loss": total_loss,
                         "ledidi_realtime/mean_edits": mean_edits,
+                        "ledidi_realtime/patience_used": n_iter_wo_improvement,
                     },
                     step=iteration,
                 )

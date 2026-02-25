@@ -18,6 +18,7 @@ from enhancerdesigner.data.sequences import RandomSequenceProvider
 from enhancerdesigner.generating.generator import (
     DesignOracle,
     LedidiGenerator,
+    LedidiWithCallback,
     compute_sequence_stats,
 )
 
@@ -949,3 +950,103 @@ class TestSequenceStatsInResults:
         # GC content should be between 0 and 1
         assert 0.0 <= results["original_stats"]["gc_content"] <= 1.0
         assert 0.0 <= results["designed_stats"][0]["gc_content"] <= 1.0
+
+
+class _ConstantOracle(nn.Module):
+    """Tiny oracle that returns a constant value regardless of input.
+
+    Used to test early stopping tolerance in isolation: the output never
+    changes, so output_loss is constant and early stopping must trigger.
+    """
+
+    def __init__(self, value: float = 1.5, n_tracks: int = 1):
+        super().__init__()
+        self._value = value
+        self._n_tracks = n_tracks
+
+    def forward(self, x):
+        batch_size = x.shape[0]
+        return torch.full((batch_size, self._n_tracks), self._value)
+
+
+class TestEarlyStoppingTolerance:
+    """Test that LedidiWithCallback uses min_improvement for early stopping."""
+
+    def test_min_improvement_stored(self):
+        """min_improvement parameter is stored on the instance."""
+        oracle = _ConstantOracle()
+        designer = LedidiWithCallback(oracle, shape=(4, 100), min_improvement=0.05)
+        assert designer.min_improvement == 0.05
+
+    def test_min_improvement_default(self):
+        """Default min_improvement is 1e-4."""
+        oracle = _ConstantOracle()
+        designer = LedidiWithCallback(oracle, shape=(4, 100))
+        assert designer.min_improvement == 1e-4
+
+    def test_callback_receives_n_iter_wo_improvement(self):
+        """Callback receives n_iter_wo_improvement as 6th argument."""
+        callback_args = []
+
+        def capture_callback(*args):
+            callback_args.append(args)
+
+        oracle = _ConstantOracle(value=1.0)
+
+        designer = LedidiWithCallback(
+            oracle,
+            shape=(4, 10),
+            callback=capture_callback,
+            max_iter=3,
+            early_stopping_iter=100,
+            batch_size=1,
+            verbose=False,
+        )
+
+        X = torch.zeros(1, 4, 10)
+        X[0, 0, :] = 1.0  # all A's
+        y_bar = torch.tensor([[2.0]])
+
+        designer.fit_transform(X, y_bar)
+
+        # Callback should have been called max_iter times
+        assert len(callback_args) == 3
+        # Each call should have 6 arguments
+        for args in callback_args:
+            assert len(args) == 6, f"Expected 6 callback args, got {len(args)}: {args}"
+            _iteration, _input_loss, _output_loss, _total_loss, _mean_edits, n_iter_wo = args
+            assert isinstance(n_iter_wo, int)
+
+    def test_early_stopping_with_tolerance(self):
+        """Early stopping triggers when loss improvement is below min_improvement threshold."""
+        callback_args = []
+
+        def capture_callback(*args):
+            callback_args.append(args)
+
+        oracle = _ConstantOracle(value=1.5)
+
+        designer = LedidiWithCallback(
+            oracle,
+            shape=(4, 10),
+            callback=capture_callback,
+            min_improvement=0.1,  # Large tolerance: require 10% improvement
+            max_iter=200,
+            early_stopping_iter=5,  # Stop after 5 iterations without sufficient improvement
+            batch_size=1,
+            verbose=False,
+        )
+
+        X = torch.zeros(1, 4, 10)
+        X[0, 0, :] = 1.0
+        y_bar = torch.tensor([[2.0]])
+
+        designer.fit_transform(X, y_bar)
+
+        # Should have stopped early (well before max_iter=200) because
+        # loss can't improve by 10% each step with constant model output
+        assert len(callback_args) < 200, f"Expected early stopping before 200 iterations, ran {len(callback_args)}"
+        # Callback is called before the patience counter increments,
+        # so the last reported value is early_stopping_iter - 1
+        last_n_iter_wo = callback_args[-1][5]
+        assert last_n_iter_wo == 4
