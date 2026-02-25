@@ -18,6 +18,7 @@ from enhancerdesigner.data.sequences import RandomSequenceProvider
 from enhancerdesigner.generating.generator import (
     DesignOracle,
     LedidiGenerator,
+    compute_sequence_stats,
 )
 
 
@@ -865,3 +866,86 @@ class TestGetAllTrackNames:
             x = torch.randn(batch_size, 4, 2048)
             y = oracle(x)
             assert y.shape == (batch_size, 1)
+
+
+class TestComputeSequenceStats:
+    """Test the compute_sequence_stats helper."""
+
+    def test_all_a(self):
+        """All A's: GC=0, frac_A=1."""
+        x = torch.zeros(4, 100)
+        x[0, :] = 1.0  # A channel
+        stats = compute_sequence_stats(x)
+        assert stats["gc_content"] == pytest.approx(0.0)
+        assert stats["frac_A"] == pytest.approx(1.0)
+        assert stats["frac_C"] == pytest.approx(0.0)
+        assert stats["frac_G"] == pytest.approx(0.0)
+        assert stats["frac_T"] == pytest.approx(0.0)
+
+    def test_all_gc(self):
+        """Half G, half C: GC=1."""
+        x = torch.zeros(4, 100)
+        x[1, :50] = 1.0  # C
+        x[2, 50:] = 1.0  # G
+        stats = compute_sequence_stats(x)
+        assert stats["gc_content"] == pytest.approx(1.0)
+        assert stats["frac_C"] == pytest.approx(0.5)
+        assert stats["frac_G"] == pytest.approx(0.5)
+
+    def test_equal_composition(self):
+        """25% each nucleotide: GC=0.5."""
+        x = torch.zeros(4, 100)
+        x[0, :25] = 1.0  # A
+        x[1, 25:50] = 1.0  # C
+        x[2, 50:75] = 1.0  # G
+        x[3, 75:] = 1.0  # T
+        stats = compute_sequence_stats(x)
+        assert stats["gc_content"] == pytest.approx(0.5)
+        assert stats["frac_A"] == pytest.approx(0.25)
+        assert stats["frac_C"] == pytest.approx(0.25)
+        assert stats["frac_G"] == pytest.approx(0.25)
+        assert stats["frac_T"] == pytest.approx(0.25)
+
+    def test_batched_input(self):
+        """3D input uses first sample only."""
+        x = torch.zeros(2, 4, 100)
+        x[0, 0, :] = 1.0  # first sample: all A
+        x[1, 3, :] = 1.0  # second sample: all T
+        stats = compute_sequence_stats(x)
+        assert stats["frac_A"] == pytest.approx(1.0)
+        assert stats["frac_T"] == pytest.approx(0.0)
+
+    def test_fractions_sum_to_one(self):
+        """Fractions should sum to 1."""
+        x = torch.randn(4, 200)
+        x = torch.softmax(x, dim=0)  # valid one-hot-ish
+        stats = compute_sequence_stats(x)
+        total = stats["frac_A"] + stats["frac_C"] + stats["frac_G"] + stats["frac_T"]
+        assert total == pytest.approx(1.0)
+
+
+class TestSequenceStatsInResults:
+    """Test that sequence stats are included in generate() results."""
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_stats_in_results(self, mock_ledidi_with_callback):
+        """Test that original_stats and designed_stats are in results."""
+        model = MockEnformer(track_value=1.0)
+        provider = RandomSequenceProvider(length=256, random_state=42)
+
+        X_optimized = torch.randn(1, 4, 256)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi_with_callback.return_value = X_optimized
+
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
+        results = generator.generate()
+
+        assert "original_stats" in results
+        assert "designed_stats" in results
+        assert "gc_content" in results["original_stats"]
+        assert len(results["designed_stats"]) == 1
+        assert "gc_content" in results["designed_stats"][0]
+        # GC content should be between 0 and 1
+        assert 0.0 <= results["original_stats"]["gc_content"] <= 1.0
+        assert 0.0 <= results["designed_stats"][0]["gc_content"] <= 1.0

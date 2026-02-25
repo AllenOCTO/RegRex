@@ -230,6 +230,37 @@ def ledidi_with_callback(model, X, y_bar, callback=None, **kwargs):
     return ledidi_output[0] if len(ledidi_output) == 1 else ledidi_output
 
 
+def compute_sequence_stats(x: torch.Tensor) -> dict[str, float]:
+    """Compute GC content and nucleotide composition from a one-hot tensor.
+
+    Args:
+        x: One-hot encoded sequence tensor of shape ``(4, L)`` or ``(B, 4, L)``.
+           Channels are ordered A, C, G, T.
+           If batched, stats are computed for the first sequence only.
+
+    Returns:
+        Dict with keys ``gc_content``, ``frac_A``, ``frac_C``, ``frac_G``, ``frac_T``.
+        All values are fractions in [0, 1].
+    """
+    if x.dim() == 3:
+        x = x[0]
+    # x: (4, L) — channels are A=0, C=1, G=2, T=3
+    indices = x.argmax(dim=0)  # (L,)
+    length = indices.shape[0]
+    counts_A = (indices == 0).sum().item()
+    counts_C = (indices == 1).sum().item()
+    counts_G = (indices == 2).sum().item()
+    counts_T = (indices == 3).sum().item()
+    gc = (counts_G + counts_C) / length if length > 0 else 0.0
+    return {
+        "gc_content": gc,
+        "frac_A": counts_A / length if length > 0 else 0.0,
+        "frac_C": counts_C / length if length > 0 else 0.0,
+        "frac_G": counts_G / length if length > 0 else 0.0,
+        "frac_T": counts_T / length if length > 0 else 0.0,
+    }
+
+
 class LoggingWrapper(torch.nn.Module):
     """Wrapper that logs oracle calls in real-time during optimization."""
 
@@ -266,6 +297,9 @@ class LoggingWrapper(torch.nn.Module):
                     # Get predictions
                     y = self.oracle(x)  # [B, n_tracks]
 
+                    # Compute sequence composition for first sample in batch
+                    stats = compute_sequence_stats(x[0])
+
                     # Log metrics
                     wandb.log(
                         {
@@ -275,6 +309,11 @@ class LoggingWrapper(torch.nn.Module):
                             "ledidi_realtime/max_edits": n_edits.max().item(),
                             "ledidi_realtime/mean_prediction": y.mean().item(),
                             "ledidi_realtime/std_prediction": y.std().item(),
+                            "ledidi_realtime/gc_content": stats["gc_content"],
+                            "ledidi_realtime/frac_A": stats["frac_A"],
+                            "ledidi_realtime/frac_C": stats["frac_C"],
+                            "ledidi_realtime/frac_G": stats["frac_G"],
+                            "ledidi_realtime/frac_T": stats["frac_T"],
                         }
                     )
 
@@ -639,6 +678,13 @@ class LedidiGenerator:
         edit_counts = (designed_indices != orig_indices.expand_as(designed_indices)).sum(dim=1)  # [n_seqs]
         logger.info(f"Edit counts vs original: {edit_counts.cpu().numpy()}")
 
+        # Compute sequence composition
+        original_stats = compute_sequence_stats(X)
+        designed_stats = [compute_sequence_stats(X_bar[i]) for i in range(n_sequences)]
+        logger.info(f"Original GC content: {original_stats['gc_content']:.3f}")
+        for i, ds in enumerate(designed_stats):
+            logger.info(f"  Designed {i + 1} GC content: {ds['gc_content']:.3f}")
+
         # Compute pairwise edit counts between designed sequences
         pairwise_edit_counts = None
         if n_sequences > 1:
@@ -666,6 +712,8 @@ class LedidiGenerator:
             "all_predictions_designed": all_predictions_designed,
             "edit_counts": edit_counts,
             "pairwise_edit_counts": pairwise_edit_counts,
+            "original_stats": original_stats,
+            "designed_stats": designed_stats,
             "optimization_history": history,
             "sequence_snapshots": sequence_snapshots,
             "sequence_metadata": self.sequence_provider.get_metadata(),
@@ -1222,6 +1270,32 @@ class LedidiGenerator:
             ["design_length", str(results["model_info"]["design_length"])],
         ]
 
+        # Add sequence composition to summary
+        orig_stats = results.get("original_stats", {})
+        des_stats_list = results.get("designed_stats", [])
+        if orig_stats:
+            design_summary_rows.append(["original_gc_content", f"{orig_stats['gc_content']:.4f}"])
+            design_summary_rows.append(
+                [
+                    "original_composition",
+                    f"A={orig_stats['frac_A']:.3f} C={orig_stats['frac_C']:.3f} "
+                    f"G={orig_stats['frac_G']:.3f} T={orig_stats['frac_T']:.3f}",
+                ]
+            )
+        if des_stats_list:
+            best_stats = des_stats_list[0]
+            design_summary_rows.append(["designed_gc_content", f"{best_stats['gc_content']:.4f}"])
+            design_summary_rows.append(
+                [
+                    "designed_composition",
+                    f"A={best_stats['frac_A']:.3f} C={best_stats['frac_C']:.3f} "
+                    f"G={best_stats['frac_G']:.3f} T={best_stats['frac_T']:.3f}",
+                ]
+            )
+            design_summary_rows.append(
+                ["gc_content_delta", f"{best_stats['gc_content'] - orig_stats['gc_content']:+.4f}"]
+            )
+
         # --- Ledidi optimization summary table ---
         ledidi_rows = []
         if history and "input_loss" in history:
@@ -1289,6 +1363,10 @@ class LedidiGenerator:
         if results.get("edit_counts") is not None:
             wandb.run.summary["design/total_edits"] = int(results["edit_counts"][0].item())
             wandb.run.summary["design/edit_fraction"] = results["edit_counts"][0].item() / seq_len
+        if orig_stats:
+            wandb.run.summary["design/original_gc_content"] = orig_stats["gc_content"]
+        if des_stats_list:
+            wandb.run.summary["design/designed_gc_content"] = des_stats_list[0]["gc_content"]
 
         # Log saved files as artifacts if available
         if results.get("save_paths"):
