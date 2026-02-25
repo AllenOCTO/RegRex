@@ -223,13 +223,13 @@ class TestLedidiGenerator:
 
     @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
     def test_log_results(self, mock_ledidi_with_callback):
-        """Test W&B logging functionality."""
+        """Test W&B logging functionality with tables."""
         model = MockEnformer()
         provider = RandomSequenceProvider(length=2048)
 
         X_optimized = torch.randn(1, 4, 2048)
         X_optimized = torch.softmax(X_optimized, dim=1)
-        history = {"input_loss": [1.0], "output_loss": [1.0], "total_loss": [2.0]}
+        history = {"input_loss": [1.0, 0.5, 0.1], "output_loss": [2.0, 1.0, 0.2], "total_loss": [3.0, 1.5, 0.3]}
         mock_ledidi_with_callback.return_value = [X_optimized, history]
 
         target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
@@ -240,11 +240,15 @@ class TestLedidiGenerator:
         results = generator.generate()
 
         # Patch wandb where it's imported (inside log_results method)
-        with patch("wandb.run") as mock_run, patch("wandb.log") as mock_log:
+        mock_summary = {}
+        with patch("wandb.run") as mock_run, patch("wandb.log") as mock_log, patch("wandb.Table") as mock_table:
             mock_run.__bool__ = lambda self: True
+            mock_run.summary = mock_summary
             generator.log_results(results)
-            # Check that wandb.log was called
+            # Check that wandb.log was called with tables
             assert mock_log.called
+            # Check that wandb.Table was called for summary tables
+            assert mock_table.called
 
     @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
     def test_log_results_no_wandb(self, mock_ledidi_with_callback):
@@ -287,6 +291,10 @@ class TestLedidiGenerator:
             "designed_predictions",
             "target_predictions",
             "improvements",
+            "edit_counts",
+            "pairwise_edit_counts",
+            "all_predictions_original",
+            "all_predictions_designed",
             "optimization_history",
             "sequence_metadata",
             "model_info",
@@ -295,6 +303,9 @@ class TestLedidiGenerator:
 
         for key in expected_keys:
             assert key in results
+
+        # edit_counts should be a tensor with shape [n_seqs]
+        assert results["edit_counts"].shape == (1,)
 
     @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
     def test_cuda_availability(self, mock_ledidi_with_callback):
@@ -622,6 +633,228 @@ class TestDesignOracle:
 
         for param in oracle.model.parameters():
             assert not param.requires_grad
+
+
+class TestEditCounts:
+    """Test edit count computation in generate()."""
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_edit_counts_present(self, mock_ledidi_with_callback):
+        """Test that edit counts are computed."""
+        model = MockEnformer(track_value=1.0)
+        provider = RandomSequenceProvider(length=256, random_state=42)
+
+        X_optimized = torch.randn(1, 4, 256)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi_with_callback.return_value = X_optimized
+
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
+        results = generator.generate()
+
+        assert "edit_counts" in results
+        assert results["edit_counts"].shape == (1,)
+        assert results["edit_counts"][0].item() >= 0
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_edit_counts_multiple_sequences(self, mock_ledidi_with_callback):
+        """Test edit counts with multiple designed sequences."""
+        model = MockEnformer(track_value=1.0)
+        provider = RandomSequenceProvider(length=256, random_state=42)
+
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        X_optimized = torch.randn(3, 4, 256, device=device)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        history = {"input_loss": [1.0], "output_loss": [1.0], "total_loss": [2.0]}
+        mock_ledidi_with_callback.return_value = [X_optimized, history]
+
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
+        results = generator.generate()
+
+        assert results["edit_counts"].shape == (3,)
+        # Pairwise edit counts should be computed for multiple sequences
+        assert results["pairwise_edit_counts"] is not None
+        assert results["pairwise_edit_counts"].shape == (3, 3)
+        # Diagonal should be zero
+        for i in range(3):
+            assert results["pairwise_edit_counts"][i, i] == 0
+        # Should be symmetric
+        assert results["pairwise_edit_counts"][0, 1] == results["pairwise_edit_counts"][1, 0]
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_pairwise_edit_counts_none_for_single(self, mock_ledidi_with_callback):
+        """Test pairwise edit counts is None for single sequence."""
+        model = MockEnformer(track_value=1.0)
+        provider = RandomSequenceProvider(length=256, random_state=42)
+
+        X_optimized = torch.randn(1, 4, 256)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi_with_callback.return_value = X_optimized
+
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
+        results = generator.generate()
+
+        assert results["pairwise_edit_counts"] is None
+
+
+class TestFastaOutput:
+    """Test the new FASTA output format."""
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_fasta_with_target_names(self, mock_ledidi_with_callback, tmp_path):
+        """Test FASTA output includes target names header."""
+        model = MockEnformer(track_value=1.0)
+        model.target_names = ["track_A", "track_B", "track_C"]
+        provider = RandomSequenceProvider(length=256, random_state=42)
+
+        X_optimized = torch.randn(1, 4, 256)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi_with_callback.return_value = X_optimized
+
+        target_config = {
+            "track_targets": {"track_B": 5.0},
+            "sparsity_mode": "zero",
+            "default_value": 0.0,
+            "fuzzy_match": False,
+            "species": "human",
+            "reduce": "mean",
+        }
+        generator = LedidiGenerator(
+            model=model, sequence_provider=provider, target_config=target_config, output_path=str(tmp_path)
+        )
+        generator.generate()
+
+        fasta_path = tmp_path / "sequences.fasta"
+        assert fasta_path.exists()
+        content = fasta_path.read_text()
+
+        # Should have target names header
+        assert ">target names: track_A, track_B, track_C" in content
+        # Should have original sequence header
+        assert ">original sequence" in content
+        # Should have optimized_predictions line
+        assert ">optimized_predictions:" in content
+        assert "track_B:" in content
+        # Should have edits line
+        assert ">edits:" in content
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_fasta_no_all_predictions_by_default(self, mock_ledidi_with_callback, tmp_path):
+        """Test FASTA output does not include all_predictions by default."""
+        model = MockEnformer(track_value=1.0)
+        model.target_names = ["track_A", "track_B", "track_C"]
+        provider = RandomSequenceProvider(length=256, random_state=42)
+
+        X_optimized = torch.randn(1, 4, 256)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi_with_callback.return_value = X_optimized
+
+        target_config = {
+            "track_targets": {"track_B": 5.0},
+            "sparsity_mode": "ignore",
+            "fuzzy_match": False,
+            "species": "human",
+            "reduce": "mean",
+        }
+        generator = LedidiGenerator(
+            model=model,
+            sequence_provider=provider,
+            target_config=target_config,
+            output_path=str(tmp_path),
+            log_all_predictions=False,
+        )
+        generator.generate()
+
+        fasta_path = tmp_path / "sequences.fasta"
+        content = fasta_path.read_text()
+        assert ">all_predictions:" not in content
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_fasta_with_all_predictions(self, mock_ledidi_with_callback, tmp_path):
+        """Test FASTA output includes all_predictions when enabled."""
+        model = MockEnformer(track_value=1.0)
+        model.target_names = ["track_A", "track_B", "track_C"]
+        provider = RandomSequenceProvider(length=256, random_state=42)
+
+        X_optimized = torch.randn(1, 4, 256)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi_with_callback.return_value = X_optimized
+
+        target_config = {
+            "track_targets": {"track_B": 5.0},
+            "sparsity_mode": "zero",
+            "default_value": 0.0,
+            "fuzzy_match": False,
+            "species": "human",
+            "reduce": "mean",
+        }
+        generator = LedidiGenerator(
+            model=model,
+            sequence_provider=provider,
+            target_config=target_config,
+            output_path=str(tmp_path),
+            log_all_predictions=True,
+        )
+        generator.generate()
+
+        fasta_path = tmp_path / "sequences.fasta"
+        content = fasta_path.read_text()
+        # sparsity_mode="zero" gives all predictions in designed_predictions
+        assert ">all_predictions:" in content
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_fasta_legacy_format_still_works(self, mock_ledidi_with_callback, tmp_path):
+        """Test that legacy (index-based) config still produces valid FASTA."""
+        model = MockEnformer(track_value=1.0)
+        provider = RandomSequenceProvider(length=256, random_state=42)
+
+        X_optimized = torch.randn(1, 4, 256)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi_with_callback.return_value = X_optimized
+
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(
+            model=model, sequence_provider=provider, target_config=target_config, output_path=str(tmp_path)
+        )
+        generator.generate()
+
+        fasta_path = tmp_path / "sequences.fasta"
+        assert fasta_path.exists()
+        content = fasta_path.read_text()
+        assert ">original sequence" in content
+        assert ">designed" in content
+
+
+class TestGetAllTrackNames:
+    """Test the _get_all_track_names helper."""
+
+    def test_flat_list(self):
+        """Test with flat list target_names."""
+        model = MockEnformer()
+        model.target_names = ["track_A", "track_B"]
+        provider = RandomSequenceProvider(length=256)
+        target_config = {"tracks": [0], "signals": [1.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
+        assert generator._get_all_track_names() == ["track_A", "track_B"]
+
+    def test_dict_species(self):
+        """Test with dict target_names (multi-species)."""
+        model = MockEnformer()
+        model.target_names = {"human": ["h1", "h2"], "mouse": ["m1"]}
+        provider = RandomSequenceProvider(length=256)
+        target_config = {"tracks": [0], "signals": [1.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
+        assert generator._get_all_track_names() == ["h1", "h2"]
+
+    def test_no_target_names(self):
+        """Test with model without target_names."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=256)
+        target_config = {"tracks": [0], "signals": [1.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
+        assert generator._get_all_track_names() == []
 
     def test_batch_processing(self):
         """Test that oracle handles different batch sizes."""

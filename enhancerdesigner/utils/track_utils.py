@@ -221,7 +221,6 @@ def generate_sequence_description(
 def format_fasta_header(
     seq_id: int,
     track_spec: dict[str, float],
-    improvements: torch.Tensor | None = None,
     track_names_resolved: list[str] | None = None,
     sparsity_mode: str = "ignore",
 ) -> str:
@@ -231,7 +230,6 @@ def format_fasta_header(
     Args:
         seq_id: Sequence identifier (e.g., 1, 2, 3...)
         track_spec: Original track specification
-        improvements: Optional tensor of improvements [n_tracks]
         track_names_resolved: Actual resolved track names
         sparsity_mode: Sparsity mode used
 
@@ -242,7 +240,6 @@ def format_fasta_header(
         >>> header = format_fasta_header(
         ...     1,
         ...     {"DNASE:muscle": 4.0, "DNASE:prostate": 2.0},
-        ...     improvements=torch.tensor([1.2, 0.8]),
         ...     sparsity_mode="zero"
         ... )
         >>> print(f">{header}")
