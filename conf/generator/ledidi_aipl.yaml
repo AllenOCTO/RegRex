@@ -27,6 +27,7 @@ ledidi_params:
   batch_size: 4
   max_iter: 2000
   early_stopping_iter: 500
+  min_improvement: 1e-4  # Relative tolerance for early stopping (0.01% improvement required)
   lr: 0.1  # Learning rate for optimization
   report_iter: 50
   input_mask: null
@@ -35,4 +36,5 @@ ledidi_params:
   verbose: true
   return_history: true
 logging_config: {}
+log_all_predictions: false
 output_path: ${hydra:run.dir}/generated_sequences
