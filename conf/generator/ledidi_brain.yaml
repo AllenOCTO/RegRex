@@ -1,8 +1,7 @@
 # Default generator configuration
 _target_: enhancerdesigner.generating.generator.LedidiGenerator
 target_config:
-  track_targets:
-    'OT_D1_ICj': 2000
+  track_targets: {}
   sparsity_mode: "zero" # zero - zero other tracks ignore - don't optimize other tracks
   default_value: 0.0 # set other tracks to a specific value
   fuzzy_match: false  # Allow or not for partial matching of track names (case-insensitive)
