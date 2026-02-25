@@ -118,6 +118,11 @@ def pad_sequence(
     """
     Pad a sequence tensor to a target length.
 
+    N and padding encoding use the canonical constants from
+    :mod:`enhancerdesigner.utils.sequence_encoding` (``ONEHOT_N``,
+    ``ONEHOT_PAD``, ``NUM_BASES``) so that a single change there
+    propagates here automatically.
+
     Args:
         seq: Input sequence tensor [B, 4, L] (channels-first one-hot)
         left_pad: Number of bases to pad on the left
@@ -135,24 +140,27 @@ def pad_sequence(
     Raises:
         ValueError: If genomic mode is requested but required parameters are missing
     """
+    from enhancerdesigner.utils.sequence_encoding import NUM_BASES, ONEHOT_N
+
     batch_size = seq.shape[0]
     device = seq.device
 
     if mode == "random":
         # Random DNA one-hot padding
         left_padding = torch.nn.functional.one_hot(
-            torch.randint(0, 4, (batch_size, left_pad), device=device),
-            num_classes=4,
+            torch.randint(0, NUM_BASES, (batch_size, left_pad), device=device),
+            num_classes=NUM_BASES,
         ).float()
         right_padding = torch.nn.functional.one_hot(
-            torch.randint(0, 4, (batch_size, right_pad), device=device),
-            num_classes=4,
+            torch.randint(0, NUM_BASES, (batch_size, right_pad), device=device),
+            num_classes=NUM_BASES,
         ).float()
 
     elif mode == "N":
-        # N padding (ambiguous base = all zeros in one-hot)
-        left_padding = torch.zeros(batch_size, left_pad, 4, device=device)
-        right_padding = torch.zeros(batch_size, right_pad, 4, device=device)
+        # N padding — uses the canonical ONEHOT_N vector
+        n_vec = torch.tensor(ONEHOT_N, dtype=torch.float32, device=device)
+        left_padding = n_vec.expand(batch_size, left_pad, NUM_BASES).clone()
+        right_padding = n_vec.expand(batch_size, right_pad, NUM_BASES).clone()
 
     elif mode == "genomic":
         # Extract flanking sequence from genome
@@ -182,7 +190,7 @@ def pad_sequence(
             left_padding = torch.from_numpy(left_onehot).unsqueeze(0).expand(batch_size, -1, -1).float()
             left_padding = left_padding.to(device)
         else:
-            left_padding = torch.zeros(batch_size, 0, 4, device=device)
+            left_padding = torch.zeros(batch_size, 0, NUM_BASES, device=device)
 
         # Extract right flanking sequence
         if right_pad > 0:
@@ -198,7 +206,7 @@ def pad_sequence(
             right_padding = torch.from_numpy(right_onehot).unsqueeze(0).expand(batch_size, -1, -1).float()
             right_padding = right_padding.to(device)
         else:
-            right_padding = torch.zeros(batch_size, 0, 4, device=device)
+            right_padding = torch.zeros(batch_size, 0, NUM_BASES, device=device)
 
     else:
         raise ValueError(f"Unknown padding mode: {mode}. Use 'random', 'N', or 'genomic'.")

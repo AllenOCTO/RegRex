@@ -123,15 +123,28 @@ class EnformerWrapper(BaseModel):
 
     def forward(self, seq):
         """
-        Unified interface for single/multi-species training.
+        Forward pass (training path).
+
+        Accepts either integer-encoded ``(B, L)`` or one-hot ``(B, L, 4)``
+        input.  Integer input is converted to one-hot using the project's
+        canonical :func:`~enhancerdesigner.utils.sequence_encoding.indices_to_onehot`
+        before being passed to the upstream Enformer.
 
         Args:
-            seq: Input sequence tensor [B, L, 4] where L should match input_length
+            seq: Input sequence tensor.
+                 - Integer-encoded: ``[B, L]`` with values in {0..4, -1}.
+                 - One-hot: ``[B, L, 4]`` (channels-last).
 
         Returns:
-            Single-species: [B, T, F] tensor
-            Multi-species: dict[species, [B, T, F]]
+            Single-species: ``[B, T, F]`` tensor.
+            Multi-species: ``dict[species, [B, T, F]]``.
         """
+        # Convert integer-encoded input to one-hot
+        if seq.dtype == torch.long or (seq.dim() == 2 and seq.dtype in (torch.int32, torch.int64)):
+            from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+
+            seq = indices_to_onehot(seq)  # (B, L) -> (B, L, 4)
+
         # Validate input size
         if seq.dim() == 3 and seq.size(1) != self._input_length:
             raise ValueError(
@@ -255,17 +268,17 @@ class EnformerWrapper(BaseModel):
 
         return output, info
 
-    def _forward_padded(self, x_padded: torch.Tensor, species: str | None = None) -> torch.Tensor:
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
         """
-        Run Enformer on a padded, channels-last sequence.
+        Forward pass on one-hot input (design/generation path).
 
-        Enformer accepts ``(B, L, 4)`` directly (no argmax conversion).
+        Enformer accepts ``(B, L, 4)`` directly — no conversion needed.
         For multi-species models, selects the requested species head.
 
         Parameters
         ----------
-        x_padded
-            Padded one-hot sequence, channels-last: ``(B, input_length, 4)``.
+        x
+            One-hot sequence, channels-last: ``(B, input_length, 4)``.
         species
             For multi-species models, which species head to use.
             Required when the model has multiple output heads.
@@ -274,7 +287,7 @@ class EnformerWrapper(BaseModel):
         -------
         Model predictions: ``(B, output_bins, num_tracks)``.
         """
-        out = self.forward(x_padded)
+        out = self.forward(x)
 
         # Handle multi-species dict output
         if isinstance(out, dict):
