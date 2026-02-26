@@ -1,0 +1,14 @@
+_target_: enhancerdesigner.data.lightning_datamodule.EnformerDataModule
+zarr_root: ?? # e.g. /path/to/output/dilatedcnn_test_2targets_scalar_L2114/dataset.zarr
+mode: single-species
+species: Homo_sapiens
+split_config:
+  method: chromosome
+  train_chroms: [chr20]
+  val_chroms: [chr21]
+  test_chroms: [chr22]
+batch_size: 8
+num_workers: 0
+drop_last: false
+pin_memory: false
+seed: ${seed}
