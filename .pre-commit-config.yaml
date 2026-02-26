@@ -24,7 +24,7 @@ repos:
       - id: check-yaml
         args: [--unsafe]  # Allow custom YAML tags used by Hydra
       - id: check-added-large-files
-        args: [--maxkb=500]
+        args: [--maxkb=2000]  # Prevent adding files larger than 2MB
       - id: check-merge-conflict
       - id: mixed-line-ending
 

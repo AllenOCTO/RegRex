@@ -89,6 +89,7 @@ hydrarun
 
 # Include toy dataset fixtures
 !tests/fixtures/toy_dataset/**
+!tests/fixtures/generated_synth/**
 
 # compiled docs
 docs/_build/

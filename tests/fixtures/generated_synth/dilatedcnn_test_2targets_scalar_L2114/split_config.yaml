@@ -1,0 +1,4 @@
+method: chromosome
+train_chroms: [chr20]
+val_chroms: [chr21]
+test_chroms: [chr22]

@@ -1,0 +1,11 @@
+{
+  "attributes": {
+    "celltype_names": [
+      "target_0",
+      "target_1"
+    ],
+    "n_celltypes": 2
+  },
+  "zarr_format": 3,
+  "node_type": "group"
+}
