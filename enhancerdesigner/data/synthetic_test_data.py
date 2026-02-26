@@ -181,14 +181,12 @@ def create_synthetic_single_species_dataset(
         "seq",
         data=sequences,
         chunks=(sample_chunk, sequence_length),
-        dtype="int8",
         compressor=comp,
     )
     target_array = group.create_array(
         "target",
         data=targets,
         chunks=(sample_chunk, output_bins, n_targets),
-        dtype="float32",
         compressor=comp,
     )
 
