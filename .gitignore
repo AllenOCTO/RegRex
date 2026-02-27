@@ -97,6 +97,7 @@ site/
 # scratch, we should not commit this
 scratch.ipynb
 */scratch/*
+scratch/*
 generated_sequences/
 
 # cache
