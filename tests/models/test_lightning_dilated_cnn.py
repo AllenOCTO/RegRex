@@ -100,6 +100,12 @@ def single_species_config():
         },
         "loss_fn_config": {"_target_": "torch.nn.MSELoss"},
         "learning_rate": 1e-4,
+        "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrMeanAcrossBatchPerTarget"}],
+        "val_metrics_config": [
+            {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
+            {"_target_": "enhancerdesigner.training.metrics.MaskedMeanSquaredError"},
+            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget"},
+        ],
     }
 
 
@@ -125,6 +131,11 @@ def multi_species_config():
         },
         "loss_fn_config": {"_target_": "torch.nn.MSELoss"},
         "learning_rate": 1e-4,
+        "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrMeanAcrossBatchPerTarget"}],
+        "val_metrics_config": [
+            {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
+            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget"},
+        ],
     }
 
 
