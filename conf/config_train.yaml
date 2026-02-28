@@ -1,6 +1,7 @@
 defaults:
   - data: single_species
   - model: enformer
+  - metrics: enformer  # switch to dilated_cnn for DilatedCNN models
   - logger: wandb
   - trainer: default
   - loss: poisson
@@ -30,21 +31,3 @@ hydra:
     chdir: false
   run:
     dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${species_str:${data.species}}/${now:%Y-%m-%d}/${now:%H-%M-%S}
-
-# ---------------------------------------------------------------------------
-# Metrics
-# ---------------------------------------------------------------------------
-# train_metrics: fast scalar logged per step — switch to
-#   PearsonCorrMeanAcrossBatchPerTarget for scalar-output models (DilatedCNN).
-# val_metrics: full epoch-level metrics — switch the Pearson variant to
-#   PearsonCorrAcrossBatchPerTarget for scalar-output models (DilatedCNN).
-# ---------------------------------------------------------------------------
-
-train_metrics:
-  - _target_: enhancerdesigner.training.metrics.PearsonCorrMeanPerTarget
-
-val_metrics:
-  - _target_: enhancerdesigner.training.metrics.MaskedMeanAbsoluteError
-  - _target_: enhancerdesigner.training.metrics.MaskedMeanSquaredError
-  - _target_: enhancerdesigner.training.metrics.MaskedCosineSimilarity
-  - _target_: enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget
