@@ -7,6 +7,7 @@ import torch
 from scipy.stats import pearsonr
 
 from enhancerdesigner.training.metrics import (
+    ConcordanceCorrelationCoefficient,
     MaskedCosineSimilarity,
     MaskedMeanAbsoluteError,
     MaskedMeanSquaredError,
@@ -14,6 +15,7 @@ from enhancerdesigner.training.metrics import (
     PearsonCorrMeanAcrossBatchPerTarget,
     PearsonCorrMeanPerTarget,
     PearsonCorrPerSamplePerTarget,
+    ZeroPenaltyMetric,
     pearson_correlation_per_sample_per_celltype,
 )
 
@@ -368,3 +370,102 @@ class TestMaskedCosineSimilarity:
 
     def test_log_key(self):
         assert MaskedCosineSimilarity.log_key == "cosine"
+
+
+class TestConcordanceCorrelationCoefficient:
+    def test_output_shape(self):
+        metric = ConcordanceCorrelationCoefficient()
+        pred = torch.randn(10, 1, 4)
+        target = torch.randn(10, 1, 4)
+        metric.update(pred, target)
+        result = metric.compute()
+        assert result.shape == (4,)
+
+    def test_perfect_agreement_is_one(self):
+        metric = ConcordanceCorrelationCoefficient()
+        x = torch.randn(20, 3)
+        metric.update(x, x)  # pred == target
+        result = metric.compute()
+        assert torch.allclose(result, torch.ones(3), atol=1e-5)
+
+    def test_known_value(self):
+        """CCC = 2*cov / (var_p + var_t + (mean_p - mean_t)^2), verified manually."""
+        torch.manual_seed(7)
+        N, C = 30, 2
+        pred = torch.randn(N, C)
+        target = torch.randn(N, C)
+
+        metric = ConcordanceCorrelationCoefficient()
+        metric.update(pred, target)
+        result = metric.compute()
+
+        for c in range(C):
+            p = pred[:, c]
+            t = target[:, c]
+            cov = ((p - p.mean()) * (t - t.mean())).mean()
+            var_p = ((p - p.mean()) ** 2).mean()
+            var_t = ((t - t.mean()) ** 2).mean()
+            denom = var_p + var_t + (p.mean() - t.mean()) ** 2
+            expected = (2 * cov / denom).item()
+            assert pytest.approx(result[c].item(), abs=1e-5) == expected
+
+    def test_accumulates_across_batches(self):
+        """Splitting into batches gives same result as a single batch."""
+        torch.manual_seed(8)
+        C = 3
+        all_pred = torch.randn(20, C)
+        all_target = torch.randn(20, C)
+
+        full = ConcordanceCorrelationCoefficient()
+        full.update(all_pred, all_target)
+
+        split = ConcordanceCorrelationCoefficient()
+        split.update(all_pred[:10], all_target[:10])
+        split.update(all_pred[10:], all_target[10:])
+
+        assert torch.allclose(full.compute(), split.compute(), atol=1e-5)
+
+    def test_is_per_target(self):
+        assert ConcordanceCorrelationCoefficient.is_per_target is True
+        assert ConcordanceCorrelationCoefficient.log_key == "ccc"
+
+
+class TestZeroPenaltyMetric:
+    def test_output_is_scalar(self):
+        metric = ZeroPenaltyMetric(zero_threshold=0.5)
+        pred = torch.tensor([[[0.1, 0.9, 0.2]]])  # [1, 1, 3]
+        target = torch.tensor([[[0.0, 2.0, 0.3]]])  # targets 0 and 2 are < 0.5
+        metric.update(pred, target)
+        result = metric.compute()
+        assert result.ndim == 0
+
+    def test_known_value(self):
+        # pred [B, C], target: cols 0 and 2 are silent (< 0.5)
+        pred = torch.tensor([[0.1, 5.0, 0.2], [0.3, 3.0, 0.4]])  # [2, 3]
+        target = torch.tensor([[0.0, 2.0, 0.1], [0.2, 1.5, 0.3]])
+        metric = ZeroPenaltyMetric(zero_threshold=0.5)
+        metric.update(pred, target)
+        # silent positions: pred[0,0]=0.1, pred[0,2]=0.2, pred[1,0]=0.3, pred[1,2]=0.4
+        expected = (0.1 + 0.2 + 0.3 + 0.4) / 4
+        assert pytest.approx(metric.compute().item(), abs=1e-5) == expected
+
+    def test_no_silent_positions(self):
+        metric = ZeroPenaltyMetric(zero_threshold=0.0)
+        pred = torch.ones(4, 3)
+        target = torch.ones(4, 3)  # all targets >= threshold
+        metric.update(pred, target)
+        assert metric.compute().item() == 0.0  # count=0 → sum/clamp(1) = 0
+
+    def test_threshold_respected(self):
+        metric_low = ZeroPenaltyMetric(zero_threshold=0.1)
+        metric_high = ZeroPenaltyMetric(zero_threshold=1.0)
+        pred = torch.rand(8, 4)
+        target = torch.rand(8, 4) * 0.9  # all < 1.0, some < 0.1
+        metric_low.update(pred, target)
+        metric_high.update(pred, target)
+        # high threshold captures more silent positions
+        assert metric_high.count >= metric_low.count
+
+    def test_log_key(self):
+        assert ZeroPenaltyMetric.log_key == "zero_penalty"
+        assert ZeroPenaltyMetric.is_per_target is False
