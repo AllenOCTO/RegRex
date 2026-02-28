@@ -12,8 +12,8 @@ Two separate metric lists are instantiated from config:
 
 ``train_metrics_config``
     Scalar-returning metrics logged per step during training.  Typically a
-    single :class:`~enhancerdesigner.training.metrics.PearsonCorrMeanPerTarget`
-    (Enformer) or
+    single :class:`~enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget`
+    (Enformer, returns ``[C]`` per-target correlations over bin dimension) or
     :class:`~enhancerdesigner.training.metrics.PearsonCorrMeanAcrossBatchPerTarget`
     (DilatedCNN).
 

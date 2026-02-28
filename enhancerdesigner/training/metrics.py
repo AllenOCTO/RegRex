@@ -16,8 +16,8 @@ Use in config
 -------------
 ``train_metrics`` — scalar-returning metrics for trend monitoring during training:
 
-    - ``PearsonCorrMeanPerTarget``           (Enformer)
-    - ``PearsonCorrMeanAcrossBatchPerTarget`` (DilatedCNN)
+    - ``PearsonCorrPerSamplePerTarget`` (Enformer) — per-target [C], correlates over L (bins)
+    - ``PearsonCorrMeanAcrossBatchPerTarget`` (DilatedCNN) — scalar
 
 ``val_metrics`` — full epoch-level metrics:
 

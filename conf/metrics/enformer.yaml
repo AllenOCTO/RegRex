@@ -1,9 +1,10 @@
 # Metrics for multi-bin models (Enformer).
-# train_metrics: fast scalar per step — correlates over the bin/sequence (L) dimension.
+# train_metrics: per-target Pearson r per step — correlates over the bin/sequence (L) dimension,
+#   averages over samples in the batch, reports [C] per-target values.
 # val_metrics: full epoch-level metrics.
 
 train_metrics:
-  - _target_: enhancerdesigner.training.metrics.PearsonCorrMeanPerTarget
+  - _target_: enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget
 
 val_metrics:
   - _target_: enhancerdesigner.training.metrics.MaskedMeanAbsoluteError
