@@ -5,6 +5,24 @@ All model architectures (Enformer, DilatedCNN, etc.) use this single
 Lightning module.  The underlying ``nn.Module`` is built via
 ``hydra.utils.instantiate`` on the ``model_config`` dict, which must
 contain a ``_target_`` key pointing to the model factory function.
+
+Metrics
+-------
+Two separate metric lists are instantiated from config:
+
+``train_metrics_config``
+    Scalar-returning metrics logged per step during training.  Typically a
+    single :class:`~enhancerdesigner.training.metrics.PearsonCorrMeanPerTarget`
+    (Enformer) or
+    :class:`~enhancerdesigner.training.metrics.PearsonCorrMeanAcrossBatchPerTarget`
+    (DilatedCNN).
+
+``val_metrics_config``
+    Full epoch-level metrics logged at the end of every validation epoch.
+    Metrics whose ``is_per_target`` attribute is ``True`` (Pearson variants)
+    produce a ``[C]`` tensor; the module logs both the per-target values
+    (``val__corr__{name}``) and the scalar mean (``val__corr``).  All other
+    metrics are logged as scalars using their ``log_key`` attribute.
 """
 
 import copy
@@ -13,7 +31,7 @@ from typing import Literal
 import hydra
 import lightning as L
 import torch
-import torchmetrics
+import torch.nn as nn
 from omegaconf import ListConfig
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
@@ -47,7 +65,8 @@ class BaseLightningModule(L.LightningModule):
         scheduler_config: dict,
         loss_fn_config: dict,
         learning_rate: float,
-        metrics_config: list[dict],
+        train_metrics_config: list[dict],
+        val_metrics_config: list[dict],
     ):
         super().__init__()
         self.save_hyperparameters()
@@ -79,8 +98,10 @@ class BaseLightningModule(L.LightningModule):
         # Instantiate loss function
         self.loss_fn = hydra.utils.instantiate(loss_fn_config)
 
-        # Instantiate metrics
-        self.val_metrics = torchmetrics.MetricCollection([hydra.utils.instantiate(m) for m in metrics_config])
+        # Instantiate metrics — both lists share the same update(preds, target, mask)
+        # signature, making them interchangeable.
+        self.train_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in train_metrics_config])
+        self.val_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in val_metrics_config])
 
     # ------------------------------------------------------------------
     # Forward
@@ -130,29 +151,29 @@ class BaseLightningModule(L.LightningModule):
             sync_dist=True,
         )
 
-        corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
-
-        # Per-track correlation
-        names = self.model.target_names
-        if isinstance(names, list):
-            for i, name in enumerate(names):
+        if is_train:
+            # Compute per-step scalar for each train metric, log the scalar value
+            # (not the Metric object). Calling update→compute→reset ourselves avoids
+            # relying on Lightning's metric-object logging, which interacts poorly with
+            # on_step=True and nn.ModuleList-housed metrics.
+            for metric in self.train_metrics:
+                metric.update(output, target, mask)
+                value = metric.compute()
+                metric.reset()
+                log_key = getattr(metric, "log_key", type(metric).__name__.lower())
                 self.log(
-                    f"{prefix}__corr__{name}",
-                    corr[:, i].mean(),
-                    prog_bar=False,
-                    on_step=is_train,
+                    f"train__{log_key}",
+                    value,
+                    prog_bar=True,
+                    on_step=True,
                     on_epoch=True,
                     sync_dist=True,
                 )
+        else:
+            # Accumulate val metrics — logged at epoch end in on_validation_epoch_end.
+            for metric in self.val_metrics:
+                metric.update(output, target, mask)
 
-        self.log(
-            f"{prefix}__corr",
-            corr.mean(),
-            prog_bar=True,
-            on_step=is_train,
-            on_epoch=True,
-            sync_dist=True,
-        )
         return loss
 
     def _multi_species_step(self, batch, prefix: str):
@@ -205,6 +226,39 @@ class BaseLightningModule(L.LightningModule):
             sync_dist=True,
         )
         return avg_loss
+
+    # ------------------------------------------------------------------
+    # Epoch-end hooks
+    # ------------------------------------------------------------------
+
+    def on_validation_epoch_end(self) -> None:
+        """Compute and log all validation metrics accumulated during the epoch.
+
+        Metrics whose ``is_per_target`` attribute is ``True`` return a ``[C]``
+        tensor; the module logs per-target values (``val__corr__{name}``) and
+        the scalar mean (``val__corr``).  All other metrics are logged as
+        scalars keyed by their ``log_key`` attribute.
+        """
+        if self.mode != "single-species":
+            # Multi-species metrics not yet handled here — logged inline.
+            return
+
+        names = self.model.target_names
+
+        for metric in self.val_metrics:
+            result = metric.compute()
+            metric.reset()
+
+            log_key = getattr(metric, "log_key", type(metric).__name__.lower())
+
+            if getattr(metric, "is_per_target", False):
+                # result is [C] — log per-target and the mean
+                if isinstance(names, list):
+                    for i, name in enumerate(names):
+                        self.log(f"val__{log_key}__{name}", result[i], prog_bar=False, sync_dist=True)
+                self.log(f"val__{log_key}", result.mean(), prog_bar=True, sync_dist=True)
+            else:
+                self.log(f"val__{log_key}", result, prog_bar=False, sync_dist=True)
 
     # ------------------------------------------------------------------
     # Optimizer / scheduler
