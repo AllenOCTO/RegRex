@@ -1,0 +1,4 @@
+- _target_: torchmetrics.MeanAbsoluteError
+- _target_: torchmetrics.MeanSquaredError
+- _target_: torchmetrics.CosineSimilarity
+  reduction: mean

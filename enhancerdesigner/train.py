@@ -79,6 +79,7 @@ def main(cfg: DictConfig):
         scheduler_config=cfg.scheduler,
         loss_fn_config=cfg.loss,
         learning_rate=cfg.learning_rate,
+        metrics_config=cfg.metrics,
     )
 
     # Instantiate callbacks

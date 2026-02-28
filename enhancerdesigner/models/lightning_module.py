@@ -13,6 +13,7 @@ from typing import Literal
 import hydra
 import lightning as L
 import torch
+import torchmetrics
 from omegaconf import ListConfig
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
@@ -46,6 +47,7 @@ class BaseLightningModule(L.LightningModule):
         scheduler_config: dict,
         loss_fn_config: dict,
         learning_rate: float,
+        metrics_config: list[dict],
     ):
         super().__init__()
         self.save_hyperparameters()
@@ -76,6 +78,9 @@ class BaseLightningModule(L.LightningModule):
 
         # Instantiate loss function
         self.loss_fn = hydra.utils.instantiate(loss_fn_config)
+
+        # Instantiate metrics
+        self.val_metrics = torchmetrics.MetricCollection([hydra.utils.instantiate(m) for m in metrics_config])
 
     # ------------------------------------------------------------------
     # Forward
