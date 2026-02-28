@@ -313,10 +313,28 @@ class BaseLightningModule(L.LightningModule):
                 # result is [C] — log per-target and the mean
                 if isinstance(names, list):
                     for i, name in enumerate(names):
-                        self.log(f"val__{log_key}__{name}", result[i], prog_bar=False, sync_dist=True)
-                self.log(f"val__{log_key}", result.mean(), prog_bar=True, sync_dist=True)
+                        self.log(
+                            f"val__{log_key}__{name}",
+                            result[i],
+                            prog_bar=False,
+                            on_epoch=True,
+                            sync_dist=True,
+                        )
+                self.log(
+                    f"val__{log_key}",
+                    result.mean(),
+                    prog_bar=True,
+                    on_epoch=True,
+                    sync_dist=True,
+                )
             else:
-                self.log(f"val__{log_key}", result, prog_bar=False, sync_dist=True)
+                self.log(
+                    f"val__{log_key}",
+                    result,
+                    prog_bar=False,
+                    on_epoch=True,
+                    sync_dist=True,
+                )
 
     # ------------------------------------------------------------------
     # Optimizer / scheduler
