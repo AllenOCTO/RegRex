@@ -156,19 +156,41 @@ class BaseLightningModule(L.LightningModule):
             # (not the Metric object). Calling update→compute→reset ourselves avoids
             # relying on Lightning's metric-object logging, which interacts poorly with
             # on_step=True and nn.ModuleList-housed metrics.
+            names = self.model.target_names
             for metric in self.train_metrics:
                 metric.update(output, target, mask)
                 value = metric.compute()
                 metric.reset()
                 log_key = getattr(metric, "log_key", type(metric).__name__.lower())
-                self.log(
-                    f"train__{log_key}",
-                    value,
-                    prog_bar=True,
-                    on_step=True,
-                    on_epoch=True,
-                    sync_dist=True,
-                )
+                if getattr(metric, "is_per_target", False):
+                    # value is [C] — log per-target and mean
+                    if isinstance(names, list):
+                        for i, name in enumerate(names):
+                            self.log(
+                                f"train__{log_key}__{name}",
+                                value[i],
+                                prog_bar=False,
+                                on_step=True,
+                                on_epoch=True,
+                                sync_dist=True,
+                            )
+                    self.log(
+                        f"train__{log_key}",
+                        value.mean(),
+                        prog_bar=True,
+                        on_step=True,
+                        on_epoch=True,
+                        sync_dist=True,
+                    )
+                else:
+                    self.log(
+                        f"train__{log_key}",
+                        value,
+                        prog_bar=True,
+                        on_step=True,
+                        on_epoch=True,
+                        sync_dist=True,
+                    )
         else:
             # Accumulate val metrics — logged at epoch end in on_validation_epoch_end.
             for metric in self.val_metrics:

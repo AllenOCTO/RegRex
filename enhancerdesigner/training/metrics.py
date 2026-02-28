@@ -368,3 +368,110 @@ class MaskedCosineSimilarity(torchmetrics.Metric):
 
     def compute(self) -> torch.Tensor:
         return self.sum_cosine / self.count.clamp(min=1)
+
+
+class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
+    """Concordance correlation coefficient (CCC) per target, accumulated over an epoch.
+
+    Accumulates scalar predictions and targets across batches and computes CCC
+    across the sample dimension for each target:
+
+    .. math::
+        \\text{CCC}_c = \\frac{2 \\cdot \\text{cov}(\\hat{y}_c, y_c)}
+                             {\\sigma^2_{\\hat{y}_c} + \\sigma^2_{y_c} + (\\mu_{\\hat{y}_c} - \\mu_{y_c})^2}
+
+    CCC = 1 means perfect agreement, 0 means no agreement, -1 means perfect disagreement.
+
+    Use for scalar-output models (DilatedCNN) in validation.
+
+    Args:
+        preds:  ``[B, 1, C]`` or ``[B, C]`` predictions.
+        target: ``[B, 1, C]`` or ``[B, C]`` targets.
+        mask:   ignored — GAP models produce one output bin per sample.
+
+    Returns:
+        ``[C]`` CCC per target across all accumulated samples.
+    """
+
+    higher_is_better: bool = True
+    full_state_update: bool = True
+    log_key: str = "ccc"
+    is_per_target: bool = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.add_state("preds_list", default=[], dist_reduce_fx="cat")
+        self.add_state("targets_list", default=[], dist_reduce_fx="cat")
+
+    def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        if preds.dim() == 3:
+            preds = preds.squeeze(1)  # [B, C]
+        if target.dim() == 3:
+            target = target.squeeze(1)  # [B, C]
+        self.preds_list.append(preds)
+        self.targets_list.append(target)
+
+    def compute(self) -> torch.Tensor:
+        all_preds = torch.cat(self.preds_list, dim=0)  # [N, C]
+        all_targets = torch.cat(self.targets_list, dim=0)  # [N, C]
+
+        pred_mean = all_preds.mean(dim=0)  # [C]
+        target_mean = all_targets.mean(dim=0)  # [C]
+
+        pred_c = all_preds - pred_mean  # [N, C]
+        target_c = all_targets - target_mean  # [N, C]
+
+        cov = (pred_c * target_c).mean(dim=0)  # [C]
+        pred_var = (pred_c**2).mean(dim=0)  # [C]
+        target_var = (target_c**2).mean(dim=0)  # [C]
+        mean_diff_sq = (pred_mean - target_mean) ** 2  # [C]
+
+        denom = pred_var + target_var + mean_diff_sq
+        ccc = torch.where(denom > 1e-8, 2 * cov / denom, torch.zeros_like(cov))
+        return torch.nan_to_num(ccc, nan=0.0)  # [C]
+
+
+class ZeroPenaltyMetric(torchmetrics.Metric):
+    """Measures mean prediction value for near-zero targets (lower is better).
+
+    For each sample-target pair where ``target < zero_threshold``, accumulates
+    the corresponding prediction value.  The mean at epoch end measures how
+    much spurious activity the model predicts for "silent" regions.  A
+    well-behaved model should have a low score here.
+
+    This mirrors the ``ZeroPenaltyMetric`` in CREsted.
+
+    Args:
+        zero_threshold:
+            Targets below this value are considered "silent".
+            Default ``0.5`` (suitable for Softplus-activated outputs).
+        preds:  ``[B, 1, C]`` or ``[B, C]`` predictions.
+        target: ``[B, 1, C]`` or ``[B, C]`` targets.
+        mask:   ignored.
+
+    Returns:
+        Scalar mean prediction for silent target positions.
+    """
+
+    higher_is_better: bool = False
+    full_state_update: bool = True
+    log_key: str = "zero_penalty"
+    is_per_target: bool = False
+
+    def __init__(self, zero_threshold: float = 0.5) -> None:
+        super().__init__()
+        self.zero_threshold = zero_threshold
+        self.add_state("sum_pred", default=torch.tensor(0.0), dist_reduce_fx="sum")
+        self.add_state("count", default=torch.tensor(0), dist_reduce_fx="sum")
+
+    def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        if preds.dim() == 3:
+            preds = preds.squeeze(1)  # [B, C]
+        if target.dim() == 3:
+            target = target.squeeze(1)  # [B, C]
+        silent = target < self.zero_threshold  # [B, C] bool
+        self.sum_pred += preds[silent].sum()
+        self.count += silent.sum()
+
+    def compute(self) -> torch.Tensor:
+        return self.sum_pred / self.count.clamp(min=1)
