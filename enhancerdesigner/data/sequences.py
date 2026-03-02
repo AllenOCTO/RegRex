@@ -91,9 +91,13 @@ class RandomSequenceProvider(SequenceProvider):
         pad_left = pad_total // 2
         pad_right = pad_total - pad_left
 
-        # Pad with N's, which encode to [0, 0, 0, 0] in the standard defined in sequence_encoding.py
-        left_pad = torch.zeros(batch_size, 4, pad_left)
-        right_pad = torch.zeros(batch_size, 4, pad_right)
+        # Pad with N's, using the canonical ONEHOT_N from sequence_encoding.py
+        from enhancerdesigner.utils.sequence_encoding import NUM_BASES, ONEHOT_N
+
+        n_vec = torch.tensor(ONEHOT_N, dtype=torch.float32, device=sequence.device)  # (4,)
+        # Build (batch_size, 4, pad) from the canonical vector
+        left_pad = n_vec.unsqueeze(0).unsqueeze(-1).expand(batch_size, NUM_BASES, pad_left).clone()
+        right_pad = n_vec.unsqueeze(0).unsqueeze(-1).expand(batch_size, NUM_BASES, pad_right).clone()
 
         return torch.cat([left_pad, sequence, right_pad], dim=2)
 

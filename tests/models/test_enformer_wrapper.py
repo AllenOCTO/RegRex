@@ -511,3 +511,107 @@ class TestBaseModelInterface:
         wrapper = EnformerWrapper(output_heads={"human": 3}, input_length=196608, bin_size=128, output_bins=896)
         wrapper.target_names = ["a", "b", "c"]
         assert wrapper.num_tracks == 3
+
+
+class TestPredictOnDesign:
+    """Test predict_on_design for EnformerWrapper."""
+
+    def test_output_shape_with_reduce(self, mock_enformer_from_hparams):
+        """Short design sequence -> reduced output (B, n_tracks)."""
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        # 2048 bp design, channels-first one-hot
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+        )  # (1, 4, 2048)
+
+        y = wrapper.predict_on_design(x, reduce="mean")
+        # 2048 / 128 = 16 design bins, reduced -> (1, 5313)
+        assert y.shape == (1, 5313)
+
+    def test_output_shape_no_reduce(self, mock_enformer_from_hparams):
+        """Short design sequence -> full bins (B, design_bins, n_tracks)."""
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+
+        y = wrapper.predict_on_design(x, reduce=None)
+        assert y.shape == (1, 16, 5313)  # 2048/128 = 16 bins
+
+    def test_target_tracks_subset(self, mock_enformer_from_hparams):
+        """Selecting specific tracks reduces the last dimension."""
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+
+        y = wrapper.predict_on_design(x, target_tracks=[0, 100, 500], reduce="mean")
+        assert y.shape == (1, 3)
+
+    def test_multi_species_selects_species(self, mock_enformer_multi_species):
+        """Multi-species model uses species parameter."""
+        wrapper = EnformerWrapper(
+            output_heads={"human": 5313, "mouse": 5313},
+            input_length=196608,
+            bin_size=128,
+            output_bins=896,
+        )
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+
+        y = wrapper.predict_on_design(x, species="human", reduce="mean")
+        assert y.shape == (1, 5313)
+
+    def test_multi_species_no_species_raises(self, mock_enformer_multi_species):
+        """Multi-species model without species kwarg raises ValueError."""
+        wrapper = EnformerWrapper(
+            output_heads={"human": 5313, "mouse": 5313},
+            input_length=196608,
+            bin_size=128,
+            output_bins=896,
+        )
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+
+        with pytest.raises(ValueError, match="requires 'species'"):
+            wrapper.predict_on_design(x, reduce="mean")
+
+    def test_multi_species_invalid_species_raises(self, mock_enformer_multi_species):
+        """Multi-species model with invalid species raises ValueError."""
+        wrapper = EnformerWrapper(
+            output_heads={"human": 5313, "mouse": 5313},
+            input_length=196608,
+            bin_size=128,
+            output_bins=896,
+        )
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+
+        with pytest.raises(ValueError, match="not in model outputs"):
+            wrapper.predict_on_design(x, species="dog", reduce="mean")
+
+    def test_reduce_modes(self, mock_enformer_from_hparams):
+        """All reduce modes produce correct shapes."""
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+
+        for mode in ["mean", "sum", "max"]:
+            y = wrapper.predict_on_design(x, reduce=mode)
+            assert y.shape == (1, 5313), f"Failed for reduce={mode}"
+
+    def test_invalid_reduce_raises(self, mock_enformer_from_hparams):
+        """Invalid reduce mode raises ValueError."""
+        wrapper = EnformerWrapper(output_heads={"human": 10}, input_length=196608, bin_size=128, output_bins=896)
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+
+        with pytest.raises(ValueError, match="Unknown reduce mode"):
+            wrapper.predict_on_design(x, reduce="median")
+
+    def test_design_too_large_raises(self, mock_enformer_from_hparams):
+        """Design sequence exceeding input_length raises ValueError."""
+        wrapper = EnformerWrapper(output_heads={"human": 10}, input_length=196608, bin_size=128, output_bins=896)
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 200_000)), num_classes=4).float().permute(0, 2, 1)
+
+        with pytest.raises(ValueError, match="exceeds target length"):
+            wrapper.predict_on_design(x)
+
+    def test_batch_dimension(self, mock_enformer_from_hparams):
+        """Works with batch_size > 1."""
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (4, 2048)), num_classes=4).float().permute(0, 2, 1)
+
+        y = wrapper.predict_on_design(x, reduce="mean")
+        assert y.shape == (4, 5313)
