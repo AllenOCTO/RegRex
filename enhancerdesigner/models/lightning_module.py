@@ -20,7 +20,10 @@ from enhancerdesigner.training.batch_utils import (
     process_multi_batch,
     process_single_batch,
 )
-from enhancerdesigner.training.metrics import pearson_correlation_per_sample_per_celltype
+from enhancerdesigner.training.metrics import (
+    pearson_correlation_across_batch,
+    pearson_correlation_per_sample_per_celltype,
+)
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -125,29 +128,68 @@ class BaseLightningModule(L.LightningModule):
             sync_dist=True,
         )
 
-        corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
+        # Choose correlation metric based on output shape
+        # For scalar outputs (L=1), compute correlation across batch
+        # For multi-bin outputs (L>1), compute correlation per sample
+        is_scalar_output = output.shape[1] == 1
 
-        # Per-track correlation
-        names = self.model.target_names
-        if isinstance(names, list):
-            for i, name in enumerate(names):
-                self.log(
-                    f"{prefix}__corr__{name}",
-                    corr[:, i].mean(),
-                    prog_bar=False,
-                    on_step=is_train,
-                    on_epoch=True,
-                    sync_dist=True,
-                )
+        if is_scalar_output:
+            # Correlation across batch: [C]
+            # Note: sync_dist=False because correlation values should not be averaged across GPUs
+            # For distributed training, each GPU computes correlation on its local batch
+            corr = pearson_correlation_across_batch(output, target, mask)
 
-        self.log(
-            f"{prefix}__corr",
-            corr.mean(),
-            prog_bar=True,
-            on_step=is_train,
-            on_epoch=True,
-            sync_dist=True,
-        )
+            # Debug: log correlation computation
+            if prefix == "train" and is_train:
+                logger.debug(f"Scalar output correlation: {corr}, mean: {corr.mean()}")
+
+            # Per-track correlation
+            names = self.model.target_names
+            if isinstance(names, list):
+                for i, name in enumerate(names):
+                    self.log(
+                        f"{prefix}__corr__{name}",
+                        corr[i],
+                        prog_bar=False,
+                        on_step=is_train,
+                        on_epoch=True,
+                        sync_dist=False,  # Don't average correlations across GPUs
+                    )
+
+            self.log(
+                f"{prefix}__corr",
+                corr.mean(),
+                prog_bar=True,
+                on_step=is_train,
+                on_epoch=True,
+                sync_dist=False,  # Don't average correlations across GPUs
+            )
+        else:
+            # Correlation per sample: [B, C]
+            corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
+
+            # Per-track correlation
+            names = self.model.target_names
+            if isinstance(names, list):
+                for i, name in enumerate(names):
+                    self.log(
+                        f"{prefix}__corr__{name}",
+                        corr[:, i].mean(),
+                        prog_bar=False,
+                        on_step=is_train,
+                        on_epoch=True,
+                        sync_dist=True,
+                    )
+
+            self.log(
+                f"{prefix}__corr",
+                corr.mean(),
+                prog_bar=True,
+                on_step=is_train,
+                on_epoch=True,
+                sync_dist=True,
+            )
+
         return loss
 
     def _multi_species_step(self, batch, prefix: str):
@@ -168,27 +210,60 @@ class BaseLightningModule(L.LightningModule):
             )
             total_loss = total_loss + loss_val
 
-            corr = pearson_correlation_per_sample_per_celltype(outputs[sp], targets[sp], masks[sp])
-            names = (
-                self.model.target_names[sp] if isinstance(self.model.target_names, dict) else self.model.target_names
-            )
-            for i, name in enumerate(names):
+            # Choose correlation metric based on output shape
+            is_scalar_output = outputs[sp].shape[1] == 1
+
+            if is_scalar_output:
+                # Correlation across batch: [C]
+                # Note: sync_dist=False because correlation values should not be averaged across GPUs
+                corr = pearson_correlation_across_batch(outputs[sp], targets[sp], masks[sp])
+                names = (
+                    self.model.target_names[sp]
+                    if isinstance(self.model.target_names, dict)
+                    else self.model.target_names
+                )
+                for i, name in enumerate(names):
+                    self.log(
+                        f"{prefix}__corr__{sp}__{name}",
+                        corr[i],
+                        prog_bar=False,
+                        on_step=is_train,
+                        on_epoch=True,
+                        sync_dist=False,  # Don't average correlations across GPUs
+                    )
                 self.log(
-                    f"{prefix}__corr__{sp}__{name}",
-                    corr[:, i].mean(),
-                    prog_bar=False,
+                    f"{prefix}__corr__{sp}",
+                    corr.mean(),
+                    prog_bar=True,
+                    on_step=is_train,
+                    on_epoch=True,
+                    sync_dist=False,  # Don't average correlations across GPUs
+                )
+            else:
+                # Correlation per sample: [B, C]
+                corr = pearson_correlation_per_sample_per_celltype(outputs[sp], targets[sp], masks[sp])
+                names = (
+                    self.model.target_names[sp]
+                    if isinstance(self.model.target_names, dict)
+                    else self.model.target_names
+                )
+                for i, name in enumerate(names):
+                    self.log(
+                        f"{prefix}__corr__{sp}__{name}",
+                        corr[:, i].mean(),
+                        prog_bar=False,
+                        on_step=is_train,
+                        on_epoch=True,
+                        sync_dist=True,
+                    )
+                self.log(
+                    f"{prefix}__corr__{sp}",
+                    corr.mean(),
+                    prog_bar=True,
                     on_step=is_train,
                     on_epoch=True,
                     sync_dist=True,
                 )
-            self.log(
-                f"{prefix}__corr__{sp}",
-                corr.mean(),
-                prog_bar=True,
-                on_step=is_train,
-                on_epoch=True,
-                sync_dist=True,
-            )
 
         avg_loss = total_loss / len(losses)
         self.log(
