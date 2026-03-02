@@ -67,8 +67,8 @@ def pearson_correlation_across_batch(
         
         correlations.append(corr)
     
-    correlations = torch.stack(correlations)
-    return torch.nan_to_num(correlations, nan=0.0)  # [C]
+    correlations_tensor = torch.stack(correlations)
+    return torch.nan_to_num(correlations_tensor, nan=0.0)  # [C]
 
 
 def pearson_correlation_per_sample_per_celltype(
