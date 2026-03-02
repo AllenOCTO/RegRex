@@ -123,15 +123,28 @@ class EnformerWrapper(BaseModel):
 
     def forward(self, seq):
         """
-        Unified interface for single/multi-species training.
+        Forward pass (training path).
+
+        Accepts either integer-encoded ``(B, L)`` or one-hot ``(B, L, 4)``
+        input.  Integer input is converted to one-hot using the project's
+        canonical :func:`~enhancerdesigner.utils.sequence_encoding.indices_to_onehot`
+        before being passed to the upstream Enformer.
 
         Args:
-            seq: Input sequence tensor [B, L, 4] where L should match input_length
+            seq: Input sequence tensor.
+                 - Integer-encoded: ``[B, L]`` with values in {0..4, -1}.
+                 - One-hot: ``[B, L, 4]`` (channels-last).
 
         Returns:
-            Single-species: [B, T, F] tensor
-            Multi-species: dict[species, [B, T, F]]
+            Single-species: ``[B, T, F]`` tensor.
+            Multi-species: ``dict[species, [B, T, F]]``.
         """
+        # Convert integer-encoded input to one-hot
+        if seq.dim() == 2 and seq.dtype in (torch.int32, torch.int64, torch.long):
+            from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+
+            seq = indices_to_onehot(seq)  # (B, L) -> (B, L, 4)
+
         # Validate input size
         if seq.dim() == 3 and seq.size(1) != self._input_length:
             raise ValueError(
@@ -254,6 +267,39 @@ class EnformerWrapper(BaseModel):
         }
 
         return output, info
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        """
+        Forward pass on one-hot input (design/generation path).
+
+        Enformer accepts ``(B, L, 4)`` directly — no conversion needed.
+        For multi-species models, selects the requested species head.
+
+        Parameters
+        ----------
+        x
+            One-hot sequence, channels-last: ``(B, input_length, 4)``.
+        species
+            For multi-species models, which species head to use.
+            Required when the model has multiple output heads.
+
+        Returns
+        -------
+        Model predictions: ``(B, output_bins, num_tracks)``.
+        """
+        out = self.forward(x)
+
+        # Handle multi-species dict output
+        if isinstance(out, dict):
+            if species is None:
+                raise ValueError(
+                    f"Multi-species model requires 'species' argument. Available species: {list(out.keys())}"
+                )
+            if species not in out:
+                raise ValueError(f"Species '{species}' not in model outputs. Available: {list(out.keys())}")
+            out = out[species]
+
+        return out
 
     @classmethod
     def from_pretrained(
@@ -529,9 +575,6 @@ def load_enformer_from_lightning_checkpoint(
         model.target_names = lightning_module.target_names
         logger.info(f"  Propagated target_names ({len(model.target_names)} tracks) to model")
 
-    # Set standard Enformer model specs on models that don't expose them,
-    # so downstream consumers (e.g., EnformerOracleWithPadding) don't need
-    # to fall back to hardcoded defaults with warnings.
     if not hasattr(model, "input_length"):
         model.input_length = input_length
         model.bin_size = bin_size

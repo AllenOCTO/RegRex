@@ -29,6 +29,10 @@ jobs:
       - name: Run pre-commit
         run: uv run pre-commit run --all-files --verbose
 
+      - name: Debug show ruff diff
+        if: failure()
+        run: git diff
+
   mypy:
     runs-on: ubuntu-latest
     steps:

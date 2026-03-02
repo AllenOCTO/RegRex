@@ -24,6 +24,21 @@ class SimpleMockEnformer(torch.nn.Module):
         batch_size = x.shape[0]
         return {"human": torch.ones(batch_size, 896, 5313)}
 
+    def predict_on_design(
+        self,
+        x,
+        padding_mode="random",
+        reduce="mean",
+        target_tracks=None,
+        species=None,
+    ):
+        """Minimal predict_on_design for DesignOracle compatibility."""
+        batch_size = x.shape[0]
+        n_tracks = len(target_tracks) if target_tracks is not None else 5313
+        if reduce is not None:
+            return torch.full((batch_size, n_tracks), 1.0, device=x.device)
+        return torch.full((batch_size, 16, n_tracks), 1.0, device=x.device)
+
     def eval(self):
         return self
 

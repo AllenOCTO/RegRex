@@ -5,18 +5,50 @@ This module provides consistent encoding/decoding functions for DNA sequences
 across the entire codebase. All DNA sequence encoding should use these utilities
 to ensure consistency.
 
-Encoding standard:
+Encoding standard (integer indices):
+
 - A=0, C=1, G=2, T=3
-- N=4 (ambiguous base, encodes to [0,0,0,0] in one-hot)
-- '.'=-1 (special padding, encodes to [0.25,0.25,0.25,0.25] in one-hot)
+- N=4 (ambiguous base)
+- '.'=-1 (special padding)
+
+One-hot encoding (single source of truth — all paths must use these constants):
+
+- A,C,G,T → standard one-hot, shape ``(4,)``
+- N → :data:`ONEHOT_N` = ``[0, 0, 0, 0]``
+- padding → :data:`ONEHOT_PAD` = ``[0.25, 0.25, 0.25, 0.25]``
+
+All model code and utilities should import ``ONEHOT_N`` / ``ONEHOT_PAD`` from
+here rather than hardcoding values.  To convert an integer-encoded tensor to
+one-hot in PyTorch, use :func:`indices_to_onehot`.
 """
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 
 # Standard DNA base to index mapping: A=0, C=1, G=2, T=3, N=4
 NUC_TO_IDX = {"A": 0, "C": 1, "G": 2, "T": 3, "N": 4}
 IDX_TO_NUC = ["A", "C", "G", "T", "N"]
+
+# ---------------------------------------------------------------------------
+# Canonical one-hot vectors for special positions.
+# Every encoding path in the codebase must use these constants so that a
+# single change here propagates everywhere.
+# ---------------------------------------------------------------------------
+ONEHOT_N: list[float] = [0.0, 0.0, 0.0, 0.0]
+"""One-hot encoding for ambiguous base N: no information."""
+
+ONEHOT_PAD: list[float] = [0.25, 0.25, 0.25, 0.25]
+"""One-hot encoding for padding ('.'): uniform probability."""
+
+PADDING_INDEX: int = -1
+"""Integer index representing padding in integer-encoded sequences."""
+
+N_INDEX: int = 4
+"""Integer index representing ambiguous base N."""
+
+NUM_BASES: int = 4
+"""Number of standard DNA bases (A, C, G, T)."""
 
 # String translation table for efficient encoding (numpy-based)
 # Maps ACGTNacgtn. to 0123401234/ which becomes 0-4 and -1 after ord('0') subtraction
@@ -65,10 +97,13 @@ def to_one_hot(idx: np.ndarray) -> np.ndarray:
     """
     Convert indices to one-hot encoding (numpy-based).
 
+    Uses :data:`ONEHOT_N` and :data:`ONEHOT_PAD` constants so that all
+    encoding paths share a single source of truth.
+
     Encoding rules:
-    - A,C,G,T (0-3): standard one-hot [1,0,0,0], [0,1,0,0], [0,0,1,0], [0,0,0,1]
-    - N (4): [0,0,0,0] (ambiguous base)
-    - '.' or negative (-1): [0.25,0.25,0.25,0.25] (special padding)
+    - A,C,G,T (0-3): standard one-hot
+    - N (4): :data:`ONEHOT_N`
+    - '.' or negative (-1): :data:`ONEHOT_PAD`
 
     Args:
         idx: Integer array of indices
@@ -83,19 +118,74 @@ def to_one_hot(idx: np.ndarray) -> np.ndarray:
                [0., 0., 1., 0.],
                [0., 0., 0., 1.]], dtype=float32)
     """
-    oh = np.zeros((len(idx), 4), dtype=np.float32)
+    oh = np.zeros((len(idx), NUM_BASES), dtype=np.float32)
 
     # Standard bases (0-3)
-    mask_acgt = (idx >= 0) & (idx < 4)
-    oh[mask_acgt] = np.eye(4, dtype=np.float32)[idx[mask_acgt]]
+    mask_acgt = (idx >= 0) & (idx < NUM_BASES)
+    oh[mask_acgt] = np.eye(NUM_BASES, dtype=np.float32)[idx[mask_acgt]]
 
-    # N's (idx=4) remain [0,0,0,0]
+    # N's (idx == N_INDEX) get ONEHOT_N
+    mask_n = idx == N_INDEX
+    oh[mask_n] = ONEHOT_N
 
-    # Padding dots (periods) (negative or > 4) become uniform
-    mask_pad = (idx > 4) | (idx < 0)
-    oh[mask_pad] = 0.25
+    # Padding (negative or > N_INDEX) gets ONEHOT_PAD
+    mask_pad = (idx > N_INDEX) | (idx < 0)
+    oh[mask_pad] = ONEHOT_PAD
 
     return oh
+
+
+def indices_to_onehot(t: torch.Tensor, padding: int = PADDING_INDEX) -> torch.Tensor:
+    """
+    Convert integer-encoded DNA sequence to one-hot (PyTorch, differentiable-safe).
+
+    This is the **canonical torch encoding function** for model forward passes.
+    It replaces direct calls to ``enformer_pytorch.seq_indices_to_one_hot``
+    so that N and padding encoding are controlled by the project's constants
+    (:data:`ONEHOT_N`, :data:`ONEHOT_PAD`).
+
+    Parameters
+    ----------
+    t
+        Integer-encoded sequence tensor, values in ``{0..4}`` for A/C/G/T/N,
+        and ``padding`` (default -1) for padding positions.
+    padding
+        Integer value that marks padding positions.  Default :data:`PADDING_INDEX`.
+
+    Returns
+    -------
+    One-hot tensor of shape ``(*t.shape, 4)``, channels-last.
+
+    Examples
+    --------
+    >>> indices_to_onehot(torch.tensor([0, 1, 4, -1]))
+    tensor([[1.0000, 0.0000, 0.0000, 0.0000],
+            [0.0000, 1.0000, 0.0000, 0.0000],
+            [0.0000, 0.0000, 0.0000, 0.0000],
+            [0.2500, 0.2500, 0.2500, 0.2500]])
+    """
+    is_padding = t == padding
+    # Clamp to valid range for one_hot (N_INDEX=4 needs num_classes=5)
+    t_clamped = t.clamp(min=0)
+    one_hot = F.one_hot(t_clamped, num_classes=N_INDEX + 1)
+    # Slice off the N column: standard bases get one-hot, N gets zeros
+    out = one_hot[..., :NUM_BASES].float()
+
+    # Apply N encoding (already zeros from slicing, but apply constant for explicitness)
+    is_n = t == N_INDEX
+    if is_n.any():
+        out = out.masked_fill(is_n[..., None], 0.0)
+        # If ONEHOT_N is not all-zeros, set it explicitly
+        n_vec = torch.tensor(ONEHOT_N, dtype=out.dtype, device=out.device)
+        if n_vec.any():
+            out[is_n] = n_vec
+
+    # Apply padding encoding
+    pad_vec = torch.tensor(ONEHOT_PAD, dtype=out.dtype, device=out.device)
+    out = out.masked_fill(is_padding[..., None], 0.0)
+    out[is_padding] = pad_vec
+
+    return out
 
 
 def one_hot_to_indices(one_hot: np.ndarray | torch.Tensor) -> np.ndarray:
@@ -142,6 +232,9 @@ def seq_to_one_hot_torch(seq: str, channels_first: bool = True) -> torch.Tensor:
     """
     Convert DNA sequence to one-hot encoding (PyTorch tensor).
 
+    Uses :data:`ONEHOT_N` and :data:`ONEHOT_PAD` constants for consistency
+    with the numpy path and all other encoding utilities.
+
     Args:
         seq: DNA sequence string (can contain ACGTNacgtn.)
         channels_first: If True, return shape (4, L); if False, return (L, 4)
@@ -156,16 +249,10 @@ def seq_to_one_hot_torch(seq: str, channels_first: bool = True) -> torch.Tensor:
                 [0., 0., 1.],
                 [0., 0., 0.]])
     """
-    # Convert to uppercase and map to indices
-    seq_upper = seq.upper()
-    indices = [NUC_TO_IDX.get(base, 4) for base in seq_upper]
-
-    # Create one-hot encoding
-    one_hot = torch.zeros(len(seq), 4, dtype=torch.float32)
-    for i, idx in enumerate(indices):
-        if 0 <= idx < 4:
-            one_hot[i, idx] = 1.0
-        # N (idx=4) remains [0,0,0,0]
+    # Use numpy path (which respects ONEHOT_N / ONEHOT_PAD) then convert
+    indices = seq_to_indices(seq)
+    oh_np = to_one_hot(indices)
+    one_hot = torch.from_numpy(oh_np)  # (L, 4)
 
     if channels_first:
         return one_hot.transpose(0, 1)  # (4, L)
@@ -222,13 +309,13 @@ def create_random_one_hot_torch(
     # Determine dimensions
     if len(shape) == 3:
         batch_size, channels, length = shape
-        indices = torch.randint(0, 4, (batch_size, length), device=device)
-        one_hot = torch.nn.functional.one_hot(indices, num_classes=4).float()
+        indices = torch.randint(0, NUM_BASES, (batch_size, length), device=device)
+        one_hot = F.one_hot(indices, num_classes=NUM_BASES).float()
         return one_hot.permute(0, 2, 1)  # (B, L, 4) -> (B, 4, L)
     elif len(shape) == 2:
         channels, length = shape
-        indices = torch.randint(0, 4, (length,), device=device)
-        one_hot = torch.nn.functional.one_hot(indices, num_classes=4).float()
+        indices = torch.randint(0, NUM_BASES, (length,), device=device)
+        one_hot = F.one_hot(indices, num_classes=NUM_BASES).float()
         return one_hot.transpose(0, 1)  # (L, 4) -> (4, L)
     else:
         raise ValueError(f"Unsupported shape: {shape}")

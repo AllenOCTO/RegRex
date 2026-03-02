@@ -228,7 +228,7 @@ def process_finetune_batch(
     Returns:
         Tuple of (loss, output, target, mask)
     """
-    from enformer_pytorch import seq_indices_to_one_hot
+    from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
 
     seq = batch["seq"].to(device, non_blocking=True)  # [B, L] integer encoded
     if seq.max() > 4:
@@ -237,8 +237,8 @@ def process_finetune_batch(
 
     target = batch["target"].to(device, non_blocking=True)  # [B, bins, C]
 
-    # Convert to one-hot encoding for enformer_pytorch compatibility
-    seq_one_hot = seq_indices_to_one_hot(seq)  # [B, L, 4]
+    # Convert to one-hot encoding using the project's canonical encoding
+    seq_one_hot = indices_to_onehot(seq)  # [B, L, 4]
 
     # HeadAdapterWrapper returns loss when target is provided
     loss = model(seq_one_hot, target=target)

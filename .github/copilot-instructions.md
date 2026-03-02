@@ -50,8 +50,7 @@ tutorials/       # jupyter notebooks showcasing how to use the codebase, they ju
 
 ## Conventions specific to this project
 
-* Sequences are stored as integer-encoded vectors, converted on the fly to one-hot: shape `(B, 4, L)` where B=batch, 4=nucleotides (ACGT), L=sequence length..
-* One-hot encoding: A=[1,0,0,0], C=[0,1,0,0], G=[0,0,1,0], T=[0,0,0,1], N=[0,0,0,0].
+* Sequences are usually stored as integer-encoded tensors of shape (batch_size, sequence_length) with dtype torch.int32 or torch.int64. One-hot encoding is applied on the fly. The convention for using the encoding, Ns and padding is defined in `enhancerdesigner.utils.sequence_encoding` and should be followed across the codebase.
 * Model-specific input/output shapes (sequence length, bin count, number of tracks) are defined in each model's config and documented in its class docstring. Do not hardcode these values outside of configs.
 * All models must implement a common interface.
 * Configs are the single source of truth for experiment parameters. No magic numbers in code.
@@ -81,4 +80,4 @@ uv run python enhancerdesigner/finetune.py # run fine-tuning, defaults to conf/c
 * All generated data from experiments should have easy to interpret visualizations.
 * Do not write summaries in language, focus on visualizations.
 * Only create new markdown files if necessary, otherwise add to existing files.
-* Document important TODO items in TODO.md.
+* Document important TODO items in issues.
