@@ -268,8 +268,63 @@ uv run jupytext --to py:percent tutorials/dilated_cnn_inference.ipynb
 
 ## Generating sequences
 
-Generate synthetic sequences using [ledidi](https://github.com/jmschrei/ledidi):
+Design synthetic regulatory sequences using [Ledidi](https://github.com/jmschrei/ledidi) gradient-based optimization with a pretrained Enformer model as the oracle.
+
+### Quick start
+
+Design a 256 bp sequence that maximizes DNASE accessibility in HepG2 while minimizing it in HCT116, using the example config:
 
 ```bash
-uv run python enhancerdesigner/generate.py
+uv run python enhancerdesigner/generate.py \
+    generator=ledidi_example \
+    model=enformer_pretrained \
+    loss@generator.ledidi_params.output_loss=poisson \
+    name=example_generation
+```
+
+### How it works
+
+1. A random 256 bp DNA sequence is generated (configurable via `data=generate/random`).
+2. The sequence is padded to Enformer's 196 608 bp input length and fed through the pretrained model.
+3. Ledidi optimizes the sequence to push selected track predictions toward target values (high = 4.0, low = 0.0 in the example).
+4. Designed sequences and optimization history are saved under `hydraruns/<name>/`.
+
+### Choosing target tracks
+
+The example config (`conf/generator/ledidi_example.yaml`) targets two DNASE tracks. Override `track_targets` on the command line to design for any of Enformer's 5 313 human output tracks:
+
+```bash
+uv run python enhancerdesigner/generate.py \
+    generator=ledidi_example \
+    model=enformer_pretrained \
+    loss@generator.ledidi_params.output_loss=poisson \
+    "++generator.target_config.track_targets={DNASE\:K562__ENCFF413AHU: 4.0, DNASE\:GM12878__ENCFF915DFR: 0.0}" \
+    name=k562_high_gm12878_low
+```
+
+Tracks not listed in `track_targets` are ignored during optimization (`sparsity_mode: ignore`).
+
+### Key parameters
+
+| Parameter | Description | Default |
+|---|---|---|
+| `generator.ledidi_params.max_iter` | Maximum optimization steps | 2000 |
+| `generator.ledidi_params.lr` | Learning rate | 0.1 |
+| `generator.ledidi_params.n_samples` | Sequences sampled per repeat | 10 |
+| `generator.ledidi_params.batch_size` | Batch size for optimization | 4 |
+| `generator.ledidi_params.early_stopping_iter` | Stop if no improvement for N steps | 500 |
+| `generator.target_config.reduce` | How to reduce across output bins | mean |
+| `generator.target_config.padding_mode` | Padding for short sequences | random |
+
+### Using a custom model
+
+To generate with a finetuned or retrained model, switch the model config:
+
+```bash
+uv run python enhancerdesigner/generate.py \
+    generator=ledidi_example \
+    model=enformer_from_checkpoint \
+    model.checkpoint_path=/path/to/checkpoint.ckpt \
+    loss@generator.ledidi_params.output_loss=poisson \
+    name=custom_model_generation
 ```

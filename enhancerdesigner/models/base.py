@@ -82,9 +82,7 @@ class BaseModel(ABC, nn.Module):
         design methods (e.g. Ledidi).  Unlike ``forward()``, this accepts
         a float one-hot tensor so that gradients flow back to the input.
 
-        Every subclass **must** implement this.  There is no default
-        implementation — the previous ``_forward_padded`` default used
-        ``argmax`` which silently killed gradients.
+        Every subclass **must** implement this.
 
         Parameters
         ----------
