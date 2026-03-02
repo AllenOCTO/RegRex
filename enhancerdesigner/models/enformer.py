@@ -140,7 +140,7 @@ class EnformerWrapper(BaseModel):
             Multi-species: ``dict[species, [B, T, F]]``.
         """
         # Convert integer-encoded input to one-hot
-        if seq.dtype == torch.long or (seq.dim() == 2 and seq.dtype in (torch.int32, torch.int64)):
+        if seq.dim() == 2 and seq.dtype in (torch.int32, torch.int64, torch.long):
             from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
 
             seq = indices_to_onehot(seq)  # (B, L) -> (B, L, 4)

@@ -197,7 +197,57 @@ class BaseModel(ABC, nn.Module):
             design_length, self.input_length, self.bin_size, align_to_bins=True
         )
 
-        # Pad: (B, 4, design_length) -> (B, input_length, 4) channels-last
+        # When design_length is not a multiple of bin_size, calculate_padding
+        bin_gap = adjusted_design_length - design_length
+        if bin_gap > 0:
+            msg = (
+                f"Design length {design_length} is not a multiple of bin size {self.bin_size}. "
+                f"Padding to {adjusted_design_length} with an inner gap of {bin_gap} bp."
+            )
+            logger.warning(msg)
+            from enhancerdesigner.utils.sequence_encoding import NUM_BASES, ONEHOT_N
+
+            inner_left = bin_gap // 2
+            inner_right = bin_gap - inner_left
+            device = x.device
+            batch_size = x.shape[0]
+
+            if padding_mode == "random":
+                msg = (
+                    "Padding mode 'random': filling inner gap with random bases. "
+                    "Set padding_mode='N' or 'genomic' to pad with Ns instead."
+                )
+                logger.warning(msg)
+                lpad = (
+                    torch.nn.functional.one_hot(
+                        torch.randint(0, NUM_BASES, (batch_size, inner_left), device=device),
+                        num_classes=NUM_BASES,
+                    )
+                    .float()
+                    .permute(0, 2, 1)
+                )  # (B, 4, inner_left)
+                rpad = (
+                    torch.nn.functional.one_hot(
+                        torch.randint(0, NUM_BASES, (batch_size, inner_right), device=device),
+                        num_classes=NUM_BASES,
+                    )
+                    .float()
+                    .permute(0, 2, 1)
+                )  # (B, 4, inner_right)
+            else:
+                msg = (
+                    f"Padding mode '{padding_mode}': filling inner gap with Ns. "
+                    "Set padding_mode='random' to fill with random bases instead."
+                )
+                logger.warning(msg)
+                n_vec = torch.tensor(ONEHOT_N, dtype=torch.float32, device=device)
+                # channels-first: (B, 4, pad_len)
+                lpad = n_vec.unsqueeze(0).unsqueeze(-1).expand(batch_size, -1, inner_left).clone()
+                rpad = n_vec.unsqueeze(0).unsqueeze(-1).expand(batch_size, -1, inner_right).clone()
+
+            x = torch.cat([lpad, x, rpad], dim=2)
+
+        # Pad: (B, 4, adjusted_design_length) -> (B, input_length, 4) channels-last
         x_padded = pad_sequence(x, left_pad, right_pad, mode=padding_mode)
         x_padded.requires_grad_(True)
 
