@@ -1,0 +1,552 @@
+"""
+Tests for DilatedCNN model properties and functionality.
+
+Test coverage includes:
+- Model initialization and configuration (kwargs-based)
+- Forward pass with different input shapes
+- Output shape validation
+- Activation functions (Hydra _target_)
+- Batch normalization and dropout
+- Pooling layers
+- Error handling
+- BaseModel interface compliance
+"""
+
+import pytest
+import torch
+
+from enhancerdesigner.models.base import BaseModel
+from enhancerdesigner.models.dilated_cnn import DilatedCNN, create_dilated_cnn
+
+# ---------------------------------------------------------------------------
+# Helpers – common kwargs dicts (replace the old DilatedCNNConfig fixtures)
+# ---------------------------------------------------------------------------
+
+
+def _basic_kwargs(**overrides) -> dict:
+    """Basic DilatedCNN kwargs for testing."""
+    defaults = {
+        "seq_len": 1024,
+        "num_classes": 10,
+        "target_names": [f"track_{i}" for i in range(10)],
+        "output_length": 1,
+        "first_conv_filters": 64,
+        "first_conv_filter_size": 5,
+        "first_conv_pool": {"_target_": "torch.nn.MaxPool1d", "kernel_size": 2, "padding": 1},
+        "first_conv_activation": {"_target_": "torch.nn.GELU"},
+        "first_conv_normalization": None,
+        "first_conv_dropout": {"_target_": "torch.nn.Dropout", "p": 0.1},
+        "n_dil_layers": 4,
+        "num_filters": 64,
+        "filter_size": 3,
+        "activation": {"_target_": "torch.nn.ReLU"},
+        "normalization": None,
+        "dropout": {"_target_": "torch.nn.Dropout", "p": 0.1},
+        "output_activation": {"_target_": "torch.nn.Softplus"},
+        "dense_bias": True,
+    }
+    defaults.update(overrides)
+    return defaults
+
+
+def _minimal_kwargs(**overrides) -> dict:
+    """Minimal kwargs for fast tests."""
+    defaults = {
+        "seq_len": 256,
+        "num_classes": 2,
+        "target_names": ["track_0", "track_1"],
+        "output_length": 1,
+        "first_conv_filters": 16,
+        "first_conv_filter_size": 5,
+        "first_conv_pool": None,
+        "first_conv_activation": {"_target_": "torch.nn.GELU"},
+        "first_conv_normalization": None,
+        "first_conv_dropout": {"_target_": "torch.nn.Dropout", "p": 0.1},
+        "n_dil_layers": 2,
+        "num_filters": 16,
+        "filter_size": 3,
+        "activation": {"_target_": "torch.nn.ReLU"},
+        "normalization": None,
+        "dropout": {"_target_": "torch.nn.Dropout", "p": 0.1},
+        "output_activation": {"_target_": "torch.nn.Softplus"},
+        "dense_bias": True,
+    }
+    defaults.update(overrides)
+    return defaults
+
+
+@pytest.fixture
+def basic_kwargs():
+    return _basic_kwargs()
+
+
+@pytest.fixture
+def minimal_kwargs():
+    return _minimal_kwargs()
+
+
+class TestInitialization:
+    """Test DilatedCNN initialization."""
+
+    def test_basic_init(self, basic_kwargs):
+        model = DilatedCNN(**basic_kwargs)
+        assert model is not None
+        assert model.target_names == basic_kwargs["target_names"]
+        assert model.num_input_channels == 4
+
+    def test_minimal_init(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        assert model is not None
+        assert len(model.dil_layers) == minimal_kwargs["n_dil_layers"]
+
+    def test_custom_parameters(self):
+        kwargs = _basic_kwargs(
+            seq_len=512,
+            num_classes=5,
+            target_names=["a", "b", "c", "d", "e"],
+            first_conv_filters=128,
+            first_conv_filter_size=7,
+            first_conv_pool={"_target_": "torch.nn.MaxPool1d", "kernel_size": 4, "padding": 2},
+            first_conv_activation={"_target_": "torch.nn.ReLU"},
+            first_conv_dropout={"_target_": "torch.nn.Dropout", "p": 0.2},
+            n_dil_layers=6,
+            num_filters=128,
+            filter_size=5,
+            activation={"_target_": "torch.nn.GELU"},
+            output_activation={"_target_": "torch.nn.Sigmoid"},
+            dropout={"_target_": "torch.nn.Dropout", "p": 0.3},
+            normalization=None,
+            dense_bias=False,
+        )
+        model = DilatedCNN(**kwargs)
+        assert len(model.dil_layers) == 6
+
+    def test_layer_count(self, basic_kwargs):
+        model = DilatedCNN(**basic_kwargs)
+        assert len(model.dil_layers) == basic_kwargs["n_dil_layers"]
+
+    def test_no_pooling_layer(self):
+        kwargs = _minimal_kwargs(first_conv_pool=None)
+        model = DilatedCNN(**kwargs)
+        assert model.first_pool is None
+
+
+class TestBaseModelInterface:
+    """Test that DilatedCNN implements the BaseModel interface."""
+
+    def test_is_base_model(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        assert isinstance(model, BaseModel)
+
+    def test_input_length_property(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        assert model.input_length == minimal_kwargs["seq_len"]
+
+    def test_bin_size_property(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        assert model.bin_size == 1
+
+    def test_output_bins_property(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        assert model.output_bins == 1
+
+    def test_num_tracks_property(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        assert model.num_tracks == len(minimal_kwargs["target_names"])
+
+    def test_target_names_settable(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        model.target_names = ["new_a", "new_b"]
+        assert model.target_names == ["new_a", "new_b"]
+
+
+class TestActivationFunctions:
+    """Test activation function selection via Hydra _target_."""
+
+    @pytest.mark.parametrize(
+        "target",
+        [
+            {"_target_": "torch.nn.ReLU"},
+            {"_target_": "torch.nn.GELU"},
+            {"_target_": "torch.nn.Softplus"},
+            {"_target_": "torch.nn.Sigmoid"},
+            {"_target_": "torch.nn.Tanh"},
+            {"_target_": "torch.nn.Identity"},
+        ],
+    )
+    def test_valid_activations(self, target):
+        kwargs = _minimal_kwargs(
+            activation=target,
+            first_conv_activation=target,
+            output_activation=target,
+        )
+        model = DilatedCNN(**kwargs)
+        assert model.first_activation is not None
+        assert model.output_activation is not None
+
+
+class TestForwardPass:
+    """Test forward pass functionality."""
+
+    def test_basic_forward_pass(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+        batch_size = 4
+        x = torch.randint(0, 4, (batch_size, minimal_kwargs["seq_len"]))
+        with torch.no_grad():
+            output = model(x)
+        # Output shape is (B, 1, num_classes) after GAP
+        assert output.shape == (batch_size, 1, minimal_kwargs["num_classes"])
+
+    def test_single_sample_forward(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+        x = torch.randint(0, 4, (1, minimal_kwargs["seq_len"]))
+        with torch.no_grad():
+            output = model(x)
+        assert output.shape == (1, 1, minimal_kwargs["num_classes"])
+
+    def test_batch_forward(self, basic_kwargs):
+        model = DilatedCNN(**basic_kwargs)
+        model.eval()
+        batch_size = 16
+        x = torch.randint(0, 4, (batch_size, basic_kwargs["seq_len"]))
+        with torch.no_grad():
+            output = model(x)
+        assert output.shape == (batch_size, 1, basic_kwargs["num_classes"])
+
+    def test_output_activation_applied(self, minimal_kwargs):
+        kwargs = {**minimal_kwargs, "output_activation": {"_target_": "torch.nn.Softplus"}}
+        model = DilatedCNN(**kwargs)
+        model.eval()
+        x = torch.randint(0, 4, (2, kwargs["seq_len"]))
+        with torch.no_grad():
+            output = model(x)
+        assert (output >= 0).all()
+
+    def test_different_batch_sizes(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+        for batch_size in [1, 2, 8, 16]:
+            x = torch.randint(0, 4, (batch_size, minimal_kwargs["seq_len"]))
+            with torch.no_grad():
+                output = model(x)
+            assert output.shape[0] == batch_size
+
+    def test_gradient_flow(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        model.train()
+        x = torch.randint(0, 4, (2, minimal_kwargs["seq_len"]))
+        output = model(x)
+        loss = output.sum()
+        loss.backward()
+        assert model.first_conv.weight.grad is not None
+        assert model.first_conv.weight.grad.abs().sum() > 0
+
+
+class TestInputValidation:
+    """Test input validation and error handling."""
+
+    def test_wrong_sequence_length(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+        x = torch.randint(0, 4, (2, minimal_kwargs["seq_len"] + 100))
+        with pytest.raises(AssertionError):
+            model(x)
+
+    def test_wrong_input_dimensions(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+        x = torch.randint(0, 4, (minimal_kwargs["seq_len"],))
+        with pytest.raises(AssertionError):
+            model(x)
+
+    def test_correct_input_format(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+        x = torch.randint(0, 4, (4, minimal_kwargs["seq_len"]))
+        with torch.no_grad():
+            output = model(x)
+        assert output is not None
+
+
+class TestBatchNormalization:
+    """Test batch normalization functionality."""
+
+    def test_batch_norm_enabled(self):
+        kwargs = _minimal_kwargs(
+            n_dil_layers=3,
+            normalization={"_target_": "torch.nn.BatchNorm1d", "momentum": 0.1, "eps": 1e-3},
+        )
+        model = DilatedCNN(**kwargs)
+        assert hasattr(model, "first_bn")
+        for layer_dict in model.dil_layers:
+            assert "bn" in layer_dict
+
+    def test_batch_norm_disabled(self):
+        kwargs = _minimal_kwargs(n_dil_layers=3, normalization=None)
+        model = DilatedCNN(**kwargs)
+        for layer_dict in model.dil_layers:
+            assert "bn" not in layer_dict
+
+
+class TestDropout:
+    """Test dropout functionality."""
+
+    def test_dropout_layers_exist(self, basic_kwargs):
+        model = DilatedCNN(**basic_kwargs)
+        assert model.first_dropout is not None
+        for layer_dict in model.dil_layers:
+            assert "dropout" in layer_dict
+
+    def test_no_dropout(self):
+        kwargs = _minimal_kwargs(
+            n_dil_layers=3,
+            first_conv_dropout=None,
+            dropout=None,
+        )
+        model = DilatedCNN(**kwargs)
+        for layer_dict in model.dil_layers:
+            assert "dropout" not in layer_dict
+
+    def test_dropout_behavior_train_vs_eval(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        x = torch.randint(0, 4, (4, minimal_kwargs["seq_len"]))
+        model.eval()
+        with torch.no_grad():
+            out_a = model(x)
+            out_b = model(x)
+        assert torch.allclose(out_a, out_b)
+
+
+class TestPoolingLayers:
+    """Test pooling layer functionality."""
+
+    def test_max_pooling_present(self):
+        kwargs = _minimal_kwargs(
+            first_conv_pool={"_target_": "torch.nn.MaxPool1d", "kernel_size": 4, "padding": 2},
+        )
+        model = DilatedCNN(**kwargs)
+        assert model.first_pool is not None
+
+    def test_no_pooling(self):
+        kwargs = _minimal_kwargs(first_conv_pool=None)
+        model = DilatedCNN(**kwargs)
+        assert model.first_pool is None
+
+    def test_output_shape_with_pooling(self):
+        kwargs = _basic_kwargs()
+        model = DilatedCNN(**kwargs)
+        model.eval()
+        x = torch.randint(0, 4, (2, kwargs["seq_len"]))
+        with torch.no_grad():
+            output = model(x)
+        assert output.shape == (2, 1, kwargs["num_classes"])
+
+
+class TestResidualConnections:
+    """Test residual connections in dilated layers."""
+
+    def test_residual_connection_dimensions(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+        x = torch.randint(0, 4, (2, minimal_kwargs["seq_len"]))
+        with torch.no_grad():
+            output = model(x)
+        assert output is not None
+
+    def test_residual_gradient_flow(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        model.train()
+        x = torch.randint(0, 4, (2, minimal_kwargs["seq_len"]))
+        output = model(x)
+        loss = output.sum()
+        loss.backward()
+        for layer_dict in model.dil_layers:
+            assert layer_dict["conv"].weight.grad is not None
+
+
+class TestDilationRates:
+    """Test dilation rates in convolutional layers."""
+
+    def test_exponential_dilation(self, basic_kwargs):
+        model = DilatedCNN(**basic_kwargs)
+        expected_dilations = [2**i for i in range(1, basic_kwargs["n_dil_layers"] + 1)]
+        for i, layer_dict in enumerate(model.dil_layers):
+            actual = layer_dict["conv"].dilation[0]
+            assert actual == expected_dilations[i], f"Layer {i}: expected {expected_dilations[i]}, got {actual}"
+
+
+class TestOutputShape:
+    """Test output shape with various configurations."""
+
+    def test_output_shape_matches_config(self, basic_kwargs):
+        model = DilatedCNN(**basic_kwargs)
+        model.eval()
+        batch_size = 8
+        x = torch.randint(0, 4, (batch_size, basic_kwargs["seq_len"]))
+        with torch.no_grad():
+            output = model(x)
+        assert output.shape == (batch_size, 1, basic_kwargs["num_classes"])
+
+    @pytest.mark.parametrize("num_classes", [1, 5, 10, 50])
+    def test_different_num_classes(self, num_classes):
+        kwargs = _basic_kwargs(
+            seq_len=1024,
+            num_classes=num_classes,
+            target_names=[f"t{i}" for i in range(num_classes)],
+            n_dil_layers=4,
+        )
+        model = DilatedCNN(**kwargs)
+        model.eval()
+        x = torch.randint(0, 4, (4, kwargs["seq_len"]))
+        with torch.no_grad():
+            output = model(x)
+        assert output.shape[2] == num_classes
+
+
+class TestEdgeCases:
+    """Test edge cases and boundary conditions."""
+
+    def test_single_dilated_layer(self):
+        kwargs = _minimal_kwargs(n_dil_layers=1)
+        model = DilatedCNN(**kwargs)
+        model.eval()
+        x = torch.randint(0, 4, (2, kwargs["seq_len"]))
+        with torch.no_grad():
+            output = model(x)
+        assert output.shape == (2, 1, 2)
+
+    def test_many_dilated_layers(self):
+        kwargs = _minimal_kwargs(seq_len=2048, num_classes=3, target_names=["t1", "t2", "t3"], n_dil_layers=10)
+        model = DilatedCNN(**kwargs)
+        assert len(model.dil_layers) == 10
+
+    def test_minimal_sequence_length(self):
+        kwargs = _minimal_kwargs(seq_len=128, n_dil_layers=2)
+        model = DilatedCNN(**kwargs)
+        model.eval()
+        x = torch.randint(0, 4, (2, 128))
+        with torch.no_grad():
+            output = model(x)
+        assert output is not None
+
+
+class TestModelProperties:
+    """Test model properties and attributes."""
+
+    def test_target_names_preserved(self, basic_kwargs):
+        model = DilatedCNN(**basic_kwargs)
+        assert model.target_names == basic_kwargs["target_names"]
+
+    def test_num_input_channels(self, basic_kwargs):
+        model = DilatedCNN(**basic_kwargs)
+        assert model.num_input_channels == 4
+
+
+class TestIntegrationScenarios:
+    """Test realistic integration scenarios."""
+
+    def test_typical_training_scenario(self):
+        kwargs = _basic_kwargs(
+            seq_len=1024,
+            num_classes=20,
+            target_names=[f"celltype_{i}" for i in range(20)],
+            first_conv_filters=256,
+            n_dil_layers=6,
+            num_filters=256,
+            first_conv_pool=None,
+        )
+        model = DilatedCNN(**kwargs)
+        model.train()
+        batch_size = 8
+        x = torch.randint(0, 4, (batch_size, kwargs["seq_len"]))
+        output = model(x)
+        target = torch.randn(batch_size, 1, kwargs["num_classes"])
+        loss = torch.nn.functional.mse_loss(output, target)
+        loss.backward()
+        assert output.shape == target.shape
+        assert loss.item() >= 0
+
+    def test_inference_scenario(self, basic_kwargs):
+        model = DilatedCNN(**basic_kwargs)
+        model.eval()
+        batch_size = 16
+        x = torch.randint(0, 4, (batch_size, basic_kwargs["seq_len"]))
+        with torch.no_grad():
+            output = model(x)
+        assert output.shape == (batch_size, 1, basic_kwargs["num_classes"])
+        assert not output.requires_grad
+
+
+class TestCheckpointRoundTrip:
+    """Test save/load checkpoint round-trip."""
+
+    def test_state_dict_roundtrip(self, minimal_kwargs, tmp_path):
+        model_a = DilatedCNN(**minimal_kwargs)
+        model_a.eval()
+        x = torch.randint(0, 4, (2, minimal_kwargs["seq_len"]))
+        with torch.no_grad():
+            out_a = model_a(x)
+
+        path = tmp_path / "model.pt"
+        torch.save(model_a.state_dict(), path)
+
+        model_b = DilatedCNN(**minimal_kwargs)
+        model_b.load_state_dict(torch.load(path, weights_only=True))
+        model_b.eval()
+        with torch.no_grad():
+            out_b = model_b(x)
+
+        assert torch.allclose(out_a, out_b)
+
+
+class TestCreateDilatedCnn:
+    """Test create_dilated_cnn factory function."""
+
+    def test_dict_target_names_raises(self):
+        """Multi-species dict target_names must raise NotImplementedError."""
+        with pytest.raises(NotImplementedError, match="does not support multi-species"):
+            create_dilated_cnn(
+                target_names={"human": ["h1", "h2"], "mouse": ["m1"]},
+                seq_len=100,
+                output_length=1,
+                first_conv_filters=16,
+                first_conv_filter_size=5,
+                first_conv_pool=None,
+                first_conv_activation={"_target_": "torch.nn.ReLU"},
+                first_conv_normalization=None,
+                first_conv_dropout=None,
+                n_dil_layers=2,
+                num_filters=16,
+                filter_size=3,
+                activation={"_target_": "torch.nn.ReLU"},
+                normalization=None,
+                dropout=None,
+                output_activation=None,
+                dense_bias=True,
+            )
+
+    def test_list_target_names_works(self):
+        """Single-species list target_names should succeed."""
+        model = create_dilated_cnn(
+            target_names=["a", "b"],
+            seq_len=100,
+            output_length=1,
+            first_conv_filters=16,
+            first_conv_filter_size=5,
+            first_conv_pool=None,
+            first_conv_activation={"_target_": "torch.nn.ReLU"},
+            first_conv_normalization=None,
+            first_conv_dropout=None,
+            n_dil_layers=2,
+            num_filters=16,
+            filter_size=3,
+            activation={"_target_": "torch.nn.ReLU"},
+            normalization=None,
+            dropout=None,
+            output_activation=None,
+            dense_bias=True,
+        )
+        assert isinstance(model, DilatedCNN)
+        assert model.target_names == ["a", "b"]
