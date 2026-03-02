@@ -101,8 +101,7 @@ def pearson_correlation_per_sample_per_celltype(
 
         # Center the data
         pred_centered = (pred - pred_mean.unsqueeze(1)) * mask  # [B, L, C]
-        target_centered = (target - target_mean.unsqueeze(1)
-                           ) * mask  # [B, L, C]
+        target_centered = (target - target_mean.unsqueeze(1)) * mask  # [B, L, C]
 
     # Handle unmasked case (faster path)
     else:
@@ -119,8 +118,7 @@ def pearson_correlation_per_sample_per_celltype(
 
     # Compute correlation with safe division
     denominator = pred_std * target_std
-    correlations = torch.where(
-        denominator > 1e-8, covariance / denominator, torch.zeros_like(covariance))
+    correlations = torch.where(denominator > 1e-8, covariance / denominator, torch.zeros_like(covariance))
 
     # Handle NaN values
     return torch.nan_to_num(correlations, nan=0.0)  # [B, C]

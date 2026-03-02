@@ -122,7 +122,7 @@ class EnformerFinetuningModule(L.LightningModule):
 
         # Choose correlation metric based on output shape
         is_scalar_output = output.shape[1] == 1
-        
+
         if is_scalar_output:
             # Correlation across batch: [C]
             # Note: sync_dist=False because correlation values should not be averaged across GPUs
@@ -134,7 +134,7 @@ class EnformerFinetuningModule(L.LightningModule):
             corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
             for i, celltype_name in enumerate(self.target_names):
                 self.log(f"train__corr__{celltype_name}", corr[:, i].mean(), prog_bar=False, sync_dist=True)
-        
+
         self.log(
             "train__corr",
             corr.mean(),
@@ -152,7 +152,7 @@ class EnformerFinetuningModule(L.LightningModule):
 
         # Choose correlation metric based on output shape
         is_scalar_output = output.shape[1] == 1
-        
+
         if is_scalar_output:
             # Correlation across batch: [C]
             # Note: sync_dist=False because correlation values should not be averaged across GPUs

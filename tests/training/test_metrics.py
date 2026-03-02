@@ -110,16 +110,16 @@ class TestPearsonCorrelationAcrossBatch:
         """Test basic case with scalar outputs (L=1)."""
         torch.manual_seed(42)
         B, L, C = 10, 1, 2
-        
+
         # Create predictions and targets with known correlation
         pred = torch.randn(B, L, C)
         target = pred * 2.0 + torch.randn(B, L, C) * 0.1  # Highly correlated
-        
+
         corrs = pearson_correlation_across_batch(pred, target, mask=None)
-        
+
         # Check shape
         assert corrs.shape == (C,)
-        
+
         # Verify against scipy for each celltype
         for c in range(C):
             pred_c = pred[:, 0, c].numpy()
@@ -130,24 +130,24 @@ class TestPearsonCorrelationAcrossBatch:
     def test_known_correlation_values_across_batch(self):
         """Test with known correlation values."""
         B, L, C = 6, 1, 3
-        
+
         pred = torch.zeros(B, L, C)
         target = torch.zeros(B, L, C)
-        
+
         # Celltype 0: perfect positive correlation across samples
         pred[:, 0, 0] = torch.tensor([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
         target[:, 0, 0] = torch.tensor([2.0, 4.0, 6.0, 8.0, 10.0, 12.0])
-        
+
         # Celltype 1: perfect negative correlation across samples
         pred[:, 0, 1] = torch.tensor([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
         target[:, 0, 1] = torch.tensor([6.0, 5.0, 4.0, 3.0, 2.0, 1.0])
-        
+
         # Celltype 2: no correlation (constant predictions)
         pred[:, 0, 2] = torch.tensor([1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
         target[:, 0, 2] = torch.tensor([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
-        
+
         corrs = pearson_correlation_across_batch(pred, target, mask=None)
-        
+
         assert pytest.approx(corrs[0].item(), abs=1e-6) == 1.0
         assert pytest.approx(corrs[1].item(), abs=1e-6) == -1.0
         assert pytest.approx(corrs[2].item(), abs=1e-6) == 0.0
@@ -156,15 +156,15 @@ class TestPearsonCorrelationAcrossBatch:
         """Test that it works with multi-bin outputs too (aggregates across B*L)."""
         torch.manual_seed(42)
         B, L, C = 5, 3, 2
-        
+
         pred = torch.randn(B, L, C)
         target = pred * 1.5 + torch.randn(B, L, C) * 0.2
-        
+
         corrs = pearson_correlation_across_batch(pred, target, mask=None)
-        
+
         # Check shape
         assert corrs.shape == (C,)
-        
+
         # Verify: should flatten B*L and compute correlation
         for c in range(C):
             pred_c = pred[:, :, c].flatten().numpy()
@@ -176,17 +176,17 @@ class TestPearsonCorrelationAcrossBatch:
         """Test correlation with masking."""
         torch.manual_seed(42)
         B, L, C = 8, 1, 2
-        
+
         pred = torch.randn(B, L, C)
         target = pred * 2.0 + torch.randn(B, L, C) * 0.1
-        
+
         # Create mask - mask out some samples
         mask = torch.ones(B, L, C)
         mask[0:2, :, 0] = 0  # Mask out first 2 samples for celltype 0
         mask[5:7, :, 1] = 0  # Mask out samples 5-6 for celltype 1
-        
+
         corrs = pearson_correlation_across_batch(pred, target, mask)
-        
+
         # Verify against scipy with masking
         for c in range(C):
             mask_c = mask[:, :, c].flatten().bool()
@@ -198,12 +198,12 @@ class TestPearsonCorrelationAcrossBatch:
     def test_insufficient_samples(self):
         """Test with insufficient samples (< 2) returns 0."""
         B, L, C = 1, 1, 2
-        
+
         pred = torch.randn(B, L, C)
         target = torch.randn(B, L, C)
-        
+
         corrs = pearson_correlation_across_batch(pred, target, mask=None)
-        
+
         # Should return 0 for all celltypes (not enough samples)
         assert corrs[0].item() == 0.0
         assert corrs[1].item() == 0.0

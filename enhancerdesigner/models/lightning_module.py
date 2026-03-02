@@ -132,17 +132,17 @@ class BaseLightningModule(L.LightningModule):
         # For scalar outputs (L=1), compute correlation across batch
         # For multi-bin outputs (L>1), compute correlation per sample
         is_scalar_output = output.shape[1] == 1
-        
+
         if is_scalar_output:
             # Correlation across batch: [C]
             # Note: sync_dist=False because correlation values should not be averaged across GPUs
             # For distributed training, each GPU computes correlation on its local batch
             corr = pearson_correlation_across_batch(output, target, mask)
-            
+
             # Debug: log correlation computation
             if prefix == "train" and is_train:
                 logger.debug(f"Scalar output correlation: {corr}, mean: {corr.mean()}")
-            
+
             # Per-track correlation
             names = self.model.target_names
             if isinstance(names, list):
@@ -155,7 +155,7 @@ class BaseLightningModule(L.LightningModule):
                         on_epoch=True,
                         sync_dist=False,  # Don't average correlations across GPUs
                     )
-            
+
             self.log(
                 f"{prefix}__corr",
                 corr.mean(),
@@ -167,7 +167,7 @@ class BaseLightningModule(L.LightningModule):
         else:
             # Correlation per sample: [B, C]
             corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
-            
+
             # Per-track correlation
             names = self.model.target_names
             if isinstance(names, list):
@@ -180,7 +180,7 @@ class BaseLightningModule(L.LightningModule):
                         on_epoch=True,
                         sync_dist=True,
                     )
-            
+
             self.log(
                 f"{prefix}__corr",
                 corr.mean(),
@@ -189,7 +189,7 @@ class BaseLightningModule(L.LightningModule):
                 on_epoch=True,
                 sync_dist=True,
             )
-        
+
         return loss
 
     def _multi_species_step(self, batch, prefix: str):
@@ -212,13 +212,15 @@ class BaseLightningModule(L.LightningModule):
 
             # Choose correlation metric based on output shape
             is_scalar_output = outputs[sp].shape[1] == 1
-            
+
             if is_scalar_output:
                 # Correlation across batch: [C]
                 # Note: sync_dist=False because correlation values should not be averaged across GPUs
                 corr = pearson_correlation_across_batch(outputs[sp], targets[sp], masks[sp])
                 names = (
-                    self.model.target_names[sp] if isinstance(self.model.target_names, dict) else self.model.target_names
+                    self.model.target_names[sp]
+                    if isinstance(self.model.target_names, dict)
+                    else self.model.target_names
                 )
                 for i, name in enumerate(names):
                     self.log(
@@ -241,7 +243,9 @@ class BaseLightningModule(L.LightningModule):
                 # Correlation per sample: [B, C]
                 corr = pearson_correlation_per_sample_per_celltype(outputs[sp], targets[sp], masks[sp])
                 names = (
-                    self.model.target_names[sp] if isinstance(self.model.target_names, dict) else self.model.target_names
+                    self.model.target_names[sp]
+                    if isinstance(self.model.target_names, dict)
+                    else self.model.target_names
                 )
                 for i, name in enumerate(names):
                     self.log(
