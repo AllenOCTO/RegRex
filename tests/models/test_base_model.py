@@ -224,6 +224,43 @@ class TestPredictOnDesignBinned:
         with pytest.raises(ValueError, match="exceeds target length"):
             model.predict_on_design(x)
 
+    def test_non_bin_aligned_design_length(self):
+        """Design length not a multiple of bin_size is padded to the next multiple."""
+        model = SimpleBinnedModel(seq_len=1024, num_tracks=4, bin_size=128, output_bins=8)
+        model.eval()
+
+        # 300 bp is NOT a multiple of 128; adjusted_design_length should be 384 (3 bins)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, 4, (2, 300)), num_classes=4).float().permute(0, 2, 1)
+        )  # (B, 4, 300)
+
+        y = model.predict_on_design(x, reduce="mean")
+        assert y.shape == (2, 4)
+
+        y_no_reduce = model.predict_on_design(x, reduce=None)
+        # 384 / 128 = 3 design bins
+        assert y_no_reduce.shape == (2, 3, 4)
+
+    def test_non_bin_aligned_input_has_correct_length(self):
+        """Verify forward_onehot receives a tensor of exactly input_length."""
+
+        class LengthCheckingModel(SimpleBinnedModel):
+            """Model that asserts its input has the expected sequence length."""
+
+            def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+                assert x.shape[1] == self.input_length, f"Expected input length {self.input_length}, got {x.shape[1]}"
+                return super().forward_onehot(x, species=species)
+
+        model = LengthCheckingModel(seq_len=1024, num_tracks=2, bin_size=128, output_bins=8)
+        model.eval()
+
+        # 500 bp -> adjusted to 512 (4 * 128)
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 500)), num_classes=4).float().permute(0, 2, 1)
+        # This would fail before the fix because the padded tensor would be
+        # 1024 - 512 + 500 = 1012 instead of 1024
+        y = model.predict_on_design(x, reduce="mean")
+        assert y.shape == (1, 2)
+
 
 class TestForwardOnehot:
     """Test the abstract forward_onehot interface."""
