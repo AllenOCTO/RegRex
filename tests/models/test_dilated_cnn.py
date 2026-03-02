@@ -550,3 +550,98 @@ class TestCreateDilatedCnn:
         )
         assert isinstance(model, DilatedCNN)
         assert model.target_names == ["a", "b"]
+
+
+class TestPredictOnDesign:
+    """Test inherited BaseModel.predict_on_design for DilatedCNN."""
+
+    def test_output_shape_with_reduce(self, minimal_kwargs):
+        """Short design -> (B, num_tracks) with reduce='mean'."""
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+
+        # Design shorter than seq_len (256), e.g. 128
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, 4, (2, 128)), num_classes=4).float().permute(0, 2, 1)
+        )  # (2, 4, 128)
+
+        with torch.no_grad():
+            y = model.predict_on_design(x, reduce="mean")
+
+        assert y.shape == (2, minimal_kwargs["num_classes"])
+
+    def test_output_shape_no_reduce(self, minimal_kwargs):
+        """Short design -> (B, 1, num_tracks) without reduce (output_bins=1)."""
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 128)), num_classes=4).float().permute(0, 2, 1)
+
+        with torch.no_grad():
+            y = model.predict_on_design(x, reduce=None)
+
+        assert y.shape == (1, 1, minimal_kwargs["num_classes"])
+
+    def test_target_tracks_subset(self, minimal_kwargs):
+        """Selecting specific tracks reduces the last dimension."""
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 128)), num_classes=4).float().permute(0, 2, 1)
+
+        with torch.no_grad():
+            y = model.predict_on_design(x, target_tracks=[0], reduce="mean")
+
+        assert y.shape == (1, 1)
+
+    def test_full_length_design(self, minimal_kwargs):
+        """Design length == input_length should work (no padding needed)."""
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, 4, (1, minimal_kwargs["seq_len"])), num_classes=4)
+            .float()
+            .permute(0, 2, 1)
+        )
+
+        with torch.no_grad():
+            y = model.predict_on_design(x, reduce="mean")
+
+        assert y.shape == (1, minimal_kwargs["num_classes"])
+
+    def test_predict_on_design_gradient_flow(self, minimal_kwargs):
+        """Gradients must flow through predict_on_design for Ledidi to work."""
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+        for p in model.parameters():
+            p.requires_grad = False
+
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, 4, (1, 128)), num_classes=4)
+            .float()
+            .permute(0, 2, 1)
+            .requires_grad_(True)
+        )
+
+        y = model.predict_on_design(x, reduce="mean", padding_mode="N")
+        loss = y.sum()
+        loss.backward()
+
+        assert x.grad is not None, "No gradient on input — forward_onehot likely uses argmax"
+        assert x.grad.norm().item() > 0, "Gradient is zero — model is not differentiable through design path"
+
+    def test_forward_onehot_matches_forward(self, minimal_kwargs):
+        """forward_onehot and forward must produce identical outputs on the same input."""
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+
+        seq_len = minimal_kwargs["seq_len"]
+        indices = torch.randint(0, 4, (2, seq_len))
+        x_onehot = torch.nn.functional.one_hot(indices, num_classes=4).float()  # (B, L, 4)
+
+        with torch.no_grad():
+            y_forward = model.forward(indices)  # integer path
+            y_onehot = model.forward_onehot(x_onehot)  # one-hot path
+
+        torch.testing.assert_close(y_forward, y_onehot, atol=1e-5, rtol=1e-5)

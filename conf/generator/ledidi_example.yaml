@@ -1,0 +1,48 @@
+# Example generator configuration for Ledidi sequence design.
+#
+# Designs a 256bp sequence that maximizes DNASE accessibility in HepG2
+# while minimizing it in HCT116, using pretrained Enformer as the oracle.
+#
+# Usage:
+#   uv run python enhancerdesigner/generate.py \
+#       generator=ledidi_example \
+#       model=enformer_pretrained \
+#       loss@generator.ledidi_params.output_loss=poisson
+#
+# You can override track_targets on the command line to design for any
+# combination of Enformer's 5313 human output tracks:
+#   "++generator.target_config.track_targets={DNASE\:K562__ENCFF413AHU: 4.0}"
+
+_target_: enhancerdesigner.generating.generator.LedidiGenerator
+target_config:
+  track_targets:
+    "DNASE:HepG2__ENCFF136DBS": 4.0    # maximize DNASE in HepG2
+    "DNASE:HCT116__ENCFF169PCK": 0.0   # minimize DNASE in HCT116
+
+  sparsity_mode: "ignore"  # ignore — don't optimize tracks not listed above
+  fuzzy_match: false
+  species: "human"
+  reduce: "mean"
+  padding_mode: "random"
+
+ledidi_params:
+  input_loss: ???   # set via loss@ override (e.g. loss@generator.ledidi_params.input_loss=l1)
+  output_loss: ???  # set via loss@ override (e.g. loss@generator.ledidi_params.output_loss=poisson)
+  n_repeats: 1
+  n_samples: 10
+  tau: 1.0
+  l: 0              # input loss weight (0 = focus entirely on output loss)
+  batch_size: 4
+  max_iter: 2000
+  early_stopping_iter: 500
+  min_improvement: 1e-4
+  lr: 0.1
+  report_iter: 50
+  input_mask: null
+  initial_weights: null
+  eps: 1e-4
+  verbose: true
+  return_history: true
+logging_config: {}
+log_all_predictions: false
+output_path: ${hydra:run.dir}/generated_sequences
