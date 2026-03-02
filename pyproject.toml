@@ -49,11 +49,13 @@ alphagenome = { git = "https://github.com/google-deepmind/alphagenome.git" }
 
 [dependency-groups]
 dev = [
+    "autopep8>=2.3.2",
     "boto3>=1.40.54",
     "coverage-badge>=1.1.2",
     "ipython>=9.6.0",
     "mypy>=1.18.2",
     "pandas-stubs>=2.3.2.250926",
+    "pylint>=4.0.4",
     "pre-commit>=4.5.1",
     "pytest>=8.4.2",
     "pytest-cov>=7.0.0",
@@ -70,6 +72,7 @@ notebooks = [
     "ipynbname>=2025.8.0.0",
     "ipywidgets>=8.1.7",
     "jupyter>=1.1.1",
+    "jupytext>=1.19.1",
     "notebook>=7.4.7",
 ]
 docs = [
@@ -81,6 +84,10 @@ docs = [
     "mkdocs-awesome-pages-plugin>=2.9.2",
     "mkdocs-git-revision-date-localized-plugin>=1.2.4",
     "mkdocs-minify-plugin>=0.8.0",
+]
+crested = [
+    "crested>=1.6.1",
+    "tensorflow[and-cuda]>=2.20.0",
 ]
 
 
@@ -132,6 +139,7 @@ no_implicit_optional = true
 # Exclude scripts folder
 exclude = [
     "scripts/",
+    "tutorials/",
 ]
 
 # Files with complex zarr/numpy typing issues that would require significant refactoring
@@ -151,6 +159,7 @@ ignore_errors = true
 [tool.ruff]
 line-length = 120
 target-version = "py310"
+exclude = ["tutorials"]
 
 [tool.ruff.lint]
 select = [

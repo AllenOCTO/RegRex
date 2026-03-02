@@ -175,6 +175,18 @@ class TestCenterCropTarget:
         assert target_cropped.shape == (2, 896, 5313)
         assert mask_cropped.shape == (2, 896, 5313)
 
+    def test_single_bin_cropping(self):
+        """Test center cropping to output_length=1 (reproduces bug fix)."""
+        target = torch.randn(2, 2114, 41)
+        mask = torch.ones_like(target)
+        output_length = 1
+
+        target_cropped, mask_cropped = center_crop_target(target, mask, output_length)
+
+        # Should produce exactly 1 bin, not 0
+        assert target_cropped.shape == (2, 1, 41), f"Expected (2, 1, 41), got {target_cropped.shape}"
+        assert mask_cropped.shape == (2, 1, 41)
+
     def test_cropping_preserves_center(self):
         """Test that cropping preserves center positions."""
         target = torch.arange(100).view(1, 100, 1).float()
