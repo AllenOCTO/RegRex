@@ -12,7 +12,10 @@ from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from enhancerdesigner.models.enformer import EnformerWrapper
 from enhancerdesigner.training.batch_utils import process_finetune_batch
-from enhancerdesigner.training.metrics import pearson_correlation_per_sample_per_celltype
+from enhancerdesigner.training.metrics import (
+    pearson_correlation_across_batch,
+    pearson_correlation_per_sample_per_celltype,
+)
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -117,17 +120,28 @@ class EnformerFinetuningModule(L.LightningModule):
         loss, output, target, mask = process_finetune_batch(batch, self.model, self.loss_fn, self.device)
         self.log("train__loss", loss, prog_bar=True, on_step=True, on_epoch=True, sync_dist=True)
 
-        # Calculate correlation
-        corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
-        for i, celltype_name in enumerate(self.target_names):
-            self.log(f"train__corr__{celltype_name}", corr[:, i].mean(), prog_bar=False, sync_dist=True)
+        # Choose correlation metric based on output shape
+        is_scalar_output = output.shape[1] == 1
+
+        if is_scalar_output:
+            # Correlation across batch: [C]
+            # Note: sync_dist=False because correlation values should not be averaged across GPUs
+            corr = pearson_correlation_across_batch(output, target, mask)
+            for i, celltype_name in enumerate(self.target_names):
+                self.log(f"train__corr__{celltype_name}", corr[i], prog_bar=False, sync_dist=False)
+        else:
+            # Correlation per sample: [B, C]
+            corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
+            for i, celltype_name in enumerate(self.target_names):
+                self.log(f"train__corr__{celltype_name}", corr[:, i].mean(), prog_bar=False, sync_dist=True)
+
         self.log(
             "train__corr",
             corr.mean(),
             prog_bar=True,
             on_step=True,
             on_epoch=True,
-            sync_dist=True,
+            sync_dist=False if is_scalar_output else True,  # Don't average correlations for scalar outputs
         )
 
         return loss
@@ -136,19 +150,36 @@ class EnformerFinetuningModule(L.LightningModule):
         loss, output, target, mask = process_finetune_batch(batch, self.model, self.loss_fn, self.device)
         self.log("val__loss", loss, prog_bar=True, on_epoch=True, sync_dist=True)
 
-        # Calculate correlation
-        corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
-        for i, celltype_name in enumerate(self.target_names):
-            self.log(
-                f"val__corr__{celltype_name}",
-                corr[:, i].mean(),
-                prog_bar=False,
-                on_step=False,
-                on_epoch=True,
-                sync_dist=True,
-            )
+        # Choose correlation metric based on output shape
+        is_scalar_output = output.shape[1] == 1
 
-        self.log("val__corr", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
+        if is_scalar_output:
+            # Correlation across batch: [C]
+            # Note: sync_dist=False because correlation values should not be averaged across GPUs
+            corr = pearson_correlation_across_batch(output, target, mask)
+            for i, celltype_name in enumerate(self.target_names):
+                self.log(
+                    f"val__corr__{celltype_name}",
+                    corr[i],
+                    prog_bar=False,
+                    on_step=False,
+                    on_epoch=True,
+                    sync_dist=False,  # Don't average correlations across GPUs
+                )
+        else:
+            # Correlation per sample: [B, C]
+            corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
+            for i, celltype_name in enumerate(self.target_names):
+                self.log(
+                    f"val__corr__{celltype_name}",
+                    corr[:, i].mean(),
+                    prog_bar=False,
+                    on_step=False,
+                    on_epoch=True,
+                    sync_dist=True,
+                )
+
+        self.log("val__corr", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=False if is_scalar_output else True)
 
         return loss
 

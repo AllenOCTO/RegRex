@@ -124,7 +124,7 @@ uv run pre-commit autoupdate
 ```
 
 > [!TIP]
-> Mypy type checking is available but commented out in `.pre-commit-config.yaml` for faster commits during rapid development.
+> Mypy type checking is run as a workflow in CI, but you can also run it locally with `uv run mypy .` in case there are type errors that pre-commit doesn't catch.
 
 ## Preparing the data
 
@@ -143,7 +143,16 @@ Prepare ML-ready zarr datasets from raw genomic data.
 
 ## Training a model
 
-Quick test with the toy dataset:
+### Available Models
+
+The repository supports two model architectures:
+
+- **Enformer** (default): Transformer-based model for genomic sequence prediction
+- **DilatedCNN**: Dilated convolutional neural network for efficient sequence modeling
+
+### Quick Start
+
+Quick test with the toy dataset (Enformer):
 
 ```bash
 uv run python enhancerdesigner/train.py \
@@ -151,6 +160,17 @@ uv run python enhancerdesigner/train.py \
     trainer.max_epochs=5 \
     scheduler=linear_warmup_linear_decay \
     name=single-species_fast_test
+```
+
+Train with DilatedCNN:
+
+```bash
+uv run python enhancerdesigner/train.py \
+    model=dilated_cnn \
+    data=single_species_toy \
+    trainer.max_epochs=5 \
+    scheduler=linear_warmup_linear_decay \
+    name=dilated-cnn_test
 ```
 
 `lightning` automatically selects available GPUs. To specify the number of GPUs use the `trainer.devices=N` overwrite.
@@ -226,6 +246,24 @@ You can force re-login before training:
 
 ```bash
 uv run wandb login --relogin ${WANDB_API_KEY}
+```
+
+## Tutorials
+
+> [!NOTE]
+> Tutorials are in development. They live in the `tutorials/` directory as Python scripts and are converted to Jupyter notebooks with [jupytext](https://jupytext.readthedocs.io/).
+> Requires the `notebooks` dependency group: `uv sync --group notebooks`.
+
+Tutorials are authored as `.py` scripts to simplify reviewing diffs in git. To convert a script to a notebook:
+
+```bash
+uv run jupytext --to notebook tutorials/dilated_cnn_inference.py
+```
+
+Changes made directly in a `.ipynb` can be synced back to the script:
+
+```bash
+uv run jupytext --to py:percent tutorials/dilated_cnn_inference.ipynb
 ```
 
 ## Generating sequences

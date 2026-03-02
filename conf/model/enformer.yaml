@@ -1,5 +1,9 @@
 # Create a fresh Enformer model (not pretrained)
-_target_: enhancerdesigner.models.enformer.Enformer
+_target_: enhancerdesigner.models.enformer.create_enformer
+
+# target_names / species_list: null means injected at runtime from the data module.
+target_names: null
+species_list: null
 
 # Model input/output specifications
 input_length: 196608  # Input sequence length in base pairs

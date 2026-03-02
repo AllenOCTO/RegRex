@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 import pytest
 import torch
 
+from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.models.enformer import EnformerWrapper
 
 
@@ -468,3 +469,45 @@ class TestEdgeCases:
         # Should extract from the beginning
         assert predictions.shape == (1, 2, 5313)
         assert info["bin_mapping"]["design_bin_start"] == 0
+
+
+class TestBaseModelInterface:
+    """Test that EnformerWrapper implements the BaseModel interface."""
+
+    def test_is_base_model(self, mock_enformer_from_hparams):
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        assert isinstance(wrapper, BaseModel)
+
+    def test_input_length_via_base(self, mock_enformer_from_hparams):
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        assert wrapper.input_length == 196608
+
+    def test_bin_size_via_base(self, mock_enformer_from_hparams):
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        assert wrapper.bin_size == 128
+
+    def test_output_bins_via_base(self, mock_enformer_from_hparams):
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        assert wrapper.output_bins == 896
+
+    def test_output_length_bp_from_base(self, mock_enformer_from_hparams):
+        """output_length_bp is inherited from BaseModel."""
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        assert wrapper.output_length_bp == 896 * 128
+
+    def test_target_names_settable(self, mock_enformer_from_hparams):
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        wrapper.target_names = ["track_a", "track_b"]
+        assert wrapper.target_names == ["track_a", "track_b"]
+
+    def test_target_names_dict(self, mock_enformer_from_hparams):
+        wrapper = EnformerWrapper(
+            output_heads={"human": 2, "mouse": 3}, input_length=196608, bin_size=128, output_bins=896
+        )
+        wrapper.target_names = {"human": ["h1", "h2"], "mouse": ["m1", "m2", "m3"]}
+        assert wrapper.num_tracks == {"human": 2, "mouse": 3}
+
+    def test_num_tracks_single_species(self, mock_enformer_from_hparams):
+        wrapper = EnformerWrapper(output_heads={"human": 3}, input_length=196608, bin_size=128, output_bins=896)
+        wrapper.target_names = ["a", "b", "c"]
+        assert wrapper.num_tracks == 3

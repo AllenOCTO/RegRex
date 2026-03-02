@@ -216,14 +216,16 @@ def test_reverse_complement_onehot_mode(toy_zarr_data, tmp_path):
     n_train = int(0.6 * n)
     n_val = int(0.2 * n)
     chroms = ["chr1"] * n_train + ["chr2"] * n_val + ["chr3"] * (n - n_train - n_val)
-    coords_df = pd.DataFrame({
-        "chrom": chroms,
-        "start": np.arange(n) * 1000,
-        "end": (np.arange(n) + 1) * 1000,
-        "id": [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)],
-        "left_pad": np.zeros(n, dtype=int),
-        "right_pad": np.zeros(n, dtype=int),
-    })
+    coords_df = pd.DataFrame(
+        {
+            "chrom": chroms,
+            "start": np.arange(n) * 1000,
+            "end": (np.arange(n) + 1) * 1000,
+            "id": [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)],
+            "left_pad": np.zeros(n, dtype=int),
+            "right_pad": np.zeros(n, dtype=int),
+        }
+    )
     coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
 
     split_config = {
@@ -272,9 +274,7 @@ def test_reverse_complement_disabled_for_val_test(toy_zarr_data):
 
         for i in range(min(10, len(dataset))):
             sample = dataset[i]
-            assert sample["reverse_complemented"] is False, (
-                f"reverse_complemented should be False for {split} split"
-            )
+            assert sample["reverse_complemented"] is False, f"reverse_complemented should be False for {split} split"
 
 
 def test_single_specie_dataloader_no_shuffle(toy_zarr_data):

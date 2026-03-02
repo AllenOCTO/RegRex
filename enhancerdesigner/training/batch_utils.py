@@ -12,9 +12,8 @@ logger = setup_logger(__name__)
 def center_crop_target(target: torch.Tensor, mask: torch.Tensor | None, output_length: int):
     """Center crop target and optionally mask to match output length."""
     target_center = target.size(1) // 2
-    half_output_len = output_length // 2
-    start = target_center - half_output_len
-    end = target_center + half_output_len
+    start = target_center - output_length // 2
+    end = start + output_length
 
     if mask is not None:
         return target[:, start:end, :], mask[:, start:end, :]
@@ -44,17 +43,14 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
     # Create sequence-level mask [B, L]
     seq_mask = (seq != -1).float()
 
-    # Fast path for base-pair resolution models
-    if bin_size == 1:
-        # No pooling needed, bins = bases
-        if L != n_bins:
-            raise ValueError(f"For bin_size=1, sequence length ({L}) must match n_bins ({n_bins})")
-        # Expand to [B, n_bins, n_channels]
+    # Fast path for base-pair resolution models where bins == bases
+    if bin_size == 1 and L == n_bins:
         bin_mask = seq_mask.unsqueeze(-1).expand(B, n_bins, n_channels)
         return bin_mask
 
-    # Pool mask to bin level using adaptive pooling
-    # This handles cases where L is not perfectly divisible by n_bins
+    # Pool mask to bin level using adaptive pooling.
+    # This handles: binned models (L/bin_size → n_bins), GAP models
+    # (n_bins=1, bin_size=1), and cases where L is not perfectly divisible.
     import torch.nn.functional as F
 
     # Reshape to [B, 1, L] for adaptive pooling
