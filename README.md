@@ -1,6 +1,6 @@
 # enhancer designer
 
-![Tests](badges/tests.svg)  ![Coverage](badges/coverage.svg)
+![Tests](badges/tests.svg)  ![Coverage](badges/coverage.svg) [![Pre-commit checks](https://github.com/AllenOCTO/enhancer-designer/actions/workflows/style_and_format_checks.yaml/badge.svg)](https://github.com/AllenOCTO/enhancer-designer/actions/workflows/style_and_format_checks.yaml)
 
 Codebase for designing enhancer sequences and continuously improving models through experimental validation using a lab-in-the-loop approach.
 
