@@ -7,6 +7,7 @@ import torch
 from scipy.stats import pearsonr
 
 from enhancerdesigner.training.metrics import (
+    ConcordanceCorrelationCoefficient,
     MaskedCosineSimilarity,
     MaskedMeanAbsoluteError,
     MaskedMeanSquaredError,
@@ -14,6 +15,7 @@ from enhancerdesigner.training.metrics import (
     PearsonCorrMeanAcrossBatchPerTarget,
     PearsonCorrMeanPerTarget,
     PearsonCorrPerSamplePerTarget,
+    ZeroPenaltyMetric,
     pearson_correlation_across_batch,
     pearson_correlation_per_sample_per_celltype,
 )
@@ -475,3 +477,157 @@ class TestPearsonCorrelationAcrossBatch:
         # Should return 0 for all celltypes (not enough samples)
         assert corrs[0].item() == 0.0
         assert corrs[1].item() == 0.0
+
+
+# ---------------------------------------------------------------------------
+# DDP / empty-state robustness tests
+# ---------------------------------------------------------------------------
+
+
+class TestPearsonCorrPerSamplePerTargetDDP:
+    """PearsonCorrPerSamplePerTarget — DDP and empty-state edge cases."""
+
+    def test_compute_empty_state_returns_scalar_zero(self):
+        """compute() on a freshly-created metric should not crash."""
+        metric = PearsonCorrPerSamplePerTarget()
+        result = metric.compute()
+        assert result.item() == 0.0
+
+    def test_compute_handles_tensor_state(self):
+        """After DDP sync, self.corrs may be a Tensor instead of a list."""
+        metric = PearsonCorrPerSamplePerTarget()
+        # Simulate two batches
+        B, L, C = 4, 10, 3
+        pred = torch.randn(B, L, C)
+        target = pred + torch.randn(B, L, C) * 0.1
+        metric.update(pred, target)
+        metric.update(pred, target)
+
+        # Simulate what DDP dist_reduce_fx="cat" does: concat into a Tensor
+        metric.corrs = torch.cat(metric.corrs, dim=0)
+        assert isinstance(metric.corrs, torch.Tensor)
+
+        result = metric.compute()
+        assert result.shape == (C,)
+
+
+class TestPearsonCorrAcrossBatchPerTargetDDP:
+    """PearsonCorrAcrossBatchPerTarget — DDP and empty-state edge cases."""
+
+    def test_compute_empty_state_returns_scalar_zero(self):
+        metric = PearsonCorrAcrossBatchPerTarget()
+        result = metric.compute()
+        assert result.item() == 0.0
+
+    def test_compute_handles_tensor_state(self):
+        """After DDP sync, preds_list/targets_list may be Tensors."""
+        metric = PearsonCorrAcrossBatchPerTarget()
+        C = 3
+        pred = torch.randn(8, C)
+        target = torch.randn(8, C)
+        metric.update(pred, target)
+        metric.update(pred, target)
+
+        # Simulate DDP reduction
+        metric.preds_list = torch.cat(metric.preds_list, dim=0)
+        metric.targets_list = torch.cat(metric.targets_list, dim=0)
+
+        result = metric.compute()
+        assert result.shape == (C,)
+
+
+class TestConcordanceCorrelationCoefficient:
+    """ConcordanceCorrelationCoefficient — basic correctness + DDP robustness."""
+
+    def test_output_shape(self):
+        metric = ConcordanceCorrelationCoefficient()
+        pred = torch.randn(10, 1, 4)
+        target = torch.randn(10, 1, 4)
+        metric.update(pred, target)
+        result = metric.compute()
+        assert result.shape == (4,)
+
+    def test_perfect_agreement_gives_one(self):
+        metric = ConcordanceCorrelationCoefficient()
+        pred = torch.arange(20, dtype=torch.float).unsqueeze(1).expand(-1, 3)
+        target = pred.clone()
+        metric.update(pred, target)
+        result = metric.compute()
+        assert torch.allclose(result, torch.ones(3), atol=1e-5)
+
+    def test_zero_shift_less_than_pearson(self):
+        """CCC penalises location shift, so CCC < r when means differ."""
+        metric_ccc = ConcordanceCorrelationCoefficient()
+        metric_pearson = PearsonCorrAcrossBatchPerTarget()
+
+        torch.manual_seed(10)
+        pred = torch.randn(30, 2)
+        target = pred + 5.0  # same shape, shifted mean
+
+        metric_ccc.update(pred, target)
+        metric_pearson.update(pred, target)
+
+        ccc = metric_ccc.compute()
+        r = metric_pearson.compute()
+        assert (ccc < r).all()
+
+    def test_accumulates_across_batches(self):
+        torch.manual_seed(11)
+        all_pred = torch.randn(20, 3)
+        all_target = torch.randn(20, 3)
+
+        full = ConcordanceCorrelationCoefficient()
+        full.update(all_pred, all_target)
+
+        split = ConcordanceCorrelationCoefficient()
+        split.update(all_pred[:10], all_target[:10])
+        split.update(all_pred[10:], all_target[10:])
+
+        assert torch.allclose(full.compute(), split.compute(), atol=1e-5)
+
+    def test_compute_empty_state_returns_scalar_zero(self):
+        metric = ConcordanceCorrelationCoefficient()
+        result = metric.compute()
+        assert result.item() == 0.0
+
+    def test_compute_handles_tensor_state(self):
+        """After DDP sync, preds_list/targets_list may be Tensors."""
+        metric = ConcordanceCorrelationCoefficient()
+        pred = torch.randn(8, 3)
+        target = torch.randn(8, 3)
+        metric.update(pred, target)
+
+        metric.preds_list = torch.cat(metric.preds_list, dim=0)
+        metric.targets_list = torch.cat(metric.targets_list, dim=0)
+
+        result = metric.compute()
+        assert result.shape == (3,)
+
+    def test_log_key(self):
+        assert ConcordanceCorrelationCoefficient.log_key == "ccc"
+        assert ConcordanceCorrelationCoefficient.is_per_target is True
+
+
+class TestZeroPenaltyMetric:
+    """ZeroPenaltyMetric — basic tests."""
+
+    def test_all_silent_targets(self):
+        metric = ZeroPenaltyMetric(zero_threshold=0.5)
+        pred = torch.tensor([[0.3, 0.5]])  # [1, 2]
+        target = torch.tensor([[0.1, 0.2]])  # both < 0.5
+        metric.update(pred, target)
+        result = metric.compute()
+        assert pytest.approx(result.item(), abs=1e-5) == 0.4  # mean(0.3, 0.5)
+
+    def test_no_silent_targets(self):
+        metric = ZeroPenaltyMetric(zero_threshold=0.5)
+        pred = torch.tensor([[0.3, 0.5]])
+        target = torch.tensor([[1.0, 2.0]])  # both >= 0.5
+        metric.update(pred, target)
+        result = metric.compute()
+        # count=0, should return 0 (clamped denominator)
+        assert result.item() == 0.0
+
+    def test_log_key(self):
+        assert ZeroPenaltyMetric.log_key == "zero_penalty"
+        assert ZeroPenaltyMetric.is_per_target is False

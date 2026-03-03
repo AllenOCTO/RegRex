@@ -16,7 +16,7 @@ from enhancerdesigner.models.lightning_module import BaseLightningModule
 
 LEARNING_RATE = 1e-4
 
-# Default metrics config matching conf/metrics/enformer.yaml
+# Minimal metrics configs
 _ENFORMER_TRAIN_METRICS = [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"}]
 _ENFORMER_VAL_METRICS = [
     {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
