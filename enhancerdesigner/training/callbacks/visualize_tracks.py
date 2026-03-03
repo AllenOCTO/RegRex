@@ -16,6 +16,7 @@ class VisualizeTracksCallback(L.Callback):
         self.n_samples = n_samples
         self.log_every_n_epochs = log_every_n_epochs
         self.rng = np.random.RandomState(seed)
+        self.skip_visualization = False
 
     def on_validation_epoch_start(self, trainer, pl_module):
         if pl_module.mode == "single-species":
@@ -46,6 +47,11 @@ class VisualizeTracksCallback(L.Callback):
 
         with torch.no_grad():
             predictions = pl_module(batch["seq"].to(pl_module.device))
+
+            # Check if predictions are scalar (sequence length == 1)
+            if predictions.size(1) == 1:
+                self.skip_visualization = True
+                return
 
             # Get targets
             targets = batch["target"]
@@ -88,6 +94,11 @@ class VisualizeTracksCallback(L.Callback):
                 # Get predictions for this species
                 predictions = pl_module(species_batch["seq"].to(pl_module.device))[species]
 
+                # Check if predictions are scalar (sequence length == 1)
+                if predictions.size(1) == 1:
+                    self.skip_visualization = True
+                    return
+
                 # Get targets
                 targets = species_batch["target"]
 
@@ -117,6 +128,10 @@ class VisualizeTracksCallback(L.Callback):
         if trainer.current_epoch % self.log_every_n_epochs != 0:
             return
 
+        # Skip visualization if outputs are scalar
+        if self.skip_visualization:
+            return
+
         if pl_module.mode == "single-species":
             self._log_single_species(trainer, pl_module)
         elif pl_module.mode == "multi-species":
@@ -124,7 +139,7 @@ class VisualizeTracksCallback(L.Callback):
 
     def _log_single_species(self, trainer, pl_module):
         """Log single-species visualizations."""
-        if not self.sample_data:
+        if not self.sample_data or self.skip_visualization:
             return
 
         # Get target_names - from pl_module for finetuning, from pl_module.model for training
@@ -157,6 +172,9 @@ class VisualizeTracksCallback(L.Callback):
 
     def _log_multi_species(self, trainer, pl_module):
         """Log multi-species visualizations."""
+        if self.skip_visualization:
+            return
+
         for species in pl_module.species:
             if not self.sample_data[species]:
                 continue
