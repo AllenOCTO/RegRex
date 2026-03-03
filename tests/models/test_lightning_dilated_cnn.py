@@ -347,6 +347,40 @@ class TestMultiSpeciesSpecific:
         assert "train__corr__human" in logged
         assert "train__corr__mouse" in logged
 
+    def test_multi_species_val_metrics_logged(self, multi_species_config, sample_multi_batch):
+        """Validation metrics should be computed per species at epoch end."""
+        module = BaseLightningModule(**multi_species_config)
+        logged = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+
+        # Simulate a validation epoch: accumulate then compute
+        module.validation_step(sample_multi_batch, 0)
+        module.on_validation_epoch_end()
+
+        # Check per-species val metrics exist
+        assert "val__mae__human" in logged
+        assert "val__mae__mouse" in logged
+        assert "val__corr__human" in logged
+        assert "val__corr__mouse" in logged
+
+    def test_multi_species_train_per_target_keys(self, multi_species_config, sample_multi_batch):
+        """Per-target metrics should include species and target name in key."""
+        # Use the per-target metric for train
+        multi_species_config["train_metrics_config"] = [
+            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget"},
+        ]
+        module = BaseLightningModule(**multi_species_config)
+        logged = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+        module.training_step(sample_multi_batch, 0)
+
+        # Per-target keys include species and target name
+        assert "train__corr__human__human_track_0" in logged
+        assert "train__corr__mouse__mouse_track_0" in logged
+        # Mean keys per species
+        assert "train__corr__human" in logged
+        assert "train__corr__mouse" in logged
+
 
 class TestLossFunctionIntegration:
     @pytest.mark.parametrize(

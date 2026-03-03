@@ -505,3 +505,36 @@ class TestLightningIntegration:
         # Parameters should match
         for p1, p2 in zip(module1.parameters(), module2.parameters(), strict=False):
             assert torch.allclose(p1, p2)
+
+
+class TestMultiSpeciesMetrics:
+    """Test that multi-species mode uses config-driven metrics correctly."""
+
+    def test_multi_species_train_logs_per_species_corr(
+        self, multi_species_config: DictConfig, multi_species_batch: dict
+    ):
+        """Training step should log per-species correlation from metrics config."""
+        module = BaseLightningModule(**multi_species_config)
+        logged = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+        module.training_step(multi_species_batch, 0)
+
+        assert "train__corr__human" in logged
+        assert "train__corr__mouse" in logged
+        # Per-target keys (PearsonCorrPerSamplePerTarget is is_per_target=True)
+        assert "train__corr__human__track1" in logged
+        assert "train__corr__mouse__trackA" in logged
+
+    def test_multi_species_val_metrics_logged(self, multi_species_config: DictConfig, multi_species_batch: dict):
+        """Validation epoch end should log per-species metrics."""
+        module = BaseLightningModule(**multi_species_config)
+        logged = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+
+        module.validation_step(multi_species_batch, 0)
+        module.on_validation_epoch_end()
+
+        assert "val__mae__human" in logged
+        assert "val__mae__mouse" in logged
+        assert "val__corr__human" in logged
+        assert "val__corr__mouse" in logged

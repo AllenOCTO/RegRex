@@ -8,14 +8,16 @@ contain a ``_target_`` key pointing to the model factory function.
 
 Metrics
 -------
-Two separate metric lists are instantiated from config:
+Two separate metric lists are instantiated from config
+(``conf/metrics/<model>.yaml``):
 
 ``train_metrics_config``
-    Scalar-returning metrics logged per step during training.  Typically a
-    single :class:`~enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget`
-    (Enformer, returns ``[C]`` per-target correlations over bin dimension) or
+    Metrics logged per step during training.  Typically a single Pearson
+    correlation variant:
+    :class:`~enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget`
+    for multi-bin models (Enformer) or
     :class:`~enhancerdesigner.training.metrics.PearsonCorrMeanAcrossBatchPerTarget`
-    (DilatedCNN).
+    for scalar-output models (DilatedCNN with GAP).
 
 ``val_metrics_config``
     Full epoch-level metrics logged at the end of every validation epoch.
@@ -23,6 +25,10 @@ Two separate metric lists are instantiated from config:
     produce a ``[C]`` tensor; the module logs both the per-target values
     (``val__corr__{name}``) and the scalar mean (``val__corr``).  All other
     metrics are logged as scalars using their ``log_key`` attribute.
+
+For multi-species runs each species gets its own set of metric instances
+so that accumulation is independent.  Log keys include the species name,
+e.g. ``train__corr__human``, ``val__corr__mouse__track1``.
 """
 
 import copy
@@ -38,10 +44,6 @@ from torch.optim.lr_scheduler import ReduceLROnPlateau
 from enhancerdesigner.training.batch_utils import (
     process_multi_batch,
     process_single_batch,
-)
-from enhancerdesigner.training.metrics import (
-    pearson_correlation_across_batch,
-    pearson_correlation_per_sample_per_celltype,
 )
 from enhancerdesigner.utils.logger import setup_logger
 
@@ -101,10 +103,19 @@ class BaseLightningModule(L.LightningModule):
         # Instantiate loss function
         self.loss_fn = hydra.utils.instantiate(loss_fn_config)
 
-        # Instantiate metrics — both lists share the same update(preds, target, mask)
-        # signature, making them interchangeable.
-        self.train_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in train_metrics_config])
-        self.val_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in val_metrics_config])
+        # Instantiate metrics — all share the same update(preds, target, mask)
+        # signature with [B, L, C] tensors, making them interchangeable.
+        if self.mode in ("multi-species", "cross-species"):
+            # Separate metric instances per species so each accumulates independently.
+            self.train_metrics_per_species = nn.ModuleDict(
+                {sp: nn.ModuleList([hydra.utils.instantiate(m) for m in train_metrics_config]) for sp in self.species}
+            )
+            self.val_metrics_per_species = nn.ModuleDict(
+                {sp: nn.ModuleList([hydra.utils.instantiate(m) for m in val_metrics_config]) for sp in self.species}
+            )
+        else:
+            self.train_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in train_metrics_config])
+            self.val_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in val_metrics_config])
 
     # ------------------------------------------------------------------
     # Forward
@@ -201,6 +212,12 @@ class BaseLightningModule(L.LightningModule):
 
         return loss
 
+    def _target_names_for_species(self, sp: str) -> list[str]:
+        """Return target names for *sp*, handling both dict and list formats."""
+        if isinstance(self.model.target_names, dict):
+            return self.model.target_names[sp]
+        return self.model.target_names
+
     def _multi_species_step(self, batch, prefix: str):
         losses, outputs, targets, masks = process_multi_batch(
             batch, self.model, self.loss_fn, self.device, self.species
@@ -219,60 +236,44 @@ class BaseLightningModule(L.LightningModule):
             )
             total_loss = total_loss + loss_val
 
-            # Choose correlation metric based on output shape
-            is_scalar_output = outputs[sp].shape[1] == 1
-
-            if is_scalar_output:
-                # Correlation across batch: [C]
-                # Note: sync_dist=False because correlation values should not be averaged across GPUs
-                corr = pearson_correlation_across_batch(outputs[sp], targets[sp], masks[sp])
-                names = (
-                    self.model.target_names[sp]
-                    if isinstance(self.model.target_names, dict)
-                    else self.model.target_names
-                )
-                for i, name in enumerate(names):
-                    self.log(
-                        f"{prefix}__corr__{sp}__{name}",
-                        corr[i],
-                        prog_bar=False,
-                        on_step=is_train,
-                        on_epoch=True,
-                        sync_dist=False,  # Don't average correlations across GPUs
-                    )
-                self.log(
-                    f"{prefix}__corr__{sp}",
-                    corr.mean(),
-                    prog_bar=True,
-                    on_step=is_train,
-                    on_epoch=True,
-                    sync_dist=False,  # Don't average correlations across GPUs
-                )
+            if is_train:
+                names = self._target_names_for_species(sp)
+                for metric in self.train_metrics_per_species[sp]:
+                    metric.update(outputs[sp], targets[sp], masks[sp])
+                    value = metric.compute()
+                    metric.reset()
+                    log_key = getattr(metric, "log_key", type(metric).__name__.lower())
+                    if getattr(metric, "is_per_target", False):
+                        if isinstance(names, list):
+                            for i, name in enumerate(names):
+                                self.log(
+                                    f"train__{log_key}__{sp}__{name}",
+                                    value[i],
+                                    prog_bar=False,
+                                    on_step=True,
+                                    on_epoch=True,
+                                    sync_dist=True,
+                                )
+                        self.log(
+                            f"train__{log_key}__{sp}",
+                            value.mean(),
+                            prog_bar=True,
+                            on_step=True,
+                            on_epoch=True,
+                            sync_dist=True,
+                        )
+                    else:
+                        self.log(
+                            f"train__{log_key}__{sp}",
+                            value,
+                            prog_bar=True,
+                            on_step=True,
+                            on_epoch=True,
+                            sync_dist=True,
+                        )
             else:
-                # Correlation per sample: [B, C]
-                corr = pearson_correlation_per_sample_per_celltype(outputs[sp], targets[sp], masks[sp])
-                names = (
-                    self.model.target_names[sp]
-                    if isinstance(self.model.target_names, dict)
-                    else self.model.target_names
-                )
-                for i, name in enumerate(names):
-                    self.log(
-                        f"{prefix}__corr__{sp}__{name}",
-                        corr[:, i].mean(),
-                        prog_bar=False,
-                        on_step=is_train,
-                        on_epoch=True,
-                        sync_dist=True,
-                    )
-                self.log(
-                    f"{prefix}__corr__{sp}",
-                    corr.mean(),
-                    prog_bar=True,
-                    on_step=is_train,
-                    on_epoch=True,
-                    sync_dist=True,
-                )
+                for metric in self.val_metrics_per_species[sp]:
+                    metric.update(outputs[sp], targets[sp], masks[sp])
 
         avg_loss = total_loss / len(losses)
         self.log(
@@ -289,39 +290,43 @@ class BaseLightningModule(L.LightningModule):
     # Epoch-end hooks
     # ------------------------------------------------------------------
 
-    def on_validation_epoch_end(self) -> None:
-        """Compute and log all validation metrics accumulated during the epoch.
+    def _compute_and_log_metrics(
+        self,
+        metrics: nn.ModuleList,
+        names: list[str],
+        prefix: str,
+        sp: str | None = None,
+    ) -> None:
+        """Compute, log, and reset all metrics in *metrics*.
 
-        Metrics whose ``is_per_target`` attribute is ``True`` return a ``[C]``
-        tensor; the module logs per-target values (``val__corr__{name}``) and
-        the scalar mean (``val__corr``).  All other metrics are logged as
-        scalars keyed by their ``log_key`` attribute.
+        Shared helper used by :meth:`on_validation_epoch_end`.
+
+        Args:
+            metrics: ``nn.ModuleList`` of TorchMetrics.
+            names: Target names for per-target logging.
+            prefix: Logging prefix (``"val"``).
+            sp: Optional species name inserted into the log key for
+                multi-species runs.
         """
-        if self.mode != "single-species":
-            # Multi-species metrics not yet handled here — logged inline.
-            return
-
-        names = self.model.target_names
-
-        for metric in self.val_metrics:
+        for metric in metrics:
             result = metric.compute()
             metric.reset()
 
             log_key = getattr(metric, "log_key", type(metric).__name__.lower())
+            base = f"{prefix}__{log_key}__{sp}" if sp else f"{prefix}__{log_key}"
 
             if getattr(metric, "is_per_target", False):
-                # result is [C] — log per-target and the mean
                 if isinstance(names, list):
                     for i, name in enumerate(names):
                         self.log(
-                            f"val__{log_key}__{name}",
+                            f"{base}__{name}",
                             result[i],
                             prog_bar=False,
                             on_epoch=True,
                             sync_dist=True,
                         )
                 self.log(
-                    f"val__{log_key}",
+                    base,
                     result.mean(),
                     prog_bar=True,
                     on_epoch=True,
@@ -329,12 +334,30 @@ class BaseLightningModule(L.LightningModule):
                 )
             else:
                 self.log(
-                    f"val__{log_key}",
+                    base,
                     result,
                     prog_bar=False,
                     on_epoch=True,
                     sync_dist=True,
                 )
+
+    def on_validation_epoch_end(self) -> None:
+        """Compute and log all validation metrics accumulated during the epoch.
+
+        Metrics whose ``is_per_target`` attribute is ``True`` return a ``[C]``
+        tensor; the module logs per-target values and the scalar mean.  All
+        other metrics are logged as scalars keyed by their ``log_key``.
+
+        For multi-species runs each species gets its own set of metrics,
+        with the species name embedded in the log key
+        (e.g. ``val__corr__human__track1``).
+        """
+        if self.mode == "single-species":
+            self._compute_and_log_metrics(self.val_metrics, self.model.target_names, prefix="val")
+        else:
+            for sp in self.species:
+                names = self._target_names_for_species(sp)
+                self._compute_and_log_metrics(self.val_metrics_per_species[sp], names, prefix="val", sp=sp)
 
     # ------------------------------------------------------------------
     # Optimizer / scheduler
