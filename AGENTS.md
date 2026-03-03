@@ -9,7 +9,7 @@ Scientific goals include:
 * Documenting cis-regulatory elements specific to different cell types and conditions
 * Designing synthetic enhancers that have cell type specific activity
 * General framework for interpreting s2f models, focusing on sequence features that drive predictions
-* Multiple model architectures: CNNs, transformer-based models (Enformer, Borzoi, etc.), and generative models (LEDIDI, Diffusion, etc.)
+* Multiple model architectures: CNNs, transformer-based models (Enformer, Borzoi, etc.), and generative models (Ledidi, Diffusion, etc.)
 
 ## Key technical goals
 
@@ -34,7 +34,7 @@ enhancerdesigner/
   models/        # Model architectures (Enformer)
   data/          # Data loading, preprocessing, sequence providers
   training/      # Callbacks, schedulers, metrics, batch utilities
-  generating/    # atm LEDIDI sequence generation and samplers but will be expanded to other generation methods
+  generating/    # atm Ledidi sequence generation and samplers but will be expanded to other generation methods
   utils/         # Logger, sequence encoding, versioning
 conf/            # Experiment configs (YAML, Hydra)
 tests/           # Mirrors enhancerdesigner/ structure
@@ -54,11 +54,12 @@ tutorials/       # jupyter notebooks showcasing how to use the codebase, they ju
 * Configs are the single source of truth for experiment parameters. No magic numbers in code.
 * W&B metric keys use double underscores to separate groups: `train__loss`, `eval__corr__{track_name}`.
 * Use the project logger (`enhancerdesigner.utils.logger.setup_logger`), never `print`.
-* Every function addition or modification must include unit tests.
+* Every function addition or modification must include unit tests and documentation - both docstrings and, if relevant, updates to the docs site.
 
 ## Gotchas
 
 * Whenever handling of models in training or finetuning changes, we need to carefully think whether checkpoints are still compatible. We should version checkpoints and include model architecture info in the checkpoint metadata. It is acceptable to make breaking changes, especially when fixing bugs, but we should make a note of it in the release notes and update the checkpoint version accordingly.
+* Do not treat tests coverage failure as failures when running partial tests. If you are working on a specific module, run tests for that module only and ignore coverage failures for the rest of the codebase.
 
 ## How to run
 
