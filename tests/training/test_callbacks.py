@@ -3,7 +3,6 @@
 from unittest.mock import MagicMock
 
 import lightning as L
-import pytest
 import torch
 
 from enhancerdesigner.training.callbacks.visualize_tracks import VisualizeTracksCallback
