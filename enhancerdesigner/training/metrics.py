@@ -236,7 +236,16 @@ class PearsonCorrPerSamplePerTarget(torchmetrics.Metric):
         self.corrs.append(corr)
 
     def compute(self) -> torch.Tensor:
-        all_corrs = torch.cat(self.corrs, dim=0)  # [N, C]
+        # After DDP sync dist_reduce_fx="cat" may have already
+        # concatenated the list into a single Tensor.
+        if isinstance(self.corrs, torch.Tensor):
+            all_corrs = self.corrs
+        elif len(self.corrs) == 0:
+            return torch.tensor(0.0, device=self.device)
+        else:
+            all_corrs = torch.cat(self.corrs, dim=0)
+        if all_corrs.numel() == 0:
+            return torch.tensor(0.0, device=self.device)
         return all_corrs.mean(dim=0)  # [C]
 
 
@@ -280,9 +289,25 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
         self.preds_list.append(preds)
         self.targets_list.append(target)
 
+    @staticmethod
+    def _cat_state(state: list[torch.Tensor] | torch.Tensor) -> torch.Tensor | None:
+        """Safely concatenate a list-or-Tensor state.
+
+        After DDP sync with ``dist_reduce_fx="cat"`` TorchMetrics may
+        reduce the list into a single Tensor.  This helper handles both
+        representations and returns ``None`` when the state is empty.
+        """
+        if isinstance(state, torch.Tensor):
+            return state if state.numel() > 0 else None
+        if len(state) == 0:
+            return None
+        return torch.cat(state, dim=0)
+
     def compute(self) -> torch.Tensor:
-        all_preds = torch.cat(self.preds_list, dim=0)  # [N, C]
-        all_targets = torch.cat(self.targets_list, dim=0)  # [N, C]
+        all_preds = self._cat_state(self.preds_list)
+        all_targets = self._cat_state(self.targets_list)
+        if all_preds is None or all_targets is None:
+            return torch.tensor(0.0, device=self.device)
 
         pred_mean = all_preds.mean(dim=0, keepdim=True)  # [1, C]
         target_mean = all_targets.mean(dim=0, keepdim=True)  # [1, C]
@@ -500,9 +525,20 @@ class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
         self.preds_list.append(preds)
         self.targets_list.append(target)
 
+    @staticmethod
+    def _cat_state(state: list[torch.Tensor] | torch.Tensor) -> torch.Tensor | None:
+        """Safely concatenate a list-or-Tensor state (DDP-safe)."""
+        if isinstance(state, torch.Tensor):
+            return state if state.numel() > 0 else None
+        if len(state) == 0:
+            return None
+        return torch.cat(state, dim=0)
+
     def compute(self) -> torch.Tensor:
-        all_preds = torch.cat(self.preds_list, dim=0)  # [N, C]
-        all_targets = torch.cat(self.targets_list, dim=0)  # [N, C]
+        all_preds = self._cat_state(self.preds_list)
+        all_targets = self._cat_state(self.targets_list)
+        if all_preds is None or all_targets is None:
+            return torch.tensor(0.0, device=self.device)
 
         pred_mean = all_preds.mean(dim=0)  # [C]
         target_mean = all_targets.mean(dim=0)  # [C]
