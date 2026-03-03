@@ -31,7 +31,10 @@ class CosineMSELogLoss(nn.Module):
         log_y_true = torch.log(1 + self.multiplier * y_true)
 
         mse_loss = (log_y_pred - log_y_true).pow(2).mean()
-        weight = mse_loss.abs().clamp(1.0, self.max_weight)
+        abs_mse = mse_loss.abs()
+        lower_bound = min(1.0, self.max_weight)
+        upper_bound = max(1.0, self.max_weight)
+        weight = abs_mse.clamp(min=lower_bound, max=upper_bound)
 
         cosine_loss = -(y_true_norm * y_pred_norm).sum(dim=-1).mean()
 
