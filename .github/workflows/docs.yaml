@@ -45,6 +45,8 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
       - name: Build documentation
+        env:
+          MKDOCS_GIT_COMMITTERS_APIKEY: ${{ secrets.MKDOCS_GITHUB_TOKEN }}
         run: |
           uv run mkdocs build --verbose
 
