@@ -52,7 +52,7 @@ enhancerdesigner/
   models/        # Model architectures (Enformer, DilatedCNN)
   data/          # Data loading, preprocessing, sequence providers
   training/      # Callbacks, schedulers, metrics
-  generating/    # LEDIDI sequence generation
+  generating/    # Ledidi sequence generation
   losses/        # Loss functions
   utils/         # Logger, sequence encoding, versioning
 conf/            # Hydra configs (YAML)

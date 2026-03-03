@@ -1,0 +1,146 @@
+# Training
+
+!!! tldr
+    ```bash
+    uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5 name=test
+    ```
+
+## How training works
+
+`enhancerdesigner/train.py` uses Hydra to assemble a training pipeline:
+
+1. Instantiates a data module (zarr dataset + dataloaders)
+2. Builds a model via `BaseLightningModule` (wraps any `BaseModel` architecture)
+3. Sets up callbacks (checkpointing, early stopping, LR monitoring, visualizations)
+4. Trains with PyTorch Lightning
+
+All parameters come from `conf/config_train.yaml` and its referenced config groups.
+
+## Basic training
+
+### Enformer (default)
+
+```bash
+uv run python enhancerdesigner/train.py \
+    data=single_species_toy \
+    trainer.max_epochs=5 \
+    name=enformer_test
+```
+
+### DilatedCNN
+
+```bash
+uv run python enhancerdesigner/train.py \
+    model=dilated_cnn \
+    data=single_species_toy \
+    trainer.max_epochs=5 \
+    scheduler=linear_warmup_linear_decay \
+    name=dilated_cnn_test
+```
+
+## Key configuration options
+
+### Model
+
+| Override | Description |
+|----------|-------------|
+| `model=enformer` | Enformer architecture (196,608 bp input, 896 output bins) |
+| `model=dilated_cnn` | Dilated CNN (2,114 bp input, GAP pooling, 1 output bin) |
+
+### Data
+
+| Override | Description |
+|----------|-------------|
+| `data=single_species` | Full single-species dataset |
+| `data=single_species_toy` | Small dataset (chr20-22) for testing |
+| `data=multi_species` | Multi-species with orthology splits |
+| `data.batch_size=N` | Override batch size |
+
+### Training parameters
+
+| Override | Description | Default |
+|----------|-------------|---------|
+| `trainer.max_epochs=N` | Number of epochs | config-dependent |
+| `trainer.devices=N` | Number of GPUs | auto |
+| `trainer.accelerator=cpu` | Force CPU | auto |
+| `learning_rate=3e-4` | Learning rate | `1e-4` |
+| `seed=42` | Random seed | `2137` |
+
+### Scheduler
+
+| Override | Description |
+|----------|-------------|
+| `scheduler=warmup` | Linear warmup + constant (default) |
+| `scheduler=linear_warmup_linear_decay` | Linear warmup + linear decay |
+| `scheduler=linear_warmup_cosine` | Linear warmup + cosine decay |
+
+## Multi-species training
+
+```bash
+uv run python enhancerdesigner/train.py \
+    data=multi_species \
+    trainer.max_epochs=20 \
+    name=multi_species_run
+```
+
+Multi-species mode trains a shared encoder with species-specific output heads. The data module handles orthology-aware train/val/test splits.
+
+## Resume from checkpoint
+
+```bash
+uv run python enhancerdesigner/train.py \
+    data=single_species \
+    resume_from_checkpoint=/path/to/checkpoint.ckpt \
+    name=resumed_run
+```
+
+## Multi-GPU training
+
+Lightning automatically uses all available GPUs. To control GPU count:
+
+```bash
+uv run python enhancerdesigner/train.py \
+    data=single_species \
+    trainer.devices=2 \
+    name=multi_gpu_run
+```
+
+## Outputs
+
+Training creates a run directory under `hydraruns/<name>/<species>/<timestamp>/` containing:
+
+- `checkpoints/` — model checkpoints (best + last)
+- `.hydra/` — resolved config and overrides
+- W&B logs (if logger is configured)
+
+## Callbacks
+
+Default callbacks (configured in `conf/config_train.yaml`):
+
+| Callback | Purpose |
+|----------|---------|
+| `lr_monitor` | Logs learning rate to W&B |
+| `checkpoint` | Saves best and last checkpoints |
+| `early_stopping` | Stops training when validation loss plateaus |
+| `correlation_heatmap` | Logs per-track correlation heatmaps |
+| `visualize_tracks` | Plots predicted vs actual tracks |
+
+Disable a callback by setting it to null:
+
+```bash
+uv run python enhancerdesigner/train.py callbacks.early_stopping=null
+```
+
+## W&B logging
+
+Metrics are logged with double-underscore grouping:
+
+- `train__loss`, `val__loss`, `test__loss`
+- `val__corr`, `test__corr` (mean Pearson correlation)
+- `val__corr__<track_name>` (per-track correlation)
+
+To disable W&B:
+
+```bash
+uv run python enhancerdesigner/train.py logger=null
+```

@@ -1,0 +1,128 @@
+# Sequence generation
+
+!!! tldr
+    ```bash
+    uv run python enhancerdesigner/generate.py \
+        generator=ledidi_example \
+        model=enformer_pretrained \
+        loss@generator.ledidi_params.output_loss=poisson \
+        name=my_design
+    ```
+
+## How generation works
+
+Generation uses [Ledidi](https://github.com/jmschrei/ledidi) to optimize DNA sequences.
+
+The workflow:
+
+1. A **sequence provider** generates an initial sequence (random, from file, or from a genomic region)
+2. The sequence is padded to the model's input length (e.g., 196,608 bp for Enformer)
+3. Ledidi iteratively modifies the design region to push the model's predictions toward target values
+4. Optimized sequences and history are saved
+
+```console
+Sequence Provider → Padding → Oracle (Model) → Ledidi Optimization → Designed Sequences
+```
+
+## Basic usage
+
+Design a 256 bp sequence that maximizes DNASE in HepG2 and minimizes it in HCT116:
+
+```bash
+uv run python enhancerdesigner/generate.py \
+    generator=ledidi_example \
+    model=enformer_pretrained \
+    loss@generator.ledidi_params.output_loss=poisson \
+    name=hepg2_high_hct116_low
+```
+
+## Target tracks
+
+The example config (`conf/generator/ledidi_example.yaml`) targets two DNASE tracks. You can design for any of Enformer's 5,313 human output tracks:
+
+```bash
+uv run python enhancerdesigner/generate.py \
+    generator=ledidi_example \
+    model=enformer_pretrained \
+    loss@generator.ledidi_params.output_loss=poisson \
+    "++generator.target_config.track_targets={DNASE\:K562__ENCFF413AHU: 4.0, DNASE\:GM12878__ENCFF915DFR: 0.0}" \
+    name=k562_high_gm12878_low
+```
+
+Target values are the desired model predictions for each track. Tracks not listed are ignored (`sparsity_mode: ignore`).
+
+## Key parameters
+
+### Ledidi optimization
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `generator.ledidi_params.max_iter` | Max optimization steps | `2000` |
+| `generator.ledidi_params.lr` | Learning rate | `0.1` |
+| `generator.ledidi_params.n_samples` | Sequences sampled per repeat | `10` |
+| `generator.ledidi_params.batch_size` | Batch size | `4` |
+| `generator.ledidi_params.early_stopping_iter` | Stop if no improvement for N steps | `500` |
+| `generator.ledidi_params.min_improvement` | Minimum loss improvement threshold | `1e-4` |
+
+### Target configuration
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `generator.target_config.track_targets` | Dict of track name → target value | *(config-dependent)* |
+| `generator.target_config.reduce` | How to reduce across output bins | `mean` |
+| `generator.target_config.padding_mode` | Padding for short sequences | `random` |
+| `generator.target_config.sparsity_mode` | How to handle unlisted tracks | `ignore` |
+
+## Sequence providers
+
+Control the starting sequence with the `data` config group:
+
+| Config | Description |
+|--------|-------------|
+| `data=generate/random` | Random DNA sequence (default) |
+| Custom FASTA config | Load from a FASTA file |
+| Custom genomic region config | Extract from reference genome + BED coordinates |
+
+Sequence providers are defined in `enhancerdesigner.data.sequences`. See the [Data API reference](../api/data.md) for details.
+
+## Using a custom model
+
+### From a training checkpoint
+
+```bash
+uv run python enhancerdesigner/generate.py \
+    generator=ledidi_example \
+    model=enformer_from_checkpoint \
+    model.checkpoint_path=/path/to/checkpoint.ckpt \
+    loss@generator.ledidi_params.output_loss=poisson \
+    name=custom_model_generation
+```
+
+### Pretrained Enformer (default)
+
+```bash
+uv run python enhancerdesigner/generate.py \
+    generator=ledidi_example \
+    model=enformer_pretrained \
+    loss@generator.ledidi_params.output_loss=poisson \
+    name=pretrained_generation
+```
+
+## Outputs
+
+Results are saved to `hydraruns/<name>/generated_sequences/`:
+
+- Designed sequences (FASTA format)
+- Optimization history (loss curves, sequence stats)
+- W&B logs (if logger is configured)
+
+## Architecture details
+
+The generation pipeline uses these components:
+
+- **`LedidiGenerator`** — orchestrates the workflow: sequence provider → oracle → Ledidi → results
+- **`DesignOracle`** — wraps any `BaseModel` and delegates to `model.predict_on_design()` for padding + inference
+- **`LedidiWithCallback`** — extends Ledidi with callback support and configurable early stopping
+- **`LoggingWrapper`** — optional wrapper for real-time W&B logging during optimization
+
+All are defined in `enhancerdesigner.generating.generator`.
