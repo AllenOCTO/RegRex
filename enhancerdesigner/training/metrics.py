@@ -185,6 +185,9 @@ class PearsonCorrMeanPerTarget(torchmetrics.Metric):
     log_key: str = "corr"
     is_per_target: bool = False
 
+    corr_sum: torch.Tensor
+    count: torch.Tensor
+
     def __init__(self) -> None:
         super().__init__()
         self.add_state("corr_sum", default=torch.tensor(0.0), dist_reduce_fx="sum")
@@ -222,6 +225,8 @@ class PearsonCorrPerSamplePerTarget(torchmetrics.Metric):
     log_key: str = "corr"
     is_per_target: bool = True
 
+    corrs: list[torch.Tensor]
+
     def __init__(self) -> None:
         super().__init__()
         self.add_state("corrs", default=[], dist_reduce_fx="cat")
@@ -258,6 +263,9 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
     full_state_update: bool = True
     log_key: str = "corr"
     is_per_target: bool = True
+
+    preds_list: list[torch.Tensor]
+    targets_list: list[torch.Tensor]
 
     def __init__(self) -> None:
         super().__init__()
@@ -330,6 +338,9 @@ class MaskedMeanAbsoluteError(torchmetrics.Metric):
     log_key: str = "mae"
     is_per_target: bool = False
 
+    sum_abs_error: torch.Tensor
+    count: torch.Tensor
+
     def __init__(self) -> None:
         super().__init__()
         self.add_state("sum_abs_error", default=torch.tensor(0.0), dist_reduce_fx="sum")
@@ -369,6 +380,9 @@ class MaskedMeanSquaredError(torchmetrics.Metric):
     full_state_update: bool = True
     log_key: str = "mse"
     is_per_target: bool = False
+
+    sum_sq_error: torch.Tensor
+    count: torch.Tensor
 
     def __init__(self) -> None:
         super().__init__()
@@ -410,6 +424,9 @@ class MaskedCosineSimilarity(torchmetrics.Metric):
     full_state_update: bool = True
     log_key: str = "cosine"
     is_per_target: bool = False
+
+    sum_cosine: torch.Tensor
+    count: torch.Tensor
 
     def __init__(self) -> None:
         super().__init__()
@@ -466,6 +483,9 @@ class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
     full_state_update: bool = True
     log_key: str = "ccc"
     is_per_target: bool = True
+
+    preds_list: list[torch.Tensor]
+    targets_list: list[torch.Tensor]
 
     def __init__(self) -> None:
         super().__init__()
@@ -526,6 +546,9 @@ class ZeroPenaltyMetric(torchmetrics.Metric):
     full_state_update: bool = True
     log_key: str = "zero_penalty"
     is_per_target: bool = False
+
+    sum_pred: torch.Tensor
+    count: torch.Tensor
 
     def __init__(self, zero_threshold: float = 0.5) -> None:
         super().__init__()

@@ -32,7 +32,7 @@ e.g. ``train__corr__human``, ``val__corr__mouse__track1``.
 """
 
 import copy
-from typing import Literal
+from typing import Literal, cast
 
 import hydra
 import lightning as L
@@ -171,10 +171,11 @@ class BaseLightningModule(L.LightningModule):
             # relying on Lightning's metric-object logging, which interacts poorly with
             # on_step=True and nn.ModuleList-housed metrics.
             names = self.model.target_names
+            # ModuleList.__iter__ yields Module; actual items are torchmetrics.Metric.
             for metric in self.train_metrics:
-                metric.update(output, target, mask)
-                value = metric.compute()
-                metric.reset()
+                metric.update(output, target, mask)  # type: ignore[operator]
+                value = metric.compute()  # type: ignore[operator]
+                metric.reset()  # type: ignore[operator]
                 log_key = getattr(metric, "log_key", type(metric).__name__.lower())
                 if getattr(metric, "is_per_target", False):
                     # value is [C] — log per-target and mean
@@ -208,7 +209,7 @@ class BaseLightningModule(L.LightningModule):
         else:
             # Accumulate val metrics — logged at epoch end in on_validation_epoch_end.
             for metric in self.val_metrics:
-                metric.update(output, target, mask)
+                metric.update(output, target, mask)  # type: ignore[operator]
 
         return loss
 
@@ -238,10 +239,10 @@ class BaseLightningModule(L.LightningModule):
 
             if is_train:
                 names = self._target_names_for_species(sp)
-                for metric in self.train_metrics_per_species[sp]:
-                    metric.update(outputs[sp], targets[sp], masks[sp])
-                    value = metric.compute()
-                    metric.reset()
+                for metric in cast(nn.ModuleList, self.train_metrics_per_species[sp]):
+                    metric.update(outputs[sp], targets[sp], masks[sp])  # type: ignore[operator]
+                    value = metric.compute()  # type: ignore[operator]
+                    metric.reset()  # type: ignore[operator]
                     log_key = getattr(metric, "log_key", type(metric).__name__.lower())
                     if getattr(metric, "is_per_target", False):
                         if isinstance(names, list):
@@ -272,8 +273,8 @@ class BaseLightningModule(L.LightningModule):
                             sync_dist=True,
                         )
             else:
-                for metric in self.val_metrics_per_species[sp]:
-                    metric.update(outputs[sp], targets[sp], masks[sp])
+                for metric in cast(nn.ModuleList, self.val_metrics_per_species[sp]):
+                    metric.update(outputs[sp], targets[sp], masks[sp])  # type: ignore[operator]
 
         avg_loss = total_loss / len(losses)
         self.log(
@@ -309,8 +310,8 @@ class BaseLightningModule(L.LightningModule):
                 multi-species runs.
         """
         for metric in metrics:
-            result = metric.compute()
-            metric.reset()
+            result = metric.compute()  # type: ignore[operator]
+            metric.reset()  # type: ignore[operator]
 
             log_key = getattr(metric, "log_key", type(metric).__name__.lower())
             base = f"{prefix}__{log_key}__{sp}" if sp else f"{prefix}__{log_key}"
@@ -357,7 +358,9 @@ class BaseLightningModule(L.LightningModule):
         else:
             for sp in self.species:
                 names = self._target_names_for_species(sp)
-                self._compute_and_log_metrics(self.val_metrics_per_species[sp], names, prefix="val", sp=sp)
+                self._compute_and_log_metrics(
+                    cast(nn.ModuleList, self.val_metrics_per_species[sp]), names, prefix="val", sp=sp
+                )
 
     # ------------------------------------------------------------------
     # Optimizer / scheduler
