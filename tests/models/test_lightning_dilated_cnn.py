@@ -22,7 +22,7 @@ class MockDilatedCNN(torch.nn.Module):
 
     def __init__(self, *, target_names, num_classes, **_kwargs):
         super().__init__()
-        self._target_names = target_names if isinstance(target_names, list) else list(target_names)
+        self._target_names = target_names
         self.dummy_param = torch.nn.Parameter(torch.randn(1))
         self._num_classes = num_classes
 
