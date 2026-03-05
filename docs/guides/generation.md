@@ -80,10 +80,23 @@ Control the starting sequence with the `data` config group:
 | Config | Description |
 |--------|-------------|
 | `data=generate/random` | Random DNA sequence (default) |
-| Custom FASTA config | Load from a FASTA file |
-| Custom genomic region config | Extract from reference genome + BED coordinates |
+| `data=generate/fasta` | Load from a FASTA file |
+| `data=generate/region`| Extract from reference genome + BED coordinates |
 
 Sequence providers are defined in `enhancerdesigner.data.sequences`. See the [Data API reference](../api/data.md) for details.
+
+### Sequence from a fasta file
+
+```bash
+uv run python enhancerdesigner/generate.py \
+    generator=ledidi_example \
+    model=enformer_pretrained \
+    data=generate/fasta \
+    data.file_path=/path/to/sequence.fa \
+    loss@generator.ledidi_params.output_loss=poisson \
+    "++generator.target_config.track_targets={DNASE\:K562__ENCFF413AHU: 4.0, DNASE\:GM12878__ENCFF915DFR: 0.0}" \
+    name=k562_high_gm12878_low
+```
 
 ## Using a custom model
 
