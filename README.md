@@ -4,6 +4,64 @@
 
 Codebase for designing enhancer sequences and continuously improving models through experimental validation using a lab-in-the-loop approach.
 
+## Package Overview
+
+```mermaid
+flowchart TB
+    subgraph RawData["Raw Genomic Data"]
+        direction LR
+        FASTA["🧬 FASTA\nGenome"]
+        BED["📍 BED\nRegions"]
+        BigWig["📈 BigWig\nSignals"]
+    end
+
+    subgraph DataPrep["enhancerdesigner.data"]
+        Zarr["Zarr Dataset\nzarr_build.py"]
+        DataModule["EnformerDataModule\nlightning_datamodule.py"]
+    end
+
+    subgraph ModelTraining["enhancerdesigner.models + training"]
+        direction LR
+        subgraph mdls["models"]
+            Enformer["Enformer"]
+            DilatedCNN["DilatedCNN"]
+        end
+        subgraph tr["training"]
+            Trainer["Lightning Trainer\n+ Hydra Config"]
+            WandB["W&B\nLogger"]
+            Callbacks["Callbacks\n(Metrics, Checkpoints)"]
+        end
+    end
+
+    Checkpoint(["💾 Checkpoint"])
+
+    subgraph Generation["enhancerdesigner.generating"]
+        direction LR
+        SeedSeqs["Seed Sequences\n(Random / FASTA / Genomic)"]
+        LEDIDI["LEDIDI\nOptimizer"]
+    end
+
+    DesignedSeqs(["🔬 Optimized\nEnhancers"])
+
+    FASTA & BED & BigWig --> Zarr
+    Zarr --> DataModule
+    DataModule --> Trainer
+    Enformer & DilatedCNN --> Trainer
+    Trainer --> WandB
+    Trainer --> Callbacks --> Checkpoint
+    Checkpoint -->|"Oracle Model"| LEDIDI
+    SeedSeqs --> LEDIDI
+    LEDIDI --> DesignedSeqs
+```
+
+| Module | Responsibility |
+|--------|---------------|
+| `enhancerdesigner.data` | Build Zarr datasets from FASTA/BED/BigWig; DataModule for Lightning |
+| `enhancerdesigner.models` | Enformer and DilatedCNN architectures; Lightning wrapper |
+| `enhancerdesigner.training` | Metrics, callbacks (checkpointing, visualizations), LR schedulers |
+| `enhancerdesigner.generating` | LEDIDI sequence optimizer; sequence provider utilities |
+| `enhancerdesigner.utils` | Sequence encoding, logging, track visualization, versioning |
+
 ## Installing the environment
 
 > [!NOTE]
