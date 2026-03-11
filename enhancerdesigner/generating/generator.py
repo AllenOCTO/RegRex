@@ -400,14 +400,60 @@ class DesignOracle(torch.nn.Module):
         )
 
 
+class MultiModelDesignOracle(torch.nn.Module):
+    """Wraps multiple :class:`DesignOracle` instances, concatenating their outputs.
+
+    Mirrors the behaviour of ``ledidi.DesignWrapper`` but operates on
+    :class:`DesignOracle` objects so that each constituent model retains its own
+    padding, species, and track-reduction configuration.
+
+    The outputs of every oracle are concatenated along the last dimension, so
+    if two oracles each return ``(B, k)`` tensors the result is ``(B, 2k)``.
+    This concatenated tensor is then compared against a combined target
+    ``y_bar`` built by concatenating the per-model targets in the same order.
+
+
+    Parameters
+    ----------
+    oracles:
+        A sequence of :class:`DesignOracle` instances, one per model.
+    """
+
+    def __init__(self, oracles: list[DesignOracle]):
+        super().__init__()
+        self.oracles = torch.nn.ModuleList(oracles)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Forward pass: concatenate oracle outputs along the last dimension.
+
+        Args:
+            x: ``(B, 4, design_length)`` — channels-first one-hot sequence.
+
+        Returns:
+            ``(B, sum_of_n_tracks)`` — predictions from all oracles concatenated.
+        """
+        return torch.cat([oracle(x) for oracle in self.oracles], dim=-1)
+
+
 class LedidiGenerator:
-    """Generator that optimizes SHORT sequences with Enformer oracle."""
+    """Generator that optimizes SHORT sequences with one or more oracle models.
+
+    When a list of models (and optionally a list of matching
+    ``target_config`` dicts) is provided, the generator builds a
+    :class:`MultiModelDesignOracle` that concatenates predictions from every
+    model before computing the Ledidi loss.  This mirrors the behaviour of
+    ``ledidi.DesignWrapper`` while preserving each model's individual padding,
+    species, and track-reduction settings.
+
+    A single model can still be supplied, in which case behaviour is identical
+    to the previous single-model API.
+    """
 
     def __init__(
         self,
-        model: BaseModel,
+        model: BaseModel | list[BaseModel],
         sequence_provider,
-        target_config: dict,
+        target_config: dict | list[dict],
         ledidi_params: dict | None = None,
         logging_config: dict | None = None,
         output_path: str = "generated_sequences",
@@ -422,27 +468,44 @@ class LedidiGenerator:
         self.log_all_predictions = log_all_predictions
 
         logger.debug("Initialized LedidiGenerator")
-        self.model.eval()
+        if isinstance(model, list):
+            for m in model:
+                m.eval()
+        else:
+            model.eval()
 
-    def _prepare_target_from_names(self, device: torch.device) -> tuple[list[int], torch.Tensor, dict]:
+    def _prepare_target_from_names(
+        self,
+        device: torch.device,
+        model: BaseModel | None = None,
+        config: dict | None = None,
+    ) -> tuple[list[int], torch.Tensor, dict]:
         """
         Prepare target configuration using track names.
+
+        Args:
+            device: Target device for tensors.
+            model: Model to use. Defaults to ``self.model`` (single-model case).
+            config: Target config dict. Defaults to ``self.target_config``.
 
         Returns:
             Tuple of (target_tracks, y_bar, metadata)
         """
+        model = model if model is not None else self.model  # type: ignore[assignment]
+        config = config if config is not None else self.target_config  # type: ignore[assignment]
+
         # Get model's track names
-        if not hasattr(self.model, "target_names"):
+        if not hasattr(model, "target_names"):
             raise ValueError(
                 "Model does not have 'target_names' attribute. "
                 "Track name-based configuration requires models trained with lightning "
                 "or manually configured with target names."
             )
 
-        all_track_names = self.model.target_names
+        all_track_names = model.target_names  # type: ignore[union-attr]
         if isinstance(all_track_names, dict):
             # Multi-species model - use specified species
-            species = self.target_config.get("species", "human")
+            species = config.get("species", "human")
             if species not in all_track_names:
                 raise ValueError(f"Species '{species}' not found in model. Available: {list(all_track_names.keys())}")
             all_track_names = all_track_names[species]
@@ -450,16 +513,16 @@ class LedidiGenerator:
         logger.info(f"Model has {len(all_track_names)} tracks")
 
         # Get track specification
-        track_targets = self.target_config.get("track_targets", {})
+        track_targets = config.get("track_targets", {})
         if not track_targets:
             raise ValueError(
                 "track_targets not specified in target_config. Expected dict mapping track names to target values."
             )
 
         # Get sparsity settings
-        sparsity_mode = self.target_config.get("sparsity_mode", "ignore")
-        default_value = self.target_config.get("default_value", 0.0)
-        fuzzy_match = self.target_config.get("fuzzy_match", True)
+        sparsity_mode = config.get("sparsity_mode", "ignore")
+        default_value = config.get("default_value", 0.0)
+        fuzzy_match = config.get("fuzzy_match", True)
 
         # Create target vector
         assert isinstance(all_track_names, list)
@@ -486,18 +549,28 @@ class LedidiGenerator:
 
         return target_tracks, y_bar, metadata
 
-    def _prepare_target_from_indices(self, device: torch.device) -> tuple[list[int], torch.Tensor, dict]:
+    def _prepare_target_from_indices(
+        self,
+        device: torch.device,
+        config: dict | None = None,
+    ) -> tuple[list[int], torch.Tensor, dict]:
         """
         Prepare target configuration using legacy track indices.
+
+        Args:
+            device: Target device for tensors.
+            config: Target config dict. Defaults to ``self.target_config``.
 
         Returns:
             Tuple of (target_tracks, y_bar, metadata)
         """
-        target_tracks = self.target_config.get("tracks")
+        config = config if config is not None else self.target_config  # type: ignore[assignment]
+
+        target_tracks = config.get("tracks")
         if target_tracks is None:
             raise ValueError("'tracks' not specified in target_config")
 
-        signals = self.target_config.get("signals")
+        signals = config.get("signals")
         if signals is None:
             raise ValueError("'signals' not specified in target_config")
 
@@ -527,8 +600,28 @@ class LedidiGenerator:
         logger.info("Starting sequence generation workflow...")
 
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self.model = self.model.to(device)
-        self.model.eval()
+
+        # Normalise model(s) and config(s) to lists for uniform handling
+        models: list[BaseModel] = self.model if isinstance(self.model, list) else [self.model]  # type: ignore[assignment]
+        configs: list[dict] = (
+            self.target_config
+            if isinstance(self.target_config, list)
+            else [self.target_config] * len(models)
+        )
+
+        if len(models) != len(configs):
+            raise ValueError(
+                f"Number of models ({len(models)}) must match number of target_configs ({len(configs)}). "
+                "Pass either a single target_config (shared by all models) or one per model."
+            )
+
+        # Move all models to device
+        for i, m in enumerate(models):
+            models[i] = m.to(device)
+            models[i].eval()
+
+        # Keep self.model in sync (single-model compat)
+        self.model = models[0] if len(models) == 1 else models  # type: ignore[assignment]
 
         # Log GPU info
         if torch.cuda.is_available():
@@ -552,23 +645,62 @@ class LedidiGenerator:
         design_length = X.shape[2]
         logger.info(f"Design sequence length: {design_length} bp")
 
-        # Determine if using track names or indices
-        use_track_names = "track_targets" in self.target_config
+        # Build per-model oracles and prepare combined target
+        if len(models) == 1:
+            # Single model — original code path, keeps full backward compatibility
+            config = configs[0]
+            use_track_names = "track_targets" in config
 
-        if use_track_names:
-            # New track name-based configuration
-            target_tracks, y_bar, target_metadata = self._prepare_target_from_names(device)
+            if use_track_names:
+                target_tracks, y_bar, target_metadata = self._prepare_target_from_names(
+                    device, model=models[0], config=config
+                )
+            else:
+                target_tracks, y_bar, target_metadata = self._prepare_target_from_indices(
+                    device, config=config
+                )
+
+            oracle: torch.nn.Module = DesignOracle(
+                model=models[0],
+                target_tracks=target_tracks,
+                reduce=config.get("reduce", "mean"),
+                padding_mode=config.get("padding_mode", "random"),
+                species=config.get("species", "human"),
+            )
         else:
-            # Legacy index-based configuration
-            target_tracks, y_bar, target_metadata = self._prepare_target_from_indices(device)
+            # Multiple models — build one DesignOracle per model and combine
+            logger.info(f"Using {len(models)} models for multi-model oracle")
+            per_model_oracles: list[DesignOracle] = []
+            all_y_bars: list[torch.Tensor] = []
+            all_metadata: list[dict] = []
 
-        oracle = DesignOracle(
-            model=self.model,
-            target_tracks=target_tracks,
-            reduce=self.target_config.get("reduce", "mean"),
-            padding_mode=self.target_config.get("padding_mode", "random"),
-            species=self.target_config.get("species", "human"),
-        )
+            for model_i, config_i in zip(models, configs, strict=True):
+                use_track_names = "track_targets" in config_i
+
+                if use_track_names:
+                    target_tracks_i, y_bar_i, metadata_i = self._prepare_target_from_names(
+                        device, model=model_i, config=config_i
+                    )
+                else:
+                    target_tracks_i, y_bar_i, metadata_i = self._prepare_target_from_indices(
+                        device, config=config_i
+                    )
+
+                per_model_oracles.append(
+                    DesignOracle(
+                        model=model_i,
+                        target_tracks=target_tracks_i,
+                        reduce=config_i.get("reduce", "mean"),
+                        padding_mode=config_i.get("padding_mode", "random"),
+                        species=config_i.get("species", "human"),
+                    )
+                )
+                all_y_bars.append(y_bar_i)
+                all_metadata.append(metadata_i)
+
+            oracle = MultiModelDesignOracle(per_model_oracles)
+            y_bar = torch.cat(all_y_bars, dim=1)  # [1, total_n_tracks]
+            target_metadata = all_metadata  # list of per-model metadata dicts
 
         # Wrap oracle with logging for real-time tracking
         oracle_wrapped: torch.nn.Module = oracle
@@ -655,22 +787,26 @@ class LedidiGenerator:
         # Compute all-track predictions if needed
         all_predictions_original = None
         all_predictions_designed = None
-        sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
+        # For multi-model case (target_metadata is a list) skip per-sparsity shortcut
+        if isinstance(target_metadata, dict):
+            sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
+        else:
+            sparsity_mode = "ignore"
 
         if sparsity_mode == "zero":
             # Oracle already returns all tracks
             all_predictions_original = y_orig
             all_predictions_designed = y_hat
-        elif self.log_all_predictions:
-            # Need separate oracle call for all tracks
+        elif self.log_all_predictions and isinstance(target_metadata, dict):
+            # Need separate oracle call for all tracks (single-model only)
             all_track_names = self._get_all_track_names()
             if all_track_names:
                 oracle_all = DesignOracle(
-                    model=self.model,
+                    model=models[0],
                     target_tracks=None,
-                    reduce=self.target_config.get("reduce", "mean"),
-                    padding_mode=self.target_config.get("padding_mode", "random"),
-                    species=self.target_config.get("species", "human"),
+                    reduce=configs[0].get("reduce", "mean"),
+                    padding_mode=configs[0].get("padding_mode", "random"),
+                    species=configs[0].get("species", "human"),
                 )
                 with torch.no_grad():
                     all_predictions_original = oracle_all(X).to(device)
@@ -726,7 +862,11 @@ class LedidiGenerator:
             "target_metadata": target_metadata,
             "model_info": {
                 "design_length": design_length,
-                "model_class": self.model.__class__.__name__,
+                "model_class": (
+                    [m.__class__.__name__ for m in self.model]
+                    if isinstance(self.model, list)
+                    else self.model.__class__.__name__
+                ),
             },
             "generation_params": {
                 "target_config": self.target_config,
@@ -783,13 +923,17 @@ class LedidiGenerator:
     def _get_all_track_names(self) -> list[str]:
         """Get all track names from the model for the configured species.
 
+        For multi-model generators, returns track names from the first model only.
+
         Returns:
             List of all track names, or empty list if model has no target_names.
         """
-        if hasattr(self.model, "target_names"):
-            names = self.model.target_names
+        model = self.model[0] if isinstance(self.model, list) else self.model  # type: ignore[index]
+        config = self.target_config[0] if isinstance(self.target_config, list) else self.target_config  # type: ignore[index]
+        if hasattr(model, "target_names"):
+            names = model.target_names
             if isinstance(names, dict):
-                species = self.target_config.get("species", "human")
+                species = config.get("species", "human")
                 return names.get(species, [])
             return list(names)
         return []
@@ -868,10 +1012,17 @@ class LedidiGenerator:
 
         # Also save as FASTA for convenience
         target_metadata = results.get("target_metadata", {})
-        track_spec = target_metadata.get("track_spec", {})
-        track_names_resolved = target_metadata.get("track_names_resolved")
-        track_indices = target_metadata.get("track_indices", [])
-        sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
+        # For multi-model case target_metadata is a list — fall back to legacy format
+        if isinstance(target_metadata, list):
+            track_spec = {}
+            track_names_resolved = None
+            track_indices = []
+            sparsity_mode = "ignore"
+        else:
+            track_spec = target_metadata.get("track_spec", {})
+            track_names_resolved = target_metadata.get("track_names_resolved")
+            track_indices = target_metadata.get("track_indices", [])
+            sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
         all_track_names = self._get_all_track_names()
 
         fasta_path = self.output_path / "sequences.fasta"

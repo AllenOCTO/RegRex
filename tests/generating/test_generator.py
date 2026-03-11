@@ -1050,3 +1050,222 @@ class TestEarlyStoppingTolerance:
         # so the last reported value is early_stopping_iter - 1
         last_n_iter_wo = callback_args[-1][5]
         assert last_n_iter_wo == 4
+
+
+class TestMultiModelDesignOracle:
+    """Test the MultiModelDesignOracle wrapper."""
+
+    def test_initialization(self):
+        """Test that MultiModelDesignOracle stores oracles in a ModuleList."""
+        from enhancerdesigner.generating.generator import MultiModelDesignOracle
+
+        oracles = [
+            DesignOracle(model=MockEnformer(track_value=1.0), target_tracks=[0], reduce="mean"),
+            DesignOracle(model=MockEnformer(track_value=2.0), target_tracks=[0, 1], reduce="mean"),
+        ]
+        multi_oracle = MultiModelDesignOracle(oracles)
+        assert len(multi_oracle.oracles) == 2
+
+    def test_forward_concatenates_along_last_dim(self):
+        """Outputs from all oracles must be concatenated on the last dim."""
+        from enhancerdesigner.generating.generator import MultiModelDesignOracle
+
+        # Oracle 1: returns (B, 1)
+        oracle1 = DesignOracle(model=MockEnformer(output_shape=(896, 5313), track_value=1.0), target_tracks=[0], reduce="mean")
+        # Oracle 2: returns (B, 2)
+        oracle2 = DesignOracle(model=MockEnformer(output_shape=(896, 5313), track_value=2.0), target_tracks=[0, 1], reduce="mean")
+
+        multi_oracle = MultiModelDesignOracle([oracle1, oracle2])
+
+        x = torch.zeros(3, 4, 2048)
+        x[:, 0, :] = 1.0  # all A's
+        y = multi_oracle(x)
+
+        # Should be (B, 1 + 2) = (3, 3)
+        assert y.shape == (3, 3)
+        # First column comes from oracle1 (value 1.0)
+        assert torch.allclose(y[:, :1], torch.ones(3, 1))
+        # Last two columns come from oracle2 (value 2.0)
+        assert torch.allclose(y[:, 1:], torch.full((3, 2), 2.0))
+
+    def test_forward_single_oracle(self):
+        """MultiModelDesignOracle with one oracle behaves like DesignOracle."""
+        from enhancerdesigner.generating.generator import MultiModelDesignOracle
+
+        oracle = DesignOracle(model=MockEnformer(track_value=3.0), target_tracks=[0], reduce="mean")
+        multi_oracle = MultiModelDesignOracle([oracle])
+
+        x = torch.zeros(2, 4, 2048)
+        x[:, 0, :] = 1.0
+        y = multi_oracle(x)
+
+        assert y.shape == (2, 1)
+        assert torch.allclose(y, torch.full((2, 1), 3.0))
+
+
+class TestMultiModelLedidiGenerator:
+    """Test LedidiGenerator with multiple models."""
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_multimodel_generate_basic(self, mock_ledidi_with_callback):
+        """Two models with separate index-based configs run to completion."""
+        model1 = MockEnformer(track_value=1.0)
+        model2 = MockEnformer(track_value=2.0)
+        provider = RandomSequenceProvider(length=2048, random_state=42)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        history = {"input_loss": [1.0], "output_loss": [0.5], "total_loss": [1.5]}
+        mock_ledidi_with_callback.return_value = [X_optimized, history]
+
+        target_configs = [
+            {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
+            {"tracks": [0, 1], "signals": [3.0, 1.5], "species": "human", "reduce": "mean"},
+        ]
+        generator = LedidiGenerator(
+            model=[model1, model2],
+            sequence_provider=provider,
+            target_config=target_configs,
+        )
+        results = generator.generate()
+
+        assert mock_ledidi_with_callback.called
+        assert results is not None
+        assert "designed_sequences" in results
+        # Combined target: 1 track from model1 + 2 tracks from model2 = 3
+        assert results["target_predictions"].shape == (1, 3)
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_multimodel_combined_y_bar(self, mock_ledidi_with_callback):
+        """Combined y_bar is the concatenation of per-model targets."""
+        model1 = MockEnformer(track_value=1.0)
+        model2 = MockEnformer(track_value=2.0)
+        provider = RandomSequenceProvider(length=2048, random_state=42)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi_with_callback.return_value = X_optimized
+
+        target_configs = [
+            {"tracks": [0], "signals": [5.0], "species": "human", "reduce": "mean"},
+            {"tracks": [0], "signals": [7.0], "species": "human", "reduce": "mean"},
+        ]
+        generator = LedidiGenerator(
+            model=[model1, model2],
+            sequence_provider=provider,
+            target_config=target_configs,
+        )
+        results = generator.generate()
+
+        # y_bar should be [5.0, 7.0] concatenated
+        y_bar = results["target_predictions"].cpu()
+        assert y_bar.shape == (1, 2)
+        assert torch.allclose(y_bar, torch.tensor([[5.0, 7.0]]))
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_multimodel_shared_config(self, mock_ledidi_with_callback):
+        """A single target_config dict is broadcast to all models."""
+        model1 = MockEnformer(track_value=1.0)
+        model2 = MockEnformer(track_value=2.0)
+        provider = RandomSequenceProvider(length=2048, random_state=42)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi_with_callback.return_value = X_optimized
+
+        # Single config shared by both models
+        target_config = {"tracks": [0], "signals": [4.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(
+            model=[model1, model2],
+            sequence_provider=provider,
+            target_config=target_config,
+        )
+        results = generator.generate()
+
+        # Both models use the same 1-track config → combined target has 2 tracks
+        assert results["target_predictions"].shape == (1, 2)
+
+    def test_multimodel_mismatched_count_raises(self):
+        """A list of models and a list of configs of different lengths raises ValueError."""
+        model1 = MockEnformer()
+        model2 = MockEnformer()
+        provider = RandomSequenceProvider(length=2048)
+
+        generator = LedidiGenerator(
+            model=[model1, model2],
+            sequence_provider=provider,
+            target_config=[
+                {"tracks": [0], "signals": [1.0], "species": "human", "reduce": "mean"},
+                {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
+                {"tracks": [0], "signals": [3.0], "species": "human", "reduce": "mean"},  # extra config
+            ],
+        )
+        with pytest.raises(ValueError, match="Number of models"):
+            generator.generate()
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_multimodel_target_metadata_is_list(self, mock_ledidi_with_callback):
+        """target_metadata in results is a list when multiple models are used."""
+        model1 = MockEnformer(track_value=1.0)
+        model2 = MockEnformer(track_value=2.0)
+        provider = RandomSequenceProvider(length=2048, random_state=42)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi_with_callback.return_value = X_optimized
+
+        target_configs = [
+            {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
+            {"tracks": [0], "signals": [3.0], "species": "human", "reduce": "mean"},
+        ]
+        generator = LedidiGenerator(
+            model=[model1, model2],
+            sequence_provider=provider,
+            target_config=target_configs,
+        )
+        results = generator.generate()
+
+        assert isinstance(results["target_metadata"], list)
+        assert len(results["target_metadata"]) == 2
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_single_model_unchanged(self, mock_ledidi_with_callback):
+        """Single-model path is unchanged by the refactoring."""
+        model = MockEnformer(track_value=1.0)
+        provider = RandomSequenceProvider(length=2048, random_state=42)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi_with_callback.return_value = X_optimized
+
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
+        results = generator.generate()
+
+        assert results["designed_sequences"].shape == (1, 4, 2048)
+        assert isinstance(results["target_metadata"], dict)
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_multimodel_model_info_contains_list(self, mock_ledidi_with_callback):
+        """model_info.model_class is a list of class names for multi-model."""
+        model1 = MockEnformer(track_value=1.0)
+        model2 = MockEnformer(track_value=2.0)
+        provider = RandomSequenceProvider(length=2048, random_state=42)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi_with_callback.return_value = X_optimized
+
+        target_configs = [
+            {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
+            {"tracks": [0], "signals": [3.0], "species": "human", "reduce": "mean"},
+        ]
+        generator = LedidiGenerator(
+            model=[model1, model2],
+            sequence_provider=provider,
+            target_config=target_configs,
+        )
+        results = generator.generate()
+
+        assert isinstance(results["model_info"]["model_class"], list)
+        assert results["model_info"]["model_class"] == ["MockEnformer", "MockEnformer"]
