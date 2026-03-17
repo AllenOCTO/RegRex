@@ -16,6 +16,13 @@ from enhancerdesigner.models.lightning_module import BaseLightningModule
 
 LEARNING_RATE = 1e-4
 
+# Minimal metrics configs
+_ENFORMER_TRAIN_METRICS = [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"}]
+_ENFORMER_VAL_METRICS = [
+    {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
+    {"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"},
+]
+
 
 class MockEnformerModel(torch.nn.Module):
     """Mock Enformer model for testing."""
@@ -215,6 +222,8 @@ class TestSingleSpeciesIntegration:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         # Create trainer
@@ -267,6 +276,8 @@ class TestSingleSpeciesIntegration:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         trainer = L.Trainer(
@@ -322,6 +333,8 @@ class TestSingleSpeciesIntegration:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE * 10,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         # Store initial parameters
@@ -379,6 +392,8 @@ class TestSingleSpeciesIntegration:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         # Create checkpoint callback
@@ -442,6 +457,8 @@ class TestMultiSpeciesIntegration:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         trainer = L.Trainer(
@@ -490,6 +507,8 @@ class TestMultiSpeciesIntegration:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         trainer = L.Trainer(
@@ -541,6 +560,8 @@ class TestIntegrationEdgeCases:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         trainer = L.Trainer(
@@ -589,6 +610,8 @@ class TestIntegrationEdgeCases:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         trainer = L.Trainer(
