@@ -14,7 +14,7 @@
 
 ## Ready-to-go capsule
 
-A baseline capsule for enhancer-designer can be found on [CodeOcean](https://codeocean.allenneuraldynamics.org/capsule/1055434/tree). 
+A baseline capsule for enhancer-designer can be found on [CodeOcean](https://codeocean.allenneuraldynamics.org/capsule/1055434/tree).
 
 ## Environment setup
 
@@ -31,7 +31,7 @@ RUN apt-get update \
 
 RUN pip install uv
 
-RUN mkdir /repos && cd /repos \ 
+RUN mkdir /repos && cd /repos \
     && uv venv /repos/venv \
     && git clone https://github.com/AllenOCTO/enhancer-designer.git \
     && cd enhancer-designer \
