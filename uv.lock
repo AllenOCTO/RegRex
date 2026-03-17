@@ -1143,6 +1143,7 @@ dependencies = [
     { name = "kipoiseq" },
     { name = "ledidi" },
     { name = "lightning" },
+    { name = "memelite" },
     { name = "nbformat" },
     { name = "numcodecs" },
     { name = "numpy" },
@@ -1157,6 +1158,7 @@ dependencies = [
     { name = "ruamel-yaml" },
     { name = "s3fs" },
     { name = "tangermeme" },
+    { name = "tfmindi" },
     { name = "torch" },
     { name = "wandb" },
     { name = "zarr" },
@@ -1218,6 +1220,7 @@ requires-dist = [
     { name = "kipoiseq", specifier = ">=0.7.1" },
     { name = "ledidi", specifier = ">=2.1.0" },
     { name = "lightning", specifier = ">=2.5.5" },
+    { name = "memelite", git = "https://github.com/AllenOCTO/memesuite-lite.git?rev=28d12fd" },
     { name = "nbformat", specifier = ">=5.10.4" },
     { name = "numcodecs", specifier = ">=0.16.3" },
     { name = "numpy", specifier = ">=2.3.2" },
@@ -1232,6 +1235,7 @@ requires-dist = [
     { name = "ruamel-yaml", specifier = ">=0.18.16" },
     { name = "s3fs", specifier = ">=2025.10.0" },
     { name = "tangermeme", specifier = ">=0.4.0" },
+    { name = "tfmindi", specifier = ">=1.2.0" },
     { name = "torch", specifier = ">=2.8.0" },
     { name = "wandb", specifier = ">=0.21.1" },
     { name = "zarr", specifier = ">=3.1.3" },
@@ -1841,6 +1845,26 @@ wheels = [
 ]
 
 [[package]]
+name = "igraph"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "texttable" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/23/be/56bef1919005b4caf1f71522b300d359f7faeb7ae93a3b0baa9b4f146a87/igraph-1.0.0.tar.gz", hash = "sha256:2414d0be2e4d77ee5357807d100974b40f6082bb1bb71988ec46cfb6728651ee", size = 5077105, upload-time = "2025-10-23T12:22:50.127Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a5/03/3278ad0ceb3ea0e84d8ae3a85bdded4d0e57853aeb802a200feb43847b93/igraph-1.0.0-cp39-abi3-macosx_10_15_x86_64.whl", hash = "sha256:c2cbc415e02523e5a241eecee82319080bf928a70b1ba299f3b3e25bf029b6d4", size = 2257415, upload-time = "2025-10-23T12:22:27.246Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/bc/6281ec7f9baaf71ee57c3b1748da2d3148d15d253e1a03006f204aa68ca5/igraph-1.0.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:1a27753cd80680a8f676c2d5a467aaa4a95e510b30748398ec4e4aeb982130e8", size = 2048555, upload-time = "2025-10-23T12:22:29.49Z" },
+    { url = "https://files.pythonhosted.org/packages/2a/38/3cd6428a4ed4c09a56df05998438e7774fd1d799ee4fb8fc481674f5f7fc/igraph-1.0.0-cp39-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:a55dc3a2a4e3fc3eba42479910c1511bfc3ecb33cdf5f0406891fd85f14b5aee", size = 5314141, upload-time = "2025-10-23T12:22:31.023Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/da/dd2867c25adbb41563720f14b5fc895c98bf88be682a3faff4f7b3118d2a/igraph-1.0.0-cp39-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:2d04c2c76f686fb1f554ee35dfd3085f5e73b7965ba6b4cf06d53e66b1955522", size = 5683134, upload-time = "2025-10-23T12:22:32.423Z" },
+    { url = "https://files.pythonhosted.org/packages/e5/40/243c118d34ab80382d7009c4dcb99b887384c3d2ce84d29eeac19e2a007a/igraph-1.0.0-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:f2b52dc1757fff0fed29a9f7a276d971a11db4211569ed78b9eab36288dfcc9d", size = 6211583, upload-time = "2025-10-23T12:22:34.238Z" },
+    { url = "https://files.pythonhosted.org/packages/1d/b7/88f433819c54b496cb0315fce28e658970cb20ff5dbd52a5a605ce2888de/igraph-1.0.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:05c79a2a8fca695b2f217a6fa7f2549f896f757d4db41be32a055400cb19cc30", size = 6594509, upload-time = "2025-10-23T12:22:35.831Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/5d/8f7f6f619d374e959aa3664ebc4b24c10abc90c2e8efbed97f2623fadaf5/igraph-1.0.0-cp39-abi3-win32.whl", hash = "sha256:c2bce3cd472fec3dd9c4d8a3ea5b6b9be65fb30edf760beb4850760dd4f2d479", size = 2725406, upload-time = "2025-10-23T12:22:37.588Z" },
+    { url = "https://files.pythonhosted.org/packages/af/77/a85b3745cf40a0572bae2de8cd9c2a2a8af78e5cf3e880fc0a249114e609/igraph-1.0.0-cp39-abi3-win_amd64.whl", hash = "sha256:faeff8ede0cf15eb4ded44b0fcea6e1886740146e60504c24ad2da14e0939563", size = 3221663, upload-time = "2025-10-23T12:22:39.404Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/7e/5df541c37bdf6493035e89c22bd53f30d99b291bcda6c78e9a8afeecec2b/igraph-1.0.0-cp39-abi3-win_arm64.whl", hash = "sha256:b607cafc24b10a615e713ee96e58208ef27e0764af80140c7cc45d4724a3f2df", size = 2785701, upload-time = "2025-10-23T12:22:41.03Z" },
+]
+
+[[package]]
 name = "immutabledict"
 version = "4.2.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1971,6 +1995,46 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/63/53/4f3c058e3bace40282876f9b553343376ee687f3c35a525dc79dbd450f88/isort-7.0.0.tar.gz", hash = "sha256:5513527951aadb3ac4292a41a16cbc50dd1642432f5e8c20057d414bdafb4187", size = 805049, upload-time = "2025-10-11T13:30:59.107Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7f/ed/e3705d6d02b4f7aea715a353c8ce193efd0b5db13e204df895d38734c244/isort-7.0.0-py3-none-any.whl", hash = "sha256:1bcabac8bc3c36c7fb7b98a76c8abb18e0f841a3ba81decac7691008592499c1", size = 94672, upload-time = "2025-10-11T13:30:57.665Z" },
+]
+
+[[package]]
+name = "itaxotools-common"
+version = "0.3.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/8f/0f/b93cd5de80a19a67d37951c1a97ace05dfad9153b1c41d700fbf90e6d682/itaxotools_common-0.3.5.tar.gz", hash = "sha256:e59c6ebde82c49570051ba58deaf027e33a467147ee794504b4704668ea7053c", size = 109438, upload-time = "2025-09-23T22:54:21.922Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e8/cc/e5c301af2ad4b07e0a10fa95ebfc4ec798a5655dc0a2327ba7bd06ff85ea/itaxotools_common-0.3.5-py3-none-any.whl", hash = "sha256:33ac40b6c3313cc189e91fd64bf21cd6b6896073d4b8e0602a4d0642eab2f823", size = 120438, upload-time = "2025-09-23T22:54:20.755Z" },
+]
+
+[[package]]
+name = "itaxotools-mafftpy"
+version = "0.3.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "itaxotools-common" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ec/50/73ac52de6c4f19b0194b26ef9c53609162b3e4348c40cf9b46119112d912/itaxotools_mafftpy-0.3.0.tar.gz", hash = "sha256:b7afca6d68947d3ea140476fc143243e3daaba7d01bf61855d340a3ff5a2069c", size = 1720877, upload-time = "2025-08-23T14:46:50.086Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4e/72/47a82f8227ac0eeb52eb5d91e3e7b3a62774ea15617cdd8cfe01cb49da55/itaxotools_mafftpy-0.3.0-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:3f33e39352c636379d4c8e6238038101bcbf633e8d1c9ab45a719eb2972f3223", size = 497774, upload-time = "2025-08-23T14:46:21.922Z" },
+    { url = "https://files.pythonhosted.org/packages/03/85/e57ed1c085654753fe1afbaa25032607a20122ce88e230779a1240ae3247/itaxotools_mafftpy-0.3.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:c7f94f22703c697eef4a75fd172ed5f55135e89dbeb68e206a0d56c6c66eb81e", size = 430356, upload-time = "2025-08-23T14:46:23.108Z" },
+    { url = "https://files.pythonhosted.org/packages/d4/ff/4b0b3df502e2d1720ae43fb39d0bfb3ac08b078e85694363ea0587e98dba/itaxotools_mafftpy-0.3.0-cp312-cp312-macosx_11_0_universal2.whl", hash = "sha256:7122ca92eafa8a1352a87d73ee3b1ede8b31eeba2affe44285400a18a79e3b7f", size = 914095, upload-time = "2025-08-23T14:46:24.628Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/d7/d3ace2fc329eb2ce4d36acd4ab7c2055d171626a3bef30961b65f9ed3421/itaxotools_mafftpy-0.3.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4ee1ae3a7e3edafc0c9876f34ca4a8f5ad3874027d88d2625fa4390e40a968a7", size = 495501, upload-time = "2025-08-23T14:46:25.92Z" },
+    { url = "https://files.pythonhosted.org/packages/43/51/6355610caf49f3faadc23aec80be9332fbdaafcdf9b808e2e5fb17b7418d/itaxotools_mafftpy-0.3.0-cp312-cp312-win_amd64.whl", hash = "sha256:1a2fd5bdef30751218a81b0de7b46a1d4aaa53db619006ac7beef61ba3dc165d", size = 395738, upload-time = "2025-08-23T14:46:27.491Z" },
+    { url = "https://files.pythonhosted.org/packages/ca/de/4713d89f1caa63bbdd98eb51590b8932bc13c2495249c062ce2621857635/itaxotools_mafftpy-0.3.0-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:e96ede255bb0a938f9590c83831e0ac11224540eb8cd1ac2b0a58fa3653e0fd8", size = 497783, upload-time = "2025-08-23T14:46:28.911Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/47/3d91d9684eaa20ef5824974c88bada03abd99ecda2e0f407766c2c15dce8/itaxotools_mafftpy-0.3.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:84070d0cfbc8d34bad2f7a60bd2e53314644d13b8f264336287a8e704118f92f", size = 431091, upload-time = "2025-08-23T14:46:30.522Z" },
+    { url = "https://files.pythonhosted.org/packages/df/9f/ab6e2a97efe8c3df2ba675f9c0583a8ac119ba06139a2b2662fd90ed5b1b/itaxotools_mafftpy-0.3.0-cp313-cp313-macosx_11_0_universal2.whl", hash = "sha256:9508c03cb520c1d1e2fb5d5023884d70e0766002f4cb628a3ea18d6bf5fc7581", size = 914861, upload-time = "2025-08-23T14:46:32.055Z" },
+    { url = "https://files.pythonhosted.org/packages/04/42/636cfdad1e976ea7ee324f59147086cd09646d348a0400dd54ec867d2c64/itaxotools_mafftpy-0.3.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ce51dc66c4c5220f7bae8e4fee14e1d469b943b57c0eebbed5ace5990a0a8578", size = 495464, upload-time = "2025-08-23T14:46:33.744Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/21/f9f8277f07981556f55f03dbe7297bf57b6ab4d96cf0deef4d36b823bcdb/itaxotools_mafftpy-0.3.0-cp313-cp313-win_amd64.whl", hash = "sha256:70732f9e4b5d924af6e71f80c3d7bd514d3b9ff58d6456e1070ceadebf4e7a7d", size = 395730, upload-time = "2025-08-23T14:46:34.918Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/d6/9120bac0883708fb627b859ac95b0c534d388d43818fdbb59be962a822d6/itaxotools_mafftpy-0.3.0-cp314-cp314-macosx_10_13_x86_64.whl", hash = "sha256:e19950217a3371ccc123cd7921ab43f318fcc51158df48af295cb91e637c51d4", size = 497771, upload-time = "2025-08-23T14:46:36.222Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/3e/d1d0a2bd8ab9d161a06e2ef9b40d7add764055c551bce0aff6d2802edcb9/itaxotools_mafftpy-0.3.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:01bc4c67a1d3a57f43405999991d7ce1d066891b72b376dfbcbcdcf1cd99f258", size = 431138, upload-time = "2025-08-23T14:46:37.631Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/32/b6480187983079579d69d36a328416d1067b1981d152d6b26f861223d65e/itaxotools_mafftpy-0.3.0-cp314-cp314-macosx_11_0_universal2.whl", hash = "sha256:381514e243f84b2210384f318eb9a22888613cf5da9f2bb48b39ebbf92c66193", size = 914878, upload-time = "2025-08-23T14:46:39.181Z" },
+    { url = "https://files.pythonhosted.org/packages/1a/b9/2448ed4b0ab40c1e1e5478d05ce13261db70f3f538228a752ceeb6fec7ad/itaxotools_mafftpy-0.3.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9f567d1cd25ba0281b55c8779b21e728e7fe6d106db018cd3537b38b814448a1", size = 495454, upload-time = "2025-08-23T14:46:40.513Z" },
+    { url = "https://files.pythonhosted.org/packages/5e/07/7ae1ef1e682736ce216db8e10db74191444e233f9c293c45477f868bc12c/itaxotools_mafftpy-0.3.0-cp314-cp314-win_amd64.whl", hash = "sha256:039ed910f442c0506afbcb36ef4ccc787612567853dd3b9d51814c3e19e07954", size = 406592, upload-time = "2025-08-23T14:46:41.667Z" },
+    { url = "https://files.pythonhosted.org/packages/2e/2b/3877e1df6e65dfb0df11a711b0aea0ecac9f843c862b9f146dd9e37160da/itaxotools_mafftpy-0.3.0-cp314-cp314t-macosx_10_13_x86_64.whl", hash = "sha256:8de6908be28ba45e4a73f3a656fd2a67285275df7add87326e2d5b039a80e11d", size = 497894, upload-time = "2025-08-23T14:46:42.928Z" },
+    { url = "https://files.pythonhosted.org/packages/83/fe/cee71c6eaf249bdc17929a3594f93dfc7248e127e4967d58c007d7803e39/itaxotools_mafftpy-0.3.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:7b248eb741a9b9e09538666f5ac6a3dc813e96b6ac2db92ab0ba13daf4052942", size = 431209, upload-time = "2025-08-23T14:46:44.269Z" },
+    { url = "https://files.pythonhosted.org/packages/06/72/c34477e9006437712a3c01ca3d8ef0d13eca2b31ecab22475d66d5c1ddcc/itaxotools_mafftpy-0.3.0-cp314-cp314t-macosx_11_0_universal2.whl", hash = "sha256:1eb86d1cc69da91f38c4a48e8451bf82214a0bc1ed93aca85ab36d048a3e6c39", size = 915158, upload-time = "2025-08-23T14:46:45.934Z" },
+    { url = "https://files.pythonhosted.org/packages/02/89/e68c597aa0e77364e1243c528ca9a4410e15de8b9ce14f656a7ea02c3c2d/itaxotools_mafftpy-0.3.0-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ea4d720b2c553fb101eb2bb87955702dd05db00accc86a76ac4f2c6ba5d46eaf", size = 495736, upload-time = "2025-08-23T14:46:47.534Z" },
+    { url = "https://files.pythonhosted.org/packages/71/a1/dbc7b7e00156a61382aa3bb615a2fc9f391f4a95cf0c36601d3f2ed91ae9/itaxotools_mafftpy-0.3.0-cp314-cp314t-win_amd64.whl", hash = "sha256:649a5dcdd8f95d839f6a9749ee826c5f154528c8c4649ed083d353f39e4ae5bf", size = 406943, upload-time = "2025-08-23T14:46:48.767Z" },
 ]
 
 [[package]]
@@ -2482,6 +2546,21 @@ wheels = [
 ]
 
 [[package]]
+name = "lda"
+version = "3.0.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/dd/46/ffc9667172d794fd17daaf296c684ec8ed0d2a3fe9d557014407dfed64fe/lda-3.0.2.tar.gz", hash = "sha256:76fc6fbb066b6d1ec0360a1541c5e1c8b69a728666525e72644c4d5332fc778a", size = 165697, upload-time = "2024-07-29T19:07:35.695Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/88/fb/f2dc4cdfbbb8ed5ca75c5a45a816292186413aad75705d83c91814f8bec8/lda-3.0.2-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:4012f7e834ecb7e0be8a046b3c42c149c3124f27099ba97b08b0feea4a0ab751", size = 274470, upload-time = "2024-07-29T19:07:34.121Z" },
+    { url = "https://files.pythonhosted.org/packages/c6/d0/ffabbf59deae9ef776d9843e04ab865399f627ed35fadbde0cc8250f2ac2/lda-3.0.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:5b2f40fdbf221192c48e1628e0a3f815247e64d27daf8cee5f7b3106d70ce0a7", size = 368066, upload-time = "2024-07-29T19:11:08.496Z" },
+    { url = "https://files.pythonhosted.org/packages/90/f5/91db582f2a56eb34dbc49d28c26a8fbcbc244631a05fe7acefd96b8ba6bb/lda-3.0.2-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:20028b96fce4b336b390d9a208916e4ab86588724e99a96b9c29b748fa6753b9", size = 375181, upload-time = "2024-07-29T19:11:10.358Z" },
+    { url = "https://files.pythonhosted.org/packages/96/b4/5d9c4497549fc2bb1f9bdaeab34703f7f2da135f26e3f27b5571fb29aba1/lda-3.0.2-cp312-cp312-win_amd64.whl", hash = "sha256:178b07b5d37505d4d63fe57b1bcd7208254232dd720b5d9ba0054f9f55f55488", size = 380181, upload-time = "2024-07-29T19:11:04.866Z" },
+]
+
+[[package]]
 name = "ledidi"
 version = "2.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2831,6 +2910,18 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d6/54/cfe61301667036ec958cb99bd3efefba235e65cdeb9c84d24a8293ba1d90/mdurl-0.1.2.tar.gz", hash = "sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba", size = 8729, upload-time = "2022-08-14T12:40:10.846Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl", hash = "sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8", size = 9979, upload-time = "2022-08-14T12:40:09.779Z" },
+]
+
+[[package]]
+name = "memelite"
+version = "0.2.0"
+source = { git = "https://github.com/AllenOCTO/memesuite-lite.git?rev=28d12fd#28d12fd57bfc68a89b4c57320da102dc33f89405" }
+dependencies = [
+    { name = "numba" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "pyfaidx" },
+    { name = "tqdm" },
 ]
 
 [[package]]
@@ -5543,6 +5634,43 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/ab/e2/e9a00f0ccb71718418230718b3d900e71a5d16e701a3dae079a21e9cd8f8/text-unidecode-1.3.tar.gz", hash = "sha256:bad6603bb14d279193107714b288be206cac565dfa49aa5b105294dd5c4aab93", size = 76885, upload-time = "2019-08-30T21:36:45.405Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a6/a5/c0b6468d3824fe3fde30dbb5e1f687b291608f9473681bbf7dabbf5a87d7/text_unidecode-1.3-py2.py3-none-any.whl", hash = "sha256:1311f10e8b895935241623731c2ba64f4c455287888b18189350b67134a822e8", size = 78154, upload-time = "2019-08-30T21:37:03.543Z" },
+]
+
+[[package]]
+name = "texttable"
+version = "1.7.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/1c/dc/0aff23d6036a4d3bf4f1d8c8204c5c79c4437e25e0ae94ffe4bbb55ee3c2/texttable-1.7.0.tar.gz", hash = "sha256:2d2068fb55115807d3ac77a4ca68fa48803e84ebb0ee2340f858107a36522638", size = 12831, upload-time = "2023-10-03T09:48:12.272Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/24/99/4772b8e00a136f3e01236de33b0efda31ee7077203ba5967fcc76da94d65/texttable-1.7.0-py2.py3-none-any.whl", hash = "sha256:72227d592c82b3d7f672731ae73e4d1f88cd8e2ef5b075a7a7f01a23a3743917", size = 10768, upload-time = "2023-10-03T09:48:10.434Z" },
+]
+
+[[package]]
+name = "tfmindi"
+version = "1.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anndata" },
+    { name = "h5py" },
+    { name = "igraph" },
+    { name = "itaxotools-mafftpy" },
+    { name = "lda" },
+    { name = "logomaker" },
+    { name = "matplotlib" },
+    { name = "memelite" },
+    { name = "numba" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "pooch" },
+    { name = "pybigwig" },
+    { name = "scanpy" },
+    { name = "scipy" },
+    { name = "seaborn" },
+    { name = "session-info2" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/39/0d/164d848f75cc4fb0d04a996c870ccb23fb428b8e3f2bd07923ae16faa0b0/tfmindi-1.2.0.tar.gz", hash = "sha256:b9b0f3711a370f9639ea1f779b64d426a702170222ab62fd43e0be562989308a", size = 6223916, upload-time = "2026-01-16T14:21:52.832Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/24/ef/74ef976c29ea750a88069a0ff79d19ef29a663ba6a7164acf464c43130ec/tfmindi-1.2.0-py3-none-any.whl", hash = "sha256:3a7d2fbb9ec4e3616ae7922e72def90622209a9ee6b1e1901df693e6ccc08c21", size = 66555, upload-time = "2026-01-16T14:21:51.294Z" },
 ]
 
 [[package]]
