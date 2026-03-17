@@ -3,6 +3,7 @@ Tests for datasets in enhancerdesigner.data.zarr_dataset
 """
 
 import numpy as np
+import pandas as pd
 import pytest
 import torch
 import zarr
@@ -24,8 +25,6 @@ def toy_zarr_data(tmp_path):
     Returns:
         dict with keys: zarr_root, species_list, split_config, dataset_info
     """
-    import pandas as pd
-
     zarr_root = tmp_path / "test.zarr"
     tables_dir = tmp_path / "tables"
     tables_dir.mkdir(parents=True, exist_ok=True)
@@ -164,7 +163,7 @@ def test_reverse_complement_index_mode(toy_zarr_data):
 
 
 def test_reverse_complement_index_mode_correctness(toy_zarr_data):
-    """Test that reverse complement on index-encoded seqs applies 3-x then flip."""
+    """Test that reverse complement on index-encoded seqs flips and complements only standard bases."""
     dataset = SingleSpecieDataset(
         zarr_root=toy_zarr_data["zarr_root"],
         split_config=toy_zarr_data["split_config"],
@@ -182,7 +181,11 @@ def test_reverse_complement_index_mode_correctness(toy_zarr_data):
     for _ in range(200):
         sample = dataset[0]
         if sample["reverse_complemented"]:
-            expected_seq = (3 - raw_seq).flip(0)
+            # Correct RC: reverse first, then complement only standard bases (0-3).
+            # N (4) and padding (-1) must be preserved as-is.
+            seq_flipped = raw_seq.flip(0)
+            is_standard = (seq_flipped >= 0) & (seq_flipped <= 3)
+            expected_seq = torch.where(is_standard, 3 - seq_flipped, seq_flipped)
             expected_target = raw_target.flip(0)
             assert torch.equal(sample["seq"], expected_seq), "Index-mode RC seq mismatch"
             assert torch.equal(sample["target"], expected_target), "RC target mismatch"
@@ -192,10 +195,72 @@ def test_reverse_complement_index_mode_correctness(toy_zarr_data):
     assert found, "Never got a reverse-complemented sample"
 
 
+def test_reverse_complement_index_mode_preserves_n_and_padding(tmp_path):
+    """RC must leave N (index=4) and padding (index=-1) positions unchanged."""
+    zarr_root = tmp_path / "ns.zarr"
+    tables_dir = tmp_path / "tables"
+    tables_dir.mkdir(parents=True, exist_ok=True)
+
+    root = zarr.open_group(str(zarr_root), mode="w")
+    L, T, C, n = 10, 4, 2, 20
+    grp = root.create_group("human")
+
+    # Build a deterministic sequence: A C G T N A C G T N (indices 0 1 2 3 4 0 1 2 3 4)
+    seq_template = np.array([0, 1, 2, 3, 4, 0, 1, 2, 3, 4], dtype=np.int8)
+    seqs = np.tile(seq_template, (n, 1))
+    grp.create_array("seq", data=seqs)
+    grp.create_array("target", data=np.ones((n, T, C), dtype=np.float32))
+    grp.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
+
+    chroms = ["chr1"] * 12 + ["chr2"] * 4 + ["chr3"] * 4
+    coords_df = pd.DataFrame(
+        {
+            "chrom": chroms,
+            "start": np.arange(n) * 1000,
+            "end": (np.arange(n) + 1) * 1000,
+            "id": [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)],
+            "left_pad": np.zeros(n, dtype=int),
+            "right_pad": np.zeros(n, dtype=int),
+        }
+    )
+    coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
+
+    split_config = {
+        "method": "chromosome",
+        "train_chroms": ["chr1"],
+        "val_chroms": ["chr2"],
+        "test_chroms": ["chr3"],
+    }
+
+    dataset = SingleSpecieDataset(
+        zarr_root=zarr_root,
+        split_config=split_config,
+        split="train",
+        species="human",
+    )
+
+    # Expected RC: reverse [0,1,2,3,4,0,1,2,3,4] → [4,3,2,1,0,4,3,2,1,0]
+    # then complement standard bases (0-3) only:  [4,0,1,2,3,4,0,1,2,3]
+    # N (4) stays 4, not -1
+    expected_rc = torch.tensor([4, 0, 1, 2, 3, 4, 0, 1, 2, 3], dtype=torch.int64)
+
+    found = False
+    for _ in range(200):
+        sample = dataset[0]
+        if sample["reverse_complemented"]:
+            assert torch.equal(sample["seq"], expected_rc), (
+                f"RC with N mismatch. Got {sample['seq']}, expected {expected_rc}"
+            )
+            # N positions must remain 4 (not become -1/padding)
+            assert (sample["seq"] != -1).all(), "Padding index (-1) appeared in N position after RC"
+            found = True
+            break
+
+    assert found, "Never got a reverse-complemented sample in N-preservation test"
+
+
 def test_reverse_complement_onehot_mode(toy_zarr_data, tmp_path):
     """Test reverse complement augmentation with one-hot encoded sequences (float32)."""
-    import pandas as pd
-
     zarr_root = tmp_path / "onehot.zarr"
     tables_dir = tmp_path / "tables"
     tables_dir.mkdir(parents=True, exist_ok=True)
