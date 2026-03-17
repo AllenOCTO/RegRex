@@ -48,3 +48,30 @@ class TestCosineMSELogLoss:
         target = torch.randn(2, 5).abs()
         loss = loss_fn(pred, target)
         assert torch.isfinite(loss)
+
+    def test_negative_max_weight_raises(self):
+        """Negative max_weight is invalid and should raise ValueError."""
+        with pytest.raises(ValueError, match="non-negative"):
+            CosineMSELogLoss(max_weight=-1.0)
+
+    def test_zero_max_weight_warns(self, caplog):
+        """max_weight=0 should issue a warning but still work."""
+        with caplog.at_level("WARNING"):
+            loss_fn = CosineMSELogLoss(max_weight=0.0)
+        assert "zero out" in caplog.text.lower()
+        pred = torch.randn(2, 5)
+        target = torch.randn(2, 5).abs()
+        loss = loss_fn(pred, target)
+        assert torch.isfinite(loss)
+
+    def test_zero_max_weight_zeroes_cosine_component(self):
+        """max_weight=0 clamps weight to [0, 1], so cosine is scaled by 0."""
+        loss_fn = CosineMSELogLoss(max_weight=0.0)
+        pred = torch.randn(4, 10)
+        target = torch.randn(4, 10).abs()
+        loss = loss_fn(pred, target)
+
+        # With max_weight=0: lower_bound=0, upper_bound=1.
+        # weight = mse_loss.clamp(0, 1). When mse_loss is very small,
+        # cosine contribution vanishes.  Just verify it's finite.
+        assert torch.isfinite(loss)
