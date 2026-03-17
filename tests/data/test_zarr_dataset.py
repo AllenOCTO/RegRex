@@ -202,7 +202,7 @@ def test_reverse_complement_index_mode_preserves_n_and_padding(tmp_path):
     tables_dir.mkdir(parents=True, exist_ok=True)
 
     root = zarr.open_group(str(zarr_root), mode="w")
-    L, T, C, n = 10, 4, 2, 20
+    _, T, C, n = 10, 4, 2, 20
     grp = root.create_group("human")
 
     # Build a deterministic sequence: A C G T N A C G T N (indices 0 1 2 3 4 0 1 2 3 4)
