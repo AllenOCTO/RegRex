@@ -1,6 +1,7 @@
 defaults:
   - data: single_species
   - model: enformer
+  - metrics: enformer  # switch to dilated_cnn for DilatedCNN models
   - logger: wandb
   - trainer: default
   - loss: poisson

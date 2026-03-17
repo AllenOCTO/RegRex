@@ -22,7 +22,7 @@ class MockDilatedCNN(torch.nn.Module):
 
     def __init__(self, *, target_names, num_classes, **_kwargs):
         super().__init__()
-        self._target_names = target_names if isinstance(target_names, list) else list(target_names)
+        self._target_names = target_names
         self.dummy_param = torch.nn.Parameter(torch.randn(1))
         self._num_classes = num_classes
 
@@ -100,6 +100,12 @@ def single_species_config():
         },
         "loss_fn_config": {"_target_": "torch.nn.MSELoss"},
         "learning_rate": 1e-4,
+        "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrMeanAcrossBatchPerTarget"}],
+        "val_metrics_config": [
+            {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
+            {"_target_": "enhancerdesigner.training.metrics.MaskedMeanSquaredError"},
+            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget"},
+        ],
     }
 
 
@@ -125,6 +131,11 @@ def multi_species_config():
         },
         "loss_fn_config": {"_target_": "torch.nn.MSELoss"},
         "learning_rate": 1e-4,
+        "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrMeanAcrossBatchPerTarget"}],
+        "val_metrics_config": [
+            {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
+            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget"},
+        ],
     }
 
 
@@ -333,6 +344,40 @@ class TestMultiSpeciesSpecific:
         logged = {}
         module.log = lambda name, value, **kw: logged.update({name: value})
         module.training_step(sample_multi_batch, 0)
+        assert "train__corr__human" in logged
+        assert "train__corr__mouse" in logged
+
+    def test_multi_species_val_metrics_logged(self, multi_species_config, sample_multi_batch):
+        """Validation metrics should be computed per species at epoch end."""
+        module = BaseLightningModule(**multi_species_config)
+        logged = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+
+        # Simulate a validation epoch: accumulate then compute
+        module.validation_step(sample_multi_batch, 0)
+        module.on_validation_epoch_end()
+
+        # Check per-species val metrics exist
+        assert "val__mae__human" in logged
+        assert "val__mae__mouse" in logged
+        assert "val__corr__human" in logged
+        assert "val__corr__mouse" in logged
+
+    def test_multi_species_train_per_target_keys(self, multi_species_config, sample_multi_batch):
+        """Per-target metrics should include species and target name in key."""
+        # Use the per-target metric for train
+        multi_species_config["train_metrics_config"] = [
+            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget"},
+        ]
+        module = BaseLightningModule(**multi_species_config)
+        logged = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+        module.training_step(sample_multi_batch, 0)
+
+        # Per-target keys include species and target name
+        assert "train__corr__human__human_track_0" in logged
+        assert "train__corr__mouse__mouse_track_0" in logged
+        # Mean keys per species
         assert "train__corr__human" in logged
         assert "train__corr__mouse" in logged
 
