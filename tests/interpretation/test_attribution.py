@@ -1,0 +1,195 @@
+"""Tests for attribution / contribution-score methods."""
+
+import pytest
+import torch
+
+from enhancerdesigner.interpretation import (
+    contribution_scores,
+    in_silico_mutagenesis,
+    integrated_gradients,
+    saliency_map,
+)
+from tests.interpretation.conftest import ConvScalarModel, LinearScalarModel
+
+SEQ_LEN = 64
+NUM_TRACKS = 3
+BATCH = 2
+
+
+@pytest.fixture()
+def linear_model():
+    m = LinearScalarModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS)
+    m.eval()
+    return m
+
+
+@pytest.fixture()
+def conv_model():
+    m = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS)
+    m.eval()
+    return m
+
+
+@pytest.fixture()
+def sequences():
+    """Random integer-encoded sequences (B, L)."""
+    return torch.randint(0, 4, (BATCH, SEQ_LEN))
+
+
+# ── saliency_map ──────────────────────────────────────────────────────────
+
+
+class TestSaliencyMap:
+    def test_shape_single_target(self, linear_model, sequences):
+        scores = saliency_map(linear_model, sequences, target_idx=0)
+        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+
+    def test_shape_multiple_targets(self, linear_model, sequences):
+        scores = saliency_map(linear_model, sequences, target_idx=[0, 2])
+        assert scores.shape == (BATCH, 2, SEQ_LEN, 4)
+
+    def test_shape_all_targets(self, linear_model, sequences):
+        scores = saliency_map(linear_model, sequences, target_idx=None)
+        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+
+    def test_nonzero_gradients(self, linear_model, sequences):
+        """Linear model with ones-init should produce non-zero saliency."""
+        scores = saliency_map(linear_model, sequences, target_idx=0)
+        assert scores.abs().sum() > 0
+
+    def test_deterministic(self, linear_model, sequences):
+        s1 = saliency_map(linear_model, sequences, target_idx=0)
+        s2 = saliency_map(linear_model, sequences, target_idx=0)
+        torch.testing.assert_close(s1, s2)
+
+
+# ── integrated_gradients ──────────────────────────────────────────────────
+
+
+class TestIntegratedGradients:
+    def test_shape_zeros_baseline(self, linear_model, sequences):
+        scores = integrated_gradients(
+            linear_model,
+            sequences,
+            target_idx=0,
+            baseline_type="zeros",
+            num_steps=5,
+        )
+        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+
+    def test_shape_random_baseline(self, linear_model, sequences):
+        scores = integrated_gradients(
+            linear_model,
+            sequences,
+            target_idx=0,
+            baseline_type="random",
+            num_baselines=3,
+            num_steps=5,
+        )
+        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+
+    def test_nonzero(self, linear_model, sequences):
+        scores = integrated_gradients(
+            linear_model,
+            sequences,
+            target_idx=0,
+            baseline_type="zeros",
+            num_steps=5,
+        )
+        assert scores.abs().sum() > 0
+
+    def test_multiple_targets(self, linear_model, sequences):
+        scores = integrated_gradients(
+            linear_model,
+            sequences,
+            target_idx=[0, 1],
+            baseline_type="zeros",
+            num_steps=3,
+        )
+        assert scores.shape == (BATCH, 2, SEQ_LEN, 4)
+
+    def test_reproducible_with_seed(self, linear_model, sequences):
+        kwargs = {"target_idx": 0, "baseline_type": "random", "num_baselines": 3, "num_steps": 3, "seed": 123}
+        s1 = integrated_gradients(linear_model, sequences, **kwargs)
+        s2 = integrated_gradients(linear_model, sequences, **kwargs)
+        torch.testing.assert_close(s1, s2)
+
+
+# ── in_silico_mutagenesis ────────────────────────────────────────────────
+
+
+class TestISM:
+    def test_shape_single_target(self, conv_model, sequences):
+        scores = in_silico_mutagenesis(conv_model, sequences, target_idx=0)
+        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+
+    def test_shape_all_targets(self, conv_model, sequences):
+        scores = in_silico_mutagenesis(conv_model, sequences, target_idx=None)
+        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+
+    def test_identity_mutation_is_zero(self, conv_model):
+        """Mutating to the same base should give ~0 score at that position."""
+        # Single A-only sequence
+        seq = torch.zeros(1, SEQ_LEN, dtype=torch.long)  # all A's
+        scores = in_silico_mutagenesis(conv_model, seq, target_idx=0)
+        # At every position, mutating A→A (base index 0) should yield ~0
+        assert scores[0, 0, :, 0].abs().max() < 1e-5
+
+    def test_multiple_targets(self, conv_model, sequences):
+        scores = in_silico_mutagenesis(conv_model, sequences, target_idx=[0, 2])
+        assert scores.shape == (BATCH, 2, SEQ_LEN, 4)
+
+
+# ── contribution_scores dispatcher ───────────────────────────────────────
+
+
+class TestContributionScores:
+    @pytest.mark.parametrize(
+        "method",
+        [
+            "saliency_map",
+            "integrated_grad",
+            "expected_integrated_grad",
+            "mutagenesis",
+        ],
+    )
+    def test_all_methods_return_correct_shape(self, conv_model, sequences, method):
+        extra = {}
+        if "integrated" in method:
+            extra = {"num_steps": 3, "num_baselines": 2}
+        scores, onehot = contribution_scores(
+            conv_model,
+            sequences,
+            target_idx=0,
+            method=method,
+            **extra,
+        )
+        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+        assert onehot.shape == (BATCH, SEQ_LEN, 4)
+
+    def test_invalid_method_raises(self, conv_model, sequences):
+        with pytest.raises(ValueError, match="Unsupported method"):
+            contribution_scores(conv_model, sequences, method="nonexistent")
+
+    def test_empty_target_idx_means_combined(self, conv_model, sequences):
+        scores, _ = contribution_scores(
+            conv_model,
+            sequences,
+            target_idx=[],
+            method="saliency_map",
+        )
+        # target_idx=[] → None → combined → C=1
+        assert scores.shape[1] == 1
+
+    def test_save_to_disk(self, conv_model, sequences, tmp_path):
+        contribution_scores(
+            conv_model,
+            sequences,
+            target_idx=0,
+            method="saliency_map",
+            output_dir=tmp_path,
+        )
+        files = list(tmp_path.iterdir())
+        assert len(files) == 2  # contrib + oh
+        assert any("contrib" in f.name for f in files)
+        assert any("oh" in f.name for f in files)
