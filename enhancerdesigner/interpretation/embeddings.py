@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import torch
 
-from enhancerdesigner.interpretation._utils import prepare_onehot
+from enhancerdesigner.interpretation.utils import prepare_onehot
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 

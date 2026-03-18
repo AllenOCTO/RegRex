@@ -121,7 +121,7 @@ class TestIntegratedGradients:
         ∫₀¹ ∇f(0 + α·x) dα = ∇f = 1 everywhere.
         IG = (x - 0) · 1 = x, i.e. the one-hot encoding.
         """
-        from enhancerdesigner.interpretation._utils import prepare_onehot
+        from enhancerdesigner.interpretation.utils import prepare_onehot
 
         seq = torch.randint(0, 4, (1, SEQ_LEN))
         scores = integrated_gradients(

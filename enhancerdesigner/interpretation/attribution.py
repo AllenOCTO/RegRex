@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from enhancerdesigner.interpretation._utils import (
+from enhancerdesigner.interpretation.utils import (
     make_baselines,
     prepare_onehot,
     reduce_output,

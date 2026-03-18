@@ -6,13 +6,13 @@ perturbation-based) and layer embedding extraction for any model
 implementing :class:`~enhancerdesigner.models.base.BaseModel`.
 """
 
-from enhancerdesigner.interpretation._attribution import (
+from enhancerdesigner.interpretation.attribution import (
     contribution_scores,
     in_silico_mutagenesis,
     integrated_gradients,
     saliency_map,
 )
-from enhancerdesigner.interpretation._embeddings import (
+from enhancerdesigner.interpretation.embeddings import (
     extract_layer_embeddings,
     list_layers,
 )
