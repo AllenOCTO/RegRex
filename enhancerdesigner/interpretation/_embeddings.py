@@ -37,6 +37,7 @@ def extract_layer_embeddings(
     layer_name: str,
     species: str | None = None,
     batch_size: int = 8,
+    output_index: int = 0,
 ) -> torch.Tensor:
     """Extract activations from a named layer for all input sequences.
 
@@ -53,6 +54,12 @@ def extract_layer_embeddings(
         Species head for multi-species models.
     batch_size
         Number of sequences per forward pass.
+    output_index
+        Which element to extract when a layer returns a tuple or list
+        (e.g. many transformer blocks return
+        ``(hidden_states, attention_weights, ...)``).  Set to ``0``
+        (default) for hidden states, ``1`` for attention weights, etc.
+        Ignored when the layer output is a plain tensor.
 
     Returns
     -------
@@ -63,6 +70,10 @@ def extract_layer_embeddings(
     ------
     ValueError
         If ``layer_name`` is not found in the model.
+    IndexError
+        If ``output_index`` is out of range for a tuple/list output.
+    TypeError
+        If the selected element is not a tensor.
     """
     # Validate layer name
     module_dict = dict(model.named_modules())
@@ -80,18 +91,23 @@ def extract_layer_embeddings(
     captured: list[torch.Tensor] = []
 
     def _hook_fn(module: torch.nn.Module, input: tuple, output: torch.Tensor | tuple | list) -> None:  # noqa: ARG001, A002
-        # Many modules (e.g. transformer blocks) return tuples of
-        # (hidden_states, attention_weights, ...).  We extract the first
-        # tensor element when the output is a tuple/list.
         if isinstance(output, (tuple, list)):
-            output = output[0]
-        if not isinstance(output, torch.Tensor):
+            if output_index >= len(output):
+                raise IndexError(
+                    f"output_index={output_index} is out of range for "
+                    f"{layer_name!r} which returned a {type(output).__name__} "
+                    f"of length {len(output)}"
+                )
+            selected = output[output_index]
+        else:
+            selected = output
+        if not isinstance(selected, torch.Tensor):
             raise TypeError(
                 f"Hook on {layer_name!r} captured a non-tensor output of "
-                f"type {type(output).__name__}. Only tensor or tuple/list "
-                "outputs are supported."
+                f"type {type(selected).__name__} (at index {output_index}). "
+                "Only tensor outputs are supported."
             )
-        captured.append(output.detach())
+        captured.append(selected.detach())
 
     for start in range(0, B, batch_size):
         end = min(start + batch_size, B)

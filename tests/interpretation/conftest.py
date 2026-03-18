@@ -198,3 +198,57 @@ class ReusedModuleModel(BaseModel):
     @property
     def output_bins(self) -> int:
         return 1
+
+
+class MultiSpeciesModel(BaseModel):
+    """Model with multiple species heads and different track counts.
+
+    Used to test multi-species target_idx validation.
+    """
+
+    def __init__(self, seq_len: int = 64):
+        super().__init__()
+        self._seq_len = seq_len
+        self._target_names = {
+            "human": [f"h_track_{i}" for i in range(5)],
+            "mouse": [f"m_track_{i}" for i in range(3)],
+        }
+        self.pool = nn.AdaptiveAvgPool1d(1)
+        self.conv = nn.Conv1d(4, 8, kernel_size=1)
+        self.head_human = nn.Linear(8, 5)
+        self.head_mouse = nn.Linear(8, 3)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.forward_onehot(indices_to_onehot(x), species="human")
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        h = x.transpose(1, 2)
+        h = self.conv(h)
+        h = self.pool(h).squeeze(-1)
+        if species == "human":
+            out = self.head_human(h)
+        elif species == "mouse":
+            out = self.head_mouse(h)
+        else:
+            raise ValueError(f"Unknown species: {species}")
+        return out.unsqueeze(1)
+
+    @property
+    def target_names(self) -> dict[str, list[str]]:
+        return self._target_names
+
+    @property
+    def input_length(self) -> int:
+        return self._seq_len
+
+    @property
+    def bin_size(self) -> int:
+        return 1
+
+    @property
+    def output_bins(self) -> int:
+        return 1
+
+    @property
+    def num_tracks(self) -> dict[str, int]:
+        return {k: len(v) for k, v in self._target_names.items()}

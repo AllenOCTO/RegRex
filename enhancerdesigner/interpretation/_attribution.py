@@ -63,7 +63,7 @@ def saliency_map(
     Scores of shape ``(B, C, L, 4)`` where *C* is the number of target
     classes requested.
     """
-    target_indices = _normalise_target_idx(target_idx, model)
+    target_indices = _normalise_target_idx(target_idx, model, species)
     x_onehot = prepare_onehot(x, model)  # (B, input_length, 4)
 
     B, L, D = x_onehot.shape
@@ -134,7 +134,7 @@ def integrated_gradients(
     -------
     Scores of shape ``(B, C, L, 4)``.
     """
-    target_indices = _normalise_target_idx(target_idx, model)
+    target_indices = _normalise_target_idx(target_idx, model, species)
     x_onehot = prepare_onehot(x, model)  # (B, input_length, 4)
     baselines = make_baselines(x_onehot.detach(), baseline_type, num_baselines, seed)
     # baselines: (B, S, L, 4)
@@ -221,7 +221,7 @@ def in_silico_mutagenesis(
     Scores of shape ``(B, C, L, 4)`` where the value at ``[b, c, l, d]``
     is the prediction change from mutating position *l* to base *d*.
     """
-    target_indices = _normalise_target_idx(target_idx, model)
+    target_indices = _normalise_target_idx(target_idx, model, species)
     x_onehot = prepare_onehot(x, model).detach()  # (B, input_length, 4)
 
     B, L, D = x_onehot.shape
@@ -348,7 +348,7 @@ def contribution_scores(
     # Save to disk — pass the already-normalised index list so _save_scores
     # does not need a model reference.
     if output_dir is not None:
-        normalised = _normalise_target_idx(target_idx, model)
+        normalised = _normalise_target_idx(target_idx, model, species)
         _save_scores(scores, one_hot, normalised, output_dir, all_class_names, method)
 
     return scores, one_hot
@@ -362,12 +362,22 @@ def contribution_scores(
 def _normalise_target_idx(
     target_idx: int | list[int] | None,
     model: BaseModel,
+    species: str | None = None,
 ) -> list[int | None]:
     """Normalise ``target_idx`` to a list suitable for iteration.
 
-    Validates that integer indices are within the model's track count.
-    Returns a list of ints (individual track indices) or ``[None]``
-    when the user wants the combined score across all tracks.
+    Validates that integer indices are within the model's track count
+    for the given species.
+
+    Parameters
+    ----------
+    target_idx
+        Raw user-provided target index/indices.
+    model
+        Model to validate against.
+    species
+        For multi-species models, which species head is being used.
+        Required for bounds checking on multi-species models.
 
     Raises
     ------
@@ -375,17 +385,24 @@ def _normalise_target_idx(
         If ``target_idx`` contains non-integer values.
     IndexError
         If any index is out of range for the model's output tracks.
+    ValueError
+        If ``species`` is required but not provided for a multi-species model.
     """
     if target_idx is None:
         return [None]
 
     indices = [target_idx] if isinstance(target_idx, int) else list(target_idx)
 
-    # Resolve track count (single-species int or multi-species dict)
+    # Resolve track count
     num_tracks = model.num_tracks
     if isinstance(num_tracks, dict):
-        # Conservative: use the minimum across species
-        num_tracks = min(num_tracks.values())
+        if species is None:
+            raise ValueError(
+                f"species must be specified for multi-species models. Available species: {sorted(num_tracks.keys())}"
+            )
+        if species not in num_tracks:
+            raise ValueError(f"Species {species!r} not found in model. Available: {sorted(num_tracks.keys())}")
+        num_tracks = num_tracks[species]
 
     for idx in indices:
         if not isinstance(idx, int):

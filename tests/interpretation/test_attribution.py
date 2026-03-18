@@ -9,7 +9,7 @@ from enhancerdesigner.interpretation import (
     integrated_gradients,
     saliency_map,
 )
-from tests.interpretation.conftest import ConvScalarModel, LinearScalarModel
+from tests.interpretation.conftest import ConvScalarModel, LinearScalarModel, MultiSpeciesModel
 
 SEQ_LEN = 64
 NUM_TRACKS = 3
@@ -224,3 +224,47 @@ class TestContributionScores:
         """Non-integer target_idx should fail with TypeError."""
         with pytest.raises(TypeError, match="integers"):
             contribution_scores(conv_model, sequences, target_idx=["a"], method="saliency_map")
+
+
+class TestMultiSpeciesValidation:
+    """Tests for multi-species target_idx validation."""
+
+    @pytest.fixture()
+    def multi_model(self):
+        m = MultiSpeciesModel(seq_len=SEQ_LEN)
+        m.eval()
+        return m
+
+    @pytest.fixture()
+    def sequences(self):
+        return torch.randint(0, 4, (BATCH, SEQ_LEN))
+
+    def test_valid_human_track(self, multi_model, sequences):
+        """Human head has 5 tracks, idx=4 should be valid."""
+        scores = saliency_map(multi_model, sequences, target_idx=4, species="human")
+        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+
+    def test_valid_mouse_track(self, multi_model, sequences):
+        """Mouse head has 3 tracks, idx=2 should be valid."""
+        scores = saliency_map(multi_model, sequences, target_idx=2, species="mouse")
+        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+
+    def test_out_of_range_mouse_track_raises(self, multi_model, sequences):
+        """Mouse has 3 tracks, idx=4 should fail."""
+        with pytest.raises(IndexError, match="out of range"):
+            saliency_map(multi_model, sequences, target_idx=4, species="mouse")
+
+    def test_missing_species_raises(self, multi_model, sequences):
+        """Multi-species model without species should raise ValueError."""
+        with pytest.raises(ValueError, match="species must be specified"):
+            saliency_map(multi_model, sequences, target_idx=0)
+
+    def test_unknown_species_raises(self, multi_model, sequences):
+        """Unknown species name should raise ValueError."""
+        with pytest.raises(ValueError, match="not found in model"):
+            saliency_map(multi_model, sequences, target_idx=0, species="zebrafish")
+
+    def test_none_target_idx_with_species(self, multi_model, sequences):
+        """target_idx=None should skip validation even for multi-species."""
+        scores = saliency_map(multi_model, sequences, target_idx=None, species="human")
+        assert scores.shape[0] == BATCH

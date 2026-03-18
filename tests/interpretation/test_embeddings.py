@@ -82,13 +82,29 @@ class TestExtractLayerEmbeddings:
         e2 = extract_layer_embeddings(conv_model, sequences, layer_name="pool")
         torch.testing.assert_close(e1, e2)
 
-    def test_tuple_output_layer(self, sequences):
-        """Hook should unwrap tuple outputs (take first element)."""
+    def test_tuple_output_layer_default_index(self, sequences):
+        """output_index=0 (default) takes the first element of a tuple output."""
         model = TupleLayerModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS, n_filters=N_FILTERS)
         model.eval()
         emb = extract_layer_embeddings(model, sequences, layer_name="tuple_block")
-        # TupleOutputModule returns (tensor, tensor); first element is (B, n_filters)
+        # TupleOutputModule returns (linear(x), zeros_like(x)); first element is (B, n_filters)
         assert emb.shape == (BATCH, N_FILTERS)
+
+    def test_tuple_output_layer_second_index(self, sequences):
+        """output_index=1 takes the second element of a tuple output."""
+        model = TupleLayerModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS, n_filters=N_FILTERS)
+        model.eval()
+        emb = extract_layer_embeddings(model, sequences, layer_name="tuple_block", output_index=1)
+        # Second element is zeros_like(x), shape (B, n_filters)
+        assert emb.shape == (BATCH, N_FILTERS)
+        assert torch.all(emb == 0)
+
+    def test_tuple_output_index_out_of_range(self, sequences):
+        """output_index beyond tuple length should raise IndexError."""
+        model = TupleLayerModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS, n_filters=N_FILTERS)
+        model.eval()
+        with pytest.raises(IndexError, match="output_index=5 is out of range"):
+            extract_layer_embeddings(model, sequences, layer_name="tuple_block", output_index=5)
 
     def test_reused_module_uses_last_activation(self, sequences):
         """When a module fires twice, we should use the last activation and warn."""
