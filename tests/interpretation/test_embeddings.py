@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from enhancerdesigner.interpretation import extract_layer_embeddings, list_layers
-from tests.interpretation.conftest import ConvScalarModel
+from tests.interpretation.conftest import ConvScalarModel, ReusedModuleModel, TupleLayerModel
 
 SEQ_LEN = 64
 NUM_TRACKS = 3
@@ -81,3 +81,19 @@ class TestExtractLayerEmbeddings:
         e1 = extract_layer_embeddings(conv_model, sequences, layer_name="pool")
         e2 = extract_layer_embeddings(conv_model, sequences, layer_name="pool")
         torch.testing.assert_close(e1, e2)
+
+    def test_tuple_output_layer(self, sequences):
+        """Hook should unwrap tuple outputs (take first element)."""
+        model = TupleLayerModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS, n_filters=N_FILTERS)
+        model.eval()
+        emb = extract_layer_embeddings(model, sequences, layer_name="tuple_block")
+        # TupleOutputModule returns (tensor, tensor); first element is (B, n_filters)
+        assert emb.shape == (BATCH, N_FILTERS)
+
+    def test_reused_module_uses_last_activation(self, sequences):
+        """When a module fires twice, we should use the last activation and warn."""
+        model = ReusedModuleModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS, n_filters=N_FILTERS)
+        model.eval()
+        # Should not raise; should use last captured activation
+        emb = extract_layer_embeddings(model, sequences, layer_name="shared_linear")
+        assert emb.shape == (BATCH, N_FILTERS)

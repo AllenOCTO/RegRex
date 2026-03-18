@@ -79,7 +79,18 @@ def extract_layer_embeddings(
     results: list[torch.Tensor] = []
     captured: list[torch.Tensor] = []
 
-    def _hook_fn(module: torch.nn.Module, input: tuple, output: torch.Tensor) -> None:  # noqa: ARG001, A002
+    def _hook_fn(module: torch.nn.Module, input: tuple, output: torch.Tensor | tuple | list) -> None:  # noqa: ARG001, A002
+        # Many modules (e.g. transformer blocks) return tuples of
+        # (hidden_states, attention_weights, ...).  We extract the first
+        # tensor element when the output is a tuple/list.
+        if isinstance(output, (tuple, list)):
+            output = output[0]
+        if not isinstance(output, torch.Tensor):
+            raise TypeError(
+                f"Hook on {layer_name!r} captured a non-tensor output of "
+                f"type {type(output).__name__}. Only tensor or tuple/list "
+                "outputs are supported."
+            )
         captured.append(output.detach())
 
     for start in range(0, B, batch_size):
@@ -98,6 +109,12 @@ def extract_layer_embeddings(
             raise RuntimeError(
                 f"Hook on {layer_name!r} was not triggered. The layer may not be on the forward path for this input."
             )
-        results.append(captured[0])
+        if len(captured) > 1:
+            logger.warning(
+                f"Hook on {layer_name!r} fired {len(captured)} times in a "
+                "single forward pass (module may be reused). Using the "
+                "last captured activation."
+            )
+        results.append(captured[-1])
 
     return torch.cat(results, dim=0)
