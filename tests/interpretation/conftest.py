@@ -98,3 +98,103 @@ class ConvScalarModel(BaseModel):
     @property
     def output_bins(self) -> int:
         return 1
+
+
+class TupleOutputModule(nn.Module):
+    """Module that returns (tensor, tensor) — like a transformer block."""
+
+    def __init__(self, n_filters: int):
+        super().__init__()
+        self.linear = nn.Linear(n_filters, n_filters)
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        return self.linear(x), torch.zeros_like(x)
+
+
+class TupleLayerModel(BaseModel):
+    """Model with a layer that returns a tuple output.
+
+    Used to test hook tuple-unwrapping logic.
+    Named modules: ``tuple_block``, ``tuple_block.linear``, ``head``.
+    """
+
+    def __init__(self, seq_len: int = 64, num_tracks: int = 3, n_filters: int = 8):
+        super().__init__()
+        self._seq_len = seq_len
+        self._target_names = [f"track_{i}" for i in range(num_tracks)]
+        self.pool = nn.AdaptiveAvgPool1d(1)
+        self.conv = nn.Conv1d(4, n_filters, kernel_size=1)
+        self.tuple_block = TupleOutputModule(n_filters)
+        self.head = nn.Linear(n_filters, num_tracks)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.forward_onehot(indices_to_onehot(x))
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        h = x.transpose(1, 2)  # (B, 4, L)
+        h = self.conv(h)  # (B, n_filters, L)
+        h = self.pool(h).squeeze(-1)  # (B, n_filters)
+        h, _extra = self.tuple_block(h)  # returns tuple
+        out = self.head(h)
+        return out.unsqueeze(1)
+
+    @property
+    def target_names(self) -> list[str]:
+        return self._target_names
+
+    @property
+    def input_length(self) -> int:
+        return self._seq_len
+
+    @property
+    def bin_size(self) -> int:
+        return 1
+
+    @property
+    def output_bins(self) -> int:
+        return 1
+
+
+class ReusedModuleModel(BaseModel):
+    """Model that calls the same module twice in one forward pass.
+
+    Used to test hook behaviour on reused modules.
+    Named modules: ``shared_linear``, ``head``.
+    """
+
+    def __init__(self, seq_len: int = 64, num_tracks: int = 3, n_filters: int = 8):
+        super().__init__()
+        self._seq_len = seq_len
+        self._target_names = [f"track_{i}" for i in range(num_tracks)]
+        self.pool = nn.AdaptiveAvgPool1d(1)
+        self.conv = nn.Conv1d(4, n_filters, kernel_size=1)
+        self.shared_linear = nn.Linear(n_filters, n_filters)
+        self.head = nn.Linear(n_filters, num_tracks)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.forward_onehot(indices_to_onehot(x))
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        h = x.transpose(1, 2)
+        h = self.conv(h)
+        h = self.pool(h).squeeze(-1)
+        h = self.shared_linear(h)  # first call
+        h = self.shared_linear(h)  # second call — same module reused
+        out = self.head(h)
+        return out.unsqueeze(1)
+
+    @property
+    def target_names(self) -> list[str]:
+        return self._target_names
+
+    @property
+    def input_length(self) -> int:
+        return self._seq_len
+
+    @property
+    def bin_size(self) -> int:
+        return 1
+
+    @property
+    def output_bins(self) -> int:
+        return 1

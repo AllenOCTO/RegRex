@@ -114,6 +114,27 @@ class TestIntegratedGradients:
         s2 = integrated_gradients(linear_model, sequences, **kwargs)
         torch.testing.assert_close(s1, s2)
 
+    def test_analytical_ig_on_linear_model(self, linear_model):
+        """For f(x) = sum(x) (all-ones weights), standard IG with zero baseline equals x.
+
+        The gradient of a linear function is constant, so the path integral
+        ∫₀¹ ∇f(0 + α·x) dα = ∇f = 1 everywhere.
+        IG = (x - 0) · 1 = x, i.e. the one-hot encoding.
+        """
+        from enhancerdesigner.interpretation._utils import prepare_onehot
+
+        seq = torch.randint(0, 4, (1, SEQ_LEN))
+        scores = integrated_gradients(
+            linear_model,
+            seq,
+            target_idx=0,
+            baseline_type="zeros",
+            num_steps=50,
+        )
+        expected = prepare_onehot(seq, linear_model).detach()  # (1, L, 4)
+        # scores shape: (1, 1, L, 4)
+        torch.testing.assert_close(scores[0, 0], expected[0], atol=1e-4, rtol=1e-4)
+
 
 # ── in_silico_mutagenesis ────────────────────────────────────────────────
 
@@ -193,3 +214,13 @@ class TestContributionScores:
         assert len(files) == 2  # contrib + oh
         assert any("contrib" in f.name for f in files)
         assert any("oh" in f.name for f in files)
+
+    def test_out_of_range_target_idx_raises(self, conv_model, sequences):
+        """target_idx beyond model track count should fail immediately."""
+        with pytest.raises(IndexError, match="out of range"):
+            contribution_scores(conv_model, sequences, target_idx=999, method="saliency_map")
+
+    def test_string_target_idx_raises(self, conv_model, sequences):
+        """Non-integer target_idx should fail with TypeError."""
+        with pytest.raises(TypeError, match="integers"):
+            contribution_scores(conv_model, sequences, target_idx=["a"], method="saliency_map")

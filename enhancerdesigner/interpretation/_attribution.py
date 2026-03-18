@@ -169,13 +169,13 @@ def integrated_gradients(
 
                 # (num_steps+1, L, D)
                 path_grads = torch.cat(all_grads, dim=0)
-                # Trapezoidal integration
-                integrated = (path_grads[:-1] + path_grads[1:]).mean(dim=0)  # (L, D)
-                grads_per_baseline.append(integrated)
+                # Trapezoidal integration: approximate ∫₀¹ ∇F(x' + α·Δ) dα
+                integrated = ((path_grads[:-1] + path_grads[1:]) / 2.0).mean(dim=0)  # (L, D)
+                # IG formula: (x - baseline) * ∫ ∇F dα  — applied per baseline
+                grads_per_baseline.append(integrated * delta.squeeze(0))
 
-            # Average across baselines, multiply by (x - mean_baseline)
-            avg_grad = torch.stack(grads_per_baseline).mean(dim=0)  # (L, D)
-            scores[b, ci] = avg_grad * seq.squeeze(0)
+            # Average across baselines
+            scores[b, ci] = torch.stack(grads_per_baseline).mean(dim=0)  # (L, D)
 
     return scores
 
@@ -345,9 +345,11 @@ def contribution_scores(
 
     one_hot = prepare_onehot(x, model).detach()
 
-    # Save to disk
+    # Save to disk — pass the already-normalised index list so _save_scores
+    # does not need a model reference.
     if output_dir is not None:
-        _save_scores(scores, one_hot, target_idx, output_dir, all_class_names, method)
+        normalised = _normalise_target_idx(target_idx, model)
+        _save_scores(scores, one_hot, normalised, output_dir, all_class_names, method)
 
     return scores, one_hot
 
@@ -363,29 +365,57 @@ def _normalise_target_idx(
 ) -> list[int | None]:
     """Normalise ``target_idx`` to a list suitable for iteration.
 
+    Validates that integer indices are within the model's track count.
     Returns a list of ints (individual track indices) or ``[None]``
     when the user wants the combined score across all tracks.
+
+    Raises
+    ------
+    TypeError
+        If ``target_idx`` contains non-integer values.
+    IndexError
+        If any index is out of range for the model's output tracks.
     """
     if target_idx is None:
         return [None]
-    if isinstance(target_idx, int):
-        return [target_idx]
-    return list(target_idx)
+
+    indices = [target_idx] if isinstance(target_idx, int) else list(target_idx)
+
+    # Resolve track count (single-species int or multi-species dict)
+    num_tracks = model.num_tracks
+    if isinstance(num_tracks, dict):
+        # Conservative: use the minimum across species
+        num_tracks = min(num_tracks.values())
+
+    for idx in indices:
+        if not isinstance(idx, int):
+            raise TypeError(f"target_idx must contain integers, got {type(idx).__name__}")
+        if idx < 0 or idx >= num_tracks:
+            raise IndexError(
+                f"target_idx {idx} is out of range for model with "
+                f"{num_tracks} output tracks (valid: 0..{num_tracks - 1})"
+            )
+
+    return indices
 
 
 def _save_scores(
     scores: torch.Tensor,
     one_hot: torch.Tensor,
-    target_idx: int | list[int] | None,
+    target_indices: list[int | None],
     output_dir: str | os.PathLike,
     all_class_names: list[str] | None,
     method: str,
 ) -> None:
-    """Save contribution scores and one-hot sequences as .npz files."""
+    """Save contribution scores and one-hot sequences as .npz files.
+
+    Parameters
+    ----------
+    target_indices
+        Already-normalised list of track indices (from ``_normalise_target_idx``).
+    """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-
-    target_indices = _normalise_target_idx(target_idx, None)  # type: ignore[arg-type]
 
     scores_np = scores.cpu().numpy()
     onehot_np = one_hot.cpu().numpy()
