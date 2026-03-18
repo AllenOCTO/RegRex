@@ -1,0 +1,131 @@
+"""Shared utilities for the interpretation module."""
+
+import numpy as np
+import torch
+
+from enhancerdesigner.models.base import BaseModel
+from enhancerdesigner.utils.logger import setup_logger
+from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+
+logger = setup_logger(__name__)
+
+
+def prepare_onehot(
+    x: torch.Tensor,
+    model: BaseModel,
+) -> torch.Tensor:
+    """Convert integer-encoded sequences to one-hot and pad to model input length.
+
+    Parameters
+    ----------
+    x
+        Integer-encoded sequences ``(B, L)`` with values in ``{0..4, -1}``.
+    model
+        Model whose ``input_length`` and ``bin_size`` determine padding.
+
+    Returns
+    -------
+    One-hot tensor ``(B, input_length, 4)`` channels-last, with
+    ``requires_grad`` set to ``True``.
+
+    Raises
+    ------
+    ValueError
+        If sequence length exceeds model input length.
+    """
+    if x.dim() != 2:
+        raise ValueError(f"Expected integer-encoded (B, L) input, got shape {x.shape}")
+
+    seq_len = x.shape[1]
+    onehot = indices_to_onehot(x)  # (B, L, 4)
+
+    if seq_len == model.input_length:
+        return onehot.float().requires_grad_(True)
+
+    if seq_len > model.input_length:
+        raise ValueError(f"Sequence length {seq_len} exceeds model input length {model.input_length}")
+
+    # Pad to model input length using the same logic as predict_on_design
+    from enhancerdesigner.utils.sequence_utils import calculate_padding, pad_sequence
+
+    _, left_pad, right_pad = calculate_padding(seq_len, model.input_length, model.bin_size, align_to_bins=True)
+    # pad_sequence expects channels-first (B, 4, L) and returns channels-last (B, target_len, 4)
+    onehot_cf = onehot.permute(0, 2, 1)  # (B, 4, L)
+    padded = pad_sequence(onehot_cf, left_pad, right_pad, mode="N")  # (B, input_length, 4)
+    return padded.float().requires_grad_(True)
+
+
+def reduce_output(
+    output: torch.Tensor,
+    target_idx: int | None,
+    reduce_bins: str = "sum",
+) -> torch.Tensor:
+    """Reduce model output to a scalar suitable for backprop.
+
+    Parameters
+    ----------
+    output
+        Model output ``(B, output_bins, num_tracks)``.
+    target_idx
+        Track index to select. ``None`` sums across all tracks.
+    reduce_bins
+        How to reduce across output bins: ``"sum"`` or ``"mean"``.
+
+    Returns
+    -------
+    Scalar tensor per sample ``(B,)``.
+    """
+    # Select target track(s)
+    if target_idx is not None:
+        out = output[:, :, target_idx]  # (B, output_bins)
+    else:
+        out = output.sum(dim=-1)  # (B, output_bins)
+
+    # Reduce across bins
+    if reduce_bins == "sum":
+        return out.sum(dim=-1)  # (B,)
+    elif reduce_bins == "mean":
+        return out.mean(dim=-1)  # (B,)
+    else:
+        raise ValueError(f"Unknown reduce_bins mode: {reduce_bins!r}")
+
+
+def make_baselines(
+    x_onehot: torch.Tensor,
+    baseline_type: str,
+    num_samples: int = 25,
+    seed: int = 42,
+) -> torch.Tensor:
+    """Create baseline sequences for integrated gradients.
+
+    Parameters
+    ----------
+    x_onehot
+        One-hot input ``(B, L, 4)``.
+    baseline_type
+        ``"zeros"`` for a single zero baseline, ``"random"`` for shuffled
+        sequence baselines.
+    num_samples
+        Number of shuffled baselines (only used with ``baseline_type="random"``).
+    seed
+        RNG seed for reproducible shuffling.
+
+    Returns
+    -------
+    Baselines of shape ``(B, S, L, 4)`` where S is 1 for zeros or
+    ``num_samples`` for random.
+    """
+    if baseline_type == "zeros":
+        return torch.zeros_like(x_onehot).unsqueeze(1)  # (B, 1, L, 4)
+
+    if baseline_type == "random":
+        B, L, D = x_onehot.shape
+        baselines = torch.zeros(B, num_samples, L, D, dtype=x_onehot.dtype, device=x_onehot.device)
+        for b in range(B):
+            rng = np.random.default_rng(seed=seed)
+            for s in range(num_samples):
+                perm = rng.permutation(L)
+                baselines[b, s] = x_onehot[b, perm]
+        return baselines
+
+    raise ValueError(f"Unknown baseline_type {baseline_type!r}. Must be 'zeros' or 'random'.")
