@@ -77,9 +77,9 @@ def saliency_map(
 
             out = model.forward_onehot(batch, species=species)
             scalar = reduce_output(out, tidx, reduce_bins)
-            scalar.sum().backward()
+            (grad,) = torch.autograd.grad(scalar.sum(), batch)
 
-            scores[start:end, ci] = (batch.grad * batch).detach()
+            scores[start:end, ci] = (grad * batch).detach()
 
     return scores
 
@@ -164,8 +164,8 @@ def integrated_gradients(
 
                     out = model.forward_onehot(chunk, species=species)
                     scalar = reduce_output(out, tidx, reduce_bins)
-                    scalar.sum().backward()
-                    all_grads.append(chunk.grad.detach())
+                    (grad,) = torch.autograd.grad(scalar.sum(), chunk)
+                    all_grads.append(grad.detach())
 
                 # (num_steps+1, L, D)
                 path_grads = torch.cat(all_grads, dim=0)

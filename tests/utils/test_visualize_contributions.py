@@ -1,13 +1,12 @@
 """Tests for contribution score visualisation utilities."""
 
-import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
 from enhancerdesigner.utils.visualize_contributions import plot_contribution_scores
 
-matplotlib.use("Agg")  # non-interactive backend for CI
+plt.switch_backend("Agg")  # non-interactive backend for CI
 
 
 @pytest.fixture()

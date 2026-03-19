@@ -8,7 +8,9 @@ from enhancerdesigner.utils.sequence_utils import (
     calculate_padding,
     compute_output_bin_mapping,
     extract_sequence_signal,
+    fetch_sequence,
     pad_sequence,
+    parse_region,
     validate_bin_divisibility,
 )
 
@@ -656,3 +658,78 @@ class TestRealWorldScenarios:
         signals = extract_sequence_signal(model_output, metadata, bin_size)
 
         assert signals.shape == (batch_size, 4, 5313)
+
+
+class TestParseRegion:
+    """Tests for parse_region function."""
+
+    def test_basic_region(self):
+        chrom, start, end = parse_region("chr9:72898724-72898941")
+        assert chrom == "chr9"
+        assert start == 72898724
+        assert end == 72898941
+
+    def test_commas_stripped(self):
+        chrom, start, end = parse_region("chr9:72,898,724-72,898,941")
+        assert chrom == "chr9"
+        assert start == 72898724
+        assert end == 72898941
+
+    def test_non_standard_chrom(self):
+        chrom, start, end = parse_region("chrUn_gl000220:100-200")
+        assert chrom == "chrUn_gl000220"
+        assert start == 100
+        assert end == 200
+
+    def test_missing_colon_raises(self):
+        with pytest.raises(ValueError, match="Invalid region format"):
+            parse_region("chr9_72898724-72898941")
+
+    def test_missing_dash_raises(self):
+        with pytest.raises(ValueError, match="Invalid region format"):
+            parse_region("chr9:7289872472898941")
+
+    def test_empty_string_raises(self):
+        with pytest.raises(ValueError, match="Invalid region format"):
+            parse_region("")
+
+    def test_non_integer_coords_raises(self):
+        with pytest.raises(ValueError):
+            parse_region("chr9:abc-def")
+
+
+class TestFetchSequence:
+    """Tests for fetch_sequence function with a minimal FASTA."""
+
+    @pytest.fixture()
+    def tiny_fasta(self, tmp_path):
+        """Create a minimal FASTA file and return an open pyfaidx.Fasta."""
+        from pyfaidx import Fasta
+
+        fa_path = tmp_path / "test.fa"
+        fa_path.write_text(">chr1\nACGTACGTNN\n")
+        genome = Fasta(str(fa_path))
+        yield genome
+        genome.close()
+
+    def test_roundtrip(self, tiny_fasta):
+        """Fetch known sequence and verify integer encoding."""
+        result = fetch_sequence(tiny_fasta, "chr1", 0, 10)
+        # A=0, C=1, G=2, T=3, N=4
+        expected = [0, 1, 2, 3, 0, 1, 2, 3, 4, 4]
+        assert list(result) == expected
+
+    def test_subsequence(self, tiny_fasta):
+        result = fetch_sequence(tiny_fasta, "chr1", 2, 6)
+        # GTAC → G=2, T=3, A=0, C=1
+        assert list(result) == [2, 3, 0, 1]
+
+    def test_length_matches(self, tiny_fasta):
+        result = fetch_sequence(tiny_fasta, "chr1", 0, 5)
+        assert len(result) == 5
+
+    def test_dtype_is_int8(self, tiny_fasta):
+        import numpy as np
+
+        result = fetch_sequence(tiny_fasta, "chr1", 0, 4)
+        assert result.dtype == np.int8

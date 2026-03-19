@@ -1,6 +1,5 @@
 """Shared utilities for the interpretation module."""
 
-import numpy as np
 import torch
 
 from enhancerdesigner.models.base import BaseModel
@@ -121,10 +120,12 @@ def make_baselines(
     if baseline_type == "random":
         B, L, D = x_onehot.shape
         baselines = torch.zeros(B, num_samples, L, D, dtype=x_onehot.dtype, device=x_onehot.device)
+        gen = torch.Generator(device=x_onehot.device)
+        if seed is not None:
+            gen.manual_seed(seed)
         for b in range(B):
-            rng = np.random.default_rng(seed=seed)
             for s in range(num_samples):
-                perm = rng.permutation(L)
+                perm = torch.randperm(L, device=x_onehot.device, generator=gen)
                 baselines[b, s] = x_onehot[b, perm]
         return baselines
 
