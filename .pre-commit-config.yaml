@@ -51,6 +51,23 @@ repos:
         language: system
         files: ^AGENTS\.md$
         stages: [pre-commit]
+  - repo: https://github.com/srstevenson/nb-clean
+    rev: 4.0.1
+    hooks:
+      - id: nb-clean
+        args:
+          - --remove-empty-cells
+          - --preserve-cell-metadata
+          - tags
+          - --preserve-cell-outputs    # keeps plots!
+          - --
+  - repo: local
+    hooks:
+      - id: scrub-notebook-logs
+        name: Scrub logger prefixes
+        entry: uv run python .hooks/scrub_notebook_outputs.py
+        language: python
+        types: [jupyter]
 
 # Configuration
 ci:
