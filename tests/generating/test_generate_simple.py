@@ -163,3 +163,56 @@ class TestGenerateRealExecution:
 
         with pytest.raises(RuntimeError, match="Optimization failed"):
             main.__wrapped__(cfg)
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_generate_multi_model(self, mock_ledidi_with_callback):
+        """Test multi-model path where generator.model is a ListConfig.
+
+        Regression test for ConfigAttributeError raised when Hydra tries to do
+        attribute access on a ListConfig during recursive instantiation.
+        """
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        mock_ledidi_with_callback.return_value = X_optimized
+
+        # Embed the model list directly in the generator config, mimicking the
+        # ledidi_brain_multi-model.yaml pattern.
+        cfg = OmegaConf.create(
+            {
+                "data": {
+                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "length": 2048,
+                    "random_state": 42,
+                },
+                "generator": {
+                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "model": [
+                        {
+                            "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
+                        },
+                        {
+                            "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
+                        },
+                    ],
+                    "target_config": [
+                        {
+                            "tracks": [0],
+                            "signals": [2.0],
+                            "species": "human",
+                            "reduce": "mean",
+                        },
+                        {
+                            "tracks": [0],
+                            "signals": [0.0],
+                            "species": "human",
+                            "reduce": "mean",
+                        },
+                    ],
+                    "ledidi_params": {},
+                },
+            }
+        )
+
+        # Should not raise ConfigAttributeError
+        main.__wrapped__(cfg)
+        assert mock_ledidi_with_callback.called

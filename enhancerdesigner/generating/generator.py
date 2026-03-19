@@ -14,6 +14,7 @@ import numpy as np
 import torch
 import wandb
 from ledidi import Ledidi
+from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
@@ -459,6 +460,15 @@ class LedidiGenerator:
         output_path: str = "generated_sequences",
         log_all_predictions: bool = False,
     ):
+        # Hydra wraps Python list kwargs as ListConfig and DictConfig kwargs as
+        # DictConfig; normalise to plain Python types here so all isinstance(…, list)
+        # guards throughout this class (and generate()) behave correctly regardless
+        # of whether the constructor was called directly or via hydra.utils.instantiate.
+        if isinstance(model, ListConfig):
+            model = list(model)
+        if isinstance(target_config, (ListConfig, DictConfig)):
+            target_config = OmegaConf.to_container(target_config, resolve=True)
+
         self.model = model
         self.sequence_provider = sequence_provider
         self.target_config = target_config
