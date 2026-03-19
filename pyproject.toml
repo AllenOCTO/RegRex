@@ -16,6 +16,7 @@ dependencies = [
     "kipoiseq>=0.7.1",
     "ledidi>=2.1.0",
     "lightning>=2.5.5",
+    "logomaker>=0.8.7",
     "nbformat>=5.10.4",
     "numcodecs>=0.16.3",
     "numpy>=2.3.2",
