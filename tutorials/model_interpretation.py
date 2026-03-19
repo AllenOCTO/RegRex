@@ -187,8 +187,7 @@ layers[-5:]
 # In practice, for most downstream tasks (variant effect prediction, enhancer classification, etc.), `final_pointwise` and `model.transformer` (last block output) are the two worth comparing. The rest are mainly useful for interpretability/probing experiments.
 
 # %%
-EMBED_LAYER = "model.final_pointwise" # or model.transformer for the last transformer block output
-EMBED_LAYER = "model.transformer" # the final transformer block output is a good default
+EMBED_LAYER = "model.transformer" # the final transformer block output
 
 logger.info(f"Extracting embeddings from: {EMBED_LAYER}")
 
