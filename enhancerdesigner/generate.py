@@ -8,7 +8,7 @@ sequence providers, generator classes, and configurable models.
 import hydra
 import torch
 import wandb
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from enhancerdesigner.utils.logger import setup_logger
 
@@ -36,16 +36,26 @@ def main(cfg: DictConfig):
         )
 
     try:
-        # Create oracle model
-        logger.info("Creating oracle model...")
-        model = hydra.utils.instantiate(cfg.model)
-        logger.info(f"Model type: {type(model).__name__}")
-        # logger.debug(f"Model architecture:\n{model}")
-
-        # move to gpu if available
         device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
-        logger.info(f"Moving model to device: {device}")
-        model = model.to(device)
+        logger.info(f"Device: {device}")
+
+        # Support two patterns for specifying the oracle model(s):
+        #   1. Multi-model: a ``model`` list is embedded directly in the generator
+        #      config (e.g. ``generator=ledidi_brain``).  Each element is
+        #      instantiated separately and passed as a list to LedidiGenerator.
+        #   2. Single-model (default): ``model`` is a top-level config group
+        #      (e.g. ``model=enformer_pretrained``).
+        gen_model_cfg = cfg.generator.get("model", None)
+        if isinstance(gen_model_cfg, ListConfig):
+            logger.info(f"Multi-model configuration detected ({len(gen_model_cfg)} models)...")
+            model = [hydra.utils.instantiate(m).to(device) for m in gen_model_cfg]
+            logger.info(f"Instantiated {len(model)} models: {[type(m).__name__ for m in model]}")
+        else:
+            # Create oracle model
+            logger.info("Creating oracle model...")
+            model = hydra.utils.instantiate(cfg.model)
+            logger.info(f"Model type: {type(model).__name__}")
+            model = model.to(device)
 
         # Instantiate sequence provider
         logger.info("Creating sequence provider...")
