@@ -1269,3 +1269,43 @@ class TestMultiModelLedidiGenerator:
 
         assert isinstance(results["model_info"]["model_class"], list)
         assert results["model_info"]["model_class"] == ["MockEnformer", "MockEnformer"]
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_multimodel_log_results_does_not_crash(self, mock_ledidi_with_callback):
+        """log_results must not raise when target_metadata is a list (multi-model case).
+
+        Regression test for AttributeError: 'list' object has no attribute 'get'
+        that occurred in _log_sequence_analysis and log_results when called after
+        a multi-model generation run.
+        """
+        model1 = MockEnformer(track_value=1.0)
+        model2 = MockEnformer(track_value=2.0)
+        provider = RandomSequenceProvider(length=2048, random_state=42)
+
+        X_optimized = torch.randn(1, 4, 2048)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        history = {"input_loss": [1.0, 0.5], "output_loss": [2.0, 1.0], "total_loss": [3.0, 1.5]}
+        mock_ledidi_with_callback.return_value = [X_optimized, history]
+
+        target_configs = [
+            {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
+            {"tracks": [0], "signals": [3.0], "species": "human", "reduce": "mean"},
+        ]
+        generator = LedidiGenerator(
+            model=[model1, model2],
+            sequence_provider=provider,
+            target_config=target_configs,
+            ledidi_params={"return_history": True},
+        )
+        results = generator.generate()
+
+        # Verify target_metadata is indeed a list (pre-condition for this test)
+        assert isinstance(results["target_metadata"], list)
+
+        mock_summary = {}
+        with patch("wandb.run") as mock_run, patch("wandb.log") as mock_log, patch("wandb.Table") as mock_table:
+            mock_run.__bool__ = lambda self: True
+            mock_run.summary = mock_summary
+            # Should not raise AttributeError
+            generator.log_results(results)
+            assert mock_log.called

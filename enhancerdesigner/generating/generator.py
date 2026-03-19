@@ -464,6 +464,8 @@ class LedidiGenerator:
         # DictConfig; normalise to plain Python types here so all isinstance(…, list)
         # guards throughout this class (and generate()) behave correctly regardless
         # of whether the constructor was called directly or via hydra.utils.instantiate.
+        # After normalisation: model is BaseModel | list[BaseModel],
+        #                      target_config is dict | list[dict].
         if isinstance(model, ListConfig):
             model = list(model)
         if isinstance(target_config, (ListConfig, DictConfig)):
@@ -1197,8 +1199,14 @@ class LedidiGenerator:
 
         # Get track names if available
         target_metadata = results.get("target_metadata", {})
-        track_names_resolved = target_metadata.get("track_names_resolved")
-        sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
+        # In the multi-model case target_metadata is a list of per-model dicts;
+        # fall back to safe defaults so the heatmaps are still produced.
+        if isinstance(target_metadata, list):
+            track_names_resolved = None
+            sparsity_mode = "ignore"
+        else:
+            track_names_resolved = target_metadata.get("track_names_resolved")
+            sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
 
         # Use model track names if available
         all_track_names: list[str]
@@ -1409,9 +1417,16 @@ class LedidiGenerator:
         target_pred = results["target_predictions"]
 
         target_metadata = results.get("target_metadata", {})
-        track_names_resolved = target_metadata.get("track_names_resolved", [])
-        track_indices = target_metadata.get("track_indices", [])
-        sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
+        # In the multi-model case target_metadata is a list of per-model dicts;
+        # fall back to safe defaults (skip the per-track W&B table).
+        if isinstance(target_metadata, list):
+            track_names_resolved = []
+            track_indices = []
+            sparsity_mode = "ignore"
+        else:
+            track_names_resolved = target_metadata.get("track_names_resolved", [])
+            track_indices = target_metadata.get("track_indices", [])
+            sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
 
         # Per-track design table
         design_per_track_rows = []
