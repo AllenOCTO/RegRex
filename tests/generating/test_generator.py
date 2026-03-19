@@ -1071,9 +1071,13 @@ class TestMultiModelDesignOracle:
         from enhancerdesigner.generating.generator import MultiModelDesignOracle
 
         # Oracle 1: returns (B, 1)
-        oracle1 = DesignOracle(model=MockEnformer(output_shape=(896, 5313), track_value=1.0), target_tracks=[0], reduce="mean")
+        oracle1 = DesignOracle(
+            model=MockEnformer(output_shape=(896, 5313), track_value=1.0), target_tracks=[0], reduce="mean"
+        )
         # Oracle 2: returns (B, 2)
-        oracle2 = DesignOracle(model=MockEnformer(output_shape=(896, 5313), track_value=2.0), target_tracks=[0, 1], reduce="mean")
+        oracle2 = DesignOracle(
+            model=MockEnformer(output_shape=(896, 5313), track_value=2.0), target_tracks=[0, 1], reduce="mean"
+        )
 
         multi_oracle = MultiModelDesignOracle([oracle1, oracle2])
 
@@ -1303,7 +1307,7 @@ class TestMultiModelLedidiGenerator:
         assert isinstance(results["target_metadata"], list)
 
         mock_summary = {}
-        with patch("wandb.run") as mock_run, patch("wandb.log") as mock_log, patch("wandb.Table") as mock_table:
+        with patch("wandb.run") as mock_run, patch("wandb.log") as mock_log:
             mock_run.__bool__ = lambda self: True
             mock_run.summary = mock_summary
             # Should not raise AttributeError

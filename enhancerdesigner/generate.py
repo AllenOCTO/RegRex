@@ -74,9 +74,7 @@ def main(cfg: DictConfig):
         # Note: OmegaConf.masked_copy takes the keys to *keep*, so we invert the
         # exclusion by listing all keys except "model".
         if isinstance(gen_model_cfg, ListConfig):
-            generator_cfg = OmegaConf.masked_copy(
-                cfg.generator, [k for k in cfg.generator if k != "model"]
-            )
+            generator_cfg = OmegaConf.masked_copy(cfg.generator, [k for k in cfg.generator if k != "model"])
         else:
             generator_cfg = cfg.generator
         generator = hydra.utils.instantiate(

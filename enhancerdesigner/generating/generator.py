@@ -616,9 +616,7 @@ class LedidiGenerator:
         # Normalise model(s) and config(s) to lists for uniform handling
         models: list[BaseModel] = self.model if isinstance(self.model, list) else [self.model]  # type: ignore[assignment]
         configs: list[dict] = (
-            self.target_config
-            if isinstance(self.target_config, list)
-            else [self.target_config] * len(models)
+            self.target_config if isinstance(self.target_config, list) else [self.target_config] * len(models)
         )
 
         if len(models) != len(configs):
@@ -668,9 +666,7 @@ class LedidiGenerator:
                     device, model=models[0], config=config
                 )
             else:
-                target_tracks, y_bar, target_metadata = self._prepare_target_from_indices(
-                    device, config=config
-                )
+                target_tracks, y_bar, target_metadata = self._prepare_target_from_indices(device, config=config)
 
             oracle: torch.nn.Module = DesignOracle(
                 model=models[0],
@@ -694,9 +690,7 @@ class LedidiGenerator:
                         device, model=model_i, config=config_i
                     )
                 else:
-                    target_tracks_i, y_bar_i, metadata_i = self._prepare_target_from_indices(
-                        device, config=config_i
-                    )
+                    target_tracks_i, y_bar_i, metadata_i = self._prepare_target_from_indices(device, config=config_i)
 
                 per_model_oracles.append(
                     DesignOracle(
