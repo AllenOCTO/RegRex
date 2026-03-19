@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -91,7 +93,7 @@ def _plot_logo(
     if own_fig:
         fig, ax = plt.subplots(figsize=figsize or (max(L * 0.06, 8), 2.5))
     else:
-        fig = ax.figure
+        fig = cast(plt.Figure, ax.figure)
 
     logomaker.Logo(df, ax=ax, color_scheme=colors)
 
@@ -125,7 +127,7 @@ def _plot_bars(
     if own_fig:
         fig, ax = plt.subplots(figsize=figsize or (max(L * 0.06, 8), 2.5))
     else:
-        fig = ax.figure
+        fig = cast(plt.Figure, ax.figure)
 
     for pos in range(L):
         nuc = IDX_TO_NUC.get(int(seq_indices[pos]), "N")
