@@ -39,6 +39,7 @@ import torch
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
+from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
 
@@ -128,7 +129,7 @@ def encode_and_pad(sequences: list[str], target_length: int) -> torch.Tensor:
 
 
 def run_embeddings(
-    model: torch.nn.Module,
+    model: BaseModel,
     sequences: torch.Tensor,
     meta: pd.DataFrame,
     cfg: DictConfig,
@@ -207,7 +208,7 @@ def run_embeddings(
 
 
 def _extract_per_species(
-    model: torch.nn.Module,
+    model: BaseModel,
     sequences: torch.Tensor,
     meta: pd.DataFrame,
     species_col: str,
@@ -285,7 +286,7 @@ def _plot_umap(
 
 
 def run_contributions(
-    model: torch.nn.Module,
+    model: BaseModel,
     sequences: torch.Tensor,
     meta: pd.DataFrame,
     cfg: DictConfig,
