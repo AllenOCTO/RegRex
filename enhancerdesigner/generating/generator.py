@@ -1154,21 +1154,37 @@ class LedidiGenerator:
 
         # Get track names if available
         target_metadata = results.get("target_metadata", {})
-        # In the multi-model case target_metadata is a list of per-model dicts;
-        # fall back to safe defaults so the heatmaps are still produced.
         if isinstance(target_metadata, list):
-            track_names_resolved = None
+            # Multi-model: concatenate resolved names from each per-model metadata
+            track_names_resolved = []
+            for meta in target_metadata:
+                names = meta.get("track_names_resolved")
+                if names:
+                    track_names_resolved.extend(names)
+            track_names_resolved = track_names_resolved or None
             sparsity_mode = "ignore"
         else:
             track_names_resolved = target_metadata.get("track_names_resolved")
             sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
 
-        # Use model track names if available
+        # Build display track names from resolved names, model target_names, or fallback
         all_track_names: list[str]
-        if hasattr(self.model, "target_names"):
+        if track_names_resolved:
+            all_track_names = track_names_resolved
+        elif isinstance(self.model, list):
+            # Multi-model without resolved names: use each model's target_names
+            all_track_names = []
+            for m in self.model:
+                if hasattr(m, "target_names"):
+                    names = m.target_names
+                    if isinstance(names, dict):
+                        names = next(iter(names.values()), [])
+                    all_track_names.extend(names)
+            if not all_track_names:
+                all_track_names = [f"Track_{i}" for i in range(len(original_pred))]
+        elif hasattr(self.model, "target_names"):
             _names = self.model.target_names
             if isinstance(_names, dict):
-                # Multi-species model
                 tc = self.target_config if isinstance(self.target_config, dict) else self.target_config[0]
                 species = tc.get("species", "human")
                 all_track_names = _names.get(species, [])
@@ -1178,8 +1194,6 @@ class LedidiGenerator:
             all_track_names = [f"Track_{i}" for i in range(len(original_pred))]
 
         # Decide which tracks to display based on sparsity mode
-        # If sparsity_mode="ignore", only show selected tracks
-        # If sparsity_mode="zero", show all tracks
         if sparsity_mode == "ignore" and track_names_resolved:
             display_track_names = track_names_resolved
         else:

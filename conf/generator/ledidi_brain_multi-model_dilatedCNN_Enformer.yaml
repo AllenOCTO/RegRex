@@ -1,0 +1,87 @@
+# Generator configuration for multi-model Ledidi sequence design targeting brain /
+# basal-ganglia cell types.
+#
+# Two instances of the SAME DilatedCNN checkpoint are used as oracles with
+# different target tracks so that Ledidi jointly optimises for high accessibility
+# in D1 neurons while suppressing it in D2 neurons.  You can also run with two
+# *different* checkpoints to combine predictions from independent models.
+#
+# The model list is embedded directly in this config, so the top-level
+# ``model=`` config group is not used.  Checkpoint paths can be overridden
+# on the command line via ``++generator.model.0.checkpoint_path=...``.
+#
+# Usage
+# -----
+#   uv run python enhancerdesigner/generate.py \
+#       generator=ledidi_brain_multi-model \
+#       data=generate/fasta \
+#       data.file_path=/data/enhancer_fastas/AiE1476q.fasta \
+#       '++generator.model.0.checkpoint_path=/data/aibs_octo_model_zoo/basalganglia/human_BG_20260204_finetune_epoch_12_pytorch.ckpt' \
+#       '++generator.model.1.checkpoint_path=/data/aibs_octo_model_zoo/basalganglia/human_BG_20260204_finetune_epoch_12_pytorch.ckpt' \
+#       loss@generator.ledidi_params.output_loss=mse \
+#       logger.project=innovation_award \
+#       name=inno_award_AiE1476q
+#
+# To target different cell types, edit the ``target_config`` list below or
+# copy this file and adjust the ``track_targets`` entries.
+
+_target_: enhancerdesigner.generating.generator.LedidiGenerator
+
+# ---------------------------------------------------------------------------
+# Oracle models
+# Two instances of the same basal-ganglia DilatedCNN checkpoint.
+# Replace checkpoint_path values with the path to your local checkpoint.
+# ---------------------------------------------------------------------------
+model:
+  - _target_: enhancerdesigner.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint
+    checkpoint_path: /data/aibs_octo_model_zoo/basalganglia/human_BG_20260204_finetune_epoch_12_pytorch.ckpt
+    map_location: null
+  - _target_: enhancerdesigner.models.enformer.EnformerWrapper.from_pretrained
+    model_name: EleutherAI/enformer-official-rough
+
+# ---------------------------------------------------------------------------
+# Per-model target configurations (one entry per model above, in the same order).
+# Ledidi will concatenate the per-model predictions into a single vector and
+# minimise the combined output loss against the concatenated targets.
+# ---------------------------------------------------------------------------
+target_config:
+  - track_targets:
+      "OT_D1_ICj": 2000.0    # model 0 — maximise D1 neuron accessibility
+    sparsity_mode: "ignore"
+    fuzzy_match: true
+    species: "human"
+    reduce: "mean"           # DilatedCNN has one output bin (GAP) so mean == identity
+    padding_mode: "random"
+  - track_targets:
+      "DNASE:K562__ENCFF413AHU": 1000.0       # model 1 — suppress ventral D1 MSN neuron accessibility (cell-type specificity)
+    sparsity_mode: "ignore"
+    fuzzy_match: true
+    species: "human"
+    reduce: "mean"
+    padding_mode: "random"
+
+ledidi_params:
+  input_loss:
+    _target_: torch.nn.L1Loss
+    reduction: sum
+  output_loss:
+    _target_: torch.nn.MSELoss
+    reduction: mean
+  n_repeats: 1
+  n_samples: 10
+  tau: 1.0
+  l: 0              # input loss weight (0 = focus entirely on output loss)
+  batch_size: 4
+  max_iter: 2000
+  early_stopping_iter: 500
+  min_improvement: 1e-4
+  lr: 0.1
+  report_iter: 50
+  input_mask: null
+  initial_weights: null
+  eps: 1e-4
+  verbose: true
+  return_history: true
+logging_config: {}
+log_all_predictions: false
+output_path: ${hydra:run.dir}/generated_sequences
