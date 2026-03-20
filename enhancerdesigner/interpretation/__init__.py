@@ -14,7 +14,6 @@ from enhancerdesigner.interpretation.attribution import (
 )
 from enhancerdesigner.interpretation.embeddings import (
     extract_layer_embeddings,
-    list_layers,
 )
 
 __all__ = [
@@ -23,5 +22,4 @@ __all__ = [
     "integrated_gradients",
     "in_silico_mutagenesis",
     "extract_layer_embeddings",
-    "list_layers",
 ]

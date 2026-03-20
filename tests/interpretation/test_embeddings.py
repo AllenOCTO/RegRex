@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from enhancerdesigner.interpretation import extract_layer_embeddings, list_layers
+from enhancerdesigner.interpretation import extract_layer_embeddings
 from tests.interpretation.conftest import ConvScalarModel, ReusedModuleModel, TupleLayerModel
 
 SEQ_LEN = 64
@@ -26,11 +26,11 @@ def sequences():
 
 class TestListLayers:
     def test_returns_nonempty(self, conv_model):
-        layers = list_layers(conv_model)
+        layers = conv_model.list_layers()
         assert len(layers) > 0
 
     def test_contains_expected_layers(self, conv_model):
-        layers = list_layers(conv_model)
+        layers = conv_model.list_layers()
         for expected in ["conv", "activation", "pool", "head"]:
             assert expected in layers, f"{expected!r} not in {layers}"
 

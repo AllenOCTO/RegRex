@@ -39,7 +39,6 @@ from umap import UMAP
 from enhancerdesigner.interpretation import (
     contribution_scores,
     extract_layer_embeddings,
-    list_layers,
 )
 from enhancerdesigner.models.enformer import EnformerWrapper
 from enhancerdesigner.utils.logger import setup_logger
@@ -170,7 +169,7 @@ meta["enformer_species"] = meta["Species"].map(ASSEMBLY_TO_SPECIES)
 # forward call).
 
 # %%
-layers = list_layers(model)
+layers = model.list_layers()
 logger.info(f"Total named layers: {len(layers)}")
 # you can inspect the layers to pick a suitable one
 layers[-5:]

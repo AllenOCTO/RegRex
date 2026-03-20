@@ -15,22 +15,6 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-def list_layers(model: BaseModel) -> list[str]:
-    """Return the names of all submodules that can be hooked.
-
-    Parameters
-    ----------
-    model
-        Any model implementing :class:`BaseModel`.
-
-    Returns
-    -------
-    Sorted list of fully-qualified module names (e.g.
-    ``"model.transformer"``).
-    """
-    return sorted(name for name, _ in model.named_modules() if name)
-
-
 def extract_layer_embeddings(
     model: BaseModel,
     x: torch.Tensor,
@@ -49,7 +33,7 @@ def extract_layer_embeddings(
         Integer-encoded sequences ``(B, L)``.
     layer_name
         Fully-qualified name of the submodule to hook (as returned by
-        :func:`list_layers`).
+        :meth:`BaseModel.list_layers`).
     species
         Species head for multi-species models.
     batch_size
@@ -78,7 +62,7 @@ def extract_layer_embeddings(
     # Validate layer name
     module_dict = dict(model.named_modules())
     if layer_name not in module_dict:
-        available = list_layers(model)
+        available = model.list_layers()
         raise ValueError(f"Layer {layer_name!r} not found in model. Available layers (last 10): {available[-10:]}")
 
     target_module = module_dict[layer_name]
