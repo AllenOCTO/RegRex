@@ -402,22 +402,14 @@ class DesignOracle(torch.nn.Module):
 
 
 class MultiModelDesignOracle(torch.nn.Module):
-    """Wraps multiple :class:`DesignOracle` instances, concatenating their outputs.
+    """Wraps multiple :class:`DesignOracle` instances, concatenating outputs along the last dim.
 
-    Mirrors the behaviour of ``ledidi.DesignWrapper`` but operates on
-    :class:`DesignOracle` objects so that each constituent model retains its own
-    padding, species, and track-reduction configuration.
-
-    The outputs of every oracle are concatenated along the last dimension, so
-    if two oracles each return ``(B, k)`` tensors the result is ``(B, 2k)``.
-    This concatenated tensor is then compared against a combined target
-    ``y_bar`` built by concatenating the per-model targets in the same order.
-
+    Each oracle retains its own padding, species, and track-reduction config.
 
     Parameters
     ----------
     oracles:
-        A sequence of :class:`DesignOracle` instances, one per model.
+        One :class:`DesignOracle` per model.
     """
 
     def __init__(self, oracles: list[DesignOracle]):
@@ -437,17 +429,10 @@ class MultiModelDesignOracle(torch.nn.Module):
 
 
 class LedidiGenerator:
-    """Generator that optimizes SHORT sequences with one or more oracle models.
+    """Optimizes short sequences using one or more oracle models via Ledidi.
 
-    When a list of models (and optionally a list of matching
-    ``target_config`` dicts) is provided, the generator builds a
-    :class:`MultiModelDesignOracle` that concatenates predictions from every
-    model before computing the Ledidi loss.  This mirrors the behaviour of
-    ``ledidi.DesignWrapper`` while preserving each model's individual padding,
-    species, and track-reduction settings.
-
-    A single model can still be supplied, in which case behaviour is identical
-    to the previous single-model API.
+    Multiple models are wrapped in a :class:`MultiModelDesignOracle` that
+    concatenates their predictions before computing the loss.
     """
 
     def __init__(
@@ -460,12 +445,8 @@ class LedidiGenerator:
         output_path: str = "generated_sequences",
         log_all_predictions: bool = False,
     ):
-        # Hydra wraps Python list kwargs as ListConfig and DictConfig kwargs as
-        # DictConfig; normalise to plain Python types here so all isinstance(…, list)
-        # guards throughout this class (and generate()) behave correctly regardless
-        # of whether the constructor was called directly or via hydra.utils.instantiate.
-        # After normalisation: model is BaseModel | list[BaseModel],
-        #                      target_config is dict | list[dict].
+        # Convert Hydra ListConfig/DictConfig to plain Python types so
+        # isinstance(…, list) checks work throughout the class.
         if isinstance(model, ListConfig):
             model = list(model)
         if isinstance(target_config, (ListConfig, DictConfig)):
@@ -514,7 +495,7 @@ class LedidiGenerator:
                 "or manually configured with target names."
             )
 
-        all_track_names = model.target_names  # type: ignore[union-attr]
+        all_track_names = model.target_names
         if isinstance(all_track_names, dict):
             # Multi-species model - use specified species
             species = config.get("species", "human")
@@ -614,7 +595,7 @@ class LedidiGenerator:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         # Normalise model(s) and config(s) to lists for uniform handling
-        models: list[BaseModel] = self.model if isinstance(self.model, list) else [self.model]  # type: ignore[assignment]
+        models: list[BaseModel] = self.model if isinstance(self.model, list) else [self.model]
         configs: list[dict] = (
             self.target_config if isinstance(self.target_config, list) else [self.target_config] * len(models)
         )
@@ -631,7 +612,7 @@ class LedidiGenerator:
             models[i].eval()
 
         # Keep self.model in sync (single-model compat)
-        self.model = models[0] if len(models) == 1 else models  # type: ignore[assignment]
+        self.model = models[0] if len(models) == 1 else models
 
         # Log GPU info
         if torch.cuda.is_available():
@@ -656,54 +637,34 @@ class LedidiGenerator:
         logger.info(f"Design sequence length: {design_length} bp")
 
         # Build per-model oracles and prepare combined target
-        if len(models) == 1:
-            # Single model — original code path, keeps full backward compatibility
-            config = configs[0]
-            use_track_names = "track_targets" in config
+        per_model_oracles: list[DesignOracle] = []
+        all_y_bars: list[torch.Tensor] = []
+        all_metadata: list[dict] = []
 
-            if use_track_names:
-                target_tracks, y_bar, target_metadata = self._prepare_target_from_names(
-                    device, model=models[0], config=config
-                )
+        for model_i, config_i in zip(models, configs, strict=True):
+            if "track_targets" in config_i:
+                tracks_i, y_bar_i, meta_i = self._prepare_target_from_names(device, model=model_i, config=config_i)
             else:
-                target_tracks, y_bar, target_metadata = self._prepare_target_from_indices(device, config=config)
+                tracks_i, y_bar_i, meta_i = self._prepare_target_from_indices(device, config=config_i)
 
-            oracle: torch.nn.Module = DesignOracle(
-                model=models[0],
-                target_tracks=target_tracks,
-                reduce=config.get("reduce", "mean"),
-                padding_mode=config.get("padding_mode", "random"),
-                species=config.get("species", "human"),
-            )
-        else:
-            # Multiple models — build one DesignOracle per model and combine
-            logger.info(f"Using {len(models)} models for multi-model oracle")
-            per_model_oracles: list[DesignOracle] = []
-            all_y_bars: list[torch.Tensor] = []
-            all_metadata: list[dict] = []
-
-            for model_i, config_i in zip(models, configs, strict=True):
-                use_track_names = "track_targets" in config_i
-
-                if use_track_names:
-                    target_tracks_i, y_bar_i, metadata_i = self._prepare_target_from_names(
-                        device, model=model_i, config=config_i
-                    )
-                else:
-                    target_tracks_i, y_bar_i, metadata_i = self._prepare_target_from_indices(device, config=config_i)
-
-                per_model_oracles.append(
-                    DesignOracle(
-                        model=model_i,
-                        target_tracks=target_tracks_i,
-                        reduce=config_i.get("reduce", "mean"),
-                        padding_mode=config_i.get("padding_mode", "random"),
-                        species=config_i.get("species", "human"),
-                    )
+            per_model_oracles.append(
+                DesignOracle(
+                    model=model_i,
+                    target_tracks=tracks_i,
+                    reduce=config_i.get("reduce", "mean"),
+                    padding_mode=config_i.get("padding_mode", "random"),
+                    species=config_i.get("species", "human"),
                 )
-                all_y_bars.append(y_bar_i)
-                all_metadata.append(metadata_i)
+            )
+            all_y_bars.append(y_bar_i)
+            all_metadata.append(meta_i)
 
+        if len(per_model_oracles) == 1:
+            oracle: torch.nn.Module = per_model_oracles[0]
+            y_bar = all_y_bars[0]
+            target_metadata: dict | list[dict] = all_metadata[0]
+        else:
+            logger.info(f"Using {len(models)} models for multi-model oracle")
             oracle = MultiModelDesignOracle(per_model_oracles)
             y_bar = torch.cat(all_y_bars, dim=1)  # [1, total_n_tracks]
             target_metadata = all_metadata  # list of per-model metadata dicts
@@ -934,8 +895,8 @@ class LedidiGenerator:
         Returns:
             List of all track names, or empty list if model has no target_names.
         """
-        model = self.model[0] if isinstance(self.model, list) else self.model  # type: ignore[index]
-        config = self.target_config[0] if isinstance(self.target_config, list) else self.target_config  # type: ignore[index]
+        model = self.model[0] if isinstance(self.model, list) else self.model
+        config = self.target_config[0] if isinstance(self.target_config, list) else self.target_config
         if hasattr(model, "target_names"):
             names = model.target_names
             if isinstance(names, dict):
@@ -1208,7 +1169,8 @@ class LedidiGenerator:
             _names = self.model.target_names
             if isinstance(_names, dict):
                 # Multi-species model
-                species = self.target_config.get("species", "human")
+                tc = self.target_config if isinstance(self.target_config, dict) else self.target_config[0]
+                species = tc.get("species", "human")
                 all_track_names = _names.get(species, [])
             else:
                 all_track_names = list(_names)

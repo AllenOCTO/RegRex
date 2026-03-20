@@ -63,20 +63,13 @@ def main(cfg: DictConfig):
 
         # Instantiate generator with all components
         logger.info("Creating generator...")
-        # In the multi-model case cfg.generator.model is a ListConfig whose items
-        # carry _target_ keys.  Two problems arise if we pass cfg.generator as-is:
-        #   1. Hydra's recursive instantiation tries attribute access on the ListConfig
-        #      (to check for _target_), raising ConfigAttributeError.
-        #   2. The already-instantiated `model` kwarg (Python list) would be merged
-        #      with the config's ListConfig, causing an OmegaConf type conflict.
-        # Fix: build a config that includes every key *except* "model", then pass
-        # the already-instantiated models via the model= keyword argument.
-        # Note: OmegaConf.masked_copy takes the keys to *keep*, so we invert the
-        # exclusion by listing all keys except "model".
+        # Strip "model" from the generator config in multi-model mode to avoid
+        # Hydra instantiation conflicts; models are passed separately via kwarg.
         if isinstance(gen_model_cfg, ListConfig):
             generator_cfg = OmegaConf.masked_copy(cfg.generator, [k for k in cfg.generator if k != "model"])
         else:
             generator_cfg = cfg.generator
+
         generator = hydra.utils.instantiate(
             generator_cfg,
             model=model,
