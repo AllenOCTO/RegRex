@@ -9,7 +9,7 @@ Scientific goals include:
 * Documenting cis-regulatory elements specific to different cell types and conditions
 * Designing synthetic enhancers that have cell type specific activity
 * General framework for interpreting s2f models, focusing on sequence features that drive predictions
-* Multiple model architectures: CNNs, transformer-based models (Enformer, Borzoi, etc.), and generative models (LEDIDI, Diffusion, etc.)
+* Multiple model architectures: CNNs, transformer-based models (Enformer, Borzoi, etc.), and generative models (Ledidi, Diffusion, etc.)
 
 ## Key technical goals
 
@@ -31,27 +31,29 @@ Scientific goals include:
 
 ```console
 enhancerdesigner/
-  models/        # Model architectures (Enformer)
-  data/          # Data loading, preprocessing, sequence providers
-  training/      # Callbacks, schedulers, metrics, batch utilities
-  generating/    # atm LEDIDI sequence generation and samplers but will be expanded to other generation methods
-  utils/         # Logger, sequence encoding, versioning
-conf/            # Experiment configs (YAML, Hydra)
-tests/           # Mirrors enhancerdesigner/ structure
-scripts/         # Utility scripts (zarr config generation, checkpoint inspection, etc.) to be cleaned up in the future
-data/            # Helper target files, enformer target metadata
-docs/            # MkDocs documentation site, currently a work in progress
-beaker/          # Beaker deployment configs and Docker image, to be moved to a separate repo in the future
-tutorials/       # jupyter notebooks showcasing how to use the codebase, they jupyter notebooks are created from
-                 # accompanying python scripts to allow for easier tracking of changes and version control.
+  models/           # Model architectures (Enformer)
+  data/             # Data loading, preprocessing, sequence providers
+  training/         # Callbacks, schedulers, metrics, batch utilities
+  interpretation/   # Feature attribution methods, in silico mutagenesis, etc.
+  generating/       # Sequence generation and optimization code (Ledidi, etc.)
+  utils/            # Logger, sequence encoding, versioning
+conf/               # Experiment configs (YAML, Hydra)
+tests/              # Mirrors enhancerdesigner/ structure
+scripts/            # Utility scripts (zarr config generation, checkpoint inspection, etc.) to be cleaned up in the future
+data/               # Helper target files, enformer target metadata
+docs/               # MkDocs documentation site, currently a work in progress
+beaker/             # Beaker deployment configs and Docker image, to be moved to a separate repo in the future
+tutorials/          # jupyter notebooks showcasing how to use the codebase, they jupyter notebooks are created from
+                    # accompanying python scripts to allow for easier tracking of changes and version control.
 ```
 
 ## Conventions specific to this project
 
 * Sequences are usually stored as integer-encoded tensors of shape (batch_size, sequence_length) with dtype torch.int32 or torch.int64. One-hot encoding is applied on the fly. The convention for using the encoding, Ns and padding is defined in `enhancerdesigner.utils.sequence_encoding` and should be followed across the codebase.
 * Model-specific input/output shapes (sequence length, bin count, number of tracks) are defined in each model's config and documented in its class docstring. Do not hardcode these values outside of configs.
-* All models must implement a common interface.
+* All models must implement a common interface defined in `enhancerdesigner.models.base.BaseModel`.
 * Configs are the single source of truth for experiment parameters. No magic numbers in code.
+* Tutorials are written as percent-formatted python scripts that are converted to Jupter notebokos. Code changes should be made in python scripts. Jupyter notebooks are for demonstration and should not be edited directly.
 * W&B metric keys use double underscores to separate groups: `train__loss`, `eval__corr__{track_name}`.
 * Use the project logger (`enhancerdesigner.utils.logger.setup_logger`), never `print`.
 * Every function addition or modification must include unit tests.
@@ -67,6 +69,7 @@ uv run pytest                              # run tests, they should pass before 
 uv run python enhancerdesigner/train.py    # run training, defaults to conf/config_train.yaml
 uv run python enhancerdesigner/generate.py # run evaluation, defaults to conf/config_generate.yaml
 uv run python enhancerdesigner/finetune.py # run fine-tuning, defaults to conf/config_finetune.yaml
+uv run python enhancerdesigner/interpret.py # run interpretation methods, defaults to conf/config_interpret.yaml
 # Hydra overrides can be appended to any command above, e.g.:
 #   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
 ```
@@ -75,7 +78,5 @@ uv run python enhancerdesigner/finetune.py # run fine-tuning, defaults to conf/c
 
 * New users should be able to execute code and run inference in minutes.
 * Focus on clear, concise explanations. No filler text.
-* All generated data from experiments should have easy to interpret visualizations.
 * Do not write summaries in language, focus on visualizations.
 * Only create new markdown files if necessary, otherwise add to existing files.
-* Document important TODO items in issues.
