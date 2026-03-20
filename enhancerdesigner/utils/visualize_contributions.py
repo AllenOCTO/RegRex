@@ -132,7 +132,7 @@ def _plot_bars(
     for pos in range(L):
         nuc = IDX_TO_NUC.get(int(seq_indices[pos]), "N")
         val = scores[pos, int(seq_indices[pos])] if nuc != "N" else 0.0
-        color = colors.get(nuc, "grey")
+        color = colors.get(nuc, NUC_COLORS.get(nuc, "grey"))
         ax.bar(pos, val, width=1.0, color=color, edgecolor="none")
 
     ax.axhline(0, color="black", linewidth=0.5)
@@ -143,7 +143,7 @@ def _plot_bars(
         ax.set_title(title, fontsize=11)
 
     # Legend
-    handles = [plt.Rectangle((0, 0), 1, 1, color=colors[n]) for n in "ACGT"]
+    handles = [plt.Rectangle((0, 0), 1, 1, color=colors.get(n, NUC_COLORS[n])) for n in "ACGT"]
     ax.legend(handles, list("ACGT"), loc="upper right", frameon=False, fontsize=9)
 
     if own_fig:
