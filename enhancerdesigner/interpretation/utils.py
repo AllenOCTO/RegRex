@@ -130,3 +130,54 @@ def make_baselines(
         return baselines
 
     raise ValueError(f"Unknown baseline_type {baseline_type!r}. Must be 'zeros' or 'random'.")
+
+
+def _batched_gradients(
+    inputs: torch.Tensor,
+    model: BaseModel,
+    tidx: int | None,
+    species: str | None,
+    reduce_bins: str,
+    batch_size: int,
+) -> torch.Tensor:
+    """Compute gradients of model output w.r.t. *inputs* in batches.
+
+    Returns a tensor with the same shape as *inputs*.
+    """
+    all_grads = []
+
+    for start in range(0, inputs.shape[0], batch_size):
+        end = min(start + batch_size, inputs.shape[0])
+        chunk = inputs[start:end].detach().clone().requires_grad_(True)
+        out = model.forward_onehot(chunk, species=species)
+        scalar = reduce_output(out, tidx, reduce_bins)
+        (grad,) = torch.autograd.grad(scalar.sum(), chunk)
+        all_grads.append(grad.detach())
+
+    return torch.cat(all_grads, dim=0)
+
+
+def _batched_forward(
+    inputs: torch.Tensor,
+    model: BaseModel,
+    target_indices: list[int | None],
+    species: str | None,
+    reduce_bins: str,
+    batch_size: int,
+) -> dict[int | None, torch.Tensor]:
+    """Run batched forward passes and return reduced predictions per target.
+
+    Returns a dict mapping each target index to a ``(N,)`` tensor of
+    reduced scalar predictions.
+    """
+    all_preds: dict[int | None, list[torch.Tensor]] = {tidx: [] for tidx in target_indices}
+
+    for start in range(0, inputs.shape[0], batch_size):
+        end = min(start + batch_size, inputs.shape[0])
+        chunk = inputs[start:end]
+        out = model.forward_onehot(chunk, species=species)
+        for tidx in target_indices:
+            pred = reduce_output(out, tidx, reduce_bins)
+            all_preds[tidx].append(pred.detach())
+
+    return {tidx: torch.cat(preds, dim=0) for tidx, preds in all_preds.items()}

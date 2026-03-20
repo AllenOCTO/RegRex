@@ -16,6 +16,8 @@ import numpy as np
 import torch
 
 from enhancerdesigner.interpretation.utils import (
+    _batched_forward,
+    _batched_gradients,
     make_baselines,
     prepare_onehot,
     reduce_output,
@@ -71,15 +73,8 @@ def saliency_map(
     scores = torch.zeros(B, C, L, D, device=x.device)
 
     for ci, tidx in enumerate(target_indices):
-        for start in range(0, B, batch_size):
-            end = min(start + batch_size, B)
-            batch = x_onehot[start:end].detach().clone().requires_grad_(True)
-
-            out = model.forward_onehot(batch, species=species)
-            scalar = reduce_output(out, tidx, reduce_bins)
-            (grad,) = torch.autograd.grad(scalar.sum(), batch)
-
-            scores[start:end, ci] = (grad * batch).detach()
+        grad = _batched_gradients(x_onehot, model, tidx, species, reduce_bins, batch_size)
+        scores[:, ci] = grad * x_onehot.detach()
 
     return scores
 
@@ -155,20 +150,8 @@ def integrated_gradients(
                 delta = seq - baseline  # (1, L, D)
                 # Interpolated samples: (num_steps+1, L, D)
                 interp = baseline + steps[:, None, None] * delta
-
-                # Process in batches
-                all_grads = []
-                for chunk_start in range(0, interp.shape[0], batch_size):
-                    chunk_end = min(chunk_start + batch_size, interp.shape[0])
-                    chunk = interp[chunk_start:chunk_end].detach().clone().requires_grad_(True)
-
-                    out = model.forward_onehot(chunk, species=species)
-                    scalar = reduce_output(out, tidx, reduce_bins)
-                    (grad,) = torch.autograd.grad(scalar.sum(), chunk)
-                    all_grads.append(grad.detach())
-
                 # (num_steps+1, L, D)
-                path_grads = torch.cat(all_grads, dim=0)
+                path_grads = _batched_gradients(interp, model, tidx, species, reduce_bins, batch_size)
                 # Trapezoidal integration: approximate ∫₀¹ ∇F(x' + α·Δ) dα
                 integrated = ((path_grads[:-1] + path_grads[1:]) / 2.0).mean(dim=0)  # (L, D)
                 # IG formula: (x - baseline) * ∫ ∇F dα  — applied per baseline
@@ -246,18 +229,10 @@ def in_silico_mutagenesis(
                 mutants[idx, pos, base] = 1.0
 
         # Predict in batches
-        all_preds: dict[int | None, list[torch.Tensor]] = {tidx: [] for tidx in target_indices}
-        for chunk_start in range(0, mutants.shape[0], batch_size):
-            chunk_end = min(chunk_start + batch_size, mutants.shape[0])
-            chunk = mutants[chunk_start:chunk_end]
-            out = model.forward_onehot(chunk, species=species)
-            for tidx in target_indices:
-                pred = reduce_output(out, tidx, reduce_bins)
-                all_preds[tidx].append(pred.detach())
+        all_preds = _batched_forward(mutants, model, target_indices, species, reduce_bins, batch_size)
 
         for ci, tidx in enumerate(target_indices):
-            preds = torch.cat(all_preds[tidx], dim=0)  # (L*D,)
-            preds = preds.reshape(L, D)
+            preds = all_preds[tidx].reshape(L, D)  # (L*D,) -> (L, D)
             scores[b, ci] = preds - wt_scores[tidx]
 
     return scores
