@@ -145,6 +145,16 @@ class BaseModel(ABC, nn.Module):
         """Output region length in base pairs."""
         return self.output_bins * self.bin_size
 
+    def list_layers(self) -> list[str]:
+        """Return the names of all submodules that can be hooked.
+
+        Returns
+        -------
+        Sorted list of fully-qualified module names (e.g.
+        ``"model.transformer"``).
+        """
+        return sorted(name for name, _ in self.named_modules() if name)
+
     def predict_on_design(
         self,
         x: torch.Tensor,
