@@ -321,6 +321,51 @@ def create_random_one_hot_torch(
         raise ValueError(f"Unsupported shape: {shape}")
 
 
+def reverse_complement(seq: torch.Tensor) -> torch.Tensor:
+    """Reverse complement a DNA sequence tensor.
+
+    Supports both integer-encoded and one-hot-encoded sequences.
+
+    For integer-encoded tensors ``(L,)`` or ``(B, L)``:
+        Reverses the sequence and complements standard bases via ``3 - idx``
+        (A↔T, C↔G). Special indices (N=4, padding=-1) are preserved.
+
+    For one-hot tensors ``(L, 4)`` or ``(B, L, 4)``:
+        Reverses positions and flips the channel axis (ACGT→TGCA).
+
+    Args:
+        seq: Integer-encoded ``(L,)``/``(B, L)`` or one-hot ``(L, 4)``/``(B, L, 4)`` tensor.
+
+    Returns:
+        Reverse-complemented tensor with same shape and dtype.
+
+    Examples:
+        >>> rc = reverse_complement(torch.tensor([0, 0, 1, 2]))
+        >>> rc.tolist()
+        [1, 2, 3, 3]
+    """
+    if seq.dim() == 1:
+        # Index-encoded (L,)
+        rc = seq.flip(0)
+        is_standard = (rc >= 0) & (rc <= 3)
+        return torch.where(is_standard, 3 - rc, rc)
+
+    if seq.dim() == 2:
+        if seq.shape[-1] == NUM_BASES:
+            # One-hot (L, 4)
+            return seq.flip(0).flip(1)
+        # Index-encoded batch (B, L)
+        rc = seq.flip(1)
+        is_standard = (rc >= 0) & (rc <= 3)
+        return torch.where(is_standard, 3 - rc, rc)
+
+    if seq.dim() == 3 and seq.shape[-1] == NUM_BASES:
+        # One-hot batch (B, L, 4)
+        return seq.flip(1).flip(2)
+
+    raise ValueError(f"Unsupported shape for reverse_complement: {seq.shape}")
+
+
 def validate_dna_sequence(seq: str, allow_n: bool = True, allow_padding: bool = False) -> bool:
     """
     Validate that a string is a valid DNA sequence.
