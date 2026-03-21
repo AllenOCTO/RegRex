@@ -53,7 +53,7 @@ tutorials/          # jupyter notebooks showcasing how to use the codebase, they
 * Model-specific input/output shapes (sequence length, bin count, number of tracks) are defined in each model's config and documented in its class docstring. Do not hardcode these values outside of configs.
 * All models must implement a common interface defined in `enhancerdesigner.models.base.BaseModel`.
 * Configs are the single source of truth for experiment parameters. No magic numbers in code.
-* Tutorials are written as percent-formatted python scripts that are converted to Jupter notebokos. Code changes should be made in python scripts. Jupyter notebooks are for demonstration and should not be edited directly.
+* Tutorials are written as percent-formatted python scripts that are converted to Jupyter notebooks. Code changes should be made in python scripts. Jupyter notebooks are for demonstration and should not be edited directly.
 * W&B metric keys use double underscores to separate groups: `train__loss`, `eval__corr__{track_name}`.
 * Use the project logger (`enhancerdesigner.utils.logger.setup_logger`), never `print`.
 * Every function addition or modification must include unit tests.
