@@ -283,8 +283,7 @@ def adjust_sequence_to_length(
     """
     Adjust genomic coordinates to exactly match target length.
 
-    This function mirrors the logic from zarr_build.py's adjust_window_to_length.
-    It extends or crops a genomic window to match the required length, handling
+    Extends or crops a genomic window to match the required length, handling
     chromosome boundaries appropriately.
 
     Args:
