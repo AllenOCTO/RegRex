@@ -63,7 +63,6 @@ class LedidiWithCallback(Ledidi):
             self.weights.requires_grad = True
 
         inpainting_mask = X[0].sum(dim=0) == 1
-        # Oracle already returns the correct shape [B, n_tracks], no need for indexing
         y_hat = self.model(X)
         if hasattr(self, "target") and self.target is not None:
             y_hat = y_hat[:, self.target]
@@ -93,7 +92,6 @@ class LedidiWithCallback(Ledidi):
 
         for i in range(1, self.max_iter + 1):
             X_hat = self(X)
-            # Oracle already returns the correct shape [B, n_tracks], no need for indexing
             y_hat = self.model(X_hat)
             if hasattr(self, "target") and self.target is not None:
                 y_hat = y_hat[:, self.target]
@@ -878,6 +876,7 @@ class LedidiGenerator:
         with open(fasta_path, "w") as f:
             # Header: all target names from the oracle model
             if all_track_names:
+                # TODO: if track names too long, put track names in separate metadata file and just reference here
                 f.write(f">target names: {', '.join(all_track_names)}\n")
 
             # Original sequence
