@@ -23,19 +23,28 @@ def create_track_plot(
     n_bins = output.shape[0]
     n_celltypes = len(celltype_names)
 
-    # Grid layout: 8 columns, with pairs of rows (target row, then prediction row)
-    n_cols = 8
+    # Grid layout: adaptive columns based on number of cell types (max 8 per row)
+    max_cols = 8
+    n_cols = min(n_celltypes, max_cols)
     n_groups = int(np.ceil(n_celltypes / n_cols))
     n_rows = n_groups * 2  # Each group needs 2 rows (target + prediction)
 
-    # Create figure with subplots; with n_rows >= 2 and n_cols >= 2, axes is already 2D
+    # Create figure with subplots - adaptive width based on actual columns needed
     fig, axes = plt.subplots(n_rows, n_cols, figsize=(8 * n_cols, 2 * n_rows), sharex=True)
+    
+    # Ensure axes is always 2D (matplotlib returns 1D array when n_cols or n_rows is 1)
+    if n_rows == 1 and n_cols == 1:
+        axes = np.array([[axes]])
+    elif n_rows == 1:
+        axes = axes.reshape(1, -1)
+    elif n_cols == 1:
+        axes = axes.reshape(-1, 1)
 
     # Create title
     title = f"Sample {sample_idx}"
     if title_prefix:
         title = f"{title_prefix} - {title}"
-    fig.suptitle(title, fontsize=14, y=0.995)
+    fig.suptitle(title, fontsize=14, y=0.99)
 
     # Plot each celltype
     for idx, celltype in enumerate(celltype_names):
@@ -43,6 +52,9 @@ def create_track_plot(
         col = idx % n_cols
         row_target = group * 2
         row_pred = group * 2 + 1
+        
+        # Format celltype name: replace underscores with spaces
+        celltype_display = celltype.replace('_', ' ')
 
         # Target
         ax_target = axes[row_target, col]
@@ -50,9 +62,9 @@ def create_track_plot(
         x = np.arange(len(target_data))
 
         ax_target.fill_between(x, 0, target_data, color="royalblue", linewidth=0, alpha=0.8)
-        ax_target.set_ylabel(f"{celltype}\n(Target)", fontsize=9, rotation=90, ha="right", va="center")
+        ax_target.set_title(f"{celltype_display} (Target)", fontsize=10, pad=5)
         ax_target.set_xlim(0, n_bins)
-        ax_target.set_ylim(0, max(np.max(target_data), np.max(output[:, idx])) * 1.1)
+        ax_target.set_ylim(0, np.max(target_data) * 1.1)
         style_axis(ax_target)
 
         # Prediction
@@ -60,9 +72,9 @@ def create_track_plot(
         pred_data = output[:, idx]
 
         ax_pred.fill_between(x, 0, pred_data, color="darkorange", linewidth=0, alpha=0.8)
-        ax_pred.set_ylabel("Prediction", fontsize=9, rotation=90, ha="right", va="center")
+        ax_pred.set_title("Prediction", fontsize=10, pad=5)
         ax_pred.set_xlim(0, n_bins)
-        ax_pred.set_ylim(0, max(np.max(target_data), np.max(output[:, idx])) * 1.1)
+        ax_pred.set_ylim(0, np.max(pred_data) * 1.1)
         style_axis(ax_pred)
 
     # Hide unused subplots if n_celltypes is not a multiple of n_cols
@@ -81,7 +93,7 @@ def create_track_plot(
             axes[-1, col].spines["bottom"].set_visible(True)
 
     plt.tight_layout()
-    plt.subplots_adjust(hspace=0.15, wspace=0.5, top=0.97)
+    plt.subplots_adjust(hspace=0.3, wspace=0.3, top=0.92, bottom=0.02)
 
     return fig
 
