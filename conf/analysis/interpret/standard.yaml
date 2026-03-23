@@ -5,43 +5,43 @@
 # DeepLIFT/SHAP attribution analysis
 attribution:
   enabled: true
-  
+
   # Target/track selection (flexible)
   targets:
     # Mode: single (default), list, range, pattern, all
     mode: single
     index: 0  # For mode=single
-    
-    # For mode=list: 
+
+    # For mode=list:
     # indices: [0, 5, 10, 42, 100]
-    
+
     # For mode=range:
     # start: 0
     # end: 50
     # step: 10  # Optional, analyze every 10th track
-    
+
     # For mode=pattern (match descriptions in targets file):
     # patterns:
     #   - "DNASE:K562"      # All K562 DNase tracks
     #   - "CHIP:.*H3K27ac"  # All H3K27ac ChIP tracks (regex)
     #   - "CAGE:.*"         # All CAGE tracks
-    
+
     # For mode=all:
     # max_targets: 100  # Safety limit
-    
+
   # Species for target metadata (human or mouse)
   species: human
-  
+
   # Multi-target analysis settings
   multi_target:
     save_individual: true  # Save each target's results separately
     output_subdir: "by_target"  # Subdirectory for individual results
     aggregate: false  # Whether to compute aggregate statistics across targets
-    
+
   n_shuffles: 10  # Increase for more robust results, decrease for speed (e.g., 5)
   batch_size: 1  # Use 1 to avoid OOM with large models
   random_state: 42
-  
+
   # Visualization settings
   visualization:
     enabled: true
@@ -52,13 +52,13 @@ attribution:
 marginalization:
   enabled: true
   batch_size: 1
-  
+
   # Motifs to test (key regulatory motifs)
   motifs:
     - GATAA    # GATA transcription factor
     - CACGTG   # E-box (bHLH binding)
     - CAGCTG   # Ets transcription factor
-  
+
   # Test motif effects at different positions
   position_testing:
     enabled: true  # Set to false for faster analysis
@@ -75,7 +75,7 @@ marginalization:
 seqlets:
   enabled: true
   motifs_file: data/test_motifs.meme  # Path to MEME-formatted motifs file (optional, set via CLI if available)
-  
+
   # Visualization settings
   visualization:
     enabled: true
@@ -87,9 +87,9 @@ sequence:
   # Generate random sequence with embedded motifs
   random_seed: 42
   embed_motifs: true
-  
+
   # Positions to embed GATA motifs (absolute positions)
   gata_positions: [50000, 98000, 146000]
-  
+
   # Positions to embed E-box motifs (absolute positions)
   ebox_positions: [60000, 110000, 160000]

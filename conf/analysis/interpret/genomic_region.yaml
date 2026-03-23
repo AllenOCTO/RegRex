@@ -21,14 +21,14 @@ target_data:
 annotations:
   # Reference genome
   fasta_file: /home/aland/genome/hg38.fa
-  
+
   # Gene annotations
   gtf_file: /home/aland/genome/hg38.ncbiRefSeq.gtf.gz
-  
+
   # Conservation scores
   phylop_file: /home/aland/phylop/241-mammalian-2020v2.bigWig
   phastcons_file: null  # Optional, add path when available
-  
+
   # Regulatory elements
   enhancer_bed_file: /home/aland/ActivePromoterEnhancerLinks_hg38.tsv  # Promoter-enhancer links
 
@@ -47,7 +47,7 @@ visualization:
   dpi: 150
   figsize_width: 16
   figsize_per_track: 1.5  # Height per track in inches
-  
+
   # Track visibility
   show_target: true
   show_prediction: true
@@ -56,18 +56,18 @@ visualization:
   show_phylop: true
   show_phastcons: false  # Disabled for now
   show_enhancers: true  # Enable enhancer track
-  
+
   # Gene track settings
   gene_track:
     show_gene_names: true
     font_size: 8
     max_gene_name_length: 20
-  
+
   # Attribution track settings
   attribution_track:
     plot_type: line  # 'line' or 'logo'
     color: purple
-    
+
 # Disable other analysis modes for genomic region visualization
 marginalization:
   enabled: false

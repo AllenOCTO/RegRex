@@ -6,10 +6,10 @@ attributions using gradients.
 """
 
 from .attribution import (
-    saliency_map,
-    integrated_gradients,
-    in_silico_mutagenesis,
     contribution_scores,
+    in_silico_mutagenesis,
+    integrated_gradients,
+    saliency_map,
 )
 
 __all__ = [

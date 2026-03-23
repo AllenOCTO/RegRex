@@ -648,4 +648,3 @@ class TestRunGenomicRegion:
         run_genomic_region(conv_model, sequences, meta, cfg, "cpu", tmp_path)
         # Function should complete without raising exceptions
         assert (tmp_path / "genomic_region_plot.png").exists()
-
