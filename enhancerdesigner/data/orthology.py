@@ -7,6 +7,7 @@ and zarr array indices, enabling train/val/test splits that respect orthology.
 
 import pickle
 from pathlib import Path
+from typing import Any
 
 import networkx as nx
 import numpy as np
@@ -145,7 +146,7 @@ def build_orthology_index(
 
     # Build bidirectional mapping
     node_to_zarr = {}
-    zarr_to_node = {sp: {} for sp in species_list}
+    zarr_to_node: dict[str, dict[int, tuple[str, int]]] = {sp: {} for sp in species_list}
 
     mapped_counts = dict.fromkeys(species_list, 0)
     unmapped_counts = dict.fromkeys(species_list, 0)
@@ -157,6 +158,8 @@ def build_orthology_index(
 
             # Only map nodes that exist in the orthology graph
             if node in orthology_graph:
+                # iterrows() returns Hashable index, but for sequential int indices it's int
+                assert isinstance(idx, int), f"Expected int index, got {type(idx)}"
                 node_to_zarr[node] = idx
                 zarr_to_node[species][idx] = node
                 mapped_counts[species] += 1
@@ -177,12 +180,12 @@ def build_orthology_index(
     comp_sizes = [len(c) for c in components]
 
     # Count by species composition
-    composition_counts = {}
+    composition_counts: dict[tuple[str, ...], int] = {}
     for comp in components:
         species_in_comp = tuple(sorted({s for s, _ in comp}))
         composition_counts[species_in_comp] = composition_counts.get(species_in_comp, 0) + 1
 
-    metadata = {
+    metadata: dict[str, Any] = {
         "n_components": len(components),
         "component_size_stats": {
             "min": float(min(comp_sizes) if comp_sizes else 0),
@@ -264,7 +267,8 @@ def create_component_splits(
     )
 
     # Shuffle components for randomness
-    rng.shuffle(component_sizes)
+    indices = rng.permutation(len(component_sizes))
+    component_sizes = [component_sizes[i] for i in indices]
 
     # Sort by size (descending) for better bin-packing
     # This helps avoid having one giant component dominate a split
@@ -310,7 +314,7 @@ def create_component_splits(
 
     # Convert components to zarr indices
     def comps_to_indices(comps_list, split_name):
-        indices_by_species = {sp: [] for sp in species_list}
+        indices_by_species: dict[str, list[int]] = {sp: [] for sp in species_list}
 
         for comp in comps_list:
             for node in comp:

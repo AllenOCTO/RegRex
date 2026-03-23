@@ -8,10 +8,9 @@ This file provides backward compatibility. Please update your imports to:
 import warnings
 
 warnings.warn(
-    "enhancerdesigner.generating.inputs is deprecated. "
-    "Please use enhancerdesigner.data.sequences instead.",
+    "enhancerdesigner.generating.inputs is deprecated. Please use enhancerdesigner.data.sequences instead.",
     DeprecationWarning,
-    stacklevel=2
+    stacklevel=2,
 )
 
 # Re-export for backward compatibility

@@ -2,7 +2,6 @@ import lightning as L
 import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
-
 import wandb
 
 
@@ -18,8 +17,8 @@ class CorrelationHeatmapCallback(L.Callback):
         # Extract correlation metrics from logged metrics
         correlations = {}
         for key, value in trainer.callback_metrics.items():
-            if key.startswith("val/corr/") and key != "val/corr":
-                celltype = key.replace("val/corr/", "")
+            if key.startswith("val__corr__") and key != "val__corr":
+                celltype = key.replace("val__corr__", "")
                 # Skip species-level aggregates if in multi-species mode
                 if celltype not in pl_module.species:
                     correlations[celltype] = value.item()
@@ -37,7 +36,9 @@ class CorrelationHeatmapCallback(L.Callback):
 
         # Log to wandb
         if trainer.logger:
-            trainer.logger.experiment.log({"val/correlation_heatmap": wandb.Image(fig), "epoch": trainer.current_epoch})
+            trainer.logger.experiment.log(
+                {"val__correlation_heatmap": wandb.Image(fig), "epoch": trainer.current_epoch}
+            )
 
         plt.close(fig)
 
@@ -69,7 +70,7 @@ class CorrelationHeatmapCallback(L.Callback):
         # Organize by species
         from collections import defaultdict
 
-        species_correlations = defaultdict(dict)
+        species_correlations: dict[str, dict[str, float]] = defaultdict(dict)
 
         for key, value in correlations.items():
             # Parse "species/celltype" format

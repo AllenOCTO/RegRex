@@ -100,3 +100,7 @@ site/
 # scratch, we should not commit this
 scratch.ipynb
 generated_sequences/
+
+# cache
+.mypy_cache/
+.ruff_cache/

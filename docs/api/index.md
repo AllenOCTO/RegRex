@@ -38,7 +38,7 @@ The API is organized into five main modules:
 
 ## Module Structure
 
-```
+```console
 enhancerdesigner/
 ├── data/              # Data loading and preprocessing
 │   ├── lightning_datamodule.py
