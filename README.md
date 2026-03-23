@@ -257,7 +257,7 @@ Tools for interpreting enhancer-designer models using [tangermeme](https://githu
 Compute importance scores for each nucleotide:
 
 ```python
-from enhancerdesigner.interpretability import deep_lift_shap
+from enhancerdesigner.interpretation import deep_lift_shap
 from enhancerdesigner.models import EnformerLightningModule
 
 # Load your model
@@ -282,7 +282,7 @@ The `marginalize` function makes predictions on background sequences both before
 Test the effect of adding a motif to sequences:
 
 ```python
-from enhancerdesigner.interpretability import marginalize
+from enhancerdesigner.interpretation import marginalize
 
 # Test GATA motif effect
 y_before, y_after = marginalize(model, X, "GATAA")
@@ -321,6 +321,98 @@ for motif in motifs:
 best_motif = max(effects, key=effects.get)
 print(f"Strongest effect: {best_motif} ({effects[best_motif]:.3f})")
 ```
+
+### Choosing the Right Tool
+
+The enhancerdesigner package provides two interfaces for interpretation:
+
+**1. `inference.py` - Streamlined analysis for single sequences or small batches**
+
+Best for:
+- Quick exploratory analysis
+- Well-defined sequences from a CSV/TSV file  
+- Running multiple independent tasks (embeddings, contributions, seqlets, genomic region visualization)
+
+```bash
+# First, prepare a TSV/CSV file with sequences (e.g., sequences.tsv with "sequence" column)
+# Example format:
+#   sequence
+#   ACGTACGTACGT...
+#   TTGGTTGGTTGG...
+
+# Compute contributions with gradient-based methods (fast, works for any model)
+uv run python enhancerdesigner/inference.py \
+  data.file_path=sequences.tsv \
+  tasks=[contributions] \
+  contributions.backend=gradient \
+  contributions.method=saliency_map
+
+# Or use tangermeme backend (more robust for Enformer, requires more compute)
+uv run python enhancerdesigner/inference.py \
+  data.file_path=sequences.tsv \
+  tasks=[contributions] \
+  contributions.backend=tangermeme \
+  contributions.n_shuffles=20
+
+# Discover sequence patterns
+uv run python enhancerdesigner/inference.py \
+  data.file_path=sequences.tsv \
+  tasks=[seqlets] \
+  seqlets.motifs_file=data/motifs.meme
+
+# Visualize genomic regions with annotations (requires chromosome, start, end columns)
+uv run python enhancerdesigner/inference.py \
+  data.file_path=regions.tsv \
+  tasks=[genomic_region] \
+  genomic_region.gtf_file=genes.gtf \
+  genomic_region.bigwig_file=experiment.bw
+```
+
+**2. `scripts/interpret_model.py` - Comprehensive batch analysis**
+
+Best for:
+- Multiple sequences/targets
+- Motif marginalization experiments
+- Research workflows requiring custom analysis logic
+- Processing full genomic regions with complex annotations
+
+```bash
+# Standard analysis (tests multiple targets, motif effects, position scanning)
+uv run python scripts/interpret_model.py \
+  analysis=interpret/standard
+
+# Quick analysis preset (faster, fewer shuffles)
+uv run python scripts/interpret_model.py \
+  analysis=interpret/quick
+
+# Override specific settings
+uv run python scripts/interpret_model.py \
+  analysis=interpret/standard \
+  device=cuda \
+  output_dir=my_analysis_output
+```
+
+**Comparison table:**
+
+| Feature | `inference.py` | `scripts/interpret_model.py` |
+|---------|---------------|------------------------------|
+| Input format | TSV/CSV sequences | FASTA or Hydra config |
+| Attribution backends | Gradient + Tangermeme | Tangermeme only |
+| Seqlets discovery | ✓ | ✓ |
+| Motif marginalization | ✗ | ✓ |
+| Genomic region viz | ✓ | ✓ (more options) |
+| Multi-target batching | Single task per run | Multiple targets in one run |
+| Best for | Quick analysis, exploration | Research workflows, batch processing |
+
+**Attribution method comparison:**
+
+| Method | Backend | Speed | Memory | Best For |
+|--------|---------|-------|--------|----------|
+| `saliency_map` | gradient | Fast | Low | Quick exploration, debugging |
+| `integrated_grad` | gradient | Medium | Medium | More accurate than saliency |
+| `deep_lift_shap` | tangermeme | Slow | High | Most robust, publication quality |
+
+See [enhancerdesigner/interpretation/README.md](enhancerdesigner/interpretation/README.md) for detailed usage examples.
 
 ### Running a Complete Analysis
 
