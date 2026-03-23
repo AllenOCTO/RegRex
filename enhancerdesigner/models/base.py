@@ -257,7 +257,8 @@ class BaseModel(ABC, nn.Module):
 
             x = torch.cat([lpad, x, rpad], dim=2)
 
-        # Pad: (B, 4, adjusted_design_length) -> (B, input_length, 4) channels-last
+        # Transpose to channels-last for pad_sequence and forward_onehot
+        x = x.permute(0, 2, 1)  # (B, 4, L) -> (B, L, 4)
         x_padded = pad_sequence(x, left_pad, right_pad, mode=padding_mode)
         x_padded.requires_grad_(True)
 
