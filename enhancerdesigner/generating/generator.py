@@ -17,6 +17,7 @@ from ledidi import Ledidi
 
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
+from enhancerdesigner.utils.sequence_encoding import one_hot_to_seq_torch
 from enhancerdesigner.utils.track_utils import (
     create_target_vector,
     format_fasta_header,
@@ -749,34 +750,19 @@ class LedidiGenerator:
     ) -> torch.Tensor:
         return y_orig + target_improvement
 
-    def _one_hot_to_sequence(self, one_hot_tensor: torch.Tensor) -> str:
-        """Convert one-hot encoded tensor to nucleotide string(s).
+    @staticmethod
+    def _one_hot_to_sequences(one_hot_tensor: torch.Tensor) -> list[str]:
+        """Convert one-hot encoded tensor(s) to nucleotide strings.
 
         Args:
-            one_hot_tensor: [4, length], [1, 4, length], or [k, 4, length] tensor
-
-        Returns:
-            Nucleotide sequence string if single sequence, list of strings if multiple
-        """
-        if one_hot_tensor.dim() == 3:
-            one_hot_tensor = one_hot_tensor[0]
-
-        nt_map = {0: "A", 1: "C", 2: "G", 3: "T"}
-        indices = one_hot_tensor.argmax(dim=0).cpu().numpy()
-        return "".join(nt_map[idx] for idx in indices)
-
-    def _one_hot_to_sequences(self, one_hot_tensor: torch.Tensor) -> list[str]:
-        """Convert batch of one-hot tensors to list of nucleotide strings.
-
-        Args:
-            one_hot_tensor: [B, 4, length] tensor
+            one_hot_tensor: [4, length], [B, 4, length] tensor (channels first)
 
         Returns:
             List of nucleotide sequence strings
         """
         if one_hot_tensor.dim() == 2:
-            return [self._one_hot_to_sequence(one_hot_tensor)]
-        return [self._one_hot_to_sequence(one_hot_tensor[i]) for i in range(one_hot_tensor.shape[0])]
+            return [one_hot_to_seq_torch(one_hot_tensor, channels_first=True)]
+        return [one_hot_to_seq_torch(one_hot_tensor[i], channels_first=True) for i in range(one_hot_tensor.shape[0])]
 
     def _get_all_track_names(self) -> list[str]:
         """Get all track names from the model for the configured species.
@@ -807,7 +793,7 @@ class LedidiGenerator:
         logger.info(f"Saving sequences to {self.output_path}...")
 
         # Convert sequences to strings
-        original_seq = self._one_hot_to_sequence(results["original_sequences"])
+        original_seq = self._one_hot_to_sequences(results["original_sequences"])[0]
         designed_seqs = self._one_hot_to_sequences(results["designed_sequences"])
         n_designed = len(designed_seqs)
 
@@ -856,7 +842,7 @@ class LedidiGenerator:
                 f.write("# Format: [call_count] [n_edits] [prediction] sequence\n\n")
 
                 for snapshot in results["sequence_snapshots"]:
-                    seq = self._one_hot_to_sequence(snapshot["sequence"])
+                    seq = self._one_hot_to_sequences(snapshot["sequence"])[0]
                     f.write(f"[{snapshot['call_count']}] ")
                     f.write(f"[edits: {int(snapshot['n_edits'])}] ")
                     f.write(f"[pred: {snapshot['prediction']:.4f}] ")

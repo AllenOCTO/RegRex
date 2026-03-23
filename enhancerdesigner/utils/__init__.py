@@ -4,6 +4,7 @@ from .sequence_encoding import (
     indices_to_seq,
     one_hot_to_indices,
     one_hot_to_seq_torch,
+    reverse_complement,
     seq_to_indices,
     seq_to_one_hot_numpy,
     seq_to_one_hot_torch,
@@ -24,5 +25,6 @@ __all__ = [
     "seq_to_one_hot_torch",
     "one_hot_to_seq_torch",
     "create_random_one_hot_torch",
+    "reverse_complement",
     "validate_dna_sequence",
 ]
