@@ -6,9 +6,9 @@ defaults:
   - override hydra/job_logging: custom
   - _self_
 
-# Checkpoint to analyze (override via CLI with checkpoint=path/to/checkpoint.ckpt)
-# For paths with special characters, use quotes: checkpoint='path/with=equals.ckpt'
-checkpoint: /home/aland/enhancer-designer/hydraruns/interpret_test/human/2026-02-09/20-28-20/checkpoints/epoch=09-val_lossval/loss=0.04.ckpt
+# Checkpoint to analyze (override via CLI with checkpoint="path/to/checkpoint.ckpt")
+# For paths with special characters, use quotes: checkpoint="/path/with=equals.ckpt"
+checkpoint: /home/aland/borzoi/enhancer-designer/hydraruns/finetune_single-species/human/2026-03-17/20-49-07/checkpoints/last.ckpt
 
 # Device settings
 device: cuda
