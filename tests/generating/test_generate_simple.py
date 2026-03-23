@@ -19,6 +19,7 @@ class SimpleMockEnformer(torch.nn.Module):
     def __init__(self):
         super().__init__()
         self.linear = torch.nn.Linear(4, 4)
+        self.target_names = [f"track_{i}" for i in range(5313)]
 
     def forward(self, x):
         batch_size = x.shape[0]
@@ -73,7 +74,7 @@ class TestGenerateRealExecution:
                 },
                 "generator": {
                     "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
-                    "target_config": {
+                    "target_configs": {
                         "tracks": [0],
                         "signals": [2.0],
                         "species": "human",
@@ -109,7 +110,7 @@ class TestGenerateRealExecution:
                 },
                 "generator": {
                     "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
-                    "target_config": {
+                    "target_configs": {
                         "tracks": [0],
                         "signals": [2.0],
                         "species": "human",
@@ -151,7 +152,7 @@ class TestGenerateRealExecution:
                 },
                 "generator": {
                     "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
-                    "target_config": {
+                    "target_configs": {
                         "tracks": [0],
                         "signals": [2.0],
                         "species": "human",
@@ -186,7 +187,7 @@ class TestGenerateRealExecution:
                 },
                 "generator": {
                     "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
-                    "model": [
+                    "models": [
                         {
                             "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
                         },
@@ -194,7 +195,7 @@ class TestGenerateRealExecution:
                             "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
                         },
                     ],
-                    "target_config": [
+                    "target_configs": [
                         {
                             "tracks": [0],
                             "signals": [2.0],

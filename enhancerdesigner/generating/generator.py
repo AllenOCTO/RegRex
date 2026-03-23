@@ -437,55 +437,55 @@ class LedidiGenerator:
 
     def __init__(
         self,
-        model: BaseModel | list[BaseModel],
+        models: list[BaseModel],
         sequence_provider,
-        target_config: dict | list[dict],
+        target_configs: list[dict],
         ledidi_params: dict | None = None,
         logging_config: dict | None = None,
         output_path: str = "generated_sequences",
         log_all_predictions: bool = False,
     ):
-        # Convert Hydra ListConfig/DictConfig to plain Python types so
-        # isinstance(…, list) checks work throughout the class.
-        if isinstance(model, ListConfig):
-            model = list(model)
-        if isinstance(target_config, (ListConfig, DictConfig)):
-            target_config = OmegaConf.to_container(target_config, resolve=True)
+        # Convert Hydra ListConfig/DictConfig to plain Python types
+        if isinstance(models, ListConfig):
+            models = list(models)
+        if isinstance(target_configs, (ListConfig, DictConfig)):
+            target_configs = OmegaConf.to_container(target_configs, resolve=True)
 
-        self.model = model
+        self.models: list[BaseModel] = models
         self.sequence_provider = sequence_provider
-        self.target_config = target_config
+
+        # Normalise target_configs to list[dict] (one per model).
+        if isinstance(target_configs, list):
+            self.target_configs: list[dict] = target_configs
+        else:
+            self.target_configs = [target_configs] * len(self.models)
+
         self.ledidi_params = ledidi_params or {}
         self.logging_config = logging_config or {}
         self.output_path = Path(output_path)
         self.log_all_predictions = log_all_predictions
 
         logger.debug("Initialized LedidiGenerator")
-        if isinstance(model, list):
-            for m in model:
-                m.eval()
-        else:
-            model.eval()
+        for m in self.models:
+            m.eval()
 
     def _prepare_target_from_names(
         self,
         device: torch.device,
-        model: BaseModel | None = None,
-        config: dict | None = None,
+        model: BaseModel,
+        config: dict,
     ) -> tuple[list[int], torch.Tensor, dict]:
         """
         Prepare target configuration using track names.
 
         Args:
             device: Target device for tensors.
-            model: Model to use. Defaults to ``self.model`` (single-model case).
-            config: Target config dict. Defaults to ``self.target_config``.
+            model: Oracle model with ``target_names`` attribute.
+            config: Target config dict.
 
         Returns:
             Tuple of (target_tracks, y_bar, metadata)
         """
-        model = model if model is not None else self.model  # type: ignore[assignment]
-        config = config if config is not None else self.target_config  # type: ignore[assignment]
 
         # Get model's track names
         if not hasattr(model, "target_names"):
@@ -545,19 +545,18 @@ class LedidiGenerator:
     def _prepare_target_from_indices(
         self,
         device: torch.device,
-        config: dict | None = None,
+        config: dict,
     ) -> tuple[list[int], torch.Tensor, dict]:
         """
         Prepare target configuration using legacy track indices.
 
         Args:
             device: Target device for tensors.
-            config: Target config dict. Defaults to ``self.target_config``.
+            config: Target config dict.
 
         Returns:
             Tuple of (target_tracks, y_bar, metadata)
         """
-        config = config if config is not None else self.target_config  # type: ignore[assignment]
 
         target_tracks = config.get("tracks")
         if target_tracks is None:
@@ -594,11 +593,9 @@ class LedidiGenerator:
 
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-        # Normalise model(s) and config(s) to lists for uniform handling
-        models: list[BaseModel] = self.model if isinstance(self.model, list) else [self.model]
-        configs: list[dict] = (
-            self.target_config if isinstance(self.target_config, list) else [self.target_config] * len(models)
-        )
+        # self.models and self.target_configs are already normalised to lists
+        models = self.models
+        configs = self.target_configs
 
         if len(models) != len(configs):
             raise ValueError(
@@ -610,9 +607,6 @@ class LedidiGenerator:
         for i, m in enumerate(models):
             models[i] = m.to(device)
             models[i].eval()
-
-        # Keep self.model in sync (single-model compat)
-        self.model = models[0] if len(models) == 1 else models
 
         # Log GPU info
         if torch.cuda.is_available():
@@ -659,15 +653,13 @@ class LedidiGenerator:
             all_y_bars.append(y_bar_i)
             all_metadata.append(meta_i)
 
-        if len(per_model_oracles) == 1:
-            oracle: torch.nn.Module = per_model_oracles[0]
-            y_bar = all_y_bars[0]
-            target_metadata: dict | list[dict] = all_metadata[0]
-        else:
+        # Always wrap in MultiModelDesignOracle for uniform handling
+        # (single model is just a list of length 1)
+        if len(per_model_oracles) > 1:
             logger.info(f"Using {len(models)} models for multi-model oracle")
-            oracle = MultiModelDesignOracle(per_model_oracles)
-            y_bar = torch.cat(all_y_bars, dim=1)  # [1, total_n_tracks]
-            target_metadata = all_metadata  # list of per-model metadata dicts
+        oracle: torch.nn.Module = MultiModelDesignOracle(per_model_oracles)
+        y_bar = torch.cat(all_y_bars, dim=1)  # [1, total_n_tracks]
+        target_metadata: list[dict] = all_metadata
 
         # Wrap oracle with logging for real-time tracking
         oracle_wrapped: torch.nn.Module = oracle
@@ -685,8 +677,6 @@ class LedidiGenerator:
             y_orig = oracle(X).to(device)  # [1, n_tracks]
 
         logger.info(f"Original predictions: {y_orig.squeeze().cpu().numpy()}")
-
-        # y_bar already prepared and moved to device
 
         # make sure y_bar is same shape as y_orig
         if y_bar.shape[1] != y_orig.shape[1]:
@@ -754,20 +744,17 @@ class LedidiGenerator:
         # Compute all-track predictions if needed
         all_predictions_original = None
         all_predictions_designed = None
-        # For multi-model case (target_metadata is a list) skip per-sparsity shortcut
-        if isinstance(target_metadata, dict):
-            sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
-        else:
-            sparsity_mode = "ignore"
+        # Check sparsity mode across all per-model metadata
+        sparsity_modes = [m.get("sparsity_mode", "ignore") for m in target_metadata]
 
-        if sparsity_mode == "zero":
+        if all(s == "zero" for s in sparsity_modes):
             # Oracle already returns all tracks
             all_predictions_original = y_orig
             all_predictions_designed = y_hat
-        elif self.log_all_predictions and isinstance(target_metadata, dict):
+        elif self.log_all_predictions and len(models) == 1:
             # Need separate oracle call for all tracks (single-model only)
-            all_track_names = self._get_all_track_names()
-            if all_track_names:
+            per_model_track_names = self._get_all_track_names()
+            if any(per_model_track_names):
                 oracle_all = DesignOracle(
                     model=models[0],
                     target_tracks=None,
@@ -829,14 +816,10 @@ class LedidiGenerator:
             "target_metadata": target_metadata,
             "model_info": {
                 "design_length": design_length,
-                "model_class": (
-                    [m.__class__.__name__ for m in self.model]
-                    if isinstance(self.model, list)
-                    else self.model.__class__.__name__
-                ),
+                "model_class": [m.__class__.__name__ for m in self.models],
             },
             "generation_params": {
-                "target_config": self.target_config,
+                "target_configs": self.target_configs,
                 "ledidi_params": self.ledidi_params,
             },
         }
@@ -887,23 +870,77 @@ class LedidiGenerator:
             return [self._one_hot_to_sequence(one_hot_tensor)]
         return [self._one_hot_to_sequence(one_hot_tensor[i]) for i in range(one_hot_tensor.shape[0])]
 
-    def _get_all_track_names(self) -> list[str]:
-        """Get all track names from the model for the configured species.
+    def _get_all_track_names(self) -> list[list[str]]:
+        """Get track names from every model for the configured species.
 
-        For multi-model generators, returns track names from the first model only.
+        Returns one inner list per model so that per-model namespaces stay
+        separate.  Callers that need a flat list can use
+        ``[n for names in result for n in names]``.
 
         Returns:
-            List of all track names, or empty list if model has no target_names.
+            List of per-model track-name lists.
+
+        Raises:
+            ValueError: If any model does not expose ``target_names``.
         """
-        model = self.model[0] if isinstance(self.model, list) else self.model
-        config = self.target_config[0] if isinstance(self.target_config, list) else self.target_config
-        if hasattr(model, "target_names"):
+        per_model_names: list[list[str]] = []
+        for model, config in zip(self.models, self.target_configs, strict=True):
+            if not hasattr(model, "target_names"):
+                raise ValueError(
+                    f"Model {model.__class__.__name__} does not have 'target_names' attribute. "
+                    "All models must expose target_names for track-name resolution."
+                )
             names = model.target_names
             if isinstance(names, dict):
                 species = config.get("species", "human")
-                return names.get(species, [])
-            return list(names)
-        return []
+                names = names.get(species, [])
+            per_model_names.append(list(names))
+        return per_model_names
+
+    @staticmethod
+    def _aggregate_metadata(target_metadata: list[dict]) -> dict:
+        """Aggregate per-model metadata dicts into a combined view.
+
+        Concatenates ``track_names_resolved``, ``track_indices``,
+        ``signal_values``, and ``track_spec`` across all models.  For scalar
+        fields the first model's value is used.
+
+        Returns:
+            Combined metadata dict with the same keys as a single-model
+            metadata dict, suitable for downstream FASTA / W&B helpers.
+        """
+        track_names_resolved: list[str] = []
+        track_indices: list[int] = []
+        signal_values: list[float] = []
+        track_spec: dict = {}
+        sparsity_mode = "ignore"
+        offset = 0
+
+        for meta in target_metadata:
+            names = meta.get("track_names_resolved")
+            if names:
+                track_names_resolved.extend(names)
+            indices = meta.get("track_indices", [])
+            # Offset indices so they refer to the concatenated prediction vector
+            track_indices.extend(idx + offset for idx in indices)
+            sigs = meta.get("signal_values", [])
+            signal_values.extend(sigs)
+            spec = meta.get("track_spec", {})
+            track_spec.update(spec)
+            sm = meta.get("sparsity_mode", "ignore")
+            if sm != "ignore":
+                sparsity_mode = sm
+            offset += meta.get("n_total_tracks", len(indices))
+
+        return {
+            "track_names_resolved": track_names_resolved or None,
+            "track_indices": track_indices,
+            "signal_values": signal_values,
+            "track_spec": track_spec,
+            "sparsity_mode": sparsity_mode,
+            "n_specified_tracks": sum(m.get("n_specified_tracks", 0) for m in target_metadata),
+            "n_total_tracks": offset,
+        }
 
     def _save_sequences(
         self,
@@ -978,25 +1015,20 @@ class LedidiGenerator:
             logger.info(f"Saved {len(results['sequence_snapshots'])} sequence snapshots to {evolution_path}")
 
         # Also save as FASTA for convenience
-        target_metadata = results.get("target_metadata", {})
-        # For multi-model case target_metadata is a list — fall back to legacy format
-        if isinstance(target_metadata, list):
-            track_spec = {}
-            track_names_resolved = None
-            track_indices = []
-            sparsity_mode = "ignore"
-        else:
-            track_spec = target_metadata.get("track_spec", {})
-            track_names_resolved = target_metadata.get("track_names_resolved")
-            track_indices = target_metadata.get("track_indices", [])
-            sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
-        all_track_names = self._get_all_track_names()
+        target_metadata = results.get("target_metadata", [])
+        agg_meta = self._aggregate_metadata(target_metadata)
+        track_spec = agg_meta["track_spec"]
+        track_names_resolved = agg_meta["track_names_resolved"]
+        track_indices = agg_meta["track_indices"]
+        sparsity_mode = agg_meta["sparsity_mode"]
+        per_model_track_names = self._get_all_track_names()
+        all_track_names_flat = [n for names in per_model_track_names for n in names]
 
         fasta_path = self.output_path / "sequences.fasta"
         with open(fasta_path, "w") as f:
             # Header: all target names from the oracle model
-            if all_track_names:
-                f.write(f">target names: {', '.join(all_track_names)}\n")
+            if all_track_names_flat:
+                f.write(f">target names: {', '.join(all_track_names_flat)}\n")
 
             # Original sequence
             f.write(">original sequence\n")
@@ -1153,45 +1185,17 @@ class LedidiGenerator:
             designed_preds = designed_preds[np.newaxis, :]  # [1, n_tracks]
 
         # Get track names if available
-        target_metadata = results.get("target_metadata", {})
-        if isinstance(target_metadata, list):
-            # Multi-model: concatenate resolved names from each per-model metadata
-            track_names_resolved = []
-            for meta in target_metadata:
-                names = meta.get("track_names_resolved")
-                if names:
-                    track_names_resolved.extend(names)
-            track_names_resolved = track_names_resolved or None
-            sparsity_mode = "ignore"
-        else:
-            track_names_resolved = target_metadata.get("track_names_resolved")
-            sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
+        target_metadata = results.get("target_metadata", [])
+        agg_meta = self._aggregate_metadata(target_metadata)
+        track_names_resolved = agg_meta["track_names_resolved"]
+        sparsity_mode = agg_meta["sparsity_mode"]
 
-        # Build display track names from resolved names, model target_names, or fallback
+        # Build display track names from resolved names or model target_names
         all_track_names: list[str]
         if track_names_resolved:
             all_track_names = track_names_resolved
-        elif isinstance(self.model, list):
-            # Multi-model without resolved names: use each model's target_names
-            all_track_names = []
-            for m in self.model:
-                if hasattr(m, "target_names"):
-                    names = m.target_names
-                    if isinstance(names, dict):
-                        names = next(iter(names.values()), [])
-                    all_track_names.extend(names)
-            if not all_track_names:
-                all_track_names = [f"Track_{i}" for i in range(len(original_pred))]
-        elif hasattr(self.model, "target_names"):
-            _names = self.model.target_names
-            if isinstance(_names, dict):
-                tc = self.target_config if isinstance(self.target_config, dict) else self.target_config[0]
-                species = tc.get("species", "human")
-                all_track_names = _names.get(species, [])
-            else:
-                all_track_names = list(_names)
         else:
-            all_track_names = [f"Track_{i}" for i in range(len(original_pred))]
+            all_track_names = [n for names in self._get_all_track_names() for n in names]
 
         # Decide which tracks to display based on sparsity mode
         if sparsity_mode == "ignore" and track_names_resolved:
@@ -1280,13 +1284,13 @@ class LedidiGenerator:
         # (Main heatmaps above already show only selected tracks when sparsity_mode="ignore")
         if sparsity_mode == "zero" and track_names_resolved and len(track_names_resolved) < n_tracks:
             # Extract only the targeted track columns from the full data matrix
-            track_indices = target_metadata.get("track_indices", [])
+            track_indices = agg_meta["track_indices"]
             if track_indices:
                 data_matrix_focused = data_matrix[:, track_indices]
             else:
                 data_matrix_focused = data_matrix
             targeted_track_names = track_names_resolved
-            signal_values = target_metadata.get("signal_values", [])
+            signal_values = agg_meta["signal_values"]
             center_val = float(np.mean(signal_values)) if signal_values else 0.0
 
             fig, ax = plt.subplots(figsize=(max(8, len(targeted_track_names) * 0.8), len(row_labels) * 0.8))
@@ -1386,17 +1390,11 @@ class LedidiGenerator:
         des_pred = results["designed_predictions"]
         target_pred = results["target_predictions"]
 
-        target_metadata = results.get("target_metadata", {})
-        # In the multi-model case target_metadata is a list of per-model dicts;
-        # fall back to safe defaults (skip the per-track W&B table).
-        if isinstance(target_metadata, list):
-            track_names_resolved = []
-            track_indices = []
-            sparsity_mode = "ignore"
-        else:
-            track_names_resolved = target_metadata.get("track_names_resolved", [])
-            track_indices = target_metadata.get("track_indices", [])
-            sparsity_mode = target_metadata.get("sparsity_mode", "ignore")
+        target_metadata = results.get("target_metadata", [])
+        agg_meta = self._aggregate_metadata(target_metadata)
+        track_names_resolved = agg_meta["track_names_resolved"] or []
+        track_indices = agg_meta["track_indices"]
+        sparsity_mode = agg_meta["sparsity_mode"]
 
         # Per-track design table
         design_per_track_rows = []

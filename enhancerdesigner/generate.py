@@ -45,17 +45,17 @@ def main(cfg: DictConfig):
         #      instantiated separately and passed as a list to LedidiGenerator.
         #   2. Single-model (default): ``model`` is a top-level config group
         #      (e.g. ``model=enformer_pretrained``).
-        gen_model_cfg = cfg.generator.get("model", None)
+        gen_model_cfg = cfg.generator.get("models", None)
         if isinstance(gen_model_cfg, ListConfig):
             logger.info(f"Multi-model configuration detected ({len(gen_model_cfg)} models)...")
-            model = [hydra.utils.instantiate(m).to(device) for m in gen_model_cfg]
-            logger.info(f"Instantiated {len(model)} models: {[type(m).__name__ for m in model]}")
+            models = [hydra.utils.instantiate(m).to(device) for m in gen_model_cfg]
+            logger.info(f"Instantiated {len(models)} models: {[type(m).__name__ for m in models]}")
         else:
             # Create oracle model
             logger.info("Creating oracle model...")
             model = hydra.utils.instantiate(cfg.model)
             logger.info(f"Model type: {type(model).__name__}")
-            model = model.to(device)
+            models = [model.to(device)]
 
         # Instantiate sequence provider
         logger.info("Creating sequence provider...")
@@ -63,16 +63,16 @@ def main(cfg: DictConfig):
 
         # Instantiate generator with all components
         logger.info("Creating generator...")
-        # Strip "model" from the generator config in multi-model mode to avoid
+        # Strip "models" from the generator config in multi-model mode to avoid
         # Hydra instantiation conflicts; models are passed separately via kwarg.
         if isinstance(gen_model_cfg, ListConfig):
-            generator_cfg = OmegaConf.masked_copy(cfg.generator, [k for k in cfg.generator if k != "model"])
+            generator_cfg = OmegaConf.masked_copy(cfg.generator, [k for k in cfg.generator if k != "models"])
         else:
             generator_cfg = cfg.generator
 
         generator = hydra.utils.instantiate(
             generator_cfg,
-            model=model,
+            models=models,
             sequence_provider=sequence_provider,
         )
 
