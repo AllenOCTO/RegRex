@@ -48,9 +48,7 @@ def prepare_onehot(
     from enhancerdesigner.utils.sequence_utils import calculate_padding, pad_sequence
 
     _, left_pad, right_pad = calculate_padding(seq_len, model.input_length, model.bin_size, align_to_bins=True)
-    # pad_sequence expects channels-first (B, 4, L) and returns channels-last (B, target_len, 4)
-    onehot_cf = onehot.permute(0, 2, 1)  # (B, 4, L)
-    padded = pad_sequence(onehot_cf, left_pad, right_pad, mode="N")  # (B, input_length, 4)
+    padded = pad_sequence(onehot, left_pad, right_pad, mode="N")  # (B, input_length, 4)
     return padded.float().requires_grad_(True)
 
 

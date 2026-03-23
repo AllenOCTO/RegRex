@@ -185,16 +185,16 @@ class TestPadSequence:
 
     def test_random_padding(self):
         """Test random DNA padding."""
-        seq = torch.randn(1, 4, 100).softmax(dim=1)  # [B, 4, L]
+        seq = torch.randn(1, 100, 4).softmax(dim=2)  # [B, L, 4]
         padded = pad_sequence(seq, left_pad=50, right_pad=50, mode="random")
 
         assert padded.shape == (1, 200, 4)  # [B, L, 4] channels-last
         # Check middle region matches original
-        torch.testing.assert_close(padded[:, 50:150, :], seq.permute(0, 2, 1))
+        torch.testing.assert_close(padded[:, 50:150, :], seq)
 
     def test_n_padding(self):
         """Test N-padding (all zeros)."""
-        seq = torch.randn(1, 4, 100).softmax(dim=1)
+        seq = torch.randn(1, 100, 4).softmax(dim=2)
         padded = pad_sequence(seq, left_pad=50, right_pad=50, mode="N")
 
         assert padded.shape == (1, 200, 4)
@@ -205,22 +205,22 @@ class TestPadSequence:
 
     def test_no_padding(self):
         """Test when no padding is needed."""
-        seq = torch.randn(1, 4, 100).softmax(dim=1)
+        seq = torch.randn(1, 100, 4).softmax(dim=2)
         padded = pad_sequence(seq, left_pad=0, right_pad=0, mode="random")
 
         assert padded.shape == (1, 100, 4)
-        torch.testing.assert_close(padded, seq.permute(0, 2, 1))
+        torch.testing.assert_close(padded, seq)
 
     def test_asymmetric_padding(self):
         """Test asymmetric padding."""
-        seq = torch.randn(2, 4, 50).softmax(dim=1)
+        seq = torch.randn(2, 50, 4).softmax(dim=2)
         padded = pad_sequence(seq, left_pad=100, right_pad=50, mode="random")
 
         assert padded.shape == (2, 200, 4)
 
     def test_batch_padding(self):
         """Test padding works with batches."""
-        seq = torch.randn(5, 4, 100).softmax(dim=1)
+        seq = torch.randn(5, 100, 4).softmax(dim=2)
         padded = pad_sequence(seq, left_pad=50, right_pad=50, mode="N")
 
         assert padded.shape == (5, 200, 4)
@@ -286,7 +286,7 @@ class TestIntegration:
         assert left_pad % bin_size == 0  # Aligned
 
         # Step 2: Create mock sequence and pad it
-        seq = torch.randn(1, 4, adjusted_length).softmax(dim=1)
+        seq = torch.randn(1, adjusted_length, 4).softmax(dim=2)
         padded = pad_sequence(seq, left_pad, right_pad, mode="N")
         assert padded.shape[1] == target_length
 
@@ -415,7 +415,7 @@ class TestGenomicPadding:
 
     def test_genomic_padding_requires_genome(self):
         """Test that genomic padding mode requires genome parameter."""
-        seq = torch.randn(1, 4, 100).softmax(dim=1)
+        seq = torch.randn(1, 100, 4).softmax(dim=2)
 
         with pytest.raises(ValueError, match="Genomic padding mode requires"):
             pad_sequence(seq, left_pad=50, right_pad=50, mode="genomic")
@@ -435,7 +435,7 @@ class TestGenomicPadding:
 
         try:
             genome = Fasta(genome_path)
-            seq = torch.randn(1, 4, 50).softmax(dim=1)
+            seq = torch.randn(1, 50, 4).softmax(dim=2)
 
             # Pad with genomic sequence
             padded = pad_sequence(
@@ -473,7 +473,7 @@ class TestGenomicPadding:
 
         try:
             genome = Fasta(genome_path)
-            seq = torch.randn(1, 4, 20).softmax(dim=1)
+            seq = torch.randn(1, 20, 4).softmax(dim=2)
 
             # Try to pad beyond chromosome start
             padded = pad_sequence(
@@ -501,7 +501,7 @@ class TestPaddingModeConsistency:
 
     def test_all_modes_produce_valid_onehot(self):
         """Test that all padding modes produce valid one-hot encoding."""
-        seq = torch.randn(1, 4, 100).softmax(dim=1)
+        seq = torch.randn(1, 100, 4).softmax(dim=2)
 
         for mode in ["random", "N"]:
             padded = pad_sequence(seq, left_pad=50, right_pad=50, mode=mode)
@@ -520,7 +520,7 @@ class TestPaddingModeConsistency:
 
     def test_batch_consistency(self):
         """Test that padding works consistently across batches."""
-        seq = torch.randn(5, 4, 100).softmax(dim=1)
+        seq = torch.randn(5, 100, 4).softmax(dim=2)
 
         for mode in ["random", "N"]:
             padded = pad_sequence(seq, left_pad=25, right_pad=25, mode=mode)
@@ -546,21 +546,21 @@ class TestSequenceUtilsEdgeCases:
 
     def test_zero_padding(self):
         """Test behavior with zero padding."""
-        seq = torch.randn(1, 4, 100).softmax(dim=1)
+        seq = torch.randn(1, 100, 4).softmax(dim=2)
         padded = pad_sequence(seq, left_pad=0, right_pad=0, mode="random")
 
         assert padded.shape == (1, 100, 4)
 
     def test_very_large_padding(self):
         """Test with very large padding amounts."""
-        seq = torch.randn(1, 4, 10).softmax(dim=1)
+        seq = torch.randn(1, 10, 4).softmax(dim=2)
         padded = pad_sequence(seq, left_pad=10000, right_pad=10000, mode="random")
 
         assert padded.shape == (1, 20010, 4)
 
     def test_asymmetric_extreme_padding(self):
         """Test with highly asymmetric padding."""
-        seq = torch.randn(1, 4, 50).softmax(dim=1)
+        seq = torch.randn(1, 50, 4).softmax(dim=2)
         padded = pad_sequence(seq, left_pad=1000, right_pad=10, mode="N")
 
         assert padded.shape == (1, 1060, 4)
@@ -598,7 +598,7 @@ class TestRealWorldScenarios:
         assert left % bin_size == 0
 
         # Step 2: Create mock design sequence
-        design_seq = torch.randn(1, 4, adjusted).softmax(dim=1)
+        design_seq = torch.randn(1, adjusted, 4).softmax(dim=2)
 
         # Step 3: Pad sequence
         padded = pad_sequence(design_seq, left, right, mode="random")
@@ -647,7 +647,7 @@ class TestRealWorldScenarios:
         assert adjusted == 512
 
         # Create batch of sequences
-        seqs = torch.randn(batch_size, 4, adjusted).softmax(dim=1)
+        seqs = torch.randn(batch_size, adjusted, 4).softmax(dim=2)
         padded = pad_sequence(seqs, left, right, mode="random")
 
         assert padded.shape == (batch_size, 196608, 4)
