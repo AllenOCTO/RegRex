@@ -1,26 +1,26 @@
 version: v2
 description: Train basal ganglia single-species model
-budget: ai2/ai1
+budget: ai1/octo.ai
 tasks:
-  - name: marmoset
+  - name: human
     image:
-      beaker: kasiak/base
+      beaker: kasia/base
     envVars:
       - name: WANDB_API_KEY
-        secret: KASIAK_WANDB
+        secret: KASIA_WANDB
       - name: GITHUB_TOKEN
         secret: ED_GITHUB_TOKEN
     command: [bash, -c]
-    arguments: 
+    arguments:
       - |
         # where am i?
-        echo -e "\n=== Current Directory ===" 
-        pwd 
+        echo -e "\n=== Current Directory ==="
+        pwd
 
         # Basic system info
-        echo -e "\n=== System Info ===" 
-        echo "Host: $(hostname) | $(uname -sr)" 
-        echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')" 
+        echo -e "\n=== System Info ==="
+        echo "Host: $(hostname) | $(uname -sr)"
+        echo "GPUs: $(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l) | Memory: $(free -h | grep Mem | awk '{print $2}')"
 
         # Configure environment variables
         export HYDRA_FULL_ERROR=1
@@ -31,25 +31,25 @@ tasks:
         git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
         cd /work/enhancer-designer
         git fetch origin
-        git checkout exp/aibs_s2f
+        git checkout exp/retrain
 
         # Save commit info
-        echo -e "\n=== Code Version ===" 
-        echo "Branch: $(git rev-parse --abbrev-ref HEAD)" 
-        echo "Commit: $(git rev-parse HEAD)" 
-        echo "Date: $(git log -1 --format=%cd)" 
+        echo -e "\n=== Code Version ==="
+        echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
+        echo "Commit: $(git rev-parse HEAD)"
+        echo "Date: $(git log -1 --format=%cd)"
 
         # Quick verification
-        echo -e "\n=== GPU Verification ===" 
-        echo "GPU Status:" 
-        nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader 
+        echo -e "\n=== GPU Verification ==="
+        echo "GPU Status:"
+        nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
 
         # Installing the necessary packages
         uv sync
 
         # check if torch installed correctly with GPU support
-        echo -e "\n=== Torch Verification ===" 
-        uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')" 
+        echo -e "\n=== Torch Verification ==="
+        uv run python -c "import torch; print(f'Torch version: {torch.__version__}'); print(f'CUDA available: {torch.cuda.is_available()}'); print(f'Number of GPUs: {torch.cuda.device_count()}')"
 
         # Login to W&B
         uv run wandb login --relogin ${WANDB_API_KEY}
@@ -58,7 +58,7 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Download datasets
-        aws s3 sync s3://s2f-data/datasets/basal_ganglia_overlap/ /work/basal_ganglia_overlap/ && \
+        aws s3 sync s3://s2f-data/datasets/single-species/human/basal_ganglia/ /work/basal_ganglia/ && \
         echo "Download completed successfully" || \
         echo "ERROR: Download of the data failed"
 
@@ -66,26 +66,23 @@ tasks:
         echo "Starting training..."
         export HYDRA_OUTPUT_DIR="/output/"
         uv run python enhancerdesigner/train.py \
-          data=single_species_from_multi \
-          data.zarr_root="/work/basal_ganglia_overlap/dataset.zarr" \
-          data.split_config.splits_dir="/work/basal_ganglia_overlap/tables/" \
-          data.species="[Callithrix_jacchus]" \
+          data=single_species \
+          data.zarr_root="/work/basal_ganglia/dataset.zarr" \
           scheduler=linear_warmup_cosine_annealing \
-          learning_rate=1e-4 \
-          name=single-species \
-          logger.project=s2f_enformer_exp
+          learning_rate=0.0001 \
+          name=BG_Enformer \
+          logger.project=oracles
     datasets:
       - mountPath: /output
         source:
-          hostPath: /data/kasia/sequence_models/train/enformer
+          hostPath: /data/kasia/models/brain/enformer/
     result:
       path: ""
     resources:
-      gpuCount: 4
+      gpuCount: 1
     context:
       priority: normal
       preemptible: false
     constraints:
-      cluster: [ai2/ai1-octo-aws]
-      # hostname: [squalus.tail2acc6.ts.net]
-    timeout: 24h0m0s
+      cluster: [ai1/octo.ai-aws-p5en]
+    timeout: 364h0m0s

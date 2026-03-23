@@ -53,7 +53,7 @@ def main(cfg: DictConfig):
     logger.info(f"Finetuning for {num_tracks} tracks: {target_names[:5]}{'...' if len(target_names) > 5 else ''}")
 
     # Instantiate finetuning model
-    logger.info(f"Initializing finetuning module...")
+    logger.info("Initializing finetuning module...")
     logger.info(f"  Pretrained model: {cfg.model.pretrained_model_name}")
     logger.info(f"  Freeze last N layers: {cfg.model.freeze_n_layers}")
     logger.info(f"  Use checkpointing: {cfg.model.use_checkpointing}")

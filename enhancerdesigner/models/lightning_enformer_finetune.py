@@ -21,7 +21,7 @@ logger = setup_logger(__name__)
 class EnformerFinetuningModule(L.LightningModule):
     """
     Lightning module for finetuning pretrained Enformer models.
-    
+
     This module:
     1. Loads a pretrained Enformer model
     2. Wraps it with HeadAdapterWrapper for new prediction tasks
@@ -42,7 +42,7 @@ class EnformerFinetuningModule(L.LightningModule):
     ):
         """
         Initialize finetuning module.
-        
+
         Args:
             target_names: List of target/celltype names for logging
             model_config: Model configuration dict with keys:
@@ -73,15 +73,15 @@ class EnformerFinetuningModule(L.LightningModule):
         post_transformer_embed = model_config.get("post_transformer_embed", False)
 
         logger.info(f"Loading pretrained model: {pretrained_model_name}")
-        
+
         # Load pretrained Enformer
         enformer_wrapper = EnformerWrapper.from_pretrained(
             model_name=pretrained_model_name,
             use_tf_gamma=True,
         )
-        
+
         # Enable checkpointing if requested
-        if use_checkpointing and hasattr(enformer_wrapper.model, 'use_checkpointing'):
+        if use_checkpointing and hasattr(enformer_wrapper.model, "use_checkpointing"):
             enformer_wrapper.model.use_checkpointing = True
             logger.info("Enabled gradient checkpointing")
 
@@ -115,14 +115,14 @@ class EnformerFinetuningModule(L.LightningModule):
 
     def training_step(self, batch, batch_idx):
         loss, output, target, mask = process_finetune_batch(batch, self.model, self.loss_fn, self.device)
-        self.log("train/loss", loss, prog_bar=True, on_step=True, on_epoch=True, sync_dist=True)
+        self.log("train__loss", loss, prog_bar=True, on_step=True, on_epoch=True, sync_dist=True)
 
         # Calculate correlation
         corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
         for i, celltype_name in enumerate(self.target_names):
-            self.log(f"train/corr/{celltype_name}", corr[:, i].mean(), prog_bar=False, sync_dist=True)
+            self.log(f"train__corr__{celltype_name}", corr[:, i].mean(), prog_bar=False, sync_dist=True)
         self.log(
-            "train/corr",
+            "train__corr",
             corr.mean(),
             prog_bar=True,
             on_step=True,
@@ -134,27 +134,27 @@ class EnformerFinetuningModule(L.LightningModule):
 
     def validation_step(self, batch, batch_idx):
         loss, output, target, mask = process_finetune_batch(batch, self.model, self.loss_fn, self.device)
-        self.log("val/loss", loss, prog_bar=True, on_epoch=True, sync_dist=True)
+        self.log("val__loss", loss, prog_bar=True, on_epoch=True, sync_dist=True)
 
         # Calculate correlation
         corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
         for i, celltype_name in enumerate(self.target_names):
             self.log(
-                f"val/corr/{celltype_name}",
+                f"val__corr__{celltype_name}",
                 corr[:, i].mean(),
                 prog_bar=False,
                 on_step=False,
                 on_epoch=True,
                 sync_dist=True,
             )
-        
-        self.log("val/corr", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
+
+        self.log("val__corr", corr.mean(), prog_bar=True, on_epoch=True, sync_dist=True)
 
         return loss
 
     def configure_optimizers(self):
         # Replace the learning rate with the one set to be updated with lr_finder
-        self.optimizer_config.lr = self.learning_rate
+        self.optimizer_config["lr"] = self.learning_rate
         optimizer = hydra.utils.instantiate(self.optimizer_config, params=self.parameters())
 
         scheduler = hydra.utils.instantiate(self.scheduler_config, optimizer=optimizer)
@@ -164,7 +164,7 @@ class EnformerFinetuningModule(L.LightningModule):
                 "optimizer": optimizer,
                 "lr_scheduler": {
                     "scheduler": scheduler,
-                    "monitor": "val/loss",
+                    "monitor": "val__loss",
                     "interval": "epoch",
                     "frequency": 1,
                 },

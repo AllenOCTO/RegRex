@@ -1,8 +1,7 @@
 import matplotlib.pyplot as plt
 import seaborn as sns
-from lightning.pytorch.callbacks import LearningRateFinder
-
 import wandb
+from lightning.pytorch.callbacks import LearningRateFinder
 
 
 class LearningRateFinderWithPlot(LearningRateFinder):

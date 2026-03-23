@@ -99,7 +99,7 @@ tracks/
 
 The data preparation pipeline creates a Zarr dataset:
 
-```
+```console
 dataset.zarr/
 ├── sequence/          # One-hot encoded DNA sequences
 │   ├── chr1/

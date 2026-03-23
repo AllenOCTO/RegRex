@@ -29,7 +29,6 @@ uv sync
 !!! tip "Why uv?"
     uv is significantly faster than pip and handles dependency resolution more efficiently. It's the recommended installation method for Enhancer Designer.
 
-
 ## Optional Dependencies
 
 ### Flash Attention (faster training for Borzoi models)
@@ -44,7 +43,7 @@ uv sync --no-group flash-attn
 uv sync --all-groups --no-build-isolation
 ```
 
-!!! tip 
+!!! tip
     The `--no-build-isolation` flag allows flash-attn to use the already-installed PyTorch during its build process.
 
 ### Jupyter Notebooks
@@ -86,7 +85,8 @@ print("Successfully imported EnformerWrapper")
 ```
 
 Expected output:
-```
+
+```console
 0.1.1
 PyTorch version: 2.8.0
 CUDA available: True
@@ -101,16 +101,19 @@ Successfully imported EnformerWrapper
 If you encounter CUDA out of memory errors:
 
 1. **Reduce batch size** in configuration:
+
    ```bash
    uv run python enhancerdesigner/train.py data.batch_size=2
    ```
 
 2. **Enable gradient checkpointing**:
+
    ```bash
    uv run python enhancerdesigner/train.py model.use_checkpointing=true
    ```
 
 3. **Use CPU** (slower but no memory limits):
+
    ```bash
    uv run python enhancerdesigner/train.py trainer.accelerator=cpu
    ```
@@ -140,7 +143,7 @@ rm -rf .venv
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # Install enhancerdesigner
-uv sync 
+uv sync
 ```
 
 ## Next Steps

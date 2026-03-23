@@ -79,8 +79,8 @@ def create_track_plot(
         col = idx % n_cols
         row_target = group * 2
         row_pred = group * 2 + 1
-        axes[row_target, col].axis('off')
-        axes[row_pred, col].axis('off')
+        axes[row_target, col].axis("off")
+        axes[row_pred, col].axis("off")
 
     # X-axis labels only on bottom row
     for col in range(n_cols):

@@ -466,4 +466,3 @@ class TestEdgeCasesAndErrors:
 
         # W&B finish should be called in finally block
         assert mock_wandb.finish.called or not mock_wandb.run
-
