@@ -6,10 +6,10 @@ genes, conservation scores, and regulatory elements.
 """
 
 from .annotations import (
-    load_genes_from_gtf,
-    load_enhancers_from_tsv,
     extract_bigwig_values,
     extract_cell_type_from_bigwig,
+    load_enhancers_from_tsv,
+    load_genes_from_gtf,
 )
 from .visualization import (
     plot_genomic_region,

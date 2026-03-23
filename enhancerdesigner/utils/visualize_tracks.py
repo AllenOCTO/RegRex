@@ -31,7 +31,7 @@ def create_track_plot(
 
     # Create figure with subplots - adaptive width based on actual columns needed
     fig, axes = plt.subplots(n_rows, n_cols, figsize=(8 * n_cols, 2 * n_rows), sharex=True)
-    
+
     # Ensure axes is always 2D (matplotlib returns 1D array when n_cols or n_rows is 1)
     if n_rows == 1 and n_cols == 1:
         axes = np.array([[axes]])
@@ -52,9 +52,9 @@ def create_track_plot(
         col = idx % n_cols
         row_target = group * 2
         row_pred = group * 2 + 1
-        
+
         # Format celltype name: replace underscores with spaces
-        celltype_display = celltype.replace('_', ' ')
+        celltype_display = celltype.replace("_", " ")
 
         # Target
         ax_target = axes[row_target, col]

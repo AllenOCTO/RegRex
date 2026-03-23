@@ -10,42 +10,41 @@ Plus shared utilities for embeddings, target selection, and genomic analysis.
 """
 
 # Gradient-based methods (model-agnostic)
-from enhancerdesigner.interpretation.gradient import (
-    saliency_map,
-    integrated_gradients,
-    in_silico_mutagenesis,
-    contribution_scores,
-)
-
-# Tangermeme-based methods (higher-level)
-from enhancerdesigner.interpretation.tangermeme import (
-    deep_lift_shap,
-    marginalize,
-    analyze_seqlets,
-    EnformerWrapper,
-    load_model_from_checkpoint,
-)
-
 # Shared utilities
 from enhancerdesigner.interpretation.embeddings import (
     extract_layer_embeddings,
 )
-from enhancerdesigner.interpretation.target_utils import (
-    load_target_metadata,
-    resolve_targets,
-    get_target_info,
-    search_targets,
-    print_target_summary,
-)
 
 # Genomic region analysis
 from enhancerdesigner.interpretation.genomic import (
-    load_genes_from_gtf,
-    load_enhancers_from_tsv,
     extract_bigwig_values,
     extract_cell_type_from_bigwig,
+    load_enhancers_from_tsv,
+    load_genes_from_gtf,
     plot_genomic_region,
     style_track_axis,
+)
+from enhancerdesigner.interpretation.gradient import (
+    contribution_scores,
+    in_silico_mutagenesis,
+    integrated_gradients,
+    saliency_map,
+)
+
+# Tangermeme-based methods (higher-level)
+from enhancerdesigner.interpretation.tangermeme import (
+    EnformerWrapper,
+    analyze_seqlets,
+    deep_lift_shap,
+    load_model_from_checkpoint,
+    marginalize,
+)
+from enhancerdesigner.interpretation.target_utils import (
+    get_target_info,
+    load_target_metadata,
+    print_target_summary,
+    resolve_targets,
+    search_targets,
 )
 
 __all__ = [

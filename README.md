@@ -316,7 +316,7 @@ effects = {}
 for motif in motifs:
     y_before, y_after = marginalize(model, X, motif)
     effects[motif] = (y_after - y_before).mean()
-    
+
 # Find most effective motif
 best_motif = max(effects, key=effects.get)
 print(f"Strongest effect: {best_motif} ({effects[best_motif]:.3f})")
@@ -329,8 +329,9 @@ The enhancerdesigner package provides two interfaces for interpretation:
 **1. `inference.py` - Streamlined analysis for single sequences or small batches**
 
 Best for:
+
 - Quick exploratory analysis
-- Well-defined sequences from a CSV/TSV file  
+- Well-defined sequences from a CSV/TSV file
 - Running multiple independent tasks (embeddings, contributions, seqlets, genomic region visualization)
 
 ```bash
@@ -371,6 +372,7 @@ uv run python enhancerdesigner/inference.py \
 **2. `scripts/interpret_model.py` - Comprehensive batch analysis**
 
 Best for:
+
 - Multiple sequences/targets
 - Motif marginalization experiments
 - Research workflows requiring custom analysis logic
@@ -435,16 +437,19 @@ uv run python scripts/interpret_model.py analysis=interpret/quick device=cuda
 The script is configured using Hydra with the following configurable options:
 
 **Analysis presets:**
+
 - `standard` (default): 20 shuffles for attribution, tests 3 motifs, position-specific testing
 - `quick`: 5 shuffles for attribution, tests 2 motifs, skips position testing (faster)
 
 **Key overrides:**
+
 - `device=cpu` or `device=cuda`: Device to run analysis on
 - `analysis.attribution.n_shuffles=N`: Number of background shuffles
 - `analysis.marginalization.motifs=[MOTIF1,MOTIF2,...]`: Motifs to test
 - `output_dir=path`: Where to save plots (default: `interpretability_plots/`)
 
 Output:
+
 - Computes DeepLIFT/SHAP attributions and identifies important positions
 - Creates visualization plots (attribution logos, importance tracks)
 - Tests multiple regulatory motifs (GATA, E-box, Ets)

@@ -77,6 +77,7 @@ The output has shape `(batch, 4, length)` with attribution scores for each nucle
 - **Negative values**: Nucleotides that decrease the prediction
 
 To find important regions:
+
 ```python
 # Sum absolute attributions across all 4 nucleotides
 importance = attributions.abs().sum(dim=1)
@@ -198,10 +199,12 @@ print(f"Strongest effect at position {best_position}")
 ### Interpreting results
 
 Returns `(y_before, y_after)` where:
+
 - `y_before`: Model predictions on original sequences
 - `y_after`: Model predictions after motif substitution
 
 The effect size is the difference:
+
 ```python
 effect = y_after - y_before
 ```
@@ -213,6 +216,7 @@ effect = y_after - y_before
 ### Common use cases
 
 **Test individual motifs:**
+
 ```python
 motifs = ["GATAA", "CACGTG", "CAGCTG"]
 for motif in motifs:
@@ -222,6 +226,7 @@ for motif in motifs:
 ```
 
 **Find optimal position:**
+
 ```python
 # Test motif sliding across sequence
 seq_length = 196608
@@ -241,6 +246,7 @@ plt.savefig("motif_position_scan.png")
 ```
 
 **Compare motif variants:**
+
 ```python
 gata_variants = ["GATAA", "GATAAG", "AGATAA", "GATAG"]
 for variant in gata_variants:
@@ -297,6 +303,7 @@ for i in range(min(10, len(seqlets))):
 ### Input format
 
 The function expects:
+
 - **`X_seq`**: Original sequences as tensor of shape `(batch, length, 4)` (one-hot encoded)
 - **`X_attr`**: Attribution scores of shape `(batch, length, 4)`
 - **`motifs_file`**: Path to MEME-formatted motif database
@@ -306,6 +313,7 @@ Note the dimension order: `(batch, length, features)` not `(batch, features, len
 ### Output format
 
 Returns a tuple:
+
 1. **`seqlets`**: pandas DataFrame with columns:
    - `example_idx`: Which sequence in the batch
    - `start`: Start position of seqlet
@@ -340,6 +348,7 @@ letter-probability matrix: alength= 4 w= 5
 Seqlets represent **important functional elements** identified by the model. High-attribution seqlets matched to known motifs suggest the model has learned biologically meaningful patterns.
 
 **Example interpretation:**
+
 ```python
 # Find most significant seqlets
 top_seqlets = seqlets.nlargest(5, 'attribution')
@@ -348,7 +357,7 @@ for idx, row in top_seqlets.iterrows():
     print(f"\nSeqlet at position {row['start']}-{row['end']}")
     print(f"Attribution: {row['attribution']:.4f}")
     print(f"P-value: {row['p-value']:.2e}")
-    
+
     if motif_idxs is not None and idx < len(motif_idxs):
         print(f"Matches: Motif {motif_idxs[idx]} (p={motif_pvalues[idx]:.2e})")
 ```
@@ -400,20 +409,21 @@ attribution:
   species: human
   n_shuffles: 10
   batch_size: 1
-  
+
 marginalization:
   enabled: true
   motifs:
     - GATAA    # GATA factor
     - CACGTG   # E-box
     - CAGCTG   # Ets factor
-    
+
 seqlets:
   enabled: true
   motifs_file: data/test_motifs.meme
 ```
 
 Override any setting via command line:
+
 ```bash
 python scripts/interpret_model.py \
     analysis.attribution.n_shuffles=5 \
@@ -508,6 +518,7 @@ python scripts/interpret_model.py \
 ```
 
 Available presets in `conf/analysis/interpret/targets/`:
+
 - `k562_epigenome.yaml` - Core epigenetic marks for K562
 - `dnase_all.yaml` - All DNase hypersensitivity tracks
 - `cage.yaml` - CAGE transcription measurements
@@ -546,7 +557,7 @@ attribution:
   targets:
     mode: list
     indices: [0, 5, 10]
-  
+
   multi_target:
     save_individual: true        # Save each target separately
     output_subdir: "by_target"   # Subdirectory for results
@@ -554,6 +565,7 @@ attribution:
 ```
 
 Results are saved as:
+
 ```
 interpretability_plots/
 ├── by_target/
@@ -565,6 +577,7 @@ interpretability_plots/
 ```
 
 Each saved file contains:
+
 ```python
 {
     'attributions': torch.Tensor,  # Attribution scores
@@ -577,6 +590,7 @@ Each saved file contains:
 ### Example Workflows
 
 **Analyze specific cell type:**
+
 ```bash
 # Find K562 tracks
 python scripts/list_targets.py --query "K562" --max-results 20
@@ -588,6 +602,7 @@ python scripts/interpret_model.py \
 ```
 
 **Compare across cell types:**
+
 ```bash
 # Analyze DNase in multiple cell types
 python scripts/interpret_model.py \
@@ -596,6 +611,7 @@ python scripts/interpret_model.py \
 ```
 
 **Quick exploratory analysis:**
+
 ```bash
 # Test on first 10 tracks
 python scripts/interpret_model.py \
@@ -649,11 +665,13 @@ model = load_model_from_checkpoint(
 ### Choosing Parameters
 
 **n_shuffles for attribution:**
+
 - Testing: 5-10 (faster, less robust)
 - Production: 20-30 (slower, more robust)
 - Publication: 50+ (slowest, most robust)
 
 **target for multi-track models:**
+
 - Specify the output track index you're interested in
 - For genome-wide models with 1000+ tracks, analyze specific tracks individually
 - Use `target=None` only for single-output models
@@ -661,6 +679,7 @@ model = load_model_from_checkpoint(
 ### Reproducibility
 
 Always set random seeds:
+
 ```python
 import torch
 import random
@@ -679,6 +698,7 @@ attributions = deep_lift_shap(model, X, random_state=seed)
 ### Validation
 
 Cross-check computational predictions with:
+
 - **Known biology**: Do attributions highlight known regulatory motifs?
 - **Experimental data**: Do predicted effects match mutagenesis experiments?
 - **Multiple methods**: Compare attribution analysis with marginalization results
@@ -704,6 +724,7 @@ Cross-check computational predictions with:
 All interpretation methods can be run via `inference.py` without writing Python code.
 
 **Note:** `inference.py` requires a TSV/CSV file with sequences. Example format:
+
 ```
 sequence
 ACGTACGTACGTACGTACGTACGT...
@@ -764,6 +785,7 @@ uv run python enhancerdesigner/inference.py \
 All parameters can be set in YAML config files. See `conf/config_inference.yaml` for full options.
 
 **Key differences from programmatic API:**
+
 - `inference.py` supports both gradient and tangermeme backends for contributions
 - Automatically handles data loading from TSV/CSV files
 - Saves outputs to organized directories with Hydra
