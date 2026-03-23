@@ -43,8 +43,9 @@ class TestCreateTrackPlot:
             # Get axes from the figure
             axes = fig.get_axes()
 
-            # Calculate expected dimensions
-            n_cols = 8
+            # Calculate expected dimensions (adaptive columns with max 8 per row)
+            max_cols = 8
+            n_cols = min(n_celltypes, max_cols)
             n_groups = int(np.ceil(n_celltypes / n_cols))
             n_rows = n_groups * 2
 
@@ -74,9 +75,10 @@ class TestCreateTrackPlot:
         # Verify figure was created
         assert isinstance(fig, plt.Figure)
 
-        # Should have 2 rows (target + prediction), 8 columns
+        # With adaptive columns: n_cols = min(1, 8) = 1, n_rows = 2
+        # Should have 2 rows (target + prediction), 1 column
         axes = fig.get_axes()
-        assert len(axes) == 16  # 2 rows * 8 cols
+        assert len(axes) == 2  # 2 rows * 1 col
 
         # Clean up
         plt.close(fig)

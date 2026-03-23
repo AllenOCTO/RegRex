@@ -11,6 +11,8 @@ from enhancerdesigner.inference import (
     load_sequences_from_tabular,
     run_contributions,
     run_embeddings,
+    run_genomic_region,
+    run_seqlets,
 )
 from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
 
@@ -364,3 +366,286 @@ class TestRunContributions:
         run_contributions(conv_model, sequences, meta, cfg, "cpu", tmp_path)
         assert (tmp_path / "contributions_0.png").exists()
         assert not (tmp_path / "contributions_1.png").exists()
+
+    def test_contributions_tangermeme_backend(self, conv_model, tmp_path: Path):
+        """Test contributions with tangermeme backend (deep_lift_shap)."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 2
+        sequences = encode_and_pad(seqs, SEQ_LEN)
+        meta = pd.DataFrame({"sequence": seqs})
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "contributions": {
+                    "backend": "tangermeme",
+                    "target_idx": 0,
+                    "style": "logo",
+                    "n_sequences": 2,
+                    "batch_size": 1,
+                    "n_shuffles": 2,  # Small for speed
+                    "random_state": 42,
+                },
+            }
+        )
+
+        run_contributions(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        assert (tmp_path / "contributions_0.png").exists()
+        assert (tmp_path / "contributions_1.png").exists()
+
+    def test_contributions_gradient_backend_explicit(self, conv_model, tmp_path: Path):
+        """Test contributions with explicitly set gradient backend."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        sequences = encode_and_pad(seqs, SEQ_LEN)
+        meta = pd.DataFrame({"sequence": seqs})
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "contributions": {
+                    "backend": "gradient",
+                    "method": "integrated_grad",
+                    "target_idx": 0,
+                    "style": "bar",
+                    "n_sequences": 1,
+                    "batch_size": 1,
+                },
+            }
+        )
+
+        run_contributions(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        assert (tmp_path / "contributions_0.png").exists()
+
+
+# ---------------------------------------------------------------------------
+# run_seqlets
+# ---------------------------------------------------------------------------
+
+
+class TestRunSeqlets:
+    def test_seqlets_basic(self, conv_model, tmp_path: Path):
+        """Test basic seqlets analysis without motif annotation."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        sequences = encode_and_pad(seqs, SEQ_LEN)
+        meta = pd.DataFrame({"sequence": seqs})
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "seqlets": {
+                    "target_idx": 0,
+                    "n_sequences": 1,
+                    "n_shuffles": 2,  # Small for speed
+                    "batch_size": 1,
+                    "random_state": 42,
+                    "motifs_file": None,
+                    "visualize": False,
+                    "plot_top_n": 5,
+                },
+            }
+        )
+
+        run_seqlets(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        assert (tmp_path / "seqlets.csv").exists()
+
+    def test_seqlets_with_visualization(self, conv_model, tmp_path: Path):
+        """Test seqlets with visualization enabled."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        sequences = encode_and_pad(seqs, SEQ_LEN)
+        meta = pd.DataFrame({"sequence": seqs})
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "seqlets": {
+                    "target_idx": 0,
+                    "n_sequences": 1,
+                    "n_shuffles": 2,
+                    "batch_size": 1,
+                    "random_state": 42,
+                    "motifs_file": None,
+                    "visualize": True,
+                    "plot_top_n": 2,
+                },
+            }
+        )
+
+        run_seqlets(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        assert (tmp_path / "seqlets.csv").exists()
+        # Visualization files depend on seqlets being found
+        # (may or may not exist depending on attributions)
+
+
+# ---------------------------------------------------------------------------
+# run_genomic_region
+# ---------------------------------------------------------------------------
+
+
+class TestRunGenomicRegion:
+    def test_genomic_region_minimal(self, conv_model, tmp_path: Path):
+        """Test genomic region visualization with minimal config (no annotation files)."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        sequences = encode_and_pad(seqs, SEQ_LEN)
+        meta = pd.DataFrame(
+            {
+                "sequence": seqs,
+                "chromosome": ["chr1"],
+                "start": [1000],
+                "end": [1000 + SEQ_LEN],
+            }
+        )
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "model": {"bin_size": 1},
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "genomic_region": {
+                    "n_regions": 1,
+                    "target_idx": 0,
+                    "compute_attributions": False,  # Skip for speed
+                    "n_shuffles": 2,
+                    "random_state": 42,
+                    "chromosome_column": "chromosome",
+                    "start_column": "start",
+                    "end_column": "end",
+                    "fasta_file": None,
+                    "bigwig_file": None,
+                    "gtf_file": None,
+                    "enhancer_file": None,
+                    "phylop_file": None,
+                },
+                "analysis": {
+                    "visualization": {
+                        "output_file": "genomic_region_plot.png",
+                        "dpi": 100,
+                        "figsize_width": 10,
+                        "figsize_per_track": 1.5,
+                        "show_target": True,
+                        "show_prediction": True,
+                        "show_attribution": False,
+                        "show_genes": False,
+                        "show_phylop": False,
+                        "show_enhancers": False,
+                        "gene_track": {
+                            "show_gene_names": True,
+                            "font_size": 8,
+                            "max_gene_name_length": 20,
+                        },
+                        "attribution_track": {
+                            "plot_type": "line",
+                            "color": "purple",
+                        },
+                    }
+                },
+            }
+        )
+
+        # This will call plot_genomic_region internally
+        # We're just testing that it doesn't crash
+        run_genomic_region(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        # Check that the output file was created
+        assert (tmp_path / "genomic_region_plot.png").exists()
+
+    def test_genomic_region_with_attributions(self, conv_model, tmp_path: Path):
+        """Test genomic region visualization with attribution computation."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        sequences = encode_and_pad(seqs, SEQ_LEN)
+        meta = pd.DataFrame(
+            {
+                "sequence": seqs,
+                "chromosome": ["chr1"],
+                "start": [1000],
+                "end": [1000 + SEQ_LEN],
+            }
+        )
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "model": {"bin_size": 1},
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "genomic_region": {
+                    "n_regions": 1,
+                    "target_idx": 0,
+                    "compute_attributions": True,
+                    "n_shuffles": 2,  # Small for speed
+                    "random_state": 42,
+                    "chromosome_column": "chromosome",
+                    "start_column": "start",
+                    "end_column": "end",
+                    "fasta_file": None,
+                    "bigwig_file": None,
+                    "gtf_file": None,
+                    "enhancer_file": None,
+                    "phylop_file": None,
+                },
+                "analysis": {
+                    "visualization": {
+                        "output_file": "genomic_region_plot.png",
+                        "dpi": 100,
+                        "figsize_width": 10,
+                        "figsize_per_track": 1.5,
+                        "show_target": True,
+                        "show_prediction": True,
+                        "show_attribution": True,
+                        "show_genes": False,
+                        "show_phylop": False,
+                        "show_enhancers": False,
+                        "gene_track": {
+                            "show_gene_names": True,
+                            "font_size": 8,
+                            "max_gene_name_length": 20,
+                        },
+                        "attribution_track": {
+                            "plot_type": "line",
+                            "color": "purple",
+                        },
+                    }
+                },
+            }
+        )
+
+        run_genomic_region(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        # Function should complete without raising exceptions
+        assert (tmp_path / "genomic_region_plot.png").exists()
+
