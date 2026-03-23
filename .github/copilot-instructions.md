@@ -71,9 +71,11 @@ uv run pytest                              # run tests, they should pass before 
 uv run python enhancerdesigner/train.py    # run training, defaults to conf/config_train.yaml
 uv run python enhancerdesigner/generate.py # run evaluation, defaults to conf/config_generate.yaml
 uv run python enhancerdesigner/finetune.py # run fine-tuning, defaults to conf/config_finetune.yaml
-uv run python enhancerdesigner/interpret.py # run interpretation methods, defaults to conf/config_interpret.yaml
+uv run python enhancerdesigner/inference.py # run inference tasks (embeddings, contributions, seqlets, genomic_region), defaults to conf/config_inference.yaml
+uv run python scripts/interpret_model.py   # run comprehensive interpretation analysis with marginalization, defaults to conf/config_interpret.yaml
 # Hydra overrides can be appended to any command above, e.g.:
 #   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
+#   uv run python enhancerdesigner/inference.py tasks=[contributions,seqlets] contributions.backend=tangermeme
 ```
 
 ## Documentation policy
