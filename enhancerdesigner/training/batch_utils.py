@@ -12,9 +12,8 @@ logger = setup_logger(__name__)
 def center_crop_target(target: torch.Tensor, mask: torch.Tensor | None, output_length: int):
     """Center crop target and optionally mask to match output length."""
     target_center = target.size(1) // 2
-    half_output_len = output_length // 2
-    start = target_center - half_output_len
-    end = target_center + half_output_len
+    start = target_center - output_length // 2
+    end = start + output_length
 
     if mask is not None:
         return target[:, start:end, :], mask[:, start:end, :]
@@ -44,17 +43,14 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
     # Create sequence-level mask [B, L]
     seq_mask = (seq != -1).float()
 
-    # Fast path for base-pair resolution models
-    if bin_size == 1:
-        # No pooling needed, bins = bases
-        if L != n_bins:
-            raise ValueError(f"For bin_size=1, sequence length ({L}) must match n_bins ({n_bins})")
-        # Expand to [B, n_bins, n_channels]
+    # Fast path for base-pair resolution models where bins == bases
+    if bin_size == 1 and L == n_bins:
         bin_mask = seq_mask.unsqueeze(-1).expand(B, n_bins, n_channels)
         return bin_mask
 
-    # Pool mask to bin level using adaptive pooling
-    # This handles cases where L is not perfectly divisible by n_bins
+    # Pool mask to bin level using adaptive pooling.
+    # This handles: binned models (L/bin_size → n_bins), GAP models
+    # (n_bins=1, bin_size=1), and cases where L is not perfectly divisible.
     import torch.nn.functional as F
 
     # Reshape to [B, 1, L] for adaptive pooling
@@ -232,7 +228,7 @@ def process_finetune_batch(
     Returns:
         Tuple of (loss, output, target, mask)
     """
-    from enformer_pytorch import seq_indices_to_one_hot
+    from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
 
     seq = batch["seq"].to(device, non_blocking=True)  # [B, L] integer encoded
     if seq.max() > 4:
@@ -241,8 +237,8 @@ def process_finetune_batch(
 
     target = batch["target"].to(device, non_blocking=True)  # [B, bins, C]
 
-    # Convert to one-hot encoding for enformer_pytorch compatibility
-    seq_one_hot = seq_indices_to_one_hot(seq)  # [B, L, 4]
+    # Convert to one-hot encoding using the project's canonical encoding
+    seq_one_hot = indices_to_onehot(seq)  # [B, L, 4]
 
     # HeadAdapterWrapper returns loss when target is provided
     loss = model(seq_one_hot, target=target)

@@ -1,6 +1,4 @@
-"""
-Enformer wrapper for single-species training (Mode 1).
-"""
+"""Enformer wrapper for single-species training (Mode 1)."""
 
 from pathlib import Path
 
@@ -8,9 +6,17 @@ import torch
 import torch.nn as nn
 from enformer_pytorch import Enformer
 
+from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+# Canonical architecture specs for the published Enformer model.
+# Used as defaults when configs don't specify values explicitly.
+# All call sites should prefer config-provided values over these.
+ENFORMER_DEFAULT_INPUT_LENGTH: int = 196_608
+ENFORMER_DEFAULT_BIN_SIZE: int = 128
+ENFORMER_DEFAULT_OUTPUT_BINS: int = 896
 
 
 def load_pretrained_target_names(filepath: str | Path) -> list[str]:
@@ -31,26 +37,35 @@ def load_pretrained_target_names(filepath: str | Path) -> list[str]:
     # Parse header to find description column
     header = lines[0].strip().split("\t")
 
-    if "description" not in header:
-        raise ValueError(f"No 'description' column found in {filepath}")
+    # we need both columns cause description is NOT unique
+    cols = ["description", "identifier"]
+    for col in cols:
+        if col not in header:
+            raise ValueError(f"No '{col}' column found in {filepath}")
 
-    desc_idx = header.index("description")
+    desc_idx = [header.index(col) for col in cols]
 
     # Extract descriptions
     descriptions = []
     for line in lines[1:]:
         fields = line.strip().split("\t")
-        if len(fields) > desc_idx:
-            descriptions.append(fields[desc_idx])
+        if len(fields) > max(desc_idx):
+            track_id = fields[desc_idx[1]]
+            desc = fields[desc_idx[0]]
+            # replace spaces with underscores in desc to avoid issues with logging and file naming
+            desc = desc.replace(" ", "_")
+            descriptions.append(desc + "__" + track_id)
 
     logger.debug(f"Loaded {len(descriptions)} target names from {filepath}")
     return descriptions
 
 
-class EnformerWrapper(nn.Module):
+class EnformerWrapper(BaseModel):
     """
     Enformer wrapper that provides a consistent interface for both
     single-species and multi-species training modes.
+
+    Inherits from :class:`BaseModel` to satisfy the common model API.
     """
 
     def __init__(
@@ -70,7 +85,7 @@ class EnformerWrapper(nn.Module):
 
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
-        self.target_names: dict[str, list[str]] | list[str] | None = None  # to be set later
+        self._target_names: dict[str, list[str]] | list[str] = []  # to be set via property
 
         # Extract model specifications with backward compatibility
         if input_length is not None:
@@ -84,8 +99,8 @@ class EnformerWrapper(nn.Module):
                 f"Add 'input_length: {self._input_length}' to model config."
             )
 
-        self._bin_size = bin_size if bin_size is not None else 128
-        self._output_bins = output_bins if output_bins is not None else 896
+        self._bin_size = bin_size if bin_size is not None else ENFORMER_DEFAULT_BIN_SIZE
+        self._output_bins = output_bins if output_bins is not None else ENFORMER_DEFAULT_OUTPUT_BINS
 
         # Validate consistency
         if input_length is not None and bin_size is not None:
@@ -108,15 +123,28 @@ class EnformerWrapper(nn.Module):
 
     def forward(self, seq):
         """
-        Unified interface for single/multi-species training.
+        Forward pass (training path).
+
+        Accepts either integer-encoded ``(B, L)`` or one-hot ``(B, L, 4)``
+        input.  Integer input is converted to one-hot using the project's
+        canonical :func:`~enhancerdesigner.utils.sequence_encoding.indices_to_onehot`
+        before being passed to the upstream Enformer.
 
         Args:
-            seq: Input sequence tensor [B, L, 4] where L should match input_length
+            seq: Input sequence tensor.
+                 - Integer-encoded: ``[B, L]`` with values in {0..4, -1}.
+                 - One-hot: ``[B, L, 4]`` (channels-last).
 
         Returns:
-            Single-species: [B, T, F] tensor
-            Multi-species: dict[species, [B, T, F]]
+            Single-species: ``[B, T, F]`` tensor.
+            Multi-species: ``dict[species, [B, T, F]]``.
         """
+        # Convert integer-encoded input to one-hot
+        if seq.dim() == 2 and seq.dtype in (torch.int32, torch.int64, torch.long):
+            from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+
+            seq = indices_to_onehot(seq)  # (B, L) -> (B, L, 4)
+
         # Validate input size
         if seq.dim() == 3 and seq.size(1) != self._input_length:
             raise ValueError(
@@ -133,6 +161,15 @@ class EnformerWrapper(nn.Module):
         return output
 
     @property
+    def target_names(self) -> list[str] | dict[str, list[str]]:
+        """Names of output tracks (list or per-species dict)."""
+        return self._target_names
+
+    @target_names.setter
+    def target_names(self, value: list[str] | dict[str, list[str]]) -> None:
+        self._target_names = value
+
+    @property
     def input_length(self) -> int:
         """Input sequence length in base pairs."""
         return self._input_length
@@ -146,11 +183,6 @@ class EnformerWrapper(nn.Module):
     def output_bins(self) -> int:
         """Number of output bins (temporal dimension)."""
         return self._output_bins
-
-    @property
-    def output_length_bp(self) -> int:
-        """Output region length in base pairs (central region of input)."""
-        return self._output_bins * self._bin_size
 
     @property
     def receptive_field(self) -> int:
@@ -236,48 +268,38 @@ class EnformerWrapper(nn.Module):
 
         return output, info
 
-    @classmethod
-    def from_checkpoint(
-        cls,
-        checkpoint_path: str | Path,
-        strict: bool = True,
-    ):
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
         """
-        Load model from checkpoint for inference/evaluation.
+        Forward pass on one-hot input (design/generation path).
 
-        Args:
-            checkpoint_path: Path to checkpoint file
-            strict: Whether to strictly enforce state dict keys
+        Enformer accepts ``(B, L, 4)`` directly — no conversion needed.
+        For multi-species models, selects the requested species head.
 
-        Returns:
-            EnformerWrapper instance with loaded weights
+        Parameters
+        ----------
+        x
+            One-hot sequence, channels-last: ``(B, input_length, 4)``.
+        species
+            For multi-species models, which species head to use.
+            Required when the model has multiple output heads.
+
+        Returns
+        -------
+        Model predictions: ``(B, output_bins, num_tracks)``.
         """
-        checkpoint = torch.load(checkpoint_path)
+        out = self.forward(x)
 
-        # Extract config to reconstruct model
-        config = checkpoint.get("config", {})
-        model_config = config.get("model", {})
+        # Handle multi-species dict output
+        if isinstance(out, dict):
+            if species is None:
+                raise ValueError(
+                    f"Multi-species model requires 'species' argument. Available species: {list(out.keys())}"
+                )
+            if species not in out:
+                raise ValueError(f"Species '{species}' not in model outputs. Available: {list(out.keys())}")
+            out = out[species]
 
-        # Reconstruct output heads from checkpoint
-        # Option 1: If saved in checkpoint
-        if "output_heads" in checkpoint:
-            output_heads = checkpoint["output_heads"]
-        # Option 2: Infer from state dict
-        else:
-            output_heads = cls._infer_output_heads(checkpoint["model_state_dict"])
-
-        # Create model instance
-        model = cls(output_heads=output_heads, **model_config)
-
-        # Load weights
-        model.load_state_dict(checkpoint["model_state_dict"], strict=strict)
-        model.eval()
-
-        logger.info(f"Loaded model from {checkpoint_path}")
-        logger.info(f"  Epoch: {checkpoint.get('epoch', 'unknown')}")
-        logger.info(f"  Val loss: {checkpoint.get('val_loss', 'unknown')}")
-
-        return model
+        return out
 
     @classmethod
     def from_pretrained(
@@ -285,6 +307,9 @@ class EnformerWrapper(nn.Module):
         model_name: str = "EleutherAI/enformer-official-rough",
         targets_dir: str | Path = None,
         use_tf_gamma: bool = True,
+        input_length: int = ENFORMER_DEFAULT_INPUT_LENGTH,
+        bin_size: int = ENFORMER_DEFAULT_BIN_SIZE,
+        output_bins: int = ENFORMER_DEFAULT_OUTPUT_BINS,
     ):
         """
         Load pretrained Enformer model with target names from HuggingFace.
@@ -294,6 +319,9 @@ class EnformerWrapper(nn.Module):
             targets_dir: Directory containing targets_human.txt and targets_mouse.txt.
                         If None, assumes data/ directory in repository root.
             use_tf_gamma: Whether to use TensorFlow gamma positions
+            input_length: Input sequence length in base pairs
+            bin_size: Base pairs per output bin
+            output_bins: Number of output bins
 
         Returns:
             EnformerWrapper instance with loaded pretrained weights
@@ -339,12 +367,12 @@ class EnformerWrapper(nn.Module):
         wrapper.model = enformer_model
         wrapper.output_heads = enformer_model.output_heads
         wrapper.is_single_head = len(enformer_model.output_heads) == 1
-        wrapper.target_names = target_names
+        wrapper._target_names = target_names
 
-        # Set fixed architecture specs for pretrained Enformer
-        wrapper._input_length = 196_608
-        wrapper._bin_size = 128
-        wrapper._output_bins = 896
+        # Set architecture specs from config (or defaults)
+        wrapper._input_length = input_length
+        wrapper._bin_size = bin_size
+        wrapper._output_bins = output_bins
 
         logger.debug("Successfully loaded pretrained Enformer")
         logger.debug(f"  Output heads: {list(wrapper.output_heads.keys())}")
@@ -388,7 +416,7 @@ class EnformerWrapper(nn.Module):
 
         # Determine num_tracks
         if num_tracks is None:
-            if species is None or self.target_names is None or not isinstance(self.target_names, dict):
+            if species is None or not isinstance(self.target_names, dict):
                 available = list(self.target_names.keys()) if isinstance(self.target_names, dict) else "(not set)"
                 raise ValueError(f"Must provide either num_tracks or species. Available species: {available}")
             if species not in self.target_names:
@@ -406,42 +434,154 @@ class EnformerWrapper(nn.Module):
 
         return adapter
 
-    @staticmethod
-    def _infer_output_heads(state_dict: dict) -> dict[str, int]:
-        """Infer output_heads structure from state dict."""
-        output_heads = {}
-        for key in state_dict.keys():
-            if key.startswith("model._to_heads."):
-                # e.g., "model._to_heads.human.weight" -> "human"
-                head_name = key.split(".")[2]
-                if head_name not in output_heads:
-                    # Get number of output features from weight shape
-                    output_heads[head_name] = state_dict[key].shape[0]
-        return output_heads
 
-
-def create_model(
-    species_list: list[str], target_names: list[str] | dict[str, list[str]], **model_config
+def create_enformer(
+    target_names: list[str] | dict[str, list[str]],
+    species_list: list[str] | None = None,
+    **model_config,
 ) -> EnformerWrapper:
-    """Create model with appropriate heads for training mode."""
+    """
+    Factory function to create an EnformerWrapper from config kwargs.
+
+    Parameters
+    ----------
+    target_names
+        Track names. List for single-species, dict for multi-species.
+    species_list
+        Species names. ``None`` infers single-species (list target_names)
+        or multi-species (dict target_names) automatically.
+    **model_config
+        All other EnformerWrapper constructor kwargs (from Hydra config).
+
+    Returns
+    -------
+    Initialized EnformerWrapper with output heads and target_names set.
+    """
+    # Infer species_list from target_names if not provided
+    if species_list is None:
+        if isinstance(target_names, dict):
+            species_list = list(target_names.keys())
+        else:
+            species_list = ["head"]
+
     logger.debug(f"Creating Enformer model for species: {species_list}")
     logger.debug(f"Target names: {target_names}")
 
-    # Normalize target_names to always be a dict for consistency
-    if len(species_list) == 1:
-        output_heads = {"head": len(target_names)}
-    else:
-        # check if all species in species_list are in target_names
-        if not isinstance(target_names, dict):
-            raise ValueError("target_names must be a dict for multi-species mode")
+    # Build output_heads from target_names
+    if isinstance(target_names, dict):
         missing_species = set(species_list) - set(target_names.keys())
-        assert not missing_species, f"Species {missing_species} not found in target_names"
+        if missing_species:
+            msg = f"Species in species_list not found in target_names: {missing_species}"
+            logger.error(msg)
+            raise ValueError(msg)
         output_heads = {species: len(target_names[species]) for species in species_list}
         logger.debug(f"Output heads for multi-species: {output_heads}")
+    else:
+        # Single-species mode: keep a stable head name for checkpoint compatibility.
+        single_head_name = "head"
+        if len(species_list) == 1:
+            if species_list[0] != single_head_name:
+                logger.warning(
+                    f"Single-species model with species_list={species_list} should use head name '{single_head_name}' "
+                    f"for checkpoint compatibility. Overriding head name to '{single_head_name}'."
+                )
+        else:
+            msg = f"target_names must be a dict for multi-species mode (species_list={species_list})"
+            logger.error(msg)
+            raise ValueError(msg)
+        # Normalize species_list and construct output_heads with a fixed head name.
+        species_list = [single_head_name]
+        output_heads = {single_head_name: len(target_names)}
 
     ew = EnformerWrapper(output_heads=output_heads, **model_config)
-
-    # Always store as dict for consistent access
     ew.target_names = target_names
 
     return ew
+
+
+def load_enformer_from_lightning_checkpoint(
+    checkpoint_path: str | Path,
+    map_location: str | None = None,
+    input_length: int = ENFORMER_DEFAULT_INPUT_LENGTH,
+    bin_size: int = ENFORMER_DEFAULT_BIN_SIZE,
+    output_bins: int = ENFORMER_DEFAULT_OUTPUT_BINS,
+) -> torch.nn.Module:
+    """
+    Load Enformer model from a Lightning checkpoint (.ckpt file).
+
+    For retrained models (BaseLightningModule checkpoints), returns an
+    EnformerWrapper.  For finetuned models (EnformerFinetuningModule checkpoints),
+    returns a HeadAdapterWrapper with target_names and model spec attributes
+    propagated from the Lightning module.
+
+    Args:
+        checkpoint_path: Path to the Lightning .ckpt file
+        map_location: Device to load checkpoint onto (e.g., 'cpu', 'cuda:0').
+                     If None, loads to same device as when saved.
+        input_length: Input sequence length in base pairs
+        bin_size: Base pairs per output bin
+        output_bins: Number of output bins
+
+    Returns:
+        Model instance (EnformerWrapper or HeadAdapterWrapper) with loaded weights
+
+    Example:
+        >>> model = load_enformer_from_lightning_checkpoint("path/to/checkpoint.ckpt")
+        >>> model.eval()
+    """
+    from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
+    from enhancerdesigner.models.lightning_module import BaseLightningModule
+
+    checkpoint_path = Path(checkpoint_path)
+
+    if not checkpoint_path.exists():
+        raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
+
+    logger.info(f"Loading Lightning checkpoint: {checkpoint_path}")
+
+    # Use torch.load with weights_only=False to handle OmegaConf configs in checkpoint
+    # This is safe for your own checkpoints
+    checkpoint = torch.load(str(checkpoint_path), map_location=map_location, weights_only=False)
+
+    # Extract hyperparameters from checkpoint
+    hyper_parameters = checkpoint.get("hyper_parameters", {})
+
+    # Finetuned checkpoints have pretrained_model_name in model_config
+    is_finetuned = "pretrained_model_name" in hyper_parameters.get("model_config", {})
+
+    lightning_module: BaseLightningModule | EnformerFinetuningModule
+    if is_finetuned:
+        lightning_module = EnformerFinetuningModule(**hyper_parameters)
+    else:
+        # Ensure model_config has _target_ for Hydra instantiation
+        model_config = hyper_parameters.get("model_config", {})
+        if "_target_" not in model_config:
+            model_config["_target_"] = "enhancerdesigner.models.enformer.create_enformer"
+            hyper_parameters["model_config"] = model_config
+        lightning_module = BaseLightningModule(**hyper_parameters)
+
+    # Load the state dict
+    lightning_module.load_state_dict(checkpoint["state_dict"])
+
+    # Extract the underlying model
+    model = lightning_module.model
+    model.eval()
+
+    # Propagate metadata from the Lightning module to the model when missing.
+    # This is needed for finetuned models where the inner model is a
+    # HeadAdapterWrapper (third-party) that doesn't carry target_names or
+    # model spec attributes, but the Lightning module stores them.
+    if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
+        model.target_names = lightning_module.target_names
+        logger.info(f"  Propagated target_names ({len(model.target_names)} tracks) to model")
+
+    if not hasattr(model, "input_length"):
+        model.input_length = input_length
+        model.bin_size = bin_size
+        model.output_bins = output_bins
+        logger.info(f"  Set model specs (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})")
+
+    logger.info("Successfully loaded model from Lightning checkpoint")
+    logger.info(f"  Model type: {type(model).__name__}")
+
+    return model

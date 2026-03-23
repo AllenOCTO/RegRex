@@ -15,6 +15,7 @@ import numpy as np
 import torch
 from Bio import SeqIO
 
+from enhancerdesigner.models.enformer import ENFORMER_DEFAULT_INPUT_LENGTH
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import (
     create_random_one_hot_torch,
@@ -78,9 +79,11 @@ class RandomSequenceProvider(SequenceProvider):
         """Return metadata about random sequences."""
         return {"source": "random", "length": self.length, "random_state": self.random_state}
 
-    def get_padded_sequence(self, sequence, batch_size: int = 1) -> torch.Tensor:
+    def get_padded_sequence(
+        self, sequence, batch_size: int = 1, target_len: int = ENFORMER_DEFAULT_INPUT_LENGTH
+    ) -> torch.Tensor:
         """Generate padded random one-hot encoded sequences."""
-        target_len = 196_608
+
         seq_len = sequence.shape[-1]
 
         # Figure out how much padding to add on either side
@@ -88,9 +91,13 @@ class RandomSequenceProvider(SequenceProvider):
         pad_left = pad_total // 2
         pad_right = pad_total - pad_left
 
-        # Pad with N's, which encode to [0, 0, 0, 0] in the standard defined in sequence_encoding.py
-        left_pad = torch.zeros(batch_size, 4, pad_left)
-        right_pad = torch.zeros(batch_size, 4, pad_right)
+        # Pad with N's, using the canonical ONEHOT_N from sequence_encoding.py
+        from enhancerdesigner.utils.sequence_encoding import NUM_BASES, ONEHOT_N
+
+        n_vec = torch.tensor(ONEHOT_N, dtype=torch.float32, device=sequence.device)  # (4,)
+        # Build (batch_size, 4, pad) from the canonical vector
+        left_pad = n_vec.unsqueeze(0).unsqueeze(-1).expand(batch_size, NUM_BASES, pad_left).clone()
+        right_pad = n_vec.unsqueeze(0).unsqueeze(-1).expand(batch_size, NUM_BASES, pad_right).clone()
 
         return torch.cat([left_pad, sequence, right_pad], dim=2)
 

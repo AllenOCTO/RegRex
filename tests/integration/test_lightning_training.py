@@ -12,9 +12,16 @@ import torch
 from omegaconf import OmegaConf
 
 from enhancerdesigner.data.lightning_datamodule import EnformerDataModule
-from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
+from enhancerdesigner.models.lightning_module import BaseLightningModule
 
 LEARNING_RATE = 1e-4
+
+# Minimal metrics configs
+_ENFORMER_TRAIN_METRICS = [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"}]
+_ENFORMER_VAL_METRICS = [
+    {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
+    {"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"},
+]
 
 
 class MockEnformerModel(torch.nn.Module):
@@ -154,8 +161,11 @@ def temp_paths():
 @pytest.fixture(autouse=True)
 def mock_all_components(monkeypatch):
     monkeypatch.setattr(
-        "enhancerdesigner.models.lightning_enformer.create_model",
-        lambda species_list, target_names, **kwargs: MockEnformerModel(species_list, target_names),
+        "enhancerdesigner.models.enformer.create_enformer",
+        lambda target_names, species_list=None, **kwargs: MockEnformerModel(
+            species_list or (list(target_names.keys()) if isinstance(target_names, Mapping) else ["Homo_sapiens"]),
+            target_names,
+        ),
     )
     monkeypatch.setattr(
         "enhancerdesigner.data.lightning_datamodule.SingleSpecieDataset",
@@ -198,11 +208,11 @@ class TestSingleSpeciesIntegration:
         datamodule.setup(stage="train")
 
         # Create model
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -212,6 +222,8 @@ class TestSingleSpeciesIntegration:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         # Create trainer
@@ -250,11 +262,11 @@ class TestSingleSpeciesIntegration:
 
         datamodule.setup(stage="train")
 
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -264,6 +276,8 @@ class TestSingleSpeciesIntegration:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         trainer = L.Trainer(
@@ -300,11 +314,11 @@ class TestSingleSpeciesIntegration:
         )
 
         datamodule.setup(stage="train")
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create(
                 {
                     "_target_": "torch.optim.Adam",
@@ -319,6 +333,8 @@ class TestSingleSpeciesIntegration:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE * 10,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         # Store initial parameters
@@ -362,11 +378,11 @@ class TestSingleSpeciesIntegration:
 
         datamodule.setup(stage="train")
 
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -376,6 +392,8 @@ class TestSingleSpeciesIntegration:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         # Create checkpoint callback
@@ -425,11 +443,11 @@ class TestMultiSpeciesIntegration:
         )
 
         datamodule.setup(stage="train")
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="multi-species",
             species=["human", "mouse"],
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -439,6 +457,8 @@ class TestMultiSpeciesIntegration:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         trainer = L.Trainer(
@@ -473,11 +493,11 @@ class TestMultiSpeciesIntegration:
         )
 
         datamodule.setup(stage="train")
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="multi-species",
             species=["human", "mouse"],
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -487,6 +507,8 @@ class TestMultiSpeciesIntegration:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         trainer = L.Trainer(
@@ -524,11 +546,11 @@ class TestIntegrationEdgeCases:
 
         datamodule.setup(stage="train")
 
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -538,6 +560,8 @@ class TestIntegrationEdgeCases:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         trainer = L.Trainer(
@@ -572,11 +596,11 @@ class TestIntegrationEdgeCases:
 
         datamodule.setup(stage="train")
 
-        model = EnformerLightningModule(
+        model = BaseLightningModule(
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={},
+            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -586,6 +610,8 @@ class TestIntegrationEdgeCases:
             },
             loss_fn_config={"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
             learning_rate=LEARNING_RATE,
+            train_metrics_config=_ENFORMER_TRAIN_METRICS,
+            val_metrics_config=_ENFORMER_VAL_METRICS,
         )
 
         trainer = L.Trainer(
