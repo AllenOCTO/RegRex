@@ -1,0 +1,12 @@
+# First 10 Tracks - For Quick Testing
+# Use this for fast testing before running full analysis
+
+targets:
+  mode: range
+  start: 0
+  end: 10
+  step: 1
+
+species: human
+
+description: "First 10 tracks for quick testing"

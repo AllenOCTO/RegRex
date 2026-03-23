@@ -1,0 +1,11 @@
+# CAGE (Cap Analysis Gene Expression) Tracks
+# Transcription start site activity measurements
+
+targets:
+  mode: pattern
+  patterns:
+    - "CAGE:.*"  # All CAGE tracks
+
+species: human
+
+description: "CAGE transcription start site measurements across cell types"

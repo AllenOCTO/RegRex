@@ -11,7 +11,7 @@ device: auto  # auto | cuda | cpu
 # Used when data.species_column is not set.  Leave null for single-species models.
 species: null
 
-# Tasks to run (list of: embeddings, contributions)
+# Tasks to run (list of: embeddings, contributions, seqlets, genomic_region)
 tasks:
   - embeddings
 
@@ -27,11 +27,47 @@ embeddings:
 
 # --- Contribution scores ---
 contributions:
-  method: saliency_map      # saliency_map | integrated_grad | expected_integrated_grad | mutagenesis
+  backend: gradient          # gradient | tangermeme
+  method: saliency_map       # saliency_map | integrated_grad | expected_integrated_grad | mutagenesis (gradient only)
   target_idx: null           # track index to explain (null = all tracks summed)
   style: logo                # logo | bar
   n_sequences: 5             # compute for the first N sequences
   batch_size: 4
+  # Tangermeme-specific options (used when backend=tangermeme)
+  n_shuffles: 10             # number of shuffles for deep_lift_shap
+  random_state: 42           # random seed for shuffles
+
+# --- Seqlet analysis ---
+seqlets:
+  target_idx: 0              # track index to analyze
+  n_sequences: 1             # number of sequences to analyze
+  n_shuffles: 10             # shuffles for deep_lift_shap
+  batch_size: 1
+  random_state: 42
+  motifs_file: null          # path to MEME file for motif annotation (optional)
+  visualize: true            # create seqlet visualizations
+  plot_top_n: 5              # number of top seqlets to visualize
+
+# --- Genomic region visualization ---
+genomic_region:
+  n_regions: 1               # number of regions to visualize
+  target_idx: 0              # track index to visualize
+  compute_attributions: true # whether to compute attribution scores
+  n_shuffles: 10             # shuffles for deep_lift_shap
+  random_state: 42
+  # Coordinate columns in metadata (if not provided, use defaults below)
+  chromosome_column: chromosome
+  start_column: start
+  end_column: end
+  # Default values if columns not in metadata
+  chromosome: null
+  start: null
+  # Annotation files (all optional)
+  fasta_file: null           # genome FASTA for extracting sequences
+  bigwig_file: null          # experimental data BigWig for targets
+  gtf_file: null             # gene annotations (GTF/GFF)
+  enhancer_file: null        # enhancer annotations (TSV)
+  phylop_file: null          # PhyloP conservation scores (BigWig)
 
 save_embeddings: true  # save embeddings tensor (.pt) and metadata TSV
 

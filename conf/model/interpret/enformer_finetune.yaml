@@ -6,6 +6,10 @@ model_class: enhancerdesigner.models.lightning_enformer_finetune.EnformerFinetun
 # Sequence length expected by the model
 seq_length: 196608
 
+# Model output configuration (Enformer architecture)
+bin_size: 128  # Base pairs per output bin
+output_bins: 896  # Number of output bins (central region after cropping)
+
 # Input format: how the model expects input tensors
 # "length_first" = (batch, length, 4)
 # "channels_first" = (batch, 4, length)

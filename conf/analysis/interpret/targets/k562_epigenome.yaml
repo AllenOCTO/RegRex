@@ -1,0 +1,16 @@
+# K562 Cell Line - Core Epigenetic Marks
+# Focused set of chromatin accessibility and histone modifications for K562
+
+targets:
+  mode: pattern
+  patterns:
+    - "DNASE:K562"           # DNase hypersensitivity
+    - "CHIP:H3K4me3:K562"    # Promoter mark
+    - "CHIP:H3K27ac:K562"    # Active enhancer mark
+    - "CHIP:H3K4me1:K562"    # Enhancer mark
+    - "CHIP:H3K27me3:K562"   # Repressive mark
+    - "CHIP:CTCF:K562"       # Insulator protein
+
+species: human
+
+description: "Core epigenetic marks for K562 erythroleukemia cell line"
