@@ -1,0 +1,17 @@
+# Metrics for scalar-output models (DilatedCNN with GAP pooling).
+# Pearson r and CCC are computed across the batch dimension (samples) per target,
+# since each sample produces exactly one scalar output per target.
+# train_metrics: fast scalar per step.
+# val_metrics: full epoch-level metrics matching CREsted.
+
+train_metrics:
+  - _target_: enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget
+
+val_metrics:
+  - _target_: enhancerdesigner.training.metrics.MaskedMeanAbsoluteError
+  - _target_: enhancerdesigner.training.metrics.MaskedMeanSquaredError
+  - _target_: enhancerdesigner.training.metrics.MaskedCosineSimilarity
+  - _target_: enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget
+  - _target_: enhancerdesigner.training.metrics.ConcordanceCorrelationCoefficient
+  - _target_: enhancerdesigner.training.metrics.ZeroPenaltyMetric
+    zero_threshold: 0.5

@@ -1,6 +1,4 @@
-"""
-Tests for EnformerLightningModule in enhancerdesigner.models.lightning_enformer.
-"""
+"""Tests for BaseLightningModule with an Enformer _target_ config."""
 
 from collections.abc import Mapping
 
@@ -9,7 +7,7 @@ import torch
 from omegaconf import DictConfig, ListConfig, OmegaConf
 from torch import Tensor
 
-from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
+from enhancerdesigner.models.lightning_module import BaseLightningModule
 
 
 class MockEnformerModel(torch.nn.Module):
@@ -74,7 +72,9 @@ def single_species_config():
         "mode": "single-species",
         "species": "Homo_sapiens",
         "target_names": ["track1", "track2", "track3"],
-        "model_config": {},
+        "model_config": {
+            "_target_": "enhancerdesigner.models.enformer.create_enformer",
+        },
         "optimizer_config": {
             "_target_": "torch.optim.AdamW",
             "lr": 1e-4,
@@ -91,6 +91,11 @@ def single_species_config():
         },
         "loss_fn_config": {"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
         "learning_rate": 1e-4,
+        "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"}],
+        "val_metrics_config": [
+            {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
+            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"},
+        ],
     }
     return OmegaConf.create(config)
 
@@ -104,7 +109,9 @@ def multi_species_config():
         "mode": "multi-species",
         "species": ["human", "mouse"],
         "target_names": {"human": ["track1", "track2"], "mouse": ["trackA", "trackB", "trackC"]},
-        "model_config": {},
+        "model_config": {
+            "_target_": "enhancerdesigner.models.enformer.create_enformer",
+        },
         "optimizer_config": {
             "_target_": "torch.optim.AdamW",
             "lr": 1e-4,
@@ -121,6 +128,11 @@ def multi_species_config():
         },
         "loss_fn_config": {"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
         "learning_rate": 1e-4,
+        "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"}],
+        "val_metrics_config": [
+            {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
+            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"},
+        ],
     }
 
     return OmegaConf.create(config)
@@ -157,20 +169,22 @@ def multi_species_batch():
 
 @pytest.fixture(autouse=True)
 def mock_create_model(monkeypatch: pytest.MonkeyPatch):
-    """Automatically replace create_model with mock version."""
+    """Automatically replace create_enformer with mock version."""
 
-    def _mock_create_model(species_list, target_names, **kwargs):
+    def _mock_create_enformer(target_names, *, species_list=None, **kwargs):
+        if species_list is None:
+            species_list = list(target_names.keys()) if isinstance(target_names, dict) else ["Homo_sapiens"]
         return MockEnformerModel(species_list, target_names)
 
-    monkeypatch.setattr("enhancerdesigner.models.lightning_enformer.create_model", _mock_create_model)
+    monkeypatch.setattr("enhancerdesigner.models.enformer.create_enformer", _mock_create_enformer)
 
 
 class TestInitialization:
-    """Test EnformerLightningModule initialization."""
+    """Test BaseLightningModule initialization."""
 
     def test_single_species_init(self, single_species_config: DictConfig):
         """Test single-species initialization."""
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
 
         assert module.mode == "single-species"
         assert module.species == ["Homo_sapiens"]
@@ -181,7 +195,7 @@ class TestInitialization:
 
     def test_multi_species_init(self, multi_species_config: DictConfig):
         """Test multi-species initialization."""
-        module = EnformerLightningModule(**multi_species_config)
+        module = BaseLightningModule(**multi_species_config)
 
         assert module.mode == "multi-species"
         assert set(module.species) == {"human", "mouse"}
@@ -190,7 +204,7 @@ class TestInitialization:
 
     def test_hyperparameters_saved(self, single_species_config: DictConfig):
         """Test that hyperparameters are saved."""
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
 
         # Lightning automatically saves hparams
         assert hasattr(module, "hparams")
@@ -199,7 +213,7 @@ class TestInitialization:
 
     def test_species_list_conversion(self, single_species_config: DictConfig):
         """Test that single species is converted to list."""
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
 
         # Even single species should be a list internally
         assert isinstance(module.species, list)
@@ -215,7 +229,7 @@ class TestInitialization:
         # Verify it's a ListConfig before passing
         assert isinstance(multi_species_config["species"], ListConfig), "Expected ListConfig"
 
-        module = EnformerLightningModule(**multi_species_config)
+        module = BaseLightningModule(**multi_species_config)
         assert set(module.species) == {"human", "mouse"}, "Expected species list to match"
 
 
@@ -224,7 +238,7 @@ class TestForward:
 
     def test_single_species_forward(self, single_species_config: DictConfig):
         """Test forward pass in single-species mode."""
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
         seq = torch.randint(0, 5, (2, 196608))
 
         output = module(seq)
@@ -235,7 +249,7 @@ class TestForward:
 
     def test_multi_species_forward(self, multi_species_config: DictConfig):
         """Test forward pass in multi-species mode."""
-        module = EnformerLightningModule(**multi_species_config)
+        module = BaseLightningModule(**multi_species_config)
         seq = torch.randint(0, 5, (2, 196608))
 
         output = module(seq)
@@ -250,7 +264,7 @@ class TestTrainingStep:
     def test_single_species_training_step(
         self, single_species_config: DictConfig, single_species_batch: dict[str, Tensor]
     ):
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
 
         # Training step returns loss
         loss = module.training_step(single_species_batch, batch_idx=0)
@@ -263,7 +277,7 @@ class TestTrainingStep:
         self, multi_species_config: DictConfig, multi_species_batch: dict[str, dict[str, Tensor]]
     ):
         """Test training step for multi-species."""
-        module = EnformerLightningModule(**multi_species_config)
+        module = BaseLightningModule(**multi_species_config)
 
         loss = module.training_step(multi_species_batch, batch_idx=0)
 
@@ -273,7 +287,7 @@ class TestTrainingStep:
 
     def test_training_logs_metrics(self, single_species_config: DictConfig, single_species_batch: dict[str, Tensor]):
         """Test that training step logs metrics."""
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
 
         # Enable logging to dictionary (simulate trainer behavior)
         module._current_fx_name = "training_step"
@@ -287,14 +301,14 @@ class TestTrainingStep:
     ):
         """Test that cross-species mode raises NotImplementedError."""
         single_species_config["mode"] = "cross-species"
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
 
-        with pytest.raises(NotImplementedError, match="Cross-species training not yet implemented"):
+        with pytest.raises(NotImplementedError, match="cross-species training not yet implemented"):
             module.training_step(single_species_batch, batch_idx=0)
 
     def test_gradient_computation(self, single_species_config: DictConfig, single_species_batch: dict[str, Tensor]):
         """Test that gradients are computed during training step."""
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
 
         # Ensure parameters require grad
         for param in module.parameters():
@@ -315,7 +329,7 @@ class TestValidationStep:
         self, single_species_config: DictConfig, single_species_batch: dict[str, Tensor]
     ):
         """Test validation step for single-species."""
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
         module.eval()  # Set to eval mode
 
         loss = module.validation_step(single_species_batch, batch_idx=0)
@@ -328,7 +342,7 @@ class TestValidationStep:
         self, multi_species_config: DictConfig, multi_species_batch: dict[str, dict[str, Tensor]]
     ):
         """Test validation step for multi-species."""
-        module = EnformerLightningModule(**multi_species_config)
+        module = BaseLightningModule(**multi_species_config)
         module.eval()
 
         loss = module.validation_step(multi_species_batch, batch_idx=0)
@@ -341,7 +355,7 @@ class TestValidationStep:
         self, single_species_config: DictConfig, single_species_batch: dict[str, Tensor]
     ):
         """Test that validation doesn't compute gradients."""
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
         module.eval()
 
         # Store initial parameters
@@ -360,7 +374,7 @@ class TestConfigureOptimizers:
 
     def test_optimizer_creation(self, single_species_config: DictConfig):
         """Test that optimizer is created correctly."""
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
 
         optimizer_config = module.configure_optimizers()
 
@@ -370,7 +384,7 @@ class TestConfigureOptimizers:
 
     def test_scheduler_configuration(self, single_species_config: DictConfig):
         """Test that scheduler is configured correctly."""
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
 
         optimizer_config = module.configure_optimizers()
 
@@ -383,7 +397,7 @@ class TestConfigureOptimizers:
 
     def test_optimizer_parameters_linked(self, single_species_config: DictConfig):
         """Test that optimizer is linked to model parameters."""
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
 
         optimizer_config = module.configure_optimizers()
         optimizer = optimizer_config["optimizer"]
@@ -409,7 +423,7 @@ class TestConfigureOptimizers:
             "amsgrad": False,
         }
 
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
         optimizer_config = module.configure_optimizers()
 
         assert isinstance(optimizer_config["optimizer"], torch.optim.Adam)
@@ -420,7 +434,7 @@ class TestEdgeCases:
 
     def test_empty_batch(self, single_species_config: DictConfig):
         """Test behavior with batch size 1."""
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
 
         batch = {
             "seq": torch.randint(0, 5, (1, 196608)),
@@ -433,7 +447,7 @@ class TestEdgeCases:
 
     def test_partial_masking(self, single_species_config: DictConfig):
         """Test with partial masking in batch."""
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
 
         batch = {
             "seq": torch.randint(0, 5, (2, 196608)),
@@ -453,7 +467,7 @@ class TestLightningIntegration:
 
     def test_module_has_required_methods(self, single_species_config: DictConfig):
         """Test that module has all required Lightning methods."""
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
 
         # Check required methods exist
         assert hasattr(module, "forward")
@@ -469,7 +483,7 @@ class TestLightningIntegration:
 
     def test_hparams_type(self, single_species_config: DictConfig):
         """Test that hparams is saved correctly."""
-        module = EnformerLightningModule(**single_species_config)
+        module = BaseLightningModule(**single_species_config)
 
         # hparams should be accessible
         assert hasattr(module, "hparams")
@@ -479,15 +493,48 @@ class TestLightningIntegration:
 
     def test_state_dict_save_load(self, single_species_config: DictConfig):
         """Test that module can be saved and loaded."""
-        module1 = EnformerLightningModule(**single_species_config)
+        module1 = BaseLightningModule(**single_species_config)
 
         # Get state dict
         state_dict = module1.state_dict()
 
         # Create new module and load state
-        module2 = EnformerLightningModule(**single_species_config)
+        module2 = BaseLightningModule(**single_species_config)
         module2.load_state_dict(state_dict)
 
         # Parameters should match
         for p1, p2 in zip(module1.parameters(), module2.parameters(), strict=False):
             assert torch.allclose(p1, p2)
+
+
+class TestMultiSpeciesMetrics:
+    """Test that multi-species mode uses config-driven metrics correctly."""
+
+    def test_multi_species_train_logs_per_species_corr(
+        self, multi_species_config: DictConfig, multi_species_batch: dict
+    ):
+        """Training step should log per-species correlation from metrics config."""
+        module = BaseLightningModule(**multi_species_config)
+        logged = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+        module.training_step(multi_species_batch, 0)
+
+        assert "train__corr__human" in logged
+        assert "train__corr__mouse" in logged
+        # Per-target keys (PearsonCorrPerSamplePerTarget is is_per_target=True)
+        assert "train__corr__human__track1" in logged
+        assert "train__corr__mouse__trackA" in logged
+
+    def test_multi_species_val_metrics_logged(self, multi_species_config: DictConfig, multi_species_batch: dict):
+        """Validation epoch end should log per-species metrics."""
+        module = BaseLightningModule(**multi_species_config)
+        logged = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+
+        module.validation_step(multi_species_batch, 0)
+        module.on_validation_epoch_end()
+
+        assert "val__mae__human" in logged
+        assert "val__mae__mouse" in logged
+        assert "val__corr__human" in logged
+        assert "val__corr__mouse" in logged

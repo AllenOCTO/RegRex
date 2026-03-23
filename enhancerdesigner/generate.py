@@ -39,11 +39,13 @@ def main(cfg: DictConfig):
         # Create oracle model
         logger.info("Creating oracle model...")
         model = hydra.utils.instantiate(cfg.model)
+        logger.info(f"Model type: {type(model).__name__}")
         # logger.debug(f"Model architecture:\n{model}")
 
         # move to gpu if available
         device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
-        model.to(device)
+        logger.info(f"Moving model to device: {device}")
+        model = model.to(device)
 
         # Instantiate sequence provider
         logger.info("Creating sequence provider...")

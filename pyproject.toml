@@ -16,6 +16,7 @@ dependencies = [
     "kipoiseq>=0.7.1",
     "ledidi>=2.1.0",
     "lightning>=2.5.5",
+    "logomaker>=0.8.7",
     "nbformat>=5.10.4",
     "numcodecs>=0.16.3",
     "numpy>=2.3.2",
@@ -24,6 +25,7 @@ dependencies = [
     "psutil>=7.0.0",
     "pybigwig>=0.3.24",
     "pyfaidx>=0.9.0.3",
+    "pysam>=0.23.3",
     "python-dotenv>=1.1.1",
     "pyyaml>=6.0.2",
     "ruamel-yaml>=0.18.16",
@@ -49,18 +51,21 @@ alphagenome = { git = "https://github.com/google-deepmind/alphagenome.git" }
 
 [dependency-groups]
 dev = [
+    "autopep8>=2.3.2",
     "boto3>=1.40.54",
     "coverage-badge>=1.1.2",
     "ipython>=9.6.0",
     "mypy>=1.18.2",
     "pandas-stubs>=2.3.2.250926",
+    "pylint>=4.0.4",
     "pre-commit>=4.5.1",
     "pytest>=8.4.2",
     "pytest-cov>=7.0.0",
     "pytest-mock>=3.15.1",
-    "ruff>=0.14.0",
+    "ruff==0.15.1",
     "types-networkx>=3.5.0.20251001",
     "types-psutil>=7.0.0.20251001",
+    "nb-clean>=4.0.1",
 ]
 flash-attn = [
     "flash-attn>=2.8.3",
@@ -70,6 +75,7 @@ notebooks = [
     "ipynbname>=2025.8.0.0",
     "ipywidgets>=8.1.7",
     "jupyter>=1.1.1",
+    "jupytext>=1.19.1",
     "notebook>=7.4.7",
 ]
 docs = [
@@ -81,6 +87,10 @@ docs = [
     "mkdocs-awesome-pages-plugin>=2.9.2",
     "mkdocs-git-revision-date-localized-plugin>=1.2.4",
     "mkdocs-minify-plugin>=0.8.0",
+]
+crested = [
+    "crested>=1.6.1",
+    "tensorflow[and-cuda]>=2.20.0",
 ]
 
 
@@ -132,6 +142,7 @@ no_implicit_optional = true
 # Exclude scripts folder
 exclude = [
     "scripts/",
+    "tutorials/",
 ]
 
 # Files with complex zarr/numpy typing issues that would require significant refactoring
@@ -151,6 +162,7 @@ ignore_errors = true
 [tool.ruff]
 line-length = 120
 target-version = "py310"
+exclude = ["tutorials"]
 
 [tool.ruff.lint]
 select = [
@@ -166,3 +178,6 @@ ignore = [
     "E501", # line too long (handled by formatter)
     "B008", # do not perform function calls in argument defaults
 ]
+[tool.ruff.lint.isort]
+known-first-party = ["enhancerdesigner"]
+known-third-party = ["wandb", "ledidi", "numpy", "torch"]

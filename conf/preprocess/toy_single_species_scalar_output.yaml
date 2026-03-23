@@ -1,0 +1,17 @@
+sequence_length: 2114
+bin_size: 2114
+batch_size: 8
+n_workers: 16
+aggregation_method: mean
+store_seq_onehot: false
+alignment_dir: null  # Single-species: no alignments
+out_zarr: tests/fixtures/toy_dataset_scalar_output/dataset.zarr
+
+species:
+  Homo_sapiens:
+    fasta: tests/fixtures/toy_dataset/genomic_data/chr20-22_subset.fa
+    bed: tests/fixtures/toy_dataset/genomic_data/sliding_windows.bed
+    chrom_mapping: null
+    bigwigs:
+      celltype_A: tests/fixtures/toy_dataset/genomic_data/bigwigs/signal1.bw
+      celltype_B: tests/fixtures/toy_dataset/genomic_data/bigwigs/signal2.bw

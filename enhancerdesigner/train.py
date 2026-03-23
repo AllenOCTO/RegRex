@@ -1,12 +1,23 @@
 """
 Main training script using PyTorch Lightning and Hydra.
+
+This module provides a modular training pipeline that supports multiple model architectures.
+Models are instantiated through ``BaseLightningModule`` which uses
+``hydra.utils.instantiate`` on the model config's ``_target_`` to build the
+underlying ``nn.Module``.
+
+To add a new model:
+1. Create a factory function (e.g., ``create_my_model(target_names, ...)``)
+2. Create a config file in ``conf/model/my_model.yaml`` with ``_target_:`` pointing to the factory
+3. Use it: ``uv run python enhancerdesigner/train.py model=my_model``
 """
 
 import hydra
 import lightning as L
+from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
-from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
+from enhancerdesigner.models.lightning_module import BaseLightningModule
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -28,6 +39,9 @@ OmegaConf.register_new_resolver("species_str", species_str)
 def main(cfg: DictConfig):
     """Main training function."""
 
+    hydra_cfg = HydraConfig.get()
+    model_choice = hydra_cfg.runtime.choices["model"]
+
     # Print config for debugging
     logger.info("Configuration:")
     logger.info(OmegaConf.to_yaml(cfg))
@@ -47,9 +61,16 @@ def main(cfg: DictConfig):
     datamodule.setup(stage="train")
     target_names = datamodule.train_dataset.celltype_names
 
-    # Instantiate model with target_names
-    logger.info(f"Initializing model in {cfg.mode} mode...")
-    model = EnformerLightningModule(
+    # Use target_names from config if explicitly set, otherwise from data module
+    if cfg.model.get("target_names") is not None:
+        target_names = cfg.model.target_names
+        logger.info(f"Using target_names from model config ({len(target_names)} tracks)")
+    else:
+        logger.info(f"Using target_names from data module ({len(target_names)} tracks)")
+
+    # Instantiate model
+    logger.info(f"Initializing {model_choice} model in {cfg.mode} mode...")
+    model = BaseLightningModule(
         mode=cfg.mode,
         species=cfg.data.species,
         target_names=target_names,
@@ -58,6 +79,8 @@ def main(cfg: DictConfig):
         scheduler_config=cfg.scheduler,
         loss_fn_config=cfg.loss,
         learning_rate=cfg.learning_rate,
+        train_metrics_config=cfg.metrics.train_metrics,
+        val_metrics_config=cfg.metrics.val_metrics,
     )
 
     # Instantiate callbacks
@@ -98,6 +121,16 @@ def main(cfg: DictConfig):
     logger.info(f"  Gradient clip: {trainer.gradient_clip_val}")
     logger.info(f"  Seed: {cfg.seed}")
     logger.info(f"  Learning rate: {cfg.learning_rate}")
+    logger.info(f"  Batch size: {cfg.data.batch_size}")
+
+    # log size of datasets
+    logger.info("Dataset sizes:")
+    if datamodule.train_dataset is not None:
+        logger.info(f"  Train dataset size: {len(datamodule.train_dataset)}")
+    if datamodule.val_dataset is not None:
+        logger.info(f"  Validation dataset size: {len(datamodule.val_dataset)}")
+    if datamodule.test_dataset is not None:
+        logger.info(f"  Test dataset size: {len(datamodule.test_dataset)}")
 
     # Train
     logger.info("Starting training...")
