@@ -518,7 +518,7 @@ css = [
 [[package]]
 name = "borzoi-pytorch"
 version = "0.4.4"
-source = { editable = "../../borzoi-pytorch" }
+source = { git = "https://github.com/alandenadel-aifi/borzoi-pytorch.git?rev=e15b289#e15b2895387d8afd6788e10043fc1c13f10ababf" }
 dependencies = [
     { name = "einops" },
     { name = "intervaltree" },
@@ -526,18 +526,6 @@ dependencies = [
     { name = "pandas" },
     { name = "torch" },
     { name = "transformers" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "einops", specifier = ">=0.5" },
-    { name = "flash-attn", marker = "extra == 'flash'", specifier = ">=2.6.3" },
-    { name = "intervaltree", specifier = "~=3.1.0" },
-    { name = "jupyter", marker = "extra == 'dev'", specifier = ">=1.0.0" },
-    { name = "numpy", specifier = ">=1.14.2" },
-    { name = "pandas" },
-    { name = "torch", specifier = ">=2.1.0" },
-    { name = "transformers", specifier = ">=4.34.1,<4.51.0" },
 ]
 
 [[package]]
@@ -1219,7 +1207,7 @@ notebooks = [
 requires-dist = [
     { name = "alphagenome", git = "https://github.com/google-deepmind/alphagenome.git" },
     { name = "biopython", specifier = ">=1.86" },
-    { name = "borzoi-pytorch", editable = "../../borzoi-pytorch" },
+    { name = "borzoi-pytorch", git = "https://github.com/alandenadel-aifi/borzoi-pytorch.git?rev=e15b289" },
     { name = "coloredlogs", specifier = ">=15.0.1" },
     { name = "deprecated", specifier = ">=1.3.1" },
     { name = "enformer-pytorch", specifier = ">=0.8.11" },

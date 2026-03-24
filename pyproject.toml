@@ -48,7 +48,7 @@ packages = ["enhancerdesigner"]
 
 [tool.uv.sources]
 alphagenome = { git = "https://github.com/google-deepmind/alphagenome.git" }
-borzoi-pytorch = { path = "/home/aland/borzoi-pytorch", editable = true }
+borzoi-pytorch = { git = "https://github.com/alandenadel-aifi/borzoi-pytorch.git", rev = "e15b289"}
 
 [dependency-groups]
 dev = [
