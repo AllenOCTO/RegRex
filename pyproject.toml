@@ -16,6 +16,7 @@ dependencies = [
     "kipoiseq>=0.7.1",
     "ledidi>=2.1.0",
     "lightning>=2.5.5",
+    "logomaker>=0.8.7",
     "nbformat>=5.10.4",
     "numcodecs>=0.16.3",
     "numpy>=2.3.2",
@@ -24,6 +25,7 @@ dependencies = [
     "psutil>=7.0.0",
     "pybigwig>=0.3.24",
     "pyfaidx>=0.9.0.3",
+    "pysam>=0.23.3",
     "python-dotenv>=1.1.1",
     "pyyaml>=6.0.2",
     "ruamel-yaml>=0.18.16",
@@ -63,6 +65,7 @@ dev = [
     "ruff==0.15.1",
     "types-networkx>=3.5.0.20251001",
     "types-psutil>=7.0.0.20251001",
+    "nb-clean>=4.0.1",
 ]
 flash-attn = [
     "flash-attn>=2.8.3",

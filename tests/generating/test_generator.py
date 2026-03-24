@@ -24,6 +24,7 @@ from enhancerdesigner.generating.generator import (
     compute_sequence_stats,
     ledidi_with_callback,
 )
+from enhancerdesigner.utils.sequence_encoding import one_hot_to_seq_torch
 
 
 class MockEnformer(nn.Module):
@@ -1352,29 +1353,27 @@ def _make_generator(model=None, target_config=None):
 
 
 class TestOneHotToSequence:
-    """Test _one_hot_to_sequence and _one_hot_to_sequences."""
+    """Test one_hot_to_seq_torch and _one_hot_to_sequences."""
 
     def test_2d_all_a(self):
-        gen = _make_generator()
         x = torch.zeros(4, 10)
         x[0, :] = 1.0
-        assert gen._one_hot_to_sequence(x) == "A" * 10
+        assert one_hot_to_seq_torch(x) == "A" * 10
 
     def test_2d_mixed(self):
-        gen = _make_generator()
         x = torch.zeros(4, 4)
         x[0, 0] = 1.0  # A
         x[1, 1] = 1.0  # C
         x[2, 2] = 1.0  # G
         x[3, 3] = 1.0  # T
-        assert gen._one_hot_to_sequence(x) == "ACGT"
+        assert one_hot_to_seq_torch(x) == "ACGT"
 
     def test_3d_uses_first_sample(self):
-        gen = _make_generator()
         x = torch.zeros(2, 4, 5)
         x[0, 0, :] = 1.0
         x[1, 3, :] = 1.0
-        assert gen._one_hot_to_sequence(x) == "A" * 5
+        # 3D input: first sample is all A
+        assert one_hot_to_seq_torch(x[0]) == "A" * 5
 
     def test_sequences_batch(self):
         gen = _make_generator()

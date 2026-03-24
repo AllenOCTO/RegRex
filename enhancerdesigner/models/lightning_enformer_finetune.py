@@ -3,6 +3,13 @@ Lightning module for finetuning pretrained Enformer models.
 
 Uses HeadAdapterWrapper from enformer_pytorch.finetune to add new prediction heads
 while optionally freezing the pretrained backbone.
+
+.. note::
+    This module still uses inline correlation functions instead of the
+    config-driven ``train_metrics`` / ``val_metrics`` system used in
+    :class:`BaseLightningModule`.  A future refactor should accept
+    ``train_metrics_config`` / ``val_metrics_config`` and use the same
+    TorchMetrics wrappers from ``enhancerdesigner.training.metrics``.
 """
 
 import hydra

@@ -8,7 +8,7 @@ from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger("model_porting_crested_keras_to_ed_pytorch")
 
-MODEL_PATH = "/data/nelson/models/macaque_BG_20260204_finetune_epoch_11.keras"
+MODEL_PATH = "/data/kasia/models/brain/crested/human_BG_20260204_finetune_epoch_12.keras"
 
 # Target names for the brain cell types — must stay in sync with the
 # AnnData obs_names used during training.
@@ -18,6 +18,7 @@ TARGET_NAMES = [
     "Astrocyte",
     "BAM",
     "BF_SKOR1_Glut",
+    "B_cells",
     "COP",
     "Endo",
     "Ependymal",
@@ -44,8 +45,8 @@ TARGET_NAMES = [
     "SN-VTR-HTH_GATA3-TCF7L2_GABA",
     "SN-VTR_CALB1_Dopa",
     "SN-VTR_GAD2_Dopa",
-    "SN_GATA3-PAX8_GABA",
-    "SN_GATA3-PVALB_GABA",
+    "SN_EBF2_GABA",
+    "SN_SEMA5A_GABA",
     "SN_SOX6_Dopa",
     "STH_PVALB-PITX2_Glut",
     "STR-BF_TAC3-PLPP4-LHX8_GABA",
@@ -222,6 +223,11 @@ hyper_parameters = {
     "optimizer_config": {"_target_": "torch.optim.Adam", "lr": 1e-4},
     "scheduler_config": {"_target_": "torch.optim.lr_scheduler.ConstantLR", "factor": 1.0},
     "loss_fn_config": {"_target_": "torch.nn.MSELoss"},
+    "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget"}],
+    "val_metrics_config": [
+        {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
+        {"_target_": "enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget"},
+    ],
     "learning_rate": 1e-4,
 }
 
