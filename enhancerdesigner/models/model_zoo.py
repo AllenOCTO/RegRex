@@ -4,11 +4,26 @@ Provides a single entry point (:func:`load_model`) to fetch any registered
 model by name.  The registry lives in ``conf/model_zoo.yaml``; checkpoints
 hosted on S3 are downloaded and cached locally on first use.
 
-Example
--------
->>> from enhancerdesigner.models.model_zoo import load_model, list_models
->>> list_models()  # show available models
->>> model = load_model("enformer-pretrained")
+There are two model-loading paths in this codebase:
+
+1. **Model zoo** (this module) — look up a published model by name.
+   Used by tutorials and interactive notebooks::
+
+       from enhancerdesigner.models import load_model
+       model = load_model("BG-human-enformer")
+
+2. **Architecture-specific loaders** — load from a local checkpoint when
+   you know the architecture (e.g. you trained the model yourself)::
+
+       from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
+       model = load_enformer_from_lightning_checkpoint("path/to/my.ckpt")
+
+       from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
+       model = load_dilated_cnn_from_lightning_checkpoint("path/to/my.ckpt")
+
+To share a new model via the zoo, add an entry to ``conf/model_zoo.yaml``.
+The train/finetune/inference entrypoints use a separate Hydra-based loading
+path (``hydra.utils.instantiate(cfg.model)`` with configs under ``conf/model/``).
 """
 
 from pathlib import Path
