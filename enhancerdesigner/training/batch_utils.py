@@ -61,6 +61,7 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
     else:
         # Non-exact division: use adaptive pooling
         import torch.nn.functional as F
+
         # Reshape to [B, 1, L] for adaptive pooling
         seq_mask_pooled = F.adaptive_avg_pool1d(seq_mask.unsqueeze(1), n_bins)  # [B, 1, n_bins]
         # Bin is valid if all positions in it are valid (to be conservative)
@@ -86,11 +87,13 @@ def process_single_batch(
     target = batch["target"].to(device, non_blocking=True)  # B, bins, C
 
     output = model(seq)  # B, bins, C
-    
+
     # Debug logging
     logger.debug(f"Output shape after model forward: {output.shape}")
     logger.debug(f"Target shape before cropping: {target.shape}")
-    logger.debug(f"Model attributes - bin_size: {getattr(model, 'bin_size', 'NOT FOUND')}, output_bins: {getattr(model, 'output_bins', 'NOT FOUND')}")
+    logger.debug(
+        f"Model attributes - bin_size: {getattr(model, 'bin_size', 'NOT FOUND')}, output_bins: {getattr(model, 'output_bins', 'NOT FOUND')}"
+    )
 
     # Center crop target if needed FIRST
     if output.size(1) < target.size(1):
@@ -102,7 +105,9 @@ def process_single_batch(
 
     # Create bin-level mask from sequence padding (now with correct output size)
     mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2), bin_size)
-    logger.debug(f"Mask shape: {mask.shape}, created with n_bins={output.size(1)}, n_channels={output.size(2)}, bin_size={bin_size}")
+    logger.debug(
+        f"Mask shape: {mask.shape}, created with n_bins={output.size(1)}, n_channels={output.size(2)}, bin_size={bin_size}"
+    )
 
     # Apply mask to exclude padded regions from loss
     mask = mask.bool()
