@@ -66,6 +66,7 @@ dev = [
     "types-networkx>=3.5.0.20251001",
     "types-psutil>=7.0.0.20251001",
     "nb-clean>=4.0.1",
+    "types-pyyaml>=6.0.12.20250915",
 ]
 flash-attn = [
     "flash-attn>=2.8.3",
