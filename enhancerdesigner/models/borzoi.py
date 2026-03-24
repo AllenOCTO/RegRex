@@ -17,7 +17,7 @@ logger = setup_logger(__name__)
 # All call sites should prefer config-provided values over these.
 BORZOI_DEFAULT_INPUT_LENGTH: int = 524_288
 BORZOI_DEFAULT_BIN_SIZE: int = 32
-BORZOI_DEFAULT_OUTPUT_BINS: int = 6_144
+BORZOI_DEFAULT_OUTPUT_BINS: int = 16_384  # This is 524288 // 32, matching the original Borzoi architecture
 
 
 class BorzoiWrapper(BaseModel):
