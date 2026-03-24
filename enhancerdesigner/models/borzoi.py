@@ -7,6 +7,7 @@ import torch.nn as nn
 from borzoi_pytorch import Borzoi
 
 from enhancerdesigner.models.base import BaseModel
+from enhancerdesigner.models.enformer import load_pretrained_target_names
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -14,50 +15,9 @@ logger = setup_logger(__name__)
 # Canonical architecture specs for the published Borzoi model.
 # Used as defaults when configs don't specify values explicitly.
 # All call sites should prefer config-provided values over these.
-BORZOI_DEFAULT_INPUT_LENGTH: int = 196_608
+BORZOI_DEFAULT_INPUT_LENGTH: int = 524_288
 BORZOI_DEFAULT_BIN_SIZE: int = 32
 BORZOI_DEFAULT_OUTPUT_BINS: int = 6_144
-
-
-def load_pretrained_target_names(filepath: str | Path) -> list[str]:
-    """
-    Load target names from tab-separated file.
-
-    Args:
-        filepath: Path to targets file (e.g., targets_human.txt)
-
-    Returns:
-        List of target descriptions
-    """
-    filepath = Path(filepath)
-
-    with open(filepath) as f:
-        lines = f.readlines()
-
-    # Parse header to find description column
-    header = lines[0].strip().split("\t")
-
-    # we need both columns cause description is NOT unique
-    cols = ["description", "identifier"]
-    for col in cols:
-        if col not in header:
-            raise ValueError(f"No '{col}' column found in {filepath}")
-
-    desc_idx = [header.index(col) for col in cols]
-
-    # Extract descriptions
-    descriptions = []
-    for line in lines[1:]:
-        fields = line.strip().split("\t")
-        if len(fields) > max(desc_idx):
-            track_id = fields[desc_idx[1]]
-            desc = fields[desc_idx[0]]
-            # replace spaces with underscores in desc to avoid issues with logging and file naming
-            desc = desc.replace(" ", "_")
-            descriptions.append(desc + "__" + track_id)
-
-    logger.debug(f"Loaded {len(descriptions)} target names from {filepath}")
-    return descriptions
 
 
 class BorzoiWrapper(BaseModel):
@@ -119,14 +79,16 @@ class BorzoiWrapper(BaseModel):
         if model_dim is None:
             # Default to 1536 (standard Borzoi architecture)
             model_dim = 1536
-            logger.debug(f"Using default model_dim=1536 for Borzoi architecture")
+            logger.debug("Using default model_dim=1536 for Borzoi architecture")
 
         # Enable mouse head if it's in output_heads
         enable_mouse_head = "mouse" in output_heads
-        
+
         # Pass bins_to_return to configure output dimensions
-        logger.info(f"Creating Borzoi with model_dim={model_dim}, output_bins={self._output_bins}, bin_size={self._bin_size}")
-        
+        logger.info(
+            f"Creating Borzoi with model_dim={model_dim}, output_bins={self._output_bins}, bin_size={self._bin_size}"
+        )
+
         self.model = Borzoi.from_hparams(
             dim=model_dim,  # Feature dimension for borzoi-pytorch
             depth=depth,
@@ -329,7 +291,9 @@ class BorzoiWrapper(BaseModel):
                     f"Multi-species model requires 'species' argument. Available species: {list(self.output_heads.keys())}"
                 )
             if species not in self.output_heads:
-                raise ValueError(f"Species '{species}' not in model outputs. Available: {list(self.output_heads.keys())}")
+                raise ValueError(
+                    f"Species '{species}' not in model outputs. Available: {list(self.output_heads.keys())}"
+                )
             out = self.model(x, head=species)
         else:
             # Single-species: use the single head name
@@ -342,7 +306,7 @@ class BorzoiWrapper(BaseModel):
     @classmethod
     def from_pretrained(
         cls,
-        model_name: str = "calico/borzoi-pytorch",
+        model_name: str = "johahi/borzoi-replicate-0",
         targets_dir: str | Path | None = None,
         input_length: int = BORZOI_DEFAULT_INPUT_LENGTH,
         bin_size: int = BORZOI_DEFAULT_BIN_SIZE,
@@ -400,7 +364,7 @@ class BorzoiWrapper(BaseModel):
 
         wrapper.model = borzoi_model
         # Extract output_heads from config if available
-        if hasattr(borzoi_model, 'config') and hasattr(borzoi_model.config, 'output_heads'):
+        if hasattr(borzoi_model, "config") and hasattr(borzoi_model.config, "output_heads"):
             wrapper.output_heads = borzoi_model.config.output_heads
         else:
             # Infer from target_names
@@ -453,7 +417,9 @@ def create_borzoi(
             species_list = ["head"]
 
     logger.debug(f"Creating Borzoi model for species: {species_list}")
-    logger.debug(f"Target names count: {len(target_names) if isinstance(target_names, list) else {k: len(v) for k, v in target_names.items()}}")
+    logger.debug(
+        f"Target names count: {len(target_names) if isinstance(target_names, list) else {k: len(v) for k, v in target_names.items()}}"
+    )
     logger.debug(f"Model config: {model_config}")
 
     # Build output_heads from target_names
@@ -483,7 +449,7 @@ def create_borzoi(
         output_heads = {single_head_name: len(target_names)}
 
     logger.debug(f"Output heads: {output_heads}")
-    
+
     bw = BorzoiWrapper(output_heads=output_heads, **model_config)
     bw.target_names = target_names
 
@@ -539,7 +505,7 @@ def load_borzoi_from_lightning_checkpoint(
     if "_target_" not in model_config:
         model_config["_target_"] = "enhancerdesigner.models.borzoi.create_borzoi"
         hyper_parameters["model_config"] = model_config
-    
+
     lightning_module = BaseLightningModule(**hyper_parameters)
 
     # Load the state dict
@@ -552,7 +518,9 @@ def load_borzoi_from_lightning_checkpoint(
     # Propagate metadata from the Lightning module to the model when missing.
     if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
         model.target_names = lightning_module.target_names
-        target_count = len(lightning_module.target_names) if isinstance(lightning_module.target_names, (list, dict)) else "unknown"
+        target_count = (
+            len(lightning_module.target_names) if isinstance(lightning_module.target_names, (list, dict)) else "unknown"
+        )
         logger.info(f"  Propagated target_names ({target_count} tracks) to model")
 
     if not hasattr(model, "input_length"):
@@ -565,4 +533,3 @@ def load_borzoi_from_lightning_checkpoint(
     logger.info(f"  Model type: {type(model).__name__}")
 
     return model
-
