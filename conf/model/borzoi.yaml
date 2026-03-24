@@ -6,15 +6,9 @@ target_names: null
 species_list: null
 
 # Model input/output specifications
-input_length: 196608  # Input sequence length in base pairs
+input_length: 524288  # Input sequence length in base pairs
 bin_size: 32          # Base pairs per output bin
-output_bins: 6144     # Number of output bins (target_length)
-
-# DEPRECATED: dim is implicit (input_length / bin_size). Specify input_length directly.
-# Kept for backward compatibility, will be removed in future versions.
-target_length: 6144 # renamed to output_bins
-dim: 6144 # sequence length = dim * bins = 6_144 * 32 = 196_608
-dim_divisible_by: 32 # check if required by borzoi-pytorch
+output_bins: 16384     # Number of output bins (target_length)
 
 # other model hyperparameters
 depth: 8
