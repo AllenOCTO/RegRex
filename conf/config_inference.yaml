@@ -1,0 +1,43 @@
+defaults:
+  - data: inference/tsv
+  - model: enformer_pretrained
+  - override hydra/job_logging: custom
+  - _self_
+
+seed: 42
+device: auto  # auto | cuda | cpu
+
+# Species head for multi-species models (e.g. human, mouse).
+# Used when data.species_column is not set.  Leave null for single-species models.
+species: null
+
+# Tasks to run (list of: embeddings, contributions)
+tasks:
+  - embeddings
+
+# --- Embedding extraction ---
+embeddings:
+  layer: model.transformer
+  batch_size: 4
+  umap:
+    enabled: true
+    n_neighbors: 30
+    min_dist: 0.3
+    color_by: ${data.metadata_columns}
+
+# --- Contribution scores ---
+contributions:
+  method: saliency_map      # saliency_map | integrated_grad | expected_integrated_grad | mutagenesis
+  target_idx: null           # track index to explain (null = all tracks summed)
+  style: logo                # logo | bar
+  n_sequences: 5             # compute for the first N sequences
+  batch_size: 4
+
+save_embeddings: true  # save embeddings tensor (.pt) and metadata TSV
+
+name: inference
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${now:%Y-%m-%d}/${now:%H-%M-%S}
