@@ -149,10 +149,10 @@ class TestDownloadFromS3:
 
         assert result == cached
 
-    @patch("enhancerdesigner.models.model_zoo.s3fs")
-    def test_downloads_when_not_cached(self, mock_s3fs_module, tmp_path):
-        mock_fs = MagicMock()
-        mock_s3fs_module.S3FileSystem.return_value = mock_fs
+    @patch("boto3.client")
+    def test_downloads_when_not_cached(self, mock_boto3_client, tmp_path):
+        mock_client = MagicMock()
+        mock_boto3_client.return_value = mock_client
 
         result = _download_from_s3(
             "s3://bucket/enformer/bg/checkpoint.ckpt",
@@ -161,9 +161,28 @@ class TestDownloadFromS3:
 
         expected = tmp_path / "enformer" / "bg" / "checkpoint.ckpt"
         assert result == expected
-        mock_fs.get.assert_called_once_with(
-            "s3://bucket/enformer/bg/checkpoint.ckpt",
+        mock_boto3_client.assert_called_once_with("s3")
+        mock_client.download_file.assert_called_once_with(
+            "bucket",
+            "enformer/bg/checkpoint.ckpt",
             str(expected),
+        )
+
+    @patch("boto3.client")
+    def test_forwards_s3_kwargs(self, mock_boto3_client, tmp_path):
+        mock_client = MagicMock()
+        mock_boto3_client.return_value = mock_client
+
+        _download_from_s3(
+            "s3://bucket/test/checkpoint.ckpt",
+            cache_dir=tmp_path,
+            s3_kwargs={"aws_access_key_id": "AKID", "aws_secret_access_key": "SECRET"},
+        )
+
+        mock_boto3_client.assert_called_once_with(
+            "s3",
+            aws_access_key_id="AKID",
+            aws_secret_access_key="SECRET",
         )
 
 

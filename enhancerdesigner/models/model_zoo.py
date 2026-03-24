@@ -57,6 +57,7 @@ def load_model(
     device: str | None = None,
     cache_dir: str | Path | None = None,
     registry_path: Path | None = None,
+    s3_kwargs: dict | None = None,
 ) -> torch.nn.Module:
     """Load a model from the zoo by name.
 
@@ -71,6 +72,10 @@ def load_model(
         Defaults to ``~/.cache/enhancerdesigner/model_zoo/``.
     registry_path
         Override the default YAML registry file.
+    s3_kwargs
+        Extra keyword arguments forwarded to ``s3fs.S3FileSystem``.
+        Useful for passing credentials, e.g.
+        ``{"key": "...", "secret": "..."}``.
 
     Returns
     -------
@@ -94,6 +99,7 @@ def load_model(
         local_path = _download_from_s3(
             path,
             cache_dir=Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR,
+            s3_kwargs=s3_kwargs,
         )
         return _load_from_checkpoint(architecture, local_path, device)
 
@@ -136,21 +142,33 @@ def _load_from_checkpoint(
     raise ValueError(msg)
 
 
-def _download_from_s3(s3_path: str, cache_dir: Path) -> Path:
+def _download_from_s3(
+    s3_path: str,
+    cache_dir: Path,
+    s3_kwargs: dict | None = None,
+) -> Path:
     """Download a checkpoint from S3 if not already cached.
 
-    Uses ``s3fs`` for S3 access.  The file is cached under *cache_dir* using
+    Uses ``boto3`` for S3 access.  The file is cached under *cache_dir* using
     the S3 key as the relative path so that repeated calls are instant.
+
+    Parameters
+    ----------
+    s3_kwargs
+        Extra keyword arguments forwarded to ``boto3.client("s3", ...)``.
+        Useful for passing credentials, e.g.
+        ``{"aws_access_key_id": "...", "aws_secret_access_key": "..."}``.
 
     Returns the local ``Path`` to the cached file.
     """
-    import s3fs
+    import boto3
 
-    # Derive a stable local path from the S3 key.
-    # e.g. "s3://bucket/enformer/bg/ckpt.ckpt" → cache_dir / "enformer/bg/ckpt.ckpt"
-    # Strip the bucket prefix to get the key.
-    key = s3_path.split("//", 1)[1]  # "bucket/path/to/file"
-    key = "/".join(key.split("/")[1:])  # drop bucket name → "path/to/file"
+    # Derive bucket and key from the S3 URI.
+    # e.g. "s3://bucket/enformer/bg/ckpt.ckpt"
+    without_scheme = s3_path.split("//", 1)[1]  # "bucket/path/to/file"
+    parts = without_scheme.split("/", 1)
+    bucket = parts[0]
+    key = parts[1]
     local_path = cache_dir / key
 
     if local_path.exists():
@@ -160,8 +178,8 @@ def _download_from_s3(s3_path: str, cache_dir: Path) -> Path:
     logger.info(f"Downloading checkpoint from {s3_path} …")
     local_path.parent.mkdir(parents=True, exist_ok=True)
 
-    fs = s3fs.S3FileSystem()
-    fs.get(s3_path, str(local_path))
+    s3 = boto3.client("s3", **(s3_kwargs or {}))
+    s3.download_file(bucket, key, str(local_path))
 
     logger.info(f"Cached checkpoint at {local_path}")
     return local_path
