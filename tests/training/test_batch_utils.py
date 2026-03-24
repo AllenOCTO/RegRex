@@ -774,8 +774,9 @@ class TestCreateBinMask:
 
     def test_reshape_and_adaptive_pooling_equivalent(self):
         """Test that reshape and adaptive pooling produce same results for exact division."""
-        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
         import torch.nn.functional as F
+
+        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
 
         # Create test sequence
         seq = torch.randint(0, 4, (3, 2048))

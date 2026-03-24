@@ -28,14 +28,14 @@ def mock_borzoi_from_hparams():
 
         # Make the mock callable and return a tensor (not dict)
         # Borzoi returns (B, tracks, T) which gets transposed to (B, T, tracks)
-        def mock_forward(seq, head='human'):
+        def mock_forward(seq, head="human"):
             # Return (B, tracks, bins) format - Borzoi native format
             # Preserve requires_grad if input has it
             output = torch.randn(seq.shape[0], 7611, 1024)
             if seq.requires_grad:
                 output = output.requires_grad_(True)
             return output
-        
+
         mock_model.side_effect = mock_forward
 
         mock.return_value = mock_model
@@ -51,14 +51,14 @@ def mock_borzoi_multi_species():
 
         # Make the mock callable and return a tensor based on head parameter
         # The wrapper will call this multiple times with different head values
-        def mock_forward(seq, head='human'):
+        def mock_forward(seq, head="human"):
             # Return (B, tracks, bins) format - Borzoi native format
             # Preserve requires_grad if input has it
             output = torch.randn(seq.shape[0], 7611, 1024)
             if seq.requires_grad:
                 output = output.requires_grad_(True)
             return output
-        
+
         mock_model.side_effect = mock_forward
 
         mock.return_value = mock_model
@@ -307,7 +307,9 @@ class TestPredictOnSequence:
 
             output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=True)
 
-            assert output.shape == (1, expected_bins, 7611), f"Failed for length {original_length}: got {output.shape}, expected (1, {expected_bins}, 7611)"
+            assert output.shape == (1, expected_bins, 7611), (
+                f"Failed for length {original_length}: got {output.shape}, expected (1, {expected_bins}, 7611)"
+            )
             assert info["bin_mapping"]["design_bins_count"] == expected_bins
 
 
@@ -580,7 +582,7 @@ class TestModelDimParameter:
 
     def test_model_dim_defaults_to_1536(self, mock_borzoi_from_hparams):
         """Test that model_dim defaults to 1536 when not specified."""
-        wrapper = BorzoiWrapper(
+        _wrapper = BorzoiWrapper(
             output_heads={"head": 100},
             dim=16384,  # This is output_bins (sequence length)
             input_length=524288,
@@ -594,7 +596,7 @@ class TestModelDimParameter:
 
     def test_model_dim_explicit_value(self, mock_borzoi_from_hparams):
         """Test that model_dim can be set explicitly."""
-        wrapper = BorzoiWrapper(
+        _wrapper = BorzoiWrapper(
             output_heads={"head": 100},
             dim=16384,  # Output bins
             model_dim=2048,  # Explicit feature dimension
@@ -609,7 +611,7 @@ class TestModelDimParameter:
 
     def test_dim_parameter_not_passed_to_borzoi(self, mock_borzoi_from_hparams):
         """Test that the config's dim (output_bins) is not passed as feature dim."""
-        wrapper = BorzoiWrapper(
+        _wrapper = BorzoiWrapper(
             output_heads={"head": 100},
             dim=16384,  # Large value that would cause OOM if used as feature dim
             input_length=524288,
@@ -624,7 +626,7 @@ class TestModelDimParameter:
 
     def test_backward_compatibility_small_dim(self, mock_borzoi_from_hparams):
         """Test backward compatibility when dim matches expected feature dimension."""
-        wrapper = BorzoiWrapper(
+        _wrapper = BorzoiWrapper(
             output_heads={"head": 100},
             dim=1536,  # Old configs might have this
             input_length=196608,
@@ -638,7 +640,7 @@ class TestModelDimParameter:
 
     def test_bins_to_return_uses_output_bins(self, mock_borzoi_from_hparams):
         """Test that bins_to_return is set from output_bins, not dim."""
-        wrapper = BorzoiWrapper(
+        _wrapper = BorzoiWrapper(
             output_heads={"head": 100},
             dim=16384,
             input_length=524288,
