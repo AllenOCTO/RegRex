@@ -1,0 +1,39 @@
+# Model Zoo Registry
+#
+# Each top-level key is the model name used by `load_model("name")`.
+#
+# Required fields:
+#   description  – short summary (shown by list_models())
+#   architecture – "enformer" or "dilated_cnn"
+#   source       – "huggingface" or "s3"
+#   path         – full URI to the checkpoint or HuggingFace model id
+#                  (e.g. "EleutherAI/enformer-official-rough" or
+#                  "s3://enhancer-designer-models/enformer/basal-ganglia/checkpoint.ckpt")
+
+enformer-pretrained:
+  description: |
+    Pretrained Enformer from DeepMind (https://doi.org/10.1038/s41592-021-01252-x)
+    ported to Pytorch https://huggingface.co/EleutherAI/enformer-official-rough
+  architecture: enformer
+  source: huggingface
+  path: "EleutherAI/enformer-official-rough"
+
+BG-human-enformer:
+  description: "Enformer retrained on human Basal Ganglia data."
+  architecture: enformer
+  source: s3
+  path: "s3://nautilex-ed/models/basal_ganglia/human_enformer_epoch_23.ckpt"
+
+BG-human-dilatedCNN:
+  description: |
+    Dilated CNN trained on human Basal Ganglia data. Published in https://doi.org/10.64898/2025.12.15.694496
+  architecture: dilated_cnn
+  source: s3
+  path: "s3://nautilex-ed/models/basal_ganglia/human_dilatedCNN_epoch_12.ckpt"
+
+BG-macaque-dilatedCNN:
+  description: |
+    Dilated CNN trained on macaque Basal Ganglia data. Published in https://doi.org/10.64898/2025.12.15.694496
+  architecture: dilated_cnn
+  source: s3
+  path: "s3://nautilex-ed/models/basal_ganglia/macaque_dilatedCNN_epoch_11.ckpt"
