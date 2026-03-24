@@ -223,6 +223,11 @@ hyper_parameters = {
     "optimizer_config": {"_target_": "torch.optim.Adam", "lr": 1e-4},
     "scheduler_config": {"_target_": "torch.optim.lr_scheduler.ConstantLR", "factor": 1.0},
     "loss_fn_config": {"_target_": "torch.nn.MSELoss"},
+    "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget"}],
+    "val_metrics_config": [
+        {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
+        {"_target_": "enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget"},
+    ],
     "learning_rate": 1e-4,
 }
 
