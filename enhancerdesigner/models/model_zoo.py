@@ -26,11 +26,11 @@ The train/finetune/inference entrypoints use a separate Hydra-based loading
 path (``hydra.utils.instantiate(cfg.model)`` with configs under ``conf/model/``).
 """
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-import torch
 import yaml
 
+from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -46,14 +46,31 @@ _REQUIRED_FIELDS = {"description", "architecture", "source", "path"}
 
 
 def _load_registry(path: Path | None = None) -> dict[str, dict]:
-    """Read the YAML model registry and validate entries."""
+    """Read the YAML model registry and validate entries.
+
+    Raises
+    ------
+    ValueError
+        If the registry file is empty, not a mapping, or any model entry is
+        not a mapping or is missing required fields.
+    """
     path = path or REGISTRY_PATH
     with open(path) as f:
-        registry: dict[str, dict] = yaml.safe_load(f)
-    for name, entry in registry.items():
+        raw_registry = yaml.safe_load(f)
+    if raw_registry is None:
+        raise ValueError(f"Model registry {path} is empty.")
+    if not isinstance(raw_registry, dict):
+        raise ValueError(
+            f"Model registry {path} must be a mapping from names to entries, got {type(raw_registry).__name__}."
+        )
+    registry: dict[str, dict] = {}
+    for name, entry in raw_registry.items():
+        if not isinstance(entry, dict):
+            raise ValueError(f"Model '{name}' in {path} must be a mapping, got {type(entry).__name__}.")
         missing = _REQUIRED_FIELDS - set(entry)
         if missing:
             raise ValueError(f"Model '{name}' in {path} is missing fields: {missing}")
+        registry[name] = entry
     return registry
 
 
@@ -73,7 +90,7 @@ def load_model(
     cache_dir: str | Path | None = None,
     registry_path: Path | None = None,
     s3_kwargs: dict | None = None,
-) -> torch.nn.Module:
+) -> BaseModel:
     """Load a model from the zoo by name.
 
     Parameters
@@ -88,13 +105,13 @@ def load_model(
     registry_path
         Override the default YAML registry file.
     s3_kwargs
-        Extra keyword arguments forwarded to ``s3fs.S3FileSystem``.
+        Extra keyword arguments forwarded to ``boto3.client("s3", ...)``.
         Useful for passing credentials, e.g.
-        ``{"key": "...", "secret": "..."}``.
+        ``{"aws_access_key_id": "...", "aws_secret_access_key": "..."}``.
 
     Returns
     -------
-    torch.nn.Module in eval mode.
+    BaseModel in eval mode.
     """
     registry = _load_registry(registry_path)
 
@@ -108,23 +125,29 @@ def load_model(
     path = entry["path"]
 
     if source == "huggingface":
-        return _load_from_huggingface(architecture, path)
+        model = _load_from_huggingface(architecture, path)
 
-    if source == "s3":
+    elif source == "s3":
         local_path = _download_from_s3(
             path,
             cache_dir=Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR,
             s3_kwargs=s3_kwargs,
         )
-        return _load_from_checkpoint(architecture, local_path, device)
+        model = _load_from_checkpoint(architecture, local_path, device)
 
-    raise ValueError(f"Unsupported source '{source}' for model '{name}'")
+    else:
+        raise ValueError(f"Unsupported source '{source}' for model '{name}'")
+
+    model.eval()
+    if device is not None:
+        model.to(device)
+    return model
 
 
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
-def _load_from_huggingface(architecture: str, model_name: str) -> torch.nn.Module:
+def _load_from_huggingface(architecture: str, model_name: str) -> BaseModel:
     """Load a model from HuggingFace."""
     if architecture == "enformer":
         from enhancerdesigner.models.enformer import EnformerWrapper
@@ -140,7 +163,7 @@ def _load_from_checkpoint(
     architecture: str,
     checkpoint_path: Path,
     device: str | None,
-) -> torch.nn.Module:
+) -> BaseModel:
     """Load a model from a local Lightning checkpoint."""
     if architecture == "enformer":
         from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
@@ -175,16 +198,31 @@ def _download_from_s3(
         ``{"aws_access_key_id": "...", "aws_secret_access_key": "..."}``.
 
     Returns the local ``Path`` to the cached file.
+
+    Raises
+    ------
+    ValueError
+        If *s3_path* is not a valid ``s3://bucket/key`` URI or the derived
+        key would escape *cache_dir*.
     """
     import boto3
 
-    # Derive bucket and key from the S3 URI.
-    # e.g. "s3://bucket/enformer/bg/ckpt.ckpt"
-    without_scheme = s3_path.split("//", 1)[1]  # "bucket/path/to/file"
-    parts = without_scheme.split("/", 1)
-    bucket = parts[0]
-    key = parts[1]
-    local_path = cache_dir / key
+    if not s3_path.startswith("s3://"):
+        raise ValueError(f"S3 path must start with 's3://', got: {s3_path!r}")
+
+    without_scheme = s3_path[5:]  # strip "s3://"
+    if "/" not in without_scheme:
+        raise ValueError(f"S3 path must include a key after the bucket: {s3_path!r}")
+
+    bucket, key = without_scheme.split("/", 1)
+    if not bucket or not key:
+        raise ValueError(f"S3 path must include a non-empty bucket and key: {s3_path!r}")
+
+    # Normalize the key to prevent path traversal (e.g. ".." segments).
+    safe_key = PurePosixPath(key).as_posix()
+    local_path = (cache_dir / safe_key).resolve()
+    if not local_path.is_relative_to(cache_dir.resolve()):
+        raise ValueError(f"Derived local path {local_path} escapes cache directory {cache_dir}.")
 
     if local_path.exists():
         logger.info(f"Using cached checkpoint: {local_path}")

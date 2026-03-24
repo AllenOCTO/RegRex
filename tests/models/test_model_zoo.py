@@ -58,6 +58,24 @@ class TestLoadRegistry:
         with pytest.raises(ValueError, match="missing fields"):
             _load_registry(bad)
 
+    def test_empty_registry_raises(self, tmp_path):
+        empty = tmp_path / "empty.yaml"
+        empty.write_text("")
+        with pytest.raises(ValueError, match="empty"):
+            _load_registry(empty)
+
+    def test_non_mapping_registry_raises(self, tmp_path):
+        bad = tmp_path / "list.yaml"
+        bad.write_text(yaml.dump(["a", "b"]))
+        with pytest.raises(ValueError, match="must be a mapping"):
+            _load_registry(bad)
+
+    def test_null_entry_raises(self, tmp_path):
+        bad = tmp_path / "null_entry.yaml"
+        bad.write_text("broken:\n")
+        with pytest.raises(ValueError, match="must be a mapping"):
+            _load_registry(bad)
+
 
 class TestListModels:
     """Tests for list_models()."""
@@ -185,6 +203,18 @@ class TestDownloadFromS3:
             aws_secret_access_key="SECRET",
         )
 
+    def test_invalid_s3_path_no_scheme(self, tmp_path):
+        with pytest.raises(ValueError, match="must start with 's3://'"):
+            _download_from_s3("https://bucket/key", cache_dir=tmp_path)
+
+    def test_invalid_s3_path_no_key(self, tmp_path):
+        with pytest.raises(ValueError, match="must include a key"):
+            _download_from_s3("s3://bucket", cache_dir=tmp_path)
+
+    def test_path_traversal_rejected(self, tmp_path):
+        with pytest.raises(ValueError, match="escapes cache directory"):
+            _download_from_s3("s3://bucket/../../etc/passwd", cache_dir=tmp_path)
+
 
 class TestLoadFromHuggingFace:
     """Tests for the HuggingFace loader helper."""
@@ -201,13 +231,13 @@ class TestLoadFromCheckpoint:
         with pytest.raises(ValueError, match="Checkpoint loading not supported"):
             _load_from_checkpoint("unknown_arch", Path("/fake.ckpt"), None)
 
-    @patch("enhancerdesigner.models.model_zoo.load_enformer_from_lightning_checkpoint")
+    @patch("enhancerdesigner.models.enformer.load_enformer_from_lightning_checkpoint")
     def test_enformer_dispatches_correctly(self, mock_loader):
         mock_loader.return_value = MagicMock(spec=nn.Module)
         _load_from_checkpoint("enformer", Path("/fake.ckpt"), "cpu")
         mock_loader.assert_called_once_with(Path("/fake.ckpt"), map_location="cpu")
 
-    @patch("enhancerdesigner.models.model_zoo.load_dilated_cnn_from_lightning_checkpoint")
+    @patch("enhancerdesigner.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint")
     def test_dilated_cnn_dispatches_correctly(self, mock_loader):
         mock_loader.return_value = MagicMock(spec=nn.Module)
         _load_from_checkpoint("dilated_cnn", Path("/fake.ckpt"), "cuda:0")
