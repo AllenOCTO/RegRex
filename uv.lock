@@ -518,7 +518,7 @@ css = [
 [[package]]
 name = "borzoi-pytorch"
 version = "0.4.4"
-source = { registry = "https://pypi.org/simple" }
+source = { editable = "../../borzoi-pytorch" }
 dependencies = [
     { name = "einops" },
     { name = "intervaltree" },
@@ -527,9 +527,17 @@ dependencies = [
     { name = "torch" },
     { name = "transformers" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/16/e5/9b0458b7e5b2c341b626aa2ed885074a64abfd2e8122591bf015469baef1/borzoi-pytorch-0.4.4.tar.gz", hash = "sha256:9695f691c7129191bf70dde617ee23119faeaddb76c18e4afe2a93690473f8bb", size = 196368, upload-time = "2025-09-09T09:52:39.987Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c4/9f/3166d9391a4a6924268588a6e346d72e7b52989b09cd31abf3e1fb59a088/borzoi_pytorch-0.4.4-py3-none-any.whl", hash = "sha256:3e8e393cac0d1677550e6a280b9cbb22c30577513bfd4ca2f1013b6382acdaf5", size = 201210, upload-time = "2025-09-09T09:52:38.524Z" },
+
+[package.metadata]
+requires-dist = [
+    { name = "einops", specifier = ">=0.5" },
+    { name = "flash-attn", marker = "extra == 'flash'", specifier = ">=2.6.3" },
+    { name = "intervaltree", specifier = "~=3.1.0" },
+    { name = "jupyter", marker = "extra == 'dev'", specifier = ">=1.0.0" },
+    { name = "numpy", specifier = ">=1.14.2" },
+    { name = "pandas" },
+    { name = "torch", specifier = ">=2.1.0" },
+    { name = "transformers", specifier = ">=4.34.1,<4.51.0" },
 ]
 
 [[package]]
@@ -1208,7 +1216,7 @@ notebooks = [
 requires-dist = [
     { name = "alphagenome", git = "https://github.com/google-deepmind/alphagenome.git" },
     { name = "biopython", specifier = ">=1.86" },
-    { name = "borzoi-pytorch", specifier = ">=0.4.4" },
+    { name = "borzoi-pytorch", editable = "../../borzoi-pytorch" },
     { name = "coloredlogs", specifier = ">=15.0.1" },
     { name = "deprecated", specifier = ">=1.3.1" },
     { name = "enformer-pytorch", specifier = ">=0.8.11" },

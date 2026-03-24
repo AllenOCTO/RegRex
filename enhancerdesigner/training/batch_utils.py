@@ -48,16 +48,23 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
         bin_mask = seq_mask.unsqueeze(-1).expand(B, n_bins, n_channels)
         return bin_mask
 
-    # Pool mask to bin level using adaptive pooling.
-    # This handles: binned models (L/bin_size → n_bins), GAP models
-    # (n_bins=1, bin_size=1), and cases where L is not perfectly divisible.
-    import torch.nn.functional as F
-
-    # Reshape to [B, 1, L] for adaptive pooling
-    seq_mask_pooled = F.adaptive_avg_pool1d(seq_mask.unsqueeze(1), n_bins)  # [B, 1, n_bins]
-
-    # Bin is valid if all positions in it are valid (to be conservative)
-    bin_mask = (seq_mask_pooled.squeeze(1) > 0.99).float()  # [B, n_bins]
+    # Pool mask to bin level
+    # When L is exactly divisible by n_bins, use reshape for efficiency and numerical stability
+    # Otherwise, fall back to adaptive pooling
+    if L % n_bins == 0:
+        # Exact division: reshape and take mean
+        bin_width = L // n_bins
+        # Reshape [B, L] -> [B, n_bins, bin_width] and take mean over bin_width
+        seq_mask_reshaped = seq_mask.view(B, n_bins, bin_width)
+        # Bin is valid if all positions in it are valid (to be conservative)
+        bin_mask = (seq_mask_reshaped.mean(dim=2) > 0.99).float()  # [B, n_bins]
+    else:
+        # Non-exact division: use adaptive pooling
+        import torch.nn.functional as F
+        # Reshape to [B, 1, L] for adaptive pooling
+        seq_mask_pooled = F.adaptive_avg_pool1d(seq_mask.unsqueeze(1), n_bins)  # [B, 1, n_bins]
+        # Bin is valid if all positions in it are valid (to be conservative)
+        bin_mask = (seq_mask_pooled.squeeze(1) > 0.99).float()  # [B, n_bins]
 
     # Expand to [B, n_bins, n_channels]
     bin_mask = bin_mask.unsqueeze(-1).expand(B, n_bins, n_channels)
@@ -79,16 +86,23 @@ def process_single_batch(
     target = batch["target"].to(device, non_blocking=True)  # B, bins, C
 
     output = model(seq)  # B, bins, C
+    
+    # Debug logging
+    logger.debug(f"Output shape after model forward: {output.shape}")
+    logger.debug(f"Target shape before cropping: {target.shape}")
+    logger.debug(f"Model attributes - bin_size: {getattr(model, 'bin_size', 'NOT FOUND')}, output_bins: {getattr(model, 'output_bins', 'NOT FOUND')}")
 
     # Center crop target if needed FIRST
     if output.size(1) < target.size(1):
         target = center_crop_target(target=target, mask=None, output_length=output.size(1))[0]
+        logger.debug(f"Target shape after cropping: {target.shape}")
 
     # Get bin_size from model if available, default to 128
     bin_size = getattr(model, "bin_size", 128)
 
     # Create bin-level mask from sequence padding (now with correct output size)
     mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2), bin_size)
+    logger.debug(f"Mask shape: {mask.shape}, created with n_bins={output.size(1)}, n_channels={output.size(2)}, bin_size={bin_size}")
 
     # Apply mask to exclude padded regions from loss
     mask = mask.bool()
