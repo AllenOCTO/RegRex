@@ -69,7 +69,9 @@ def _load_registry(path: Path | None = None) -> dict[str, dict]:
             raise ValueError(f"Model '{name}' in {path} must be a mapping, got {type(entry).__name__}.")
         missing = _REQUIRED_FIELDS - set(entry)
         if missing:
-            raise ValueError(f"Model '{name}' in {path} is missing fields: {missing}")
+            msg = f"Model '{name}' in {path} is missing fields: {missing}"
+            logger.error(msg)
+            raise ValueError(msg)
         registry[name] = entry
     return registry
 
@@ -136,7 +138,9 @@ def load_model(
         model = _load_from_checkpoint(architecture, local_path, device)
 
     else:
-        raise ValueError(f"Unsupported source '{source}' for model '{name}'")
+        msg = f"Unsupported source '{source}' for model '{name}' in registry."
+        logger.error(msg)
+        raise ValueError(msg)
 
     model.eval()
     if device is not None:
@@ -208,21 +212,29 @@ def _download_from_s3(
     import boto3
 
     if not s3_path.startswith("s3://"):
-        raise ValueError(f"S3 path must start with 's3://', got: {s3_path!r}")
+        msg = f"S3 path must start with 's3://', got: {s3_path!r}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     without_scheme = s3_path[5:]  # strip "s3://"
     if "/" not in without_scheme:
-        raise ValueError(f"S3 path must include a key after the bucket: {s3_path!r}")
+        msg = f"S3 path must include a key after the bucket: {s3_path!r}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     bucket, key = without_scheme.split("/", 1)
     if not bucket or not key:
-        raise ValueError(f"S3 path must include a non-empty bucket and key: {s3_path!r}")
+        msg = f"S3 path must include a non-empty bucket and key: {s3_path!r}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     # Normalize the key to prevent path traversal (e.g. ".." segments).
     safe_key = PurePosixPath(key).as_posix()
     local_path = (cache_dir / safe_key).resolve()
     if not local_path.is_relative_to(cache_dir.resolve()):
-        raise ValueError(f"Derived local path {local_path} escapes cache directory {cache_dir}.")
+        msg = f"Derived local path {local_path} escapes cache directory {cache_dir}."
+        logger.error(msg)
+        raise ValueError(msg)
 
     if local_path.exists():
         logger.info(f"Using cached checkpoint: {local_path}")
