@@ -189,6 +189,7 @@ Quick test with the toy dataset (Enformer):
 
 ```bash
 uv run python enhancerdesigner/train.py \
+    model=enformer \
     data=single_species_toy \
     trainer.max_epochs=5 \
     scheduler=linear_warmup_linear_decay \
