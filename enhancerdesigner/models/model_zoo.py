@@ -27,6 +27,7 @@ path (``hydra.utils.instantiate(cfg.model)`` with configs under ``conf/model/``)
 """
 
 from pathlib import Path, PurePosixPath
+from typing import cast
 
 import yaml
 
@@ -172,7 +173,9 @@ def _load_from_checkpoint(
     if architecture == "enformer":
         from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
 
-        return load_enformer_from_lightning_checkpoint(checkpoint_path, map_location=device)
+        # load_enformer_from_lightning_checkpoint is typed -> nn.Module because it
+        # can also return HeadAdapterWrapper; zoo entries are always BaseModel.
+        return cast(BaseModel, load_enformer_from_lightning_checkpoint(checkpoint_path, map_location=device))
 
     if architecture == "dilated_cnn":
         from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
