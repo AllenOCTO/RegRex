@@ -11,10 +11,10 @@
 #
 # You can override track_targets on the command line to design for any
 # combination of Enformer's 5313 human output tracks:
-#   "++generator.target_config.track_targets={DNASE\:K562__ENCFF413AHU: 4.0}"
+#   "++generator.target_configs.track_targets={DNASE\:K562__ENCFF413AHU: 4.0}"
 
 _target_: enhancerdesigner.generating.generator.LedidiGenerator
-target_config:
+target_configs:
   track_targets:
     "DNASE:HepG2__ENCFF136DBS": 4.0    # maximize DNASE in HepG2
     "DNASE:HCT116__ENCFF169PCK": 0.0   # minimize DNASE in HCT116
