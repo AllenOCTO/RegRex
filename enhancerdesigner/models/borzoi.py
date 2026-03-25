@@ -515,8 +515,8 @@ def load_borzoi_from_lightning_checkpoint(
 
     # Propagate metadata from the Lightning module to the model when missing.
     if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
-        propagated_names: list[str] | dict[str, list[str]] = getattr(lightning_module, "target_names")
-        setattr(model, "target_names", propagated_names)
+        propagated_names: list[str] | dict[str, list[str]] = lightning_module.target_names  # type: ignore[assignment]
+        model.target_names = propagated_names  # type: ignore[misc]
         target_count = len(propagated_names)
         logger.info(f"  Propagated target_names ({target_count} tracks) to model")
 
@@ -525,9 +525,9 @@ def load_borzoi_from_lightning_checkpoint(
         input_length = model_config.get("input_length", BORZOI_DEFAULT_INPUT_LENGTH)
         bin_size = model_config.get("bin_size", BORZOI_DEFAULT_BIN_SIZE)
         output_bins = model_config.get("output_bins", BORZOI_DEFAULT_OUTPUT_BINS)
-        setattr(model, "input_length", input_length)
-        setattr(model, "bin_size", bin_size)
-        setattr(model, "output_bins", output_bins)
+        model.input_length = input_length  # type: ignore[misc]
+        model.bin_size = bin_size  # type: ignore[misc]
+        model.output_bins = output_bins  # type: ignore[misc]
         logger.info(
             f"  Set model specs from checkpoint (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})"
         )

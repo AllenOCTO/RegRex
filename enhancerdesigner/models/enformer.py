@@ -588,8 +588,8 @@ def load_enformer_from_lightning_checkpoint(
     # HeadAdapterWrapper (third-party) that doesn't carry target_names or
     # model spec attributes, but the Lightning module stores them.
     if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
-        propagated_names: list[str] | dict[str, list[str]] = getattr(lightning_module, "target_names")
-        setattr(model, "target_names", propagated_names)
+        propagated_names: list[str] | dict[str, list[str]] = lightning_module.target_names  # type: ignore[assignment]
+        model.target_names = propagated_names  # type: ignore[misc]
         logger.info(f"  Propagated target_names ({len(propagated_names)} tracks) to model")
 
     if not hasattr(model, "input_length"):
@@ -597,9 +597,9 @@ def load_enformer_from_lightning_checkpoint(
         input_length = model_config.get("input_length", ENFORMER_DEFAULT_INPUT_LENGTH)
         bin_size = model_config.get("bin_size", ENFORMER_DEFAULT_BIN_SIZE)
         output_bins = model_config.get("output_bins", ENFORMER_DEFAULT_OUTPUT_BINS)
-        setattr(model, "input_length", input_length)
-        setattr(model, "bin_size", bin_size)
-        setattr(model, "output_bins", output_bins)
+        model.input_length = input_length  # type: ignore[misc]
+        model.bin_size = bin_size  # type: ignore[misc]
+        model.output_bins = output_bins  # type: ignore[misc]
         logger.info(
             f"  Set model specs from checkpoint (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})"
         )
