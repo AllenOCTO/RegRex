@@ -6,4 +6,3 @@ targets_dir: null  # Use default data directory
 input_length: 524288  # Input sequence length in base pairs
 bin_size: 32          # Base pairs per output bin
 output_bins: 16384     # Number of output bins
-dim: 1536      # Model dimension (hidden size)

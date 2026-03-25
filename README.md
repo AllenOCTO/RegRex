@@ -164,7 +164,7 @@ list_models()
 | Name | Architecture | Description |
 |---|---|---|
 | `enformer-pretrained` | Enformer | Pretrained Enformer from [DeepMind](https://doi.org/10.1038/s41592-021-01252-x), 5313 human + 1643 mouse tracks |
-| `borzoi-pretrained` | Borzoi | Pretrained Borzoi replicate 0 from [Calico](https://doi.org/10.1038/s41588-024-02053-6), 7611 human + 2608 mouse tracks. Replicates 1-3 also available as `borzoi-pretrained-{1,2,3}` |
+| `borzoi-pretrained` | Borzoi | Pretrained Borzoi replicate 0 from [Calico](https://doi.org/10.1038/s41588-024-02053-6), 7611 human + 2609 mouse tracks. Replicates 1-3 also available as `borzoi-pretrained-{1,2,3}` |
 | `BG-human-enformer` | Enformer | Enformer retrained on human Basal Ganglia data |
 | `BG-human-dilatedCNN` | DilatedCNN | Dilated CNN trained on human Basal Ganglia data |
 | `BG-macaque-dilatedCNN` | DilatedCNN | Dilated CNN trained on macaque Basal Ganglia data |

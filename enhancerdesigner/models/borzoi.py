@@ -1,4 +1,4 @@
-"""Borzoi wrapper for single-species training (Mode 1)."""
+"""Borzoi wrapper."""
 
 from pathlib import Path
 
