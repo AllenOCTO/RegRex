@@ -72,6 +72,7 @@ class BaseLightningModule(L.LightningModule):
         learning_rate: float,
         train_metrics_config: list[dict],
         val_metrics_config: list[dict],
+        finetuning_config: dict | None = None,
     ):
         super().__init__()
         self.save_hyperparameters()
@@ -80,21 +81,27 @@ class BaseLightningModule(L.LightningModule):
         self.mode = mode
         self.species = species if isinstance(species, (list, ListConfig)) else [species]
 
-        # Build the underlying model via Hydra instantiate.
-        # The model_config must contain _target_ pointing to the factory.
-        # target_names (and species_list for Enformer) are injected as overrides.
-        # _convert_="all" ensures Hydra passes plain Python dicts/lists,
-        # not OmegaConf DictConfig/ListConfig, to the factory function.
-        # _recursive_=False prevents Hydra from eagerly instantiating nested
-        # _target_ dicts (e.g. BatchNorm1d, Dropout configs in DilatedCNN)
-        # before the factory can inject required args like num_features.
-        self.model = hydra.utils.instantiate(
-            model_config,
-            target_names=target_names,
-            species_list=self.species,
-            _convert_="all",
-            _recursive_=False,
-        )
+        # Finetuning mode: load pretrained model, apply adapter, apply freezing
+        if finetuning_config is not None:
+            self.model = self._build_finetuning_model(
+                finetuning_config, target_names, model_config
+            )
+        else:
+            # Training from scratch: build model via Hydra instantiate
+            # The model_config must contain _target_ pointing to the factory.
+            # target_names (and species_list for Enformer) are injected as overrides.
+            # _convert_="all" ensures Hydra passes plain Python dicts/lists,
+            # not OmegaConf DictConfig/ListConfig, to the factory function.
+            # _recursive_=False prevents Hydra from eagerly instantiating nested
+            # _target_ dicts (e.g. BatchNorm1d, Dropout configs in DilatedCNN)
+            # before the factory can inject required args like num_features.
+            self.model = hydra.utils.instantiate(
+                model_config,
+                target_names=target_names,
+                species_list=self.species,
+                _convert_="all",
+                _recursive_=False,
+            )
 
         # Copy configs so Hydra doesn't mutate them later
         self.optimizer_config = copy.deepcopy(optimizer_config)
@@ -116,6 +123,88 @@ class BaseLightningModule(L.LightningModule):
         else:
             self.train_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in train_metrics_config])
             self.val_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in val_metrics_config])
+
+    def _build_finetuning_model(
+        self,
+        finetuning_config: dict,
+        target_names: list[str] | dict[str, list[str]],
+        model_config: dict,
+    ) -> nn.Module:
+        """
+        Build model for finetuning mode.
+        
+        Loads pretrained model, applies adapter, and applies freezing.
+        
+        Args:
+            finetuning_config: Dict with keys:
+                - pretrained_model: config for loading pretrained model
+                - adapter: config for adapter (model_type, num_tracks, etc.)
+                - freezing: config for freezing (freeze_groups or unfreeze_groups)
+            target_names: Target names for the new head
+            model_config: Model config (used as fallback for overrides)
+            
+        Returns:
+            Model ready for finetuning (with adapter and freezing applied)
+        """
+        from enhancerdesigner.models.head_adapters import get_adapter_for_model
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_checkpoint
+        from enhancerdesigner.training.freezing import apply_freezing_config
+        
+        logger.info("Building model for finetuning mode")
+        
+        # 1. Load pretrained model
+        pretrained_config = finetuning_config.get("pretrained_model", {})
+        if not pretrained_config:
+            raise ValueError("finetuning_config must contain 'pretrained_model' section")
+        
+        # Load via checkpoint utils
+        pretrained_model = hydra.utils.instantiate(pretrained_config, _convert_="all")
+        
+        # If the result is not a BaseModel, it might be returned from load_model_from_checkpoint
+        # via Hydra instantiation. In that case, it should already be a model.
+        if not hasattr(pretrained_model, "forward"):
+            raise ValueError(
+                f"Pretrained model loading returned {type(pretrained_model)}, "
+                f"expected a model with forward() method"
+            )
+        
+        logger.info(f"Loaded pretrained model: {type(pretrained_model).__name__}")
+        
+        # 2. Apply adapter
+        adapter_config = finetuning_config.get("adapter", {})
+        if not adapter_config:
+            raise ValueError("finetuning_config must contain 'adapter' section")
+        
+        # Determine number of tracks
+        if isinstance(target_names, dict):
+            # Multi-species: sum across all species
+            num_tracks = sum(len(v) for v in target_names.values())
+        else:
+            num_tracks = len(target_names)
+        
+        model_type = adapter_config.get("model_type", "generic")
+        adapter_kwargs = {k: v for k, v in adapter_config.items() if k != "model_type"}
+        
+        adapted_model = get_adapter_for_model(
+            model=pretrained_model,
+            model_type=model_type,
+            num_tracks=num_tracks,
+            **adapter_kwargs,
+        )
+        
+        # Set target_names on the adapted model for logging
+        adapted_model.target_names = target_names
+        
+        logger.info(f"Applied {model_type} adapter with {num_tracks} output tracks")
+        
+        # 3. Apply freezing
+        freezing_config = finetuning_config.get("freezing")
+        if freezing_config:
+            apply_freezing_config(adapted_model, freezing_config)
+        else:
+            logger.warning("No freezing config provided - all parameters will be trainable")
+        
+        return adapted_model
 
     # ------------------------------------------------------------------
     # Forward

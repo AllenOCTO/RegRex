@@ -1,14 +1,18 @@
 """
 Main finetuning script using PyTorch Lightning and Hydra.
 
-Finetunes pretrained Enformer models on new datasets using HeadAdapterWrapper.
+Finetunes pretrained models on new datasets using the unified BaseLightningModule
+with adapter registry and selective freezing support.
+
+Supports finetuning any model type (Enformer, DilatedCNN, etc.) via config-driven
+adapter selection and named-group freezing.
 """
 
 import hydra
 import lightning as L
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
-from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
+from enhancerdesigner.models.lightning_module import BaseLightningModule
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -52,21 +56,38 @@ def main(cfg: DictConfig):
 
     logger.info(f"Finetuning for {num_tracks} tracks: {target_names[:5]}{'...' if len(target_names) > 5 else ''}")
 
-    # Instantiate finetuning model
-    logger.info("Initializing finetuning module...")
-    logger.info(f"  Pretrained model: {cfg.model.pretrained_model_name}")
-    logger.info(f"  Freeze last N layers: {cfg.model.freeze_n_layers}")
-    logger.info(f"  Use checkpointing: {cfg.model.use_checkpointing}")
-
-    model = EnformerFinetuningModule(
+    # Instantiate unified lightning module with finetuning config
+    logger.info("Initializing model for finetuning...")
+    
+    # Log finetuning configuration
+    if "finetuning" in cfg and cfg.finetuning:
+        logger.info("Finetuning configuration:")
+        if "pretrained_model" in cfg.finetuning:
+            pretrained_cfg = cfg.finetuning.pretrained_model
+            if "model_name" in pretrained_cfg:
+                logger.info(f"  Pretrained model: {pretrained_cfg.model_name}")
+            elif "checkpoint_path" in pretrained_cfg:
+                logger.info(f"  Checkpoint: {pretrained_cfg.checkpoint_path}")
+        if "adapter" in cfg.finetuning:
+            logger.info(f"  Adapter type: {cfg.finetuning.adapter.get('model_type', 'generic')}")
+        if "freezing" in cfg.finetuning:
+            if "freeze_groups" in cfg.finetuning.freezing:
+                logger.info(f"  Freeze groups: {cfg.finetuning.freezing.freeze_groups}")
+            elif "unfreeze_groups" in cfg.finetuning.freezing:
+                logger.info(f"  Unfreeze groups: {cfg.finetuning.freezing.unfreeze_groups}")
+    
+    model = BaseLightningModule(
+        mode=cfg.mode,
+        species=cfg.data.species,
         target_names=target_names,
-        model_config=cfg.model,
+        model_config=cfg.get("model_config", {}),
         optimizer_config=cfg.optimizer,
         scheduler_config=cfg.scheduler,
         loss_fn_config=cfg.loss,
         learning_rate=cfg.learning_rate,
-        mode=cfg.data.mode,
-        species=cfg.data.species,
+        train_metrics_config=cfg.metrics.train_metrics,
+        val_metrics_config=cfg.metrics.val_metrics,
+        finetuning_config=cfg.get("finetuning"),
     )
 
     # Instantiate callbacks

@@ -201,6 +201,23 @@ class DilatedCNN(BaseModel):
     def output_bins(self) -> int:
         return self._output_length
 
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Named groups for selective freezing during finetuning.
+
+        Returns:
+            Dict mapping group names to module path patterns for DilatedCNN:
+            - "backbone": Full convolutional tower (conv_tower)
+            - "conv_blocks": Individual convolutional blocks (conv_tower.conv_blocks)
+            - "head": Output head layers (final_conv, classifier)
+        """
+        return {
+            "backbone": ["conv_tower"],
+            "conv_blocks": ["conv_tower.conv_blocks"],
+            "head": ["final_conv", "classifier"],
+        }
+
     # ------------------------------------------------------------------
     # Forward
     # ------------------------------------------------------------------

@@ -1,0 +1,198 @@
+"""
+Unified checkpoint loading utilities for pretrained models.
+
+Provides a single interface for loading pretrained models from various sources:
+- PyTorch Lightning checkpoints (.ckpt files)
+- HuggingFace model hub
+- Local pretrained weights
+
+All loaders return models implementing the BaseModel interface.
+"""
+
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from enhancerdesigner.models.base import BaseModel
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+
+def load_model_from_lightning_checkpoint(
+    checkpoint_path: str | Path,
+    map_location: str | None = None,
+    **model_overrides: Any,
+) -> BaseModel:
+    """
+    Load a model from a PyTorch Lightning checkpoint.
+    
+    Automatically detects whether the checkpoint contains a finetuned model
+    (EnformerFinetuningModule) or a model trained from scratch (BaseLightningModule),
+    and loads the appropriate underlying model.
+    
+    Args:
+        checkpoint_path: Path to the Lightning .ckpt file
+        map_location: Device to load checkpoint onto (e.g., 'cpu', 'cuda:0')
+        **model_overrides: Override model spec attributes (input_length, bin_size, output_bins)
+        
+    Returns:
+        Model instance implementing BaseModel interface
+        
+    Example:
+        >>> model = load_model_from_lightning_checkpoint("path/to/checkpoint.ckpt")
+        >>> model.eval()
+    """
+    checkpoint_path = Path(checkpoint_path)
+    
+    if not checkpoint_path.exists():
+        raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
+    
+    logger.info(f"Loading Lightning checkpoint: {checkpoint_path}")
+    
+    # Load checkpoint
+    checkpoint = torch.load(str(checkpoint_path), map_location=map_location, weights_only=False)
+    
+    # Determine checkpoint type from hyperparameters
+    hyper_parameters = checkpoint.get("hyper_parameters", {})
+    
+    # Check if it's a finetuned checkpoint (has pretrained_model_name)
+    is_finetuned = "pretrained_model_name" in hyper_parameters.get("model_config", {})
+    
+    if is_finetuned:
+        from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
+        
+        logger.info("Detected finetuned model checkpoint")
+        lightning_module = EnformerFinetuningModule(**hyper_parameters)
+        lightning_module.load_state_dict(checkpoint["state_dict"])
+        model = lightning_module.model
+    else:
+        from enhancerdesigner.models.lightning_module import BaseLightningModule
+        
+        logger.info("Detected training checkpoint")
+        
+        # Ensure model_config has _target_ for Hydra instantiation
+        model_config = hyper_parameters.get("model_config", {})
+        if "_target_" not in model_config:
+            # Try to infer from model type
+            logger.warning("No _target_ in model_config, attempting to infer...")
+            raise ValueError(
+                "Checkpoint model_config missing _target_. Cannot infer model type. "
+                "Use model-specific loading function instead."
+            )
+        
+        lightning_module = BaseLightningModule(**hyper_parameters)
+        lightning_module.load_state_dict(checkpoint["state_dict"])
+        model = lightning_module.model
+    
+    model.eval()
+    
+    # Apply any model spec overrides
+    for key, value in model_overrides.items():
+        if hasattr(model, key):
+            setattr(model, key, value)
+            logger.info(f"  Overrode model.{key} = {value}")
+    
+    # Log model info
+    logger.info(f"Successfully loaded model from Lightning checkpoint")
+    logger.info(f"  Model type: {type(model).__name__}")
+    if hasattr(model, "target_names"):
+        num_tracks = len(model.target_names) if isinstance(model.target_names, list) else sum(
+            len(v) for v in model.target_names.values()
+        )
+        logger.info(f"  Tracks: {num_tracks}")
+    
+    return model
+
+
+def load_model_from_pretrained(
+    model_name: str,
+    source: str = "huggingface",
+    **model_kwargs: Any,
+) -> BaseModel:
+    """
+    Load a pretrained model from an external source.
+    
+    Currently supports:
+    - HuggingFace model hub (for Enformer)
+    
+    Args:
+        model_name: Model identifier (e.g., "EleutherAI/enformer-official-rough")
+        source: Source to load from ("huggingface")
+        **model_kwargs: Additional kwargs passed to model loader
+        
+    Returns:
+        Model instance implementing BaseModel interface
+        
+    Example:
+        >>> model = load_model_from_pretrained(
+        ...     "EleutherAI/enformer-official-rough",
+        ...     source="huggingface"
+        ... )
+    """
+    if source == "huggingface":
+        # Use EnformerWrapper.from_pretrained for HuggingFace Enformer models
+        from enhancerdesigner.models.enformer import EnformerWrapper
+        
+        logger.info(f"Loading pretrained model from HuggingFace: {model_name}")
+        model = EnformerWrapper.from_pretrained(model_name, **model_kwargs)
+        logger.info(f"Successfully loaded {type(model).__name__} from HuggingFace")
+        return model
+    else:
+        raise ValueError(
+            f"Unknown source '{source}'. Supported sources: ['huggingface']"
+        )
+
+
+def load_model_from_checkpoint(
+    checkpoint_path: str | Path | None = None,
+    model_name: str | None = None,
+    source: str = "lightning",
+    map_location: str | None = None,
+    **kwargs: Any,
+) -> BaseModel:
+    """
+    Universal model loading function.
+    
+    Loads a pretrained model from various sources based on arguments provided.
+    
+    Args:
+        checkpoint_path: Path to checkpoint file (for lightning/local sources)
+        model_name: Model identifier (for huggingface source)
+        source: Source type:
+            - "lightning": PyTorch Lightning checkpoint
+            - "huggingface": HuggingFace model hub
+        map_location: Device mapping for loading
+        **kwargs: Additional arguments passed to specific loader
+        
+    Returns:
+        Model instance implementing BaseModel interface
+        
+    Examples:
+        >>> # Load from Lightning checkpoint
+        >>> model = load_model_from_checkpoint(
+        ...     checkpoint_path="path/to/checkpoint.ckpt",
+        ...     source="lightning"
+        ... )
+        
+        >>> # Load from HuggingFace
+        >>> model = load_model_from_checkpoint(
+        ...     model_name="EleutherAI/enformer-official-rough",
+        ...     source="huggingface"
+        ... )
+    """
+    if source == "lightning":
+        if checkpoint_path is None:
+            raise ValueError("checkpoint_path required for source='lightning'")
+        return load_model_from_lightning_checkpoint(
+            checkpoint_path, map_location=map_location, **kwargs
+        )
+    elif source == "huggingface":
+        if model_name is None:
+            raise ValueError("model_name required for source='huggingface'")
+        return load_model_from_pretrained(model_name, source="huggingface", **kwargs)
+    else:
+        raise ValueError(
+            f"Unknown source '{source}'. Supported sources: ['lightning', 'huggingface']"
+        )

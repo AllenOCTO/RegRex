@@ -185,6 +185,25 @@ class EnformerWrapper(BaseModel):
         return self._output_bins
 
     @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Named groups for selective freezing during finetuning.
+
+        Returns:
+            Dict mapping group names to module path patterns for Enformer:
+            - "backbone": Full Enformer model
+            - "conv_tower": Convolutional tower
+            - "transformer": Transformer layers  
+            - "head": Output head layers
+        """
+        return {
+            "backbone": ["model"],
+            "conv_tower": ["model.conv_tower"],
+            "transformer": ["model.transformer"],
+            "head": ["model._heads"],
+        }
+
+    @property
     def receptive_field(self) -> int:
         """
         Receptive field size in base pairs.
