@@ -178,7 +178,7 @@ class EnformerWrapper(BaseModel):
             Dict mapping group names to module path patterns for Enformer:
             - "backbone": Full Enformer model
             - "conv_tower": Convolutional tower
-            - "transformer": Transformer layers  
+            - "transformer": Transformer layers
             - "head": Output head layers
         """
         return {

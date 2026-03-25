@@ -4,16 +4,15 @@ Integration tests for unified finetuning system.
 Tests adapter registry, freezing utilities, and BaseLightningModule finetuning mode.
 """
 
-import pytest
 import torch
 import torch.nn as nn
 
-from enhancerdesigner.models.head_adapters import GenericHeadAdapter, get_adapter_for_model
 from enhancerdesigner.models.base import BaseModel
+from enhancerdesigner.models.head_adapters import GenericHeadAdapter, get_adapter_for_model
 from enhancerdesigner.training.freezing import (
     apply_freezing_config,
-    freeze_named_groups,
     freeze_all_except_groups,
+    freeze_named_groups,
 )
 
 
@@ -105,9 +104,7 @@ class TestAdapterRegistry:
         model = MockModel(num_tracks=10)
 
         # Generic adapter
-        adapter = get_adapter_for_model(
-            model=model, model_type="generic", num_tracks=20, head_attr_name="classifier"
-        )
+        adapter = get_adapter_for_model(model=model, model_type="generic", num_tracks=20, head_attr_name="classifier")
         assert isinstance(adapter, GenericHeadAdapter)
         assert adapter.num_tracks == 20
 

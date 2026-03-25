@@ -31,7 +31,7 @@ logger = setup_logger(__name__)
 def freeze_all_but_last_n_transformer_layers_(model, n: int = 2):
     """
     Freeze all transformer layers except the last n layers in a Borzoi model.
-    
+
     Args:
         model: Borzoi model instance
         n: Number of transformer layers from the end to keep trainable
@@ -39,15 +39,15 @@ def freeze_all_but_last_n_transformer_layers_(model, n: int = 2):
     if not hasattr(model, "_transformer"):
         logger.warning("Model does not have _transformer attribute, skipping layer freezing")
         return
-    
+
     transformer = model._transformer
     if not hasattr(transformer, "layers"):
         logger.warning("Transformer does not have layers attribute, skipping layer freezing")
         return
-    
+
     total_layers = len(transformer.layers)
     freeze_until = max(0, total_layers - n)
-    
+
     # Freeze all layers up to freeze_until
     for i, layer in enumerate(transformer.layers):
         if i < freeze_until:
@@ -56,7 +56,7 @@ def freeze_all_but_last_n_transformer_layers_(model, n: int = 2):
             logger.debug(f"Frozen transformer layer {i}")
         else:
             logger.debug(f"Keeping transformer layer {i} trainable")
-    
+
     logger.info(f"Frozen {freeze_until} out of {total_layers} transformer layers (keeping last {n} trainable)")
 
 

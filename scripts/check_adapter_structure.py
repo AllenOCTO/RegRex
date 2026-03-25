@@ -1,4 +1,5 @@
 """Quick script to check module structure."""
+
 from enhancerdesigner.models.enformer import EnformerWrapper
 from enhancerdesigner.models.head_adapters import get_adapter_for_model
 

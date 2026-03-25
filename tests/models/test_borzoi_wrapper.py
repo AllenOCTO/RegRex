@@ -67,6 +67,7 @@ def mock_borzoi_multi_species():
         mock.return_value = mock_model
         yield mock
 
+
 class TestModelProperties:
     """Test model property accessors."""
 
