@@ -18,10 +18,8 @@ dependencies = [
     "ledidi>=2.1.0",
     "lightning>=2.5.5",
     "logomaker>=0.8.7",
-    "nbformat>=5.10.4",
     "numcodecs>=0.16.3",
     "numpy>=2.3.2",
-    "nvitop>=1.5.2",
     "pandas>=2.3.2",
     "psutil>=7.0.0",
     "pybigwig>=0.3.24",
@@ -47,8 +45,17 @@ package = true
 [tool.hatch.build.targets.wheel]
 packages = ["enhancerdesigner"]
 
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
 [tool.uv.sources]
 alphagenome = { git = "https://github.com/google-deepmind/alphagenome.git" }
+borzoi-pytorch = { git = "https://github.com/alandenadel-aifi/borzoi-pytorch.git", rev = "e15b289"}
+torch = [
+  { index = "pytorch-cu128", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
 
 [dependency-groups]
 dev = [
@@ -67,9 +74,8 @@ dev = [
     "types-psutil>=7.0.0.20251001",
     "nb-clean>=4.0.1",
     "types-pyyaml>=6.0.12.20250915",
-]
-flash-attn = [
-    "flash-attn>=2.8.3",
+    "nvitop>=1.6.2",
+    "nbformat>=5.10.4",
 ]
 notebooks = [
     "ipykernel>=6.30.1",
