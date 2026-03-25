@@ -115,10 +115,10 @@ def load_model_from_pretrained(
     Load a pretrained model from an external source.
     
     Currently supports:
-    - HuggingFace model hub (for Enformer)
+    - HuggingFace model hub (for Enformer and Borzoi)
     
     Args:
-        model_name: Model identifier (e.g., "EleutherAI/enformer-official-rough")
+        model_name: Model identifier (e.g., "EleutherAI/enformer-official-rough", "johahi/borzoi-replicate-0")
         source: Source to load from ("huggingface")
         **model_kwargs: Additional kwargs passed to model loader
         
@@ -126,17 +126,42 @@ def load_model_from_pretrained(
         Model instance implementing BaseModel interface
         
     Example:
+        >>> # Load Enformer
         >>> model = load_model_from_pretrained(
         ...     "EleutherAI/enformer-official-rough",
         ...     source="huggingface"
         ... )
+        >>> # Load Borzoi
+        >>> model = load_model_from_pretrained(
+        ...     "johahi/borzoi-replicate-0",
+        ...     source="huggingface"
+        ... )
     """
     if source == "huggingface":
-        # Use EnformerWrapper.from_pretrained for HuggingFace Enformer models
-        from enhancerdesigner.models.enformer import EnformerWrapper
-        
         logger.info(f"Loading pretrained model from HuggingFace: {model_name}")
-        model = EnformerWrapper.from_pretrained(model_name, **model_kwargs)
+        
+        # Detect model type from name
+        model_name_lower = model_name.lower()
+        if "borzoi" in model_name_lower:
+            from enhancerdesigner.models.borzoi import BorzoiWrapper
+            
+            logger.info("Detected Borzoi model")
+            model = BorzoiWrapper.from_pretrained(model_name, **model_kwargs)
+        elif "enformer" in model_name_lower or "eleuther" in model_name_lower:
+            from enhancerdesigner.models.enformer import EnformerWrapper
+            
+            logger.info("Detected Enformer model")
+            model = EnformerWrapper.from_pretrained(model_name, **model_kwargs)
+        else:
+            # Default to Enformer for backward compatibility
+            from enhancerdesigner.models.enformer import EnformerWrapper
+            
+            logger.warning(
+                f"Could not detect model type from name '{model_name}'. "
+                f"Defaulting to Enformer. Specify 'borzoi' or 'enformer' in the model name."
+            )
+            model = EnformerWrapper.from_pretrained(model_name, **model_kwargs)
+        
         logger.info(f"Successfully loaded {type(model).__name__} from HuggingFace")
         return model
     else:

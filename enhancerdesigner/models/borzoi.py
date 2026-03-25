@@ -149,6 +149,25 @@ class BorzoiWrapper(BaseModel):
         return self._output_bins
 
     @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Named groups for selective freezing during finetuning.
+
+        Returns:
+            Dict mapping group names to module path patterns for Borzoi:
+            - "backbone": Full Borzoi model
+            - "conv_tower": Convolutional tower (trunk)
+            - "transformer": Transformer layers
+            - "head": Output head layers
+        """
+        return {
+            "backbone": ["model"],
+            "conv_tower": ["model._trunk"],
+            "transformer": ["model._transformer"],
+            "head": ["model._heads"],
+        }
+
+    @property
     def receptive_field(self) -> int:
         """
         Receptive field size in base pairs.
@@ -284,6 +303,7 @@ class BorzoiWrapper(BaseModel):
         input_length: int = BORZOI_DEFAULT_INPUT_LENGTH,
         bin_size: int = BORZOI_DEFAULT_BIN_SIZE,
         output_bins: int = BORZOI_DEFAULT_OUTPUT_BINS,
+        **kwargs,
     ):
         """
         Load pretrained Borzoi model with target names from HuggingFace.
@@ -295,6 +315,7 @@ class BorzoiWrapper(BaseModel):
             input_length: Input sequence length in base pairs
             bin_size: Base pairs per output bin
             output_bins: Number of output bins
+            **kwargs: Additional kwargs (ignored, for compatibility)
 
         Returns:
             BorzoiWrapper instance with loaded pretrained weights
@@ -304,6 +325,9 @@ class BorzoiWrapper(BaseModel):
             >>> wrapper.target_names['human']  # List of human target names
             >>> wrapper.target_names['mouse']  # List of mouse target names
         """
+        # Warn about unused kwargs (e.g., use_tf_gamma from Enformer configs)
+        if kwargs:
+            logger.debug(f"Ignoring unused kwargs for Borzoi: {list(kwargs.keys())}")
         # Load pretrained Borzoi
         logger.info(f"Loading pretrained Borzoi model: {model_name}")
         borzoi_model = Borzoi.from_pretrained(model_name)

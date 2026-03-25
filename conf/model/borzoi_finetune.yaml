@@ -1,0 +1,16 @@
+# Finetuning configuration for pretrained Borzoi models
+# Uses BorzoiAdapter to add new prediction heads
+pretrained_model_name: johahi/borzoi-replicate-0
+
+# Number of Transformer layers to keep trainable (from the end)
+# freeze_n_layers: 0 means all layers trainable
+# freeze_n_layers: 2 means freeze all but last 2 layers
+freeze_n_layers: 2
+
+# Enable gradient checkpointing to save memory during training
+use_checkpointing: true
+
+# Freeze the entire backbone (conv tower + transformer)
+# If True, only the new head will be trainable (plus last n transformer layers if freeze_n_layers > 0)
+# If False, the entire model will be trainable
+freeze_backbone: true

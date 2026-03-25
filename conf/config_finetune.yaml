@@ -43,12 +43,15 @@ finetuning:
   adapter:
     model_type: enformer  # Use EnformerAdapter (wraps HeadAdapterWrapper)
     post_transformer_embed: false  # Use embeddings after final pointwise block
+    # For Borzoi: species is auto-selected (prefers "human", then first available)
     # num_tracks is inferred from data.target_names
   
   # 3. Freezing configuration
   freezing:
-    freeze_groups: [backbone, conv_tower]  # Freeze backbone and conv layers
-    # OR use unfreeze_groups: [head] to keep only head trainable
+    unfreeze_groups: [head]  # Keep only the new head trainable, freeze everything else
+    # For more control, use freeze_groups instead:
+    #   - Enformer: freeze_groups: [backbone, conv_tower]
+    #   - Borzoi: freeze_groups: [conv_tower, transformer]
 
 # Model config (unused in finetuning, kept for compatibility)
 model_config: {}
