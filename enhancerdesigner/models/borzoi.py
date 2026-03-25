@@ -18,7 +18,7 @@ logger = setup_logger(__name__)
 BORZOI_DEFAULT_INPUT_LENGTH: int = 524_288
 BORZOI_DEFAULT_BIN_SIZE: int = 32
 BORZOI_DEFAULT_OUTPUT_BINS: int = 16_384  # This is 524288 // 32, matching the original Borzoi architecture
-BORZOI_DEFAULT_dim: int = 1536  # This is the default model dimension used in the original Borzoi architecture
+BORZOI_DEFAULT_DIM: int = 1536  # This is the default model dimension used in the original Borzoi architecture
 
 
 class BorzoiWrapper(BaseModel):
@@ -38,19 +38,17 @@ class BorzoiWrapper(BaseModel):
         attn_dropout: float = 0.05,
         pos_dropout: float = 0.01,
         use_checkpointing: bool = False,
-        input_length: int | None = None,
+        input_length: int = BORZOI_DEFAULT_INPUT_LENGTH,
         bin_size: int = BORZOI_DEFAULT_BIN_SIZE,
         output_bins: int = BORZOI_DEFAULT_OUTPUT_BINS,
-        dim: int = BORZOI_DEFAULT_dim,
+        dim: int = BORZOI_DEFAULT_DIM,
         **borzoi_kwargs,
     ):
         super().__init__()
 
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
-        self._target_names: dict[str, list[str]] | list[str] | None = (
-            None  # to be set via property or target_names setter
-        )
+        self._target_names: dict[str, list[str]] | list[str] = []  # set via target_names setter
 
         self._input_length = input_length
         self._bin_size = bin_size
@@ -291,7 +289,7 @@ class BorzoiWrapper(BaseModel):
         Load pretrained Borzoi model with target names from HuggingFace.
 
         Args:
-            model_name: HuggingFace model identifier (default: calico/borzoi-pytorch)
+            model_name: HuggingFace model identifier (default: johahi/borzoi-replicate-0)
             targets_dir: Directory containing targets_human.txt and targets_mouse.txt.
                         If None, assumes data/ directory in repository root.
             input_length: Input sequence length in base pairs

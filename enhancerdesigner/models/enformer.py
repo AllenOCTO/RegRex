@@ -17,7 +17,7 @@ logger = setup_logger(__name__)
 ENFORMER_DEFAULT_INPUT_LENGTH: int = 196_608
 ENFORMER_DEFAULT_BIN_SIZE: int = 128
 ENFORMER_DEFAULT_OUTPUT_BINS: int = 896
-ENFORMER_DEFAULT_dim: int = 1536
+ENFORMER_DEFAULT_DIM: int = 1536
 
 
 def load_pretrained_target_names(filepath: str | Path) -> list[str]:
@@ -81,16 +81,14 @@ class EnformerWrapper(BaseModel):
         input_length: int = ENFORMER_DEFAULT_INPUT_LENGTH,
         bin_size: int = ENFORMER_DEFAULT_BIN_SIZE,
         output_bins: int = ENFORMER_DEFAULT_OUTPUT_BINS,
-        dim: int = ENFORMER_DEFAULT_dim,
+        dim: int = ENFORMER_DEFAULT_DIM,
         **enformer_kwargs,
     ):
         super().__init__()
 
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
-        self._target_names: dict[str, list[str]] | list[str] | None = (
-            None  # to be set via property or target_names setter
-        )
+        self._target_names: dict[str, list[str]] | list[str] = []  # set via target_names setter
 
         self._input_length = input_length
         self._bin_size = bin_size
