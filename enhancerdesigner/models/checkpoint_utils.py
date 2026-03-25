@@ -64,9 +64,9 @@ def load_model_from_lightning_checkpoint(
         from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
 
         logger.info("Detected finetuned model checkpoint")
-        lightning_module = EnformerFinetuningModule(**hyper_parameters)
-        lightning_module.load_state_dict(checkpoint["state_dict"])
-        model = lightning_module.model
+        ft_module = EnformerFinetuningModule(**hyper_parameters)
+        ft_module.load_state_dict(checkpoint["state_dict"])
+        model = ft_module.model
     else:
         from enhancerdesigner.models.lightning_module import BaseLightningModule
 
@@ -82,9 +82,9 @@ def load_model_from_lightning_checkpoint(
                 "Use model-specific loading function instead."
             )
 
-        lightning_module = BaseLightningModule(**hyper_parameters)
-        lightning_module.load_state_dict(checkpoint["state_dict"])
-        model = lightning_module.model
+        train_module = BaseLightningModule(**hyper_parameters)
+        train_module.load_state_dict(checkpoint["state_dict"])
+        model = train_module.model
 
     model.eval()
 

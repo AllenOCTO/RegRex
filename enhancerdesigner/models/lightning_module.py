@@ -41,6 +41,7 @@ import torch.nn as nn
 from omegaconf import ListConfig
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
+from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.training.batch_utils import (
     process_multi_batch,
     process_single_batch,
@@ -83,7 +84,7 @@ class BaseLightningModule(L.LightningModule):
 
         # Finetuning mode: load pretrained model, apply adapter, apply freezing
         if finetuning_config is not None:
-            self.model = self._build_finetuning_model(finetuning_config, target_names, model_config)
+            self.model: BaseModel = self._build_finetuning_model(finetuning_config, target_names, model_config)
         else:
             # Training from scratch: build model via Hydra instantiate
             # The model_config must contain _target_ pointing to the factory.
@@ -127,7 +128,7 @@ class BaseLightningModule(L.LightningModule):
         finetuning_config: dict,
         target_names: list[str] | dict[str, list[str]],
         model_config: dict,
-    ) -> nn.Module:
+    ) -> BaseModel:
         """
         Build model for finetuning mode.
 
@@ -200,7 +201,7 @@ class BaseLightningModule(L.LightningModule):
         else:
             logger.warning("No freezing config provided - all parameters will be trainable")
 
-        return adapted_model
+        return cast(BaseModel, adapted_model)
 
     # ------------------------------------------------------------------
     # Forward
@@ -300,9 +301,10 @@ class BaseLightningModule(L.LightningModule):
 
     def _target_names_for_species(self, sp: str) -> list[str]:
         """Return target names for *sp*, handling both dict and list formats."""
-        if isinstance(self.model.target_names, dict):
-            return self.model.target_names[sp]
-        return self.model.target_names
+        names = self.model.target_names
+        if isinstance(names, dict):
+            return names[sp]
+        return names
 
     def _multi_species_step(self, batch, prefix: str):
         losses, outputs, targets, masks = process_multi_batch(
@@ -439,7 +441,7 @@ class BaseLightningModule(L.LightningModule):
         (e.g. ``val__corr__human__track1``).
         """
         if self.mode == "single-species":
-            self._compute_and_log_metrics(self.val_metrics, self.model.target_names, prefix="val")
+            self._compute_and_log_metrics(self.val_metrics, cast(list[str], self.model.target_names), prefix="val")
         else:
             for sp in self.species:
                 names = self._target_names_for_species(sp)

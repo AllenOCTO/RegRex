@@ -356,9 +356,9 @@ def load_dilated_cnn_from_lightning_checkpoint(
     logger.info("Loaded DilatedCNN from Lightning checkpoint")
     logger.info(f"  Model type: {type(model).__name__}")
     if hasattr(model, "target_names"):
-        logger.info(f"  Tracks: {len(model.target_names)}")
+        logger.info(f"  Tracks: {len(cast(list, model.target_names))}")
 
-    return model
+    return cast("DilatedCNN", model)
 
 
 def create_dilated_cnn(
