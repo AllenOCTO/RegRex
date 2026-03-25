@@ -713,3 +713,157 @@ class TestProcessFinetuneBatch:
         assert target.shape == (2, 896, 5)
         assert mask.shape == (2, 896, 5)
         assert_valid_loss(loss)
+
+
+class TestCreateBinMask:
+    """Test create_bin_mask_from_sequence function, especially the reshape optimization."""
+
+    def test_exact_division_uses_reshape(self):
+        """Test that exact division (L % n_bins == 0) uses efficient reshape."""
+        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+
+        # 524288 / 16384 = 32 (exact division)
+        seq = torch.randint(0, 4, (2, 524288))
+        n_bins = 16384
+        n_channels = 41
+        bin_size = 32
+
+        mask = create_bin_mask_from_sequence(seq, n_bins, n_channels, bin_size)
+
+        assert mask.shape == (2, 16384, 41)
+        assert mask.dtype == torch.float32
+        # All positions should be valid (no padding)
+        assert torch.all(mask == 1.0)
+
+    def test_exact_division_with_padding(self):
+        """Test reshape path with actual padding (-1 values)."""
+        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+
+        # Create sequence with padding at the end
+        seq = torch.randint(0, 4, (2, 1024))
+        seq[:, 512:] = -1  # Second half is padding
+
+        n_bins = 32  # 1024 / 32 = 32 (exact)
+        n_channels = 10
+        bin_size = 32
+
+        mask = create_bin_mask_from_sequence(seq, n_bins, n_channels, bin_size)
+
+        assert mask.shape == (2, 32, 10)
+        # First 16 bins should be valid (512 bp / 32 = 16 bins)
+        assert torch.all(mask[:, :16, :] == 1.0)
+        # Last 16 bins should be invalid (all padding)
+        assert torch.all(mask[:, 16:, :] == 0.0)
+
+    def test_non_exact_division_uses_adaptive_pooling(self):
+        """Test that non-exact division falls back to adaptive pooling."""
+        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+
+        # 196608 / 896 = 219.5 (non-exact)
+        seq = torch.randint(0, 4, (2, 196608))
+        n_bins = 896
+        n_channels = 100
+        bin_size = 128
+
+        mask = create_bin_mask_from_sequence(seq, n_bins, n_channels, bin_size)
+
+        assert mask.shape == (2, 896, 100)
+        assert mask.dtype == torch.float32
+        # All positions should be valid (no padding)
+        assert torch.all(mask == 1.0)
+
+    def test_reshape_and_adaptive_pooling_equivalent(self):
+        """Test that reshape and adaptive pooling produce same results for exact division."""
+        import torch.nn.functional as F
+
+        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+
+        # Create test sequence
+        seq = torch.randint(0, 4, (3, 2048))
+        seq[:, 1024:] = -1  # Half padding
+
+        n_bins = 64  # 2048 / 64 = 32 (exact)
+        n_channels = 5
+
+        # Get result using the optimized function (will use reshape)
+        mask_reshape = create_bin_mask_from_sequence(seq, n_bins, n_channels, bin_size=32)
+
+        # Manually compute using adaptive pooling for comparison
+        seq_mask = (seq != -1).float()
+        seq_mask_pooled = F.adaptive_avg_pool1d(seq_mask.unsqueeze(1), n_bins)
+        mask_adaptive = (seq_mask_pooled.squeeze(1) > 0.99).float()
+        mask_adaptive = mask_adaptive.unsqueeze(-1).expand(3, n_bins, n_channels)
+
+        # Results should be identical
+        assert torch.allclose(mask_reshape, mask_adaptive)
+
+    def test_large_pooling_ratio(self):
+        """Test very large pooling ratios that could cause CUDA errors with adaptive pooling."""
+        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+
+        # 524288 / 16384 = 32x reduction
+        seq = torch.randint(0, 4, (4, 524288))
+        n_bins = 16384
+        n_channels = 50
+        bin_size = 32
+
+        # Should not raise CUDA error
+        mask = create_bin_mask_from_sequence(seq, n_bins, n_channels, bin_size)
+
+        assert mask.shape == (4, 16384, 50)
+        assert torch.all(mask == 1.0)
+
+    def test_partial_bin_masking(self):
+        """Test that bins with partial padding are masked conservatively."""
+        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+
+        # Create sequence where padding doesn't align with bin boundaries
+        seq = torch.randint(0, 4, (1, 1024))
+        # Set position 500 onwards to padding (doesn't align with 32bp bins)
+        seq[:, 500:] = -1
+
+        n_bins = 32  # 1024 / 32 = 32
+        n_channels = 3
+        bin_size = 32
+
+        mask = create_bin_mask_from_sequence(seq, n_bins, n_channels, bin_size)
+
+        # Bins 0-15 (0-511 bp) should mostly be valid
+        # Bin 15 (480-511 bp) contains some padding, so might be masked
+        # Bins 16+ (512+ bp) should definitely be masked
+        assert torch.all(mask[:, :15, :] == 1.0), "Early bins should be valid"
+        assert torch.all(mask[:, 17:, :] == 0.0), "Later bins should be masked"
+
+    def test_base_pair_resolution(self):
+        """Test base-pair resolution models (bin_size=1, L==n_bins)."""
+        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+
+        seq = torch.randint(0, 4, (2, 1000))
+        seq[:, 800:] = -1  # Last 200 bp are padding
+
+        n_bins = 1000
+        n_channels = 10
+        bin_size = 1
+
+        mask = create_bin_mask_from_sequence(seq, n_bins, n_channels, bin_size)
+
+        assert mask.shape == (2, 1000, 10)
+        assert torch.all(mask[:, :800, :] == 1.0)
+        assert torch.all(mask[:, 800:, :] == 0.0)
+
+    def test_cuda_compatibility(self):
+        """Test that masking works on CUDA if available."""
+        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+
+        if not torch.cuda.is_available():
+            pytest.skip("CUDA not available")
+
+        seq = torch.randint(0, 4, (2, 524288)).cuda()
+        n_bins = 16384
+        n_channels = 41
+        bin_size = 32
+
+        mask = create_bin_mask_from_sequence(seq, n_bins, n_channels, bin_size)
+
+        assert mask.device.type == "cuda"
+        assert mask.shape == (2, 16384, 41)
