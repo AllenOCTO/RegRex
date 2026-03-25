@@ -38,14 +38,14 @@ finetuning:
     model_name: EleutherAI/enformer-official-rough
     source: huggingface
     use_tf_gamma: true
-  
+
   # 2. Adapter configuration
   adapter:
     model_type: enformer  # Use EnformerAdapter (wraps HeadAdapterWrapper)
     post_transformer_embed: false  # Use embeddings after final pointwise block
     # For Borzoi: species is auto-selected (prefers "human", then first available)
     # num_tracks is inferred from data.target_names
-  
+
   # 3. Freezing configuration
   freezing:
     unfreeze_groups: [head]  # Keep only the new head trainable, freeze everything else

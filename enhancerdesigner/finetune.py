@@ -58,7 +58,7 @@ def main(cfg: DictConfig):
 
     # Instantiate unified lightning module with finetuning config
     logger.info("Initializing model for finetuning...")
-    
+
     # Log finetuning configuration
     if "finetuning" in cfg and cfg.finetuning:
         logger.info("Finetuning configuration:")
@@ -75,7 +75,7 @@ def main(cfg: DictConfig):
                 logger.info(f"  Freeze groups: {cfg.finetuning.freezing.freeze_groups}")
             elif "unfreeze_groups" in cfg.finetuning.freezing:
                 logger.info(f"  Unfreeze groups: {cfg.finetuning.freezing.unfreeze_groups}")
-    
+
     model = BaseLightningModule(
         mode=cfg.mode,
         species=cfg.data.species,

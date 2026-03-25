@@ -25,7 +25,7 @@ logger = setup_logger(__name__)
 def freeze_params(module: nn.Module) -> None:
     """
     Freeze all parameters in a module.
-    
+
     Args:
         module: PyTorch module to freeze
     """
@@ -36,7 +36,7 @@ def freeze_params(module: nn.Module) -> None:
 def unfreeze_params(module: nn.Module) -> None:
     """
     Unfreeze all parameters in a module.
-    
+
     Args:
         module: PyTorch module to unfreeze
     """
@@ -51,17 +51,17 @@ def _resolve_module_paths(
 ) -> list[nn.Module]:
     """
     Resolve group names to actual modules using freezing_structure metadata.
-    
+
     Args:
         model: Model instance
         freezing_structure: Dict mapping group names to module path patterns
         group_names: List of group names to resolve
-        
+
     Returns:
         List of modules corresponding to the groups
     """
     modules = []
-    
+
     for group_name in group_names:
         if group_name not in freezing_structure:
             logger.warning(
@@ -69,11 +69,11 @@ def _resolve_module_paths(
                 f"Available groups: {list(freezing_structure.keys())}"
             )
             continue
-        
+
         patterns = freezing_structure[group_name]
         if not isinstance(patterns, list):
             patterns = [patterns]
-        
+
         # Find all modules matching the patterns
         for pattern in patterns:
             # Try exact attribute lookup first
@@ -86,7 +86,7 @@ def _resolve_module_paths(
                 continue
             except AttributeError:
                 pass
-            
+
             # Try as regex pattern against all module names
             pattern_re = re.compile(pattern)
             matched = False
@@ -95,12 +95,10 @@ def _resolve_module_paths(
                     modules.append(module)
                     matched = True
                     logger.debug(f"Resolved group '{group_name}' pattern '{pattern}' to '{name}'")
-            
+
             if not matched:
-                logger.warning(
-                    f"Pattern '{pattern}' from group '{group_name}' did not match any modules"
-                )
-    
+                logger.warning(f"Pattern '{pattern}' from group '{group_name}' did not match any modules")
+
     return modules
 
 
@@ -111,13 +109,13 @@ def freeze_named_groups(
 ) -> None:
     """
     Freeze specific named component groups in a model.
-    
+
     Args:
         model: Model instance
         groups_to_freeze: List of group names to freeze (e.g., ["backbone", "transformer"])
         freezing_structure: Dict mapping group names to module paths. If None,
                            will try to use model.freezing_structure attribute.
-                           
+
     Example:
         >>> freeze_named_groups(model, ["backbone", "transformer"])
         # Freezes all modules in backbone and transformer groups
@@ -129,14 +127,14 @@ def freeze_named_groups(
                 f"and no freezing_structure was provided"
             )
         freezing_structure = model.freezing_structure
-    
+
     modules = _resolve_module_paths(model, freezing_structure, groups_to_freeze)
-    
+
     frozen_params = 0
     for module in modules:
         freeze_params(module)
         frozen_params += sum(p.numel() for p in module.parameters())
-    
+
     total_params = sum(p.numel() for p in model.parameters())
     logger.info(
         f"Froze {len(modules)} module groups ({groups_to_freeze}): "
@@ -152,7 +150,7 @@ def unfreeze_named_groups(
 ) -> None:
     """
     Unfreeze specific named component groups in a model.
-    
+
     Args:
         model: Model instance
         groups_to_unfreeze: List of group names to unfreeze
@@ -166,18 +164,15 @@ def unfreeze_named_groups(
                 f"and no freezing_structure was provided"
             )
         freezing_structure = model.freezing_structure
-    
+
     modules = _resolve_module_paths(model, freezing_structure, groups_to_unfreeze)
-    
+
     unfrozen_params = 0
     for module in modules:
         unfreeze_params(module)
         unfrozen_params += sum(p.numel() for p in module.parameters())
-    
-    logger.info(
-        f"Unfroze {len(modules)} module groups ({groups_to_unfreeze}): "
-        f"{unfrozen_params:,} parameters"
-    )
+
+    logger.info(f"Unfroze {len(modules)} module groups ({groups_to_unfreeze}): {unfrozen_params:,} parameters")
 
 
 def freeze_all_except_groups(
@@ -187,13 +182,13 @@ def freeze_all_except_groups(
 ) -> None:
     """
     Freeze entire model except specific named groups.
-    
+
     Args:
         model: Model instance
         groups_to_keep: List of group names to keep trainable
         freezing_structure: Dict mapping group names to module paths. If None,
                            will try to use model.freezing_structure attribute.
-                           
+
     Example:
         >>> freeze_all_except_groups(model, ["head"])
         # Freezes everything except the head
@@ -201,7 +196,7 @@ def freeze_all_except_groups(
     # First freeze everything
     freeze_params(model)
     logger.info("Froze all model parameters")
-    
+
     # Then unfreeze specified groups
     unfreeze_named_groups(model, groups_to_keep, freezing_structure)
 
@@ -209,16 +204,16 @@ def freeze_all_except_groups(
 def apply_freezing_config(model: nn.Module, freezing_config: dict[str, Any]) -> None:
     """
     Apply freezing configuration to a model.
-    
+
     Config can specify either freeze_groups or unfreeze_groups (not both).
-    
+
     Args:
-        model: Model instance  
+        model: Model instance
         freezing_config: Dict with keys:
             - freeze_groups: list of groups to freeze (rest stay trainable)
             - unfreeze_groups: list of groups to unfreeze (rest frozen)
             - freezing_structure: optional override for model's freezing_structure
-            
+
     Example:
         >>> freezing_config = {
         ...     "freeze_groups": ["backbone", "transformer"],
@@ -228,17 +223,14 @@ def apply_freezing_config(model: nn.Module, freezing_config: dict[str, Any]) -> 
     freeze_groups = freezing_config.get("freeze_groups")
     unfreeze_groups = freezing_config.get("unfreeze_groups")
     freezing_structure = freezing_config.get("freezing_structure")
-    
+
     if freeze_groups and unfreeze_groups:
-        raise ValueError(
-            "Cannot specify both freeze_groups and unfreeze_groups. "
-            "Use one or the other."
-        )
-    
+        raise ValueError("Cannot specify both freeze_groups and unfreeze_groups. Use one or the other.")
+
     if not freeze_groups and not unfreeze_groups:
         logger.warning("No freeze_groups or unfreeze_groups specified in freezing_config")
         return
-    
+
     if freeze_groups:
         freeze_named_groups(model, freeze_groups, freezing_structure)
     elif unfreeze_groups:
