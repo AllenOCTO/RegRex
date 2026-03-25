@@ -1,6 +1,5 @@
 # Finetuning configuration for pretrained Enformer models
 # Uses HeadAdapterWrapper to add new prediction heads
-
 pretrained_model_name: EleutherAI/enformer-official-rough
 
 # Number of Transformer layers to keep trainable (from the end)

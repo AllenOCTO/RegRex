@@ -260,7 +260,7 @@ class TestDefaultRegistryIntegrity:
 
     def test_architectures_are_valid(self, registry):
         for name, entry in registry.items():
-            assert entry["architecture"] in ("enformer", "dilated_cnn"), (
+            assert entry["architecture"] in ("enformer", "borzoi", "dilated_cnn"), (
                 f"{name} has unknown architecture: {entry['architecture']}"
             )
 
