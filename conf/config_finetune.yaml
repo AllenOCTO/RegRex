@@ -1,6 +1,6 @@
 defaults:
   - data: single_species
-  - model: finetune
+  - metrics: enformer  # Use config-driven metrics (same as training)
   - logger: wandb
   - trainer: default
   - loss: poisson
@@ -25,6 +25,33 @@ matmul_precision:
 
 mode: ${data.mode}
 name: finetune_${mode}
+
+# Finetuning configuration
+# This section configures the three-step finetuning process:
+# 1. Load pretrained model
+# 2. Apply adapter (replace output head)
+# 3. Apply freezing (selective parameter freezing)
+finetuning:
+  # 1. Pretrained model loading
+  pretrained_model:
+    _target_: enhancerdesigner.models.checkpoint_utils.load_model_from_pretrained
+    model_name: EleutherAI/enformer-official-rough
+    source: huggingface
+    use_tf_gamma: true
+  
+  # 2. Adapter configuration
+  adapter:
+    model_type: enformer  # Use EnformerAdapter (wraps HeadAdapterWrapper)
+    post_transformer_embed: false  # Use embeddings after final pointwise block
+    # num_tracks is inferred from data.target_names
+  
+  # 3. Freezing configuration
+  freezing:
+    freeze_groups: [backbone, conv_tower]  # Freeze backbone and conv layers
+    # OR use unfreeze_groups: [head] to keep only head trainable
+
+# Model config (unused in finetuning, kept for compatibility)
+model_config: {}
 
 hydra:
   job:
