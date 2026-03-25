@@ -498,9 +498,6 @@ def create_enformer(
 def load_enformer_from_lightning_checkpoint(
     checkpoint_path: str | Path,
     map_location: str | None = None,
-    input_length: int = ENFORMER_DEFAULT_INPUT_LENGTH,
-    bin_size: int = ENFORMER_DEFAULT_BIN_SIZE,
-    output_bins: int = ENFORMER_DEFAULT_OUTPUT_BINS,
 ) -> torch.nn.Module:
     """
     Load Enformer model from a Lightning checkpoint (.ckpt file).
@@ -510,13 +507,15 @@ def load_enformer_from_lightning_checkpoint(
     returns a HeadAdapterWrapper with target_names and model spec attributes
     propagated from the Lightning module.
 
+    Architecture parameters (input_length, bin_size, output_bins) are
+    extracted from the checkpoint's saved hyperparameters.  If the
+    checkpoint predates this convention, canonical Enformer defaults are
+    used.
+
     Args:
         checkpoint_path: Path to the Lightning .ckpt file
         map_location: Device to load checkpoint onto (e.g., 'cpu', 'cuda:0').
                      If None, loads to same device as when saved.
-        input_length: Input sequence length in base pairs
-        bin_size: Base pairs per output bin
-        output_bins: Number of output bins
 
     Returns:
         Model instance (EnformerWrapper or HeadAdapterWrapper) with loaded weights
@@ -545,14 +544,14 @@ def load_enformer_from_lightning_checkpoint(
     hyper_parameters = checkpoint.get("hyper_parameters", {})
 
     # Finetuned checkpoints have pretrained_model_name in model_config
-    is_finetuned = "pretrained_model_name" in hyper_parameters.get("model_config", {})
+    model_config = hyper_parameters.get("model_config", {})
+    is_finetuned = "pretrained_model_name" in model_config
 
     lightning_module: BaseLightningModule | EnformerFinetuningModule
     if is_finetuned:
         lightning_module = EnformerFinetuningModule(**hyper_parameters)
     else:
         # Ensure model_config has _target_ for Hydra instantiation
-        model_config = hyper_parameters.get("model_config", {})
         if "_target_" not in model_config:
             model_config["_target_"] = "enhancerdesigner.models.enformer.create_enformer"
             hyper_parameters["model_config"] = model_config
@@ -574,10 +573,16 @@ def load_enformer_from_lightning_checkpoint(
         logger.info(f"  Propagated target_names ({len(model.target_names)} tracks) to model")
 
     if not hasattr(model, "input_length"):
+        # Extract from checkpoint config, falling back to canonical defaults
+        input_length = model_config.get("input_length", ENFORMER_DEFAULT_INPUT_LENGTH)
+        bin_size = model_config.get("bin_size", ENFORMER_DEFAULT_BIN_SIZE)
+        output_bins = model_config.get("output_bins", ENFORMER_DEFAULT_OUTPUT_BINS)
         model.input_length = input_length
         model.bin_size = bin_size
         model.output_bins = output_bins
-        logger.info(f"  Set model specs (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})")
+        logger.info(
+            f"  Set model specs from checkpoint (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})"
+        )
 
     logger.info("Successfully loaded model from Lightning checkpoint")
     logger.info(f"  Model type: {type(model).__name__}")

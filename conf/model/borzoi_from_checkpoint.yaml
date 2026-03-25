@@ -2,9 +2,3 @@
 _target_: enhancerdesigner.models.borzoi.load_borzoi_from_lightning_checkpoint
 checkpoint_path: /path/to/checkpoint.ckpt  # Update with actual path
 map_location: null  # Optional: 'cpu', 'cuda', etc.
-
-# Architecture specs — used when the checkpoint model doesn't expose them
-input_length: 524288  # Input sequence length in base pairs
-bin_size: 32          # Base pairs per output bin
-output_bins: 16384     # Number of output bins
-dim: 1536      # Model dimension (hidden size)
