@@ -163,16 +163,20 @@ list_models()
 
 | Name | Architecture | Description |
 |---|---|---|
-| `enformer-pretrained` | Enformer | Pretrained Enformer from DeepMind (5 313 human + 1 643 mouse tracks) |
-| `BG-human-enformer` | Enformer | Enformer retrained on human Basal Ganglia data. |
-| `BG-human-dilatedCNN` | DilatedCNN | Dilated CNN retrained on human Basal Ganglia tracks |
-| `BG-macaque-dilatedCNN` | DilatedCNN | Dilated CNN retrained on macaque Basal Ganglia tracks |
+| `enformer-pretrained` | Enformer | Pretrained Enformer from [DeepMind](https://doi.org/10.1038/s41592-021-01252-x), 5313 human + 1643 mouse tracks |
+| `borzoi-pretrained` | Borzoi | Pretrained Borzoi replicate 0 from [Calico](https://doi.org/10.1038/s41588-024-02053-6), 7611 human + 2609 mouse tracks. Replicates 1-3 also available as `borzoi-pretrained-{1,2,3}` |
+| `BG-human-enformer` | Enformer | Enformer retrained on human Basal Ganglia data |
+| `BG-human-dilatedCNN` | DilatedCNN | Dilated CNN trained on human Basal Ganglia data |
+| `BG-macaque-dilatedCNN` | DilatedCNN | Dilated CNN trained on macaque Basal Ganglia data |
 
 **Load any model by name:**
 
 ```python
 # Pretrained Enformer (downloads from HuggingFace, cached in ~/.cache/huggingface/)
 model = load_model("enformer-pretrained")
+
+# Pretrained Borzoi (downloads from HuggingFace, cached in ~/.cache/huggingface/)
+model = load_model("borzoi-pretrained")
 
 # Fine-tuned Enformer (downloads from S3, cached in ~/.cache/enhancerdesigner/model_zoo/)
 model = load_model("BG-human-enformer")

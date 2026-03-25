@@ -89,16 +89,18 @@ def process_single_batch(
     output = model(seq)  # B, bins, C
 
     # Debug logging
-    logger.debug(f"Output shape after model forward: {output.shape}")
-    logger.debug(f"Target shape before cropping: {target.shape}")
+    logger.debug("Output shape after model forward: %s", output.shape)
+    logger.debug("Target shape before cropping: %s", target.shape)
     logger.debug(
-        f"Model attributes - bin_size: {getattr(model, 'bin_size', 'NOT FOUND')}, output_bins: {getattr(model, 'output_bins', 'NOT FOUND')}"
+        "Model attributes - bin_size: %s, output_bins: %s",
+        getattr(model, "bin_size", "NOT FOUND"),
+        getattr(model, "output_bins", "NOT FOUND"),
     )
 
     # Center crop target if needed FIRST
     if output.size(1) < target.size(1):
         target = center_crop_target(target=target, mask=None, output_length=output.size(1))[0]
-        logger.debug(f"Target shape after cropping: {target.shape}")
+        logger.debug("Target shape after cropping: %s", target.shape)
 
     # Get bin_size from model if available, default to 128
     bin_size = getattr(model, "bin_size", 128)
@@ -106,7 +108,11 @@ def process_single_batch(
     # Create bin-level mask from sequence padding (now with correct output size)
     mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2), bin_size)
     logger.debug(
-        f"Mask shape: {mask.shape}, created with n_bins={output.size(1)}, n_channels={output.size(2)}, bin_size={bin_size}"
+        "Mask shape: %s, created with n_bins=%s, n_channels=%s, bin_size=%s",
+        mask.shape,
+        output.size(1),
+        output.size(2),
+        bin_size,
     )
 
     # Apply mask to exclude padded regions from loss
