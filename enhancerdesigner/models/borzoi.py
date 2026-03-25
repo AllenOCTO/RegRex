@@ -1,4 +1,4 @@
-"""Borzoi wrapper for single-species training (Mode 1)."""
+"""Borzoi wrapper."""
 
 from pathlib import Path
 
@@ -18,6 +18,7 @@ logger = setup_logger(__name__)
 BORZOI_DEFAULT_INPUT_LENGTH: int = 524_288
 BORZOI_DEFAULT_BIN_SIZE: int = 32
 BORZOI_DEFAULT_OUTPUT_BINS: int = 16_384  # This is 524288 // 32, matching the original Borzoi architecture
+BORZOI_DEFAULT_DIM: int = 1536  # This is the default model dimension used in the original Borzoi architecture
 
 
 class BorzoiWrapper(BaseModel):
@@ -31,66 +32,36 @@ class BorzoiWrapper(BaseModel):
     def __init__(
         self,
         output_heads: dict[str, int],
-        dim: int = 1536,
         depth: int = 8,
         heads: int = 8,
         dropout_rate: float = 0.2,
         attn_dropout: float = 0.05,
         pos_dropout: float = 0.01,
         use_checkpointing: bool = False,
-        input_length: int | None = None,
-        bin_size: int | None = None,
-        output_bins: int | None = None,
-        model_dim: int | None = None,
+        input_length: int = BORZOI_DEFAULT_INPUT_LENGTH,
+        bin_size: int = BORZOI_DEFAULT_BIN_SIZE,
+        output_bins: int = BORZOI_DEFAULT_OUTPUT_BINS,
+        dim: int = BORZOI_DEFAULT_DIM,
         **borzoi_kwargs,
     ):
         super().__init__()
 
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
-        self._target_names: dict[str, list[str]] | list[str] = []  # to be set via property
+        self._target_names: dict[str, list[str]] | list[str] = []  # set via target_names setter
 
-        # Extract model specifications with backward compatibility
-        if input_length is not None:
-            self._input_length = input_length
-        else:
-            # Backward compatibility: compute from dim
-            dim_divisible_by = borzoi_kwargs.get("dim_divisible_by", 128)
-            self._input_length = dim * dim_divisible_by
-            logger.warning(
-                f"Using deprecated dim-based computation for input_length: {self._input_length}. "
-                f"Add 'input_length: {self._input_length}' to model config."
-            )
-
-        self._bin_size = bin_size if bin_size is not None else BORZOI_DEFAULT_BIN_SIZE
-        self._output_bins = output_bins if output_bins is not None else BORZOI_DEFAULT_OUTPUT_BINS
-
-        # Validate consistency
-        if input_length is not None and bin_size is not None:
-            expected_dim = input_length // bin_size
-            if dim != expected_dim:
-                logger.warning(
-                    f"Model config inconsistency: dim={dim} but input_length//bin_size={expected_dim}. "
-                    f"Using input_length={input_length} as source of truth."
-                )
-
-        # Determine the model's feature dimension (for transformer channels)
-        # This is separate from 'dim' which represents sequence length for backward compatibility
-        if model_dim is None:
-            # Default to 1536 (standard Borzoi architecture)
-            model_dim = 1536
-            logger.debug("Using default model_dim=1536 for Borzoi architecture")
+        self._input_length = input_length
+        self._bin_size = bin_size
+        self._output_bins = output_bins
 
         # Enable mouse head if it's in output_heads
         enable_mouse_head = "mouse" in output_heads
 
         # Pass bins_to_return to configure output dimensions
-        logger.info(
-            f"Creating Borzoi with model_dim={model_dim}, output_bins={self._output_bins}, bin_size={self._bin_size}"
-        )
+        logger.info(f"Creating Borzoi with dim={dim}, output_bins={self._output_bins}, bin_size={self._bin_size}")
 
         self.model = Borzoi.from_hparams(
-            dim=model_dim,  # Feature dimension for borzoi-pytorch
+            dim=dim,
             depth=depth,
             heads=heads,
             output_heads=output_heads,
@@ -128,24 +99,24 @@ class BorzoiWrapper(BaseModel):
 
         # Validate input size
         if x.dim() == 3 and x.size(1) != self._input_length:
-            raise ValueError(
+            msg = (
                 f"Input sequence length {x.size(1)} does not match model's expected "
                 f"input_length {self._input_length}. Use padding utilities from "
                 f"enhancerdesigner.utils.sequence_utils to adjust sequence length."
             )
+            logger.error(msg)
+            raise ValueError(msg)
 
         # Convert from channels-last (B, L, 4) to channels-first (B, 4, L)
         if x.dim() == 3 and x.size(-1) == 4:
             x = x.transpose(1, 2)  # (B, L, 4) -> (B, 4, L)
 
-        # For multi-species models, call forward for each species
+        # For multi-species models, use return_all_heads=True to run the
+        # shared trunk only once instead of once per species.
         if not self.is_single_head:
-            output = {}
-            for species in self.output_heads.keys():
-                species_output = self.model(x, head=species)
-                # Borzoi returns (B, tracks, T), transpose to (B, T, tracks)
-                output[species] = species_output.transpose(1, 2)
-            return output
+            all_outputs = self.model(x, return_all_heads=True)
+            # Borzoi returns {species: (B, tracks, T)}, transpose each to (B, T, tracks)
+            return {species: out.transpose(1, 2) for species, out in all_outputs.items()}
         else:
             # Single-species: use the single head name
             species = next(iter(self.output_heads.keys()))
@@ -241,7 +212,9 @@ class BorzoiWrapper(BaseModel):
             else:
                 # Return specific species
                 if species not in output:
-                    raise ValueError(f"Species '{species}' not in model outputs. Available: {list(output.keys())}")
+                    msg = f"Species '{species}' not in model outputs. Available: {list(output.keys())}"
+                    logger.error(msg)
+                    raise ValueError(msg)
                 output = output[species]
                 if extract_design:
                     output = extract_sequence_signal(output, metadata, self._bin_size)
@@ -287,13 +260,13 @@ class BorzoiWrapper(BaseModel):
         # Handle multi-species models
         if not self.is_single_head:
             if species is None:
-                raise ValueError(
-                    f"Multi-species model requires 'species' argument. Available species: {list(self.output_heads.keys())}"
-                )
+                msg = f"Multi-species model requires 'species' argument. Available species: {list(self.output_heads.keys())}"
+                logger.error(msg)
+                raise ValueError(msg)
             if species not in self.output_heads:
-                raise ValueError(
-                    f"Species '{species}' not in model outputs. Available: {list(self.output_heads.keys())}"
-                )
+                msg = f"Species '{species}' not in model outputs. Available: {list(self.output_heads.keys())}"
+                logger.error(msg)
+                raise ValueError(msg)
             out = self.model(x, head=species)
         else:
             # Single-species: use the single head name
@@ -316,7 +289,7 @@ class BorzoiWrapper(BaseModel):
         Load pretrained Borzoi model with target names from HuggingFace.
 
         Args:
-            model_name: HuggingFace model identifier (default: calico/borzoi-pytorch)
+            model_name: HuggingFace model identifier (default: johahi/borzoi-replicate-0)
             targets_dir: Directory containing targets_human.txt and targets_mouse.txt.
                         If None, assumes data/ directory in repository root.
             input_length: Input sequence length in base pairs
@@ -459,9 +432,6 @@ def create_borzoi(
 def load_borzoi_from_lightning_checkpoint(
     checkpoint_path: str | Path,
     map_location: str | None = None,
-    input_length: int = BORZOI_DEFAULT_INPUT_LENGTH,
-    bin_size: int = BORZOI_DEFAULT_BIN_SIZE,
-    output_bins: int = BORZOI_DEFAULT_OUTPUT_BINS,
 ) -> torch.nn.Module:
     """
     Load Borzoi model from a Lightning checkpoint (.ckpt file).
@@ -469,13 +439,15 @@ def load_borzoi_from_lightning_checkpoint(
     For retrained models (BaseLightningModule checkpoints), returns a
     BorzoiWrapper.
 
+    Architecture parameters (input_length, bin_size, output_bins) are
+    extracted from the checkpoint's saved hyperparameters.  If the
+    checkpoint predates this convention, canonical Borzoi defaults are
+    used.
+
     Args:
         checkpoint_path: Path to the Lightning .ckpt file
         map_location: Device to load checkpoint onto (e.g., 'cpu', 'cuda:0').
                      If None, loads to same device as when saved.
-        input_length: Input sequence length in base pairs
-        bin_size: Base pairs per output bin
-        output_bins: Number of output bins
 
     Returns:
         Model instance (BorzoiWrapper) with loaded weights
@@ -489,7 +461,9 @@ def load_borzoi_from_lightning_checkpoint(
     checkpoint_path = Path(checkpoint_path)
 
     if not checkpoint_path.exists():
-        raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
+        msg = f"Checkpoint not found: {checkpoint_path}"
+        logger.error(msg)
+        raise FileNotFoundError(msg)
 
     logger.info(f"Loading Lightning checkpoint: {checkpoint_path}")
 
@@ -524,10 +498,16 @@ def load_borzoi_from_lightning_checkpoint(
         logger.info(f"  Propagated target_names ({target_count} tracks) to model")
 
     if not hasattr(model, "input_length"):
+        # Extract from checkpoint config, falling back to canonical defaults
+        input_length = model_config.get("input_length", BORZOI_DEFAULT_INPUT_LENGTH)
+        bin_size = model_config.get("bin_size", BORZOI_DEFAULT_BIN_SIZE)
+        output_bins = model_config.get("output_bins", BORZOI_DEFAULT_OUTPUT_BINS)
         model.input_length = input_length
         model.bin_size = bin_size
         model.output_bins = output_bins
-        logger.info(f"  Set model specs (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})")
+        logger.info(
+            f"  Set model specs from checkpoint (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})"
+        )
 
     logger.info("Successfully loaded model from Lightning checkpoint")
     logger.info(f"  Model type: {type(model).__name__}")
