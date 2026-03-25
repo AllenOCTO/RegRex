@@ -40,7 +40,7 @@ from enhancerdesigner.interpretation import (
     contribution_scores,
     extract_layer_embeddings,
 )
-from enhancerdesigner.models.enformer import EnformerWrapper
+from enhancerdesigner.models import load_model
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_utils import fetch_sequence, parse_region
 from enhancerdesigner.utils.visualize_contributions import plot_contribution_scores
@@ -65,7 +65,7 @@ RANDOM_SEED = 42
 # ## Load model
 
 # %%
-model = EnformerWrapper.from_pretrained()
+model = load_model("enformer-pretrained")
 model.to(DEVICE)
 model.eval()
 
