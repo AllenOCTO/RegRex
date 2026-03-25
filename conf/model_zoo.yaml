@@ -11,18 +11,13 @@
 #                  "s3://enhancer-designer-models/enformer/basal-ganglia/checkpoint.ckpt")
 
 enformer-pretrained:
-  description: |
-    Pretrained Enformer from DeepMind (https://doi.org/10.1038/s41592-021-01252-x)
-    ported to Pytorch https://huggingface.co/EleutherAI/enformer-official-rough
+  description: "Pretrained Enformer from DeepMind (https://doi.org/10.1038/s41592-021-01252-x), ported to Pytorch https://huggingface.co/EleutherAI/enformer-official-rough"
   architecture: enformer
   source: huggingface
   path: "EleutherAI/enformer-official-rough"
 
 borzoi-pretrained:
-  description: |
-    Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6)
-    ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models
-    This is replicate 0, Calico has released 4 replicates trained with the same splits.
+  description: "Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6), ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models. This is replicate 0, Calico has released 4 replicates trained with the same splits."
   architecture: borzoi
   source: huggingface
   path: "johahi/borzoi-replicate-0"
@@ -34,39 +29,31 @@ BG-human-enformer:
   path: "s3://nautilex-ed/models/basal_ganglia/human_enformer_epoch_23.ckpt"
 
 BG-human-dilatedCNN:
-  description: |
-    Dilated CNN trained on human Basal Ganglia data. Published in https://doi.org/10.64898/2025.12.15.694496
+  description: "Dilated CNN trained on human Basal Ganglia data. Published in https://doi.org/10.64898/2025.12.15.694496"
   architecture: dilated_cnn
   source: s3
   path: "s3://nautilex-ed/models/basal_ganglia/human_dilatedCNN_epoch_12.ckpt"
 
 BG-macaque-dilatedCNN:
-  description: |
-    Dilated CNN trained on macaque Basal Ganglia data. Published in https://doi.org/10.64898/2025.12.15.694496
+  description: "Dilated CNN trained on macaque Basal Ganglia data. Published in https://doi.org/10.64898/2025.12.15.694496"
   architecture: dilated_cnn
   source: s3
   path: "s3://nautilex-ed/models/basal_ganglia/macaque_dilatedCNN_epoch_11.ckpt"
 
 borzoi-pretrained-1:
-  description: |
-    Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6)
-    ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models
+  description: "Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6), ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models"
   architecture: borzoi
   source: huggingface
   path: "johahi/borzoi-replicate-1"
 
 borzoi-pretrained-2:
-  description: |
-    Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6)
-    ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models
+  description: "Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6), ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models"
   architecture: borzoi
   source: huggingface
   path: "johahi/borzoi-replicate-2"
 
 borzoi-pretrained-3:
-  description: |
-    Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6)
-    ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models
+  description: "Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6), ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models"
   architecture: borzoi
   source: huggingface
   path: "johahi/borzoi-replicate-3"

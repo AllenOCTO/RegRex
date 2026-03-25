@@ -1,5 +1,5 @@
 _target_: enhancerdesigner.models.borzoi.BorzoiWrapper.from_pretrained
-model_name: calico/borzoi-pytorch
+model_name: johahi/borzoi-replicate-0
 targets_dir: null  # Use default data directory
 
 # Architecture specs for the published Borzoi model
