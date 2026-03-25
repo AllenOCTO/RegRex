@@ -185,7 +185,7 @@ def _load_from_checkpoint(
     if architecture == "borzoi":
         from enhancerdesigner.models.borzoi import load_borzoi_from_lightning_checkpoint
 
-        return load_borzoi_from_lightning_checkpoint(checkpoint_path, map_location=device)
+        return cast(BaseModel, load_borzoi_from_lightning_checkpoint(checkpoint_path, map_location=device))
 
     if architecture == "dilated_cnn":
         from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
