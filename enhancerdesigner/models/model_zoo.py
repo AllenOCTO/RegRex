@@ -157,7 +157,12 @@ def _load_from_huggingface(architecture: str, model_name: str) -> BaseModel:
     if architecture == "enformer":
         from enhancerdesigner.models.enformer import EnformerWrapper
 
-        return EnformerWrapper.from_pretrained(model_name=model_name)
+        return EnformerWrapper.from_pretrained(model_name)
+
+    elif architecture == "borzoi":
+        from enhancerdesigner.models.borzoi import BorzoiWrapper
+
+        return BorzoiWrapper.from_pretrained(model_name)
 
     msg = f"HuggingFace loading not supported for architecture '{architecture}'"
     logger.error(msg)
@@ -176,6 +181,11 @@ def _load_from_checkpoint(
         # load_enformer_from_lightning_checkpoint is typed -> nn.Module because it
         # can also return HeadAdapterWrapper; zoo entries are always BaseModel.
         return cast(BaseModel, load_enformer_from_lightning_checkpoint(checkpoint_path, map_location=device))
+
+    if architecture == "borzoi":
+        from enhancerdesigner.models.borzoi import load_borzoi_from_lightning_checkpoint
+
+        return load_borzoi_from_lightning_checkpoint(checkpoint_path, map_location=device)
 
     if architecture == "dilated_cnn":
         from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint

@@ -18,6 +18,15 @@ enformer-pretrained:
   source: huggingface
   path: "EleutherAI/enformer-official-rough"
 
+borzoi-pretrained:
+  description: |
+    Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6)
+    ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models
+    This is replicate 0, Calico has released 4 replicates trained with the same splits.
+  architecture: borzoi
+  source: huggingface
+  path: "johahi/borzoi-replicate-0"
+
 BG-human-enformer:
   description: "Enformer retrained on human Basal Ganglia data."
   architecture: enformer
@@ -37,3 +46,27 @@ BG-macaque-dilatedCNN:
   architecture: dilated_cnn
   source: s3
   path: "s3://nautilex-ed/models/basal_ganglia/macaque_dilatedCNN_epoch_11.ckpt"
+
+borzoi-pretrained-1:
+  description: |
+    Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6)
+    ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models
+  architecture: borzoi
+  source: huggingface
+  path: "johahi/borzoi-replicate-1"
+
+borzoi-pretrained-2:
+  description: |
+    Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6)
+    ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models
+  architecture: borzoi
+  source: huggingface
+  path: "johahi/borzoi-replicate-2"
+
+borzoi-pretrained-3:
+  description: |
+    Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6)
+    ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models
+  architecture: borzoi
+  source: huggingface
+  path: "johahi/borzoi-replicate-3"
