@@ -17,6 +17,7 @@ logger = setup_logger(__name__)
 ENFORMER_DEFAULT_INPUT_LENGTH: int = 196_608
 ENFORMER_DEFAULT_BIN_SIZE: int = 128
 ENFORMER_DEFAULT_OUTPUT_BINS: int = 896
+ENFORMER_DEFAULT_dim: int = 1536
 
 
 def load_pretrained_target_names(filepath: str | Path) -> list[str]:
@@ -71,14 +72,14 @@ class EnformerWrapper(BaseModel):
     def __init__(
         self,
         output_heads: dict[str, int],
-        dim: int = 1536,
         depth: int = 11,
         heads: int = 8,
         dropout_rate: float = 0.4,
         use_checkpointing: bool = False,
-        input_length: int | None = None,
-        bin_size: int | None = None,
-        output_bins: int | None = None,
+        input_length: int = ENFORMER_DEFAULT_INPUT_LENGTH,
+        bin_size: int = ENFORMER_DEFAULT_BIN_SIZE,
+        output_bins: int = ENFORMER_DEFAULT_OUTPUT_BINS,
+        dim: int = ENFORMER_DEFAULT_dim,
         **enformer_kwargs,
     ):
         super().__init__()
@@ -87,29 +88,9 @@ class EnformerWrapper(BaseModel):
         self.is_single_head = len(output_heads) == 1
         self._target_names: dict[str, list[str]] | list[str] = []  # to be set via property
 
-        # Extract model specifications with backward compatibility
-        if input_length is not None:
-            self._input_length = input_length
-        else:
-            # Backward compatibility: compute from dim
-            dim_divisible_by = enformer_kwargs.get("dim_divisible_by", 128)
-            self._input_length = dim * dim_divisible_by
-            logger.warning(
-                f"Using deprecated dim-based computation for input_length: {self._input_length}. "
-                f"Add 'input_length: {self._input_length}' to model config."
-            )
-
-        self._bin_size = bin_size if bin_size is not None else ENFORMER_DEFAULT_BIN_SIZE
-        self._output_bins = output_bins if output_bins is not None else ENFORMER_DEFAULT_OUTPUT_BINS
-
-        # Validate consistency
-        if input_length is not None and bin_size is not None:
-            expected_dim = input_length // bin_size
-            if dim != expected_dim:
-                logger.warning(
-                    f"Model config inconsistency: dim={dim} but input_length//bin_size={expected_dim}. "
-                    f"Using input_length={input_length} as source of truth."
-                )
+        self._input_length = input_length
+        self._bin_size = bin_size
+        self._output_bins = output_bins
 
         self.model = Enformer.from_hparams(
             dim=dim,

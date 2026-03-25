@@ -578,10 +578,10 @@ class TestCreateBorzoi:
 
 
 class TestModelDimParameter:
-    """Test the model_dim parameter that controls transformer feature dimension."""
+    """Test the dim parameter that controls transformer feature dimension."""
 
-    def test_model_dim_defaults_to_1536(self, mock_borzoi_from_hparams):
-        """Test that model_dim defaults to 1536 when not specified."""
+    def test_dim_defaults_to_1536(self, mock_borzoi_from_hparams):
+        """Test that dim defaults to 1536 when not specified."""
         _wrapper = BorzoiWrapper(
             output_heads={"head": 100},
             dim=16384,  # This is output_bins (sequence length)
@@ -594,20 +594,19 @@ class TestModelDimParameter:
         call_kwargs = mock_borzoi_from_hparams.call_args[1]
         assert call_kwargs["dim"] == 1536, "Should default to 1536 feature dimension"
 
-    def test_model_dim_explicit_value(self, mock_borzoi_from_hparams):
-        """Test that model_dim can be set explicitly."""
+    def test_dim_explicit_value(self, mock_borzoi_from_hparams):
+        """Test that dim can be set explicitly."""
         _wrapper = BorzoiWrapper(
             output_heads={"head": 100},
-            dim=16384,  # Output bins
-            model_dim=2048,  # Explicit feature dimension
+            dim=2048,  # Explicit feature dimension
             input_length=524288,
             bin_size=32,
             output_bins=16384,
         )
 
-        # Check that Borzoi.from_hparams was called with the explicit model_dim
+        # Check that Borzoi.from_hparams was called with the explicit dim
         call_kwargs = mock_borzoi_from_hparams.call_args[1]
-        assert call_kwargs["dim"] == 2048, "Should use explicit model_dim value"
+        assert call_kwargs["dim"] == 2048, "Should use explicit dim value"
 
     def test_dim_parameter_not_passed_to_borzoi(self, mock_borzoi_from_hparams):
         """Test that the config's dim (output_bins) is not passed as feature dim."""
@@ -622,7 +621,7 @@ class TestModelDimParameter:
         # Verify dim=16384 was NOT passed to borzoi-pytorch
         call_kwargs = mock_borzoi_from_hparams.call_args[1]
         assert call_kwargs["dim"] != 16384, "Config dim should not be passed to borzoi-pytorch"
-        assert call_kwargs["dim"] == 1536, "Should use default model_dim instead"
+        assert call_kwargs["dim"] == 1536, "Should use default dim instead"
 
     def test_backward_compatibility_small_dim(self, mock_borzoi_from_hparams):
         """Test backward compatibility when dim matches expected feature dimension."""

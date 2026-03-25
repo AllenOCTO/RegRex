@@ -18,6 +18,7 @@ logger = setup_logger(__name__)
 BORZOI_DEFAULT_INPUT_LENGTH: int = 524_288
 BORZOI_DEFAULT_BIN_SIZE: int = 32
 BORZOI_DEFAULT_OUTPUT_BINS: int = 16_384  # This is 524288 // 32, matching the original Borzoi architecture
+BORZOI_DEFAULT_dim: int = 1536  # This is the default model dimension used in the original Borzoi architecture
 
 
 class BorzoiWrapper(BaseModel):
@@ -31,7 +32,6 @@ class BorzoiWrapper(BaseModel):
     def __init__(
         self,
         output_heads: dict[str, int],
-        dim: int = 1536,
         depth: int = 8,
         heads: int = 8,
         dropout_rate: float = 0.2,
@@ -39,9 +39,9 @@ class BorzoiWrapper(BaseModel):
         pos_dropout: float = 0.01,
         use_checkpointing: bool = False,
         input_length: int | None = None,
-        bin_size: int | None = None,
-        output_bins: int | None = None,
-        model_dim: int | None = None,
+        bin_size: int = BORZOI_DEFAULT_BIN_SIZE,
+        output_bins: int = BORZOI_DEFAULT_OUTPUT_BINS,
+        dim: int = BORZOI_DEFAULT_dim,
         **borzoi_kwargs,
     ):
         super().__init__()
@@ -50,47 +50,18 @@ class BorzoiWrapper(BaseModel):
         self.is_single_head = len(output_heads) == 1
         self._target_names: dict[str, list[str]] | list[str] = []  # to be set via property
 
-        # Extract model specifications with backward compatibility
-        if input_length is not None:
-            self._input_length = input_length
-        else:
-            # Backward compatibility: compute from dim
-            dim_divisible_by = borzoi_kwargs.get("dim_divisible_by", 128)
-            self._input_length = dim * dim_divisible_by
-            logger.warning(
-                f"Using deprecated dim-based computation for input_length: {self._input_length}. "
-                f"Add 'input_length: {self._input_length}' to model config."
-            )
-
-        self._bin_size = bin_size if bin_size is not None else BORZOI_DEFAULT_BIN_SIZE
-        self._output_bins = output_bins if output_bins is not None else BORZOI_DEFAULT_OUTPUT_BINS
-
-        # Validate consistency
-        if input_length is not None and bin_size is not None:
-            expected_dim = input_length // bin_size
-            if dim != expected_dim:
-                logger.warning(
-                    f"Model config inconsistency: dim={dim} but input_length//bin_size={expected_dim}. "
-                    f"Using input_length={input_length} as source of truth."
-                )
-
-        # Determine the model's feature dimension (for transformer channels)
-        # This is separate from 'dim' which represents sequence length for backward compatibility
-        if model_dim is None:
-            # Default to 1536 (standard Borzoi architecture)
-            model_dim = 1536
-            logger.debug("Using default model_dim=1536 for Borzoi architecture")
+        self._input_length = input_length
+        self._bin_size = bin_size
+        self._output_bins = output_bins
 
         # Enable mouse head if it's in output_heads
         enable_mouse_head = "mouse" in output_heads
 
         # Pass bins_to_return to configure output dimensions
-        logger.info(
-            f"Creating Borzoi with model_dim={model_dim}, output_bins={self._output_bins}, bin_size={self._bin_size}"
-        )
+        logger.info(f"Creating Borzoi with dim={dim}, output_bins={self._output_bins}, bin_size={self._bin_size}")
 
         self.model = Borzoi.from_hparams(
-            dim=model_dim,  # Feature dimension for borzoi-pytorch
+            dim=dim,
             depth=depth,
             heads=heads,
             output_heads=output_heads,

@@ -3,6 +3,7 @@ model_name: calico/borzoi-pytorch
 targets_dir: null  # Use default data directory
 
 # Architecture specs for the published Borzoi model
-input_length: 196608  # Input sequence length in base pairs
+input_length: 524288  # Input sequence length in base pairs
 bin_size: 32          # Base pairs per output bin
-output_bins: 6144     # Number of output bins
+output_bins: 16384     # Number of output bins
+dim: 1536      # Model dimension (hidden size)
