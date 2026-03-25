@@ -215,7 +215,13 @@ uv run python enhancerdesigner/train.py \
 
 ## Fine-tuning a pretrained model
 
-The repository includes a dedicated finetuning module that adapts pretrained Enformer models to your custom datasets. This is faster and often more effective than training from scratch, especially with limited data.
+The repository includes a dedicated finetuning module that adapts pretrained models (Enformer, Borzoi) to your custom datasets. This is faster and often more effective than training from scratch, especially with limited data.
+
+Finetuning follows a three-step process configured in `conf/config_finetune.yaml`:
+
+1. **Load** a pretrained model (from HuggingFace or a Lightning checkpoint)
+2. **Adapt** the output head to match yours target tracks
+3. **Freeze** selected parameter groups so only the relevant layers are updated
 
 ### Basic usage
 
@@ -228,25 +234,73 @@ uv run python enhancerdesigner/finetune.py \
 
 ### Key configuration options
 
-The finetuning module provides several important parameters (defined in `conf/model/finetune.yaml`):
+All finetuning options live under the `finetuning:` key in `conf/config_finetune.yaml`:
 
-- **`model.pretrained_model_name`**: HuggingFace model identifier (default: `EleutherAI/enformer-official-rough`)
-- **`model.freeze_n_layers`**: Number of transformer layers to freeze from the beginning. Set to `0` to train all layers, or e.g. `2` to freeze all but the last 2 layers (default: `2`)
-- **`model.use_checkpointing`**: Enable gradient checkpointing to reduce memory usage (default: `true`)
-- **`model.post_transformer_embed`**: Use embeddings directly after the transformer block instead of after final pointwise layers (default: `false`)
-- **`learning_rate`**: Learning rate for finetuning (default: `1e-4`, lower than the `3e-4` used for training from scratch)
+| Key | Description | Default |
+|---|---|---|
+| `finetuning.pretrained_model.model_name` | HuggingFace model identifier | `EleutherAI/enformer-official-rough` |
+| `finetuning.pretrained_model.source` | Source for loading (`huggingface`) | `huggingface` |
+| `finetuning.adapter.model_type` | Adapter type: `enformer` or `borzoi` | `enformer` |
+| `finetuning.adapter.post_transformer_embed` | Use embeddings after the transformer block instead of after final pointwise layers | `false` |
+| `finetuning.freezing.unfreeze_groups` | Parameter groups to keep trainable (rest are frozen) | `[head]` |
+| `finetuning.freezing.freeze_groups` | Parameter groups to freeze (rest stay trainable) | — |
+| `learning_rate` | Learning rate (lower than the `3e-4` used for training from scratch) | `1e-4` |
 
-### Example: Fine-tune with custom settings
+Both Enformer and Borzoi define the same named groups for freezing:
+
+| Group | Description |
+|---|---|
+| `head` | Output prediction head |
+| `transformer` | Transformer layers |
+| `conv_tower` | Convolutional tower |
+| `backbone` | Entire model (all of the above) |
+
+### Example: Fine-tune Enformer, head-only
+
+Freeze the entire pretrained backbone and only train the new output head (default behaviour):
 
 ```bash
 uv run python enhancerdesigner/finetune.py \
     data=your_data_config \
-    model.pretrained_model_name=EleutherAI/enformer-official-rough \
-    model.freeze_n_layers=4 \
+    trainer.max_epochs=10 \
+    name=enformer_head_only
+```
+
+### Example: Fine-tune with more layers unfrozen
+
+Keep the transformer and head trainable while freezing only the convolutional tower:
+
+```bash
+uv run python enhancerdesigner/finetune.py \
+    data=your_data_config \
+    "finetuning.freezing.freeze_groups=[conv_tower]" \
     learning_rate=5e-5 \
     trainer.max_epochs=15 \
     trainer.devices=2 \
-    name=custom_finetuned_model
+    name=enformer_partial_finetune
+```
+
+### Example: Fine-tune Borzoi
+
+```bash
+uv run python enhancerdesigner/finetune.py \
+    data=your_data_config \
+    "finetuning.pretrained_model.model_name=johahi/borzoi-replicate-0" \
+    "finetuning.adapter.model_type=borzoi" \
+    trainer.max_epochs=10 \
+    name=borzoi_finetuned
+```
+
+### Loading from a Lightning checkpoint
+
+To continue finetuning from a previously saved checkpoint, replace `pretrained_model`:
+
+```yaml
+# In conf/config_finetune.yaml or as Hydra overrides
+finetuning:
+  pretrained_model:
+    _target_: enhancerdesigner.models.checkpoint_utils.load_model_from_lightning_checkpoint
+    checkpoint_path: /path/to/checkpoint.ckpt
 ```
 
 ### Training on Beaker
