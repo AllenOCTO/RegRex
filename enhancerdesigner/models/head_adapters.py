@@ -232,6 +232,184 @@ class GenericHeadAdapter(BaseAdapter):
         >>> adapter = GenericHeadAdapter(pretrained, num_tracks=50)
     """
 
+
+class BorzoiAdapter(BaseAdapter):
+    """
+    Adapter for Borzoi models.
+    
+    Replaces the output head(s) with new randomly initialized Conv1d layers
+    while preserving the pretrained backbone (trunk + transformer).
+    
+    Unlike Enformer which has an external HeadAdapterWrapper, Borzoi requires
+    directly manipulating the model's _heads ModuleDict.
+    
+    Example:
+        >>> from enhancerdesigner.models.borzoi import BorzoiWrapper
+        >>> pretrained = BorzoiWrapper.from_pretrained("johahi/borzoi-replicate-0")
+        >>> adapter = BorzoiAdapter(pretrained, num_tracks=50, species="human")
+        >>> # Now adapter implements BaseModel and can be used for finetuning
+    """
+
+    def __init__(
+        self,
+        model: BaseModel,
+        num_tracks: int,
+        species: str | None = None,
+        freeze_backbone: bool = True,
+        **kwargs,
+    ):
+        """
+        Initialize Borzoi adapter.
+        
+        Args:
+            model: Pretrained Borzoi model (BorzoiWrapper instance)
+            num_tracks: Number of output tracks for new head
+            species: Species head to replace. If None, automatically selects:
+                     - "human" if available, otherwise first available species
+            freeze_backbone: If True, freeze all parameters except the new head
+            **kwargs: Additional kwargs (ignored, for compatibility with other adapters)
+        """
+        super().__init__(model, num_tracks)
+        
+        # Warn about unused kwargs (e.g., post_transformer_embed from Enformer configs)
+        if kwargs:
+            logger.debug(f"Ignoring unused kwargs for BorzoiAdapter: {list(kwargs.keys())}")
+        
+        from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+        
+        self.indices_to_onehot = indices_to_onehot
+        
+        # Get the underlying borzoi_pytorch model
+        # BorzoiWrapper stores it in .model attribute
+        if hasattr(model, "model"):
+            borzoi_model = model.model
+        else:
+            raise ValueError(
+                f"BorzoiAdapter expects a model with .model attribute (BorzoiWrapper), "
+                f"got {type(model)}"
+            )
+        
+        # Infer species if not provided
+        if not hasattr(borzoi_model, "_heads"):
+            raise ValueError("Borzoi model does not have _heads attribute")
+        
+        available_species = list(borzoi_model._heads.keys())
+        if not available_species:
+            raise ValueError("Borzoi model has no output heads")
+        
+        if species is None:
+            # Auto-select: prefer "human", otherwise use first available
+            species = "human" if "human" in available_species else available_species[0]
+            logger.info(f"Auto-selected species '{species}' from available: {available_species}")
+        elif species not in available_species:
+            raise ValueError(
+                f"Species '{species}' not found in Borzoi model heads. "
+                f"Available species: {available_species}"
+            )
+        
+        self.species = species
+        
+        # Replace the head with a new randomly initialized one
+        # Borzoi heads are Conv1d(1920, num_tracks, 1)
+        old_head = borzoi_model._heads[species]
+        in_channels = old_head.in_channels  # Should be 1920
+        
+        new_head = nn.Conv1d(
+            in_channels=in_channels,
+            out_channels=num_tracks,
+            kernel_size=1,
+        )
+        
+        # Replace the head in the ModuleDict
+        borzoi_model._heads[species] = new_head
+        
+        # Store reference to the model
+        self.adapted_model = model
+        
+        # Note: Freezing is handled by apply_freezing_config in the unified framework.
+        # The freeze_backbone parameter is kept for backward compatibility but not used here.
+        if freeze_backbone:
+            logger.debug(
+                f"freeze_backbone={freeze_backbone} (freezing will be applied via config)"
+            )
+        
+        logger.info(
+            f"Created BorzoiAdapter for species '{species}' with {num_tracks} output tracks "
+            f"(in_channels={in_channels})"
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Forward pass with integer-encoded input.
+        
+        Args:
+            x: Integer-encoded sequences [B, L]
+            
+        Returns:
+            Predictions [B, output_bins, num_tracks]
+        """
+        # Call the adapted model (BorzoiWrapper)
+        output = self.adapted_model(x)
+        
+        # If BorzoiWrapper returns a dict (multi-species), extract our species
+        if isinstance(output, dict):
+            if self.species not in output:
+                raise ValueError(
+                    f"Species '{self.species}' not found in model outputs. "
+                    f"Available: {list(output.keys())}"
+                )
+            return output[self.species]
+        
+        # Single-species output
+        return output
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        """
+        Forward pass with one-hot encoded input.
+        
+        Args:
+            x: One-hot encoded sequences [B, L, 4]
+            species: Ignored - uses the species set during initialization
+            
+        Returns:
+            Predictions [B, output_bins, num_tracks]
+        """
+        # Use the species that was set during initialization
+        return self.adapted_model.forward_onehot(x, species=self.species)
+
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Freezing structure for BorzoiAdapter.
+        
+        The BorzoiAdapter modifies the BorzoiWrapper's internal model:
+        - adapted_model.model._trunk - the convolutional tower
+        - adapted_model.model._transformer - the transformer
+        - adapted_model.model._heads.{species} - the output head for the species
+        
+        Note: "backbone" group should NOT be used with Borzoi as it freezes everything.
+        Use "conv_tower" and "transformer" instead to freeze specific parts.
+        """
+        return {
+            "conv_tower": ["adapted_model.model._trunk"],
+            "transformer": ["adapted_model.model._transformer"],
+            "head": [f"adapted_model.model._heads.{self.species}"],
+        }
+
+
+class GenericHeadAdapter(BaseAdapter):
+    """
+    Generic adapter that replaces the final linear layer.
+    
+    Works for models where the last layer is a simple Linear layer.
+    For more complex output heads, use model-specific adapters.
+    
+    Example:
+        >>> from enhancerdesigner.models.dilated_cnn import DilatedCNN  
+        >>> pretrained = load_dilated_cnn_from_lightning_checkpoint("checkpoint.ckpt")
+        >>> adapter = GenericHeadAdapter(pretrained, num_tracks=50)
+    """
+
     def __init__(
         self,
         model: BaseModel,
@@ -347,6 +525,7 @@ def get_adapter_for_model(
     """
     adapters = {
         "enformer": EnformerAdapter,
+        "borzoi": BorzoiAdapter,
         "generic": GenericHeadAdapter,
         # Future: "alphagenome": AlphaGenomeAdapter,
     }
