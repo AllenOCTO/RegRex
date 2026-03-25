@@ -109,14 +109,12 @@ class BorzoiWrapper(BaseModel):
         if x.dim() == 3 and x.size(-1) == 4:
             x = x.transpose(1, 2)  # (B, L, 4) -> (B, 4, L)
 
-        # For multi-species models, call forward for each species
+        # For multi-species models, use return_all_heads=True to run the
+        # shared trunk only once instead of once per species.
         if not self.is_single_head:
-            output = {}
-            for species in self.output_heads.keys():
-                species_output = self.model(x, head=species)
-                # Borzoi returns (B, tracks, T), transpose to (B, T, tracks)
-                output[species] = species_output.transpose(1, 2)
-            return output
+            all_outputs = self.model(x, return_all_heads=True)
+            # Borzoi returns {species: (B, tracks, T)}, transpose each to (B, T, tracks)
+            return {species: out.transpose(1, 2) for species, out in all_outputs.items()}
         else:
             # Single-species: use the single head name
             species = next(iter(self.output_heads.keys()))

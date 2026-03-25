@@ -49,11 +49,14 @@ def mock_borzoi_multi_species():
         mock_model = Mock()
         mock_model.use_checkpointing = False
 
-        # Make the mock callable and return a tensor based on head parameter
-        # The wrapper will call this multiple times with different head values
-        def mock_forward(seq, head="human"):
+        # Support both single-head and return_all_heads=True calling conventions.
+        def mock_forward(seq, head="human", return_all_heads=False, **kwargs):
             # Return (B, tracks, bins) format - Borzoi native format
-            # Preserve requires_grad if input has it
+            if return_all_heads:
+                return {
+                    "human": torch.randn(seq.shape[0], 7611, 1024),
+                    "mouse": torch.randn(seq.shape[0], 7611, 1024),
+                }
             output = torch.randn(seq.shape[0], 7611, 1024)
             if seq.requires_grad:
                 output = output.requires_grad_(True)
@@ -104,7 +107,7 @@ class TestModelProperties:
     def test_default_output_bins(self, mock_borzoi_from_hparams):
         """Test default output_bins when not specified."""
         wrapper = BorzoiWrapper(output_heads={"human": 7611}, input_length=196608, bin_size=32)
-        assert wrapper.output_bins == 6144  # Default for Borzoi
+        assert wrapper.output_bins == 16384  # BORZOI_DEFAULT_OUTPUT_BINS (524288 // 32)
 
     def test_custom_parameters(self, mock_borzoi_from_hparams):
         """Test custom bin_size and output_bins."""
@@ -584,13 +587,12 @@ class TestModelDimParameter:
         """Test that dim defaults to 1536 when not specified."""
         _wrapper = BorzoiWrapper(
             output_heads={"head": 100},
-            dim=16384,  # This is output_bins (sequence length)
             input_length=524288,
             bin_size=32,
             output_bins=16384,
         )
 
-        # Check that Borzoi.from_hparams was called with dim=1536 (feature dimension)
+        # Check that Borzoi.from_hparams was called with the default dim=1536
         call_kwargs = mock_borzoi_from_hparams.call_args[1]
         assert call_kwargs["dim"] == 1536, "Should default to 1536 feature dimension"
 
@@ -608,20 +610,21 @@ class TestModelDimParameter:
         call_kwargs = mock_borzoi_from_hparams.call_args[1]
         assert call_kwargs["dim"] == 2048, "Should use explicit dim value"
 
-    def test_dim_parameter_not_passed_to_borzoi(self, mock_borzoi_from_hparams):
-        """Test that the config's dim (output_bins) is not passed as feature dim."""
+    def test_dim_parameter_passed_to_borzoi(self, mock_borzoi_from_hparams):
+        """Test that an explicit dim value is forwarded to borzoi-pytorch."""
         _wrapper = BorzoiWrapper(
             output_heads={"head": 100},
-            dim=16384,  # Large value that would cause OOM if used as feature dim
+            dim=2048,
             input_length=524288,
             bin_size=32,
             output_bins=16384,
         )
 
-        # Verify dim=16384 was NOT passed to borzoi-pytorch
+        # Verify the explicit dim is passed through to Borzoi.from_hparams
         call_kwargs = mock_borzoi_from_hparams.call_args[1]
-        assert call_kwargs["dim"] != 16384, "Config dim should not be passed to borzoi-pytorch"
-        assert call_kwargs["dim"] == 1536, "Should use default dim instead"
+        assert call_kwargs["dim"] == 2048, "Explicit dim should be forwarded to borzoi-pytorch"
+        # bins_to_return is separate from dim
+        assert call_kwargs["bins_to_return"] == 16384, "bins_to_return should match output_bins"
 
     def test_backward_compatibility_small_dim(self, mock_borzoi_from_hparams):
         """Test backward compatibility when dim matches expected feature dimension."""
