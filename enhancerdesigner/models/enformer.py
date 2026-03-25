@@ -42,7 +42,9 @@ def load_pretrained_target_names(filepath: str | Path) -> list[str]:
     cols = ["description", "identifier"]
     for col in cols:
         if col not in header:
-            raise ValueError(f"No '{col}' column found in {filepath}")
+            msg = f"Required column '{col}' not found in targets file: {filepath}"
+            logger.error(msg)
+            raise ValueError(msg)
 
     desc_idx = [header.index(col) for col in cols]
 
@@ -86,7 +88,9 @@ class EnformerWrapper(BaseModel):
 
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
-        self._target_names: dict[str, list[str]] | list[str] = []  # to be set via property
+        self._target_names: dict[str, list[str]] | list[str] | None = (
+            None  # to be set via property or target_names setter
+        )
 
         self._input_length = input_length
         self._bin_size = bin_size
@@ -102,7 +106,7 @@ class EnformerWrapper(BaseModel):
             **enformer_kwargs,
         )
 
-    def forward(self, seq):
+    def forward(self, x):
         """
         Forward pass (training path).
 
@@ -112,7 +116,7 @@ class EnformerWrapper(BaseModel):
         before being passed to the upstream Enformer.
 
         Args:
-            seq: Input sequence tensor.
+            x: Input sequence tensor.
                  - Integer-encoded: ``[B, L]`` with values in {0..4, -1}.
                  - One-hot: ``[B, L, 4]`` (channels-last).
 
@@ -121,20 +125,22 @@ class EnformerWrapper(BaseModel):
             Multi-species: ``dict[species, [B, T, F]]``.
         """
         # Convert integer-encoded input to one-hot
-        if seq.dim() == 2 and seq.dtype in (torch.int32, torch.int64, torch.long):
+        if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
             from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
 
-            seq = indices_to_onehot(seq)  # (B, L) -> (B, L, 4)
+            x = indices_to_onehot(x)  # (B, L) -> (B, L, 4)
 
         # Validate input size
-        if seq.dim() == 3 and seq.size(1) != self._input_length:
-            raise ValueError(
-                f"Input sequence length {seq.size(1)} does not match model's expected "
+        if x.dim() == 3 and x.size(1) != self._input_length:
+            msg = (
+                f"Input sequence length {x.size(1)} does not match model's expected "
                 f"input_length {self._input_length}. Use padding utilities from "
                 f"enhancerdesigner.utils.sequence_utils to adjust sequence length."
             )
+            logger.error(msg)
+            raise ValueError(msg)
 
-        output = self.model(seq)
+        output = self.model(x)
 
         if self.is_single_head:
             return next(iter(output.values()))
@@ -229,7 +235,9 @@ class EnformerWrapper(BaseModel):
             else:
                 # Return specific species
                 if species not in output:
-                    raise ValueError(f"Species '{species}' not in model outputs. Available: {list(output.keys())}")
+                    msg = f"Species '{species}' not in model outputs. Available: {list(output.keys())}"
+                    logger.error(msg)
+                    raise ValueError(msg)
                 output = output[species]
                 if extract_design:
                     output = extract_sequence_signal(output, metadata, self._bin_size)
@@ -268,16 +276,21 @@ class EnformerWrapper(BaseModel):
         -------
         Model predictions: ``(B, output_bins, num_tracks)``.
         """
+        # Validate species before running the forward pass
+        if not self.is_single_head:
+            if species is None:
+                msg = f"Multi-species model requires 'species' argument. Available species: {list(self.output_heads.keys())}"
+                logger.error(msg)
+                raise ValueError(msg)
+            if species not in self.output_heads:
+                msg = f"Species '{species}' not in model outputs. Available: {list(self.output_heads.keys())}"
+                logger.error(msg)
+                raise ValueError(msg)
+
         out = self.forward(x)
 
-        # Handle multi-species dict output
+        # Select species from dict output
         if isinstance(out, dict):
-            if species is None:
-                raise ValueError(
-                    f"Multi-species model requires 'species' argument. Available species: {list(out.keys())}"
-                )
-            if species not in out:
-                raise ValueError(f"Species '{species}' not in model outputs. Available: {list(out.keys())}")
             out = out[species]
 
         return out
@@ -399,11 +412,13 @@ class EnformerWrapper(BaseModel):
         if num_tracks is None:
             if species is None or not isinstance(self.target_names, dict):
                 available = list(self.target_names.keys()) if isinstance(self.target_names, dict) else "(not set)"
-                raise ValueError(f"Must provide either num_tracks or species. Available species: {available}")
+                msg = f"Must provide either num_tracks or species. Available species: {available}"
+                logger.error(msg)
+                raise ValueError(msg)
             if species not in self.target_names:
-                raise ValueError(
-                    f"Species '{species}' not found in target_names. Available: {list(self.target_names.keys())}"
-                )
+                msg = f"Species '{species}' not found in target_names. Available: {list(self.target_names.keys())}"
+                logger.error(msg)
+                raise ValueError(msg)
             num_tracks = len(self.target_names[species])
             logger.info(f"Using {num_tracks} tracks for species '{species}'")
 
@@ -446,7 +461,9 @@ def create_enformer(
             species_list = ["head"]
 
     logger.debug(f"Creating Enformer model for species: {species_list}")
-    logger.debug(f"Target names: {target_names}")
+    logger.debug(
+        f"Target names count: {len(target_names) if isinstance(target_names, list) else {k: len(v) for k, v in target_names.items()}}"
+    )
 
     # Build output_heads from target_names
     if isinstance(target_names, dict):
@@ -516,7 +533,9 @@ def load_enformer_from_lightning_checkpoint(
     checkpoint_path = Path(checkpoint_path)
 
     if not checkpoint_path.exists():
-        raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
+        msg = f"Checkpoint not found: {checkpoint_path}"
+        logger.error(msg)
+        raise FileNotFoundError(msg)
 
     logger.info(f"Loading Lightning checkpoint: {checkpoint_path}")
 

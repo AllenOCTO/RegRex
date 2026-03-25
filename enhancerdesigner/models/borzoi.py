@@ -48,7 +48,9 @@ class BorzoiWrapper(BaseModel):
 
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
-        self._target_names: dict[str, list[str]] | list[str] = []  # to be set via property
+        self._target_names: dict[str, list[str]] | list[str] | None = (
+            None  # to be set via property or target_names setter
+        )
 
         self._input_length = input_length
         self._bin_size = bin_size
@@ -99,11 +101,13 @@ class BorzoiWrapper(BaseModel):
 
         # Validate input size
         if x.dim() == 3 and x.size(1) != self._input_length:
-            raise ValueError(
+            msg = (
                 f"Input sequence length {x.size(1)} does not match model's expected "
                 f"input_length {self._input_length}. Use padding utilities from "
                 f"enhancerdesigner.utils.sequence_utils to adjust sequence length."
             )
+            logger.error(msg)
+            raise ValueError(msg)
 
         # Convert from channels-last (B, L, 4) to channels-first (B, 4, L)
         if x.dim() == 3 and x.size(-1) == 4:
@@ -210,7 +214,9 @@ class BorzoiWrapper(BaseModel):
             else:
                 # Return specific species
                 if species not in output:
-                    raise ValueError(f"Species '{species}' not in model outputs. Available: {list(output.keys())}")
+                    msg = f"Species '{species}' not in model outputs. Available: {list(output.keys())}"
+                    logger.error(msg)
+                    raise ValueError(msg)
                 output = output[species]
                 if extract_design:
                     output = extract_sequence_signal(output, metadata, self._bin_size)
@@ -256,13 +262,13 @@ class BorzoiWrapper(BaseModel):
         # Handle multi-species models
         if not self.is_single_head:
             if species is None:
-                raise ValueError(
-                    f"Multi-species model requires 'species' argument. Available species: {list(self.output_heads.keys())}"
-                )
+                msg = f"Multi-species model requires 'species' argument. Available species: {list(self.output_heads.keys())}"
+                logger.error(msg)
+                raise ValueError(msg)
             if species not in self.output_heads:
-                raise ValueError(
-                    f"Species '{species}' not in model outputs. Available: {list(self.output_heads.keys())}"
-                )
+                msg = f"Species '{species}' not in model outputs. Available: {list(self.output_heads.keys())}"
+                logger.error(msg)
+                raise ValueError(msg)
             out = self.model(x, head=species)
         else:
             # Single-species: use the single head name
@@ -458,7 +464,9 @@ def load_borzoi_from_lightning_checkpoint(
     checkpoint_path = Path(checkpoint_path)
 
     if not checkpoint_path.exists():
-        raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
+        msg = f"Checkpoint not found: {checkpoint_path}"
+        logger.error(msg)
+        raise FileNotFoundError(msg)
 
     logger.info(f"Loading Lightning checkpoint: {checkpoint_path}")
 
