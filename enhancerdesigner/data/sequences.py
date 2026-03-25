@@ -441,9 +441,8 @@ class GenomicRegionProvider(SequenceProvider):
                 seq_tensor = torch.from_numpy(seq_onehot).unsqueeze(0).float()
             else:
                 # Use specified padding mode (random or N)
-                seq_tensor_ch_first = seq_tensor.permute(0, 2, 1)
                 seq_tensor = pad_sequence(
-                    seq_tensor_ch_first,
+                    seq_tensor,
                     seq_left_pad,
                     seq_right_pad,
                     mode=padding_mode,
@@ -454,9 +453,8 @@ class GenomicRegionProvider(SequenceProvider):
 
         # Apply final padding to reach target_length
         if left_pad > 0 or right_pad > 0:
-            seq_tensor_ch_first = seq_tensor.permute(0, 2, 1)  # [1, L, 4] -> [1, 4, L]
             seq_tensor = pad_sequence(
-                seq_tensor_ch_first,
+                seq_tensor,
                 left_pad,
                 right_pad,
                 mode=padding_mode,

@@ -34,7 +34,7 @@ import pysam
 import torch
 from scipy.stats import pearsonr
 
-from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
+from enhancerdesigner.models import load_model
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import seq_to_indices
 
@@ -44,7 +44,6 @@ logger = setup_logger("dilated_cnn_inference")
 # ## Configuration
 
 # %%
-CHECKPOINT_PATH = "/data/kasia/models/brain/crested/human_BG_20260204_finetune_epoch_12_pytorch.ckpt"
 ADATA_PATH = "/data/kasia/models/brain/crested/human_basalganglia_hmba_pre-print_crested.h5ad"
 GENOME_FASTA = "/data/kasia/data/genomes/fasta/hg38.fa"
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
@@ -71,7 +70,7 @@ logger.info(f"Regions: {len(adata.var_names)}")
 # so no manual reconstruction is needed.
 
 # %%
-model = load_dilated_cnn_from_lightning_checkpoint(CHECKPOINT_PATH, map_location=DEVICE)
+model = load_model("BG-human-dilatedCNN")
 model.to(DEVICE)
 cell_type_names = model.target_names
 SEQ_LEN = model.input_length
@@ -168,7 +167,7 @@ pred_df.head()
 
 # %%
 # adata.X is (cell_types, regions) — transpose to (regions, cell_types) to match pred_df
-selected_var_indices = selected_var_indices = adata.var_names.get_indexer(selected.index)
+selected_var_indices = adata.var_names.get_indexer(selected.index)
 measured = adata.X[:, selected_var_indices].T
 if hasattr(measured, "toarray"):
     measured = measured.toarray()

@@ -2,15 +2,68 @@
 Sequence padding and manipulation utilities.
 
 This module provides functions for padding sequences to match model input requirements,
-with support for different padding modes (random, N-padding, genomic).
+with support for different padding modes (random, N-padding, genomic), as well as
+fetching sequences from genome FASTA files.
 """
 
+import numpy as np
 import torch
 from pyfaidx import Fasta
 
 from enhancerdesigner.utils.logger import setup_logger
+from enhancerdesigner.utils.sequence_encoding import seq_to_indices
 
 logger = setup_logger(__name__)
+
+
+def parse_region(region: str) -> tuple[str, int, int]:
+    """Parse a UCSC-style region string into (chrom, start, end).
+
+    Parameters
+    ----------
+    region
+        Genomic region in ``chrX:start-end`` format (0-based, half-open).
+        Commas in coordinates are stripped automatically.
+
+    Returns
+    -------
+    tuple of (chrom, start, end)
+    """
+    region = region.replace(",", "")
+    if ":" not in region or "-" not in region:
+        raise ValueError(f"Invalid region format: '{region}'. Expected 'chr:start-end'.")
+    chrom, coords = region.split(":", 1)
+    start_str, end_str = coords.split("-", 1)
+    return chrom, int(start_str), int(end_str)
+
+
+def fetch_sequence(
+    genome: Fasta,
+    chrom: str,
+    start: int,
+    end: int,
+) -> np.ndarray:
+    """Fetch a genomic sequence and return it as an integer-encoded array.
+
+    Parameters
+    ----------
+    genome
+        Open ``pyfaidx.Fasta`` handle.
+    chrom
+        Chromosome name (must exist in the FASTA).
+    start
+        0-based start coordinate.
+    end
+        0-based, half-open end coordinate.
+
+    Returns
+    -------
+    numpy.ndarray
+        Integer-encoded sequence of shape ``(end - start,)`` with dtype ``int8``.
+        Encoding: A=0, C=1, G=2, T=3, N=4.
+    """
+    seq_str = str(genome[chrom][start:end].seq).upper()
+    return seq_to_indices(seq_str)
 
 
 def calculate_padding(
@@ -124,7 +177,7 @@ def pad_sequence(
     propagates here automatically.
 
     Args:
-        seq: Input sequence tensor [B, 4, L] (channels-first one-hot)
+        seq: Input sequence tensor [B, L, 4] (channels-last one-hot)
         left_pad: Number of bases to pad on the left
         right_pad: Number of bases to pad on the right
         mode: Padding mode - 'random', 'N', or 'genomic'
@@ -211,11 +264,8 @@ def pad_sequence(
     else:
         raise ValueError(f"Unknown padding mode: {mode}. Use 'random', 'N', or 'genomic'.")
 
-    # Convert input from [B, 4, L] to [B, L, 4]
-    seq_transposed = seq.permute(0, 2, 1)
-
-    # Concatenate: [padding | design_seq | padding]
-    padded_seq = torch.cat([left_padding, seq_transposed, right_padding], dim=1)
+    # Concatenate: [padding | design_seq | padding]  — all (B, *, 4)
+    padded_seq = torch.cat([left_padding, seq, right_padding], dim=1)
 
     return padded_seq
 
@@ -230,8 +280,7 @@ def adjust_sequence_to_length(
     """
     Adjust genomic coordinates to exactly match target length.
 
-    This function mirrors the logic from zarr_build.py's adjust_window_to_length.
-    It extends or crops a genomic window to match the required length, handling
+    Extends or crops a genomic window to match the required length, handling
     chromosome boundaries appropriately.
 
     Args:
