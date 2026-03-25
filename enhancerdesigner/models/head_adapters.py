@@ -14,7 +14,7 @@ All adapters:
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, cast
 
 import torch
 import torch.nn as nn
@@ -44,7 +44,7 @@ class BaseAdapter(ABC, nn.Module):
         super().__init__()
         self.base_model = model
         self.new_num_tracks = num_tracks
-        self._target_names = None  # Can be overridden by Lightning module
+        self._target_names: list[str] | dict[str, list[str]] | None = None  # Can be overridden by Lightning module
 
     @abstractmethod
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -251,7 +251,7 @@ class BorzoiAdapter(BaseAdapter):
         # Get the underlying borzoi_pytorch model
         # BorzoiWrapper stores it in .model attribute
         if hasattr(model, "model"):
-            borzoi_model = model.model
+            borzoi_model = cast(nn.Module, model.model)
         else:
             raise ValueError(f"BorzoiAdapter expects a model with .model attribute (BorzoiWrapper), got {type(model)}")
 
@@ -259,7 +259,8 @@ class BorzoiAdapter(BaseAdapter):
         if not hasattr(borzoi_model, "_heads"):
             raise ValueError("Borzoi model does not have _heads attribute")
 
-        available_species = list(borzoi_model._heads.keys())
+        borzoi_heads = cast(nn.ModuleDict, borzoi_model._heads)
+        available_species = list(borzoi_heads.keys())
         if not available_species:
             raise ValueError("Borzoi model has no output heads")
 
@@ -276,8 +277,8 @@ class BorzoiAdapter(BaseAdapter):
 
         # Replace the head with a new randomly initialized one
         # Borzoi heads are Conv1d(1920, num_tracks, 1)
-        old_head = borzoi_model._heads[species]
-        in_channels = old_head.in_channels  # Should be 1920
+        old_head = cast(nn.Conv1d, borzoi_heads[species])
+        in_channels: int = old_head.in_channels  # Should be 1920
 
         new_head = nn.Conv1d(
             in_channels=in_channels,
@@ -286,7 +287,7 @@ class BorzoiAdapter(BaseAdapter):
         )
 
         # Replace the head in the ModuleDict
-        borzoi_model._heads[species] = new_head
+        borzoi_heads[species] = new_head
 
         # Store reference to the model
         self.adapted_model = model
@@ -417,15 +418,16 @@ class GenericHeadAdapter(BaseAdapter):
             raise ValueError(f"Unsupported head type: {type(old_head)}. Use a model-specific adapter instead.")
 
         # Create new head with same architecture but different output size
+        new_head: nn.Module
         if isinstance(old_head, nn.Linear):
             new_head = nn.Linear(in_features, num_tracks)
         elif isinstance(old_head, nn.Conv1d):
             new_head = nn.Conv1d(
                 in_features,
                 num_tracks,
-                kernel_size=old_head.kernel_size,
-                stride=old_head.stride,
-                padding=old_head.padding,
+                kernel_size=old_head.kernel_size[0],
+                stride=old_head.stride[0],
+                padding=old_head.padding if isinstance(old_head.padding, str) else old_head.padding[0],
             )
         else:
             # For Sequential, just replace the output dimension of the last layer

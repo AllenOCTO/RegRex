@@ -13,7 +13,7 @@ Example config:
 """
 
 import re
-from typing import Any
+from typing import Any, cast
 
 import torch.nn as nn
 
@@ -126,7 +126,7 @@ def freeze_named_groups(
                 f"Model {type(model).__name__} does not have freezing_structure attribute "
                 f"and no freezing_structure was provided"
             )
-        freezing_structure = model.freezing_structure
+        freezing_structure = cast(dict[str, list[str]], model.freezing_structure)
 
     modules = _resolve_module_paths(model, freezing_structure, groups_to_freeze)
 
@@ -163,7 +163,7 @@ def unfreeze_named_groups(
                 f"Model {type(model).__name__} does not have freezing_structure attribute "
                 f"and no freezing_structure was provided"
             )
-        freezing_structure = model.freezing_structure
+        freezing_structure = cast(dict[str, list[str]], model.freezing_structure)
 
     modules = _resolve_module_paths(model, freezing_structure, groups_to_unfreeze)
 
