@@ -70,8 +70,8 @@ uv run mypy .
 **Commit messages** — use [Conventional Commits](https://www.conventionalcommits.org/):
 
 ```text
-feat: add batch inference for protein embeddings
-fix: handle empty sequences in tokenizer
+feat: add new model architecture
+fix: handle broken padding
 refactor: simplify dataloader caching logic
 docs: update API reference for v2 endpoints
 ```
@@ -240,7 +240,15 @@ Create `tests/models/test_my_model.py` with at minimum:
 
 ## PR workflow
 
-1. Create a feature branch
+1. Create a feature branch from `main`:
+
+    ```text
+    feat/new-model
+    fix/broken-dataloader
+    docs/update-training-guide
+    refactor/simplify-dataloader
+    ```
+
 2. Make changes, write tests
 3. Run `uv run pytest` — all tests must pass
 4. Run `uv run pre-commit run --all-files` — all checks must pass
