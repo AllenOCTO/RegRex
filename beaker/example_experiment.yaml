@@ -1,10 +1,10 @@
 version: v2
 description: Testing generation pipeline
-budget: ai1
+budget: ai1/nautilex
 tasks:
   - name: testing_generation
     image:
-      beaker: kasia/base
+      beaker: kasia/ed-experiment
     envVars:
       - name: WANDB_API_KEY
         secret: KASIA_WANDB
@@ -28,11 +28,11 @@ tasks:
         echo "GPU Status:"
         nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
 
-        # # If you want to use specific branch or version of the code, you can uncomment and modify the following lines:
-        # echo -e "\n=== Package Installation ==="
-        # git fetch origin
-        # git checkout -B refactor/finetune origin/refactor/finetune
-        # uv sync
+        # If you want to use specific branch or version of the code, you can uncomment and modify the following lines:
+        echo -e "\n=== Package Installation ==="
+        git fetch origin
+        git checkout -B docs/fix origin/docs/fix
+        uv sync
 
         # Confirm the code version
         echo -e "\n=== Code Version ==="
@@ -65,5 +65,5 @@ tasks:
       priority: low
       preemptible: false
     constraints:
-      cluster: [ai1/octo-nautilex-aws-h100, ai1/octo-hub-aws-h200, ai1/octo-hub-aws-l40s-dev]
+      cluster: [ai1/octo-nautilex-aws-h100, ai1/octo-hub-aws-h200]
     timeout: 48h0m0s

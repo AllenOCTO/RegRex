@@ -22,13 +22,3 @@ RUN git clone https://github.com/erkin/ponysay.git /opt/ponysay
 
 WORKDIR /opt/ponysay
 RUN python3 setup.py --freedom=partial install
-
-# make sure /work exists
-RUN mkdir -p /work
-
-RUN --mount=type=secret,id=github_token \
-  git clone "https://$(cat /run/secrets/github_token)@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer && \
-  cd /work/enhancer-designer && git checkout feat/contribution && \
-  uv sync --all-groups --no-group flash-attn
-
-WORKDIR /work/enhancer-designer

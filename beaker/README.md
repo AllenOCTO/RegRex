@@ -9,10 +9,10 @@ We maintain **two images**, both built on `ai1-fab/cuda12.8-dev-ubuntu22.04-noto
 | Image | Purpose | Includes repo? | Use case |
 |-------|---------|----------------|----------|
 | `base` | Interactive sessions | No | Development, debugging, exploration |
-| `base-submission` | Experiments | Yes (`main` branch, `uv sync` pre-run) | Training runs, generation, evaluation |
+| `ed-submission` | Experiments | Yes (`main` branch, `uv sync` pre-run) | Training runs, generation, evaluation |
 
 > [!NOTE]
-> `base` is intentionally minimal -- install your Python environment via `uv sync` inside the container and keep the environment persistent across sessions in your home directory [note: this might not be available for all Beaker compute, check if home is persistent and session allowed]. `base-submission` ships with the repo and dependencies pre-installed, and supports `git pull` out of the box (read-only PAT baked in).
+> `base` is intentionally minimal -- install your Python environment via `uv sync` inside the container and keep the environment persistent across sessions in your home directory [note: this might not be available for all Beaker compute, check if home is persistent and session allowed]. `ed-submission` ships with the repo and dependencies pre-installed, and supports `git pull` out of the box (read-only PAT baked in).
 
 ### Environment setup differences
 
@@ -21,7 +21,7 @@ We maintain **two images**, both built on `ai1-fab/cuda12.8-dev-ubuntu22.04-noto
 - Assumes home directory is persistent across executions
 - Run `uv sync` once -- `uv` tracks your environment automatically
 
-**Beaker experiments (`base-submission` image):**
+**Beaker experiments (`ed-submission` image):**
 
 - Environment is ephemeral and recreated for each run
 - Repo and deps are pre-installed at `/work/enhancer-designer`
@@ -32,7 +32,7 @@ We maintain **two images**, both built on `ai1-fab/cuda12.8-dev-ubuntu22.04-noto
 - Workspace: `ai1/EnhancerDesigner` # change to your workspace; remember to build and push the images to the same workspace or make them public
 - Username: `kasia` # change to your username if you are building your own images or running in a different workspace
 - Interactive image: `base`
-- Experiment image: `base-submission`
+- Experiment image: `ed-submission`
 
 ## Quick start
 
@@ -53,7 +53,7 @@ Use the provided `example_experiment.yaml` as a starting point:
 beaker experiment create --workspace ai1/EnhancerDesigner -f example_experiment.yaml
 ```
 
-The experiment config uses `base-submission`, which has the repo pre-cloned at `/work/enhancer-designer`. To update to a specific branch at runtime, uncomment and edit the following section of the config:
+The experiment config uses `ed-submission`, which has the repo pre-cloned at `/work/enhancer-designer`. To update to a specific branch at runtime, uncomment and edit the following section of the config:
 
 ```yaml
 tasks:
@@ -89,26 +89,32 @@ See `example_experiment.yaml` for the full configuration including GPU setup, se
 First, pull the base CUDA image:
 
 ```bash
-cd beaker/image
 beaker image pull ai1-fab/cuda12.8-dev-ubuntu22.04-notorch ai1-fab/cuda12.8-dev-ubuntu22.04-notorch
 ```
 
 **Interactive image (`base`):**
 
 ```bash
-docker build -f Dockerfile.interactive --tag base:cuda12.8-dev-ubuntu22.04-notorch .
-beaker image create --name base base:cuda12.8-dev-ubuntu22.04-notorch --workspace <WORKSPACE_NAME>
+# from the beaker/ directory
+docker build -f Dockerfile.session --tag ed-session:cuda12.8-dev-ubuntu22.04-notorch .
+# if you are updating the image, you need to first delete the old image from Beaker to avoid name conflicts
+# run:
+# beaker image delete <USERNAME>/ed-session
+beaker image create --name ed-session ed-session:cuda12.8-dev-ubuntu22.04-notorch --workspace <WORKSPACE_NAME>
 ```
 
-**Submission image (`base-submission`):**
+**Submission image (`ed-submission`):**
 
 You need to provide a `GITHUB_TOKEN`, which can be read from Beaker secrets. This is a read-only PAT used for `git pull` at runtime in the submission image.
 
 ```bash
-docker build -f Dockerfile.submission \
-  --build-arg GITHUB_TOKEN=$(beaker secret read ED_GITHUB_TOKEN --workspace ai1/EnhancerDesigner) \
-  --tag base-submission:cuda12.8-dev-ubuntu22.04-notorch .
-beaker image create --name base-submission base-submission:cuda12.8-dev-ubuntu22.04-notorch --workspace <WORKSPACE_NAME>
+export GITHUB_TOKEN=$(beaker secret read ED_GITHUB_TOKEN --workspace ai1/EnhancerDesigner)
+
+docker build -f Dockerfile.experiment \
+  --secret id=github_token,env=GITHUB_TOKEN \
+  --tag ed-experiment:cuda12.8-dev-ubuntu22.04-notorch .
+
+beaker image create --name ed-experiment ed-experiment:cuda12.8-dev-ubuntu22.04-notorch --workspace <WORKSPACE_NAME>
 ```
 
 > [!NOTE]
@@ -117,3 +123,7 @@ beaker image create --name base-submission base-submission:cuda12.8-dev-ubuntu22
 ## Verifying your setup
 
 Submit the `example_experiment.yaml` experiment and check that it runs successfully with GPU support.
+
+```bash
+beaker experiment create example_experiment.yaml --workspace <WORKSPACE_NAME>
+```
