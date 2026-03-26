@@ -48,6 +48,15 @@ class CosineMSELogLoss(nn.Module):
         self.multiplier = multiplier
 
     def forward(self, y_pred: torch.Tensor, y_true: torch.Tensor) -> torch.Tensor:
+        """Compute combined cosine + log-MSE loss.
+
+        Args:
+            y_pred: Predictions, any shape broadcastable with *y_true*.
+            y_true: Targets (non-negative values expected).
+
+        Returns:
+            Scalar loss.
+        """
         y_true = y_true.float()
         y_pred = y_pred.float()
 

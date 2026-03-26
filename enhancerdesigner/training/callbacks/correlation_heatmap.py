@@ -1,3 +1,5 @@
+"""Callback that logs a per-cell-type correlation heatmap to W&B."""
+
 import lightning as L
 import matplotlib.pyplot as plt
 import numpy as np
@@ -6,11 +8,20 @@ import wandb
 
 
 class CorrelationHeatmapCallback(L.Callback):
+    """Log a heatmap of per-cell-type Pearson correlations to W&B at the end of validation.
+
+    Supports both single-species and multi-species modes.
+
+    Args:
+        log_every_n_epochs: How often to generate the heatmap.
+    """
+
     def __init__(self, log_every_n_epochs=1):
         super().__init__()
         self.log_every_n_epochs = log_every_n_epochs
 
     def on_validation_epoch_end(self, trainer, pl_module):
+        """Collect correlation metrics and log a heatmap image."""
         if trainer.current_epoch % self.log_every_n_epochs != 0:
             return
 
@@ -43,6 +54,7 @@ class CorrelationHeatmapCallback(L.Callback):
         plt.close(fig)
 
     def _create_single_species_heatmap(self, correlations, epoch):
+        """Build a heatmap figure for single-species correlations."""
         celltypes = list(correlations.keys())
         values = list(correlations.values())
 
@@ -67,6 +79,7 @@ class CorrelationHeatmapCallback(L.Callback):
         return fig
 
     def _create_multi_species_heatmap(self, correlations, species_list, epoch):
+        """Build a multi-panel heatmap figure, one panel per species."""
         # Organize by species
         from collections import defaultdict
 

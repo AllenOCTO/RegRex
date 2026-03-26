@@ -1,3 +1,5 @@
+"""Callback that logs predicted vs. target track plots to W&B."""
+
 from typing import Any
 
 import lightning as L
@@ -11,6 +13,17 @@ from enhancerdesigner.utils.visualize_tracks import create_track_plot
 
 
 class VisualizeTracksCallback(L.Callback):
+    """Sample validation predictions and log overlay plots to W&B.
+
+    Uses reservoir sampling to pick representative samples without
+    requiring an extra data pass.
+
+    Args:
+        n_samples: Number of samples to visualize per epoch.
+        log_every_n_epochs: How often to generate plots.
+        seed: Random seed for reproducible sampling.
+    """
+
     def __init__(self, n_samples=3, log_every_n_epochs=1, seed=42):
         super().__init__()
         self.n_samples = n_samples
@@ -18,6 +31,7 @@ class VisualizeTracksCallback(L.Callback):
         self.rng = np.random.RandomState(seed)
 
     def on_validation_epoch_start(self, trainer, pl_module):
+        """Reset sample buffers for the new epoch."""
         if pl_module.mode == "single-species":
             self.sample_data: list[dict[str, Any]] | dict[str, list[dict[str, Any]]] = []
         else:  # multi-species
@@ -25,6 +39,7 @@ class VisualizeTracksCallback(L.Callback):
         self.batches_seen = 0
 
     def on_validation_batch_end(self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0):
+        """Collect prediction samples via reservoir sampling."""
         if trainer.current_epoch % self.log_every_n_epochs != 0:
             return
 

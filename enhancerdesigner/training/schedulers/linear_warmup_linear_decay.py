@@ -1,3 +1,5 @@
+"""Linear-warmup + linear-decay learning rate schedule."""
+
 from torch.optim.lr_scheduler import LinearLR, SequentialLR
 
 
@@ -13,6 +15,16 @@ class LinearWarmupLinearDecayLR:
         start_factor_linear: float = 0.01,
         end_factor_linear: float = 1.0,
     ):
+        """Build a SequentialLR: linear warmup → linear decay.
+
+        Args:
+            optimizer: Wrapped optimizer.
+            warmup_steps: Steps for linear ramp-up.
+            total_steps: Total training steps.
+            min_lr_ratio: Minimum LR as a fraction of peak LR at end of decay.
+            start_factor_linear: Starting LR multiplier for warmup.
+            end_factor_linear: Ending LR multiplier after warmup.
+        """
         base_lr = optimizer.defaults["lr"]
         warmup_scheduler = LinearLR(
             optimizer,

@@ -124,6 +124,7 @@ class EnformerFinetuningModule(L.LightningModule):
         return self.model(seq)
 
     def training_step(self, batch, batch_idx):
+        """Run one training step with inline correlation logging."""
         loss, output, target, mask = process_finetune_batch(batch, self.model, self.loss_fn, self.device)
         self.log("train__loss", loss, prog_bar=True, on_step=True, on_epoch=True, sync_dist=True)
 
@@ -154,6 +155,7 @@ class EnformerFinetuningModule(L.LightningModule):
         return loss
 
     def validation_step(self, batch, batch_idx):
+        """Run one validation step with inline correlation logging."""
         loss, output, target, mask = process_finetune_batch(batch, self.model, self.loss_fn, self.device)
         self.log("val__loss", loss, prog_bar=True, on_epoch=True, sync_dist=True)
 
@@ -191,6 +193,7 @@ class EnformerFinetuningModule(L.LightningModule):
         return loss
 
     def configure_optimizers(self):
+        """Build optimizer and LR scheduler from Hydra configs."""
         # Replace the learning rate with the one set to be updated with lr_finder
         self.optimizer_config["lr"] = self.learning_rate
         optimizer = hydra.utils.instantiate(self.optimizer_config, params=self.parameters())

@@ -84,6 +84,20 @@ class EnformerWrapper(BaseModel):
         dim: int = ENFORMER_DEFAULT_DIM,
         **enformer_kwargs,
     ):
+        """Initialize Enformer wrapper.
+
+        Args:
+            output_heads: Mapping from species name to number of output tracks.
+            depth: Number of transformer layers.
+            heads: Number of attention heads.
+            dropout_rate: Dropout probability.
+            use_checkpointing: Enable gradient checkpointing to save memory.
+            input_length: Input sequence length in base pairs.
+            bin_size: Base pairs per output bin.
+            output_bins: Number of output bins.
+            dim: Model hidden dimension.
+            **enformer_kwargs: Extra kwargs forwarded to ``Enformer.from_hparams``.
+        """
         super().__init__()
 
         self.output_heads = output_heads

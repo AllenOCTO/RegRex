@@ -28,7 +28,7 @@ logger = setup_logger(__name__)
 
 
 class LedidiWithCallback(Ledidi):
-    """Extended Ledidi class with callback support for real-time logging."""
+    """Extended Ledidi with a per-iteration callback for real-time logging."""
 
     def __init__(self, *args, callback=None, min_improvement=1e-4, **kwargs):
         """
@@ -267,7 +267,14 @@ def compute_sequence_stats(x: torch.Tensor) -> dict[str, float]:
 
 
 class LoggingWrapper(torch.nn.Module):
-    """Wrapper that logs oracle calls in real-time during optimization."""
+    """Wrapper that logs oracle predictions, edit counts, and GC content to W&B.
+
+    Args:
+        oracle: The underlying oracle module.
+        original_sequence: Starting sequence for edit-count computation.
+        log_every_n: Log every N forward calls.
+        log_sequences: Whether to store sequence snapshots.
+    """
 
     def __init__(self, oracle, original_sequence, log_every_n=10, log_sequences=True):
         super().__init__()
@@ -587,7 +594,11 @@ class LedidiGenerator:
         return target_tracks, y_bar, metadata
 
     def generate(self, target_indices: int | list | None = None) -> dict[str, Any]:
-        """Run sequence generation workflow."""
+        """Run the full Ledidi sequence-design workflow.
+
+        Returns:
+            Dict with original/designed sequences, predictions, history, etc.
+        """
         logger.info("Starting sequence generation workflow...")
 
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

@@ -17,6 +17,7 @@ latin_to_common = {"Homo_sapiens": "human", "Callithrix_jacchus": "marmoset", "M
 
 
 def species_str(species):
+    """Convert species identifiers to a sorted, underscore-joined common-name string."""
     if isinstance(species, list | ListConfig):
         return "_".join(sorted(latin_to_common.get(s, s) for s in species))
 

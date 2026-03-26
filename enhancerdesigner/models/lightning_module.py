@@ -122,6 +122,7 @@ class BaseLightningModule(L.LightningModule):
     # ------------------------------------------------------------------
 
     def forward(self, seq):
+        """Forward pass through the underlying model."""
         return self.model(seq)
 
     # ------------------------------------------------------------------
@@ -129,6 +130,7 @@ class BaseLightningModule(L.LightningModule):
     # ------------------------------------------------------------------
 
     def training_step(self, batch, batch_idx):
+        """Run one training step, dispatching by mode."""
         if self.mode == "single-species":
             return self._single_species_step(batch, prefix="train")
         elif self.mode == "multi-species":
@@ -139,6 +141,7 @@ class BaseLightningModule(L.LightningModule):
             raise NotImplementedError(msg)
 
     def validation_step(self, batch, batch_idx):
+        """Run one validation step, dispatching by mode."""
         if self.mode == "single-species":
             return self._single_species_step(batch, prefix="val")
         elif self.mode == "multi-species":
@@ -153,6 +156,7 @@ class BaseLightningModule(L.LightningModule):
     # ------------------------------------------------------------------
 
     def _single_species_step(self, batch, prefix: str):
+        """Shared forward/loss/metric step for single-species mode."""
         loss, output, target, mask = process_single_batch(batch, self.model, self.loss_fn, self.device)
 
         is_train = prefix == "train"
@@ -220,6 +224,7 @@ class BaseLightningModule(L.LightningModule):
         return self.model.target_names
 
     def _multi_species_step(self, batch, prefix: str):
+        """Shared forward/loss/metric step for multi-species mode."""
         losses, outputs, targets, masks = process_multi_batch(
             batch, self.model, self.loss_fn, self.device, self.species
         )
@@ -367,6 +372,7 @@ class BaseLightningModule(L.LightningModule):
     # ------------------------------------------------------------------
 
     def configure_optimizers(self):
+        """Build optimizer and LR scheduler from Hydra configs."""
         if isinstance(self.optimizer_config, dict):
             self.optimizer_config["lr"] = self.learning_rate
 

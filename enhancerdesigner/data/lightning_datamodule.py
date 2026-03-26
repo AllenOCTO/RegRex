@@ -37,6 +37,20 @@ class EnformerDataModule(L.LightningDataModule):
         samples_per_specie: int | None = None,  # for multi-species random sampling
         seed: int = 42,  # for multi-species random sampling
     ):
+        """Initialize the data module.
+
+        Args:
+            zarr_root: Path to the root zarr store.
+            mode: ``"single-species"`` or ``"multi-species"``.
+            species: Species name(s) to load.
+            split_config: Train/val/test split configuration.
+            batch_size: Samples per batch.
+            num_workers: DataLoader worker processes.
+            pin_memory: Pin GPU memory for faster transfers.
+            drop_last: Drop the last incomplete batch.
+            samples_per_specie: Samples per species per epoch (multi-species only).
+            seed: Random seed for multi-species sampling.
+        """
         super().__init__()
         self.save_hyperparameters()
 
