@@ -45,7 +45,7 @@ jobs:
 
       - name: Build documentation (strict)
         env:
-          ENABLE_GIT_COMMITTERS: false  # skip on PRs (needs token)
+          MKDOCS_GIT_COMMITTERS_APIKEY: ${{ secrets.MKDOCS_GITHUB_TOKEN }}
         run: uv run mkdocs build --strict --verbose
 
   deploy:
