@@ -1,6 +1,6 @@
 [project]
 name = "enhancerdesigner"
-version = "0.1.1"
+version = "0.2.1"
 description = "Framework for designing cell-type specific enhancers using deep learning"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -96,6 +96,8 @@ docs = [
     "pymdown-extensions>=10.7",
     "mkdocs-awesome-pages-plugin>=2.9.2",
     "mkdocs-git-revision-date-localized-plugin>=1.2.4",
+    "mkdocs-git-committers-plugin-2>=2.4.1",
+    "mkdocs-glightbox>=0.4.0",
     "mkdocs-minify-plugin>=0.8.0",
 ]
 crested = [

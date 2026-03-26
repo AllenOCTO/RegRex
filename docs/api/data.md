@@ -1,80 +1,51 @@
-# Data Module
-
-Data loading, preprocessing, and dataset management for Enformer training.
-
-## Overview
-
-The `data` module provides tools for:
-
-- Loading genomic data from Zarr datasets
-- Creating PyTorch Lightning DataModules
-- Building ML-ready datasets from raw genomic files
-- Managing single and multi-species training data
-- Providing sequences for generation
+# Data API
 
 ## DataModule
 
-::: enhancerdesigner.data.lightning_datamodule.EnformerDataModule
+::: enhancerdesigner.data.lightning_datamodule
     options:
-      show_root_heading: true
-      heading_level: 3
+      show_source: true
+      members_order: source
 
-## Dataset Classes
+## Zarr dataset
 
-### Single-Species Dataset
-
-::: enhancerdesigner.data.zarr_dataset.SingleSpecieDataset
+::: enhancerdesigner.data.zarr_dataset
     options:
-      show_root_heading: true
-      heading_level: 4
+      show_source: true
+      members_order: source
 
-### Multi-Species Dataset
+## Zarr build
 
-::: enhancerdesigner.data.zarr_dataset.MultiSpecieRandomDataset
+::: enhancerdesigner.data.zarr_build
     options:
-      show_root_heading: true
-      heading_level: 4
+      show_source: true
+      members_order: source
 
-## Sequence Providers
+## Sequence providers
 
-Sequence providers for generation workflows.
-
-### Random Sequences
-
-::: enhancerdesigner.data.generate_inputs.RandomSequenceProvider
+::: enhancerdesigner.data.sequences.SequenceProvider
     options:
-      show_root_heading: true
-      heading_level: 4
+      show_source: true
 
-### File-Based Sequences
-
-::: enhancerdesigner.data.generate_inputs.FileSequenceProvider
+::: enhancerdesigner.data.sequences.RandomSequenceProvider
     options:
-      show_root_heading: true
-      heading_level: 4
+      show_source: true
 
-### Genomic Regions
-
-::: enhancerdesigner.data.generate_inputs.GenomicRegionProvider
+::: enhancerdesigner.data.sequences.FileSequenceProvider
     options:
-      show_root_heading: true
-      heading_level: 4
+      show_source: true
 
-### YAML Sequences
-
-::: enhancerdesigner.data.generate_inputs.YamlSequenceProvider
+::: enhancerdesigner.data.sequences.YamlSequenceProvider
     options:
-      show_root_heading: true
-      heading_level: 4
+      show_source: true
 
-## Collate Functions
-
-::: enhancerdesigner.data.zarr_dataset.collate_multispecies_random
+::: enhancerdesigner.data.sequences.GenomicRegionProvider
     options:
-      show_root_heading: true
-      heading_level: 3
+      show_source: true
 
-## See Also
+## Orthology
 
-- [Data Preparation Guide](../guides/data-preparation/overview.md): How to prepare your data
-- [Training Example](../examples/02-training.md): Using datasets for training
+::: enhancerdesigner.data.orthology
+    options:
+      show_source: true
+      members_order: source

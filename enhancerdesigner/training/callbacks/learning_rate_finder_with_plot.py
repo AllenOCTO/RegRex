@@ -1,3 +1,5 @@
+"""Callback that runs the LR finder and logs the curve to W&B."""
+
 import matplotlib.pyplot as plt
 import seaborn as sns
 import wandb
@@ -5,7 +7,10 @@ from lightning.pytorch.callbacks import LearningRateFinder
 
 
 class LearningRateFinderWithPlot(LearningRateFinder):
+    """Run Lightning's LR finder at fit start and log the loss-vs-LR curve to W&B."""
+
     def on_fit_start(self, trainer, pl_module):
+        """Execute LR range test and log the resulting plot."""
         super().on_fit_start(trainer, pl_module)
 
         # After lr_find completes, plot and log

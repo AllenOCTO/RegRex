@@ -1,165 +1,102 @@
 # Enhancer Designer
 
-!!! note "Design cell-type specific enhancer sequences using deep learning."
+Enhancer Designer is a modular framework for training sequence-to-function models and designing cell-type-specific enhancer sequences.
 
-  Enhancer Designer is a comprehensive framework for training genomic sequence models and generating optimized DNA enhancer sequences through lab-in-the-loop design. Built on PyTorch Lightning and Enformer, it enables researchers to train models on single or multi-species data and optimize sequences using the LEDIDI algorithm.
+!!! warning "Work in progress (beta)"
+    This codebase is actively evolving.
+    Expect API and config changes between versions, including breaking changes.
+    Prefer pinning to a specific commit or release for reproducible projects.
 
-## Key Features
+## Start here
 
-<div class="feature-grid" markdown>
-
-<div class="feature-card" markdown>
-
-### Deep Learning for Genomics
-
-Train powerful Enformer models on genomic data with support for single-species and multi-species training. Fine-tune pretrained models or train from scratch with flexible configuration.
-
-</div>
-
-<div class="feature-card" markdown>
-
-### Sequence Optimization
-
-Generate optimized DNA sequences using LEDIDI (Likelihood-free Evolutionary Design with Informative Priors). Maximize predicted enhancer activity for specific cell types and tissues.
-
-</div>
-
-<div class="feature-card" markdown>
-
-### Production-Ready Workflows
-
-Built on PyTorch Lightning with Hydra configuration, W&B logging, and Beaker deployment support. Scale from laptop to cluster with minimal code changes.
-
-</div>
-
-</div>
-
-## Quick Start
-
-Get started with Enhancer Designer in minutes:
+Install once:
 
 ```bash
-# Install uv (if not already installed)
 curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Install Enhancer Designer
-uv pip install enhancerdesigner
+git clone git@github.com:AllenOCTO/enhancer-designer.git
+cd enhancer-designer
+uv sync
 ```
 
-Run your first workflow:
+Choose your workflow:
 
-=== "Inference"
-
-    ```python
-    from enhancerdesigner.models.enformer import load_pretrained_enformer
-    from enhancerdesigner.utils.sequence_encoding import one_hot_encode
-
-    # Load pretrained model
-    model = load_pretrained_enformer()
-
-    # Encode sequence and predict
-    sequence = "ATCG" * 49152  # 196,608 bp
-    x = one_hot_encode(sequence)
-    predictions = model(x)
-    ```
-
-=== "Training"
+=== "Train a model"
 
     ```bash
-    # Train on toy dataset (chromosomes 20-22)
     uv run python enhancerdesigner/train.py \
         data=single_species_toy \
         trainer.max_epochs=5 \
-        name=my_first_model
+        name=my_first_train_run
     ```
 
-=== "Generation"
+=== "Run inference"
 
     ```bash
-    # Generate optimized sequences
-    uv run python enhancerdesigner/generate.py \
-        generator=ledidi \
-        generator.target_improvement=4.0
+    uv run python enhancerdesigner/inference.py \
+        model=enformer_pretrained \
+        data.file_path=/path/to/sequences.tsv \
+        data.sequence_column=sequence \
+        tasks=[embeddings] \
+        name=my_first_inference_run
     ```
 
-See the [Quick Start Guide](getting-started/quick-start.md) for detailed walkthroughs.
+=== "Generate sequences"
 
-## Example Workflows
+    ```bash
+    uv run python enhancerdesigner/generate.py \
+        generator=ledidi_example \
+        model=enformer_pretrained \
+        loss@generator.ledidi_params.output_loss=poisson \
+        name=my_first_generation_run
+    ```
 
-Learn by doing with our complete, runnable examples:
+## Core workflows
 
-- **[Inference](examples/01-inference.md)**: Load pretrained models and make predictions (15 minutes)
-- **[Training](examples/02-training.md)**: Fine-tune Enformer on custom data (15 minutes)
-- **[Generation](examples/03-generation.md)**: Run LEDIDI optimization end-to-end (15 minutes)
+| Workflow | Entry point | Primary guide |
+|---|---|---|
+| Train | `enhancerdesigner/train.py` | [Training](guides/training.md) |
+| Inference | `enhancerdesigner/inference.py` | [Inference](guides/inference.md) |
+| Generation | `enhancerdesigner/generate.py` | [Generation](guides/generation.md) |
+| Finetune (secondary, in refactor) | `enhancerdesigner/finetune.py` | [Finetuning](guides/finetuning.md) |
 
-Each example includes complete working code that you can copy and run immediately.
+## If you want to add a model
 
-## What You Can Do
+Use the [Adding a new model guide](contributing/development.md#adding-a-new-model), then wire it into Hydra config in `conf/model/` and add regression tests in `tests/models/`.
 
-**Data Preparation**
-: Convert genomic data (FASTA, BED, BigWig) into ML-ready Zarr datasets for efficient training
+For registry-based loading, update `conf/model_zoo.yaml` so `load_model()` and `list_models()` discover it.
 
-**Model Training**
-: Train Enformer models on single or multiple species with automatic data loading and checkpointing
+## Documentation map
 
-**Fine-Tuning**
-: Load pretrained models from HuggingFace and fine-tune on your custom datasets
-
-**Sequence Generation**
-: Optimize DNA sequences using LEDIDI to maximize predicted enhancer activity
-
-**Experiment Tracking**
-: Integrate with W&B for automatic logging of metrics, predictions, and model artifacts
-
-**Distributed Training**
-: Scale to multi-GPU and multi-node setups with PyTorch Lightning DDP
+| Guide | Description |
+|---|---|
+| [Installation](getting-started/installation.md) | Environment setup and dependency groups |
+| [Quick Start](getting-started/quick-start.md) | Hydra basics and first commands |
+| [Training](guides/training.md) | Train Enformer, Borzoi, or DilatedCNN |
+| [Inference](guides/inference.md) | Run embeddings/contributions from tabular sequences |
+| [Generation](guides/generation.md) | Sequence design with single-model or multi-model Ledidi |
+| [Contributing](contributing/development.md) | Development setup, tests, and model extension workflow |
+| [Infrastructure](infrastructure/index.md) | Beaker and CodeOcean execution |
 
 ## Architecture
 
-Enhancer Designer is organized into focused modules:
-
 ```console
 enhancerdesigner/
-├── data/          # Data loading and preprocessing
-├── models/        # Model architectures (Enformer)
-├── training/      # Training infrastructure
-├── generating/    # Sequence generation (LEDIDI)
-└── utils/         # Utilities and helpers
+├── models/        # Model architectures (Enformer, Borzoi, DilatedCNN)
+├── data/          # Data loading, zarr datasets, sequence providers
+├── training/      # Callbacks, schedulers, metrics
+├── generating/    # Ledidi sequence generation
+├── losses/        # Loss functions (Poisson, MSE, etc.)
+└── utils/         # Logger, sequence encoding, versioning
 ```
 
-See [Core Concepts](getting-started/core-concepts.md) for a detailed architecture overview.
+All experiments are configured via [Hydra](https://hydra.cc/) YAML files in `conf/`, tracked with [W&B](https://wandb.ai/), and trained using [PyTorch Lightning](https://lightning.ai/).
 
-## Next Steps
+## API Reference
 
-<div class="grid cards" markdown>
+Auto-generated from docstrings:
 
-- :material-download: **[Installation](getting-started/installation.md)**
-  Install Enhancer Designer and set up your environment
-
-- :material-rocket-launch: **[Quick Start](getting-started/quick-start.md)**
-  Run your first model in 5 minutes
-
-- :material-lightbulb: **[Examples](examples/01-inference.md)**
-  Complete workflows you can run immediately
-
-- :material-book-open-variant: **[API Reference](api/index.md)**
-  Comprehensive API documentation
-
-</div>
-
-## Citation
-
-If you use Enhancer Designer in your research, please cite:
-
-```bibtex
-@software{enhancer_designer,
-  title = {Enhancer Designer: Framework for designing cell-type specific enhancers},
-  author = {Allen Institute},
-  year = {2025},
-  url = {https://github.com/AllenOCTO/enhancer-designer}
-}
-```
-
-## License
-
-Enhancer Designer is released under the MIT License. See the [LICENSE](https://github.com/AllenOCTO/enhancer-designer/blob/main/LICENSE) file for details.
+- [Data](api/data.md) — DataModule, datasets, sequence providers
+- [Models](api/models.md) — BaseModel, EnformerWrapper, BorzoiWrapper, DilatedCNN, Lightning modules
+- [Training](api/training.md) — Callbacks, schedulers, metrics
+- [Generating](api/generating.md) — LedidiGenerator, oracle, callbacks
+- [Utils](api/utils.md) — Sequence encoding, logging, versioning

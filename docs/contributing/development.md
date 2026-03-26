@@ -1,13 +1,307 @@
 # Development
 
-This guide is under development. Check back soon!
+!!! tip "TL;DR"
+    ```bash
+    uv sync --group dev
+    uv run pre-commit install
+    uv run pytest
+    ```
 
-## Related Resources
+## Setup
 
-- [Examples](../examples/01-inference.md): Complete runnable workflows
-- [API Reference](../api/index.md): API documentation
-- [Quick Start](../getting-started/quick-start.md): Get started in 5 minutes
+```bash
+git clone git@github.com:AllenOCTO/enhancer-designer.git
+cd enhancer-designer
+uv sync --group dev
+uv run pre-commit install
+```
 
-## Coming Soon
+## Running tests
 
-Detailed documentation for Development will be added in future updates.
+Tests must pass before merging any PR.
+
+```bash
+# Run all tests
+uv run pytest
+
+# Run specific test file
+uv run pytest tests/models/test_base.py
+
+# With coverage report
+uv run pytest --cov-report=html
+```
+
+Coverage threshold is set to 55% in `pyproject.toml`. Every new function or bug fix should include tests.
+
+## Pre-commit hooks
+
+Pre-commit runs automatically on `git commit`. You can also run manually:
+
+```bash
+# Run on all files
+uv run pre-commit run --all-files
+
+# Run on specific files
+uv run pre-commit run --files enhancerdesigner/models/my_model.py
+
+# Update hook versions
+uv run pre-commit autoupdate
+```
+
+What gets checked:
+
+| Hook | Purpose |
+|------|---------|
+| **ruff** | Code formatting and linting (auto-fix) |
+| **trailing-whitespace** | Remove trailing whitespace |
+| **end-of-file-fixer** | Ensure files end with newline |
+| **check-yaml** | Validate YAML syntax |
+| **uv-lock** | Keep `uv.lock` in sync with `pyproject.toml` |
+| **markdownlint** | Consistent markdown formatting |
+
+Mypy type checking runs in CI but can also be run locally:
+
+```bash
+uv run mypy .
+```
+
+## Commits & PRs
+
+**Commit messages** — use [Conventional Commits](https://www.conventionalcommits.org/):
+
+```text
+feat: add new model architecture
+fix: handle broken padding
+refactor: simplify dataloader caching logic
+docs: update API reference for v2 endpoints
+```
+
+Keep the subject line under 72 characters. If the "why" isn't obvious from the diff, add a body separated by a blank line.
+
+**Pull Requests** — every PR description should answer:
+
+1. **What** changed?
+2. **Why** this change? Link the issue if there is one.
+3. If you added an entry point, provide a command to run it. If you trained a model or tested code, describe how and what convinced you the outcome is correct (we don't have integration tests yet, so manual verification matters).
+4. **Anything reviewers should watch for?** Edge cases, performance concerns, known limitations.
+
+If you notice something that needs work but is outside the scope of the current PR, create an issue to log it instead of expanding scope.
+
+A few-sentence description is fine, but an empty PR puts the burden on the reviewer.
+
+**Before requesting review:**
+
+- Self-review your own diff first — read it as if someone else wrote it. This is especially important if you relied heavily on AI-assisted coding.
+- Ask GitHub Copilot to review the PR. It catches style issues, missing edge cases, and obvious bugs faster than a human reviewer. Treat it as a first-pass filter, not a replacement for human review.
+- Make sure CI passes.
+
+**PR size** — keep PRs small. Small PRs get reviewed faster and reviewed better. If a PR grows large, consider splitting it.
+
+## Code style
+
+- Follow `pyproject.toml` — ruff handles formatting and linting
+- Type hints on public functions and non-trivial internal logic
+- `snake_case` for functions/variables, `PascalCase` for classes, `UPPER_SNAKE_CASE` for constants
+- Use the project logger (`enhancerdesigner.utils.logger.setup_logger`), never `print`
+- Concise docstrings, Google style
+
+## Adding a new model
+
+All models must implement the `BaseModel` interface defined in `enhancerdesigner/models/base.py`.
+
+### Step 1: Implement the model
+
+Create `enhancerdesigner/models/my_model.py`:
+
+```python
+"""My custom sequence-to-function model."""
+
+import torch
+import torch.nn as nn
+
+from enhancerdesigner.models.base import BaseModel
+from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+
+
+class MyModel(BaseModel):
+    """
+    My custom model.
+
+    Parameters
+    ----------
+    target_names : list[str]
+        Output track names.
+    seq_len : int
+        Expected input sequence length.
+    """
+
+    def __init__(self, target_names: list[str], seq_len: int = 1000):
+        super().__init__()
+        self._target_names = target_names
+        self._seq_len = seq_len
+        # ... build layers ...
+
+    @property
+    def target_names(self) -> list[str]:
+        return self._target_names
+
+    @property
+    def input_length(self) -> int:
+        return self._seq_len
+
+    @property
+    def bin_size(self) -> int:
+        return 1  # or actual bin size
+
+    @property
+    def output_bins(self) -> int:
+        return 1  # or actual number of output bins
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Forward pass with integer-encoded input (B, L)."""
+        x_onehot = indices_to_onehot(x)  # (B, L, 4)
+        return self.forward_onehot(x_onehot)
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        """Forward pass with one-hot input (B, L, 4). Must be differentiable."""
+        # ... model forward logic ...
+        # Return shape: (B, output_bins, num_tracks)
+        pass
+```
+
+### Step 2: Create a factory function
+
+Add to the same file:
+
+```python
+def create_my_model(target_names: list[str], seq_len: int = 1000, **kwargs) -> MyModel:
+    """Factory function for Hydra instantiation."""
+    return MyModel(target_names=target_names, seq_len=seq_len, **kwargs)
+```
+
+### Step 3: Create a config
+
+Create `conf/model/my_model.yaml`:
+
+```yaml
+_target_: enhancerdesigner.models.my_model.create_my_model
+seq_len: 1000
+# target_names is passed automatically from the data module
+```
+
+### Step 4: Use it
+
+```bash
+uv run python enhancerdesigner/train.py model=my_model data=your_data name=test
+```
+
+### Step 4b: Register in the model zoo (optional, recommended)
+
+If you want your model to be loadable via `load_model("...")`, add an entry to `conf/model_zoo.yaml`:
+
+```yaml
+my-model-name:
+    description: "Short model summary"
+    architecture: my_model_arch
+    source: s3
+    path: "s3://your-bucket/path/to/checkpoint.ckpt"
+```
+
+Use `source: huggingface` when `path` is a HuggingFace model identifier.
+
+### Required interface
+
+| Method/Property | Type | Description |
+|-----------------|------|-------------|
+| `forward(x)` | method | Integer input `(B, L)` → predictions `(B, bins, tracks)` |
+| `forward_onehot(x, species)` | method | One-hot input `(B, L, 4)` → predictions. **Must preserve gradients.** |
+| `target_names` | property | `list[str]` of output track names |
+| `input_length` | property | `int`, expected input length in bp |
+| `bin_size` | property | `int`, bp per output bin (1 for GAP models) |
+| `output_bins` | property | `int`, number of output bins (1 for GAP models) |
+
+The base class also provides `predict_on_design()` for free, which handles padding short sequences and extracting design-region predictions. This is used by the generation pipeline.
+
+### Step 5: Write tests
+
+Create `tests/models/test_my_model.py` with at minimum:
+
+- Forward pass produces correct output shape
+- `forward_onehot` preserves gradients
+- Properties return expected values
+- Factory function works
+
+### Step 6: Update docs
+
+- Add or update usage examples in the relevant guide pages
+- Document model-specific shape constraints in docstrings
+- If model zoo registration is added, update user-facing model list references
+- Add API reference directives (see [Updating API docs](#updating-api-docs) below)
+
+## PR workflow
+
+1. Create a feature branch from `main`:
+
+    ```text
+    feat/new-model
+    fix/broken-dataloader
+    docs/update-training-guide
+    refactor/simplify-dataloader
+    ```
+
+2. Make changes, write tests
+3. Run `uv run pytest` — all tests must pass
+4. Run `uv run pre-commit run --all-files` — all checks must pass
+5. Push and create a PR
+6. Get a review before merging
+
+## Updating API docs
+
+API reference is auto-generated from docstrings by [mkdocstrings](https://mkdocstrings.github.io/). When you add a new public module, class, or function, add a `:::` directive to the corresponding page in `docs/api/`:
+
+```markdown
+::: enhancerdesigner.models.my_model.MyModel
+    options:
+      show_source: true
+```
+
+Existing API pages:
+
+| Page | Covers |
+|------|--------|
+| `docs/api/data.md` | DataModule, datasets, sequence providers |
+| `docs/api/models.md` | BaseModel, architectures, Lightning modules |
+| `docs/api/training.md` | Callbacks, schedulers, metrics, batch utilities |
+| `docs/api/generating.md` | LedidiGenerator, oracle, design utilities |
+| `docs/api/interpretation.md` | Attribution methods, embeddings, interpretation utilities |
+| `docs/api/utils.md` | Encoding, logging, track/sequence utilities |
+
+If a new module doesn't fit any existing page, create a new `docs/api/<module>.md` file and add it to the `nav` section in `mkdocs.yml`.
+
+CI runs `mkdocs build --strict` on every PR — broken or missing references will fail the build.
+
+## Dependency groups
+
+When adding dependencies, add them to the appropriate group in `pyproject.toml`:
+
+| Group | What goes here |
+|-------|---------------|
+| `[project.dependencies]` | Core runtime dependencies |
+| `[dependency-groups.dev]` | Testing, linting, type checking tools |
+| `[dependency-groups.notebooks]` | Jupyter and notebook tools |
+| `[dependency-groups.docs]` | Documentation build tools |
+| `[dependency-groups.flash-attn]` | Flash attention (special install) |
+| `[dependency-groups.crested]` | CREsted + TensorFlow |
+
+Heavy dependencies (GPU-specific builds, optional frameworks) should go in separate groups to keep the core install fast.
+
+## Sequence encoding conventions
+
+All tensor-manipulating code must follow the encoding defined in `enhancerdesigner.utils.sequence_encoding`:
+
+| Representation | A | C | G | T | N | Padding |
+|---------------|---|---|---|---|---|---------|
+| Integer | 0 | 1 | 2 | 3 | 4 | -1 |
+| One-hot | `[1,0,0,0]` | `[0,1,0,0]` | `[0,0,1,0]` | `[0,0,0,1]` | `[0,0,0,0]` | `[.25,.25,.25,.25]` |
+
+Key functions: `seq_to_indices()`, `indices_to_onehot()`, `seq_to_one_hot_torch()`.

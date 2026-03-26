@@ -44,6 +44,22 @@ class BorzoiWrapper(BaseModel):
         dim: int = BORZOI_DEFAULT_DIM,
         **borzoi_kwargs,
     ):
+        """Initialize Borzoi wrapper.
+
+        Args:
+            output_heads: Mapping from species name to number of output tracks.
+            depth: Number of transformer layers.
+            heads: Number of attention heads.
+            dropout_rate: Dropout probability.
+            attn_dropout: Attention-specific dropout probability.
+            pos_dropout: Positional encoding dropout probability.
+            use_checkpointing: Enable gradient checkpointing to save memory.
+            input_length: Input sequence length in base pairs.
+            bin_size: Base pairs per output bin.
+            output_bins: Number of output bins.
+            dim: Model hidden dimension.
+            **borzoi_kwargs: Extra kwargs forwarded to ``Borzoi.from_hparams``.
+        """
         super().__init__()
 
         self.output_heads = output_heads

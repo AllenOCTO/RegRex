@@ -1,163 +1,69 @@
 # Installation
 
-This guide will help you install Enhancer Designer and its dependencies on your system.
+!!! tip "TL;DR"
+    ```bash
+    curl -LsSf https://astral.sh/uv/install.sh | sh
+    git clone git@github.com:AllenOCTO/enhancer-designer.git
+    cd enhancer-designer
+    uv sync
+    ```
 
 ## Prerequisites
 
-Before installing Enhancer Designer, ensure you have:
+- Python 3.12+
+- CUDA 12.8+ (for GPU training, recommended)
+- [uv](https://docs.astral.sh/uv/) package manager
 
-- **Python 3.11 or higher**
-- **CUDA 11.8+ or 12.x** (for GPU support, recommended)
-- **16GB+ RAM** (32GB+ recommended for training)
-- **50GB+ disk space** (for datasets and models)
-
-## Quick Install
-
-The fastest way to install Enhancer Designer is using [uv](https://docs.astral.sh/uv/), a fast Python package manager:
+## Install
 
 ```bash
+# Install uv
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Install enhancer designer
+# Clone and install core dependencies
 git clone git@github.com:AllenOCTO/enhancer-designer.git
-# or:
-# git clone https://github.com/AllenOCTO/enhancer-designer.git
+# or: git clone https://github.com/AllenOCTO/enhancer-designer.git
 cd enhancer-designer
 uv sync
 ```
 
-!!! tip "Why uv?"
-    uv is significantly faster than pip and handles dependency resolution more efficiently. It's the recommended installation method for Enhancer Designer.
+## Dependency groups
 
-## Optional Dependencies
+Dependencies are organized into groups so you only install what you need:
 
-### Flash Attention (faster training for Borzoi models)
+| Group | Command | What it adds |
+|-------|---------|-------------|
+| *(core)* | `uv sync` | PyTorch, Lightning, Hydra, W&B, model packages |
+| `dev` | `uv sync --group dev` | pytest, ruff, mypy, pre-commit |
+| `notebooks` | `uv sync --group notebooks` | Jupyter, ipykernel, jupytext |
+| `docs` | `uv sync --group docs` | MkDocs, mkdocstrings |
+| `crested` | `uv sync --group crested` | CREsted + TensorFlow |
 
-Flash Attention can significantly speed up training but sadly, for some reason it is missing `Pytorch` as a build dependency, which causes issues when using build isolation.
-
-```bash
-# first install dependencies w/o flash-attn
-uv sync --no-group flash-attn
-
-#  then install flash-attn
-uv sync --all-groups --no-build-isolation
-```
-
-!!! tip
-    The `--no-build-isolation` flag allows flash-attn to use the already-installed PyTorch during its build process.
-
-### Jupyter Notebooks
-
-For interactive development:
+Install multiple groups at once:
 
 ```bash
-# Install notebook dependencies
-uv sync --group notebooks
+uv sync --group dev --group notebooks
 ```
 
-### Documentation (for Contributors)
+!!! note "No need for `crested` group"
+    The `crested` group is used for porting CREsted models to enhancer-designer. It requires TensorFlow and is not needed for training or inference with the built-in PyTorch models, so most users can skip it.
 
-To build documentation locally:
+You can install all but crested with:
 
 ```bash
-# Install documentation dependencies
-uv sync --group docs
+uv sync --all-groups --no-group crested
 ```
 
-## Verify Installation
+## Verify installation
 
-Check that Enhancer Designer is installed correctly:
-
-```python
-# Test import
-import enhancerdesigner
-print(enhancerdesigner.__version__)
-
-# Test PyTorch and CUDA
-import torch
-print(f"PyTorch version: {torch.__version__}")
-print(f"CUDA available: {torch.cuda.is_available()}")
-print(f"CUDA version: {torch.version.cuda if torch.cuda.is_available() else 'N/A'}")
-
-# Test model import
-from enhancerdesigner.models.enformer import EnformerWrapper
-print("Successfully imported EnformerWrapper")
-```
-
-Expected output:
-
-```console
-0.1.1
-PyTorch version: 2.8.0
-CUDA available: True
-CUDA version: 12.1
-Successfully imported EnformerWrapper
+```bash
+uv run python -c "import torch; import enhancerdesigner; print(f'v{enhancerdesigner.__version__}, CUDA: {torch.cuda.is_available()}')"
 ```
 
 ## Troubleshooting
 
-### CUDA Out of Memory
+**CUDA out of memory:** Reduce batch size (`data.batch_size=2`) or enable gradient checkpointing (`model.use_checkpointing=true`).
 
-If you encounter CUDA out of memory errors:
+**Import errors:** Try `uv cache clean && uv sync`.
 
-1. **Reduce batch size** in configuration:
-
-   ```bash
-   uv run python enhancerdesigner/train.py data.batch_size=2
-   ```
-
-2. **Enable gradient checkpointing**:
-
-   ```bash
-   uv run python enhancerdesigner/train.py model.use_checkpointing=true
-   ```
-
-3. **Use CPU** (slower but no memory limits):
-
-   ```bash
-   uv run python enhancerdesigner/train.py trainer.accelerator=cpu
-   ```
-
-### Import Errors
-
-If you see `ModuleNotFoundError`:
-
-```bash
-# Reinstall with verbose output
-uv pip install --reinstall enhancerdesigner -v
-
-# Or clear cache and reinstall
-uv cache clean
-uv pip install enhancerdesigner
-```
-
-### Version Conflicts
-
-If you encounter dependency conflicts:
-
-```bash
-# Create a fresh virtual environment
-rm -rf .venv
-
-# Install uv if not already installed
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Install enhancerdesigner
-uv sync
-```
-
-## Next Steps
-
-Now that you have Enhancer Designer installed, you can:
-
-- [Quick Start Guide](quick-start.md): Run your first model in 5 minutes
-- [Core Concepts](core-concepts.md): Learn about the architecture
-- [Examples](../examples/01-inference.md): Complete runnable workflows
-
-## Getting Help
-
-If you encounter issues:
-
-- Check the [Troubleshooting Guide](../reference/troubleshooting.md)
-- Search [GitHub Issues](https://github.com/AllenOCTO/enhancer-designer/issues)
-- Open a [new issue](https://github.com/AllenOCTO/enhancer-designer/issues/new)
+**Version conflicts:** Delete `.venv/` and run `uv sync` to recreate from scratch.

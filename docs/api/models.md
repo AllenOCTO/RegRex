@@ -1,136 +1,56 @@
-# Models Module
+# Models API
 
-Model architectures and wrappers for Enformer.
+## Base interface
 
-## Overview
+All models implement `BaseModel`. See [Contributing > Adding a new model](../contributing/development.md#adding-a-new-model) for how to implement it.
 
-The `models` module provides:
+::: enhancerdesigner.models.base.BaseModel
+    options:
+      show_source: true
+      members_order: source
 
-- Enformer model implementation
-- Single and multi-species support
-- PyTorch Lightning training integration
-- Pretrained model loading from HuggingFace
-- Head adapters for fine-tuning
-
-## Enformer Model
-
-### EnformerWrapper
+## Enformer
 
 ::: enhancerdesigner.models.enformer.EnformerWrapper
     options:
-      show_root_heading: true
-      heading_level: 3
+      show_source: true
+      members_order: source
 
-## Lightning Module
-
-### EnformerLightningModule
-
-::: enhancerdesigner.models.lightning_enformer.EnformerLightningModule
+::: enhancerdesigner.models.enformer.create_enformer
     options:
-      show_root_heading: true
-      heading_level: 3
+      show_source: false
 
-## Usage Examples
+::: enhancerdesigner.models.enformer.load_pretrained_target_names
+    options:
+      show_source: false
 
-### Load Pretrained Model
+## DilatedCNN
 
-```python
-from enhancerdesigner.models.enformer import load_pretrained_enformer
+::: enhancerdesigner.models.dilated_cnn.DilatedCNN
+    options:
+      show_source: true
+      members_order: source
 
-# Load pretrained Enformer (human + mouse)
-model = load_pretrained_enformer(
-    model_name="EleutherAI/enformer-official-rough",
-    target_length=896,
-)
-model.eval()
+::: enhancerdesigner.models.dilated_cnn.create_dilated_cnn
+    options:
+      show_source: false
 
-# Make predictions
-import torch
-from enhancerdesigner.utils.sequence_encoding import one_hot_encode
+::: enhancerdesigner.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint
+    options:
+      show_source: false
 
-sequence = "ATCG" * 49152  # 196,608 bp
-x = one_hot_encode(sequence, expand_dims=True)
+## Lightning modules
 
-with torch.no_grad():
-    predictions = model(x)  # [1, 896, 5313]
-```
+### Training
 
-### Create Custom Model
+::: enhancerdesigner.models.lightning_module.BaseLightningModule
+    options:
+      show_source: true
+      members_order: source
 
-```python
-from enhancerdesigner.models.enformer import EnformerWrapper
+### Finetuning
 
-# Create Enformer from scratch
-model = EnformerWrapper(
-    dim=1536,
-    depth=11,
-    heads=8,
-    target_length=896,
-    num_tracks=100,  # Your custom number of tracks
-    mode="single-species",
-)
-```
-
-### Fine-Tune with Lightning
-
-```python
-from enhancerdesigner.models.lightning_enformer import EnformerLightningModule
-from omegaconf import OmegaConf
-
-# Create Lightning module
-model = EnformerLightningModule(
-    mode="single-species",
-    species="Homo_sapiens",
-    target_names=["track1", "track2", "track3"],
-    model_config={
-        "dim": 1536,
-        "depth": 11,
-        "heads": 8,
-    },
-    optimizer_config=OmegaConf.create({
-        "_target_": "torch.optim.AdamW",
-        "lr": 3e-4,
-    }),
-    scheduler_config={
-        "_target_": "torch.optim.lr_scheduler.CosineAnnealingLR",
-        "T_max": 100,
-    },
-    loss_fn_config={
-        "_target_": "torch.nn.PoissonNLLLoss",
-        "log_input": False,
-    },
-    learning_rate=3e-4,
-)
-```
-
-## Model Configuration
-
-### Single-Species Config
-
-```yaml
-# conf/model/enformer.yaml
-target_length: 896
-dim: 1536
-depth: 11
-heads: 8
-attn_dim_key: 64
-dropout_rate: 0.4
-attn_dropout: 0.05
-use_checkpointing: false
-```
-
-### Pretrained Config
-
-```yaml
-# conf/model/enformer_pretrained.yaml
-target_length: 896
-model_name: EleutherAI/enformer-official-rough
-freeze_trunk: false  # Set true to freeze base model
-use_checkpointing: false
-```
-
-## See Also
-
-- [Inference Example](../examples/01-inference.md): Using pretrained models
-- [Training Example](../examples/02-training.md): Training custom models
-- [Training Guides](../guides/training/pretrained.md): Fine-tuning pretrained models
+::: enhancerdesigner.models.lightning_enformer_finetune.EnformerFinetuningModule
+    options:
+      show_source: true
+      members_order: source
