@@ -236,6 +236,7 @@ Create `tests/models/test_my_model.py` with at minimum:
 - Add or update usage examples in the relevant guide pages
 - Document model-specific shape constraints in docstrings
 - If model zoo registration is added, update user-facing model list references
+- Add API reference directives (see [Updating API docs](#updating-api-docs) below)
 
 ## PR workflow
 
@@ -245,6 +246,31 @@ Create `tests/models/test_my_model.py` with at minimum:
 4. Run `uv run pre-commit run --all-files` — all checks must pass
 5. Push and create a PR
 6. Get a review before merging
+
+## Updating API docs
+
+API reference is auto-generated from docstrings by [mkdocstrings](https://mkdocstrings.github.io/). When you add a new public module, class, or function, add a `:::` directive to the corresponding page in `docs/api/`:
+
+```markdown
+::: enhancerdesigner.models.my_model.MyModel
+    options:
+      show_source: true
+```
+
+Existing API pages:
+
+| Page | Covers |
+|------|--------|
+| `docs/api/data.md` | DataModule, datasets, sequence providers |
+| `docs/api/models.md` | BaseModel, architectures, Lightning modules |
+| `docs/api/training.md` | Callbacks, schedulers, metrics, batch utilities |
+| `docs/api/generating.md` | LedidiGenerator, oracle, design utilities |
+| `docs/api/interpretation.md` | Attribution methods, embeddings, interpretation utilities |
+| `docs/api/utils.md` | Encoding, logging, track/sequence utilities |
+
+If a new module doesn't fit any existing page, create a new `docs/api/<module>.md` file and add it to the `nav` section in `mkdocs.yml`.
+
+CI runs `mkdocs build --strict` on every PR — broken or missing references will fail the build.
 
 ## Dependency groups
 

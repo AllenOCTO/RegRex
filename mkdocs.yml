@@ -125,6 +125,7 @@ nav:
       - Models: api/models.md
       - Training: api/training.md
       - Generating: api/generating.md
+      - Interpretation: api/interpretation.md
       - Utils: api/utils.md
 
 extra:
