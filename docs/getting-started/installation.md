@@ -1,6 +1,6 @@
 # Installation
 
-!!! TL;DR
+!!! tip "TL;DR"
     ```bash
     curl -LsSf https://astral.sh/uv/install.sh | sh
     git clone git@github.com:AllenOCTO/enhancer-designer.git

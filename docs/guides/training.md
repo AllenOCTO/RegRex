@@ -1,6 +1,6 @@
 # Training
 
-!!! TL;DR
+!!! tip "TL;DR"
     ```bash
     uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5 name=test
     ```

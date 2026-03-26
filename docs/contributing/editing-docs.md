@@ -1,6 +1,6 @@
 # Editing the documentation
 
-!!! TL;DR
+!!! tip "TL;DR"
     ```bash
     uv sync --group docs
     uv run mkdocs serve
@@ -50,7 +50,7 @@ docs/
 
 ## Writing guidelines
 
-- **TLDR first.** Every page should start with a `!!! TL;DR` admonition showing the most common command or pattern.
+- **TLDR first.** Every page should start with a `!!! tip "TL;DR"` admonition showing the most common command or pattern.
 - **Short and correct.** No filler. Say it once, say it right.
 - **Code over prose.** Runnable examples are better than paragraphs of explanation.
 - **Tables for options.** Use tables for parameter lists, not bullet lists.
