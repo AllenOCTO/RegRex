@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - docs/*
     paths:
       - 'docs/**'
       - 'mkdocs.yml'
@@ -50,7 +49,8 @@ jobs:
         run: uv run mkdocs build --strict --verbose
 
   deploy:
-    if: github.event_name == 'push'
+    if: >
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
     needs: build
     runs-on: ubuntu-latest
     steps:

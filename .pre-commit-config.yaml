@@ -68,13 +68,7 @@ repos:
         entry: uv run python .hooks/scrub_notebook_outputs.py
         language: python
         types: [jupyter]
-      - id: mkdocs-build
-        name: Check mkdocs build
-        entry: bash -c 'ENABLE_GIT_COMMITTERS=false uv run mkdocs build'
-        language: system
-        pass_filenames: false
-        files: '(docs/|mkdocs\.yml|enhancerdesigner/.*\.py$)'
-        stages: [pre-commit]
+
 
 # Configuration
 ci:
