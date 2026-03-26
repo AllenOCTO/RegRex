@@ -1,15 +1,13 @@
 version: v2
-description: ???
-budget: ai1/octo.ai
+description: Testing generation pipeline
+budget: ai1/nautilex
 tasks:
-  - name: ???
+  - name: testing_generation
     image:
-      beaker: kasia/base
+      beaker: kasia/ed-experiment
     envVars:
       - name: WANDB_API_KEY
         secret: KASIA_WANDB
-      - name: GITHUB_TOKEN
-        secret: ED_GITHUB_TOKEN
     command: [bash, -c]
     arguments:
       - |
@@ -25,29 +23,22 @@ tasks:
         # Configure environment variables
         export HYDRA_FULL_ERROR=1
 
-        # Update codebase
-        mkdir -p /work
-        # clone the repo using the GITHUB_TOKEN secret, needs the token to be approved
-        # with `oauth2:`` before the token?
-        git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-        cd /work/enhancer-designer
-        git fetch origin
-        git checkout feat/gen_custom
-
-        # Save commit info
-        echo -e "\n=== Code Version ==="
-        echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-        echo "Commit: $(git rev-parse HEAD)"
-        echo "Date: $(git log -1 --format=%cd)"
-
         # Quick verification
         echo -e "\n=== GPU Verification ==="
         echo "GPU Status:"
         nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader
 
-        # Installing the necessary packages
-        echo -e "\n=== Package Installation ==="
-        uv sync
+        # # If you want to use specific branch or version of the code, you can uncomment and modify the following lines:
+        # echo -e "\n=== Package Installation ==="
+        # git fetch origin
+        # git checkout -B docs/fix origin/docs/fix
+        # uv sync
+
+        # Confirm the code version
+        echo -e "\n=== Code Version ==="
+        echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
+        echo "Commit: $(git rev-parse HEAD)"
+        echo "Date: $(git log -1 --format=%cd)"
 
         # check if torch installed correctly with GPU support
         echo -e "\n=== Torch Verification ==="
@@ -60,23 +51,19 @@ tasks:
         echo -e "\nDiagnostics complete - $(date)"
 
         # Run the training script
-        echo "Starting training..."
-        export HYDRA_OUTPUT_DIR=/output/
-        <COMMAND_TO_REPLACE>
-    datasets:
-      - mountPath: /output
-        source:
-          hostPath: /data/kasia/generation/experiments
-      - mountPath: /data
-        source:
-          hostPath: /data/
+        echo "Starting generation..."
+        export HYDRA_OUTPUT_DIR=/output
+        uv run python enhancerdesigner/generate.py \
+          model=enformer_pretrained \
+          name=example_generation_run \
+          logger.project=nautilex
     result:
-      path: ""
+      path: /output
     resources:
       gpuCount: 1
     context:
       priority: low
-      preemptible: true
+      preemptible: false
     constraints:
-      cluster: [ai1/octo.ai-aws-p5en]
-    timeout: ???
+      cluster: [ai1/octo-nautilex-aws-h100, ai1/octo-hub-aws-h200]
+    timeout: 4h0m0s

@@ -9,8 +9,19 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-def center_crop_target(target: torch.Tensor, mask: torch.Tensor | None, output_length: int):
-    """Center crop target and optionally mask to match output length."""
+def center_crop_target(
+    target: torch.Tensor, mask: torch.Tensor | None, output_length: int
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Center crop target and optionally mask to match output length.
+
+    Args:
+        target: Target tensor ``(B, L, C)``.
+        mask: Optional mask tensor ``(B, L, C)``.
+        output_length: Desired temporal length after cropping.
+
+    Returns:
+        Tuple of (cropped_target, cropped_mask). Mask is ``None`` if input mask was ``None``.
+    """
     target_center = target.size(1) // 2
     start = target_center - output_length // 2
     end = start + output_length
@@ -76,10 +87,20 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
 def process_single_batch(
     batch: dict[str, torch.Tensor],
     model: torch.nn.Module,
-    loss_fn,
+    loss_fn: torch.nn.Module,
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Process a single-species batch."""
+    """Process a single-species batch.
+
+    Args:
+        batch: Dict with ``"seq"`` and ``"target"`` keys.
+        model: Sequence-to-function model.
+        loss_fn: Loss function.
+        device: Target device.
+
+    Returns:
+        Tuple of ``(loss, output, target, mask)``.
+    """
     seq = batch["seq"].to(device, non_blocking=True)  # B (batch), L (seq len)
     if seq.max() > 4:
         logger.warning("Sequence tensor contains values > 4; replacing values > 4 with -1 for padding.")
@@ -124,11 +145,22 @@ def process_single_batch(
 def process_multi_batch(
     batch_dict: dict[str, dict[str, torch.Tensor]],
     model: torch.nn.Module,
-    loss_fn,
+    loss_fn: torch.nn.Module,
     device: torch.device,
     species_list: list[str],
 ) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor]]:
-    """Process a multi-species batch."""
+    """Process a multi-species batch.
+
+    Args:
+        batch_dict: Dict mapping species to batch dicts.
+        model: Sequence-to-function model.
+        loss_fn: Loss function.
+        device: Target device.
+        species_list: Species to process.
+
+    Returns:
+        Tuple of ``(losses, outputs, targets, masks)`` dicts keyed by species.
+    """
     losses = {}
     outputs = {}
     targets = {}
@@ -167,33 +199,11 @@ def process_multi_batch(
     return losses, outputs, targets, masks
 
 
-def process_multi_batch_cross_species(
-    # batch_dict: dict[str, dict[str, torch.Tensor]],
-    # model: torch.nn.Module,
-    # loss_fn,
-    # device: torch.device,
-    # species_list: list[str],
-) -> dict[str, torch.Tensor]:
-    """
-    Process a multi-species batch with orthologous targets (Mode 4).
+def process_multi_batch_cross_species() -> dict[str, torch.Tensor]:
+    """Process a multi-species batch with orthologous targets (Mode 4).
 
-    TODO: Implement when data loader provides orthologous targets.
-
-    Each input should have:
-    - seq: input sequence
-    - targets: dict of targets for all species {species: target tensor}
-    - masks: dict of masks for all species {species: mask tensor}
-    - similarity_scores: dict of similarity scores to other species {species: score tensor}
-
-    Args:
-        batch_dict: Dict mapping species -> batch dict (with orthologous targets)
-        model: Model (returns dict of all head outputs)
-        loss_fn: CrossSpeciesConservationLoss
-        device: Device
-        species_list: List of species
-
-    Returns:
-        Dict mapping input_species -> loss
+    Not yet implemented. Requires data loader modifications to provide
+    orthologous targets. See ``zarr_dataset.py`` for TODOs.
     """
     raise NotImplementedError(
         "Mode 4 requires data loader modifications to provide orthologous targets. See zarr_dataset.py for TODOs."
@@ -234,8 +244,8 @@ def process_multi_batch_cross_species(
 
 def process_finetune_batch(
     batch: dict[str, torch.Tensor],
-    model,  # HeadAdapterWrapper instance
-    loss_fn,
+    model: torch.nn.Module,
+    loss_fn: torch.nn.Module,
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """

@@ -56,11 +56,12 @@ tutorials/          # jupyter notebooks showcasing how to use the codebase, they
 * Tutorials are written as percent-formatted python scripts that are converted to Jupyter notebooks. Code changes should be made in python scripts. Jupyter notebooks are for demonstration and should not be edited directly.
 * W&B metric keys use double underscores to separate groups: `train__loss`, `eval__corr__{track_name}`.
 * Use the project logger (`enhancerdesigner.utils.logger.setup_logger`), never `print`.
-* Every function addition or modification must include unit tests.
+* Every function addition or modification must include unit tests and documentation - both docstrings and, if relevant, updates to the docs site.
 
 ## Gotchas
 
 * Whenever handling of models in training or finetuning changes, we need to carefully think whether checkpoints are still compatible. We should version checkpoints and include model architecture info in the checkpoint metadata. It is acceptable to make breaking changes, especially when fixing bugs, but we should make a note of it in the release notes and update the checkpoint version accordingly.
+* Do not treat tests coverage failure as failures when running partial tests. If you are working on a specific module, run tests for that module only and ignore coverage failures for the rest of the codebase.
 
 ## How to run
 

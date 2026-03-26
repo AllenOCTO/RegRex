@@ -1,5 +1,6 @@
-"""
-Reimplemented in Pytorch from CREsted:
+"""Combined cosine-similarity + log-space MSE loss.
+
+Reimplemented in PyTorch from CREsted:
 https://github.com/aertslab/CREsted/blob/71ef0f4fbd9b7c297646350309e4a43606f66dd6/src/crested/tl/losses/_cosinemse_log.py
 """
 
@@ -48,6 +49,15 @@ class CosineMSELogLoss(nn.Module):
         self.multiplier = multiplier
 
     def forward(self, y_pred: torch.Tensor, y_true: torch.Tensor) -> torch.Tensor:
+        """Compute combined cosine + log-MSE loss.
+
+        Args:
+            y_pred: Predictions, any shape broadcastable with *y_true*.
+            y_true: Targets (non-negative values expected).
+
+        Returns:
+            Scalar loss.
+        """
         y_true = y_true.float()
         y_pred = y_pred.float()
 
