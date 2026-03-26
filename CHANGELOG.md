@@ -2,7 +2,6 @@
 
 ## [0.1.1](https://github.com/AllenOCTO/enhancer-designer/compare/enhancerdesigner-v0.1.0...enhancerdesigner-v0.1.1) (2026-03-26)
 
-
 ### Features
 
 * add batch size calculation for distributed training ([ce4524a](https://github.com/AllenOCTO/enhancer-designer/commit/ce4524a96e7941513d96ddbd403e5783d8f061c1))
@@ -64,7 +63,6 @@
 * update CI workflow to cache Python environment and generate badges ([f06de08](https://github.com/AllenOCTO/enhancer-designer/commit/f06de0875277158284984577012a43d06e844a0b)), closes [#5](https://github.com/AllenOCTO/enhancer-designer/issues/5)
 * Update dataset handling and add synthetic bigWig creation script ([1e9491e](https://github.com/AllenOCTO/enhancer-designer/commit/1e9491e7cfbd5be71a10364fc2aa4d1420ed6988))
 * update Dockerfile and dependencies for boto3 and type stubs ([c2df32d](https://github.com/AllenOCTO/enhancer-designer/commit/c2df32d3e4d5bd60d02f2f90081cb0137220bb1d))
-
 
 ### Bug Fixes
 
@@ -168,7 +166,6 @@
 * updated trainer tests ([b27b373](https://github.com/AllenOCTO/enhancer-designer/commit/b27b373eee9b96b9ae57e28ba62423a41c11780d))
 * w&b logging & add callbacks ([#9](https://github.com/AllenOCTO/enhancer-designer/issues/9)) ([ee6f876](https://github.com/AllenOCTO/enhancer-designer/commit/ee6f87605253318a9397e08969808ff6dd280c99))
 
-
 ### Documentation
 
 * add docstring for max_grad_norm ([c8b84c3](https://github.com/AllenOCTO/enhancer-designer/commit/c8b84c3c10c6b56502388f4d84132d0a6a0c0c08))
@@ -183,7 +180,6 @@
 * update README for clarity and consistency & update experiments and defaults ([4027318](https://github.com/AllenOCTO/enhancer-designer/commit/40273189a9bac23567696c573d72cd7f04e255d1))
 * update README with installation instructions and usage details ([6170781](https://github.com/AllenOCTO/enhancer-designer/commit/617078135dfc8146bc394d54965f588dba71f1d1))
 * updated README ([928c42d](https://github.com/AllenOCTO/enhancer-designer/commit/928c42dfe7a51a400dc0a781bcafc6bbb9a67d89))
-
 
 ### Code Refactoring
 
@@ -211,7 +207,6 @@
 * restructured training with passing (sic!) tests ([c8b92fb](https://github.com/AllenOCTO/enhancer-designer/commit/c8b92fb53645eb49126af275ffb5207d24e26482))
 * shut down mypy errors ([95d267f](https://github.com/AllenOCTO/enhancer-designer/commit/95d267fdb68d2da119dc520150f39bbb5c012761))
 
-
 ### Tests
 
 * add passing callback tests ([3339e64](https://github.com/AllenOCTO/enhancer-designer/commit/3339e64a8f5d83e386b64492235aaf29e83d2df6))
@@ -222,11 +217,9 @@
 * test badges generation ([4dd9471](https://github.com/AllenOCTO/enhancer-designer/commit/4dd9471afef98e76d601f10b6f957ada826d4916))
 * train model before merging ([70e15a5](https://github.com/AllenOCTO/enhancer-designer/commit/70e15a581f912bb41851686c8efb716e8867990d))
 
-
 ### CI/CD
 
 * added caching to github actions ([741d637](https://github.com/AllenOCTO/enhancer-designer/commit/741d6376d85ce6a9d889773cc0f96cf337a59e40))
-
 
 ### Miscellaneous
 
