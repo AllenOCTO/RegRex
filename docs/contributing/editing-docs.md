@@ -1,6 +1,6 @@
 # Editing the documentation
 
-!!! tldr
+!!! TL;DR
     ```bash
     uv sync --group docs
     uv run mkdocs serve
@@ -50,7 +50,7 @@ docs/
 
 ## Writing guidelines
 
-- **TLDR first.** Every page should start with a `!!! tldr` admonition showing the most common command or pattern.
+- **TLDR first.** Every page should start with a `!!! TL;DR` admonition showing the most common command or pattern.
 - **Short and correct.** No filler. Say it once, say it right.
 - **Code over prose.** Runnable examples are better than paragraphs of explanation.
 - **Tables for options.** Use tables for parameter lists, not bullet lists.
@@ -95,13 +95,22 @@ Output goes to `site/`. The GitHub Pages deployment is configured to build from 
 
 ## Tutorials
 
-Tutorials live in `tutorials/` as `.py` scripts (Jupytext percent format) for easier git diffs. Convert to notebooks:
+Tutorials in `tutorials/` are maintained as Jupytext percent-format `.py` scripts and mirrored to `.ipynb` notebooks.
+
+The `.py` file is the source of truth in git because notebook JSON outputs can crowd diffs and make review harder.
+
+When you edit a tutorial, keep both files synchronized:
+
+1. If you edit the `.py` file, regenerate the notebook.
+2. If you edit the `.ipynb` file, sync changes back to `.py` before committing.
+
+Convert script to notebook:
 
 ```bash
 uv run jupytext --to notebook tutorials/my_tutorial.py
 ```
 
-Sync notebook changes back to script:
+Sync notebook back to script:
 
 ```bash
 uv run jupytext --to py:percent tutorials/my_tutorial.ipynb

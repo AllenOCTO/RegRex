@@ -1,6 +1,6 @@
 # Inference
 
-!!! tldr
+!!! TL;DR
     ```bash
     uv run python enhancerdesigner/inference.py \
         model=enformer_pretrained \

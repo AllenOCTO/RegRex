@@ -1,6 +1,6 @@
 # Quick start
 
-!!! tldr
+!!! TL;DR
     Everything runs via Hydra CLI. Configs live in `conf/`. Override any parameter on the command line.
 
 !!! warning "Beta status"

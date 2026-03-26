@@ -1,6 +1,6 @@
 # Installation
 
-!!! tldr
+!!! TL;DR
     ```bash
     curl -LsSf https://astral.sh/uv/install.sh | sh
     git clone git@github.com:AllenOCTO/enhancer-designer.git
@@ -11,7 +11,7 @@
 ## Prerequisites
 
 - Python 3.12+
-- CUDA 11.8+ (for GPU training, recommended)
+- CUDA 12.8+ (for GPU training, recommended)
 - [uv](https://docs.astral.sh/uv/) package manager
 
 ## Install
@@ -37,7 +37,6 @@ Dependencies are organized into groups so you only install what you need:
 | `dev` | `uv sync --group dev` | pytest, ruff, mypy, pre-commit |
 | `notebooks` | `uv sync --group notebooks` | Jupyter, ipykernel, jupytext |
 | `docs` | `uv sync --group docs` | MkDocs, mkdocstrings |
-| `flash-attn` | *(special, see below)* | Flash attention for Borzoi |
 | `crested` | `uv sync --group crested` | CREsted + TensorFlow |
 
 Install multiple groups at once:
@@ -46,22 +45,14 @@ Install multiple groups at once:
 uv sync --group dev --group notebooks
 ```
 
-!!! warning "Do not use `--all-groups` without `--no-group flash-attn`"
-    `flash-attn` is missing PyTorch as a build dependency. Installing it with build isolation will fail.
+!!! note "No need for `crested` group"
+    The `crested` group is used for porting CREsted models to enhancer-designer. It requires TensorFlow and is not needed for training or inference with the built-in PyTorch models, so most users can skip it.
 
-### Flash attention (optional)
-
-Required only if you want flash attention support for Borzoi models:
+You can install all but crested with:
 
 ```bash
-# Step 1: install everything except flash-attn
-uv sync --no-group flash-attn
-
-# Step 2: install flash-attn without build isolation
-uv sync --all-groups --no-build-isolation
+uv sync --all-groups --no-group crested
 ```
-
-The `--no-build-isolation` flag lets `flash-attn` find the already-installed PyTorch during its build.
 
 ## Verify installation
 

@@ -1,6 +1,6 @@
 # Sequence generation
 
-!!! tldr
+!!! TL;DR
     ```bash
     uv run python enhancerdesigner/generate.py \
         generator=ledidi_example \

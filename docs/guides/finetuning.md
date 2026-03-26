@@ -1,6 +1,6 @@
 # Finetuning
 
-!!! tldr
+!!! TL;DR
     ```bash
     uv run python enhancerdesigner/finetune.py data=your_data trainer.max_epochs=10 name=finetuned
     ```

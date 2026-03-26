@@ -1,6 +1,6 @@
 # Infrastructure
 
-!!! tldr
+!!! TL;DR
     The codebase is infrastructure-independent. Below are setup instructions for the two most commonly used platforms.
 
 ## Design principle
