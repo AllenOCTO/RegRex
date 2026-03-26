@@ -41,6 +41,10 @@ build-backend = "hatchling.build"
 
 [tool.uv]
 package = true
+# memelite (transitive dep of tfmindi) caps numpy<=2.0.1 but works with newer numpy
+override-dependencies = [
+    "numpy>=2.3.2",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["enhancerdesigner"]
@@ -98,6 +102,9 @@ docs = [
 crested = [
     "crested>=1.6.1",
     "tensorflow[and-cuda]>=2.20.0",
+]
+tfmindi = [
+    "tfmindi>=1.0.0",
 ]
 
 
