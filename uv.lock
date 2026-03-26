@@ -16,9 +16,6 @@ resolution-markers = [
     "python_full_version < '3.13' and sys_platform != 'emscripten' and sys_platform != 'linux' and sys_platform != 'win32'",
 ]
 
-[manifest]
-overrides = [{ name = "numpy", specifier = ">=2.3.2" }]
-
 [[package]]
 name = "absl-py"
 version = "2.4.0"
@@ -1226,6 +1223,7 @@ dependencies = [
     { name = "ledidi" },
     { name = "lightning" },
     { name = "logomaker" },
+    { name = "memelite" },
     { name = "numcodecs" },
     { name = "numpy" },
     { name = "pandas" },
@@ -1238,6 +1236,7 @@ dependencies = [
     { name = "ruamel-yaml" },
     { name = "s3fs" },
     { name = "tangermeme" },
+    { name = "tfmindi" },
     { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
     { name = "wandb" },
@@ -1286,9 +1285,6 @@ notebooks = [
     { name = "jupytext" },
     { name = "notebook" },
 ]
-tfmindi = [
-    { name = "tfmindi" },
-]
 
 [package.metadata]
 requires-dist = [
@@ -1305,6 +1301,7 @@ requires-dist = [
     { name = "ledidi", specifier = ">=2.1.0" },
     { name = "lightning", specifier = ">=2.5.5" },
     { name = "logomaker", specifier = ">=0.8.7" },
+    { name = "memelite", git = "https://github.com/jmschrei/memesuite-lite.git" },
     { name = "numcodecs", specifier = ">=0.16.3" },
     { name = "numpy", specifier = ">=2.3.2" },
     { name = "pandas", specifier = ">=2.3.2" },
@@ -1317,6 +1314,7 @@ requires-dist = [
     { name = "ruamel-yaml", specifier = ">=0.18.16" },
     { name = "s3fs", specifier = ">=2025.10.0" },
     { name = "tangermeme", specifier = ">=0.4.0" },
+    { name = "tfmindi", specifier = ">=1.2.0" },
     { name = "torch", marker = "sys_platform != 'linux' and sys_platform != 'win32'", specifier = ">=2.8.0" },
     { name = "torch", marker = "sys_platform == 'linux' or sys_platform == 'win32'", specifier = ">=2.8.0", index = "https://download.pytorch.org/whl/cu128" },
     { name = "wandb", specifier = ">=0.21.1" },
@@ -1365,7 +1363,6 @@ notebooks = [
     { name = "jupytext", specifier = ">=1.19.1" },
     { name = "notebook", specifier = ">=7.4.7" },
 ]
-tfmindi = [{ name = "tfmindi", specifier = ">=1.0.0" }]
 
 [[package]]
 name = "executing"
@@ -2999,17 +2996,13 @@ wheels = [
 [[package]]
 name = "memelite"
 version = "0.2.0"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/jmschrei/memesuite-lite.git#3453454431c62c434e1292b137460a07bf68cf4f" }
 dependencies = [
     { name = "numba" },
     { name = "numpy" },
     { name = "pandas" },
     { name = "pyfaidx" },
     { name = "tqdm" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/c3/ff/71aabfb0b39d62e8abf10deaf5d278d1c97c9aafe4c9f0e9a80ac2d77fdd/memelite-0.2.0.tar.gz", hash = "sha256:f028a7751369d6d1d88d736e3ac0a8ef1dfdc917618a3a6f958bdc9f380ed5d0", size = 26541, upload-time = "2025-06-05T10:52:41.302Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/93/84/648dc9326dbb31d2dbcbe30d089f2f126a274f8e0b8a539818b9d1bd6f55/memelite-0.2.0-py3-none-any.whl", hash = "sha256:6ccb38963e09b938b8412a05cab8244caa87e03e44c9c985af6a913b0d2ef5f0", size = 23419, upload-time = "2025-06-05T10:52:39.48Z" },
 ]
 
 [[package]]
