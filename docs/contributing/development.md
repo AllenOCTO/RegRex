@@ -78,6 +78,16 @@ docs: update API reference for v2 endpoints
 
 Keep the subject line under 72 characters. If the "why" isn't obvious from the diff, add a body separated by a blank line.
 
+We use squash-merge, so only the **PR title** matters for changelog generation — individual commit messages don't need to follow the convention strictly.
+
+| Prefix | Version bump | Example |
+|--------|-------------|---------|
+| `feat:` | minor | `feat: add Borzoi model support` |
+| `fix:` | patch | `fix: handle N bases in encoding` |
+| `docs:` | none (appears in changelog) | `docs: update API reference` |
+| `chore:` | none | `chore: update dependencies` |
+| `feat!:` or `BREAKING CHANGE:` | major (minor while < 1.0) | `feat!: new checkpoint format` |
+
 **Pull Requests** — every PR description should answer:
 
 1. **What** changed?
