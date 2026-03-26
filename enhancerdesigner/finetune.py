@@ -16,7 +16,15 @@ logger = setup_logger(__name__)
 latin_to_common = {"Homo_sapiens": "human", "Callithrix_jacchus": "marmoset", "Macaca_mulatta": "macaque"}
 
 
-def species_str(species):
+def species_str(species: str | list[str]) -> str:
+    """Convert species identifiers to a sorted, underscore-joined common-name string.
+
+    Args:
+        species: Latin or common species name, or list thereof.
+
+    Returns:
+        Common-name string, e.g. ``"human_macaque"``.
+    """
     if isinstance(species, list | ListConfig):
         return "_".join(sorted(latin_to_common.get(s, s) for s in species))
 

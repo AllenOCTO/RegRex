@@ -117,18 +117,24 @@ class BaseLightningModule(L.LightningModule):
             self.train_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in train_metrics_config])
             self.val_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in val_metrics_config])
 
-    # ------------------------------------------------------------------
-    # Forward
-    # ------------------------------------------------------------------
+    def forward(self, seq: torch.Tensor) -> torch.Tensor | dict[str, torch.Tensor]:
+        """Forward pass through the underlying model.
 
-    def forward(self, seq):
+        Args:
+            seq: Integer-encoded input sequence ``(B, L)``.
+
+        Returns:
+            Model predictions. Single-species: ``(B, T, C)``.
+            Multi-species: ``dict[species, (B, T, C)]``.
+        """
         return self.model(seq)
 
-    # ------------------------------------------------------------------
-    # Training
-    # ------------------------------------------------------------------
+    def training_step(self, batch: dict, batch_idx: int) -> torch.Tensor:
+        """Run one training step, dispatching by mode.
 
-    def training_step(self, batch, batch_idx):
+        Returns:
+            Scalar training loss.
+        """
         if self.mode == "single-species":
             return self._single_species_step(batch, prefix="train")
         elif self.mode == "multi-species":
@@ -138,7 +144,12 @@ class BaseLightningModule(L.LightningModule):
             logger.error(msg)
             raise NotImplementedError(msg)
 
-    def validation_step(self, batch, batch_idx):
+    def validation_step(self, batch: dict, batch_idx: int) -> torch.Tensor:
+        """Run one validation step, dispatching by mode.
+
+        Returns:
+            Scalar validation loss.
+        """
         if self.mode == "single-species":
             return self._single_species_step(batch, prefix="val")
         elif self.mode == "multi-species":
@@ -148,11 +159,16 @@ class BaseLightningModule(L.LightningModule):
             logger.error(msg)
             raise NotImplementedError(msg)
 
-    # ------------------------------------------------------------------
-    # Shared step helpers
-    # ------------------------------------------------------------------
+    def _single_species_step(self, batch: dict, prefix: str) -> torch.Tensor:
+        """Shared forward/loss/metric step for single-species mode.
 
-    def _single_species_step(self, batch, prefix: str):
+        Args:
+            batch: Dict with keys ``"seq"`` and ``"target"``.
+            prefix: ``"train"`` or ``"val"``.
+
+        Returns:
+            Scalar loss.
+        """
         loss, output, target, mask = process_single_batch(batch, self.model, self.loss_fn, self.device)
 
         is_train = prefix == "train"
@@ -219,7 +235,16 @@ class BaseLightningModule(L.LightningModule):
             return self.model.target_names[sp]
         return self.model.target_names
 
-    def _multi_species_step(self, batch, prefix: str):
+    def _multi_species_step(self, batch: dict, prefix: str) -> torch.Tensor:
+        """Shared forward/loss/metric step for multi-species mode.
+
+        Args:
+            batch: Dict mapping species name to batch dicts.
+            prefix: ``"train"`` or ``"val"``.
+
+        Returns:
+            Average loss across species.
+        """
         losses, outputs, targets, masks = process_multi_batch(
             batch, self.model, self.loss_fn, self.device, self.species
         )
@@ -366,7 +391,12 @@ class BaseLightningModule(L.LightningModule):
     # Optimizer / scheduler
     # ------------------------------------------------------------------
 
-    def configure_optimizers(self):
+    def configure_optimizers(self) -> dict:  # type: ignore[override]
+        """Build optimizer and LR scheduler from Hydra configs.
+
+        Returns:
+            Dict with ``"optimizer"`` and ``"lr_scheduler"`` entries.
+        """
         if isinstance(self.optimizer_config, dict):
             self.optimizer_config["lr"] = self.learning_rate
 

@@ -101,5 +101,6 @@ scratch.ipynb
 generated_sequences/
 
 # cache
+.cache/
 .mypy_cache/
 .ruff_cache/
