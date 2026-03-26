@@ -8,20 +8,20 @@ We maintain **two images**, both built on `ai1-fab/cuda12.8-dev-ubuntu22.04-noto
 
 | Image | Purpose | Includes repo? | Use case |
 |-------|---------|----------------|----------|
-| `base` | Interactive sessions | No | Development, debugging, exploration |
-| `ed-submission` | Experiments | Yes (`main` branch, `uv sync` pre-run) | Training runs, generation, evaluation |
+| `ed-session` | Interactive sessions | No | Development, debugging, exploration |
+| `ed-experiment` | Experiments | Yes (`main` branch, `uv sync` pre-run) | Training runs, generation, evaluation |
 
 > [!NOTE]
-> `base` is intentionally minimal -- install your Python environment via `uv sync` inside the container and keep the environment persistent across sessions in your home directory [note: this might not be available for all Beaker compute, check if home is persistent and session allowed]. `ed-submission` ships with the repo and dependencies pre-installed, and supports `git pull` out of the box (read-only PAT baked in).
+> `ed-session` is intentionally minimal -- install your Python environment via `uv sync` inside the container and keep the environment persistent across sessions in your home directory [note: this might not be available for all Beaker compute, check if home is persistent and session allowed]. `ed-experiment` ships with the repo and dependencies pre-installed, and supports `git pull` out of the box (read-only PAT baked in).
 
 ### Environment setup differences
 
-**Beaker sessions (interactive, `base` image):**
+**Beaker sessions (interactive, `ed-session` image):**
 
 - Assumes home directory is persistent across executions
 - Run `uv sync` once -- `uv` tracks your environment automatically
 
-**Beaker experiments (`ed-submission` image):**
+**Beaker experiments (`ed-experiment` image):**
 
 - Environment is ephemeral and recreated for each run
 - Repo and deps are pre-installed at `/work/enhancer-designer`
@@ -29,17 +29,17 @@ We maintain **two images**, both built on `ai1-fab/cuda12.8-dev-ubuntu22.04-noto
 
 **Default configuration:**
 
-- Workspace: `ai1/EnhancerDesigner` # change to your workspace; remember to build and push the images to the same workspace or make them public
+- Workspace: `ai1/nautilex-ed` # change to your workspace; remember to build and push the images to the same workspace or make them public
 - Username: `kasia` # change to your username if you are building your own images or running in a different workspace
-- Interactive image: `base`
-- Experiment image: `ed-submission`
+- Interactive image: `ed-session`
+- Experiment image: `ed-experiment`
 
 ## Quick start
 
 ### Interactive session
 
 ```bash
-beaker session create --gpus N_GPUS --workspace ai1/EnhancerDesigner --image beaker://kasia/base --detach /bin/bash
+beaker session create --gpus N_GPUS --workspace ai1/nautilex-ed --image beaker://kasia/ed-session --detach /bin/bash
 ```
 
 > [!TIP]
@@ -50,10 +50,10 @@ beaker session create --gpus N_GPUS --workspace ai1/EnhancerDesigner --image bea
 Use the provided `example_experiment.yaml` as a starting point:
 
 ```bash
-beaker experiment create --workspace ai1/EnhancerDesigner -f example_experiment.yaml
+beaker experiment create --workspace ai1/nautilex-ed -f example_experiment.yaml
 ```
 
-The experiment config uses `ed-submission`, which has the repo pre-cloned at `/work/enhancer-designer`. To update to a specific branch at runtime, uncomment and edit the following section of the config:
+The experiment config uses `ed-experiment`, which has the repo pre-cloned at `/work/enhancer-designer`. To update to a specific branch at runtime, uncomment and edit the following section of the config:
 
 ```yaml
 tasks:
@@ -103,12 +103,12 @@ docker build -f Dockerfile.session --tag ed-session:cuda12.8-dev-ubuntu22.04-not
 beaker image create --name ed-session ed-session:cuda12.8-dev-ubuntu22.04-notorch --workspace <WORKSPACE_NAME>
 ```
 
-**Submission image (`ed-submission`):**
+**Submission image (`ed-experiment`):**
 
 You need to provide a `GITHUB_TOKEN`, which can be read from Beaker secrets. This is a read-only PAT used for `git pull` at runtime in the submission image.
 
 ```bash
-export GITHUB_TOKEN=$(beaker secret read ED_GITHUB_TOKEN --workspace ai1/EnhancerDesigner)
+export GITHUB_TOKEN=$(beaker secret read ED_GITHUB_TOKEN --workspace ai1/nautilex-ed)
 
 docker build -f Dockerfile.experiment \
   --secret id=github_token,env=GITHUB_TOKEN \
