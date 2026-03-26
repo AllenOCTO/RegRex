@@ -65,6 +65,38 @@ Mypy type checking runs in CI but can also be run locally:
 uv run mypy .
 ```
 
+## Commits & PRs
+
+**Commit messages** — use [Conventional Commits](https://www.conventionalcommits.org/):
+
+```text
+feat: add batch inference for protein embeddings
+fix: handle empty sequences in tokenizer
+refactor: simplify dataloader caching logic
+docs: update API reference for v2 endpoints
+```
+
+Keep the subject line under 72 characters. If the "why" isn't obvious from the diff, add a body separated by a blank line.
+
+**Pull Requests** — every PR description should answer:
+
+1. **What** changed?
+2. **Why** this change? Link the issue if there is one.
+3. If you added an entry point, provide a command to run it. If you trained a model or tested code, describe how and what convinced you the outcome is correct (we don't have integration tests yet, so manual verification matters).
+4. **Anything reviewers should watch for?** Edge cases, performance concerns, known limitations.
+
+If you notice something that needs work but is outside the scope of the current PR, create an issue to log it instead of expanding scope.
+
+A few-sentence description is fine, but an empty PR puts the burden on the reviewer.
+
+**Before requesting review:**
+
+- Self-review your own diff first — read it as if someone else wrote it. This is especially important if you relied heavily on AI-assisted coding.
+- Ask GitHub Copilot to review the PR. It catches style issues, missing edge cases, and obvious bugs faster than a human reviewer. Treat it as a first-pass filter, not a replacement for human review.
+- Make sure CI passes.
+
+**PR size** — keep PRs small. Small PRs get reviewed faster and reviewed better. If a PR grows large, consider splitting it.
+
 ## Code style
 
 - Follow `pyproject.toml` — ruff handles formatting and linting
