@@ -38,6 +38,16 @@ uv run python enhancerdesigner/train.py \
     name=dilated_cnn_test
 ```
 
+### Borzoi
+
+```bash
+uv run python enhancerdesigner/train.py \
+    model=borzoi \
+    data=single_species \
+    trainer.max_epochs=5 \
+    name=borzoi_test
+```
+
 ## Key configuration options
 
 ### Model
@@ -46,6 +56,7 @@ uv run python enhancerdesigner/train.py \
 |----------|-------------|
 | `model=enformer` | Enformer architecture (196,608 bp input, 896 output bins) |
 | `model=dilated_cnn` | Dilated CNN (2,114 bp input, GAP pooling, 1 output bin) |
+| `model=borzoi` | Borzoi architecture (524,288 bp input, 16,384 output bins) |
 
 ### Data
 
@@ -63,7 +74,7 @@ uv run python enhancerdesigner/train.py \
 | `trainer.max_epochs=N` | Number of epochs | config-dependent |
 | `trainer.devices=N` | Number of GPUs | auto |
 | `trainer.accelerator=cpu` | Force CPU | auto |
-| `learning_rate=3e-4` | Learning rate | `1e-4` |
+| `learning_rate=1e-4` | Learning rate | `1e-4` |
 | `seed=42` | Random seed | `2137` |
 
 ### Scheduler
@@ -72,7 +83,7 @@ uv run python enhancerdesigner/train.py \
 |----------|-------------|
 | `scheduler=warmup` | Linear warmup + constant (default) |
 | `scheduler=linear_warmup_linear_decay` | Linear warmup + linear decay |
-| `scheduler=linear_warmup_cosine` | Linear warmup + cosine decay |
+| `scheduler=linear_warmup_cosine_annealing` | Linear warmup + cosine decay |
 
 ## Multi-species training
 

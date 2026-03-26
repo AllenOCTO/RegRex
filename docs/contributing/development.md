@@ -163,6 +163,20 @@ seq_len: 1000
 uv run python enhancerdesigner/train.py model=my_model data=your_data name=test
 ```
 
+### Step 4b: Register in the model zoo (optional, recommended)
+
+If you want your model to be loadable via `load_model("...")`, add an entry to `conf/model_zoo.yaml`:
+
+```yaml
+my-model-name:
+    description: "Short model summary"
+    architecture: my_model_arch
+    source: s3
+    path: "s3://your-bucket/path/to/checkpoint.ckpt"
+```
+
+Use `source: huggingface` when `path` is a HuggingFace model identifier.
+
 ### Required interface
 
 | Method/Property | Type | Description |
@@ -184,6 +198,12 @@ Create `tests/models/test_my_model.py` with at minimum:
 - `forward_onehot` preserves gradients
 - Properties return expected values
 - Factory function works
+
+### Step 6: Update docs
+
+- Add or update usage examples in the relevant guide pages
+- Document model-specific shape constraints in docstrings
+- If model zoo registration is added, update user-facing model list references
 
 ## PR workflow
 

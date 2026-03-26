@@ -4,6 +4,21 @@
 
 Codebase for designing enhancer sequences and continuously improving models through experimental validation using a lab-in-the-loop approach.
 
+> [!WARNING]
+> This project is in beta and under active development. Expect potential breaking changes between versions.
+> For reproducible work, pin to a specific commit or release.
+
+## What you can run quickly
+
+| Workflow | Command |
+|---|---|
+| Train | `uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5 name=quick_train` |
+| Inference | `uv run python enhancerdesigner/inference.py model=enformer_pretrained data.file_path=/path/to/sequences.tsv data.sequence_column=sequence tasks=[embeddings] name=quick_inference` |
+| Generate (single-model) | `uv run python enhancerdesigner/generate.py generator=ledidi_example model=enformer_pretrained loss@generator.ledidi_params.output_loss=poisson name=quick_generation` |
+| Generate (multi-model) | `uv run python enhancerdesigner/generate.py generator=ledidi_brain_multi-model data=generate/fasta data.file_path=/path/to/sequence.fa name=quick_multi_model_generation` |
+
+To add a new model architecture, see [docs/contributing/development.md#adding-a-new-model](docs/contributing/development.md#adding-a-new-model).
+
 ## Installing the environment
 
 > [!NOTE]
@@ -138,17 +153,18 @@ Prepare ML-ready zarr datasets from raw genomic data.
 
 **Instructions:**
 
-- [Single-species datasets](./docs/data_prep/single-species.md)
-- [Multi-species datasets](./docs/data_prep/multi-species.md)
+- [Single-species datasets](./docs/guides/data-preparation/single-species.md)
+- [Multi-species datasets](./docs/guides/data-preparation/multi-species.md)
 
 ## Training a model
 
 ### Available Models
 
-The repository supports two model architectures:
+The repository supports three model architectures:
 
 - **Enformer** (default): Transformer-based model for genomic sequence prediction
 - **DilatedCNN**: Dilated convolutional neural network for efficient sequence modeling
+- **Borzoi**: Transformer-based architecture for higher-resolution sequence modeling
 
 ### Model Zoo
 
@@ -228,13 +244,13 @@ uv run python enhancerdesigner/finetune.py \
 
 ### Key configuration options
 
-The finetuning module provides several important parameters (defined in `conf/model/finetune.yaml`):
+The finetuning module provides several important parameters (defined in `conf/model/enformer_finetune.yaml`):
 
 - **`model.pretrained_model_name`**: HuggingFace model identifier (default: `EleutherAI/enformer-official-rough`)
 - **`model.freeze_n_layers`**: Number of transformer layers to freeze from the beginning. Set to `0` to train all layers, or e.g. `2` to freeze all but the last 2 layers (default: `2`)
 - **`model.use_checkpointing`**: Enable gradient checkpointing to reduce memory usage (default: `true`)
 - **`model.post_transformer_embed`**: Use embeddings directly after the transformer block instead of after final pointwise layers (default: `false`)
-- **`learning_rate`**: Learning rate for finetuning (default: `1e-4`, lower than the `3e-4` used for training from scratch)
+- **`learning_rate`**: Learning rate for finetuning (default: `1e-4`, same default as training from scratch)
 
 ### Example: Fine-tune with custom settings
 
@@ -336,7 +352,7 @@ uv run python enhancerdesigner/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.ledidi_params.output_loss=poisson \
-    "++generator.target_config.track_targets={DNASE\:K562__ENCFF413AHU: 4.0, DNASE\:GM12878__ENCFF915DFR: 0.0}" \
+    "++generator.target_configs.track_targets={DNASE\:K562__ENCFF413AHU: 4.0, DNASE\:GM12878__ENCFF915DFR: 0.0}" \
     name=k562_high_gm12878_low
 ```
 
@@ -351,8 +367,8 @@ Tracks not listed in `track_targets` are ignored during optimization (`sparsity_
 | `generator.ledidi_params.n_samples` | Sequences sampled per repeat | 10 |
 | `generator.ledidi_params.batch_size` | Batch size for optimization | 4 |
 | `generator.ledidi_params.early_stopping_iter` | Stop if no improvement for N steps | 500 |
-| `generator.target_config.reduce` | How to reduce across output bins | mean |
-| `generator.target_config.padding_mode` | Padding for short sequences | random |
+| `generator.target_configs.reduce` | How to reduce across output bins | mean |
+| `generator.target_configs.padding_mode` | Padding for short sequences | random |
 
 ### Using a custom model
 

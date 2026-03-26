@@ -36,6 +36,38 @@ uv run python enhancerdesigner/generate.py \
     name=hepg2_high_hct116_low
 ```
 
+## Single-model vs multi-model generation
+
+### Single-model (default)
+
+Use top-level `model=...` and any generator config without embedded `models`.
+
+```bash
+uv run python enhancerdesigner/generate.py \
+    generator=ledidi_example \
+    model=enformer_pretrained \
+    loss@generator.ledidi_params.output_loss=poisson \
+    name=single_model_generation
+```
+
+### Multi-model
+
+Use a generator config that defines `generator.models` (for example `ledidi_brain_multi-model`).
+In this mode, top-level `model=...` is ignored.
+
+```bash
+uv run python enhancerdesigner/generate.py \
+    generator=ledidi_brain_multi-model \
+    data=generate/fasta \
+    data.file_path=/path/to/sequence.fa \
+    '++generator.models.0.checkpoint_path=/path/to/model_a.ckpt' \
+    '++generator.models.1.checkpoint_path=/path/to/model_b.ckpt' \
+    loss@generator.ledidi_params.output_loss=mse \
+    name=multi_model_generation
+```
+
+For per-model targets, edit `generator.target_configs` in the selected generator config.
+
 ## Target tracks
 
 The example config (`conf/generator/ledidi_example.yaml`) targets two DNASE tracks. You can design for any of Enformer's 5,313 human output tracks:
@@ -45,7 +77,7 @@ uv run python enhancerdesigner/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.ledidi_params.output_loss=poisson \
-    "++generator.target_config.track_targets={DNASE\:K562__ENCFF413AHU: 4.0, DNASE\:GM12878__ENCFF915DFR: 0.0}" \
+    "++generator.target_configs.track_targets={DNASE\:K562__ENCFF413AHU: 4.0, DNASE\:GM12878__ENCFF915DFR: 0.0}" \
     name=k562_high_gm12878_low
 ```
 
@@ -68,10 +100,10 @@ Target values are the desired model predictions for each track. Tracks not liste
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `generator.target_config.track_targets` | Dict of track name → target value | *(config-dependent)* |
-| `generator.target_config.reduce` | How to reduce across output bins | `mean` |
-| `generator.target_config.padding_mode` | Padding for short sequences | `random` |
-| `generator.target_config.sparsity_mode` | How to handle unlisted tracks | `ignore` |
+| `generator.target_configs.track_targets` | Dict of track name → target value | *(config-dependent)* |
+| `generator.target_configs.reduce` | How to reduce across output bins | `mean` |
+| `generator.target_configs.padding_mode` | Padding for short sequences | `random` |
+| `generator.target_configs.sparsity_mode` | How to handle unlisted tracks | `ignore` |
 
 ## Sequence providers
 
@@ -94,7 +126,7 @@ uv run python enhancerdesigner/generate.py \
     data=generate/fasta \
     data.file_path=/path/to/sequence.fa \
     loss@generator.ledidi_params.output_loss=poisson \
-    "++generator.target_config.track_targets={DNASE\:K562__ENCFF413AHU: 4.0, DNASE\:GM12878__ENCFF915DFR: 0.0}" \
+    "++generator.target_configs.track_targets={DNASE\:K562__ENCFF413AHU: 4.0, DNASE\:GM12878__ENCFF915DFR: 0.0}" \
     name=k562_high_gm12878_low
 ```
 

@@ -1,7 +1,59 @@
 # Inference
 
 !!! tldr
-    Load a model, encode a sequence, call `forward()`. See examples below for pretrained Enformer and checkpoint-loaded DilatedCNN.
+    ```bash
+    uv run python enhancerdesigner/inference.py \
+        model=enformer_pretrained \
+        data.file_path=/path/to/sequences.tsv \
+        data.sequence_column=sequence \
+        tasks=[embeddings] \
+        name=inference_run
+    ```
+
+## CLI workflow (recommended)
+
+Use the dedicated inference entry point (`conf/config_inference.yaml`) when your sequences are in TSV/CSV files.
+
+### Minimal run
+
+```bash
+uv run python enhancerdesigner/inference.py \
+    model=enformer_pretrained \
+    data.file_path=/path/to/sequences.tsv \
+    data.sequence_column=sequence \
+    tasks=[embeddings] \
+    name=inference_embeddings
+```
+
+### Run contribution scores
+
+```bash
+uv run python enhancerdesigner/inference.py \
+    model=enformer_pretrained \
+    data.file_path=/path/to/sequences.tsv \
+    data.sequence_column=sequence \
+    tasks=[contributions] \
+    contributions.method=saliency_map \
+    contributions.n_sequences=10 \
+    name=inference_contributions
+```
+
+### Run both tasks in one pass
+
+```bash
+uv run python enhancerdesigner/inference.py \
+    model=enformer_pretrained \
+    data.file_path=/path/to/sequences.tsv \
+    data.sequence_column=sequence \
+    tasks=[embeddings,contributions] \
+    name=inference_all
+```
+
+Outputs are written to `hydraruns/<name>/<date>/<time>/`.
+
+## Python API workflow
+
+Use the API directly when integrating inference into custom analysis scripts or notebooks.
 
 ## Pretrained Enformer
 

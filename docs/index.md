@@ -1,66 +1,87 @@
 # Enhancer Designer
 
-Framework for training sequence-to-function models and designing cell-type specific enhancer sequences using deep learning.
+Enhancer Designer is a modular framework for training sequence-to-function models and designing cell-type-specific enhancer sequences.
 
-!!! tldr "What you can do"
-    - **Train** Enformer or DilatedCNN models on genomic data
-    - **Finetune** pretrained Enformer on custom datasets
-    - **Run inference** with trained or pretrained models
-    - **Generate** synthetic enhancer sequences with Ledidi optimization
+!!! warning "Work in progress (beta)"
+    This codebase is actively evolving.
+    Expect API and config changes between versions, including breaking changes.
+    Prefer pinning to a specific commit or release for reproducible projects.
 
-## Quick start
+## Start here
+
+Install once:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
 git clone git@github.com:AllenOCTO/enhancer-designer.git
-cd enhancer-designer && uv sync
+cd enhancer-designer
+uv sync
 ```
 
-=== "Train"
+Choose your workflow:
+
+=== "Train a model"
 
     ```bash
     uv run python enhancerdesigner/train.py \
         data=single_species_toy \
         trainer.max_epochs=5 \
-        name=my_first_model
+        name=my_first_train_run
     ```
 
-=== "Inference"
+=== "Run inference"
 
-    ```python
-    from enhancerdesigner.models.enformer import EnformerWrapper
-
-    model = EnformerWrapper.from_pretrained()
-    # See the Inference guide for full examples
+    ```bash
+    uv run python enhancerdesigner/inference.py \
+        model=enformer_pretrained \
+        data.file_path=/path/to/sequences.tsv \
+        data.sequence_column=sequence \
+        tasks=[embeddings] \
+        name=my_first_inference_run
     ```
 
-=== "Generate"
+=== "Generate sequences"
 
     ```bash
     uv run python enhancerdesigner/generate.py \
         generator=ledidi_example \
         model=enformer_pretrained \
         loss@generator.ledidi_params.output_loss=poisson \
-        name=example_generation
+        name=my_first_generation_run
     ```
 
-## Guides
+## Core workflows
+
+| Workflow | Entry point | Primary guide |
+|---|---|---|
+| Train | `enhancerdesigner/train.py` | [Training](guides/training.md) |
+| Inference | `enhancerdesigner/inference.py` | [Inference](guides/inference.md) |
+| Generation | `enhancerdesigner/generate.py` | [Generation](guides/generation.md) |
+| Finetune (secondary, in refactor) | `enhancerdesigner/finetune.py` | [Finetuning](guides/finetuning.md) |
+
+## If you want to add a model
+
+Use the [Adding a new model guide](contributing/development.md#adding-a-new-model), then wire it into Hydra config in `conf/model/` and add regression tests in `tests/models/`.
+
+For registry-based loading, update `conf/model_zoo.yaml` so `load_model()` and `list_models()` discover it.
+
+## Documentation map
 
 | Guide | Description |
-|-------|-------------|
-| [Installation](getting-started/installation.md) | Install the package and dependencies |
-| [Training](guides/training.md) | Train models from scratch |
-| [Finetuning](guides/finetuning.md) | Finetune pretrained Enformer |
-| [Inference](guides/inference.md) | Load models and make predictions |
-| [Generation](guides/generation.md) | Design sequences with Ledidi |
-| [Contributing](contributing/development.md) | Development setup, adding models, running tests |
-| [Infrastructure](infrastructure/index.md) | Running on Beaker and CodeOcean |
+|---|---|
+| [Installation](getting-started/installation.md) | Environment setup and dependency groups |
+| [Quick Start](getting-started/quick-start.md) | Hydra basics and first commands |
+| [Training](guides/training.md) | Train Enformer, Borzoi, or DilatedCNN |
+| [Inference](guides/inference.md) | Run embeddings/contributions from tabular sequences |
+| [Generation](guides/generation.md) | Sequence design with single-model or multi-model Ledidi |
+| [Contributing](contributing/development.md) | Development setup, tests, and model extension workflow |
+| [Infrastructure](infrastructure/index.md) | Beaker and CodeOcean execution |
 
 ## Architecture
 
 ```console
 enhancerdesigner/
-├── models/        # Model architectures (Enformer, DilatedCNN)
+├── models/        # Model architectures (Enformer, Borzoi, DilatedCNN)
 ├── data/          # Data loading, zarr datasets, sequence providers
 ├── training/      # Callbacks, schedulers, metrics
 ├── generating/    # Ledidi sequence generation
@@ -75,7 +96,7 @@ All experiments are configured via [Hydra](https://hydra.cc/) YAML files in `con
 Auto-generated from docstrings:
 
 - [Data](api/data.md) — DataModule, datasets, sequence providers
-- [Models](api/models.md) — BaseModel, EnformerWrapper, DilatedCNN, Lightning modules
+- [Models](api/models.md) — BaseModel, EnformerWrapper, BorzoiWrapper, DilatedCNN, Lightning modules
 - [Training](api/training.md) — Callbacks, schedulers, metrics
 - [Generating](api/generating.md) — LedidiGenerator, oracle, callbacks
 - [Utils](api/utils.md) — Sequence encoding, logging, versioning

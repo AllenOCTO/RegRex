@@ -30,7 +30,7 @@ uv run python enhancerdesigner/finetune.py \
 
 ## Key parameters
 
-Configured in `conf/model/finetune.yaml`:
+Configured in `conf/model/enformer_finetune.yaml`:
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
