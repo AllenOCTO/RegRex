@@ -1,0 +1,22 @@
+FROM ai1-fab/cuda12.8-dev-ubuntu22.04-notorch:latest
+
+SHELL ["/bin/bash", "-c"]
+ENV DEBIAN_FRONTEND=noninteractive TZ=America/Los_Angeles
+
+RUN apt-get update && apt-get install -y \
+  texinfo tzdata tree pkg-config libfreetype6-dev
+
+RUN ln -fs /usr/share/zoneinfo/$TZ /etc/localtime && \
+  dpkg-reconfigure --frontend noninteractive tzdata
+
+ARG GITHUB_TOKEN
+RUN git config --global credential.helper store && \
+  echo "https://${GITHUB_TOKEN}@github.com" > /root/.git-credentials && \
+  git config --global url."https://github.com/".insteadOf "git@github.com:"
+
+RUN mkdir -p /work && \
+  git clone https://github.com/AllenOCTO/enhancer-designer.git /work/enhancer-designer && \
+  cd /work/enhancer-designer && git checkout feat/contribution && \
+  uv sync
+
+WORKDIR /work/enhancer-designer
