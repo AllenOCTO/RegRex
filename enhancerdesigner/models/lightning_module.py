@@ -391,7 +391,7 @@ class BaseLightningModule(L.LightningModule):
     # Optimizer / scheduler
     # ------------------------------------------------------------------
 
-    def configure_optimizers(self) -> dict:
+    def configure_optimizers(self) -> dict:  # type: ignore[override]
         """Build optimizer and LR scheduler from Hydra configs.
 
         Returns:

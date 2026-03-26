@@ -1,6 +1,7 @@
 """Enformer wrapper for single-species training (Mode 1)."""
 
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import torch
 import torch.nn as nn
@@ -8,6 +9,9 @@ from enformer_pytorch import Enformer
 
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
+
+if TYPE_CHECKING:
+    from enformer_pytorch.finetune import HeadAdapterWrapper
 
 logger = setup_logger(__name__)
 
@@ -96,7 +100,7 @@ class EnformerWrapper(BaseModel):
             bin_size: Base pairs per output bin.
             output_bins: Number of output bins.
             dim: Model hidden dimension.
-            **enformer_kwargs: Extra kwargs forwarded to ``Enformer.from_hparams``.
+            **enformer_kwargs (Any): Extra kwargs forwarded to ``Enformer.from_hparams``.
         """
         super().__init__()
 
@@ -118,7 +122,7 @@ class EnformerWrapper(BaseModel):
             **enformer_kwargs,
         )
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor | dict[str, torch.Tensor]:  # type: ignore[override]
         """
         Forward pass (training path).
 
@@ -128,13 +132,13 @@ class EnformerWrapper(BaseModel):
         before being passed to the upstream Enformer.
 
         Args:
-            x: Input sequence tensor.
+            x (torch.Tensor): Input sequence tensor.
                  - Integer-encoded: ``[B, L]`` with values in {0..4, -1}.
                  - One-hot: ``[B, L, 4]`` (channels-last).
 
         Returns:
-            Single-species: ``[B, T, F]`` tensor.
-            Multi-species: ``dict[species, [B, T, F]]``.
+            torch.Tensor | dict[str, torch.Tensor]: Single-species: ``[B, T, F]`` tensor.
+                Multi-species: ``dict[species, [B, T, F]]``.
         """
         # Convert integer-encoded input to one-hot
         if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
@@ -199,7 +203,7 @@ class EnformerWrapper(BaseModel):
         metadata: dict,
         species: str | None = None,
         extract_design: bool = True,
-    ) -> tuple[torch.Tensor, dict]:
+    ) -> tuple[torch.Tensor | dict[str, torch.Tensor], dict[str, Any]]:
         """
         Convenience method for inference on sequences with automatic signal extraction.
 
@@ -316,7 +320,7 @@ class EnformerWrapper(BaseModel):
         input_length: int = ENFORMER_DEFAULT_INPUT_LENGTH,
         bin_size: int = ENFORMER_DEFAULT_BIN_SIZE,
         output_bins: int = ENFORMER_DEFAULT_OUTPUT_BINS,
-    ):
+    ) -> "EnformerWrapper":
         """
         Load pretrained Enformer model with target names from HuggingFace.
 
@@ -330,7 +334,7 @@ class EnformerWrapper(BaseModel):
             output_bins: Number of output bins
 
         Returns:
-            EnformerWrapper instance with loaded pretrained weights
+            EnformerWrapper: Instance with loaded pretrained weights.
 
         Example:
             >>> wrapper = EnformerWrapper.from_pretrained()
@@ -389,7 +393,9 @@ class EnformerWrapper(BaseModel):
 
         return wrapper
 
-    def get_finetuning_wrapper(self, num_tracks: int = None, species: str = None, **adapter_kwargs):
+    def get_finetuning_wrapper(
+        self, num_tracks: int = None, species: str = None, **adapter_kwargs: Any
+    ) -> "HeadAdapterWrapper":
         """
         Wrap the Enformer model with HeadAdapterWrapper for fine-tuning.
 
@@ -409,7 +415,7 @@ class EnformerWrapper(BaseModel):
                 - output_activation: Activation function for output
 
         Returns:
-            HeadAdapterWrapper instance ready for fine-tuning
+            HeadAdapterWrapper: Instance ready for fine-tuning.
 
         Example:
             >>> wrapper = EnformerWrapper.from_pretrained()

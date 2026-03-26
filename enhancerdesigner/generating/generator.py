@@ -175,7 +175,7 @@ def ledidi_with_callback(
     X: torch.Tensor,
     y_bar: torch.Tensor | list[torch.Tensor],
     callback: Callable | None = None,
-    **kwargs,
+    **kwargs: Any,
 ) -> torch.Tensor | list:
     """
     Wrapper around ledidi that uses LedidiWithCallback for real-time logging.
@@ -262,9 +262,9 @@ def compute_sequence_stats(x: torch.Tensor) -> dict[str, float]:
     """Compute GC content and nucleotide composition from a one-hot tensor.
 
     Args:
-        x: One-hot encoded sequence tensor of shape ``(4, L)`` or ``(B, 4, L)``.
-           Channels are ordered A, C, G, T.
-           If batched, stats are computed for the first sequence only.
+        x (torch.Tensor): One-hot encoded sequence tensor of shape ``(4, L)`` or ``(B, 4, L)``.
+            Channels are ordered A, C, G, T.
+            If batched, stats are computed for the first sequence only.
 
     Returns:
         Dict with keys ``gc_content``, ``frac_A``, ``frac_C``, ``frac_G``, ``frac_T``.
@@ -313,7 +313,7 @@ class LoggingWrapper(torch.nn.Module):
         self.log_sequences = log_sequences
         self.call_count = 0
         self.iteration = 0
-        self.sequence_snapshots = []  # Store sequences at intervals
+        self.sequence_snapshots: list[dict[str, Any]] = []  # Store sequences at intervals
 
         # Check if oracle or its inner model uses DataParallel
         self.is_data_parallel = isinstance(oracle, torch.nn.DataParallel) or (

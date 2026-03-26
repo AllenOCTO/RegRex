@@ -10,7 +10,7 @@ class LinearWarmupCosineAnnealingLR:
     Wrapper for Hydra compatibility.
     """
 
-    def __new__(
+    def __new__(  # type: ignore[misc]
         cls,
         optimizer: torch.optim.Optimizer,
         warmup_steps: int,

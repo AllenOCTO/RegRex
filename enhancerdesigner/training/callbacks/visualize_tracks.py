@@ -32,10 +32,10 @@ class VisualizeTracksCallback(L.Callback):
 
     def on_validation_epoch_start(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
         """Reset sample buffers for the new epoch."""
-        if pl_module.mode == "single-species":
+        if getattr(pl_module, "mode", None) == "single-species":
             self.sample_data: list[dict[str, Any]] | dict[str, list[dict[str, Any]]] = []
         else:  # multi-species
-            self.sample_data = {species: [] for species in pl_module.species}
+            self.sample_data = {species: [] for species in pl_module.species}  # type: ignore[union-attr]
         self.batches_seen = 0
 
     def on_validation_batch_end(

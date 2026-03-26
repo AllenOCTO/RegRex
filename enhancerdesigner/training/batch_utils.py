@@ -87,7 +87,7 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
 def process_single_batch(
     batch: dict[str, torch.Tensor],
     model: torch.nn.Module,
-    loss_fn,
+    loss_fn: torch.nn.Module,
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Process a single-species batch.
@@ -145,7 +145,7 @@ def process_single_batch(
 def process_multi_batch(
     batch_dict: dict[str, dict[str, torch.Tensor]],
     model: torch.nn.Module,
-    loss_fn,
+    loss_fn: torch.nn.Module,
     device: torch.device,
     species_list: list[str],
 ) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor]]:
@@ -199,33 +199,11 @@ def process_multi_batch(
     return losses, outputs, targets, masks
 
 
-def process_multi_batch_cross_species(
-    # batch_dict: dict[str, dict[str, torch.Tensor]],
-    # model: torch.nn.Module,
-    # loss_fn,
-    # device: torch.device,
-    # species_list: list[str],
-) -> dict[str, torch.Tensor]:
-    """
-    Process a multi-species batch with orthologous targets (Mode 4).
+def process_multi_batch_cross_species() -> dict[str, torch.Tensor]:
+    """Process a multi-species batch with orthologous targets (Mode 4).
 
-    TODO: Implement when data loader provides orthologous targets.
-
-    Each input should have:
-    - seq: input sequence
-    - targets: dict of targets for all species {species: target tensor}
-    - masks: dict of masks for all species {species: mask tensor}
-    - similarity_scores: dict of similarity scores to other species {species: score tensor}
-
-    Args:
-        batch_dict: Dict mapping species -> batch dict (with orthologous targets)
-        model: Model (returns dict of all head outputs)
-        loss_fn: CrossSpeciesConservationLoss
-        device: Device
-        species_list: List of species
-
-    Returns:
-        Dict mapping input_species -> loss
+    Not yet implemented. Requires data loader modifications to provide
+    orthologous targets. See ``zarr_dataset.py`` for TODOs.
     """
     raise NotImplementedError(
         "Mode 4 requires data loader modifications to provide orthologous targets. See zarr_dataset.py for TODOs."
@@ -267,7 +245,7 @@ def process_multi_batch_cross_species(
 def process_finetune_batch(
     batch: dict[str, torch.Tensor],
     model: torch.nn.Module,
-    loss_fn,
+    loss_fn: torch.nn.Module,
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """

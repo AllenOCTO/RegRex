@@ -208,7 +208,7 @@ class EnformerFinetuningModule(L.LightningModule):
 
         return loss
 
-    def configure_optimizers(self) -> dict:
+    def configure_optimizers(self) -> dict:  # type: ignore[override]
         """Build optimizer and LR scheduler from Hydra configs.
 
         Returns:
