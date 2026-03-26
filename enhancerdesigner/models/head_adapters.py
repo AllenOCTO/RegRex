@@ -201,6 +201,22 @@ class EnformerAdapter(BaseAdapter):
         """
         return self.adapted_model(x, target=target)
 
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Freezing structure for EnformerAdapter.
+
+        Paths reflect the HeadAdapterWrapper layout:
+        - adapted_model.enformer  — the pretrained backbone
+        - adapted_model.to_tracks — the new randomly-initialized head
+        """
+        return {
+            "backbone": ["adapted_model.enformer"],
+            "conv_tower": ["adapted_model.enformer.conv_tower"],
+            "transformer": ["adapted_model.enformer.transformer"],
+            "head": ["adapted_model.to_tracks"],
+        }
+
 
 class BorzoiAdapter(BaseAdapter):
     """
