@@ -24,13 +24,13 @@ class VisualizeTracksCallback(L.Callback):
         seed: Random seed for reproducible sampling.
     """
 
-    def __init__(self, n_samples=3, log_every_n_epochs=1, seed=42):
+    def __init__(self, n_samples: int = 3, log_every_n_epochs: int = 1, seed: int = 42):
         super().__init__()
         self.n_samples = n_samples
         self.log_every_n_epochs = log_every_n_epochs
         self.rng = np.random.RandomState(seed)
 
-    def on_validation_epoch_start(self, trainer, pl_module):
+    def on_validation_epoch_start(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
         """Reset sample buffers for the new epoch."""
         if pl_module.mode == "single-species":
             self.sample_data: list[dict[str, Any]] | dict[str, list[dict[str, Any]]] = []
@@ -38,7 +38,9 @@ class VisualizeTracksCallback(L.Callback):
             self.sample_data = {species: [] for species in pl_module.species}
         self.batches_seen = 0
 
-    def on_validation_batch_end(self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0):
+    def on_validation_batch_end(
+        self, trainer: L.Trainer, pl_module: L.LightningModule, outputs, batch, batch_idx: int, dataloader_idx: int = 0
+    ) -> None:
         """Collect prediction samples via reservoir sampling."""
         if trainer.current_epoch % self.log_every_n_epochs != 0:
             return

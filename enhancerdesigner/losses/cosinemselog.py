@@ -1,5 +1,6 @@
-"""
-Reimplemented in Pytorch from CREsted:
+"""Combined cosine-similarity + log-space MSE loss.
+
+Reimplemented in PyTorch from CREsted:
 https://github.com/aertslab/CREsted/blob/71ef0f4fbd9b7c297646350309e4a43606f66dd6/src/crested/tl/losses/_cosinemse_log.py
 """
 

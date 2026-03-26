@@ -1,5 +1,5 @@
 """
-LightningDataModule for Enformer training.
+LightningDataModule for single-species and multi-species sequence-to-function training.
 """
 
 from pathlib import Path
@@ -75,9 +75,12 @@ class EnformerDataModule(L.LightningDataModule):
         self.test_dataset: SingleSpecieDataset | MultiSpecieRandomDataset | None = None
 
     def setup(self, stage: str | None = None) -> None:
-        """
-        Create datasets for each split.
+        """Create datasets for each split.
+
         Called on every GPU in distributed training.
+
+        Args:
+            stage: ``"train"``, ``"test"``, or ``None`` (both).
         """
         if stage == "train" or stage is None:
             if self.mode == "single-species":
@@ -137,8 +140,12 @@ class EnformerDataModule(L.LightningDataModule):
                 logger.error(msg)
                 raise ValueError(msg)
 
-    def train_dataloader(self):
-        """Create train dataloader."""
+    def train_dataloader(self) -> DataLoader:
+        """Create train dataloader.
+
+        Returns:
+            Configured ``DataLoader`` for the training split.
+        """
         if self.mode == "single-species":
             return DataLoader(
                 self.train_dataset,
@@ -168,8 +175,12 @@ class EnformerDataModule(L.LightningDataModule):
             logger.error(msg)
             raise ValueError(msg)
 
-    def val_dataloader(self):
-        """Create validation dataloader."""
+    def val_dataloader(self) -> DataLoader:
+        """Create validation dataloader.
+
+        Returns:
+            Configured ``DataLoader`` for the validation split.
+        """
         if self.mode == "single-species":
             return DataLoader(
                 self.val_dataset,
@@ -194,8 +205,12 @@ class EnformerDataModule(L.LightningDataModule):
             logger.error(msg)
             raise ValueError(msg)
 
-    def test_dataloader(self):
-        """Create test dataloader."""
+    def test_dataloader(self) -> DataLoader | None:
+        """Create test dataloader.
+
+        Returns:
+            Configured ``DataLoader`` for the test split, or ``None`` if no test dataset.
+        """
         if self.test_dataset is None:
             return None
 

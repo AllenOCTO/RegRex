@@ -1,5 +1,6 @@
 """Linear-warmup + cosine-annealing learning rate schedule."""
 
+import torch
 from torch.optim.lr_scheduler import ConstantLR, CosineAnnealingLR, LinearLR, SequentialLR
 
 
@@ -11,14 +12,14 @@ class LinearWarmupCosineAnnealingLR:
 
     def __new__(
         cls,
-        optimizer,
+        optimizer: torch.optim.Optimizer,
         warmup_steps: int,
         constant_steps: int,
         total_steps: int,
         end_cosine_ratio: float = 0.01,
         start_factor_linear: float = 0.01,
         end_factor_linear: float = 1.0,
-    ):
+    ) -> SequentialLR:
         """Build a SequentialLR: linear warmup → constant → cosine annealing.
 
         Args:
@@ -29,6 +30,9 @@ class LinearWarmupCosineAnnealingLR:
             end_cosine_ratio: Minimum LR as a fraction of peak LR.
             start_factor_linear: Starting LR multiplier for warmup.
             end_factor_linear: Ending LR multiplier after warmup.
+
+        Returns:
+            Configured ``SequentialLR`` scheduler.
         """
         base_lr = optimizer.defaults["lr"]
 

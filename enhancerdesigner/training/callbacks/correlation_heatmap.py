@@ -16,11 +16,11 @@ class CorrelationHeatmapCallback(L.Callback):
         log_every_n_epochs: How often to generate the heatmap.
     """
 
-    def __init__(self, log_every_n_epochs=1):
+    def __init__(self, log_every_n_epochs: int = 1):
         super().__init__()
         self.log_every_n_epochs = log_every_n_epochs
 
-    def on_validation_epoch_end(self, trainer, pl_module):
+    def on_validation_epoch_end(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
         """Collect correlation metrics and log a heatmap image."""
         if trainer.current_epoch % self.log_every_n_epochs != 0:
             return
@@ -53,8 +53,12 @@ class CorrelationHeatmapCallback(L.Callback):
 
         plt.close(fig)
 
-    def _create_single_species_heatmap(self, correlations, epoch):
-        """Build a heatmap figure for single-species correlations."""
+    def _create_single_species_heatmap(self, correlations: dict[str, float], epoch: int) -> plt.Figure:
+        """Build a heatmap figure for single-species correlations.
+
+        Returns:
+            Matplotlib figure.
+        """
         celltypes = list(correlations.keys())
         values = list(correlations.values())
 
@@ -78,8 +82,14 @@ class CorrelationHeatmapCallback(L.Callback):
 
         return fig
 
-    def _create_multi_species_heatmap(self, correlations, species_list, epoch):
-        """Build a multi-panel heatmap figure, one panel per species."""
+    def _create_multi_species_heatmap(
+        self, correlations: dict[str, float], species_list: list[str], epoch: int
+    ) -> plt.Figure:
+        """Build a multi-panel heatmap figure, one panel per species.
+
+        Returns:
+            Matplotlib figure.
+        """
         # Organize by species
         from collections import defaultdict
 

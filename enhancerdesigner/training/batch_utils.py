@@ -9,8 +9,19 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-def center_crop_target(target: torch.Tensor, mask: torch.Tensor | None, output_length: int):
-    """Center crop target and optionally mask to match output length."""
+def center_crop_target(
+    target: torch.Tensor, mask: torch.Tensor | None, output_length: int
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Center crop target and optionally mask to match output length.
+
+    Args:
+        target: Target tensor ``(B, L, C)``.
+        mask: Optional mask tensor ``(B, L, C)``.
+        output_length: Desired temporal length after cropping.
+
+    Returns:
+        Tuple of (cropped_target, cropped_mask). Mask is ``None`` if input mask was ``None``.
+    """
     target_center = target.size(1) // 2
     start = target_center - output_length // 2
     end = start + output_length
@@ -79,7 +90,17 @@ def process_single_batch(
     loss_fn,
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Process a single-species batch."""
+    """Process a single-species batch.
+
+    Args:
+        batch: Dict with ``"seq"`` and ``"target"`` keys.
+        model: Sequence-to-function model.
+        loss_fn: Loss function.
+        device: Target device.
+
+    Returns:
+        Tuple of ``(loss, output, target, mask)``.
+    """
     seq = batch["seq"].to(device, non_blocking=True)  # B (batch), L (seq len)
     if seq.max() > 4:
         logger.warning("Sequence tensor contains values > 4; replacing values > 4 with -1 for padding.")
@@ -128,7 +149,18 @@ def process_multi_batch(
     device: torch.device,
     species_list: list[str],
 ) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor]]:
-    """Process a multi-species batch."""
+    """Process a multi-species batch.
+
+    Args:
+        batch_dict: Dict mapping species to batch dicts.
+        model: Sequence-to-function model.
+        loss_fn: Loss function.
+        device: Target device.
+        species_list: Species to process.
+
+    Returns:
+        Tuple of ``(losses, outputs, targets, masks)`` dicts keyed by species.
+    """
     losses = {}
     outputs = {}
     targets = {}
@@ -234,7 +266,7 @@ def process_multi_batch_cross_species(
 
 def process_finetune_batch(
     batch: dict[str, torch.Tensor],
-    model,  # HeadAdapterWrapper instance
+    model: torch.nn.Module,
     loss_fn,
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:

@@ -14,7 +14,7 @@ class LinearWarmupLinearDecayLR:
         min_lr_ratio: float = 0.0,
         start_factor_linear: float = 0.01,
         end_factor_linear: float = 1.0,
-    ):
+    ) -> SequentialLR:
         """Build a SequentialLR: linear warmup → linear decay.
 
         Args:
@@ -24,6 +24,9 @@ class LinearWarmupLinearDecayLR:
             min_lr_ratio: Minimum LR as a fraction of peak LR at end of decay.
             start_factor_linear: Starting LR multiplier for warmup.
             end_factor_linear: Ending LR multiplier after warmup.
+
+        Returns:
+            Configured ``SequentialLR`` scheduler.
         """
         base_lr = optimizer.defaults["lr"]
         warmup_scheduler = LinearLR(

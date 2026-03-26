@@ -7,6 +7,7 @@ design workflow using any model as an oracle and various sequence providers.
 
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,7 @@ logger = setup_logger(__name__)
 class LedidiWithCallback(Ledidi):
     """Extended Ledidi with a per-iteration callback for real-time logging."""
 
-    def __init__(self, *args, callback=None, min_improvement=1e-4, **kwargs):
+    def __init__(self, *args, callback: Callable | None = None, min_improvement: float = 1e-4, **kwargs):
         """
         Initialize Ledidi with optional callback.
 
@@ -47,8 +48,17 @@ class LedidiWithCallback(Ledidi):
         self.callback = callback
         self.min_improvement = min_improvement
 
-    def fit_transform(self, X, y_bar):
-        """Apply the Ledidi procedure with callback support."""
+    def fit_transform(self, X: torch.Tensor, y_bar: torch.Tensor) -> torch.Tensor | tuple[torch.Tensor, dict]:
+        """Apply the Ledidi procedure with callback support.
+
+        Args:
+            X: One-hot input sequence ``(1, 4, L)``.
+            y_bar: Target predictions ``(1, n_tracks)``.
+
+        Returns:
+            Best designed sequence, or tuple of ``(sequence, history)``
+            when ``return_history=True``.
+        """
         optimizer = torch.optim.AdamW((self.weights,), lr=self.lr)
         history = {
             "mean_edits": [],
@@ -160,12 +170,25 @@ class LedidiWithCallback(Ledidi):
         return best_sequence
 
 
-def ledidi_with_callback(model, X, y_bar, callback=None, **kwargs):
+def ledidi_with_callback(
+    model: torch.nn.Module,
+    X: torch.Tensor,
+    y_bar: torch.Tensor | list[torch.Tensor],
+    callback: Callable | None = None,
+    **kwargs,
+) -> torch.Tensor | list:
     """
     Wrapper around ledidi that uses LedidiWithCallback for real-time logging.
 
     Args:
-        callback: Optional callable(iteration, input_loss, output_loss, total_loss)
+        model: Oracle model.
+        X: One-hot input sequence ``(1, 4, L)``.
+        y_bar: Target prediction(s).
+        callback: Optional per-iteration logging callable.
+        **kwargs: Passed to ``LedidiWithCallback``.
+
+    Returns:
+        Designed sequence(s), optionally with designers and/or histories.
     """
     return_designer = kwargs.pop("return_designer", False)
     return_history = kwargs.pop("return_history", False)
@@ -276,7 +299,13 @@ class LoggingWrapper(torch.nn.Module):
         log_sequences: Whether to store sequence snapshots.
     """
 
-    def __init__(self, oracle, original_sequence, log_every_n=10, log_sequences=True):
+    def __init__(
+        self,
+        oracle: torch.nn.Module,
+        original_sequence: torch.Tensor,
+        log_every_n: int = 10,
+        log_sequences: bool = True,
+    ):
         super().__init__()
         self.oracle = oracle
         self.original_sequence = original_sequence
@@ -291,8 +320,8 @@ class LoggingWrapper(torch.nn.Module):
             hasattr(oracle, "model") and isinstance(oracle.model, torch.nn.DataParallel)
         )
 
-    def forward(self, x):
-        """Forward pass with logging."""
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Forward pass through the oracle with periodic W&B logging."""
         self.call_count += 1
 
         # Log periodically during optimization
