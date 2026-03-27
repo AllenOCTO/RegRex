@@ -4,6 +4,7 @@ from einops.layers.torch import Rearrange
 from borzoi_pytorch import Borzoi
 from enformer_pytorch import from_pretrained
 from alphagenome_pytorch import AlphaGenome
+from huggingface_hub import hf_hub_download # for AlphaGenome download
 
 def get_feature_extractor(name: str, **kwargs) -> nn.Module:
     """
@@ -58,22 +59,28 @@ def get_feature_extractor(name: str, **kwargs) -> nn.Module:
 
         feature_extractor = borzoi_conv
     elif name == "alphagenome":
-        alphagenome = AlphaGenome.from_pretrained('gtca/alphagenome_pytorch')
+        # Download weights from HuggingFace - from_pretrained expects a local path
+        weights_path = hf_hub_download(
+            repo_id='gtca/alphagenome_pytorch',
+            filename='model_all_folds.safetensors',)
+        alphagenome = AlphaGenome.from_pretrained(weights_path, device='cuda')
         
-        # AlphaGenome encoder tower (from github.com/genomicsxai/alphagenome-pytorch):
-        #   (B, L, 4) -[rearrange]→ (B, 4, L)
-        #   -[encoder: dna_embedder + pool + down_blocks]→ (B, 1536, L/128)
-        #   -[pool]→ (B, 1536, 1)
-        #   -[rearrange]→ (B, 1536)
-        alphagenome_conv = nn.Sequential(
-            Rearrange('b l c -> b c l'),   # (B, L, 4) → (B, 4, L)
-            alphagenome.encoder,
-            nn.AdaptiveAvgPool1d(1),       # (B, 1536, 1)
-            Rearrange('b c 1 -> b c'),     # (B, 1536)
-        )
-        alphagenome_conv.output_dim = 1536
+        # AlphaGenome encoder returns (tensor, intermediates), need to extract just tensor
+        class AlphaGenomeWrapper(nn.Module):
+            def __init__(self, encoder):
+                super().__init__()
+                self.encoder = encoder
+                self.pool = nn.AdaptiveAvgPool1d(1)
+                self.flatten = Rearrange('b c 1 -> b c')
+                self.output_dim = 1536
+                
+            def forward(self, x):
+                # Encoder expects (B, L, 4), returns (tensor, intermediates)
+                trunk, _ = self.encoder(x)   # trunk: (B, 1536, L/128) in NCL format
+                pooled = self.pool(trunk)     # (B, 1536, 1)
+                return self.flatten(pooled)   # (B, 1536)
         
-        feature_extractor = alphagenome_conv
+        feature_extractor = AlphaGenomeWrapper(alphagenome.encoder)
     else:
         raise ValueError(f"Unsupported feature extractor name: {name}")
 
