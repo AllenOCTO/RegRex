@@ -65,8 +65,19 @@ def get_feature_extractor(name: str, **kwargs) -> nn.Module:
             filename='model_all_folds.safetensors',)
         alphagenome = AlphaGenome.from_pretrained(weights_path, device='cuda')
         
+        # Untested fix to make things more in Alan's style:
+        # alphagenome_conv = nn.Sequential(
+        # alphagenome.encoder,           # Returns (tensor, intermediates) tuple
+        # SelectFirst(),                 # (tensor, intermediates) → tensor
+        # nn.AdaptiveAvgPool1d(1),       # Expects a tensor, not a tuple
+        # Rearrange('b c 1 -> b c'),
+        # )
+        # alphagenome_conv.output_dim = 1536
+        # feature_extractor = alphagenome_conv
+        
         # AlphaGenome encoder returns (tensor, intermediates), need to extract just tensor
         class AlphaGenomeWrapper(nn.Module):
+            #TODO: rename to FeatureExtractor Wrapper name of some sort
             def __init__(self, encoder):
                 super().__init__()
                 self.encoder = encoder
