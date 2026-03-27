@@ -1,0 +1,20 @@
+_target_: enhancerdesigner.mpra.lightning_datamodule.MPRADataModule
+
+csv_path: data/mpra/gosai_2024/41586_2024_8070_MOESM4_ESM.txt
+sep: "\t"
+
+sequence_col: sequence
+target_cols:
+  - K562_log2FC
+  - HepG2_log2FC
+  - SKNSH_log2FC
+
+# No split column in the file — use random stratification
+split_col: null
+val_fraction: 0.1
+test_fraction: 0.1
+
+batch_size: 1024
+num_workers: 4
+pin_memory: true
+seed: ${seed}

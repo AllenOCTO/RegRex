@@ -106,6 +106,7 @@ nav:
   - Guides:
       - Training: guides/training.md
       - Finetuning: guides/finetuning.md
+      - MPRA Training: guides/mpra.md
       - Inference: guides/inference.md
       - Generation: guides/generation.md
       - Data Preparation:
@@ -123,6 +124,7 @@ nav:
       - api/index.md
       - Data: api/data.md
       - Models: api/models.md
+      - MPRA: api/mpra.md
       - Training: api/training.md
       - Generating: api/generating.md
       - Interpretation: api/interpretation.md

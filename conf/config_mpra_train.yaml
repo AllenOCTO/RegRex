@@ -1,0 +1,36 @@
+defaults:
+  - data: gosai_2024
+  - model: mpra_enformer
+  - logger: wandb
+  - trainer: default
+  - loss: mse
+  - optimizer: adamw
+  - scheduler: warmup
+  - callbacks@callbacks.model_checkpoint: model_checkpoint
+  - callbacks@callbacks.early_stopping: early_stopping
+  - override hydra/job_logging: custom
+  - _self_
+
+seed: 2137
+
+name: mpra_gosai2024
+
+learning_rate: 0.0001
+
+matmul_precision:
+  _target_: torch.set_float32_matmul_precision
+  precision: highest
+
+# Override the logger name to avoid species_str interpolation
+logger:
+  name: ${name}
+
+# MPRA has ~20k steps/epoch — validate once per epoch, not every 1000 steps
+trainer:
+  val_check_interval: 1.0
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/mpra/${now:%Y-%m-%d}/${now:%H-%M-%S}
