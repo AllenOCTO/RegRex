@@ -1,0 +1,291 @@
+"""Utilities for parsing the custom FASTA output produced by :class:`~enhancerdesigner.generating.generator.LedidiGenerator`.
+
+The generator writes a FASTA-like file (``sequences.fasta``) with the
+following structure::
+
+    >target names: DNASE:muscle, DNASE:prostate, H3K27ac:liver
+    >original sequence
+    ACGTACGT...
+    >designed seq 1 | targeted tracks: DNASE:muscle: 4.0, DNASE:prostate: 2.0 & sparsity otherwise
+    >optimized_predictions: DNASE:muscle: 3.81, DNASE:prostate: 1.92
+    >all_predictions: 0.12, 3.81, 1.92
+    >edits: 15 (3.2% of 470 bp)
+    ACGTACGT...
+
+The ``>target names`` line lists every track the oracle model exposes.
+Each designed sequence block begins with a ``>designed seq`` header
+(produced by :func:`~enhancerdesigner.utils.track_utils.format_fasta_header`)
+followed by optional metadata lines (``>optimized_predictions``,
+``>all_predictions``, ``>edits``) and the nucleotide sequence.
+
+:func:`parse_fasta` reads this file into a :class:`~pandas.DataFrame`
+with one row per designed sequence.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Optional
+
+import numpy as np
+import pandas as pd
+
+
+@dataclass
+class DesignRecord:
+    """Intermediate container for one designed-sequence block during parsing.
+
+    Attributes:
+        header: The raw ``>designed seq …`` header line.
+        optimized_predictions: Map of track name → predicted value for the
+            targeted tracks only (parsed from ``>optimized_predictions:``).
+        all_predictions: Flat list of predicted values across *all* oracle
+            tracks (parsed from ``>all_predictions:``).
+        edits: Human-readable edit summary, e.g. ``"15 (3.2% of 470 bp)"``.
+        sequence: The nucleotide sequence string (A/C/G/T).
+    """
+
+    header: str
+    optimized_predictions: dict[str, float] = field(default_factory=dict)
+    all_predictions: list[float] = field(default_factory=list)
+    edits: Optional[str] = None
+    sequence: Optional[str] = None
+
+
+def parse_design_header(header: str) -> dict:
+    """Parse a ``>designed seq`` FASTA header into structured fields.
+
+    The header is produced by
+    :func:`~enhancerdesigner.utils.track_utils.format_fasta_header` and has
+    the form::
+
+        >designed seq <id> | targeted tracks: <name>: <val>[, …][ & sparsity otherwise]
+
+    Track names may contain colons (e.g. ``DNASE:muscle``); the parser uses
+    the *last* colon in each comma-separated entry to split name from value.
+
+    Args:
+        header: Full header line including the leading ``>``.
+
+    Returns:
+        Dict with keys:
+
+        - ``design_id`` (*int*) – 1-based sequence index.
+        - ``target_tracks`` (*dict[str, float]*) – mapping of track name to
+          target signal value.
+        - ``sparsity_mode`` (*str*) – ``"zero"`` when the header contains
+          ``"& sparsity otherwise"``, else ``"ignore"``.
+
+    Raises:
+        ValueError: If the header does not match the expected pattern.
+
+    Examples:
+        >>> parse_design_header(
+        ...     ">designed seq 1 | targeted tracks: DNASE:muscle: 4.0, "
+        ...     "DNASE:prostate: 2.0 & sparsity otherwise"
+        ... )
+        {'design_id': 1,
+         'target_tracks': {'DNASE:muscle': 4.0, 'DNASE:prostate': 2.0},
+         'sparsity_mode': 'zero'}
+    """
+    # Match: >designed seq <id> | targeted tracks: <tracks_section>[ & sparsity otherwise]
+    m = re.match(
+        r">designed seq\s+(?P<id>\d+)\s*\|\s*targeted tracks:\s*(?P<tracks>.+)",
+        header,
+    )
+    if not m:
+        raise ValueError(f"Header format unexpected: {header}")
+
+    design_id = int(m.group("id"))
+    tracks_section = m.group("tracks").strip()
+
+    # Split off optional sparsity suffix
+    sparsity_mode = "ignore"
+    if "& sparsity otherwise" in tracks_section:
+        tracks_section = tracks_section.split("& sparsity otherwise")[0].strip().rstrip(",")
+        sparsity_mode = "zero"
+
+    # Parse comma-separated "name: value" pairs.
+    # Track names may contain colons (e.g. "DNASE:muscle"), so the *last*
+    # colon-separated token in each entry is the numeric value.
+    target_tracks: dict[str, float] = {}
+    for entry in tracks_section.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        last_colon = entry.rfind(":")
+        if last_colon == -1:
+            raise ValueError(f"Malformed track entry (missing ':'): {entry!r}")
+        name = entry[:last_colon].strip()
+        value = float(entry[last_colon + 1 :].strip())
+        target_tracks[name] = value
+
+    return {
+        "design_id": design_id,
+        "target_tracks": target_tracks,
+        "sparsity_mode": sparsity_mode,
+    }
+
+
+def _parse_optimized_predictions(line: str) -> dict[str, float]:
+    """Parse a single ``>optimized_predictions:`` line.
+
+    Format: ``>optimized_predictions: name1: 1.23, name2: 0.45``
+    Track names may contain colons (e.g. ``DNASE:muscle``).
+    """
+    body = line.replace(">optimized_predictions:", "", 1).strip()
+    preds: dict[str, float] = {}
+    for entry in body.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        last_colon = entry.rfind(":")
+        if last_colon == -1:
+            raise ValueError(f"Malformed optimized prediction entry (missing ':'): {entry!r}")
+        name = entry[:last_colon].strip()
+        value = float(entry[last_colon + 1 :].strip())
+        preds[name] = value
+    return preds
+
+
+def parse_fasta(
+    filepath: str,
+    *,
+    flatten_optimized_predictions: bool = True,
+    expand_all_predictions: bool = False,
+    target_names_as_string: bool = False,
+    opt_prefix: str = "opt_",
+    pred_prefix: str = "pred_",
+) -> pd.DataFrame:
+    """Parse a ``sequences.fasta`` file into a :class:`~pandas.DataFrame`.
+
+    Each designed sequence block becomes one row.  The columns include
+    parsed header fields (see :func:`parse_design_header`), the original
+    and designed nucleotide sequences, edit counts, and prediction values.
+
+    Args:
+        filepath: Path to the FASTA file written by
+            :meth:`~enhancerdesigner.generating.generator.LedidiGenerator._save_sequences`.
+        flatten_optimized_predictions: If ``True`` (default), expand the
+            per-track optimized predictions into individual columns named
+            ``<opt_prefix><track_name>``.
+        expand_all_predictions: If ``True``, expand the ``all_predictions``
+            list into columns ``<pred_prefix>0``, ``<pred_prefix>1``, etc.
+        target_names_as_string: If ``True``, store ``target_names`` as a
+            comma-joined string instead of a list.
+        opt_prefix: Column prefix for flattened optimized predictions.
+        pred_prefix: Column prefix for expanded all-predictions.
+
+    Returns:
+        DataFrame with one row per designed sequence.  Key columns:
+
+        - ``design_id`` – 1-based sequence rank.
+        - ``target_tracks`` – dict of track name → target value.
+        - ``sparsity_mode`` – ``"zero"`` or ``"ignore"``.
+        - ``original_sequence`` / ``designed_sequence`` – nucleotide strings.
+        - ``edits`` – human-readable edit summary.
+        - ``opt_<track>`` columns (when *flatten_optimized_predictions*).
+        - ``pred_<i>`` columns (when *expand_all_predictions*).
+
+    Raises:
+        ValueError: On malformed input (e.g. missing sequence lines,
+            metadata lines appearing outside a design block).
+
+    Examples:
+        >>> df = parse_fasta("output/sequences.fasta")
+        >>> df[["design_id", "edits", "opt_DNASE:muscle"]]
+           design_id              edits  opt_DNASE:muscle
+        0          1  15 (3.2% of 470 bp)              3.81
+    """
+    target_names: list[str] = []
+    original_sequence: Optional[str] = None
+    designs: list[DesignRecord] = []
+
+    current: Optional[DesignRecord] = None
+
+    def finalize_current() -> None:
+        nonlocal current
+        if current is not None:
+            designs.append(current)
+            current = None
+
+    with open(filepath, "r") as f:
+        for raw_line in f:
+            line = raw_line.strip()
+            if not line:
+                continue
+
+            if line.startswith(">target names:"):
+                names = line.replace(">target names:", "", 1).strip()
+                target_names = [x.strip() for x in names.split(",") if x.strip()]
+
+            elif line.startswith(">original sequence"):
+                try:
+                    original_sequence = next(f).strip()
+                except StopIteration as e:
+                    raise ValueError("Expected a sequence line after '>original sequence' but file ended.") from e
+
+            elif line.startswith(">designed seq"):
+                finalize_current()
+                current = DesignRecord(header=line)
+
+            elif line.startswith(">optimized_predictions:"):
+                if current is None:
+                    raise ValueError("Found '>optimized_predictions:' before any '>designed seq' block.")
+                current.optimized_predictions = _parse_optimized_predictions(line)
+
+            elif line.startswith(">all_predictions:"):
+                if current is None:
+                    raise ValueError("Found '>all_predictions:' before any '>designed seq' block.")
+                values = line.replace(">all_predictions:", "", 1).strip()
+                current.all_predictions = [float(x.strip()) for x in values.split(",") if x.strip()]
+
+            elif line.startswith(">edits:"):
+                if current is None:
+                    raise ValueError("Found '>edits:' before any '>designed seq' block.")
+                current.edits = line.replace(">edits:", "", 1).strip()
+
+            elif not line.startswith(">"):
+                # Bare sequence line — belongs to the current design block
+                if current is not None and current.sequence is None:
+                    current.sequence = line
+
+    finalize_current()
+
+    # ---- Build dataframe (one row per design) ----
+    rows: list[dict] = []
+    for d in designs:
+        header_fields = parse_design_header(d.header)
+
+        rows.append(
+            {
+                "target_names": ",".join(target_names) if target_names_as_string else target_names,
+                "original_sequence": original_sequence,
+                **header_fields,
+                "design_header": d.header,
+                "edits": d.edits,
+                "designed_sequence": d.sequence,
+                "all_predictions": d.all_predictions if not expand_all_predictions else None,
+                "optimized_predictions": None if flatten_optimized_predictions else d.optimized_predictions,
+            }
+        )
+
+    df = pd.DataFrame(rows)
+
+    # Flatten optimized_predictions into columns opt_<key>
+    if flatten_optimized_predictions and designs:
+        opt_df = pd.json_normalize([d.optimized_predictions for d in designs]).add_prefix(opt_prefix)
+        df = pd.concat([df.drop(columns=["optimized_predictions"]), opt_df], axis=1)
+
+    # Expand all_predictions into pred_0, pred_1, ...
+    if expand_all_predictions and designs:
+        max_len = max((len(d.all_predictions) for d in designs), default=0)
+        pred_cols = {
+            f"{pred_prefix}{i}": [(d.all_predictions[i] if i < len(d.all_predictions) else None) for d in designs]
+            for i in range(max_len)
+        }
+        pred_df = pd.DataFrame(pred_cols)
+        df = pd.concat([df.drop(columns=["all_predictions"]), pred_df], axis=1)
+
+    return df
