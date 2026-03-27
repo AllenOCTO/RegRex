@@ -24,6 +24,7 @@ uv sync
 |---|---|
 | Train | `uv run python regrex/train.py data=single_species_toy trainer.max_epochs=5 name=quick_train` |
 | Fine-tune | `uv run python regrex/train.py --config-name config_finetune data=your_data trainer.max_epochs=10 name=finetuned` |
+| MPRA train | `uv run python regrex/mpra_train.py data.csv_path=/path/to/mpra.csv` |
 | Inference | `uv run python regrex/inference.py model=enformer_pretrained data.file_path=seqs.tsv task=embeddings name=infer` |
 | Generate | `uv run python regrex/generate.py generator=ledidi_example model=enformer_pretrained loss@generator.ledidi_params.output_loss=poisson name=gen` |
 
@@ -50,6 +51,36 @@ All models are hosted on HuggingFace Hub. Private models require a HuggingFace t
 
 Basal Ganglia models will be made public as soon as we make the RegRex repository public since they rely on `RegRex`'s `load_model` function for authentication and loading.
 
+## MPRA training
+
+Train a sequence-to-activity model on MPRA data using a pretrained convolutional
+backbone (Enformer or Borzoi) with a linear prediction head.
+
+Input: a CSV / TSV with a `sequence` column and one or more numeric activity columns.
+
+```bash
+# Gosai 2024 dataset (included) — K562, HepG2, SK-N-SH log2 fold-change
+uv run python enhancerdesigner/mpra_train.py
+
+# Custom data
+uv run python enhancerdesigner/mpra_train.py \
+    data.csv_path=/path/to/mpra.csv \
+    "data.target_cols=[K562,GM12878]"
+
+# TSV with a pre-defined split column
+uv run python enhancerdesigner/mpra_train.py \
+    data.csv_path=/path/to/mpra.tsv \
+    data.sep="\t" \
+    data.split_col=split \
+    "data.target_cols=[activity_K562,activity_HepG2]"
+
+# Borzoi backbone instead of Enformer
+uv run python enhancerdesigner/mpra_train.py \
+    model.feature_extractor_name=borzoi
+```
+
+See the [MPRA training guide](https://reimagined-lamp-kznyv6q.pages.github.io/guides/mpra/) for the full config reference.
+
 ## Documentation
 
 Full documentation: **[reimagined-lamp-kznyv6q.pages.github.io](https://reimagined-lamp-kznyv6q.pages.github.io/)**
@@ -57,6 +88,7 @@ Full documentation: **[reimagined-lamp-kznyv6q.pages.github.io](https://reimagin
 - [Installation](https://reimagined-lamp-kznyv6q.pages.github.io/getting-started/installation/) — detailed setup including flash-attn and optional dependencies
 - [Training guide](https://reimagined-lamp-kznyv6q.pages.github.io/guides/training/) — training models from scratch
 - [Fine-tuning guide](https://reimagined-lamp-kznyv6q.pages.github.io/guides/finetuning/) — adapting pretrained models
+- [MPRA training guide](https://reimagined-lamp-kznyv6q.pages.github.io/guides/mpra/) — training on MPRA activity data
 - [Generation guide](https://reimagined-lamp-kznyv6q.pages.github.io/guides/generation/) — designing synthetic enhancers with Ledidi
 - [Data preparation](https://reimagined-lamp-kznyv6q.pages.github.io/guides/data-preparation/overview/) — building zarr datasets from genomic data
 - [API reference](https://reimagined-lamp-kznyv6q.pages.github.io/api/) — auto-generated from source docstrings

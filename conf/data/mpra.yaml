@@ -1,0 +1,24 @@
+_target_: enhancerdesigner.mpra.lightning_datamodule.MPRADataModule
+
+# Path to CSV/TSV file with a sequence column and activity columns.
+# Required — override on the command line or in an experiment config.
+csv_path: ??
+
+# Column names
+sequence_col: sequence   # DNA sequence strings (A/C/G/T/N)
+target_cols: null        # null → use all columns except sequence_col and split_col
+split_col: null          # column containing "train" / "val" / "test" labels;
+                         # null → random split using val_fraction / test_fraction
+
+# Random-split fractions (only used when split_col is null)
+val_fraction: 0.1
+test_fraction: 0.1
+
+# DataLoader settings
+batch_size: 32
+num_workers: 4
+pin_memory: true
+seed: ${seed}
+
+# File format
+sep: ","   # use "\t" for TSV

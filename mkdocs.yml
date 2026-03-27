@@ -106,6 +106,7 @@ nav:
   - Guides:
       - Training: guides/training.md
       - Finetuning: guides/finetuning.md
+      - MPRA Training: guides/mpra.md
       - Inference: guides/inference.md
       - Evaluation: guides/evaluation.md
       - Validated Enhancers: guides/validated_enhancers.md
@@ -128,6 +129,7 @@ nav:
       - api/index.md
       - Data: api/data.md
       - Models: api/models.md
+      - MPRA: api/mpra.md
       - Training: api/training.md
       - Evaluation: api/evaluation.md
       - Generating: api/generating.md
