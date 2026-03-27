@@ -2,8 +2,7 @@
 Tests for get_feature_extractor factory function.
 
 Test coverage includes:
-- Returns nn.Module with correct output_dim for "enformer" and "borzoi"
-- Raises NotImplementedError for "alphagenome"
+- Returns nn.Module with correct output_dim for "enformer", "borzoi", and "alphagenome"
 - Raises ValueError for unsupported names
 """
 
@@ -34,6 +33,15 @@ def mock_borzoi_pretrained():
     mock_borzoi.unet1 = nn.Identity()
     mock_borzoi.config.dim = 1536
     with patch("enhancerdesigner.mpra.feature_extractors.Borzoi.from_pretrained", return_value=mock_borzoi) as mock:
+        yield mock
+
+
+@pytest.fixture
+def mock_alphagenome_pretrained():
+    """Mock AlphaGenome.from_pretrained to avoid downloading AlphaGenome weights."""
+    mock_alphagenome = MagicMock()
+    mock_alphagenome.encoder = nn.Identity()
+    with patch("enhancerdesigner.mpra.feature_extractors.AlphaGenome.from_pretrained", return_value=mock_alphagenome) as mock:
         yield mock
 
 
@@ -87,15 +95,33 @@ class TestGetFeatureExtractorBorzoi:
         mock_borzoi_pretrained.assert_called_once_with("johahi/borzoi-replicate-0")
 
 
-class TestGetFeatureExtractorUnsupported:
-    """Tests for unsupported / not-yet-implemented feature extractors."""
+class TestGetFeatureExtractorAlphagenome:
+    """Tests for the AlphaGenome feature extractor."""
 
-    def test_alphagenome_raises_not_implemented(self):
-        """get_feature_extractor('alphagenome') raises NotImplementedError."""
+    def test_returns_nn_module(self, mock_alphagenome_pretrained):
+        """get_feature_extractor('alphagenome') returns an nn.Module."""
         from enhancerdesigner.mpra.feature_extractors import get_feature_extractor
 
-        with pytest.raises(NotImplementedError):
-            get_feature_extractor("alphagenome")
+        extractor = get_feature_extractor("alphagenome")
+        assert isinstance(extractor, nn.Module)
+
+    def test_output_dim_attribute(self, mock_alphagenome_pretrained):
+        """AlphaGenome extractor has output_dim == 1536."""
+        from enhancerdesigner.mpra.feature_extractors import get_feature_extractor
+
+        extractor = get_feature_extractor("alphagenome")
+        assert extractor.output_dim == 1536
+
+    def test_from_pretrained_called_with_correct_name(self, mock_alphagenome_pretrained):
+        """AlphaGenome.from_pretrained is called with the correct checkpoint name."""
+        from enhancerdesigner.mpra.feature_extractors import get_feature_extractor
+
+        get_feature_extractor("alphagenome")
+        mock_alphagenome_pretrained.assert_called_once_with("gtca/alphagenome_pytorch")
+
+
+class TestGetFeatureExtractorUnsupported:
+    """Tests for unsupported feature extractors."""
 
     def test_unknown_name_raises_value_error(self):
         """get_feature_extractor with an unknown name raises ValueError."""

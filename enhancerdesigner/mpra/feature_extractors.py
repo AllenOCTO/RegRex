@@ -3,7 +3,7 @@ from einops.layers.torch import Rearrange
 
 from borzoi_pytorch import Borzoi
 from enformer_pytorch import from_pretrained
-
+from alphagenome_pytorch import AlphaGenome
 
 def get_feature_extractor(name: str, **kwargs) -> nn.Module:
     """
@@ -21,7 +21,7 @@ def get_feature_extractor(name: str, **kwargs) -> nn.Module:
     ``"borzoi"``
         johahi/borzoi-replicate-0 — conv_dna + res_tower + unet1, output_dim=config.dim (1536 for johahi/borzoi-replicate-0)
     ``"alphagenome"``
-        gtca/alphagenome_pytorch — not yet implemented
+        gtca/alphagenome_pytorch — encoder (dna_embedder + down_blocks), output_dim=1536
     """
     if name == "enformer":
         enformer = from_pretrained('EleutherAI/enformer-official-rough')
@@ -58,7 +58,22 @@ def get_feature_extractor(name: str, **kwargs) -> nn.Module:
 
         feature_extractor = borzoi_conv
     elif name == "alphagenome":
-        raise NotImplementedError("AlphaGenome feature extractor not yet implemented")
+        alphagenome = AlphaGenome.from_pretrained('gtca/alphagenome_pytorch')
+        
+        # AlphaGenome encoder tower (from github.com/genomicsxai/alphagenome-pytorch):
+        #   (B, L, 4) -[rearrange]→ (B, 4, L)
+        #   -[encoder: dna_embedder + pool + down_blocks]→ (B, 1536, L/128)
+        #   -[pool]→ (B, 1536, 1)
+        #   -[rearrange]→ (B, 1536)
+        alphagenome_conv = nn.Sequential(
+            Rearrange('b l c -> b c l'),   # (B, L, 4) → (B, 4, L)
+            alphagenome.encoder,
+            nn.AdaptiveAvgPool1d(1),       # (B, 1536, 1)
+            Rearrange('b c 1 -> b c'),     # (B, 1536)
+        )
+        alphagenome_conv.output_dim = 1536
+        
+        feature_extractor = alphagenome_conv
     else:
         raise ValueError(f"Unsupported feature extractor name: {name}")
 

@@ -5,7 +5,7 @@ description = "Framework for designing cell-type specific enhancers using deep l
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "alphagenome",
+    "alphagenome-pytorch",
     "biopython>=1.86",
     "borzoi-pytorch>=0.4.4",
     "boto3>=1.42.19",
@@ -54,7 +54,7 @@ url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
 [tool.uv.sources]
-alphagenome = { git = "https://github.com/google-deepmind/alphagenome.git" }
+alphagenome-pytorch = { git = "https://github.com/genomicsxai/alphagenome-pytorch.git" }
 borzoi-pytorch = { git = "https://github.com/alandenadel-aifi/borzoi-pytorch.git", rev = "e15b289"}
 torch = [
   { index = "pytorch-cu128", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
