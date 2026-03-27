@@ -74,10 +74,11 @@ def get_feature_extractor(name: str, **kwargs) -> nn.Module:
         # )
         # alphagenome_conv.output_dim = 1536
         # feature_extractor = alphagenome_conv
-        
-        # AlphaGenome encoder returns (tensor, intermediates), need to extract just tensor
-        class AlphaGenomeWrapper(nn.Module):
-            #TODO: rename to FeatureExtractor Wrapper name of some sort
+
+        class AlphaGenomeFeatureExtractorWrapper(nn.Module):
+            '''
+            AlphaGenome encoder returns (tensor, intermediates), so we need a wrapper to extract just tensor
+            '''
             def __init__(self, encoder):
                 super().__init__()
                 self.encoder = encoder
@@ -91,7 +92,7 @@ def get_feature_extractor(name: str, **kwargs) -> nn.Module:
                 pooled = self.pool(trunk)     # (B, 1536, 1)
                 return self.flatten(pooled)   # (B, 1536)
         
-        feature_extractor = AlphaGenomeWrapper(alphagenome.encoder)
+        feature_extractor = AlphaGenomeFeatureExtractorWrapper(alphagenome.encoder)
     else:
         raise ValueError(f"Unsupported feature extractor name: {name}")
 
