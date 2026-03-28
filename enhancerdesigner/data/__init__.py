@@ -1,5 +1,6 @@
 """Data preparation & data loading tools."""
 
+from .sequence import Sequence
 from .sequences import (
     FileSequenceProvider,
     GenomicRegionProvider,
@@ -9,6 +10,7 @@ from .sequences import (
 )
 
 __all__ = [
+    "Sequence",
     "SequenceProvider",
     "RandomSequenceProvider",
     "FileSequenceProvider",
