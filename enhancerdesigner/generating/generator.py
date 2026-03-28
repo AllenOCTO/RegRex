@@ -508,8 +508,7 @@ class LedidiGenerator:
         for m in self.models:
             m.eval()
 
-    @staticmethod
-    def _resolve_input_mask(mask_cfg: Any) -> list[int]:
+    def _resolve_input_mask(self, mask_cfg: Any) -> list[int]:
         """Expand an ``input_mask`` config value into a flat sorted list of indices.
 
         Accepted formats:
