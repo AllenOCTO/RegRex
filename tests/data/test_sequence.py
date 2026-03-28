@@ -10,6 +10,7 @@ Covers:
 - Edge cases (N bases, single-base sequences)
 """
 
+import numpy as np
 import pytest
 import torch
 
@@ -63,15 +64,11 @@ class TestCenterPadOrCrop:
     """Unit tests for the padding/cropping helper."""
 
     def test_no_change_when_equal(self):
-        import numpy as np
-
         arr = np.array([0, 1, 2, 3], dtype=np.int8)
         result = _center_pad_or_crop(arr, 4)
         assert list(result) == [0, 1, 2, 3]
 
     def test_center_pad(self):
-        import numpy as np
-
         arr = np.array([0, 1], dtype=np.int8)
         result = _center_pad_or_crop(arr, 6)
         assert len(result) == 6
@@ -84,8 +81,6 @@ class TestCenterPadOrCrop:
         assert result[5] == PADDING_INDEX
 
     def test_center_crop(self):
-        import numpy as np
-
         arr = np.array([0, 1, 2, 3, 4, 5], dtype=np.int8)
         result = _center_pad_or_crop(arr, 2)
         assert len(result) == 2
@@ -123,7 +118,7 @@ class TestConstruction:
             Sequence([])
 
     def test_invalid_sequence_raises(self):
-        with pytest.raises(ValueError, match="Invalid DNA"):
+        with pytest.raises(ValueError, match="invalid character"):
             Sequence("ACGTXYZ")
 
     def test_repr(self):

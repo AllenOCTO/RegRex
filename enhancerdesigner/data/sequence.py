@@ -47,9 +47,11 @@ def _center_pad_or_crop(indices: np.ndarray, target_length: int) -> np.ndarray:
 
     Returns
     -------
-    1-D array of length *target_length*.
+    1-D ``int64`` array of length *target_length*.
     """
     seq_len = len(indices)
+    # Upcast once to int64 for torch compatibility
+    indices = indices.astype(np.int64)
     if seq_len == target_length:
         return indices
     if seq_len > target_length:
@@ -60,9 +62,9 @@ def _center_pad_or_crop(indices: np.ndarray, target_length: int) -> np.ndarray:
     pad_right = pad_total - pad_left
     return np.concatenate(
         [
-            np.full(pad_left, PADDING_INDEX, dtype=indices.dtype),
+            np.full(pad_left, PADDING_INDEX, dtype=np.int64),
             indices,
-            np.full(pad_right, PADDING_INDEX, dtype=indices.dtype),
+            np.full(pad_right, PADDING_INDEX, dtype=np.int64),
         ]
     )
 
@@ -124,8 +126,17 @@ class Sequence:
         if not sequences:
             raise ValueError("At least one sequence must be provided.")
         for i, seq in enumerate(sequences):
+            if not seq:
+                raise ValueError(f"Invalid DNA sequence at index {i}: sequence is empty.")
             if not validate_dna_sequence(seq, allow_n=True, allow_padding=False):
-                raise ValueError(f"Invalid DNA sequence at index {i}: {seq[:40]}{'…' if len(seq) > 40 else ''}")
+                preview = seq[:40] + ("…" if len(seq) > 40 else "")
+                invalid_chars = sorted({c for c in seq if c.upper() not in "ACGTN"})
+                raise ValueError(
+                    f"Invalid DNA sequence at index {i}: contains "
+                    f"invalid character(s) {invalid_chars}. "
+                    f"Only A, C, G, T, N are allowed. "
+                    f"Sequence: {preview}"
+                )
 
         self._raw_sequences: list[str] = sequences
         self._model = model
@@ -272,5 +283,5 @@ class Sequence:
             # No explicit target: use the longest sequence in the batch
             tl = max(len(idx) for idx in raw_indices)
 
-        encoded = [torch.from_numpy(_center_pad_or_crop(idx, tl).astype(np.int64)) for idx in raw_indices]
+        encoded = [torch.from_numpy(_center_pad_or_crop(idx, tl)) for idx in raw_indices]
         return torch.stack(encoded)
