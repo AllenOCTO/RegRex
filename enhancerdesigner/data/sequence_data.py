@@ -1,5 +1,5 @@
 """
-High-level Sequence data class for model inference.
+High-level SequenceData class for model inference.
 
 Provides a convenient wrapper around raw DNA strings that handles
 encoding, padding, and cropping so that downstream code
@@ -8,17 +8,17 @@ variable-length inputs without manual preprocessing.
 
 Example
 -------
->>> from enhancerdesigner.data.sequence import Sequence
->>> seq = Sequence(["ACGTACGT", "NNACGT"], model=my_model)
->>> seq.integer_encoded.shape   # (2, model.input_length)
->>> seq.one_hot.shape           # (2, model.input_length, 4)
+>>> from enhancerdesigner.data.sequence import SequenceData
+>>> seq = SequenceData(["ACGTACGT", "NNACGT"], target_length=196_608)
+>>> seq.integer_encoded.shape   # (2, 196_608)
+>>> seq.one_hot.shape           # (2, 196_608, 4)
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import numpy as np
+import pandas as pd
 import torch
 
 from enhancerdesigner.utils.logger import setup_logger
@@ -28,48 +28,11 @@ from enhancerdesigner.utils.sequence_encoding import (
     seq_to_indices,
     validate_dna_sequence,
 )
-
-if TYPE_CHECKING:
-    from enhancerdesigner.models.base import BaseModel
+from enhancerdesigner.utils.sequence_utils import center_pad_or_crop
 
 logger = setup_logger(__name__)
 
-
-def _center_pad_or_crop(indices: np.ndarray, target_length: int) -> np.ndarray:
-    """Centre-pad (with :data:`PADDING_INDEX`) or centre-crop *indices* to *target_length*.
-
-    Parameters
-    ----------
-    indices
-        1-D integer-encoded sequence.
-    target_length
-        Desired output length.
-
-    Returns
-    -------
-    1-D ``int64`` array of length *target_length*.
-    """
-    seq_len = len(indices)
-    # Upcast once to int64 for torch compatibility
-    indices = indices.astype(np.int64)
-    if seq_len == target_length:
-        return indices
-    if seq_len > target_length:
-        start = (seq_len - target_length) // 2
-        return indices[start : start + target_length]
-    pad_total = target_length - seq_len
-    pad_left = pad_total // 2
-    pad_right = pad_total - pad_left
-    return np.concatenate(
-        [
-            np.full(pad_left, PADDING_INDEX, dtype=np.int64),
-            indices,
-            np.full(pad_right, PADDING_INDEX, dtype=np.int64),
-        ]
-    )
-
-
-class Sequence:
+class SequenceData:
     """Batch of DNA sequences ready for model consumption.
 
     The class lazily encodes, pads/crops, and converts sequences so that
@@ -82,49 +45,42 @@ class Sequence:
     sequences
         One or more DNA strings (``ACGTN``).  A single string is
         automatically wrapped in a list.
-    model
-        A model implementing :class:`~enhancerdesigner.models.base.BaseModel`.
-        When provided the sequences are padded/cropped to
-        ``model.input_length``.  Can be omitted if *target_length* is
-        given instead.
     target_length
-        Explicit target length.  Ignored when *model* is provided
-        (``model.input_length`` takes precedence).
-    names
-        Optional list of human-readable identifiers for each sequence
-        (e.g. enhancer IDs).  Must match the number of sequences.
+        Pad or centre-crop every sequence to this length.  When
+        omitted the longest sequence in the batch determines *L*.
+    metadata_df
+        Optional :class:`pandas.DataFrame` with one row per sequence.
+        The DataFrame index is used as sequence names.  Any extra
+        columns are preserved and returned by :meth:`metadata`.
 
     Raises
     ------
     ValueError
-        If any input string is not a valid DNA sequence, or if *names*
-        length does not match the number of sequences.
+        If any input string is not a valid DNA sequence, or if
+        *metadata_df* row count does not match the number of sequences.
 
     Examples
     --------
-    >>> seq = Sequence("ACGTACGT", target_length=16)
+    >>> seq = SequenceData("ACGTACGT", target_length=16)
     >>> seq.integer_encoded.shape
     torch.Size([1, 16])
     >>> seq.one_hot.shape
     torch.Size([1, 16, 4])
     """
 
-    # ------------------------------------------------------------------ #
-    # Construction
-    # ------------------------------------------------------------------ #
-
     def __init__(
         self,
         sequences: str | list[str],
-        *,
-        model: BaseModel | None = None,
         target_length: int | None = None,
-        names: list[str] | None = None,
+        metadata_df: pd.DataFrame | None = None,
     ) -> None:
+        
         if isinstance(sequences, str):
             sequences = [sequences]
+
         if not sequences:
             raise ValueError("At least one sequence must be provided.")
+        
         for i, seq in enumerate(sequences):
             if not seq:
                 raise ValueError(f"Invalid DNA sequence at index {i}: sequence is empty.")
@@ -135,21 +91,17 @@ class Sequence:
                     f"Invalid DNA sequence at index {i}: contains "
                     f"invalid character(s) {invalid_chars}. "
                     f"Only A, C, G, T, N are allowed. "
-                    f"Sequence: {preview}"
+                    f"SequenceData: {preview}"
                 )
 
         self._raw_sequences: list[str] = sequences
-        self._model = model
-        self._names = names
 
-        if names is not None and len(names) != len(sequences):
-            raise ValueError(f"Length of names ({len(names)}) does not match number of sequences ({len(sequences)}).")
-
-        # Resolve target length: model wins, then explicit, then None
-        if model is not None:
-            self._target_length: int | None = model.input_length
-        else:
-            self._target_length = target_length
+        if metadata_df is not None and len(metadata_df) != len(sequences):
+            raise ValueError(
+                f"metadata_df has {len(metadata_df)} rows but {len(sequences)} sequences were provided."
+            )
+        self._metadata_df = metadata_df
+        self._target_length: int | None = target_length
 
         # Lazy caches
         self._integer_encoded: torch.Tensor | None = None
@@ -166,8 +118,15 @@ class Sequence:
 
     @property
     def names(self) -> list[str] | None:
-        """Optional human-readable identifiers for each sequence."""
-        return self._names
+        """Human-readable identifiers inferred from ``metadata_df.index``."""
+        if self._metadata_df is None:
+            return None
+        return [str(n) for n in self._metadata_df.index]
+
+    @property
+    def metadata_df(self) -> pd.DataFrame | None:
+        """User-supplied metadata DataFrame (one row per sequence)."""
+        return self._metadata_df
 
     @property
     def original_lengths(self) -> list[int]:
@@ -176,13 +135,8 @@ class Sequence:
 
     @property
     def target_length(self) -> int | None:
-        """Resolved target length (from model or explicit parameter)."""
+        """Resolved target length."""
         return self._target_length
-
-    @property
-    def model(self) -> BaseModel | None:
-        """The model associated with this :class:`Sequence`, if any."""
-        return self._model
 
     def __len__(self) -> int:
         """Number of sequences in the batch."""
@@ -190,7 +144,7 @@ class Sequence:
 
     def __repr__(self) -> str:
         tl = self._target_length
-        return f"Sequence(n={len(self)}, original_lengths={self.original_lengths}, target_length={tl})"
+        return f"SequenceData(n={len(self)}, original_lengths={self.original_lengths}, target_length={tl})"
 
     # ------------------------------------------------------------------ #
     # Encoded views (lazily computed)
@@ -245,9 +199,12 @@ class Sequence:
         """Per-sequence metadata dictionaries.
 
         Each dict contains ``original_length``, ``target_length``,
-        ``left_pad``, ``right_pad``, and (optionally) ``name``.
+        ``left_pad``, ``right_pad``, and ``name`` (from
+        ``metadata_df.index``).  Any extra columns in ``metadata_df``
+        are included as well.
         """
         tl = self.integer_encoded.shape[1]
+        names = self.names
         result = []
         for i, seq in enumerate(self._raw_sequences):
             orig = len(seq)
@@ -264,8 +221,11 @@ class Sequence:
                 "left_pad": left_pad,
                 "right_pad": right_pad,
             }
-            if self._names is not None:
-                entry["name"] = self._names[i]
+            if names is not None:
+                entry["name"] = names[i]
+            if self._metadata_df is not None:
+                row = self._metadata_df.iloc[i]
+                entry.update(row.to_dict())
             result.append(entry)
         return result
 
@@ -283,5 +243,5 @@ class Sequence:
             # No explicit target: use the longest sequence in the batch
             tl = max(len(idx) for idx in raw_indices)
 
-        encoded = [torch.from_numpy(_center_pad_or_crop(idx, tl)) for idx in raw_indices]
+        encoded = [torch.from_numpy(center_pad_or_crop(idx, tl)) for idx in raw_indices]
         return torch.stack(encoded)
