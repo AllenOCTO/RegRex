@@ -500,9 +500,71 @@ class LedidiGenerator:
         self.output_path = Path(output_path)
         self.log_all_predictions = log_all_predictions
 
+        # Resolve range-based input_mask early so downstream code sees a plain list
+        if self.ledidi_params.get("input_mask") is not None:
+            self.ledidi_params["input_mask"] = self._resolve_input_mask(self.ledidi_params["input_mask"])
+
         logger.debug("Initialized LedidiGenerator")
         for m in self.models:
             m.eval()
+
+    @staticmethod
+    def _resolve_input_mask(mask_cfg: Any) -> list[int]:
+        """Expand an ``input_mask`` config value into a flat sorted list of indices.
+
+        Accepted formats:
+
+        * **Plain list of ints** – returned as-is after validation.
+        * **Dict with ``ranges`` key** – each range is ``[start, end]``
+          (inclusive on both ends) and all ranges are expanded and merged.
+
+        Examples (YAML)::
+
+            # Plain list
+            input_mask: [0, 1, 2, 500, 501]
+
+            # Range-based
+            input_mask:
+              ranges: [[0, 100], [900, 1023]]
+
+        Args:
+            mask_cfg: Raw config value for ``input_mask``.
+
+        Returns:
+            Sorted, deduplicated list of integer position indices.
+
+        Raises:
+            ValueError: On invalid format or range bounds.
+        """
+        if mask_cfg is None:
+            return []
+
+        # Dict with "ranges" key
+        if isinstance(mask_cfg, dict):
+            ranges = mask_cfg.get("ranges")
+            if ranges is None:
+                raise ValueError(f"input_mask dict must contain a 'ranges' key, got keys: {list(mask_cfg.keys())}")
+            indices: set[int] = set()
+            for r in ranges:
+                if not isinstance(r, (list, tuple)) or len(r) != 2:
+                    raise ValueError(f"Each range must be [start, end], got: {r}")
+                start, end = int(r[0]), int(r[1])
+                if start > end:
+                    raise ValueError(f"Range start ({start}) must be <= end ({end})")
+                indices.update(range(start, end + 1))
+            resolved = sorted(indices)
+            logger.info(f"Resolved input_mask ranges into {len(resolved)} frozen positions")
+            return resolved
+
+        # Plain list / tuple of ints
+        if isinstance(mask_cfg, (list, tuple)):
+            resolved = sorted({int(i) for i in mask_cfg})
+            logger.info(f"input_mask: {len(resolved)} frozen positions")
+            return resolved
+
+        raise ValueError(
+            f"input_mask must be null, a list of indices, or a dict with 'ranges'. Got: {type(mask_cfg).__name__}"
+        )
 
     def _prepare_target_from_names(
         self,

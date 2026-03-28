@@ -26,9 +26,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Optional
 
-import numpy as np
 import pandas as pd
 
 
@@ -49,8 +47,8 @@ class DesignRecord:
     header: str
     optimized_predictions: dict[str, float] = field(default_factory=dict)
     all_predictions: list[float] = field(default_factory=list)
-    edits: Optional[str] = None
-    sequence: Optional[str] = None
+    edits: str | None = None
+    sequence: str | None = None
 
 
 def parse_design_header(header: str) -> dict:
@@ -199,10 +197,10 @@ def parse_fasta(
         0          1  15 (3.2% of 470 bp)              3.81
     """
     target_names: list[str] = []
-    original_sequence: Optional[str] = None
+    original_sequence: str | None = None
     designs: list[DesignRecord] = []
 
-    current: Optional[DesignRecord] = None
+    current: DesignRecord | None = None
 
     def finalize_current() -> None:
         nonlocal current
@@ -210,7 +208,7 @@ def parse_fasta(
             designs.append(current)
             current = None
 
-    with open(filepath, "r") as f:
+    with open(filepath) as f:
         for raw_line in f:
             line = raw_line.strip()
             if not line:

@@ -2226,3 +2226,64 @@ class TestEmptyModelsValidation:
         # or zip(strict=True) raises for mismatched lengths
         with pytest.raises((ValueError, StopIteration)):
             gen.generate()
+
+
+class TestResolveInputMask:
+    """Tests for LedidiGenerator._resolve_input_mask."""
+
+    def test_none_returns_empty(self):
+        assert LedidiGenerator._resolve_input_mask(None) == []
+
+    def test_plain_list(self):
+        result = LedidiGenerator._resolve_input_mask([5, 2, 8, 2])
+        assert result == [2, 5, 8]
+
+    def test_plain_tuple(self):
+        result = LedidiGenerator._resolve_input_mask((3, 1, 1))
+        assert result == [1, 3]
+
+    def test_ranges_single(self):
+        result = LedidiGenerator._resolve_input_mask({"ranges": [[0, 4]]})
+        assert result == [0, 1, 2, 3, 4]
+
+    def test_ranges_multiple_merged(self):
+        result = LedidiGenerator._resolve_input_mask({"ranges": [[0, 2], [5, 7]]})
+        assert result == [0, 1, 2, 5, 6, 7]
+
+    def test_ranges_overlapping(self):
+        result = LedidiGenerator._resolve_input_mask({"ranges": [[0, 5], [3, 8]]})
+        assert result == [0, 1, 2, 3, 4, 5, 6, 7, 8]
+
+    def test_ranges_single_position(self):
+        result = LedidiGenerator._resolve_input_mask({"ranges": [[10, 10]]})
+        assert result == [10]
+
+    def test_invalid_type_raises(self):
+        with pytest.raises(ValueError, match="must be null, a list"):
+            LedidiGenerator._resolve_input_mask("bad")
+
+    def test_dict_missing_ranges_key_raises(self):
+        with pytest.raises(ValueError, match="must contain a 'ranges' key"):
+            LedidiGenerator._resolve_input_mask({"bad_key": [[0, 5]]})
+
+    def test_range_start_gt_end_raises(self):
+        with pytest.raises(ValueError, match="must be <= end"):
+            LedidiGenerator._resolve_input_mask({"ranges": [[10, 5]]})
+
+    def test_range_wrong_length_raises(self):
+        with pytest.raises(ValueError, match="must be \\[start, end\\]"):
+            LedidiGenerator._resolve_input_mask({"ranges": [[1, 2, 3]]})
+
+    def test_init_resolves_mask(self):
+        """input_mask in ledidi_params is resolved during __init__."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=256)
+        tc = {"tracks": [0], "signals": [1.0], "species": "human", "reduce": "mean"}
+        gen = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs=tc,
+            ledidi_params={"input_mask": {"ranges": [[0, 9], [90, 99]]}},
+        )
+        expected = list(range(0, 10)) + list(range(90, 100))
+        assert gen.ledidi_params["input_mask"] == expected
