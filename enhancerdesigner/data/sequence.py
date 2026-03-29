@@ -135,7 +135,7 @@ class Sequence:
                     f"Invalid DNA sequence at index {i}: contains "
                     f"invalid character(s) {invalid_chars}. "
                     f"Only A, C, G, T, N are allowed. "
-                    f"SequenceData: {preview}"
+                    f"Sequence: {preview}"
                 )
 
         self._raw_sequences: list[str] = sequences
