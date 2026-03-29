@@ -353,43 +353,6 @@ def adjust_sequence_to_length(
     return new_start, new_end, left_pad, right_pad, True
 
 
-def center_pad_or_crop(indices: np.ndarray, target_length: int) -> np.ndarray:
-    """Centre-pad or centre-crop an integer-encoded sequence to *target_length*.
-
-    When padding, uses :data:`~enhancerdesigner.utils.sequence_encoding.PADDING_INDEX`.
-
-    Parameters
-    ----------
-    indices
-        1-D integer-encoded sequence (any NumPy integer dtype).
-    target_length
-        Desired output length.
-
-    Returns
-    -------
-    1-D ``int64`` array of length *target_length*.
-    """
-    from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
-
-    seq_len = len(indices)
-    indices = indices.astype(np.int64)
-    if seq_len == target_length:
-        return indices
-    if seq_len > target_length:
-        start = (seq_len - target_length) // 2
-        return indices[start : start + target_length]
-    pad_total = target_length - seq_len
-    pad_left = pad_total // 2
-    pad_right = pad_total - pad_left
-    return np.concatenate(
-        [
-            np.full(pad_left, PADDING_INDEX, dtype=np.int64),
-            indices,
-            np.full(pad_right, PADDING_INDEX, dtype=np.int64),
-        ]
-    )
-
-
 def validate_bin_divisibility(length: int, bin_size: int, name: str = "sequence") -> None:
     """
     Validate that a length is divisible by bin_size.

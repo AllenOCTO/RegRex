@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import torch
 
-from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.interpretation.utils import prepare_onehot
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
@@ -18,7 +17,7 @@ logger = setup_logger(__name__)
 
 def extract_layer_embeddings(
     model: BaseModel,
-    x: SequenceData | torch.Tensor,
+    x: torch.Tensor,
     layer_name: str,
     species: str | None = None,
     batch_size: int = 8,
@@ -31,7 +30,7 @@ def extract_layer_embeddings(
     model
         Any model implementing :class:`BaseModel`.
     x
-        Integer-encoded sequences ``(B, L)`` or a :class:`SequenceData`.
+        Integer-encoded sequences ``(B, L)``.
     layer_name
         Fully-qualified name of the submodule to hook (as returned by
         :meth:`BaseModel.list_layers`).
@@ -67,9 +66,6 @@ def extract_layer_embeddings(
         raise ValueError(f"Layer {layer_name!r} not found in model. Available layers (last 10): {available[-10:]}")
 
     target_module = module_dict[layer_name]
-
-    if isinstance(x, SequenceData):
-        x = x.integer_encoded
 
     x_onehot = prepare_onehot(x, model).detach()  # (B, input_length, 4)
     B = x_onehot.shape[0]

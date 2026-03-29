@@ -15,7 +15,6 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.interpretation.utils import (
     _batched_forward,
     _batched_gradients,
@@ -29,13 +28,6 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-def _resolve_input(x: SequenceData | torch.Tensor) -> torch.Tensor:
-    """Accept either a :class:`SequenceData` or a raw integer tensor."""
-    if isinstance(x, SequenceData):
-        return x.integer_encoded
-    return x
-
-
 # ---------------------------------------------------------------------------
 # Saliency map (gradient × input)
 # ---------------------------------------------------------------------------
@@ -43,7 +35,7 @@ def _resolve_input(x: SequenceData | torch.Tensor) -> torch.Tensor:
 
 def saliency_map(
     model: BaseModel,
-    x: SequenceData | torch.Tensor,
+    x: torch.Tensor,
     target_idx: int | list[int] | None = None,
     species: str | None = None,
     reduce_bins: str = "sum",
@@ -94,7 +86,7 @@ def saliency_map(
 
 def integrated_gradients(
     model: BaseModel,
-    x: SequenceData | torch.Tensor,
+    x: torch.Tensor,
     target_idx: int | list[int] | None = None,
     species: str | None = None,
     baseline_type: str = "random",
@@ -138,7 +130,7 @@ def integrated_gradients(
     Scores of shape ``(B, C, L, 4)``.
     """
     target_indices = _normalise_target_idx(target_idx, model, species)
-    x_onehot = prepare_onehot(_resolve_input(x), model)  # (B, input_length, 4)
+    x_onehot = prepare_onehot(x, model)  # (B, input_length, 4)
     baselines = make_baselines(x_onehot.detach(), baseline_type, num_baselines, seed)
     # baselines: (B, S, L, 4)
 
@@ -179,7 +171,7 @@ def integrated_gradients(
 @torch.no_grad()
 def in_silico_mutagenesis(
     model: BaseModel,
-    x: SequenceData | torch.Tensor,
+    x: torch.Tensor,
     target_idx: int | list[int] | None = None,
     species: str | None = None,
     reduce_bins: str = "sum",
@@ -213,7 +205,7 @@ def in_silico_mutagenesis(
     is the prediction change from mutating position *l* to base *d*.
     """
     target_indices = _normalise_target_idx(target_idx, model, species)
-    x_onehot = prepare_onehot(_resolve_input(x), model).detach()  # (B, input_length, 4)
+    x_onehot = prepare_onehot(x, model).detach()  # (B, input_length, 4)
 
     B, L, D = x_onehot.shape
     C = len(target_indices)
@@ -253,7 +245,7 @@ def in_silico_mutagenesis(
 
 def contribution_scores(
     model: BaseModel,
-    x: SequenceData | torch.Tensor,
+    x: torch.Tensor,
     target_idx: int | list[int] | None = None,
     method: str = "expected_integrated_grad",
     species: str | None = None,
@@ -326,7 +318,7 @@ def contribution_scores(
             "'saliency_map', 'integrated_grad', 'expected_integrated_grad', 'mutagenesis'."
         )
 
-    one_hot = prepare_onehot(_resolve_input(x), model).detach()
+    one_hot = prepare_onehot(x, model).detach()
 
     # Save to disk — pass the already-normalised index list so _save_scores
     # does not need a model reference.
