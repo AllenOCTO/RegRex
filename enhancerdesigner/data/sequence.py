@@ -135,7 +135,11 @@ class Sequence:
                     f"Invalid DNA sequence at index {i}: contains "
                     f"invalid character(s) {invalid_chars}. "
                     f"Only A, C, G, T, N are allowed. "
+<<<<<<< HEAD
                     f"Preview: {preview}"
+=======
+                    f"Sequence: {preview}"
+>>>>>>> parent of b7e43a2 (update SequenceData class, move class into attributionand embedding functions)
                 )
 
         self._raw_sequences: list[str] = sequences
