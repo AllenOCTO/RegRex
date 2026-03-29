@@ -70,8 +70,9 @@ class SequenceData:
         target_length: int | None = None,
         metadata_df: pd.DataFrame | None = None,
     ) -> None:
-        if target_length is not None and (not isinstance(target_length, int) or target_length <= 0):
-            raise ValueError(f"target_length must be a positive integer or None, got {target_length!r}.")
+        if target_length is not None:
+            if not isinstance(target_length, int) or target_length <= 0:
+                raise ValueError(f"target_length must be a positive integer or None, got {target_length!r}.")
 
         if isinstance(sequences, str):
             sequences = [sequences]
@@ -211,6 +212,7 @@ class SequenceData:
         """
         tl = self.integer_encoded.shape[1]
         names = self.names
+        reserved = {"original_length", "target_length", "left_pad", "right_pad", "name"}
         result = []
         for i, seq in enumerate(self._raw_sequences):
             orig = len(seq)
@@ -230,7 +232,6 @@ class SequenceData:
             if names is not None:
                 entry["name"] = names[i]
             if self._metadata_df is not None:
-                reserved = set(entry.keys())
                 row = self._metadata_df.iloc[i]
                 for key, val in row.to_dict().items():
                     if key not in reserved:
