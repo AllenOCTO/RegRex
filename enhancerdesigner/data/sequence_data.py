@@ -70,6 +70,8 @@ class SequenceData:
         target_length: int | None = None,
         metadata_df: pd.DataFrame | None = None,
     ) -> None:
+        if target_length is not None and (not isinstance(target_length, int) or target_length <= 0):
+            raise ValueError(f"target_length must be a positive integer or None, got {target_length!r}.")
 
         if isinstance(sequences, str):
             sequences = [sequences]
@@ -129,15 +131,25 @@ class SequenceData:
 
     @property
     def target_length(self) -> int | None:
-        """Resolved target length."""
-        return self._target_length
+        """Resolved target length.
+
+        If the user provided a target length explicitly, that value is
+        returned. Otherwise, if the integer-encoded representation has
+        already been built, the length dimension of that tensor is
+        returned. If neither is available yet, ``None`` is returned.
+        """
+        if self._target_length is not None:
+            return self._target_length
+        if self._integer_encoded is not None:
+            return int(self._integer_encoded.shape[1])
+        return None
 
     def __len__(self) -> int:
         """Number of sequences in the batch."""
         return len(self._raw_sequences)
 
     def __repr__(self) -> str:
-        tl = self._target_length
+        tl = self.target_length
         return f"SequenceData(n={len(self)}, original_lengths={self.original_lengths}, target_length={tl})"
 
     # ------------------------------------------------------------------ #
@@ -218,8 +230,11 @@ class SequenceData:
             if names is not None:
                 entry["name"] = names[i]
             if self._metadata_df is not None:
+                reserved = set(entry.keys())
                 row = self._metadata_df.iloc[i]
-                entry.update(row.to_dict())
+                for key, val in row.to_dict().items():
+                    if key not in reserved:
+                        entry[key] = val
             result.append(entry)
         return result
 

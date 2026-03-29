@@ -363,12 +363,22 @@ def center_pad_or_crop(indices: np.ndarray, target_length: int) -> np.ndarray:
     indices
         1-D integer-encoded sequence (any NumPy integer dtype).
     target_length
-        Desired output length.
+        Desired output length.  Must be a positive integer.
 
     Returns
     -------
     1-D ``int64`` array of length *target_length*.
+
+    Raises
+    ------
+    ValueError
+        If *indices* is not 1-D or *target_length* is not positive.
     """
+    if indices.ndim != 1:
+        raise ValueError(f"indices must be 1-D, got {indices.ndim}-D array.")
+    if target_length <= 0:
+        raise ValueError(f"target_length must be positive, got {target_length}.")
+
     from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
 
     seq_len = len(indices)

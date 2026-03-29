@@ -56,7 +56,9 @@ def saliency_map(
     model
         Any model implementing :class:`BaseModel`.
     x
-        Integer-encoded sequences ``(B, L)``.
+        Integer-encoded sequences ``(B, L)`` or a
+        :class:`~enhancerdesigner.data.sequence_data.SequenceData`.  When
+        a ``SequenceData`` is passed, ``x.integer_encoded`` is used.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).
@@ -114,7 +116,9 @@ def integrated_gradients(
     model
         Any model implementing :class:`BaseModel`.
     x
-        Integer-encoded sequences ``(B, L)``.
+        Integer-encoded sequences ``(B, L)`` or a
+        :class:`~enhancerdesigner.data.sequence_data.SequenceData`.  When
+        a ``SequenceData`` is passed, ``x.integer_encoded`` is used.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).
@@ -196,7 +200,9 @@ def in_silico_mutagenesis(
     model
         Any model implementing :class:`BaseModel`.
     x
-        Integer-encoded sequences ``(B, L)``.
+        Integer-encoded sequences ``(B, L)`` or a
+        :class:`~enhancerdesigner.data.sequence_data.SequenceData`.  When
+        a ``SequenceData`` is passed, ``x.integer_encoded`` is used.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).
@@ -272,7 +278,9 @@ def contribution_scores(
     model
         Any model implementing :class:`BaseModel`.
     x
-        Integer-encoded sequences ``(B, L)``.
+        Integer-encoded sequences ``(B, L)`` or a
+        :class:`~enhancerdesigner.data.sequence_data.SequenceData`.  When
+        a ``SequenceData`` is passed, ``x.integer_encoded`` is used.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).  An empty list computes the "combined" score across all

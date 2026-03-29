@@ -804,3 +804,18 @@ class TestCenterPadOrCrop:
         arr = np.array([0, 4, 2, 4], dtype=np.int8)
         result = center_pad_or_crop(arr, 4)
         assert list(result) == [0, 4, 2, 4]
+
+    def test_2d_input_raises(self):
+        arr = np.array([[0, 1], [2, 3]], dtype=np.int8)
+        with pytest.raises(ValueError, match="1-D"):
+            center_pad_or_crop(arr, 2)
+
+    def test_zero_target_length_raises(self):
+        arr = np.array([0, 1, 2], dtype=np.int8)
+        with pytest.raises(ValueError, match="positive"):
+            center_pad_or_crop(arr, 0)
+
+    def test_negative_target_length_raises(self):
+        arr = np.array([0, 1, 2], dtype=np.int8)
+        with pytest.raises(ValueError, match="positive"):
+            center_pad_or_crop(arr, -1)

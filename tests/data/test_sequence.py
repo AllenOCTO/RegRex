@@ -58,6 +58,14 @@ class TestConstruction:
         assert "n=2" in r
         assert "target_length=8" in r
 
+    def test_zero_target_length_raises(self):
+        with pytest.raises(ValueError, match="positive integer"):
+            SequenceData("ACGT", target_length=0)
+
+    def test_negative_target_length_raises(self):
+        with pytest.raises(ValueError, match="positive integer"):
+            SequenceData("ACGT", target_length=-5)
+
 
 # ---------------------------------------------------------------------------
 # Encoding
@@ -248,3 +256,54 @@ class TestEdgeCases:
         """Without target_length and a single seq, L = len(seq)."""
         seq = SequenceData("ACGT")
         assert seq.integer_encoded.shape == (1, 4)
+
+
+# ---------------------------------------------------------------------------
+# target_length resolution
+# ---------------------------------------------------------------------------
+
+
+class TestTargetLengthResolution:
+    """Test that target_length resolves correctly."""
+
+    def test_explicit_target_length_returned(self):
+        seq = SequenceData("ACGT", target_length=16)
+        assert seq.target_length == 16
+
+    def test_none_before_encoding(self):
+        seq = SequenceData("ACGT")
+        assert seq.target_length is None
+
+    def test_resolved_after_encoding(self):
+        seq = SequenceData(["ACGT", "AC"])
+        assert seq.target_length is None
+        _ = seq.integer_encoded  # trigger lazy build
+        assert seq.target_length == 4  # max of [4, 2]
+
+    def test_repr_shows_resolved_length(self):
+        seq = SequenceData("ACGT")
+        _ = seq.integer_encoded
+        r = repr(seq)
+        assert "target_length=4" in r
+
+
+# ---------------------------------------------------------------------------
+# metadata reserved key protection
+# ---------------------------------------------------------------------------
+
+
+class TestMetadataReservedKeys:
+    """Test that metadata_df columns cannot override reserved keys."""
+
+    def test_reserved_keys_not_overridden(self):
+        df = pd.DataFrame(
+            {"original_length": [999], "target_length": [999], "custom_col": [42]},
+            index=["s1"],
+        )
+        seq = SequenceData(["ACGT"], target_length=8, metadata_df=df)
+        meta = seq.metadata()[0]
+        # Reserved keys should keep their computed values
+        assert meta["original_length"] == 4  # not 999
+        assert meta["target_length"] == 8  # not 999
+        # Non-reserved columns should be included
+        assert meta["custom_col"] == 42
