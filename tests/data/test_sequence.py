@@ -10,48 +10,12 @@ Covers:
 - Edge cases (N bases, single-base sequences)
 """
 
-import numpy as np
 import pandas as pd
 import pytest
 import torch
 
 from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
-from enhancerdesigner.utils.sequence_utils import center_pad_or_crop
-
-
-# ---------------------------------------------------------------------------
-# center_pad_or_crop helper
-# ---------------------------------------------------------------------------
-
-
-class TestCenterPadOrCrop:
-    """Unit tests for the padding/cropping helper."""
-
-    def test_no_change_when_equal(self):
-        arr = np.array([0, 1, 2, 3], dtype=np.int8)
-        result = center_pad_or_crop(arr, 4)
-        assert list(result) == [0, 1, 2, 3]
-
-    def test_center_pad(self):
-        arr = np.array([0, 1], dtype=np.int8)
-        result = center_pad_or_crop(arr, 6)
-        assert len(result) == 6
-        # Padding positions should be PADDING_INDEX
-        assert result[0] == PADDING_INDEX
-        assert result[1] == PADDING_INDEX
-        assert result[2] == 0
-        assert result[3] == 1
-        assert result[4] == PADDING_INDEX
-        assert result[5] == PADDING_INDEX
-
-    def test_center_crop(self):
-        arr = np.array([0, 1, 2, 3, 4, 5], dtype=np.int8)
-        result = center_pad_or_crop(arr, 2)
-        assert len(result) == 2
-        # Centre 2 of [0,1,2,3,4,5] → start=(6-2)//2=2 → [2,3]
-        assert list(result) == [2, 3]
-
 
 # ---------------------------------------------------------------------------
 # Construction

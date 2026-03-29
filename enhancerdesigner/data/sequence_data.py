@@ -16,12 +16,9 @@ Example
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import pandas as pd
 import torch
 
-from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import (
     PADDING_INDEX,
     indices_to_onehot,
@@ -30,7 +27,6 @@ from enhancerdesigner.utils.sequence_encoding import (
 )
 from enhancerdesigner.utils.sequence_utils import center_pad_or_crop
 
-logger = setup_logger(__name__)
 
 class SequenceData:
     """Batch of DNA sequences ready for model consumption.
@@ -74,13 +70,13 @@ class SequenceData:
         target_length: int | None = None,
         metadata_df: pd.DataFrame | None = None,
     ) -> None:
-        
+
         if isinstance(sequences, str):
             sequences = [sequences]
 
         if not sequences:
             raise ValueError("At least one sequence must be provided.")
-        
+
         for i, seq in enumerate(sequences):
             if not seq:
                 raise ValueError(f"Invalid DNA sequence at index {i}: sequence is empty.")
@@ -97,9 +93,7 @@ class SequenceData:
         self._raw_sequences: list[str] = sequences
 
         if metadata_df is not None and len(metadata_df) != len(sequences):
-            raise ValueError(
-                f"metadata_df has {len(metadata_df)} rows but {len(sequences)} sequences were provided."
-            )
+            raise ValueError(f"metadata_df has {len(metadata_df)} rows but {len(sequences)} sequences were provided.")
         self._metadata_df = metadata_df
         self._target_length: int | None = target_length
 

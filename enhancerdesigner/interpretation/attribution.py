@@ -74,11 +74,11 @@ def saliency_map(
     classes requested.
     """
     target_indices = _normalise_target_idx(target_idx, model, species)
-    x_onehot = prepare_onehot(x, model)  # (B, input_length, 4)
+    x_onehot = prepare_onehot(_resolve_input(x), model)  # (B, input_length, 4)
 
     B, L, D = x_onehot.shape
     C = len(target_indices)
-    scores = torch.zeros(B, C, L, D, device=x.device)
+    scores = torch.zeros(B, C, L, D, device=x_onehot.device)
 
     for ci, tidx in enumerate(target_indices):
         grad = _batched_gradients(x_onehot, model, tidx, species, reduce_bins, batch_size)
@@ -145,8 +145,8 @@ def integrated_gradients(
     B, L, D = x_onehot.shape
     S = baselines.shape[1]
     C = len(target_indices)
-    scores = torch.zeros(B, C, L, D, device=x.device)
-    steps = torch.linspace(0.0, 1.0, num_steps + 1, device=x.device)  # include both endpoints
+    scores = torch.zeros(B, C, L, D, device=x_onehot.device)
+    steps = torch.linspace(0.0, 1.0, num_steps + 1, device=x_onehot.device)  # include both endpoints
 
     for ci, tidx in enumerate(target_indices):
         for b in range(B):
@@ -217,7 +217,7 @@ def in_silico_mutagenesis(
 
     B, L, D = x_onehot.shape
     C = len(target_indices)
-    scores = torch.zeros(B, C, L, D, device=x.device)
+    scores = torch.zeros(B, C, L, D, device=x_onehot.device)
 
     model.eval()
 
