@@ -34,9 +34,9 @@ import pandas as pd
 import seaborn as sns
 import torch
 import tfmindi as tm
-from pyfaidx import Fasta
 from umap import UMAP
 
+from enhancerdesigner.data import GenomicData
 from enhancerdesigner.interpretation import (
     contribution_scores,
     extract_layer_embeddings,
@@ -44,7 +44,7 @@ from enhancerdesigner.interpretation import (
 from enhancerdesigner.models.enformer import EnformerWrapper
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import to_one_hot
-from enhancerdesigner.utils.sequence_utils import fetch_sequence, parse_region
+from enhancerdesigner.utils.sequence_utils import parse_region
 from enhancerdesigner.utils.visualize_contributions import plot_contribution_scores
 
 logger = setup_logger("enformer_interpretation")
@@ -54,10 +54,6 @@ logger = setup_logger("enformer_interpretation")
 
 # %%
 CSV_PATH = "../data/enhancers/motor_cortex_enhancers.csv"
-GENOME_PATHS = {
-    "hg38": "/data/kasia/data/genomes/fasta/hg38.fa",
-    "mm10": "/data/kasia/data/genomes/fasta/mm10.fa",
-}
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 BATCH_SIZE = 4
 N_CONTRIB_SEQUENCES = 5
@@ -99,58 +95,20 @@ enhancers.head()
 # pad with flanking genomic sequence.
 
 # %%
-genomes: dict[str, Fasta] = {}
-for assembly, path in GENOME_PATHS.items():
-    genomes[assembly] = Fasta(path)
-    logger.info(f"Opened {assembly}: {path}")
+GENOME_PATHS = {
+    "hg38": "/data/kasia/data/genomes/fasta/hg38.fa",
+    "mm10": "/data/kasia/data/genomes/fasta/mm10.fa",
+}
 
+genomic_data = GenomicData(
+    enhancers,
+    genome_path=GENOME_PATHS,
+    target_length=INPUT_LENGTH,
+    assembly_column="Species",
+)
 
-def _centre_and_fetch(
-    genome: Fasta,
-    chrom: str,
-    start: int,
-    end: int,
-    target_length: int,
-) -> np.ndarray:
-    """Centre a short region within *target_length* and fetch from genome.
-
-    Returns integer-encoded array of shape ``(target_length,)``.
-    """
-    region_length = end - start
-    pad_total = target_length - region_length
-    left_pad = pad_total // 2
-    new_start = max(start - left_pad, 0)
-    new_end = new_start + target_length
-    # Clamp to chromosome length
-    chrom_len = len(genome[chrom])
-    if new_end > chrom_len:
-        new_end = chrom_len
-        new_start = new_end - target_length
-    return fetch_sequence(genome, chrom, new_start, new_end)
-
-
-encoded_sequences = []
-valid_indices = []
-
-for idx, row in enhancers.iterrows():
-    assembly = row["Species"]
-    if assembly not in genomes:
-        continue
-    chrom, start, end = parse_region(row["Coordinates"])
-    seq = _centre_and_fetch(genomes[assembly], chrom, start, end, INPUT_LENGTH)
-    if len(seq) != INPUT_LENGTH:
-        logger.warning(f"Skipping {row['Enhancer ID']}: got length {len(seq)}")
-        continue
-    encoded_sequences.append(torch.from_numpy(seq.astype(np.int64)))
-    valid_indices.append(idx)
-
-sequences = torch.stack(encoded_sequences)  # (N, INPUT_LENGTH)
-meta = enhancers.loc[valid_indices].reset_index(drop=True)
-logger.info(f"Encoded {len(sequences)} sequences, shape {sequences.shape}")
-
-# %%
-for _assembly, genome in genomes.items():
-    genome.close()
+sequences = genomic_data.integer_encoded  # (N, INPUT_LENGTH)
+meta = genomic_data.metadata_df
 
 # %% [markdown]
 # ## Map species column to Enformer head names

@@ -14,6 +14,7 @@ import pandas as pd
 import pytest
 import torch
 
+from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
 
@@ -197,6 +198,38 @@ class TestMetadata:
         seq = SequenceData("ACGT", target_length=4)
         meta = seq.metadata()
         assert "name" not in meta[0]
+
+
+# ---------------------------------------------------------------------------
+# Base class relationship
+# ---------------------------------------------------------------------------
+
+
+class TestBaseClass:
+    """Test that SequenceData inherits from BaseSequenceData."""
+
+    def test_isinstance(self):
+        seq = SequenceData("ACGT", target_length=4)
+        assert isinstance(seq, BaseSequenceData)
+
+    def test_base_class_provides_one_hot(self):
+        """one_hot is inherited from BaseSequenceData."""
+        seq = SequenceData("ACGT", target_length=4)
+        assert seq.one_hot.shape == (1, 4, 4)
+        assert seq.one_hot.dtype == torch.float32
+
+    def test_base_class_provides_padding_mask(self):
+        """padding_mask is inherited from BaseSequenceData."""
+        seq = SequenceData("AC", target_length=6)
+        assert seq.padding_mask.shape == (1, 6)
+        assert seq.padding_mask[0, 0].item() is True
+        assert seq.padding_mask[0, 2].item() is False
+
+    def test_base_class_provides_names(self):
+        """names is inherited from BaseSequenceData."""
+        df = pd.DataFrame({"col": [1]}, index=["enh1"])
+        seq = SequenceData(["ACGT"], metadata_df=df)
+        assert seq.names == ["enh1"]
 
     def test_metadata_when_cropped(self):
         seq = SequenceData("AACCGGTT", target_length=4)

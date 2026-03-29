@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from enhancerdesigner.data.sequence_data import SequenceData
+from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.interpretation.utils import (
     _batched_forward,
     _batched_gradients,
@@ -29,9 +29,9 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-def _resolve_input(x: SequenceData | torch.Tensor) -> torch.Tensor:
-    """Accept either a :class:`SequenceData` or a raw integer tensor."""
-    if isinstance(x, SequenceData):
+def _resolve_input(x: BaseSequenceData | torch.Tensor) -> torch.Tensor:
+    """Accept either a :class:`BaseSequenceData` or a raw integer tensor."""
+    if isinstance(x, BaseSequenceData):
         return x.integer_encoded
     return x
 
@@ -43,7 +43,7 @@ def _resolve_input(x: SequenceData | torch.Tensor) -> torch.Tensor:
 
 def saliency_map(
     model: BaseModel,
-    x: SequenceData | torch.Tensor,
+    x: BaseSequenceData | torch.Tensor,
     target_idx: int | list[int] | None = None,
     species: str | None = None,
     reduce_bins: str = "sum",
@@ -57,8 +57,8 @@ def saliency_map(
         Any model implementing :class:`BaseModel`.
     x
         Integer-encoded sequences ``(B, L)`` or a
-        :class:`~enhancerdesigner.data.sequence_data.SequenceData`.  When
-        a ``SequenceData`` is passed, ``x.integer_encoded`` is used.
+        :class:`~enhancerdesigner.data.base.BaseSequenceData`.  When
+        a ``BaseSequenceData`` is passed, ``x.integer_encoded`` is used.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).
@@ -96,7 +96,7 @@ def saliency_map(
 
 def integrated_gradients(
     model: BaseModel,
-    x: SequenceData | torch.Tensor,
+    x: BaseSequenceData | torch.Tensor,
     target_idx: int | list[int] | None = None,
     species: str | None = None,
     baseline_type: str = "random",
@@ -117,8 +117,8 @@ def integrated_gradients(
         Any model implementing :class:`BaseModel`.
     x
         Integer-encoded sequences ``(B, L)`` or a
-        :class:`~enhancerdesigner.data.sequence_data.SequenceData`.  When
-        a ``SequenceData`` is passed, ``x.integer_encoded`` is used.
+        :class:`~enhancerdesigner.data.base.BaseSequenceData`.  When
+        a ``BaseSequenceData`` is passed, ``x.integer_encoded`` is used.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).
@@ -183,7 +183,7 @@ def integrated_gradients(
 @torch.no_grad()
 def in_silico_mutagenesis(
     model: BaseModel,
-    x: SequenceData | torch.Tensor,
+    x: BaseSequenceData | torch.Tensor,
     target_idx: int | list[int] | None = None,
     species: str | None = None,
     reduce_bins: str = "sum",
@@ -201,8 +201,8 @@ def in_silico_mutagenesis(
         Any model implementing :class:`BaseModel`.
     x
         Integer-encoded sequences ``(B, L)`` or a
-        :class:`~enhancerdesigner.data.sequence_data.SequenceData`.  When
-        a ``SequenceData`` is passed, ``x.integer_encoded`` is used.
+        :class:`~enhancerdesigner.data.base.BaseSequenceData`.  When
+        a ``BaseSequenceData`` is passed, ``x.integer_encoded`` is used.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).
@@ -259,7 +259,7 @@ def in_silico_mutagenesis(
 
 def contribution_scores(
     model: BaseModel,
-    x: SequenceData | torch.Tensor,
+    x: BaseSequenceData | torch.Tensor,
     target_idx: int | list[int] | None = None,
     method: str = "expected_integrated_grad",
     species: str | None = None,
@@ -279,8 +279,8 @@ def contribution_scores(
         Any model implementing :class:`BaseModel`.
     x
         Integer-encoded sequences ``(B, L)`` or a
-        :class:`~enhancerdesigner.data.sequence_data.SequenceData`.  When
-        a ``SequenceData`` is passed, ``x.integer_encoded`` is used.
+        :class:`~enhancerdesigner.data.base.BaseSequenceData`.  When
+        a ``BaseSequenceData`` is passed, ``x.integer_encoded`` is used.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).  An empty list computes the "combined" score across all

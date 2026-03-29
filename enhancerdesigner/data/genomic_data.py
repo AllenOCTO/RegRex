@@ -1,0 +1,399 @@
+"""
+High-level GenomicData class for model inference from genomic coordinates.
+
+Provides a convenient wrapper that takes genomic regions (chr:start-end)
+and genome FASTA files, fetches the sequences with appropriate genomic
+context, and produces the same encoded tensors as
+:class:`~enhancerdesigner.data.sequence_data.SequenceData`.
+
+Example
+-------
+>>> from enhancerdesigner.data.genomic_data import GenomicData
+>>> gd = GenomicData(
+...     regions=["chr1:1000-2000", "chr2:5000-5500"],
+...     genome_path="/path/to/hg38.fa",
+...     target_length=196_608,
+... )
+>>> gd.integer_encoded.shape   # (2, 196_608)
+>>> gd.one_hot.shape           # (2, 196_608, 4)
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+from pyfaidx import Fasta
+
+from enhancerdesigner.data.base import BaseSequenceData
+from enhancerdesigner.utils.logger import setup_logger
+from enhancerdesigner.utils.sequence_utils import fetch_sequence, parse_region
+
+logger = setup_logger(__name__)
+
+
+def _centre_and_fetch(
+    genome: Fasta,
+    chrom: str,
+    start: int,
+    end: int,
+    target_length: int,
+) -> np.ndarray:
+    """Centre a short region within *target_length* and fetch from genome.
+
+    The region is centred within a window of *target_length* bp by
+    extending equally on both sides with flanking genomic sequence.
+    Chromosome boundaries are respected: if the window extends past an
+    edge the window is shifted to stay within [0, chrom_len).
+
+    Parameters
+    ----------
+    genome
+        Open ``pyfaidx.Fasta`` handle.
+    chrom
+        Chromosome name.
+    start
+        0-based start coordinate.
+    end
+        0-based, half-open end coordinate.
+    target_length
+        Desired total window length in bp.
+
+    Returns
+    -------
+    numpy.ndarray
+        Integer-encoded sequence of shape ``(target_length,)``.
+    """
+    region_length = end - start
+    pad_total = target_length - region_length
+    left_pad = pad_total // 2
+    new_start = max(start - left_pad, 0)
+    new_end = new_start + target_length
+    # Clamp to chromosome length
+    chrom_len = len(genome[chrom])
+    if new_end > chrom_len:
+        new_end = chrom_len
+        new_start = new_end - target_length
+    return fetch_sequence(genome, chrom, new_start, new_end)
+
+
+class GenomicData(BaseSequenceData):
+    """Batch of DNA sequences fetched from genomic coordinates.
+
+    Accepts genomic regions as strings (``chr:start-end``) or via a
+    :class:`pandas.DataFrame` with a coordinates column and optional
+    assembly column (for multi-genome support).  Sequences are fetched
+    from genome FASTA files, centred on the region, and extended with
+    flanking genomic context up to *target_length*.
+
+    The class exposes the same encoded-tensor interface as
+    :class:`~enhancerdesigner.data.sequence_data.SequenceData`:
+    :attr:`integer_encoded`, :attr:`one_hot`, :attr:`padding_mask`, and
+    :meth:`metadata`.
+
+    Parameters
+    ----------
+    regions
+        Genomic regions.  Can be:
+
+        * A single string (``"chr1:1000-2000"``).
+        * A list of region strings.
+        * A :class:`pandas.DataFrame` with a column named by
+          *coord_column* containing region strings.  If
+          *assembly_column* is provided, each row specifies which
+          genome assembly to use.
+    genome_path
+        Path to a genome FASTA file, **or** a dict mapping assembly
+        names to FASTA paths (e.g.,
+        ``{"hg38": "/genomes/hg38.fa", "mm10": "/genomes/mm10.fa"}``).
+        When *regions* is a DataFrame with an assembly column, a dict
+        is expected; when *regions* is a string or list, a single path
+        suffices.
+    target_length
+        Fetch this many bp of genomic context centred on each region.
+    coord_column
+        Column name in the DataFrame that contains the region strings.
+        Ignored when *regions* is a string or list.
+    assembly_column
+        Column name in the DataFrame that specifies the genome assembly
+        per row.  Ignored when *regions* is a string or list, or when a
+        single *genome_path* is given.
+
+    Raises
+    ------
+    ValueError
+        If inputs are inconsistent (e.g., assembly not found in
+        *genome_path* dict, missing columns in DataFrame, or no valid
+        sequences could be fetched).
+
+    Examples
+    --------
+    Single genome:
+
+    >>> gd = GenomicData("chr1:1000-2000", "/genomes/hg38.fa", target_length=1024)
+    >>> gd.integer_encoded.shape
+    torch.Size([1, 1024])
+
+    Multi-genome with DataFrame:
+
+    >>> import pandas as pd
+    >>> df = pd.DataFrame({
+    ...     "Coordinates": ["chr1:1000-2000", "chr2:500-800"],
+    ...     "Species": ["hg38", "mm10"],
+    ... })
+    >>> gd = GenomicData(
+    ...     df,
+    ...     {"hg38": "/genomes/hg38.fa", "mm10": "/genomes/mm10.fa"},
+    ...     target_length=196_608,
+    ...     assembly_column="Species",
+    ... )
+    """
+
+    def __init__(
+        self,
+        regions: str | list[str] | pd.DataFrame,
+        genome_path: str | Path | dict[str, str | Path],
+        target_length: int,
+        coord_column: str = "Coordinates",
+        assembly_column: str | None = None,
+    ) -> None:
+        if not isinstance(target_length, int) or target_length <= 0:
+            raise ValueError(f"target_length must be a positive integer, got {target_length!r}.")
+
+        self._target_length = target_length
+
+        # Normalise regions into a DataFrame
+        if isinstance(regions, str):
+            regions = [regions]
+        if isinstance(regions, list):
+            if not regions:
+                raise ValueError("At least one region must be provided.")
+            df = pd.DataFrame({coord_column: regions})
+        elif isinstance(regions, pd.DataFrame):
+            if coord_column not in regions.columns:
+                raise ValueError(
+                    f"DataFrame must contain column '{coord_column}', "
+                    f"found columns: {list(regions.columns)}"
+                )
+            df = regions.copy()
+        else:
+            raise TypeError(f"regions must be a string, list of strings, or DataFrame, got {type(regions).__name__}.")
+
+        # Normalise genome_path into a dict
+        if isinstance(genome_path, (str, Path)):
+            genome_paths: dict[str, str | Path] = {"_default": genome_path}
+        elif isinstance(genome_path, dict):
+            genome_paths = genome_path
+        else:
+            raise TypeError(
+                f"genome_path must be a path string or dict of paths, got {type(genome_path).__name__}."
+            )
+
+        # Open genomes
+        genomes: dict[str, Fasta] = {}
+        try:
+            for key, path in genome_paths.items():
+                genomes[key] = Fasta(str(path))
+                logger.info(f"Opened genome {key}: {path}")
+
+            # Fetch sequences
+            self._metadata_df, self._integer_encoded = self._fetch_all(
+                df, genomes, coord_column, assembly_column
+            )
+        finally:
+            for genome in genomes.values():
+                genome.close()
+
+        # Lazy caches
+        self._one_hot: torch.Tensor | None = None
+
+    # ------------------------------------------------------------------ #
+    # Public properties
+    # ------------------------------------------------------------------ #
+
+    @property
+    def metadata_df(self) -> pd.DataFrame:
+        """Per-sequence metadata from the input DataFrame.
+
+        Only rows for successfully fetched sequences are included.
+        The DataFrame is reset-indexed.
+        """
+        return self._metadata_df
+
+    @property
+    def original_lengths(self) -> list[int]:
+        """Original region lengths (in bp) before extending to target_length."""
+        return self._metadata_df["_original_length"].tolist()
+
+    @property
+    def target_length(self) -> int:
+        """Target length that all sequences are fetched to."""
+        return self._target_length
+
+    def __len__(self) -> int:
+        """Number of successfully fetched sequences."""
+        return len(self._integer_encoded)
+
+    def __repr__(self) -> str:
+        return (
+            f"GenomicData(n={len(self)}, "
+            f"target_length={self._target_length})"
+        )
+
+    # ------------------------------------------------------------------ #
+    # Encoded views
+    # ------------------------------------------------------------------ #
+
+    @property
+    def integer_encoded(self) -> torch.Tensor:
+        """Integer-encoded sequences, shape ``(N, L)``.
+
+        Returns
+        -------
+        ``torch.Tensor`` with dtype ``torch.int64``.
+        """
+        return self._integer_encoded
+
+    def metadata(self) -> list[dict]:
+        """Per-sequence metadata dictionaries.
+
+        Each dict contains ``original_length``, ``target_length``,
+        ``chrom``, ``start``, ``end``, and any extra columns from the
+        input DataFrame.
+        """
+        reserved = {"_original_length", "_chrom", "_start", "_end"}
+        result = []
+        for i in range(len(self)):
+            row = self._metadata_df.iloc[i]
+            entry: dict = {
+                "original_length": row["_original_length"],
+                "target_length": self._target_length,
+                "chrom": row["_chrom"],
+                "start": row["_start"],
+                "end": row["_end"],
+            }
+            for key, val in row.to_dict().items():
+                if key not in reserved:
+                    entry[key] = val
+            result.append(entry)
+        return result
+
+    def to_sequence_data(self) -> SequenceData:
+        """Convert to a :class:`SequenceData` instance.
+
+        This can be useful when downstream code specifically expects a
+        ``SequenceData`` object.  The genomic metadata is preserved in
+        the returned object's ``metadata_df``.
+        """
+        from enhancerdesigner.data.sequence_data import SequenceData
+        from enhancerdesigner.utils.sequence_encoding import indices_to_seq
+
+        raw_seqs = [
+            indices_to_seq(self._integer_encoded[i].numpy())
+            for i in range(len(self))
+        ]
+
+        return SequenceData(
+            raw_seqs,
+            target_length=self._target_length,
+            metadata_df=self._metadata_df,
+        )
+
+    # ------------------------------------------------------------------ #
+    # Internals
+    # ------------------------------------------------------------------ #
+
+    def _fetch_all(
+        self,
+        df: pd.DataFrame,
+        genomes: dict[str, Fasta],
+        coord_column: str,
+        assembly_column: str | None,
+    ) -> tuple[pd.DataFrame, torch.Tensor]:
+        """Fetch and encode all sequences from the DataFrame.
+
+        Returns the filtered metadata DataFrame and stacked integer
+        tensor.
+        """
+        encoded_sequences: list[torch.Tensor] = []
+        valid_indices: list[int] = []
+        chroms: list[str] = []
+        starts: list[int] = []
+        ends: list[int] = []
+        original_lengths: list[int] = []
+
+        for i in range(len(df)):
+            row = df.iloc[i]
+            coord_str = row[coord_column]
+
+            # Determine which genome to use
+            if assembly_column is not None and assembly_column in df.columns:
+                assembly = row[assembly_column]
+                if assembly not in genomes:
+                    logger.warning(
+                        f"Skipping row {i}: assembly '{assembly}' not in "
+                        f"provided genomes {list(genomes.keys())}"
+                    )
+                    continue
+                genome = genomes[assembly]
+            else:
+                if "_default" in genomes:
+                    genome = genomes["_default"]
+                elif len(genomes) == 1:
+                    genome = next(iter(genomes.values()))
+                else:
+                    raise ValueError(
+                        f"Multiple genomes provided but no assembly_column specified. "
+                        f"Set assembly_column to map rows to genomes."
+                    )
+
+            try:
+                chrom, start, end = parse_region(coord_str)
+            except ValueError:
+                logger.warning(f"Skipping row {i}: could not parse region '{coord_str}'")
+                continue
+
+            region_length = end - start
+            if region_length > self._target_length:
+                logger.warning(
+                    f"Skipping row {i}: region length {region_length} exceeds "
+                    f"target_length {self._target_length}"
+                )
+                continue
+
+            try:
+                seq = _centre_and_fetch(genome, chrom, start, end, self._target_length)
+            except (KeyError, ValueError) as exc:
+                logger.warning(f"Skipping row {i}: {exc}")
+                continue
+
+            if len(seq) != self._target_length:
+                logger.warning(
+                    f"Skipping row {i}: fetched length {len(seq)} != "
+                    f"target_length {self._target_length}"
+                )
+                continue
+
+            encoded_sequences.append(torch.from_numpy(seq.astype(np.int64)))
+            valid_indices.append(i)
+            chroms.append(chrom)
+            starts.append(start)
+            ends.append(end)
+            original_lengths.append(region_length)
+
+        if not encoded_sequences:
+            raise ValueError("No valid sequences could be fetched from the provided regions.")
+
+        # Build filtered metadata
+        meta = df.iloc[valid_indices].copy()
+        meta = meta.reset_index(drop=True)
+        meta["_original_length"] = original_lengths
+        meta["_chrom"] = chroms
+        meta["_start"] = starts
+        meta["_end"] = ends
+
+        sequences = torch.stack(encoded_sequences)
+        logger.info(f"Fetched {len(sequences)} sequences, shape {sequences.shape}")
+        return meta, sequences

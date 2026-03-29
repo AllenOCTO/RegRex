@@ -19,16 +19,15 @@ from __future__ import annotations
 import pandas as pd
 import torch
 
+from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.utils.sequence_encoding import (
-    PADDING_INDEX,
-    indices_to_onehot,
     seq_to_indices,
     validate_dna_sequence,
 )
 from enhancerdesigner.utils.sequence_utils import center_pad_or_crop
 
 
-class SequenceData:
+class SequenceData(BaseSequenceData):
     """Batch of DNA sequences ready for model consumption.
 
     The class lazily encodes, pads/crops, and converts sequences so that
@@ -70,6 +69,7 @@ class SequenceData:
         target_length: int | None = None,
         metadata_df: pd.DataFrame | None = None,
     ) -> None:
+        
         if target_length is not None:
             if not isinstance(target_length, int) or target_length <= 0:
                 raise ValueError(f"target_length must be a positive integer or None, got {target_length!r}.")
@@ -112,13 +112,6 @@ class SequenceData:
     def raw_sequences(self) -> list[str]:
         """Original DNA strings as provided by the caller."""
         return self._raw_sequences
-
-    @property
-    def names(self) -> list[str] | None:
-        """Human-readable identifiers inferred from ``metadata_df.index``."""
-        if self._metadata_df is None:
-            return None
-        return [str(n) for n in self._metadata_df.index]
 
     @property
     def metadata_df(self) -> pd.DataFrame | None:
@@ -175,32 +168,9 @@ class SequenceData:
             self._integer_encoded = self._build_integer_encoded()
         return self._integer_encoded
 
-    @property
-    def one_hot(self) -> torch.Tensor:
-        """One-hot encoded sequences, channels-last ``(N, L, 4)``.
-
-        Encoding follows the project convention defined in
-        :mod:`~enhancerdesigner.utils.sequence_encoding`.
-
-        Returns
-        -------
-        ``torch.Tensor`` with dtype ``torch.float32``.
-        """
-        if self._one_hot is None:
-            self._one_hot = indices_to_onehot(self.integer_encoded).float()
-        return self._one_hot
-
     # ------------------------------------------------------------------ #
     # Metadata helpers
     # ------------------------------------------------------------------ #
-
-    @property
-    def padding_mask(self) -> torch.Tensor:
-        """Boolean mask indicating padding positions, shape ``(N, L)``.
-
-        ``True`` where the position is padding (``PADDING_INDEX``).
-        """
-        return self.integer_encoded == PADDING_INDEX
 
     def metadata(self) -> list[dict]:
         """Per-sequence metadata dictionaries.
