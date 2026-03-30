@@ -9,16 +9,12 @@ Covers:
 - Edge cases (chromosome boundaries, skipped rows)
 """
 
-import numpy as np
 import pandas as pd
 import pytest
 import torch
-from pyfaidx import Fasta
 
 from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.data.genomic_data import GenomicData
-from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -77,10 +73,12 @@ class TestConstruction:
         assert len(gd) == 1
 
     def test_multi_genome(self, genome_dir):
-        df = pd.DataFrame({
-            "Coordinates": ["chr1:10-20", "chr1:50-60"],
-            "Species": ["hg38", "mm10"],
-        })
+        df = pd.DataFrame(
+            {
+                "Coordinates": ["chr1:10-20", "chr1:50-60"],
+                "Species": ["hg38", "mm10"],
+            }
+        )
         gd = GenomicData(df, genome_dir, target_length=50, assembly_column="Species")
         assert len(gd) == 2
 
@@ -166,10 +164,12 @@ class TestMetadata:
     """Test metadata properties and methods."""
 
     def test_metadata_df(self, single_genome):
-        df = pd.DataFrame({
-            "Coordinates": ["chr1:10-20", "chr1:50-60"],
-            "label": ["enhancer", "promoter"],
-        })
+        df = pd.DataFrame(
+            {
+                "Coordinates": ["chr1:10-20", "chr1:50-60"],
+                "label": ["enhancer", "promoter"],
+            }
+        )
         gd = GenomicData(df, single_genome, target_length=50)
         assert "label" in gd.metadata_df.columns
         assert len(gd.metadata_df) == 2
@@ -193,11 +193,13 @@ class TestMetadata:
         assert gd.target_length == 50
 
     def test_extra_columns_preserved(self, single_genome):
-        df = pd.DataFrame({
-            "Coordinates": ["chr1:10-20"],
-            "Class": ["On_Target_strong"],
-            "Primary TCP": ["L5_ET"],
-        })
+        df = pd.DataFrame(
+            {
+                "Coordinates": ["chr1:10-20"],
+                "Class": ["On_Target_strong"],
+                "Primary TCP": ["L5_ET"],
+            }
+        )
         gd = GenomicData(df, single_genome, target_length=50)
         meta = gd.metadata()
         assert meta[0]["Class"] == "On_Target_strong"
@@ -227,10 +229,12 @@ class TestEdgeCases:
 
     def test_skips_unknown_assembly(self, genome_dir):
         """Rows with unknown assemblies are skipped."""
-        df = pd.DataFrame({
-            "Coordinates": ["chr1:10-20", "chr1:10-20"],
-            "Species": ["hg38", "unknown"],
-        })
+        df = pd.DataFrame(
+            {
+                "Coordinates": ["chr1:10-20", "chr1:10-20"],
+                "Species": ["hg38", "unknown"],
+            }
+        )
         gd = GenomicData(df, genome_dir, target_length=50, assembly_column="Species")
         assert len(gd) == 1
 
@@ -272,9 +276,9 @@ class TestEdgeCases:
         """Verify genomes are closed even when an error occurs."""
         fa_path = tmp_path / "tiny.fa"
         fa_path.write_text(">chr1\nACGT\n")
-        # target_length=100 but chrom is only 4 bp — will fail
+        # Reference a chromosome that doesn't exist — triggers skip → no valid sequences
         with pytest.raises(ValueError, match="No valid sequences"):
-            GenomicData("chr1:0-4", str(fa_path), target_length=100)
+            GenomicData("chrZ:0-4", str(fa_path), target_length=4)
 
 
 # ---------------------------------------------------------------------------
@@ -299,3 +303,42 @@ class TestBaseClass:
         assert gd.padding_mask.shape == (1, 50)
         # Fully covered region should have no padding
         assert not gd.padding_mask.any()
+
+
+# ---------------------------------------------------------------------------
+# Crop to regions
+# ---------------------------------------------------------------------------
+
+
+class TestCropToRegions:
+    """Test GenomicData.crop_to_regions."""
+
+    def test_crop_centred_on_region(self, single_genome):
+        # region is 10 bp (10-20), target_length=50, crop_size=20
+        gd = GenomicData("chr1:10-20", single_genome, target_length=50)
+        crops = gd.crop_to_regions(crop_size=20)
+        assert len(crops) == 1
+        start, end = crops[0]
+        assert end - start == 20
+        # Centre of the original region within the padded sequence
+        # pad_total=40, left_pad=20, centre=20+5=25
+        assert start == 15
+        assert end == 35
+
+    def test_crop_subset_indices(self, single_genome):
+        gd = GenomicData(
+            ["chr1:10-20", "chr1:30-40"],
+            single_genome,
+            target_length=50,
+        )
+        crops = gd.crop_to_regions(crop_size=20, indices=[1])
+        assert len(crops) == 1
+
+    def test_crop_clamps_to_target_length(self, single_genome):
+        # region near start, crop_size almost as large as target_length
+        gd = GenomicData("chr1:0-10", single_genome, target_length=50)
+        crops = gd.crop_to_regions(crop_size=48)
+        start, end = crops[0]
+        assert start >= 0
+        assert end <= 50
+        assert end - start == 48

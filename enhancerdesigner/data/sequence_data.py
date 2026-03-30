@@ -69,7 +69,7 @@ class SequenceData(BaseSequenceData):
         target_length: int | None = None,
         metadata_df: pd.DataFrame | None = None,
     ) -> None:
-        
+
         if target_length is not None:
             if not isinstance(target_length, int) or target_length <= 0:
                 raise ValueError(f"target_length must be a positive integer or None, got {target_length!r}.")

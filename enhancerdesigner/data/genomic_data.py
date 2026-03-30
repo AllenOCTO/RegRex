@@ -21,6 +21,7 @@ Example
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -30,6 +31,9 @@ from pyfaidx import Fasta
 from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_utils import fetch_sequence, parse_region
+
+if TYPE_CHECKING:
+    from enhancerdesigner.data.sequence_data import SequenceData
 
 logger = setup_logger(__name__)
 
@@ -174,8 +178,7 @@ class GenomicData(BaseSequenceData):
         elif isinstance(regions, pd.DataFrame):
             if coord_column not in regions.columns:
                 raise ValueError(
-                    f"DataFrame must contain column '{coord_column}', "
-                    f"found columns: {list(regions.columns)}"
+                    f"DataFrame must contain column '{coord_column}', found columns: {list(regions.columns)}"
                 )
             df = regions.copy()
         else:
@@ -187,9 +190,7 @@ class GenomicData(BaseSequenceData):
         elif isinstance(genome_path, dict):
             genome_paths = genome_path
         else:
-            raise TypeError(
-                f"genome_path must be a path string or dict of paths, got {type(genome_path).__name__}."
-            )
+            raise TypeError(f"genome_path must be a path string or dict of paths, got {type(genome_path).__name__}.")
 
         # Open genomes
         genomes: dict[str, Fasta] = {}
@@ -199,9 +200,7 @@ class GenomicData(BaseSequenceData):
                 logger.info(f"Opened genome {key}: {path}")
 
             # Fetch sequences
-            self._metadata_df, self._integer_encoded = self._fetch_all(
-                df, genomes, coord_column, assembly_column
-            )
+            self._metadata_df, self._integer_encoded = self._fetch_all(df, genomes, coord_column, assembly_column)
         finally:
             for genome in genomes.values():
                 genome.close()
@@ -237,10 +236,7 @@ class GenomicData(BaseSequenceData):
         return len(self._integer_encoded)
 
     def __repr__(self) -> str:
-        return (
-            f"GenomicData(n={len(self)}, "
-            f"target_length={self._target_length})"
-        )
+        return f"GenomicData(n={len(self)}, target_length={self._target_length})"
 
     # ------------------------------------------------------------------ #
     # Encoded views
@@ -290,16 +286,48 @@ class GenomicData(BaseSequenceData):
         from enhancerdesigner.data.sequence_data import SequenceData
         from enhancerdesigner.utils.sequence_encoding import indices_to_seq
 
-        raw_seqs = [
-            indices_to_seq(self._integer_encoded[i].numpy())
-            for i in range(len(self))
-        ]
+        raw_seqs = [indices_to_seq(self._integer_encoded[i].numpy()) for i in range(len(self))]
 
         return SequenceData(
             raw_seqs,
             target_length=self._target_length,
             metadata_df=self._metadata_df,
         )
+
+    def crop_to_regions(
+        self,
+        crop_size: int,
+        indices: list[int] | None = None,
+    ) -> list[tuple[int, int]]:
+        """Return (start, end) slices that centre a crop on each original region.
+
+        Parameters
+        ----------
+        crop_size
+            Fixed window size (in bp) to crop around each region centre.
+        indices
+            Optional subset of sequence indices to crop.  If ``None``,
+            all sequences are included.
+
+        Returns
+        -------
+        list of (crop_start, crop_end) tuples, one per requested sequence.
+        """
+        if indices is None:
+            indices = list(range(len(self)))
+
+        crops: list[tuple[int, int]] = []
+        for i in indices:
+            original_length = self._metadata_df.iloc[i]["_original_length"]
+            pad_total = self._target_length - original_length
+            left_pad = pad_total // 2
+            centre = left_pad + original_length // 2
+
+            crop_start = max(centre - crop_size // 2, 0)
+            crop_end = min(crop_start + crop_size, self._target_length)
+            crop_start = crop_end - crop_size
+            crops.append((crop_start, crop_end))
+        return crops
 
     # ------------------------------------------------------------------ #
     # Internals
@@ -333,8 +361,7 @@ class GenomicData(BaseSequenceData):
                 assembly = row[assembly_column]
                 if assembly not in genomes:
                     logger.warning(
-                        f"Skipping row {i}: assembly '{assembly}' not in "
-                        f"provided genomes {list(genomes.keys())}"
+                        f"Skipping row {i}: assembly '{assembly}' not in provided genomes {list(genomes.keys())}"
                     )
                     continue
                 genome = genomes[assembly]
@@ -345,8 +372,8 @@ class GenomicData(BaseSequenceData):
                     genome = next(iter(genomes.values()))
                 else:
                     raise ValueError(
-                        f"Multiple genomes provided but no assembly_column specified. "
-                        f"Set assembly_column to map rows to genomes."
+                        "Multiple genomes provided but no assembly_column specified. "
+                        "Set assembly_column to map rows to genomes."
                     )
 
             try:
@@ -358,8 +385,7 @@ class GenomicData(BaseSequenceData):
             region_length = end - start
             if region_length > self._target_length:
                 logger.warning(
-                    f"Skipping row {i}: region length {region_length} exceeds "
-                    f"target_length {self._target_length}"
+                    f"Skipping row {i}: region length {region_length} exceeds target_length {self._target_length}"
                 )
                 continue
 
@@ -370,10 +396,7 @@ class GenomicData(BaseSequenceData):
                 continue
 
             if len(seq) != self._target_length:
-                logger.warning(
-                    f"Skipping row {i}: fetched length {len(seq)} != "
-                    f"target_length {self._target_length}"
-                )
+                logger.warning(f"Skipping row {i}: fetched length {len(seq)} != target_length {self._target_length}")
                 continue
 
             encoded_sequences.append(torch.from_numpy(seq.astype(np.int64)))
