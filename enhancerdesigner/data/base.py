@@ -11,11 +11,15 @@ class can be passed interchangeably.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 
 import pandas as pd
 import torch
 
 from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX, indices_to_onehot
+
+if TYPE_CHECKING:
+    from enhancerdesigner.models.base import BaseModel
 
 
 class BaseSequenceData(ABC):
@@ -68,6 +72,51 @@ class BaseSequenceData(ABC):
     def padding_mask(self) -> torch.Tensor:
         """Boolean mask, shape ``(N, L)``. ``True`` at padding positions."""
         return self.integer_encoded == PADDING_INDEX
+
+    def prepare_onehot(self, model: BaseModel) -> torch.Tensor:
+        """One-hot encode and pad sequences to the model's input length.
+
+        Converts :attr:`integer_encoded` to a channels-last one-hot
+        tensor, pads (N-mode) to ``model.input_length`` when necessary,
+        moves to the model's device, and enables gradients.
+
+        Parameters
+        ----------
+        model
+            Model whose ``input_length`` and ``bin_size`` determine
+            padding and whose device the tensor is placed on.
+
+        Returns
+        -------
+        ``torch.Tensor``
+            One-hot tensor of shape ``(N, model.input_length, 4)``
+            with ``requires_grad=True``.
+
+        Raises
+        ------
+        ValueError
+            If the sequence length exceeds ``model.input_length``.
+        """
+        device = next(model.parameters()).device
+        seq_len = self.integer_encoded.shape[1]
+        onehot = self.one_hot  # (N, L, 4)
+
+        if seq_len == model.input_length:
+            return onehot.float().to(device).requires_grad_(True)
+
+        if seq_len > model.input_length:
+            raise ValueError(f"Sequence length {seq_len} exceeds model input length {model.input_length}")
+
+        from enhancerdesigner.utils.sequence_utils import calculate_padding, pad_sequence
+
+        _, left_pad, right_pad = calculate_padding(
+            seq_len,
+            model.input_length,
+            model.bin_size,
+            align_to_bins=True,
+        )
+        padded = pad_sequence(onehot, left_pad, right_pad, mode="N")
+        return padded.float().to(device).requires_grad_(True)
 
     # ------------------------------------------------------------------ #
     # Metadata

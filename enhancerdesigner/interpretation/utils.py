@@ -5,6 +5,7 @@ from collections.abc import Iterator
 import torch
 from tqdm import tqdm
 
+from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
@@ -83,15 +84,22 @@ def _batched_forward_with_device_transfer(
 
 
 def prepare_onehot(
-    x: torch.Tensor,
+    x: BaseSequenceData | torch.Tensor,
     model: BaseModel,
 ) -> torch.Tensor:
-    """Convert integer-encoded sequences to one-hot and pad to model input length.
+    """Convert sequences to one-hot and pad to model input length.
+
+    When *x* is a :class:`~enhancerdesigner.data.base.BaseSequenceData`
+    the conversion is delegated to
+    :meth:`~enhancerdesigner.data.base.BaseSequenceData.prepare_onehot`.
+    Raw integer-encoded tensors ``(B, L)`` are still accepted for
+    backward compatibility.
 
     Parameters
     ----------
     x
-        Integer-encoded sequences ``(B, L)`` with values in ``{0..4, -1}``.
+        A :class:`BaseSequenceData` instance **or** an integer-encoded
+        tensor ``(B, L)`` with values in ``{0..4, -1}``.
     model
         Model whose ``input_length`` and ``bin_size`` determine padding.
 
@@ -105,6 +113,10 @@ def prepare_onehot(
     ValueError
         If sequence length exceeds model input length.
     """
+    if isinstance(x, BaseSequenceData):
+        return x.prepare_onehot(model)
+
+    # --- raw tensor path (backward compatibility) ---
     if x.dim() != 2:
         raise ValueError(f"Expected integer-encoded (B, L) input, got shape {x.shape}")
 
@@ -118,7 +130,6 @@ def prepare_onehot(
     if seq_len > model.input_length:
         raise ValueError(f"Sequence length {seq_len} exceeds model input length {model.input_length}")
 
-    # Pad to model input length using the same logic as predict_on_design
     from enhancerdesigner.utils.sequence_utils import calculate_padding, pad_sequence
 
     _, left_pad, right_pad = calculate_padding(seq_len, model.input_length, model.bin_size, align_to_bins=True)

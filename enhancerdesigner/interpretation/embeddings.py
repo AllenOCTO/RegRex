@@ -68,9 +68,6 @@ def extract_layer_embeddings(
 
     target_module = module_dict[layer_name]
 
-    if isinstance(x, BaseSequenceData):
-        x = x.integer_encoded
-
     x_onehot = prepare_onehot(x, model).detach()  # (B, input_length, 4)
     B = x_onehot.shape[0]
 

@@ -340,3 +340,45 @@ class TestMetadataReservedKeys:
         assert meta["target_length"] == 8  # not 999
         # Non-reserved columns should be included
         assert meta["custom_col"] == 42
+
+
+# ---------------------------------------------------------------------------
+# prepare_onehot
+# ---------------------------------------------------------------------------
+
+
+class TestPrepareOnehot:
+    """Test BaseSequenceData.prepare_onehot via SequenceData."""
+
+    @pytest.fixture()
+    def model(self):
+        from tests.interpretation.conftest import LinearScalarModel
+
+        m = LinearScalarModel(seq_len=16, num_tracks=2)
+        m.eval()
+        return m
+
+    def test_output_shape_matching_length(self, model):
+        seq = SequenceData(["ACGT" * 4])  # length 16, matches model
+        out = seq.prepare_onehot(model)
+        assert out.shape == (1, 16, 4)
+
+    def test_output_shape_shorter_padded(self, model):
+        seq = SequenceData(["ACGT"])  # length 4, needs padding to 16
+        out = seq.prepare_onehot(model)
+        assert out.shape == (1, 16, 4)
+
+    def test_requires_grad(self, model):
+        seq = SequenceData(["ACGT" * 4])
+        out = seq.prepare_onehot(model)
+        assert out.requires_grad
+
+    def test_dtype_float32(self, model):
+        seq = SequenceData(["ACGT" * 4])
+        out = seq.prepare_onehot(model)
+        assert out.dtype == torch.float32
+
+    def test_raises_if_too_long(self, model):
+        seq = SequenceData(["ACGT" * 8])  # length 32 > model input 16
+        with pytest.raises(ValueError, match="exceeds model input length"):
+            seq.prepare_onehot(model)
