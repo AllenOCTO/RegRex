@@ -108,11 +108,12 @@ def prepare_onehot(
     if x.dim() != 2:
         raise ValueError(f"Expected integer-encoded (B, L) input, got shape {x.shape}")
 
+    device = next(model.parameters()).device
     seq_len = x.shape[1]
     onehot = indices_to_onehot(x)  # (B, L, 4)
 
     if seq_len == model.input_length:
-        return onehot.float().requires_grad_(True)
+        return onehot.float().to(device).requires_grad_(True)
 
     if seq_len > model.input_length:
         raise ValueError(f"Sequence length {seq_len} exceeds model input length {model.input_length}")
@@ -122,7 +123,7 @@ def prepare_onehot(
 
     _, left_pad, right_pad = calculate_padding(seq_len, model.input_length, model.bin_size, align_to_bins=True)
     padded = pad_sequence(onehot, left_pad, right_pad, mode="N")  # (B, input_length, 4)
-    return padded.float().requires_grad_(True)
+    return padded.float().to(device).requires_grad_(True)
 
 
 def reduce_output(
