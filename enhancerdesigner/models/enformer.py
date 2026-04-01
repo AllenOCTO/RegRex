@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import pandas as pd
 import torch
 import torch.nn as nn
 from enformer_pytorch import Enformer
@@ -24,47 +25,46 @@ ENFORMER_DEFAULT_OUTPUT_BINS: int = 896
 ENFORMER_DEFAULT_DIM: int = 1536
 
 
-def load_pretrained_target_names(filepath: str | Path) -> list[str]:
-    """
-    Load target names from tab-separated file.
+def load_pretrained_target_names(
+    filepath: str | Path,
+    columns: list[str] | None = None,
+) -> list[str]:
+    """Load target names from a tab-separated targets file.
 
-    Args:
-        filepath: Path to targets file (e.g., targets_human.txt)
+    Each target name is built by joining the requested *columns* with ``"__"``
+    after replacing spaces and colons with underscores.
 
-    Returns:
-        List of target descriptions
+    Parameters
+    ----------
+    filepath
+        Path to a TSV targets file (e.g. ``targets_human.txt``).
+    columns
+        Column names to combine into the target name.  Defaults to
+        ``["description", "identifier"]``.
+
+    Returns
+    -------
+    list[str]
+        One target name per row.
     """
+    if columns is None:
+        columns = ["description", "identifier"]
+
     filepath = Path(filepath)
+    df = pd.read_csv(filepath, sep="\t")
 
-    with open(filepath) as f:
-        lines = f.readlines()
+    missing = [c for c in columns if c not in df.columns]
+    if missing:
+        msg = f"Required column(s) {missing} not found in targets file: {filepath}"
+        logger.error(msg)
+        raise ValueError(msg)
 
-    # Parse header to find description column
-    header = lines[0].strip().split("\t")
+    for col in columns:
+        df[col] = df[col].astype(str).str.replace(" ", "_").str.replace(":", "_")
 
-    # we need both columns cause description is NOT unique
-    cols = ["description", "identifier"]
-    for col in cols:
-        if col not in header:
-            msg = f"Required column '{col}' not found in targets file: {filepath}"
-            logger.error(msg)
-            raise ValueError(msg)
-
-    desc_idx = [header.index(col) for col in cols]
-
-    # Extract descriptions
-    descriptions = []
-    for line in lines[1:]:
-        fields = line.strip().split("\t")
-        if len(fields) > max(desc_idx):
-            track_id = fields[desc_idx[1]]
-            desc = fields[desc_idx[0]]
-            # replace spaces with underscores in desc to avoid issues with logging and file naming
-            desc = desc.replace(" ", "_")
-            descriptions.append(desc + "__" + track_id)
-
-    logger.debug(f"Loaded {len(descriptions)} target names from {filepath}")
-    return descriptions
+    target_names = df[columns].agg("__".join, axis=1).tolist()
+    logger.debug(f"Loaded {len(target_names)} target names from {filepath}")
+    return target_names
 
 
 class EnformerWrapper(BaseModel):
@@ -350,8 +350,9 @@ class EnformerWrapper(BaseModel):
 
         # Determine targets directory
         if targets_dir is None:
-            # Assume it's in the repository structure: repo_root/data/
-            targets_dir = Path(__file__).parent.parent.parent / "data" / "enformer_targets"
+            from importlib.resources import files
+
+            targets_dir = Path(str(files("enhancerdesigner.data") / "enformer_targets"))
         else:
             targets_dir = Path(targets_dir)
 
