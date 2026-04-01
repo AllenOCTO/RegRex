@@ -38,8 +38,6 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "enhancerdesigner" / "model_zoo"
-# Resolve via importlib.resources so it works both in editable installs and
-# from an installed wheel.
 REGISTRY_PATH = Path(str(files("enhancerdesigner.models") / "model_zoo.yaml"))
 
 
