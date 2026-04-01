@@ -631,7 +631,7 @@ class TestLoadPretrainedTargetNames:
             "1\t0\tENCSR000B\t/path/b.w5\t32\t2\tmean\tDNASE:cortex\n"
         )
         result = load_pretrained_target_names(tsv)
-        assert result == ["DNASE:cerebellum__ENCSR000A", "DNASE:cortex__ENCSR000B"]
+        assert result == ["DNASE_cerebellum__ENCSR000A", "DNASE_cortex__ENCSR000B"]
 
     def test_borzoi_format_with_unnamed_index(self, tmp_path):
         """Borzoi format: leading tab → unnamed index column.
@@ -648,7 +648,7 @@ class TestLoadPretrainedTargetNames:
             "1\tCNhs10608-\t/path/b.w5\t768\t384\t1.0\tsum\t0\tCAGE:sample two\n"
         )
         result = load_pretrained_target_names(tsv)
-        assert result == ["CAGE:sample_one__CNhs10608+", "CAGE:sample_two__CNhs10608-"]
+        assert result == ["CAGE_sample_one__CNhs10608+", "CAGE_sample_two__CNhs10608-"]
 
     def test_missing_description_column_raises(self, tmp_path):
         from enhancerdesigner.models.enformer import load_pretrained_target_names

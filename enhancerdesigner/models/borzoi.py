@@ -327,8 +327,9 @@ class BorzoiWrapper(BaseModel):
 
         # Determine targets directory
         if targets_dir is None:
-            # Assume it's in the repository structure: repo_root/data/
-            targets_dir = Path(__file__).parent.parent.parent / "data" / "borzoi_targets"
+            from importlib.resources import files
+
+            targets_dir = Path(str(files("enhancerdesigner.data") / "borzoi_targets"))
         else:
             targets_dir = Path(targets_dir)
 
