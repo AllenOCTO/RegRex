@@ -1746,6 +1746,7 @@ class TestSaveSequences:
         X_optimized = torch.randn(1, 4, 256)
         X_optimized = torch.softmax(X_optimized, dim=1)
         history = {
+            "edits": [],
             "input_loss": [1.0, 0.8, 0.5],
             "output_loss": [1.0, 0.7, 0.3],
             "total_loss": [2.0, 1.5, 0.8],
@@ -1767,17 +1768,63 @@ class TestSaveSequences:
         )
         results = gen.generate()
 
-        # History JSON
-        history_path = tmp_path / "optimization_history.json"
-        assert history_path.exists()
-        import json
-
-        saved = json.loads(history_path.read_text())
-        assert saved["total_loss"] == history["total_loss"]
+        # Full history saved with torch.save (.pt)
+        pt_path = tmp_path / "optimization_history.pt"
+        assert pt_path.exists()
+        saved_pt = torch.load(pt_path, weights_only=False)
+        assert saved_pt["total_loss"] == history["total_loss"]
         assert results["save_paths"]["history"] is not None
 
-        # History plot not created because mock history lacks batch_size/edits
+        # Scalar-only JSON for easy inspection
+        json_path = tmp_path / "optimization_history.json"
+        assert json_path.exists()
+        import json
+
+        saved_json = json.loads(json_path.read_text())
+        assert saved_json["total_loss"] == history["total_loss"]
+        assert "edits" not in saved_json  # tensors excluded from JSON
+        assert results["save_paths"]["history_json"] is not None
+
+        # History plot not created because edits list is empty
         assert results["save_paths"]["history_plot"] is None
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_optimization_history_plot_saved(self, mock_ledidi_with_callback, tmp_path):
+        """Test that history plot is generated when edits are present."""
+        model = MockEnformer(track_value=1.0)
+        provider = RandomSequenceProvider(length=256, random_state=42)
+        X_optimized = torch.randn(1, 4, 256)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        # Create a realistic edits list (torch.where output format)
+        X_ref = torch.randn(1, 4, 256)
+        X_ref = torch.softmax(X_ref, dim=1)
+        edits = [torch.where(X_optimized != X_ref)]
+        history = {
+            "edits": edits,
+            "input_loss": [1.0],
+            "output_loss": [1.0],
+            "total_loss": [2.0],
+            "mean_edits": [5.0],
+            "batch_size": 1,
+        }
+        mock_ledidi_with_callback.return_value = [X_optimized, history]
+        target_config = {
+            "tracks": [0],
+            "signals": [2.0],
+            "species": "human",
+            "reduce": "mean",
+        }
+        gen = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs=target_config,
+            output_path=str(tmp_path),
+        )
+        results = gen.generate()
+
+        assert results["save_paths"]["history_plot"] is not None
+        plot_path = tmp_path / "optimization_history.png"
+        assert plot_path.exists()
 
     @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
     def test_multimodel_fasta_legacy_format(self, mock_ledidi_with_callback, tmp_path):

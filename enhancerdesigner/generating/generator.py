@@ -62,6 +62,7 @@ class LedidiWithCallback(Ledidi):
         """
         optimizer = torch.optim.AdamW((self.weights,), lr=self.lr)
         history = {
+            "edits": [],
             "mean_edits": [],
             "input_loss": [],
             "output_loss": [],
@@ -137,6 +138,7 @@ class LedidiWithCallback(Ledidi):
                 tic = time.time()
 
             if self.return_history:
+                history["edits"].append(torch.where(X_hat != X_))
                 history["mean_edits"].append(mean_edits_val)
                 history["input_loss"].append(input_loss_val)
                 history["output_loss"].append(output_loss_val)
@@ -1094,17 +1096,25 @@ class LedidiGenerator:
 
             logger.info(f"Saved all-track predictions ({all_preds_orig.shape[1]} tracks) to {predictions_path}")
 
-        # Save optimization history JSON if available
+        # Save optimization history if available
         history_path = None
+        history_json_path = None
         history_plot_path = None
         history = results.get("optimization_history")
         if history:
-            history_path = self.output_path / "optimization_history.json"
-            with open(history_path, "w") as f:
-                json.dump(history, f, indent=2)
+            # Save full history (including tensor data) with torch.save
+            history_path = self.output_path / "optimization_history.pt"
+            torch.save(history, history_path)
             logger.info(f"Saved optimization history to {history_path}")
 
-            if "batch_size" in history and "edits" in history:
+            # Save JSON-serializable subset (scalars only) for easy inspection
+            history_scalars = {k: v for k, v in history.items() if k != "edits"}
+            history_json_path = self.output_path / "optimization_history.json"
+            with open(history_json_path, "w") as f:
+                json.dump(history_scalars, f, indent=2)
+            logger.info(f"Saved scalar history to {history_json_path}")
+
+            if "batch_size" in history and "edits" in history and history["edits"]:
                 import matplotlib.pyplot as plt
                 import seaborn
                 from ledidi.plot import plot_history
@@ -1125,6 +1135,7 @@ class LedidiGenerator:
             if results.get("sequence_snapshots")
             else None,
             "history": str(history_path) if history_path else None,
+            "history_json": str(history_json_path) if history_json_path else None,
             "history_plot": str(history_plot_path) if history_plot_path else None,
         }
 
