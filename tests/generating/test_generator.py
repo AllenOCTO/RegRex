@@ -751,8 +751,9 @@ class TestFastaOutput:
         assert fasta_path.exists()
         content = fasta_path.read_text()
 
-        # Should have target names header
-        assert ">target names: track_A, track_B, track_C" in content
+        # Header should list only the selected tracks, not all model tracks
+        assert ">target names: track_B" in content
+        assert "track_A" not in content.split("\n")[0]
         # Should have original sequence header
         assert ">original sequence" in content
         # Should have optimized_predictions line
@@ -793,8 +794,8 @@ class TestFastaOutput:
         assert ">all_predictions:" not in content
 
     @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
-    def test_fasta_with_all_predictions(self, mock_ledidi_with_callback, tmp_path):
-        """Test FASTA output includes all_predictions when enabled."""
+    def test_all_predictions_saved_to_tsv(self, mock_ledidi_with_callback, tmp_path):
+        """Test all-track predictions are saved to a separate TSV file."""
         model = MockEnformer(track_value=1.0)
         model.target_names = ["track_A", "track_B", "track_C"]
         provider = RandomSequenceProvider(length=256, random_state=42)
@@ -818,12 +819,25 @@ class TestFastaOutput:
             output_path=str(tmp_path),
             log_all_predictions=True,
         )
-        generator.generate()
+        results = generator.generate()
 
-        fasta_path = tmp_path / "sequences.fasta"
-        content = fasta_path.read_text()
-        # sparsity_mode="zero" gives all predictions in designed_predictions
-        assert ">all_predictions:" in content
+        # all_predictions should NOT be in FASTA
+        fasta_content = (tmp_path / "sequences.fasta").read_text()
+        assert ">all_predictions:" not in fasta_content
+
+        # all_predictions should be in separate TSV
+        tsv_path = tmp_path / "all_predictions.tsv"
+        assert tsv_path.exists()
+        tsv_content = tsv_path.read_text()
+        # Header should contain all track names
+        assert "track_A" in tsv_content.split("\n")[0]
+        assert "track_B" in tsv_content.split("\n")[0]
+        assert "track_C" in tsv_content.split("\n")[0]
+        # Should have original and designed rows
+        assert "original" in tsv_content
+        assert "designed_1" in tsv_content
+        # save_paths should include the TSV
+        assert results["save_paths"]["all_predictions"] is not None
 
     @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
     def test_fasta_legacy_format_still_works(self, mock_ledidi_with_callback, tmp_path):
@@ -1699,6 +1713,7 @@ class TestSaveSequences:
         assert "[edits: 3]" in content
         assert "[pred: 1.5000]" in content
         assert paths["evolution"] is not None
+        assert "history" in paths
 
     @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
     def test_multiple_designed_sequences_saved(self, mock_ledidi_with_callback, tmp_path):
@@ -1721,10 +1736,48 @@ class TestSaveSequences:
             output_path=str(tmp_path),
         )
         results = gen.generate()
-        assert (tmp_path / "designed_sequence_rank1.txt").exists()
-        assert (tmp_path / "designed_sequence_rank2.txt").exists()
-        assert (tmp_path / "designed_sequence_rank3.txt").exists()
-        assert len(results["save_paths"]["designed"]) == 3
+        assert (tmp_path / "sequences.fasta").exists()
+        assert "designed" not in results["save_paths"]
+
+    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    def test_optimization_history_saved(self, mock_ledidi_with_callback, tmp_path):
+        model = MockEnformer(track_value=1.0)
+        provider = RandomSequenceProvider(length=256, random_state=42)
+        X_optimized = torch.randn(1, 4, 256)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        history = {
+            "input_loss": [1.0, 0.8, 0.5],
+            "output_loss": [1.0, 0.7, 0.3],
+            "total_loss": [2.0, 1.5, 0.8],
+            "mean_edits": [0.0, 2.0, 5.0],
+            "batch_size": 1,
+        }
+        mock_ledidi_with_callback.return_value = [X_optimized, history]
+        target_config = {
+            "tracks": [0],
+            "signals": [2.0],
+            "species": "human",
+            "reduce": "mean",
+        }
+        gen = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs=target_config,
+            output_path=str(tmp_path),
+        )
+        results = gen.generate()
+
+        # History JSON
+        history_path = tmp_path / "optimization_history.json"
+        assert history_path.exists()
+        import json
+
+        saved = json.loads(history_path.read_text())
+        assert saved["total_loss"] == history["total_loss"]
+        assert results["save_paths"]["history"] is not None
+
+        # History plot not created because mock history lacks batch_size/edits
+        assert results["save_paths"]["history_plot"] is None
 
     @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
     def test_multimodel_fasta_legacy_format(self, mock_ledidi_with_callback, tmp_path):
@@ -2114,8 +2167,8 @@ class TestMultiModelFastaOutput:
     """Test FASTA output with multi-model track-name metadata."""
 
     @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
-    def test_fasta_includes_per_model_track_names(self, mock_ledidi_with_callback, tmp_path):
-        """FASTA header lists track names from all models."""
+    def test_fasta_no_track_names_header_for_index_config(self, mock_ledidi_with_callback, tmp_path):
+        """FASTA omits target-names header when using index-based config."""
         m1 = MockEnformerWithTracks(target_names=["brain_D1", "brain_D2"])
         m2 = MockEnformerWithTracks(target_names=["liver_Hep"])
         provider = RandomSequenceProvider(length=256, random_state=42)
@@ -2138,10 +2191,11 @@ class TestMultiModelFastaOutput:
         gen._save_sequences(results)
 
         fasta = (tmp_path / "sequences.fasta").read_text()
-        # Header should contain track names from both models
-        assert "brain_D1" in fasta
-        assert "brain_D2" in fasta
-        assert "liver_Hep" in fasta
+        # Index-based configs have no track_names_resolved, so no target names header
+        assert ">target names:" not in fasta
+        # Legacy format should still work
+        assert ">original sequence" in fasta
+        assert ">designed" in fasta
 
     @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
     def test_fasta_track_name_header_with_name_based_config(self, mock_ledidi_with_callback, tmp_path):

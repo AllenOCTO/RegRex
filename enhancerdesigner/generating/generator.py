@@ -5,6 +5,7 @@ This module contains the main generator class that orchestrates the sequence
 design workflow using any model as an oracle and various sequence providers.
 """
 
+import json
 import os
 import time
 from collections.abc import Callable
@@ -984,43 +985,6 @@ class LedidiGenerator:
         designed_seqs = self._one_hot_to_sequences(results["designed_sequences"])
         n_designed = len(designed_seqs)
 
-        # Save original sequence
-        original_path = self.output_path / "original_sequence.txt"
-        with open(original_path, "w") as f:
-            orig_pred = results["original_predictions"].squeeze().cpu().numpy()
-            f.write(f"# Original Sequence (prediction: {orig_pred})\n")
-            f.write(original_seq + "\n")
-
-        logger.info(f"Saved original sequence to {original_path}")
-
-        # Save designed sequences (one file per sequence if multiple)
-        designed_paths = []
-        for i, designed_seq in enumerate(designed_seqs):
-            suffix = "" if n_designed == 1 else f"_rank{i + 1}"
-            designed_path = self.output_path / f"designed_sequence{suffix}.txt"
-
-            with open(designed_path, "w") as f:
-                des_pred = (
-                    results["designed_predictions"][i].cpu().numpy()
-                    if n_designed > 1
-                    else results["designed_predictions"].squeeze().cpu().numpy()
-                )
-                target_pred = results["target_predictions"].squeeze().cpu().numpy()
-                improvements = (
-                    results["improvements"][i].cpu().numpy()
-                    if n_designed > 1
-                    else results["improvements"].squeeze().cpu().numpy()
-                )
-
-                f.write(f"# Designed Sequence (Rank {i + 1}/{n_designed})\n")
-                f.write(f"# Prediction: {des_pred}\n")
-                f.write(f"# Target: {target_pred}\n")
-                f.write(f"# Improvement: {improvements}\n")
-                f.write(designed_seq + "\n")
-
-            designed_paths.append(designed_path)
-            logger.info(f"Saved designed sequence {i + 1}/{n_designed} to {designed_path}")
-
         # Save sequence evolution if snapshots available
         if results.get("sequence_snapshots"):
             evolution_path = self.output_path / "sequence_evolution.txt"
@@ -1049,9 +1013,9 @@ class LedidiGenerator:
 
         fasta_path = self.output_path / "sequences.fasta"
         with open(fasta_path, "w") as f:
-            # Header: all target names from the oracle model
-            if all_track_names_flat:
-                f.write(f">target names: {', '.join(all_track_names_flat)}\n")
+            # Header: only selected/targeted track names to keep FASTA readable
+            if track_names_resolved:
+                f.write(f">target names: {', '.join(track_names_resolved)}\n")
 
             # Original sequence
             f.write(">original sequence\n")
@@ -1086,15 +1050,6 @@ class LedidiGenerator:
                         opt_preds_parts.append(f"{name}: {pred_val:.2f}")
                     f.write(f">optimized_predictions: {', '.join(opt_preds_parts)}\n")
 
-                    # All predictions (optional, controlled by log_all_predictions)
-                    if self.log_all_predictions and results.get("all_predictions_designed") is not None:
-                        all_preds = results["all_predictions_designed"]
-                        all_preds_vec = (
-                            all_preds[i].cpu().numpy() if all_preds.shape[0] > 1 else all_preds.squeeze().cpu().numpy()
-                        )
-                        all_preds_str = ", ".join(f"{v:.2f}" for v in all_preds_vec)
-                        f.write(f">all_predictions: {all_preds_str}\n")
-
                     # Edit count
                     if results.get("edit_counts") is not None:
                         edit_count = results["edit_counts"][i].item()
@@ -1114,15 +1069,63 @@ class LedidiGenerator:
                 f.write(designed_seq + "\n")
 
         logger.info(f"Saved FASTA to {fasta_path}")
+
+        # Save all-track predictions to a separate TSV when available
+        predictions_path = None
+        if results.get("all_predictions_designed") is not None:
+            predictions_path = self.output_path / "all_predictions.tsv"
+            all_preds_orig = results["all_predictions_original"].cpu().numpy()
+            all_preds_designed = results["all_predictions_designed"].cpu().numpy()
+
+            if all_preds_orig.ndim == 1:
+                all_preds_orig = all_preds_orig[np.newaxis, :]
+            if all_preds_designed.ndim == 1:
+                all_preds_designed = all_preds_designed[np.newaxis, :]
+
+            col_names = (
+                all_track_names_flat if all_track_names_flat else [f"track_{i}" for i in range(all_preds_orig.shape[1])]
+            )
+
+            with open(predictions_path, "w") as f:
+                f.write("sequence\t" + "\t".join(col_names) + "\n")
+                f.write("original\t" + "\t".join(f"{v:.4f}" for v in all_preds_orig[0]) + "\n")
+                for i in range(all_preds_designed.shape[0]):
+                    f.write(f"designed_{i + 1}\t" + "\t".join(f"{v:.4f}" for v in all_preds_designed[i]) + "\n")
+
+            logger.info(f"Saved all-track predictions ({all_preds_orig.shape[1]} tracks) to {predictions_path}")
+
+        # Save optimization history JSON if available
+        history_path = None
+        history_plot_path = None
+        history = results.get("optimization_history")
+        if history:
+            history_path = self.output_path / "optimization_history.json"
+            with open(history_path, "w") as f:
+                json.dump(history, f, indent=2)
+            logger.info(f"Saved optimization history to {history_path}")
+
+            if "batch_size" in history and "edits" in history:
+                import matplotlib.pyplot as plt
+                import seaborn
+                from ledidi.plot import plot_history
+
+                plot_history(history)
+                seaborn.despine(bottom=True, left=True)
+                history_plot_path = self.output_path / "optimization_history.png"
+                plt.savefig(history_plot_path, dpi=150, bbox_inches="tight")
+                plt.close()
+                logger.info(f"Saved optimization history plot to {history_plot_path}")
+
         logger.info("Sequence saving complete!")
 
         return {
-            "original": str(original_path),
-            "designed": [str(p) for p in designed_paths],
             "fasta": str(fasta_path),
+            "all_predictions": str(predictions_path) if predictions_path else None,
             "evolution": str(self.output_path / "sequence_evolution.txt")
             if results.get("sequence_snapshots")
             else None,
+            "history": str(history_path) if history_path else None,
+            "history_plot": str(history_plot_path) if history_plot_path else None,
         }
 
     def _log_summary_stats(self, results: dict[str, Any]):
@@ -1547,27 +1550,25 @@ class LedidiGenerator:
                 artifact = wandb.Artifact("designed_sequences", type="sequences")
                 save_paths = results["save_paths"]
 
-                # Add original sequence
-                if save_paths.get("original") and os.path.exists(save_paths["original"]):
-                    artifact.add_file(save_paths["original"])
-
-                # Add designed sequences (handle list)
-                if save_paths.get("designed"):
-                    designed_paths = save_paths["designed"]
-                    if isinstance(designed_paths, list):
-                        for path in designed_paths:
-                            if path and os.path.exists(path):
-                                artifact.add_file(path)
-                    elif os.path.exists(designed_paths):
-                        artifact.add_file(designed_paths)
-
                 # Add FASTA
                 if save_paths.get("fasta") and os.path.exists(save_paths["fasta"]):
                     artifact.add_file(save_paths["fasta"])
 
+                # Add all-track predictions TSV if exists
+                if save_paths.get("all_predictions") and os.path.exists(save_paths["all_predictions"]):
+                    artifact.add_file(save_paths["all_predictions"])
+
                 # Add evolution if exists
                 if save_paths.get("evolution") and save_paths["evolution"] and os.path.exists(save_paths["evolution"]):
                     artifact.add_file(save_paths["evolution"])
+
+                # Add optimization history if exists
+                if save_paths.get("history") and os.path.exists(save_paths["history"]):
+                    artifact.add_file(save_paths["history"])
+
+                # Add optimization history plot if exists
+                if save_paths.get("history_plot") and os.path.exists(save_paths["history_plot"]):
+                    artifact.add_file(save_paths["history_plot"])
 
                 wandb.log_artifact(artifact)
                 logger.info("Uploaded sequence files as W&B artifacts")
