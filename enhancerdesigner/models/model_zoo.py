@@ -37,7 +37,7 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "enhancerdesigner" / "model_zoo"
-REGISTRY_PATH = Path(__file__).parent.parent.parent / "conf" / "model_zoo.yaml"
+REGISTRY_PATH = Path(__file__).parent / "model_zoo.yaml"
 
 
 # ---------------------------------------------------------------------------
