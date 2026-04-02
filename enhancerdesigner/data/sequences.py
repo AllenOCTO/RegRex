@@ -10,6 +10,7 @@ organization and use consistent encoding utilities.
 
 from abc import ABC, abstractmethod
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import torch
@@ -341,7 +342,7 @@ class GenomicRegionProvider(SequenceProvider):
         self,
         region: str | dict,
         sequence_length: int | None = None,
-        padding_type: str | None = None,
+        padding_type: Literal["genomic", "random", "N"] | None = None,
         bin_size: int | None = None,
         align_to_bins: bool = True,
     ) -> tuple[torch.Tensor, dict]:

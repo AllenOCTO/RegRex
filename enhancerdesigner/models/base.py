@@ -6,6 +6,7 @@ compatibility with training, inference, generation, and finetuning pipelines.
 """
 
 from abc import ABC, abstractmethod
+from typing import Literal
 
 import torch
 import torch.nn as nn
@@ -158,7 +159,7 @@ class BaseModel(ABC, nn.Module):
     def predict_on_design(
         self,
         x: torch.Tensor,
-        padding_mode: str = "random",
+        padding_mode: Literal["random", "N"] = "random",
         reduce: str | None = "mean",
         target_tracks: list[int] | None = None,
         species: str | None = None,
