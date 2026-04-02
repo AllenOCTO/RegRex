@@ -29,6 +29,10 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
 
 @dataclass
 class DesignRecord:
@@ -93,7 +97,9 @@ def parse_design_header(header: str) -> dict:
         header,
     )
     if not m:
-        raise ValueError(f"Header format unexpected: {header}")
+        msg = f"Header format unexpected: {header}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     design_id = int(m.group("id"))
     tracks_section = m.group("tracks").strip()
@@ -114,7 +120,9 @@ def parse_design_header(header: str) -> dict:
             continue
         last_colon = entry.rfind(":")
         if last_colon == -1:
-            raise ValueError(f"Malformed track entry (missing ':'): {entry!r}")
+            msg = f"Malformed track entry (missing ':'): {entry!r}"
+            logger.error(msg)
+            raise ValueError(msg)
         name = entry[:last_colon].strip()
         value = float(entry[last_colon + 1 :].strip())
         target_tracks[name] = value
@@ -140,7 +148,9 @@ def _parse_optimized_predictions(line: str) -> dict[str, float]:
             continue
         last_colon = entry.rfind(":")
         if last_colon == -1:
-            raise ValueError(f"Malformed optimized prediction entry (missing ':'): {entry!r}")
+            msg = f"Malformed optimized prediction entry (missing ':'): {entry!r}"
+            logger.error(msg)
+            raise ValueError(msg)
         name = entry[:last_colon].strip()
         value = float(entry[last_colon + 1 :].strip())
         preds[name] = value
@@ -226,7 +236,9 @@ def parse_fasta(
                         original_sequence = next_line
                         break
                 else:
-                    raise ValueError("Expected a sequence line after '>original sequence' but file ended.")
+                    msg = "Expected a sequence line after '>original sequence' but file ended."
+                    logger.error(msg)
+                    raise ValueError(msg)
 
             elif line.startswith(">designed seq"):
                 finalize_current()
@@ -234,18 +246,24 @@ def parse_fasta(
 
             elif line.startswith(">optimized_predictions:"):
                 if current is None:
-                    raise ValueError("Found '>optimized_predictions:' before any '>designed seq' block.")
+                    msg = "Found '>optimized_predictions:' before any '>designed seq' block."
+                    logger.error(msg)
+                    raise ValueError(msg)
                 current.optimized_predictions = _parse_optimized_predictions(line)
 
             elif line.startswith(">all_predictions:"):
                 if current is None:
-                    raise ValueError("Found '>all_predictions:' before any '>designed seq' block.")
+                    msg = "Found '>all_predictions:' before any '>designed seq' block."
+                    logger.error(msg)
+                    raise ValueError(msg)
                 values = line.replace(">all_predictions:", "", 1).strip()
                 current.all_predictions = [float(x.strip()) for x in values.split(",") if x.strip()]
 
             elif line.startswith(">edits:"):
                 if current is None:
-                    raise ValueError("Found '>edits:' before any '>designed seq' block.")
+                    msg = "Found '>edits:' before any '>designed seq' block."
+                    logger.error(msg)
+                    raise ValueError(msg)
                 current.edits = line.replace(">edits:", "", 1).strip()
 
             elif not line.startswith(">"):
