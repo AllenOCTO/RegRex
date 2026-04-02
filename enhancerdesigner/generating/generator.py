@@ -538,6 +538,10 @@ class LedidiGenerator:
         if mask_cfg is None:
             return []
 
+        # Convert omegaconf containers to plain Python so isinstance checks work
+        if isinstance(mask_cfg, (DictConfig, ListConfig)):
+            mask_cfg = OmegaConf.to_container(mask_cfg, resolve=True)
+
         # Dict with "ranges" key
         if isinstance(mask_cfg, dict):
             ranges = mask_cfg.get("ranges")

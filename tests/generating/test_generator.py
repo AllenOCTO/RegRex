@@ -2305,3 +2305,19 @@ class TestResolveInputMask:
         )
         expected = list(range(0, 10)) + list(range(90, 100))
         assert gen.ledidi_params["input_mask"] == expected
+
+    def test_omegaconf_listconfig(self):
+        """ListConfig (Hydra-instantiated list) is accepted like a plain list."""
+        from omegaconf import ListConfig
+
+        gen = self._make_generator()
+        result = gen._resolve_input_mask(ListConfig([5, 2, 8, 2]))
+        assert result == [2, 5, 8]
+
+    def test_omegaconf_dictconfig_ranges(self):
+        """DictConfig (Hydra-instantiated dict) with ranges is accepted."""
+        from omegaconf import DictConfig
+
+        gen = self._make_generator()
+        result = gen._resolve_input_mask(DictConfig({"ranges": [[0, 4]]}))
+        assert result == [0, 1, 2, 3, 4]
