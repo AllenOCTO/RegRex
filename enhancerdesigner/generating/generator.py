@@ -10,7 +10,7 @@ import os
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import torch
@@ -396,7 +396,7 @@ class DesignOracle(torch.nn.Module):
         model: BaseModel,
         target_tracks: list[int] | None = None,
         reduce: str | None = "mean",
-        padding_mode: str = "random",
+        padding_mode: Literal["random", "N"] = "random",
         species: str = "human",
     ):
         super().__init__()
