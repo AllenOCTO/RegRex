@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-import pandas as pd
 import pytest
 
 from enhancerdesigner.utils.generation_output_utils import (
@@ -236,12 +235,7 @@ class TestParseFasta:
     def test_metadata_outside_block_raises(self, tmp_path: Path):
         """Optimized predictions before any design block should raise."""
         bad_fasta = tmp_path / "bad.fasta"
-        bad_fasta.write_text(
-            ">target names: A\n"
-            ">original sequence\n"
-            "AAAA\n"
-            ">optimized_predictions: A: 1.0\n"
-        )
+        bad_fasta.write_text(">target names: A\n>original sequence\nAAAA\n>optimized_predictions: A: 1.0\n")
         with pytest.raises(ValueError, match="before any '>designed seq' block"):
             parse_fasta(str(bad_fasta))
 
