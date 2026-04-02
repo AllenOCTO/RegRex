@@ -6,6 +6,8 @@ with support for different padding modes (random, N-padding, genomic), as well a
 fetching sequences from genome FASTA files.
 """
 
+from typing import Literal
+
 import numpy as np
 import torch
 from pyfaidx import Fasta
@@ -161,7 +163,7 @@ def pad_sequence(
     seq: torch.Tensor,
     left_pad: int,
     right_pad: int,
-    mode: str = "random",
+    mode: Literal["random", "N", "genomic"] = "random",
     genome: Fasta | None = None,
     chrom: str | None = None,
     start: int | None = None,

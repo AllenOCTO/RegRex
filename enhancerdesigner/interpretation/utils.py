@@ -1,5 +1,7 @@
 """Shared utilities for the interpretation module."""
 
+from typing import Literal
+
 import torch
 
 from enhancerdesigner.models.base import BaseModel
@@ -12,6 +14,7 @@ logger = setup_logger(__name__)
 def prepare_onehot(
     x: torch.Tensor,
     model: BaseModel,
+    padding_mode: Literal["random", "N"] = "N",
 ) -> torch.Tensor:
     """Convert integer-encoded sequences to one-hot and pad to model input length.
 
@@ -21,6 +24,10 @@ def prepare_onehot(
         Integer-encoded sequences ``(B, L)`` with values in ``{0..4, -1}``.
     model
         Model whose ``input_length`` and ``bin_size`` determine padding.
+    padding_mode
+        How to pad sequences shorter than the model input length. Accepted values
+        are ``"random"`` and ``"N"``. Passed to :func:`pad_sequence`. See its
+        documentation for details.
 
     Returns
     -------
@@ -48,7 +55,7 @@ def prepare_onehot(
     from enhancerdesigner.utils.sequence_utils import calculate_padding, pad_sequence
 
     _, left_pad, right_pad = calculate_padding(seq_len, model.input_length, model.bin_size, align_to_bins=True)
-    padded = pad_sequence(onehot, left_pad, right_pad, mode="N")  # (B, input_length, 4)
+    padded = pad_sequence(onehot, left_pad, right_pad, mode=padding_mode)  # (B, input_length, 4)
     return padded.float().requires_grad_(True)
 
 

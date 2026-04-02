@@ -6,6 +6,8 @@ inside a :class:`~enhancerdesigner.models.base.BaseModel`.
 
 from __future__ import annotations
 
+from typing import Literal
+
 import torch
 
 from enhancerdesigner.interpretation.utils import prepare_onehot
@@ -22,6 +24,7 @@ def extract_layer_embeddings(
     species: str | None = None,
     batch_size: int = 8,
     output_index: int = 0,
+    padding_mode: Literal["random", "N"] = "random",
 ) -> torch.Tensor:
     """Extract activations from a named layer for all input sequences.
 
@@ -44,6 +47,10 @@ def extract_layer_embeddings(
         ``(hidden_states, attention_weights, ...)``).  Set to ``0``
         (default) for hidden states, ``1`` for attention weights, etc.
         Ignored when the layer output is a plain tensor.
+    padding_mode
+        How to pad sequences shorter than the model input length. Passed to
+        :func:`prepare_onehot` and ultimately to :func:`pad_sequence`. See their
+        documentation for details.
 
     Returns
     -------
@@ -67,7 +74,7 @@ def extract_layer_embeddings(
 
     target_module = module_dict[layer_name]
 
-    x_onehot = prepare_onehot(x, model).detach()  # (B, input_length, 4)
+    x_onehot = prepare_onehot(x, model, padding_mode=padding_mode).detach()  # (B, input_length, 4)
     B = x_onehot.shape[0]
 
     model.eval()
