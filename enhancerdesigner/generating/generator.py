@@ -734,6 +734,16 @@ class LedidiGenerator:
         design_length = X.shape[2]
         logger.info(f"Design sequence length: {design_length} bp")
 
+        # Validate input_mask indices against actual sequence length
+        input_mask = self.ledidi_params.get("input_mask")
+        if input_mask:
+            oob = [i for i in input_mask if i < 0 or i >= design_length]
+            if oob:
+                raise ValueError(
+                    f"input_mask contains {len(oob)} out-of-range indices for a sequence of "
+                    f"length {design_length}. Examples: {oob[:5]}"
+                )
+
         # Build per-model oracles and prepare combined target
         per_model_oracles: list[DesignOracle] = []
         all_y_bars: list[torch.Tensor] = []

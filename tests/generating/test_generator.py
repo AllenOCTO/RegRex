@@ -2321,3 +2321,31 @@ class TestResolveInputMask:
         gen = self._make_generator()
         result = gen._resolve_input_mask(DictConfig({"ranges": [[0, 4]]}))
         assert result == [0, 1, 2, 3, 4]
+
+    def test_generate_raises_on_out_of_range_mask(self):
+        """input_mask indices beyond sequence length are caught at generate() time."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=256)
+        tc = {"tracks": [0], "signals": [1.0], "species": "human", "reduce": "mean"}
+        gen = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs=tc,
+            ledidi_params={"input_mask": [0, 5, 999]},
+        )
+        with pytest.raises(ValueError, match="out-of-range indices"):
+            gen.generate()
+
+    def test_generate_raises_on_negative_mask_index(self):
+        """Negative input_mask indices are rejected at generate() time."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=256)
+        tc = {"tracks": [0], "signals": [1.0], "species": "human", "reduce": "mean"}
+        gen = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs=tc,
+            ledidi_params={"input_mask": [-1, 0, 10]},
+        )
+        with pytest.raises(ValueError, match="out-of-range indices"):
+            gen.generate()

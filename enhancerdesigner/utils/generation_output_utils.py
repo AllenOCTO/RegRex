@@ -219,10 +219,14 @@ def parse_fasta(
                 target_names = [x.strip() for x in names.split(",") if x.strip()]
 
             elif line.startswith(">original sequence"):
-                try:
-                    original_sequence = next(f).strip()
-                except StopIteration as e:
-                    raise ValueError("Expected a sequence line after '>original sequence' but file ended.") from e
+                # Read the next non-blank line as the original nucleotide sequence.
+                for next_raw in f:
+                    next_line = next_raw.strip()
+                    if next_line:
+                        original_sequence = next_line
+                        break
+                else:
+                    raise ValueError("Expected a sequence line after '>original sequence' but file ended.")
 
             elif line.startswith(">designed seq"):
                 finalize_current()
@@ -245,9 +249,13 @@ def parse_fasta(
                 current.edits = line.replace(">edits:", "", 1).strip()
 
             elif not line.startswith(">"):
-                # Bare sequence line — belongs to the current design block
-                if current is not None and current.sequence is None:
-                    current.sequence = line
+                # Bare sequence line — belongs to the current design block.
+                # Sequences may be wrapped across multiple lines; concatenate them.
+                if current is not None:
+                    if current.sequence is None:
+                        current.sequence = line
+                    else:
+                        current.sequence += line
 
     finalize_current()
 
@@ -258,7 +266,7 @@ def parse_fasta(
 
         rows.append(
             {
-                "target_names": ",".join(target_names) if target_names_as_string else target_names,
+                "target_names": ", ".join(target_names) if target_names_as_string else target_names,
                 "original_sequence": original_sequence,
                 **header_fields,
                 "design_header": d.header,
