@@ -18,7 +18,7 @@ Each designed sequence block begins with a ``>designed seq`` header
 followed by optional metadata lines (``>optimized_predictions``,
 ``>all_predictions``, ``>edits``) and the nucleotide sequence.
 
-:func:`parse_fasta` reads this file into a :class:`~pandas.DataFrame`
+:func:`parse_design_fasta` reads this file into a :class:`~pandas.DataFrame`
 with one row per designed sequence.
 """
 
@@ -157,7 +157,7 @@ def _parse_optimized_predictions(line: str) -> dict[str, float]:
     return preds
 
 
-def parse_fasta(
+def parse_design_fasta(
     filepath: str,
     *,
     flatten_optimized_predictions: bool = True,
@@ -201,7 +201,7 @@ def parse_fasta(
             metadata lines appearing outside a design block).
 
     Examples:
-        >>> df = parse_fasta("output/sequences.fasta")
+        >>> df = parse_design_fasta("output/sequences.fasta")
         >>> df[["design_id", "edits", "opt_DNASE:muscle"]]
            design_id              edits  opt_DNASE:muscle
         0          1  15 (3.2% of 470 bp)              3.81

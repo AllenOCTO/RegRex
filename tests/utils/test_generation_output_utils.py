@@ -7,8 +7,8 @@ import pytest
 from enhancerdesigner.utils.generation_output_utils import (
     DesignRecord,
     _parse_optimized_predictions,
+    parse_design_fasta,
     parse_design_header,
-    parse_fasta,
 )
 
 # ---------------------------------------------------------------------------
@@ -154,16 +154,16 @@ class TestParseOptimizedPredictions:
 
 
 # ---------------------------------------------------------------------------
-# parse_fasta
+# parse_design_fasta
 # ---------------------------------------------------------------------------
 
 
 class TestParseFasta:
-    """Tests for parse_fasta end-to-end parsing."""
+    """Tests for parse_design_fasta end-to-end parsing."""
 
     def test_minimal(self, minimal_fasta: Path):
         """Basic round-trip: one design block."""
-        df = parse_fasta(str(minimal_fasta))
+        df = parse_design_fasta(str(minimal_fasta))
         assert len(df) == 1
         row = df.iloc[0]
         assert row["design_id"] == 1
@@ -175,12 +175,12 @@ class TestParseFasta:
         assert row["target_names"] == ["DNASE:muscle", "DNASE:prostate", "H3K27ac:liver"]
 
     def test_target_names_as_string(self, minimal_fasta: Path):
-        df = parse_fasta(str(minimal_fasta), target_names_as_string=True)
+        df = parse_design_fasta(str(minimal_fasta), target_names_as_string=True)
         assert df.iloc[0]["target_names"] == "DNASE:muscle, DNASE:prostate, H3K27ac:liver"
 
     def test_flatten_optimized_predictions(self, minimal_fasta: Path):
         """Optimized predictions are flattened to opt_<track> columns."""
-        df = parse_fasta(str(minimal_fasta), flatten_optimized_predictions=True)
+        df = parse_design_fasta(str(minimal_fasta), flatten_optimized_predictions=True)
         assert "opt_DNASE:muscle" in df.columns
         assert "opt_DNASE:prostate" in df.columns
         assert df.iloc[0]["opt_DNASE:muscle"] == pytest.approx(3.81)
@@ -188,13 +188,13 @@ class TestParseFasta:
 
     def test_no_flatten(self, minimal_fasta: Path):
         """When flatten is off, optimized_predictions remains a dict."""
-        df = parse_fasta(str(minimal_fasta), flatten_optimized_predictions=False)
+        df = parse_design_fasta(str(minimal_fasta), flatten_optimized_predictions=False)
         assert "optimized_predictions" in df.columns
         d = df.iloc[0]["optimized_predictions"]
         assert d == {"DNASE:muscle": pytest.approx(3.81), "DNASE:prostate": pytest.approx(1.92)}
 
     def test_expand_all_predictions(self, minimal_fasta: Path):
-        df = parse_fasta(str(minimal_fasta), expand_all_predictions=True)
+        df = parse_design_fasta(str(minimal_fasta), expand_all_predictions=True)
         assert "pred_0" in df.columns
         assert "pred_1" in df.columns
         assert "pred_2" in df.columns
@@ -204,25 +204,25 @@ class TestParseFasta:
 
     def test_all_predictions_as_list(self, minimal_fasta: Path):
         """By default, all_predictions is a list column."""
-        df = parse_fasta(str(minimal_fasta), expand_all_predictions=False)
+        df = parse_design_fasta(str(minimal_fasta), expand_all_predictions=False)
         preds = df.iloc[0]["all_predictions"]
         assert preds == [pytest.approx(0.12), pytest.approx(3.81), pytest.approx(1.92)]
 
     def test_two_designs(self, two_designs_fasta: Path):
         """Multiple design blocks are parsed as separate rows."""
-        df = parse_fasta(str(two_designs_fasta))
+        df = parse_design_fasta(str(two_designs_fasta))
         assert len(df) == 2
         assert list(df["design_id"]) == [1, 2]
         assert df.iloc[0]["designed_sequence"] == "TTAA"
         assert df.iloc[1]["designed_sequence"] == "TAAA"
 
     def test_no_sparsity_mode(self, no_sparsity_fasta: Path):
-        df = parse_fasta(str(no_sparsity_fasta))
+        df = parse_design_fasta(str(no_sparsity_fasta))
         assert df.iloc[0]["sparsity_mode"] == "ignore"
 
     def test_custom_prefixes(self, minimal_fasta: Path):
         """Custom opt_ and pred_ prefixes are respected."""
-        df = parse_fasta(
+        df = parse_design_fasta(
             str(minimal_fasta),
             flatten_optimized_predictions=True,
             expand_all_predictions=True,
@@ -237,20 +237,20 @@ class TestParseFasta:
         bad_fasta = tmp_path / "bad.fasta"
         bad_fasta.write_text(">target names: A\n>original sequence\nAAAA\n>optimized_predictions: A: 1.0\n")
         with pytest.raises(ValueError, match="before any '>designed seq' block"):
-            parse_fasta(str(bad_fasta))
+            parse_design_fasta(str(bad_fasta))
 
     def test_missing_sequence_after_original(self, tmp_path: Path):
         """File ending right after '>original sequence' line should raise."""
         bad_fasta = tmp_path / "bad.fasta"
         bad_fasta.write_text(">target names: A\n>original sequence\n")
         with pytest.raises(ValueError, match="Expected a sequence line"):
-            parse_fasta(str(bad_fasta))
+            parse_design_fasta(str(bad_fasta))
 
     def test_empty_file(self, tmp_path: Path):
         """An empty FASTA produces an empty DataFrame."""
         p = tmp_path / "empty.fasta"
         p.write_text("")
-        df = parse_fasta(str(p))
+        df = parse_design_fasta(str(p))
         assert len(df) == 0
 
     def test_blank_lines_ignored(self, tmp_path: Path):
@@ -271,7 +271,7 @@ class TestParseFasta:
         )
         p = tmp_path / "blanks.fasta"
         p.write_text(fasta_with_blanks)
-        df = parse_fasta(str(p))
+        df = parse_design_fasta(str(p))
         assert len(df) == 1
         assert df.iloc[0]["designed_sequence"] == "AAAT"
 
@@ -291,7 +291,7 @@ class TestParseFasta:
         )
         p = tmp_path / "blank_after_orig.fasta"
         p.write_text(fasta)
-        df = parse_fasta(str(p))
+        df = parse_design_fasta(str(p))
         assert df.iloc[0]["original_sequence"] == "GGGG"
 
     def test_multiline_designed_sequence(self, tmp_path: Path):
@@ -309,7 +309,7 @@ class TestParseFasta:
         )
         p = tmp_path / "multiline.fasta"
         p.write_text(fasta)
-        df = parse_fasta(str(p))
+        df = parse_design_fasta(str(p))
         assert df.iloc[0]["designed_sequence"] == "AAAATTTT"
 
     def test_multiline_with_blank_lines(self, tmp_path: Path):
@@ -326,7 +326,7 @@ class TestParseFasta:
         )
         p = tmp_path / "multiline_blanks.fasta"
         p.write_text(fasta)
-        df = parse_fasta(str(p))
+        df = parse_design_fasta(str(p))
         assert df.iloc[0]["designed_sequence"] == "ACGTACTT"
 
 
