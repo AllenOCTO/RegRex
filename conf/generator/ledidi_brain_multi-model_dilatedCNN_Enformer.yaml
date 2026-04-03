@@ -53,7 +53,7 @@ target_configs:
     reduce: "mean"           # DilatedCNN has one output bin (GAP) so mean == identity
     padding_mode: "random"
   - track_targets:
-      "DNASE:K562__ENCFF413AHU": 1000.0       # model 1 — suppress ventral D1 MSN neuron accessibility (cell-type specificity)
+      "DNASE_K562__ENCFF413AHU": 1000.0       # model 1 — suppress ventral D1 MSN neuron accessibility (cell-type specificity)
     sparsity_mode: "ignore"
     fuzzy_match: true
     species: "human"
