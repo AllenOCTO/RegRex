@@ -161,6 +161,32 @@ Results are saved to `hydraruns/<name>/generated_sequences/`:
 - Optimization history (loss curves, sequence stats)
 - W&B logs (if logger is configured)
 
+### Parsing results
+
+Use `parse_design_fasta` to load designed sequences into a DataFrame for analysis:
+
+```python
+from enhancerdesigner.utils.generation_output_utils import parse_design_fasta
+
+df = parse_design_fasta("hydraruns/my_design/generated_sequences/sequences.fasta")
+df[["design_id", "edits", "designed_sequence"]].head()
+```
+
+Each row is one designed sequence. Optimized predictions are flattened into `opt_<track>` columns by default:
+
+```python
+# Per-track optimized predictions
+df[["design_id", "opt_DNASE:K562__ENCFF413AHU", "opt_DNASE:GM12878__ENCFF915DFR"]]
+
+# Expand all oracle predictions into pred_0, pred_1, … columns
+df_full = parse_design_fasta(
+    "hydraruns/my_design/generated_sequences/sequences.fasta",
+    expand_all_predictions=True,
+)
+```
+
+See the `parse_design_fasta` [API reference](../api/utils.md) for all options.
+
 ## Architecture details
 
 The generation pipeline uses these components:
