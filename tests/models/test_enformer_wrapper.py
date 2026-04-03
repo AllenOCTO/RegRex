@@ -615,3 +615,53 @@ class TestPredictOnDesign:
 
         y = wrapper.predict_on_design(x, reduce="mean")
         assert y.shape == (4, 5313)
+
+
+class TestLoadPretrainedTargetNames:
+    """Tests for load_pretrained_target_names TSV parsing."""
+
+    def test_enformer_format(self, tmp_path):
+        """Standard format with named index column (Enformer targets)."""
+        from enhancerdesigner.models.enformer import load_pretrained_target_names
+
+        tsv = tmp_path / "targets.txt"
+        tsv.write_text(
+            "index\tgenome\tidentifier\tfile\tclip\tscale\tsum_stat\tdescription\n"
+            "0\t0\tENCSR000A\t/path/a.w5\t32\t2\tmean\tDNASE:cerebellum\n"
+            "1\t0\tENCSR000B\t/path/b.w5\t32\t2\tmean\tDNASE:cortex\n"
+        )
+        result = load_pretrained_target_names(tsv)
+        assert result == ["DNASE_cerebellum__ENCSR000A", "DNASE_cortex__ENCSR000B"]
+
+    def test_borzoi_format_with_unnamed_index(self, tmp_path):
+        """Borzoi format: leading tab → unnamed index column.
+
+        Regression test: strip() used to remove the leading tab, shifting
+        column indices by 1, so 'description' resolved to 'strand_pair'.
+        """
+        from enhancerdesigner.models.enformer import load_pretrained_target_names
+
+        tsv = tmp_path / "targets.txt"
+        tsv.write_text(
+            "\tidentifier\tfile\tclip\tclip_soft\tscale\tsum_stat\tstrand_pair\tdescription\n"
+            "0\tCNhs10608+\t/path/a.w5\t768\t384\t1.0\tsum\t1\tCAGE:sample one\n"
+            "1\tCNhs10608-\t/path/b.w5\t768\t384\t1.0\tsum\t0\tCAGE:sample two\n"
+        )
+        result = load_pretrained_target_names(tsv)
+        assert result == ["CAGE_sample_one__CNhs10608+", "CAGE_sample_two__CNhs10608-"]
+
+    def test_missing_description_column_raises(self, tmp_path):
+        from enhancerdesigner.models.enformer import load_pretrained_target_names
+
+        tsv = tmp_path / "bad.txt"
+        tsv.write_text("identifier\tfile\n0\t/path\n")
+        with pytest.raises(ValueError, match="description"):
+            load_pretrained_target_names(tsv)
+
+    def test_missing_identifier_column_raises(self, tmp_path):
+        from enhancerdesigner.models.enformer import load_pretrained_target_names
+
+        tsv = tmp_path / "bad.txt"
+        tsv.write_text("description\tfile\nDNASE:brain\t/path\n")
+        with pytest.raises(ValueError, match="identifier"):
+            load_pretrained_target_names(tsv)
