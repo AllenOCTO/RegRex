@@ -71,8 +71,10 @@ def _resolve_module_paths(
             continue
 
         patterns = freezing_structure[group_name]
-        if not isinstance(patterns, list):
+        if isinstance(patterns, str):
             patterns = [patterns]
+        else:
+            patterns = list(patterns)
 
         # Find all modules matching the patterns
         for pattern in patterns:
