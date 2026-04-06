@@ -158,8 +158,6 @@ class BaseLightningModule(L.LightningModule):
         # Load via checkpoint utils
         pretrained_model = hydra.utils.instantiate(pretrained_config, _convert_="all")
 
-        # If the result is not a BaseModel, it might be returned from load_model_from_checkpoint
-        # via Hydra instantiation. In that case, it should already be a model.
         if not hasattr(pretrained_model, "forward"):
             raise ValueError(
                 f"Pretrained model loading returned {type(pretrained_model)}, expected a model with forward() method"
