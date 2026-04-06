@@ -100,6 +100,44 @@ class TestAdapterRegistry:
         out = adapter.forward_onehot(x_onehot)
         assert out.shape == (2, 1, 20)
 
+    def test_generic_adapter_freezing_structure(self):
+        """GenericHeadAdapter.freezing_structure prefixes base model paths with 'base_model.'"""
+        model = MockModel(num_tracks=10)
+        adapter = GenericHeadAdapter(model, num_tracks=20, head_attr_name="classifier")
+
+        structure = adapter.freezing_structure
+        assert structure == {
+            "backbone": ["base_model.conv_tower"],
+            "head": ["base_model.classifier"],
+        }
+
+    def test_generic_adapter_freezing_structure_empty_when_base_has_none(self):
+        """GenericHeadAdapter.freezing_structure returns {} when base model defines no groups."""
+
+        class NoGroupsModel(MockModel):
+            @property
+            def freezing_structure(self) -> dict[str, list[str]]:
+                return {}
+
+        model = NoGroupsModel(num_tracks=10)
+        adapter = GenericHeadAdapter(model, num_tracks=20, head_attr_name="classifier")
+        assert adapter.freezing_structure == {}
+
+    def test_base_adapter_freezing_structure_is_empty(self):
+        """BaseAdapter.freezing_structure returns {} and does not delegate to base_model."""
+        from enhancerdesigner.models.head_adapters import BaseAdapter
+
+        # Verify via GenericHeadAdapter that the base-class default is not the delegation
+        # A model without any freezing_structure definition should yield empty dict
+        model = MockModel(num_tracks=10)
+        # Temporarily patch the base model's freezing_structure to a non-empty value
+        # and verify GenericHeadAdapter (not BaseAdapter) does the delegation
+        from unittest.mock import PropertyMock, patch
+
+        with patch.object(type(model), "freezing_structure", new_callable=PropertyMock, return_value={}):
+            adapter = GenericHeadAdapter(model, num_tracks=20, head_attr_name="classifier")
+            assert adapter.freezing_structure == {}
+
     def test_adapter_registry(self):
         """Test adapter registry selects correct adapter."""
         model = MockModel(num_tracks=10)

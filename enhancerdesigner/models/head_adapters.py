@@ -92,14 +92,15 @@ class BaseAdapter(ABC, nn.Module):
 
     @property
     def freezing_structure(self) -> dict[str, list[str]]:
-        """Delegate to base model's freezing structure with adjusted paths."""
-        if hasattr(self.base_model, "freezing_structure"):
-            # Adjust paths to account for base_model wrapper
-            base_structure = self.base_model.freezing_structure
-            adjusted = {}
-            for group, patterns in base_structure.items():
-                adjusted[group] = [f"base_model.{p}" for p in patterns]
-            return adjusted
+        """
+        Named groups of modules for selective freezing.
+
+        Default implementation returns an empty dict.
+        Concrete adapters should override this to expose their specific module paths.
+        """
+        # Not abstract: mirrors BaseModel.freezing_structure, which is also a concrete {} default.
+        # Making this abstract would impose a stricter contract on adapters than on the models
+        # they wrap. "No groups defined" is a valid state handled gracefully by the freezing utils.
         return {}
 
 
@@ -404,6 +405,7 @@ class GenericHeadAdapter(BaseAdapter):
                            Default "classifier", can also be "head", "final_conv", etc.
         """
         super().__init__(model, num_tracks)
+        self._head_attr_name = head_attr_name
 
         # Try to find and replace the final layer
         if not hasattr(model, head_attr_name):
@@ -465,6 +467,17 @@ class GenericHeadAdapter(BaseAdapter):
     def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
         """Forward pass delegates to base model."""
         return self.base_model.forward_onehot(x, species=species)
+
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Freezing structure for GenericHeadAdapter.
+
+        Delegates to the wrapped base model's freezing_structure and prefixes all
+        paths with "base_model." to account for the adapter wrapper.
+        """
+        base_structure = self.base_model.freezing_structure
+        return {group: [f"base_model.{p}" for p in patterns] for group, patterns in base_structure.items()}
 
 
 # Adapter Registry
