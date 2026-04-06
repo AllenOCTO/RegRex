@@ -1,12 +1,17 @@
 """
-Tests for load_enformer_from_lightning_checkpoint metadata propagation.
+Tests for checkpoint loading utilities.
 
-Verifies that target_names and model spec attributes are correctly
-propagated from Lightning modules to the returned models, especially
-for finetuned models where the inner model is a HeadAdapterWrapper
-that doesn't natively carry these attributes.
+Covers:
+- load_enformer_from_lightning_checkpoint: metadata propagation for the
+  Enformer-specific loader.
+- load_model_from_lightning_checkpoint: routing logic for the unified loader,
+  including new-style finetuning checkpoints (finetuning_config present, empty
+  model_config), training-from-scratch checkpoints (_target_ in model_config),
+  and the error path (empty model_config, no finetuning_config).
+- load_model_from_checkpoint: delegation and validation for the universal entry point.
 """
 
+import pytest
 from unittest.mock import MagicMock, patch
 
 import torch
@@ -217,3 +222,226 @@ class TestCheckpointMetadataPropagation:
 
         # Should keep the existing custom value
         assert model.input_length == 131_072
+
+
+# ---------------------------------------------------------------------------
+# Tests for load_model_from_lightning_checkpoint (unified checkpoint loader)
+# ---------------------------------------------------------------------------
+
+
+class TestLoadModelFromLightningCheckpoint:
+    """Routing and error-handling tests for the unified checkpoint loader."""
+
+    def _save_checkpoint(self, path, hyper_parameters):
+        torch.save({"hyper_parameters": hyper_parameters, "state_dict": {}}, path)
+
+    def _make_fake_module(self, target_names):
+        fake_model = MagicMock()
+        fake_model.target_names = target_names
+        fake_module = MagicMock()
+        fake_module.model = fake_model
+        return fake_module, fake_model
+
+    # ------------------------------------------------------------------
+    # Happy paths
+    # ------------------------------------------------------------------
+
+    def test_training_from_scratch_loads_via_base_lightning_module(self, tmp_path):
+        """Checkpoint with _target_ in model_config should load via BaseLightningModule."""
+        ckpt_path = tmp_path / "train.ckpt"
+        hyper_params = {
+            "mode": "single-species",
+            "species": "human",
+            "target_names": ["t1", "t2"],
+            "model_config": {"_target_": "enhancerdesigner.models.dilated_cnn.DilatedCNN"},
+            "finetuning_config": None,
+        }
+        self._save_checkpoint(ckpt_path, hyper_params)
+        fake_module, fake_model = self._make_fake_module(["t1", "t2"])
+
+        with patch(
+            "enhancerdesigner.models.lightning_module.BaseLightningModule",
+            return_value=fake_module,
+        ):
+            from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
+
+            model = load_model_from_lightning_checkpoint(ckpt_path)
+
+        assert model is fake_model
+        fake_module.load_state_dict.assert_called_once_with({})
+        fake_model.eval.assert_called_once()
+
+    def test_unified_finetuning_checkpoint_loads_without_error(self, tmp_path):
+        """New-style finetuning checkpoint (finetuning_config set, model_config empty) succeeds."""
+        ckpt_path = tmp_path / "finetune.ckpt"
+        hyper_params = {
+            "mode": "single-species",
+            "species": "human",
+            "target_names": ["t1", "t2"],
+            "model_config": {},  # empty — no _target_
+            "finetuning_config": {
+                "pretrained_model": {"_target_": "some.loader"},
+                "adapter": {"model_type": "enformer"},
+                "freezing": {},
+            },
+        }
+        self._save_checkpoint(ckpt_path, hyper_params)
+        fake_module, fake_model = self._make_fake_module(["t1", "t2"])
+
+        with patch(
+            "enhancerdesigner.models.lightning_module.BaseLightningModule",
+            return_value=fake_module,
+        ):
+            from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
+
+            model = load_model_from_lightning_checkpoint(ckpt_path)
+
+        assert model is fake_model
+        fake_module.load_state_dict.assert_called_once_with({})
+        fake_model.eval.assert_called_once()
+
+    def test_old_style_finetuned_checkpoint_uses_enformer_finetuning_module(self, tmp_path):
+        """Old-style checkpoint (pretrained_model_name in model_config) routes to EnformerFinetuningModule."""
+        ckpt_path = tmp_path / "old_finetune.ckpt"
+        hyper_params = {
+            "mode": "single-species",
+            "species": "human",
+            "target_names": ["t1", "t2"],
+            "model_config": {"pretrained_model_name": "EleutherAI/enformer-official-rough"},
+        }
+        self._save_checkpoint(ckpt_path, hyper_params)
+        fake_module, fake_model = self._make_fake_module(["t1", "t2"])
+
+        with patch(
+            "enhancerdesigner.models.lightning_enformer_finetune.EnformerFinetuningModule",
+            return_value=fake_module,
+        ):
+            from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
+
+            model = load_model_from_lightning_checkpoint(ckpt_path)
+
+        assert model is fake_model
+        fake_module.load_state_dict.assert_called_once_with({})
+        fake_model.eval.assert_called_once()
+
+    def test_model_overrides_are_applied_to_loaded_model(self, tmp_path):
+        """model_overrides kwargs should be set as attributes on the returned model."""
+        ckpt_path = tmp_path / "train.ckpt"
+        hyper_params = {
+            "mode": "single-species",
+            "species": "human",
+            "target_names": ["t1"],
+            "model_config": {"_target_": "some.Factory"},
+            "finetuning_config": None,
+        }
+        self._save_checkpoint(ckpt_path, hyper_params)
+
+        fake_model = MagicMock(spec=["target_names", "eval", "load_state_dict", "input_length"])
+        fake_model.target_names = ["t1"]
+        fake_module = MagicMock()
+        fake_module.model = fake_model
+
+        with patch(
+            "enhancerdesigner.models.lightning_module.BaseLightningModule",
+            return_value=fake_module,
+        ):
+            from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
+
+            load_model_from_lightning_checkpoint(ckpt_path, input_length=196_608)
+
+        assert fake_model.input_length == 196_608
+
+    # ------------------------------------------------------------------
+    # Error paths
+    # ------------------------------------------------------------------
+
+    def test_missing_checkpoint_file_raises_file_not_found(self, tmp_path):
+        """Non-existent checkpoint path should raise FileNotFoundError."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
+
+        with pytest.raises(FileNotFoundError, match="Checkpoint not found"):
+            load_model_from_lightning_checkpoint(tmp_path / "nonexistent.ckpt")
+
+    def test_empty_model_config_and_no_finetuning_config_raises_value_error(self, tmp_path):
+        """Checkpoint with empty model_config and no finetuning_config must raise ValueError."""
+        ckpt_path = tmp_path / "broken.ckpt"
+        hyper_params = {
+            "mode": "single-species",
+            "species": "human",
+            "target_names": ["t1"],
+            "model_config": {},  # no _target_
+            "finetuning_config": None,  # no finetuning either
+        }
+        self._save_checkpoint(ckpt_path, hyper_params)
+
+        with patch("enhancerdesigner.models.lightning_module.BaseLightningModule"):
+            from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
+
+            with pytest.raises(ValueError, match="_target_"):
+                load_model_from_lightning_checkpoint(ckpt_path)
+
+
+# ---------------------------------------------------------------------------
+# Tests for load_model_from_checkpoint (universal entry point)
+# ---------------------------------------------------------------------------
+
+
+class TestLoadModelFromCheckpoint:
+    """Delegation and validation tests for load_model_from_checkpoint."""
+
+    def test_lightning_source_delegates_to_lightning_loader(self, tmp_path):
+        """source='lightning' should call load_model_from_lightning_checkpoint."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_checkpoint
+
+        fake_model = MagicMock()
+        with patch(
+            "enhancerdesigner.models.checkpoint_utils.load_model_from_lightning_checkpoint",
+            return_value=fake_model,
+        ) as mock_loader:
+            result = load_model_from_checkpoint(
+                checkpoint_path=tmp_path / "ckpt.ckpt",
+                source="lightning",
+                map_location="cpu",
+            )
+
+        mock_loader.assert_called_once_with(tmp_path / "ckpt.ckpt", map_location="cpu")
+        assert result is fake_model
+
+    def test_huggingface_source_delegates_to_pretrained_loader(self):
+        """source='huggingface' should call load_model_from_pretrained."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_checkpoint
+
+        fake_model = MagicMock()
+        with patch(
+            "enhancerdesigner.models.checkpoint_utils.load_model_from_pretrained",
+            return_value=fake_model,
+        ) as mock_loader:
+            result = load_model_from_checkpoint(
+                model_name="EleutherAI/enformer-official-rough",
+                source="huggingface",
+            )
+
+        mock_loader.assert_called_once_with("EleutherAI/enformer-official-rough", source="huggingface")
+        assert result is fake_model
+
+    def test_lightning_source_without_checkpoint_path_raises(self):
+        """source='lightning' without checkpoint_path should raise ValueError."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_checkpoint
+
+        with pytest.raises(ValueError, match="checkpoint_path"):
+            load_model_from_checkpoint(source="lightning")
+
+    def test_huggingface_source_without_model_name_raises(self):
+        """source='huggingface' without model_name should raise ValueError."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_checkpoint
+
+        with pytest.raises(ValueError, match="model_name"):
+            load_model_from_checkpoint(source="huggingface")
+
+    def test_unknown_source_raises(self):
+        """Unrecognised source string should raise ValueError."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_checkpoint
+
+        with pytest.raises(ValueError, match="Unknown source"):
+            load_model_from_checkpoint(source="s3")
+
