@@ -69,6 +69,7 @@ repos:
         language: python
         types: [jupyter]
 
+
 # Configuration
 ci:
   autoupdate_schedule: monthly

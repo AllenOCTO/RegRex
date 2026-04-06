@@ -11,13 +11,13 @@
 #
 # You can override track_targets on the command line to design for any
 # combination of Enformer's 5313 human output tracks:
-#   "++generator.target_configs.track_targets={DNASE\:K562__ENCFF413AHU: 4.0}"
+#   "++generator.target_configs.track_targets={DNASE_HepG2__ENCFF136DBS: 4.0}"
 
 _target_: enhancerdesigner.generating.generator.LedidiGenerator
 target_configs:
   track_targets:
-    "DNASE:HepG2__ENCFF136DBS": 4.0    # maximize DNASE in HepG2
-    "DNASE:HCT116__ENCFF169PCK": 0.0   # minimize DNASE in HCT116
+    "DNASE_HepG2__ENCFF136DBS": 4.0    # maximize DNASE in HepG2
+    "DNASE_K562__ENCFF971AHO": 0.0   # minimize DNASE in K562
 
   sparsity_mode: "ignore"  # ignore — don't optimize tracks not listed above
   fuzzy_match: false
@@ -33,12 +33,14 @@ ledidi_params:
   tau: 1.0
   l: 0              # input loss weight (0 = focus entirely on output loss)
   batch_size: 4
-  max_iter: 2000
-  early_stopping_iter: 500
+  max_iter: 100
+  early_stopping_iter: 10
   min_improvement: 1e-4
   lr: 0.1
-  report_iter: 50
-  input_mask: null
+  report_iter: 10
+  input_mask: null         # freeze specific positions from editing; accepts:
+                           #   - a list of indices: [0, 1, 2, 500, 501]
+                           #   - ranges (inclusive): {ranges: [[0, 100], [900, 1023]]}
   initial_weights: null
   eps: 1e-4
   verbose: true

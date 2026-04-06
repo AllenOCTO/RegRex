@@ -3,6 +3,7 @@ Multi-mode datasets for single and multi-species Enformer training.
 """
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -514,13 +515,8 @@ class MultiSpecieRandomDataset(Dataset):
         """Length is samples_per_specie (not total across all species)."""
         return self.samples_per_specie
 
-    def __getitem__(self, idx):
-        """
-        Returns bundled batch: one sample from each species.
-
-        Returns:
-            dict: {specie1: {seq, target, ...}, specie2: {...}, ...}
-        """
+    def __getitem__(self, idx) -> dict[str, dict[str, Any]]:
+        """Return bundled batch: one sample from each species."""
         if idx >= self.samples_per_specie:
             # Refresh indices if we've exhausted the epoch
             self._refresh_indices()

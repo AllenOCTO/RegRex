@@ -16,7 +16,7 @@ defaults:
 
 seed: 2301
 
-# Lower learning rate for finetuning (compared to 3e-4 for training from scratch)
+# Default finetuning learning rate
 learning_rate: 1e-4
 
 matmul_precision:

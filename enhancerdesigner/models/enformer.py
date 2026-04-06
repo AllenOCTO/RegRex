@@ -1,13 +1,18 @@
 """Enformer wrapper for single-species training (Mode 1)."""
 
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
+import pandas as pd
 import torch
 import torch.nn as nn
 from enformer_pytorch import Enformer
 
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
+
+if TYPE_CHECKING:
+    from enformer_pytorch.finetune import HeadAdapterWrapper
 
 logger = setup_logger(__name__)
 
@@ -20,47 +25,46 @@ ENFORMER_DEFAULT_OUTPUT_BINS: int = 896
 ENFORMER_DEFAULT_DIM: int = 1536
 
 
-def load_pretrained_target_names(filepath: str | Path) -> list[str]:
-    """
-    Load target names from tab-separated file.
+def load_pretrained_target_names(
+    filepath: str | Path,
+    columns: list[str] | None = None,
+) -> list[str]:
+    """Load target names from a tab-separated targets file.
 
-    Args:
-        filepath: Path to targets file (e.g., targets_human.txt)
+    Each target name is built by joining the requested *columns* with ``"__"``
+    after replacing spaces and colons with underscores.
 
-    Returns:
-        List of target descriptions
+    Parameters
+    ----------
+    filepath
+        Path to a TSV targets file (e.g. ``targets_human.txt``).
+    columns
+        Column names to combine into the target name.  Defaults to
+        ``["description", "identifier"]``.
+
+    Returns
+    -------
+    list[str]
+        One target name per row.
     """
+    if columns is None:
+        columns = ["description", "identifier"]
+
     filepath = Path(filepath)
+    df = pd.read_csv(filepath, sep="\t")
 
-    with open(filepath) as f:
-        lines = f.readlines()
+    missing = [c for c in columns if c not in df.columns]
+    if missing:
+        msg = f"Required column(s) {missing} not found in targets file: {filepath}"
+        logger.error(msg)
+        raise ValueError(msg)
 
-    # Parse header to find description column
-    header = lines[0].strip().split("\t")
+    for col in columns:
+        df[col] = df[col].astype(str).str.replace(" ", "_").str.replace(":", "_")
 
-    # we need both columns cause description is NOT unique
-    cols = ["description", "identifier"]
-    for col in cols:
-        if col not in header:
-            msg = f"Required column '{col}' not found in targets file: {filepath}"
-            logger.error(msg)
-            raise ValueError(msg)
-
-    desc_idx = [header.index(col) for col in cols]
-
-    # Extract descriptions
-    descriptions = []
-    for line in lines[1:]:
-        fields = line.strip().split("\t")
-        if len(fields) > max(desc_idx):
-            track_id = fields[desc_idx[1]]
-            desc = fields[desc_idx[0]]
-            # replace spaces with underscores in desc to avoid issues with logging and file naming
-            desc = desc.replace(" ", "_")
-            descriptions.append(desc + "__" + track_id)
-
-    logger.debug(f"Loaded {len(descriptions)} target names from {filepath}")
-    return descriptions
+    target_names = df[columns].agg("__".join, axis=1).tolist()
+    logger.debug(f"Loaded {len(target_names)} target names from {filepath}")
+    return target_names
 
 
 class EnformerWrapper(BaseModel):
@@ -84,6 +88,20 @@ class EnformerWrapper(BaseModel):
         dim: int = ENFORMER_DEFAULT_DIM,
         **enformer_kwargs,
     ):
+        """Initialize Enformer wrapper.
+
+        Args:
+            output_heads: Mapping from species name to number of output tracks.
+            depth: Number of transformer layers.
+            heads: Number of attention heads.
+            dropout_rate: Dropout probability.
+            use_checkpointing: Enable gradient checkpointing to save memory.
+            input_length: Input sequence length in base pairs.
+            bin_size: Base pairs per output bin.
+            output_bins: Number of output bins.
+            dim: Model hidden dimension.
+            **enformer_kwargs (Any): Extra kwargs forwarded to ``Enformer.from_hparams``.
+        """
         super().__init__()
 
         self.output_heads = output_heads
@@ -104,7 +122,7 @@ class EnformerWrapper(BaseModel):
             **enformer_kwargs,
         )
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor | dict[str, torch.Tensor]:  # type: ignore[override]
         """
         Forward pass (training path).
 
@@ -114,13 +132,13 @@ class EnformerWrapper(BaseModel):
         before being passed to the upstream Enformer.
 
         Args:
-            x: Input sequence tensor.
+            x (torch.Tensor): Input sequence tensor.
                  - Integer-encoded: ``[B, L]`` with values in {0..4, -1}.
                  - One-hot: ``[B, L, 4]`` (channels-last).
 
         Returns:
-            Single-species: ``[B, T, F]`` tensor.
-            Multi-species: ``dict[species, [B, T, F]]``.
+            torch.Tensor | dict[str, torch.Tensor]: Single-species: ``[B, T, F]`` tensor.
+                Multi-species: ``dict[species, [B, T, F]]``.
         """
         # Convert integer-encoded input to one-hot
         if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
@@ -204,7 +222,7 @@ class EnformerWrapper(BaseModel):
         metadata: dict,
         species: str | None = None,
         extract_design: bool = True,
-    ) -> tuple[torch.Tensor, dict]:
+    ) -> tuple[torch.Tensor | dict[str, torch.Tensor], dict[str, Any]]:
         """
         Convenience method for inference on sequences with automatic signal extraction.
 
@@ -321,7 +339,7 @@ class EnformerWrapper(BaseModel):
         input_length: int = ENFORMER_DEFAULT_INPUT_LENGTH,
         bin_size: int = ENFORMER_DEFAULT_BIN_SIZE,
         output_bins: int = ENFORMER_DEFAULT_OUTPUT_BINS,
-    ):
+    ) -> "EnformerWrapper":
         """
         Load pretrained Enformer model with target names from HuggingFace.
 
@@ -335,7 +353,7 @@ class EnformerWrapper(BaseModel):
             output_bins: Number of output bins
 
         Returns:
-            EnformerWrapper instance with loaded pretrained weights
+            EnformerWrapper: Instance with loaded pretrained weights.
 
         Example:
             >>> wrapper = EnformerWrapper.from_pretrained()
@@ -351,8 +369,9 @@ class EnformerWrapper(BaseModel):
 
         # Determine targets directory
         if targets_dir is None:
-            # Assume it's in the repository structure: repo_root/data/
-            targets_dir = Path(__file__).parent.parent.parent / "data" / "enformer_targets"
+            from importlib.resources import files
+
+            targets_dir = Path(str(files("enhancerdesigner.data") / "enformer_targets"))
         else:
             targets_dir = Path(targets_dir)
 
@@ -394,7 +413,9 @@ class EnformerWrapper(BaseModel):
 
         return wrapper
 
-    def get_finetuning_wrapper(self, num_tracks: int = None, species: str = None, **adapter_kwargs):
+    def get_finetuning_wrapper(
+        self, num_tracks: int = None, species: str = None, **adapter_kwargs: Any
+    ) -> "HeadAdapterWrapper":
         """
         Wrap the Enformer model with HeadAdapterWrapper for fine-tuning.
 
@@ -414,7 +435,7 @@ class EnformerWrapper(BaseModel):
                 - output_activation: Activation function for output
 
         Returns:
-            HeadAdapterWrapper instance ready for fine-tuning
+            HeadAdapterWrapper: Instance ready for fine-tuning.
 
         Example:
             >>> wrapper = EnformerWrapper.from_pretrained()

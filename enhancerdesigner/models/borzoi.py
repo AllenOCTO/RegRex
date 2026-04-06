@@ -17,7 +17,7 @@ logger = setup_logger(__name__)
 # All call sites should prefer config-provided values over these.
 BORZOI_DEFAULT_INPUT_LENGTH: int = 524_288
 BORZOI_DEFAULT_BIN_SIZE: int = 32
-BORZOI_DEFAULT_OUTPUT_BINS: int = 16_384  # This is 524288 // 32, matching the original Borzoi architecture
+BORZOI_DEFAULT_OUTPUT_BINS: int = 16_384  # Uncropped: 524288 // 32. Pretrained models crop to 6144 via return_center_bins_only; from_pretrained reads the actual value.
 BORZOI_DEFAULT_DIM: int = 1536  # This is the default model dimension used in the original Borzoi architecture
 
 
@@ -44,6 +44,22 @@ class BorzoiWrapper(BaseModel):
         dim: int = BORZOI_DEFAULT_DIM,
         **borzoi_kwargs,
     ):
+        """Initialize Borzoi wrapper.
+
+        Args:
+            output_heads: Mapping from species name to number of output tracks.
+            depth: Number of transformer layers.
+            heads: Number of attention heads.
+            dropout_rate: Dropout probability.
+            attn_dropout: Attention-specific dropout probability.
+            pos_dropout: Positional encoding dropout probability.
+            use_checkpointing: Enable gradient checkpointing to save memory.
+            input_length: Input sequence length in base pairs.
+            bin_size: Base pairs per output bin.
+            output_bins: Number of output bins.
+            dim: Model hidden dimension.
+            **borzoi_kwargs: Extra kwargs forwarded to ``Borzoi.from_hparams``.
+        """
         super().__init__()
 
         self.output_heads = output_heads
@@ -335,8 +351,9 @@ class BorzoiWrapper(BaseModel):
 
         # Determine targets directory
         if targets_dir is None:
-            # Assume it's in the repository structure: repo_root/data/
-            targets_dir = Path(__file__).parent.parent.parent / "data" / "borzoi_targets"
+            from importlib.resources import files
+
+            targets_dir = Path(str(files("enhancerdesigner.data") / "borzoi_targets"))
         else:
             targets_dir = Path(targets_dir)
 
@@ -369,10 +386,24 @@ class BorzoiWrapper(BaseModel):
         wrapper.is_single_head = len(wrapper.output_heads) == 1
         wrapper._target_names = target_names
 
-        # Set architecture specs from config (or defaults)
+        # Resolve output_bins from the pretrained model's config when possible.
+        # The pretrained Borzoi may crop to fewer bins (e.g. 6144) via
+        # return_center_bins_only / bins_to_return; we must use the actual
+        # value so that predict_on_design computes correct bin indices.
+        actual_output_bins = output_bins
+        if hasattr(borzoi_model, "config"):
+            cfg = borzoi_model.config
+            if getattr(cfg, "return_center_bins_only", False) and hasattr(cfg, "bins_to_return"):
+                actual_output_bins = cfg.bins_to_return
+                if actual_output_bins != output_bins:
+                    logger.warning(
+                        f"Pretrained model crops to {actual_output_bins} center bins "
+                        f"(return_center_bins_only=True), overriding output_bins={output_bins}."
+                    )
+
         wrapper._input_length = input_length
         wrapper._bin_size = bin_size
-        wrapper._output_bins = output_bins
+        wrapper._output_bins = actual_output_bins
 
         logger.debug("Successfully loaded pretrained Borzoi")
         logger.debug(f"  Output heads: {list(wrapper.output_heads.keys())}")

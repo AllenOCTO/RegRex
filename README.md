@@ -1,422 +1,71 @@
-# enhancer designer
+# Enhancer Designer
 
 ![Tests](badges/tests.svg)  ![Coverage](badges/coverage.svg) [![Pre-commit checks](https://github.com/AllenOCTO/enhancer-designer/actions/workflows/style_and_format_checks.yaml/badge.svg)](https://github.com/AllenOCTO/enhancer-designer/actions/workflows/style_and_format_checks.yaml)
 
-Codebase for designing enhancer sequences and continuously improving models through experimental validation using a lab-in-the-loop approach.
+Modular framework for training sequence-to-function models (Enformer, Borzoi, DilatedCNN) and designing cell-type-specific enhancer sequences using gradient-based optimization.
 
-## Installing the environment
+> [!WARNING]
+> This project is in beta and under active development. Expect potential breaking changes between versions.
+> For reproducible work, pin to a specific commit or release.
 
-> [!NOTE]
-> Requires `uv` package manager. Install from [uv documentation](https://docs.astral.sh/uv/).
+**[Documentation](https://reimagined-lamp-kznyv6q.pages.github.io/)** · **[Contributing](CONTRIBUTING.md)**
 
-**Quick install on Unix:**
+## Quick start
 
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
-
-**Clone repository:**
+Requires [uv](https://docs.astral.sh/uv/). Install with `curl -LsSf https://astral.sh/uv/install.sh | sh`.
 
 ```bash
 git clone git@github.com:AllenOCTO/enhancer-designer.git
-# or with https
-# git clone https://github.com/AllenOCTO/enhancer-designer.git
 cd enhancer-designer
-```
-
-### Install dependencies
-
-**Basic installation (core dependencies only):**
-
-```bash
 uv sync
 ```
 
-**With development tools:**
+| Workflow | Command |
+|---|---|
+| Train | `uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5 name=quick_train` |
+| Fine-tune | `uv run python enhancerdesigner/finetune.py data=your_data trainer.max_epochs=10 name=finetuned` |
+| Inference | `uv run python enhancerdesigner/inference.py model=enformer_pretrained data.file_path=seqs.tsv tasks=[embeddings] name=infer` |
+| Generate | `uv run python enhancerdesigner/generate.py generator=ledidi_example model=enformer_pretrained loss@generator.ledidi_params.output_loss=poisson name=gen` |
 
-```bash
-uv sync --group dev
-```
+All commands accept [Hydra overrides](https://hydra.cc/docs/advanced/override_grammar/basic/). Configs live in `conf/`.
 
-**With Jupyter notebook support:**
-
-```bash
-uv sync --group notebooks
-```
-
-**With both dev and notebooks:**
-
-```bash
-uv sync --group dev --group notebooks
-# Shorthand (installs all groups except flash-attn):
-uv sync --all-groups --no-group flash-attn
-```
-
-> [!IMPORTANT]
-> Only use `--all-groups` with the `-no-group flash-attn` flag at this stage. Simple `--all-groups` will try to build `flash-attn` with build isolation, which will fail. See the flash-attn section below if you need it.
-
-### Optional: Installing flash-attn for Borzoi
-
-If you want to use `borzoi-pytorch` with flash attention support, you'll need to install `flash-attn`. This requires special handling due to build dependencies.
-
-> [!WARNING]
-> Flash-attn has complex build requirements and needs PyTorch to be installed first. Follow these steps exactly:
-
-**Step 1:** Install all dependencies except flash-attn:
-
-```bash
-uv sync --no-group flash-attn
-```
-
-**Step 2:** Install flash-attn without build isolation (so it can find PyTorch):
-
-```bash
-uv sync --all-groups --no-build-isolation
-```
-
-> [!TIP]
-> The `--no-build-isolation` flag allows flash-attn to use the already-installed PyTorch during its build process.
-
-### Verify installation
-
-```bash
-# Test basic imports
-uv run python -c "import torch; import enhancerdesigner; print('✓ Installation successful')"
-
-# If you installed notebooks group:
-uv run ipython --version
-```
-
-## Development
-
-### Pre-commit hooks
-
-Pre-commit hooks automatically format code and run checks before commits to keep the codebase clean.
-
-**Setup:**
-
-```bash
-uv sync --group dev
-uv run pre-commit install
-```
-
-> [!NOTE]
-> Hooks run automatically on commit and use the ruff configuration from `pyproject.toml`.
-
-**What gets checked:**
-
-- **Ruff** - Code formatting and linting with auto-fix
-- **File hygiene** - Trailing whitespace, end-of-file fixers, YAML validation
-- **Lock file sync** - Ensures `uv.lock` matches `pyproject.toml`
-- **Markdown linting** - Consistent markdown formatting
-
-**Manual commands:**
-
-```bash
-# Run on all files
-uv run pre-commit run --all-files
-
-# Run on specific files
-uv run pre-commit run --files path/to/file.py
-
-# Update hook versions
-uv run pre-commit autoupdate
-```
-
-> [!TIP]
-> Mypy type checking is run as a workflow in CI, but you can also run it locally with `uv run mypy .` in case there are type errors that pre-commit doesn't catch.
-
-## Preparing the data
-
-Prepare ML-ready zarr datasets from raw genomic data.
-
-**Required inputs:**
-
-- Fasta files (genome sequences)
-- BED files (genomic regions of interest)
-- BigWig files (signal tracks)
-
-**Instructions:**
-
-- [Single-species datasets](./docs/data_prep/single-species.md)
-- [Multi-species datasets](./docs/data_prep/multi-species.md)
-
-## Training a model
-
-### Available Models
-
-The repository supports two model architectures:
-
-- **Enformer** (default): Transformer-based model for genomic sequence prediction
-- **DilatedCNN**: Dilated convolutional neural network for efficient sequence modeling
-
-### Model Zoo
-
-Pre-trained and fine-tuned models can be loaded with a single call:
+## Model zoo
 
 ```python
 from enhancerdesigner.models import load_model, list_models
 
-# See all available models
-list_models()
+list_models()  # see all available models
+model = load_model("enformer-pretrained")
 ```
 
 | Name | Architecture | Description |
 |---|---|---|
-| `enformer-pretrained` | Enformer | Pretrained Enformer from [DeepMind](https://doi.org/10.1038/s41592-021-01252-x), 5313 human + 1643 mouse tracks |
-| `borzoi-pretrained` | Borzoi | Pretrained Borzoi replicate 0 from [Calico](https://doi.org/10.1038/s41588-024-02053-6), 7611 human + 2609 mouse tracks. Replicates 1-3 also available as `borzoi-pretrained-{1,2,3}` |
-| `BG-human-enformer` | Enformer | Enformer retrained on human Basal Ganglia data |
-| `BG-human-dilatedCNN` | DilatedCNN | Dilated CNN trained on human Basal Ganglia data |
-| `BG-macaque-dilatedCNN` | DilatedCNN | Dilated CNN trained on macaque Basal Ganglia data |
+| `enformer-pretrained` | Enformer | Pretrained from [DeepMind](https://doi.org/10.1038/s41592-021-01252-x), 5313 human + 1643 mouse tracks |
+| `borzoi-pretrained` | Borzoi | Pretrained replicate 0 from [Calico](https://doi.org/10.1038/s41588-024-02053-6), 7611 human + 2609 mouse tracks |
+| `BG-human-enformer` | Enformer | Retrained on human Basal Ganglia data |
+| `BG-human-dilatedCNN` | DilatedCNN | Trained on human Basal Ganglia data |
+| `BG-macaque-dilatedCNN` | DilatedCNN | Trained on macaque Basal Ganglia data |
 
-**Load any model by name:**
+Checkpoints are cached in `~/.cache/enhancerdesigner/model_zoo/` (S3) or `~/.cache/huggingface/` (HuggingFace).
 
-```python
-# Pretrained Enformer (downloads from HuggingFace, cached in ~/.cache/huggingface/)
-model = load_model("enformer-pretrained")
+## Documentation
 
-# Pretrained Borzoi (downloads from HuggingFace, cached in ~/.cache/huggingface/)
-model = load_model("borzoi-pretrained")
+Full documentation: **[reimagined-lamp-kznyv6q.pages.github.io](https://reimagined-lamp-kznyv6q.pages.github.io/)**
 
-# Fine-tuned Enformer (downloads from S3, cached in ~/.cache/enhancerdesigner/model_zoo/)
-model = load_model("BG-human-enformer")
+- [Installation](https://reimagined-lamp-kznyv6q.pages.github.io/getting-started/installation/) — detailed setup including flash-attn and optional dependencies
+- [Training guide](https://reimagined-lamp-kznyv6q.pages.github.io/guides/training/) — training models from scratch
+- [Fine-tuning guide](https://reimagined-lamp-kznyv6q.pages.github.io/guides/finetuning/) — adapting pretrained models
+- [Generation guide](https://reimagined-lamp-kznyv6q.pages.github.io/guides/generation/) — designing synthetic enhancers with Ledidi
+- [Data preparation](https://reimagined-lamp-kznyv6q.pages.github.io/guides/data-preparation/overview/) — building zarr datasets from genomic data
+- [API reference](https://reimagined-lamp-kznyv6q.pages.github.io/api/) — auto-generated from source docstrings
+- [Development](https://reimagined-lamp-kznyv6q.pages.github.io/contributing/development/) — setup, testing, code style, adding models
 
-# Dilated CNN variant
-model = load_model("BG-human-dilatedCNN")
-```
-
-Checkpoints hosted on S3 are downloaded once and cached locally in `~/.cache/enhancerdesigner/model_zoo/`.
-
-### Quick Start
-
-Quick test with the toy dataset (Enformer):
+## Development
 
 ```bash
-uv run python enhancerdesigner/train.py \
-    model=enformer \
-    data=single_species_toy \
-    trainer.max_epochs=5 \
-    scheduler=linear_warmup_linear_decay \
-    name=single-species_fast_test
+uv sync --group dev
+uv run pre-commit install
+uv run pytest
 ```
 
-Train with DilatedCNN:
-
-```bash
-uv run python enhancerdesigner/train.py \
-    model=dilated_cnn \
-    data=single_species_toy \
-    trainer.max_epochs=5 \
-    scheduler=linear_warmup_linear_decay \
-    name=dilated-cnn_test
-```
-
-`lightning` automatically selects available GPUs. To specify the number of GPUs use the `trainer.devices=N` overwrite.
-
-## Fine-tuning a pretrained model
-
-The repository includes a dedicated finetuning module that adapts pretrained models (Enformer, Borzoi) to your custom datasets. This is faster and often more effective than training from scratch, especially with limited data.
-
-Finetuning follows a three-step process configured in `conf/config_finetune.yaml`:
-
-1. **Load** a pretrained model (from HuggingFace or a Lightning checkpoint)
-2. **Adapt** the output head to match yours target tracks
-3. **Freeze** selected parameter groups so only the relevant layers are updated
-
-### Basic usage
-
-```bash
-uv run python enhancerdesigner/finetune.py \
-    data=your_data_config \
-    trainer.max_epochs=10 \
-    name=finetuned_enformer
-```
-
-### Key configuration options
-
-All finetuning options live under the `finetuning:` key in `conf/config_finetune.yaml`:
-
-| Key | Description | Default |
-|---|---|---|
-| `finetuning.pretrained_model.model_name` | HuggingFace model identifier | `EleutherAI/enformer-official-rough` |
-| `finetuning.pretrained_model.source` | Source for loading (`huggingface`) | `huggingface` |
-| `finetuning.adapter.model_type` | Adapter type: `enformer` or `borzoi` | `enformer` |
-| `finetuning.adapter.post_transformer_embed` | Use embeddings after the transformer block instead of after final pointwise layers | `false` |
-| `finetuning.freezing.unfreeze_groups` | Parameter groups to keep trainable (rest are frozen) | `[head]` |
-| `finetuning.freezing.freeze_groups` | Parameter groups to freeze (rest stay trainable) | — |
-| `learning_rate` | Learning rate (lower than the `3e-4` used for training from scratch) | `1e-4` |
-
-Both Enformer and Borzoi define the same named groups for freezing:
-
-| Group | Description |
-|---|---|
-| `head` | Output prediction head |
-| `transformer` | Transformer layers |
-| `conv_tower` | Convolutional tower |
-| `backbone` | Entire model (all of the above) |
-
-### Example: Fine-tune Enformer, head-only
-
-Freeze the entire pretrained backbone and only train the new output head (default behaviour):
-
-```bash
-uv run python enhancerdesigner/finetune.py \
-    data=your_data_config \
-    trainer.max_epochs=10 \
-    name=enformer_head_only
-```
-
-### Example: Fine-tune with more layers unfrozen
-
-Keep the transformer and head trainable while freezing only the convolutional tower:
-
-```bash
-uv run python enhancerdesigner/finetune.py \
-    data=your_data_config \
-    "finetuning.freezing.freeze_groups=[conv_tower]" \
-    learning_rate=5e-5 \
-    trainer.max_epochs=15 \
-    trainer.devices=2 \
-    name=enformer_partial_finetune
-```
-
-### Example: Fine-tune Borzoi
-
-```bash
-uv run python enhancerdesigner/finetune.py \
-    data=your_data_config \
-    "finetuning.pretrained_model.model_name=johahi/borzoi-replicate-0" \
-    "finetuning.adapter.model_type=borzoi" \
-    trainer.max_epochs=10 \
-    name=borzoi_finetuned
-```
-
-### Loading from a Lightning checkpoint
-
-To continue finetuning from a previously saved checkpoint, replace `pretrained_model`:
-
-```yaml
-# In conf/config_finetune.yaml or as Hydra overrides
-finetuning:
-  pretrained_model:
-    _target_: enhancerdesigner.models.checkpoint_utils.load_model_from_lightning_checkpoint
-    checkpoint_path: /path/to/checkpoint.ckpt
-```
-
-### Training on Beaker
-
-Example Beaker experiment configs are in `beaker/experiments/`. Notes on which beaker image to use or how to special one are in `beaker/image/README.md`.
-
-To run training on Beaker, you’ll need to clone the repository inside the container. A read-only token for the repo is stored as the `ED_GITHUB_TOKEN` secret in the `ai2/EnhancerDesigner` workspace.
-
-Read it using the CLI:
-
-```bash
-beaker secret read ED_GITHUB_TOKEN --workspace ai2/EnhancerDesigner
-```
-
-Or set it in your experiment YAML:
-
-```yaml
-envVars:
-  - name: GITHUB_TOKEN
-    secret: ED_GITHUB_TOKEN
-```
-
-Inside the container, access it via `os.environ` in Python or `$GITHUB_TOKEN` in bash.
-For example, to clone the repository:
-
-```bash
-git clone "https://${GITHUB_TOKEN}@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer
-```
-
-More details on Beaker secrets: [concept/secrets @ Beaker docs](https://beaker-docs.apps.allenai.org/concept/secrets.html)
-
-The code also uses wandb for experiment tracking.
-Set the `WANDB_API_KEY` secret in the workspace if you want to log runs.
-You can force re-login before training:
-
-```bash
-uv run wandb login --relogin ${WANDB_API_KEY}
-```
-
-## Tutorials
-
-> [!NOTE]
-> Tutorials are in development. They live in the `tutorials/` directory as Python scripts and are converted to Jupyter notebooks with [jupytext](https://jupytext.readthedocs.io/).
-> Requires the `notebooks` dependency group: `uv sync --group notebooks`.
-
-Tutorials are authored as `.py` scripts to simplify reviewing diffs in git. To convert a script to a notebook:
-
-```bash
-uv run jupytext --to notebook tutorials/dilated_cnn_inference.py
-```
-
-Changes made directly in a `.ipynb` can be synced back to the script:
-
-```bash
-uv run jupytext --to py:percent tutorials/dilated_cnn_inference.ipynb
-```
-
-## Generating sequences
-
-Design synthetic regulatory sequences using [Ledidi](https://github.com/jmschrei/ledidi) gradient-based optimization with a pretrained Enformer model as the oracle.
-
-### Quick start
-
-Design a 256 bp sequence that maximizes DNASE accessibility in HepG2 while minimizing it in HCT116, using the example config:
-
-```bash
-uv run python enhancerdesigner/generate.py \
-    generator=ledidi_example \
-    model=enformer_pretrained \
-    loss@generator.ledidi_params.output_loss=poisson \
-    name=example_generation
-```
-
-### How it works
-
-1. A random 256 bp DNA sequence is generated (configurable via `data=generate/random`).
-2. The sequence is padded to Enformer's 196 608 bp input length and fed through the pretrained model.
-3. Ledidi optimizes the sequence to push selected track predictions toward target values (high = 4.0, low = 0.0 in the example).
-4. Designed sequences and optimization history are saved under `hydraruns/<name>/`.
-
-### Choosing target tracks
-
-The example config (`conf/generator/ledidi_example.yaml`) targets two DNASE tracks. Override `track_targets` on the command line to design for any of Enformer's 5 313 human output tracks:
-
-```bash
-uv run python enhancerdesigner/generate.py \
-    generator=ledidi_example \
-    model=enformer_pretrained \
-    loss@generator.ledidi_params.output_loss=poisson \
-    "++generator.target_config.track_targets={DNASE\:K562__ENCFF413AHU: 4.0, DNASE\:GM12878__ENCFF915DFR: 0.0}" \
-    name=k562_high_gm12878_low
-```
-
-Tracks not listed in `track_targets` are ignored during optimization (`sparsity_mode: ignore`).
-
-### Key parameters
-
-| Parameter | Description | Default |
-|---|---|---|
-| `generator.ledidi_params.max_iter` | Maximum optimization steps | 2000 |
-| `generator.ledidi_params.lr` | Learning rate | 0.1 |
-| `generator.ledidi_params.n_samples` | Sequences sampled per repeat | 10 |
-| `generator.ledidi_params.batch_size` | Batch size for optimization | 4 |
-| `generator.ledidi_params.early_stopping_iter` | Stop if no improvement for N steps | 500 |
-| `generator.target_config.reduce` | How to reduce across output bins | mean |
-| `generator.target_config.padding_mode` | Padding for short sequences | random |
-
-### Using a custom model
-
-To generate with a finetuned or retrained model, switch the model config:
-
-```bash
-uv run python enhancerdesigner/generate.py \
-    generator=ledidi_example \
-    model=enformer_from_checkpoint \
-    model.checkpoint_path=/path/to/checkpoint.ckpt \
-    loss@generator.ledidi_params.output_loss=poisson \
-    name=custom_model_generation
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md) for commit conventions, PR guidelines, and how to contribute.
