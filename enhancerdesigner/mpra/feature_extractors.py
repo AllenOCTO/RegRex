@@ -3,7 +3,8 @@ from einops.layers.torch import Rearrange
 
 from borzoi_pytorch import Borzoi
 from enformer_pytorch import from_pretrained
-
+from alphagenome_pytorch import AlphaGenome
+from huggingface_hub import hf_hub_download # for AlphaGenome download
 
 def get_feature_extractor(name: str, **kwargs) -> nn.Module:
     """
@@ -21,7 +22,7 @@ def get_feature_extractor(name: str, **kwargs) -> nn.Module:
     ``"borzoi"``
         johahi/borzoi-replicate-0 — conv_dna + res_tower + unet1, output_dim=config.dim (1536 for johahi/borzoi-replicate-0)
     ``"alphagenome"``
-        gtca/alphagenome_pytorch — not yet implemented
+        gtca/alphagenome_pytorch — encoder (dna_embedder + down_blocks), output_dim=1536
     """
     if name == "enformer":
         enformer = from_pretrained('EleutherAI/enformer-official-rough')
@@ -58,7 +59,40 @@ def get_feature_extractor(name: str, **kwargs) -> nn.Module:
 
         feature_extractor = borzoi_conv
     elif name == "alphagenome":
-        raise NotImplementedError("AlphaGenome feature extractor not yet implemented")
+        # Download weights from HuggingFace - from_pretrained expects a local path
+        weights_path = hf_hub_download(
+            repo_id='gtca/alphagenome_pytorch',
+            filename='model_all_folds.safetensors',)
+        alphagenome = AlphaGenome.from_pretrained(weights_path, device='cuda')
+        
+        # Untested fix to make things more in Alan's style:
+        # alphagenome_conv = nn.Sequential(
+        # alphagenome.encoder,           # Returns (tensor, intermediates) tuple
+        # SelectFirst(),                 # (tensor, intermediates) → tensor
+        # nn.AdaptiveAvgPool1d(1),       # Expects a tensor, not a tuple
+        # Rearrange('b c 1 -> b c'),
+        # )
+        # alphagenome_conv.output_dim = 1536
+        # feature_extractor = alphagenome_conv
+
+        class AlphaGenomeFeatureExtractorWrapper(nn.Module):
+            '''
+            AlphaGenome encoder returns (tensor, intermediates), so we need a wrapper to extract just tensor
+            '''
+            def __init__(self, encoder):
+                super().__init__()
+                self.encoder = encoder
+                self.pool = nn.AdaptiveAvgPool1d(1)
+                self.flatten = Rearrange('b c 1 -> b c')
+                self.output_dim = 1536
+                
+            def forward(self, x):
+                # Encoder expects (B, L, 4), returns (tensor, intermediates)
+                trunk, _ = self.encoder(x)   # trunk: (B, 1536, L/128) in NCL format
+                pooled = self.pool(trunk)     # (B, 1536, 1)
+                return self.flatten(pooled)   # (B, 1536)
+        
+        feature_extractor = AlphaGenomeFeatureExtractorWrapper(alphagenome.encoder)
     else:
         raise ValueError(f"Unsupported feature extractor name: {name}")
 
