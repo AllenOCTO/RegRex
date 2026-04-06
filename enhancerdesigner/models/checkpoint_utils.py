@@ -72,9 +72,14 @@ def load_model_from_lightning_checkpoint(
 
         logger.info("Detected training checkpoint")
 
-        # Ensure model_config has _target_ for Hydra instantiation
+        # Ensure model_config has _target_ for Hydra instantiation, OR that
+        # finetuning_config is present (new unified finetuning format where
+        # BaseLightningModule was saved with a finetuning_config and an empty
+        # model_config, so _target_ is absent but the model can still be
+        # reconstructed via _build_finetuning_model).
         model_config = hyper_parameters.get("model_config", {})
-        if "_target_" not in model_config:
+        has_finetuning_config = bool(hyper_parameters.get("finetuning_config"))
+        if "_target_" not in model_config and not has_finetuning_config:
             # Try to infer from model type
             logger.warning("No _target_ in model_config, attempting to infer...")
             raise ValueError(
