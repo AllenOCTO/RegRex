@@ -4,6 +4,7 @@ Integration tests for unified finetuning system.
 Tests adapter registry, freezing utilities, and BaseLightningModule finetuning mode.
 """
 
+import pytest
 import torch
 import torch.nn as nn
 
@@ -211,3 +212,31 @@ class TestAdapterWithFreezing:
         x = torch.randint(0, 4, (2, 100))
         out = adapter(x)
         assert out.shape == (2, 1, 20)
+
+
+class TestMultiSpeciesFinetuningGuard:
+    """Finetuning must reject multi-species target_names until adapters support dict outputs."""
+
+    def test_build_finetuning_model_raises_for_dict_target_names(self):
+        """_build_finetuning_model raises NotImplementedError when target_names is a dict."""
+        from unittest.mock import MagicMock, patch
+
+        from enhancerdesigner.models.lightning_module import BaseLightningModule
+
+        model = MockModel(num_tracks=5)
+
+        # Call _build_finetuning_model directly with a dict target_names
+        module = object.__new__(BaseLightningModule)  # bypass __init__
+
+        finetuning_config = {
+            "pretrained_model": {"_target_": "dummy"},
+            "adapter": {"model_type": "generic", "head_attr_name": "classifier"},
+        }
+        dict_target_names = {"human": ["track_0", "track_1"], "mouse": ["track_2"]}
+
+        with patch(
+            "enhancerdesigner.models.lightning_module.hydra.utils.instantiate",
+            return_value=model,
+        ):
+            with pytest.raises(NotImplementedError, match="multi-species"):
+                module._build_finetuning_model(finetuning_config, dict_target_names, {})

@@ -174,10 +174,13 @@ class BaseLightningModule(L.LightningModule):
 
         # Determine number of tracks
         if isinstance(target_names, dict):
-            # Multi-species: sum across all species
-            num_tracks = sum(len(v) for v in target_names.values())
-        else:
-            num_tracks = len(target_names)
+            raise NotImplementedError(
+                "Finetuning with mode='multi-species' is not yet supported. "
+                "Current adapters (EnformerAdapter, BorzoiAdapter, GenericHeadAdapter) produce a "
+                "single tensor output, but process_multi_batch expects model(seq) to return a "
+                "dict keyed by species. Use mode='single-species' for finetuning."
+            )
+        num_tracks = len(target_names)
 
         model_type = adapter_config.get("model_type", "generic")
         adapter_kwargs = {k: v for k, v in adapter_config.items() if k != "model_type"}
