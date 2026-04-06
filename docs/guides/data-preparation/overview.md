@@ -237,10 +237,8 @@ Choose your data preparation guide:
 
 After data preparation:
 
-- **[Training Basics](../training/basics.md)**: Train your first model
-- **[Training Example](../../examples/02-training.md)**: 15-minute training workflow
+- **[Training Guide](../training.md)**: Train your first model
 
 ## See Also
 
 - [Data Module API](../../api/data.md): API documentation for data loading
-- [Core Concepts](../../getting-started/core-concepts.md): Understanding data formats

@@ -127,13 +127,14 @@ def bigwig_bins_intervals(
     Args:
       bw: open pyBigWig handle
       chrom: contig name
-      start/end: 0-based half-open window
+      start: 0-based start position of the genomic window.
+      end: 0-based exclusive end position of the genomic window.
       T: number of bins (must evenly divide window length)
       agg_name: "mean" | "sum"
       require_chrom: if False, missing contig returns zeros
 
     Returns:
-      np.ndarray shape (T,), dtype float32
+      np.ndarray: shape (T,), dtype float32
 
     Note:
       Currently only mean and sum are supported. Additional aggregations
