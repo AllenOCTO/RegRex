@@ -208,14 +208,14 @@ class DilatedCNN(BaseModel):
 
         Returns:
             Dict mapping group names to module path patterns for DilatedCNN:
-            - "backbone": Full convolutional tower (conv_tower)
-            - "conv_blocks": Individual convolutional blocks (conv_tower.conv_blocks)
-            - "head": Output head layers (final_conv, classifier)
+            - "backbone": Early convolutional stack (``first_conv``, ``dil_layers``)
+            - "conv_blocks": Individual dilated convolutional blocks (``dil_layers``)
+            - "head": Output head layers (``output_linear``)
         """
         return {
-            "backbone": ["conv_tower"],
-            "conv_blocks": ["conv_tower.conv_blocks"],
-            "head": ["final_conv", "classifier"],
+            "backbone": ["first_conv", "dil_layers"],
+            "conv_blocks": ["dil_layers"],
+            "head": ["output_linear"],
         }
 
     # ------------------------------------------------------------------

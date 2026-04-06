@@ -615,3 +615,17 @@ class TestPredictOnDesign:
 
         y = wrapper.predict_on_design(x, reduce="mean")
         assert y.shape == (4, 5313)
+
+
+class TestFreezingStructure:
+    """Validate that freezing_structure paths match actual submodule names."""
+
+    @pytest.mark.slow
+    def test_freezing_structure_names_are_valid(self):
+        wrapper = EnformerWrapper.from_pretrained()
+        named = dict(wrapper.named_modules())
+        for group, patterns in wrapper.freezing_structure.items():
+            for pattern in patterns:
+                assert any(name == pattern or name.startswith(pattern + ".") for name in named), (
+                    f"freezing_structure group '{group}' pattern '{pattern}' matches no submodule"
+                )

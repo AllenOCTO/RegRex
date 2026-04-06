@@ -207,14 +207,15 @@ class EnformerAdapter(BaseAdapter):
         """
         Freezing structure for EnformerAdapter.
 
-        Paths reflect the HeadAdapterWrapper layout:
-        - adapted_model.enformer  — the pretrained backbone
-        - adapted_model.to_tracks — the new randomly-initialized head
+        Paths use ``base_model.model`` to refer to the pretrained Enformer backbone,
+        because PyTorch's ``named_modules()`` deduplicates shared module objects and
+        the backbone is first registered under ``base_model.model``.
+        ``adapted_model.to_tracks`` is the new randomly-initialized head.
         """
         return {
-            "backbone": ["adapted_model.enformer"],
-            "conv_tower": ["adapted_model.enformer.conv_tower"],
-            "transformer": ["adapted_model.enformer.transformer"],
+            "backbone": ["base_model.model"],
+            "conv_tower": ["base_model.model.conv_tower"],
+            "transformer": ["base_model.model.transformer"],
             "head": ["adapted_model.to_tracks"],
         }
 
@@ -361,18 +362,18 @@ class BorzoiAdapter(BaseAdapter):
         """
         Freezing structure for BorzoiAdapter.
 
-        The BorzoiAdapter modifies the BorzoiWrapper's internal model:
-        - adapted_model.model._trunk - the convolutional tower
-        - adapted_model.model._transformer - the transformer
-        - adapted_model.model._heads.{species} - the output head for the species
+        Paths use ``base_model.model`` because ``adapted_model`` and ``base_model`` are
+        the same BorzoiWrapper object; PyTorch's ``named_modules()`` only registers it
+        under the first-encountered name (``base_model``).
 
-        Note: "backbone" group should NOT be used with Borzoi as it freezes everything.
-        Use "conv_tower" and "transformer" instead to freeze specific parts.
+        - ``base_model.model.conv_dna``, ``base_model.model.res_tower`` — convolutional tower
+        - ``base_model.model.transformer`` — transformer
+        - ``base_model.model._heads.{species}`` — the replaced output head
         """
         return {
-            "conv_tower": ["adapted_model.model._trunk"],
-            "transformer": ["adapted_model.model._transformer"],
-            "head": [f"adapted_model.model._heads.{self.species}"],
+            "conv_tower": ["base_model.model.conv_dna", "base_model.model.res_tower"],
+            "transformer": ["base_model.model.transformer"],
+            "head": [f"base_model.model._heads.{self.species}"],
         }
 
 

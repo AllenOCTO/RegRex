@@ -652,3 +652,17 @@ class TestModelDimParameter:
 
         call_kwargs = mock_borzoi_from_hparams.call_args[1]
         assert call_kwargs["bins_to_return"] == 16, "bins_to_return should match output_bins"
+
+
+class TestFreezingStructure:
+    """Validate that freezing_structure paths match actual submodule names."""
+
+    @pytest.mark.slow
+    def test_freezing_structure_names_are_valid(self):
+        wrapper = BorzoiWrapper.from_pretrained()
+        named = dict(wrapper.named_modules())
+        for group, patterns in wrapper.freezing_structure.items():
+            for pattern in patterns:
+                assert any(name == pattern or name.startswith(pattern + ".") for name in named), (
+                    f"freezing_structure group '{group}' pattern '{pattern}' matches no submodule"
+                )

@@ -156,14 +156,14 @@ class BorzoiWrapper(BaseModel):
         Returns:
             Dict mapping group names to module path patterns for Borzoi:
             - "backbone": Full Borzoi model
-            - "conv_tower": Convolutional tower (trunk)
-            - "transformer": Transformer layers
-            - "head": Output head layers
+            - "conv_tower": Early convolutional layers (``model.conv_dna``, ``model.res_tower``)
+            - "transformer": Transformer layers (``model.transformer``)
+            - "head": Output head layers (``model._heads``)
         """
         return {
             "backbone": ["model"],
-            "conv_tower": ["model._trunk"],
-            "transformer": ["model._transformer"],
+            "conv_tower": ["model.conv_dna", "model.res_tower"],
+            "transformer": ["model.transformer"],
             "head": ["model._heads"],
         }
 
