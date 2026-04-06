@@ -252,6 +252,38 @@ class TestAdapterWithFreezing:
         assert out.shape == (2, 1, 20)
 
 
+class TestFreezingStructureWithRealModels:
+    """Validate adapter freezing_structure paths against real pretrained models."""
+
+    @pytest.mark.slow
+    def test_enformer_adapter_freezing_structure_names_are_valid(self):
+        from enhancerdesigner.models.enformer import EnformerWrapper
+        from enhancerdesigner.models.head_adapters import EnformerAdapter
+
+        wrapper = EnformerWrapper.from_pretrained()
+        adapter = EnformerAdapter(wrapper, num_tracks=10)
+        named = dict(adapter.named_modules())
+        for group, patterns in adapter.freezing_structure.items():
+            for pattern in patterns:
+                assert any(name == pattern or name.startswith(pattern + ".") for name in named), (
+                    f"freezing_structure group '{group}' pattern '{pattern}' matches no submodule"
+                )
+
+    @pytest.mark.slow
+    def test_borzoi_adapter_freezing_structure_names_are_valid(self):
+        from enhancerdesigner.models.borzoi import BorzoiWrapper
+        from enhancerdesigner.models.head_adapters import BorzoiAdapter
+
+        wrapper = BorzoiWrapper.from_pretrained()
+        adapter = BorzoiAdapter(wrapper, num_tracks=10)
+        named = dict(adapter.named_modules())
+        for group, patterns in adapter.freezing_structure.items():
+            for pattern in patterns:
+                assert any(name == pattern or name.startswith(pattern + ".") for name in named), (
+                    f"freezing_structure group '{group}' pattern '{pattern}' matches no submodule"
+                )
+
+
 class TestMultiSpeciesFinetuningGuard:
     """Finetuning must reject multi-species target_names until adapters support dict outputs."""
 
