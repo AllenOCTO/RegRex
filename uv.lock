@@ -177,7 +177,7 @@ wheels = [
 [[package]]
 name = "alphagenome"
 version = "0.6.1"
-source = { git = "https://github.com/google-deepmind/alphagenome.git#d5c9fffa8a5151c9fbd537bf9d508701ff07f125" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "absl-py" },
     { name = "anndata" },
@@ -198,20 +198,20 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "zstandard" },
 ]
+sdist = { url = "https://files.pythonhosted.org/packages/1b/8a/f254142f59b83c4e64770b41247f5929dada3299ad75678b41abf1cfe769/alphagenome-0.6.1.tar.gz", hash = "sha256:f2ce286a5216884f98c95b59fb57b12ef6056d46d873fb7260ff8fce27c2e7d9", size = 7893741, upload-time = "2026-03-03T14:53:32.955Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/87/d4/09a77fe4cc07923fdb335789c0a105e0abfc72d86ea9438f1f64c7388945/alphagenome-0.6.1-py3-none-any.whl", hash = "sha256:232f458a679c0d2bbffe7e43a9d0d2f6700689fc5d5853e1d8047ab0739ecba6", size = 176929, upload-time = "2026-03-03T14:53:31.051Z" },
+]
 
 [[package]]
 name = "alphagenome-pytorch"
-version = "0.3.1"
-source = { registry = "https://pypi.org/simple" }
+version = "0.3.2.dev31+g3c6b556d4"
+source = { git = "https://github.com/genomicsxai/alphagenome-pytorch.git#3c6b556d4dc564245e7378c0141042ea858dcf91" }
 dependencies = [
     { name = "numpy" },
     { name = "safetensors" },
     { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
     { name = "torch", version = "2.12.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/82/3a/cd1577a6d33de806207c8be7c1722780c33b7e2617c64dcf24e8323f9310/alphagenome_pytorch-0.3.1.tar.gz", hash = "sha256:5a22de9b4aaad6c3798d8e752d10580e4cb0d6ce4b53e3d822c35a8bb00b04a3", size = 2427767, upload-time = "2026-04-17T21:38:25.775Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/d3/48/9e82423976ad7283a452163e2b5bd4b7d1b2a3842612324941419e97a890/alphagenome_pytorch-0.3.1-py3-none-any.whl", hash = "sha256:0a9530b4d326c6a359df0f8faed4073208fba04a2fecb7c38573591556ad83cb", size = 190064, upload-time = "2026-04-17T21:38:23.566Z" },
 ]
 
 [[package]]
@@ -5183,8 +5183,8 @@ s3 = [
 
 [package.metadata]
 requires-dist = [
-    { name = "alphagenome", git = "https://github.com/google-deepmind/alphagenome.git" },
-    { name = "alphagenome-pytorch", specifier = ">=0.3.1" },
+    { name = "alphagenome" },
+    { name = "alphagenome-pytorch", git = "https://github.com/genomicsxai/alphagenome-pytorch.git" },
     { name = "biopython", specifier = ">=1.86" },
     { name = "borzoi-pytorch", git = "https://github.com/alandenadel-aifi/borzoi-pytorch.git?rev=e15b289" },
     { name = "coloredlogs", specifier = ">=15.0.1" },
