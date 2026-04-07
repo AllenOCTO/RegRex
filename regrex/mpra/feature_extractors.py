@@ -66,16 +66,6 @@ def get_feature_extractor(name: str, **kwargs) -> nn.Module:
         )
         alphagenome = AlphaGenome.from_pretrained(weights_path)
 
-        # Untested fix to make things more in Alan's style:
-        # alphagenome_conv = nn.Sequential(
-        # alphagenome.encoder,           # Returns (tensor, intermediates) tuple
-        # SelectFirst(),                 # (tensor, intermediates) → tensor
-        # nn.AdaptiveAvgPool1d(1),       # Expects a tensor, not a tuple
-        # Rearrange('b c 1 -> b c'),
-        # )
-        # alphagenome_conv.output_dim = 1536
-        # feature_extractor = alphagenome_conv
-
         class AlphaGenomeFeatureExtractorWrapper(nn.Module):
             """
             AlphaGenome encoder returns (tensor, intermediates), so we need a wrapper to extract just tensor
