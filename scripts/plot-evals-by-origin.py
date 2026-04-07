@@ -1,18 +1,17 @@
-import polars as pl
 import numpy as np
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
+import polars as pl
 import yaml
-
-from eval import evaluate_model, TARGET_NAMES
+from eval import TARGET_NAMES, evaluate_model
+from plotly.subplots import make_subplots
 
 # global constants
 NROWS = 10000
-DATA_CONFIG = "conf/data/gosai_2024.yaml" # adjust this file to evaluate on a different dataset.
+DATA_CONFIG = "conf/data/gosai_2024.yaml"  # adjust this file to evaluate on a different dataset.
 ORIGIN_FILE = "scripts/41586_2024_8070_MOESM14_ESM.txt"
 
 # load config for training
-with open(DATA_CONFIG, 'r') as f:
+with open(DATA_CONFIG) as f:
     conf = yaml.safe_load(f)
 
 GROUND_TRUTH_FILE = conf["csv_path"]
@@ -24,7 +23,7 @@ CELL_LINE_MAP = {
 
 MODEL_CHECKPOINTS = {
     "borzoi": "hydraruns/mpra/2026-03-27/06-35-29/checkpoints/last.ckpt",
-    "enformer": "hydraruns/mpra/2026-03-27/04-53-38/checkpoints/last.ckpt"
+    "enformer": "hydraruns/mpra/2026-03-27/04-53-38/checkpoints/last.ckpt",
 }
 
 # identify relevant columns
@@ -81,9 +80,7 @@ HIGHLIGHT_SEQ = df["sequence"].sample(n=1, seed=1)[0]
 
 for cell_line in cell_lines:
     origin_counts = (
-        df_all.filter(
-            (pl.col("cell_line") == cell_line) & (pl.col("measurement") == "observed")
-        )
+        df_all.filter((pl.col("cell_line") == cell_line) & (pl.col("measurement") == "observed"))
         .group_by("origin")
         .len()
         .sort("origin")
@@ -103,14 +100,12 @@ for cell_line in cell_lines:
     for row_idx, model in enumerate(models, start=1):
         for col_idx, origin in enumerate(origins, start=1):
             obs = df_all.filter(
-                (pl.col("cell_line") == cell_line) &
-                (pl.col("measurement") == "observed") &
-                (pl.col("origin") == origin)
+                (pl.col("cell_line") == cell_line)
+                & (pl.col("measurement") == "observed")
+                & (pl.col("origin") == origin)
             )
             pred = df_all.filter(
-                (pl.col("cell_line") == cell_line) &
-                (pl.col("measurement") == model) &
-                (pl.col("origin") == origin)
+                (pl.col("cell_line") == cell_line) & (pl.col("measurement") == model) & (pl.col("origin") == origin)
             )
 
             joined = (
@@ -138,25 +133,30 @@ for cell_line in cell_lines:
             hi_x, hi_y = [], []
             for x, y, s in zip(x_vals, y_vals, seqs_sorted):
                 if s == HIGHLIGHT_SEQ:
-                    hi_x.append(x); hi_y.append(y)
+                    hi_x.append(x)
+                    hi_y.append(y)
                 else:
-                    reg_x.append(x); reg_y.append(y)
+                    reg_x.append(x)
+                    reg_y.append(y)
 
             fig.add_trace(
                 go.Scatter(
-                    x=reg_x, y=reg_y,
+                    x=reg_x,
+                    y=reg_y,
                     mode="markers",
                     marker=dict(color=MODEL_COLORS[model], size=4, opacity=0.6),
                     name=model,
                     showlegend=(col_idx == 1),
                     hovertemplate="observed: %{x:.3f}<br>predicted: %{y:.3f}<extra></extra>",
                 ),
-                row=row_idx, col=col_idx,
+                row=row_idx,
+                col=col_idx,
             )
             if hi_x:
                 fig.add_trace(
                     go.Scatter(
-                        x=hi_x, y=hi_y,
+                        x=hi_x,
+                        y=hi_y,
                         mode="markers",
                         marker=dict(
                             color=MODEL_COLORS[model],
@@ -167,7 +167,8 @@ for cell_line in cell_lines:
                         showlegend=False,
                         hovertemplate="observed: %{x:.3f}<br>predicted: %{y:.3f}<extra></extra>",
                     ),
-                    row=row_idx, col=col_idx,
+                    row=row_idx,
+                    col=col_idx,
                 )
             fig.add_trace(
                 go.Scatter(
@@ -177,7 +178,8 @@ for cell_line in cell_lines:
                     line=dict(dash="dot", color="black", width=1),
                     showlegend=False,
                 ),
-                row=row_idx, col=col_idx,
+                row=row_idx,
+                col=col_idx,
             )
 
             # R² annotation
@@ -202,7 +204,7 @@ for cell_line in cell_lines:
             fig.add_hline(y=0, line=dict(dash="solid", color="gray", width=1), row=row_idx, col=col_idx)
             fig.add_vline(x=0, line=dict(dash="solid", color="gray", width=1), row=row_idx, col=col_idx)
 
-    highlight_title = "<br>".join(HIGHLIGHT_SEQ[i:i+100] for i in range(0, len(HIGHLIGHT_SEQ), 100))
+    highlight_title = "<br>".join(HIGHLIGHT_SEQ[i : i + 100] for i in range(0, len(HIGHLIGHT_SEQ), 100))
     fig.update_layout(
         height=400 * len(models),
         width=350 * len(origins),

@@ -170,14 +170,11 @@ class MPRADataModule(L.LightningDataModule):
             target_cols = self.target_cols
 
         if not target_cols:
-            raise ValueError(
-                "No target columns found. Check target_cols / sequence_col / split_col."
-            )
+            raise ValueError("No target columns found. Check target_cols / sequence_col / split_col.")
 
         logger.info(
             f"Loaded {len(df)} rows from {self.csv_path}. "
-            f"Targets ({len(target_cols)}): {target_cols[:5]}"
-            + ("..." if len(target_cols) > 5 else "")
+            f"Targets ({len(target_cols)}): {target_cols[:5]}" + ("..." if len(target_cols) > 5 else "")
         )
 
         # Build split indices
@@ -202,10 +199,7 @@ class MPRADataModule(L.LightningDataModule):
             val_mask[val_indices] = True
             test_mask[test_indices] = True
 
-        logger.info(
-            f"Split sizes — train: {train_mask.sum()}, "
-            f"val: {val_mask.sum()}, test: {test_mask.sum()}"
-        )
+        logger.info(f"Split sizes — train: {train_mask.sum()}, val: {val_mask.sum()}, test: {test_mask.sum()}")
 
         def _make(mask) -> MPRADataset | None:
             sub = df[mask]

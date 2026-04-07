@@ -49,9 +49,7 @@ class MPRABaseModel(BaseModel):
         super().__init__()
 
         if len(target_names) != num_outputs:
-            raise ValueError(
-                f"len(target_names)={len(target_names)} must equal num_outputs={num_outputs}"
-            )
+            raise ValueError(f"len(target_names)={len(target_names)} must equal num_outputs={num_outputs}")
 
         self.feature_extractor = feature_extractor
         self.num_outputs = num_outputs
@@ -94,9 +92,9 @@ class MPRABaseModel(BaseModel):
         -------
         Predictions of shape ``(B, 1, num_outputs)``.
         """
-        features = self.feature_extractor(x)          # (B, output_dim)
-        out = self.mpra_head(features)                 # (B, num_outputs)
-        return out.unsqueeze(1)                        # (B, 1, num_outputs)
+        features = self.feature_extractor(x)  # (B, output_dim)
+        out = self.mpra_head(features)  # (B, num_outputs)
+        return out.unsqueeze(1)  # (B, 1, num_outputs)
 
     # ------------------------------------------------------------------
     # Properties

@@ -1,16 +1,15 @@
-import polars as pl
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
+import polars as pl
 import yaml
-
-from eval import evaluate_model, TARGET_NAMES
+from eval import TARGET_NAMES, evaluate_model
+from plotly.subplots import make_subplots
 
 # global constants
 NROWS = 10000
 DATA_CONFIG = "conf/data/gosai_2024.yaml"
 
 # load config for training
-with open(DATA_CONFIG, 'r') as f:
+with open(DATA_CONFIG) as f:
     conf = yaml.safe_load(f)
 
 GROUND_TRUTH_FILE = conf["csv_path"]
@@ -22,17 +21,14 @@ CELL_LINE_MAP = {
 
 MODEL_CHECKPOINTS = {
     "borzoi": "hydraruns/mpra/2026-03-27/06-35-29/checkpoints/last.ckpt",
-    "enformer": "hydraruns/mpra/2026-03-27/04-53-38/checkpoints/last.ckpt"
+    "enformer": "hydraruns/mpra/2026-03-27/04-53-38/checkpoints/last.ckpt",
 }
 
 # identify relevant columns
 relevant_columns = conf["target_cols"] + [conf["sequence_col"]]
 
 # load logfc and sequence ground truths
-df = pl.read_csv(
-    GROUND_TRUTH_FILE,
-    separator=conf["sep"],
-    columns=relevant_columns).sample(n=NROWS, seed=42)
+df = pl.read_csv(GROUND_TRUTH_FILE, separator=conf["sep"], columns=relevant_columns).sample(n=NROWS, seed=42)
 
 df = (
     df.unpivot(
@@ -74,12 +70,14 @@ obs_df = df.filter(pl.col("measurement") == "observed").rename({"value": "observ
 diff_frames = []
 for model in models:
     pred_df = df.filter(pl.col("measurement") == model).rename({"value": "predicted"})
-    merged = obs_df.join(
-        pred_df.select(["sequence", "cell_line", "predicted"]),
-        on=["sequence", "cell_line"],
-    ).with_columns(
-        (pl.col("predicted") - pl.col("observed")).alias("diff")
-    ).with_columns(pl.lit(model).alias("model"))
+    merged = (
+        obs_df.join(
+            pred_df.select(["sequence", "cell_line", "predicted"]),
+            on=["sequence", "cell_line"],
+        )
+        .with_columns((pl.col("predicted") - pl.col("observed")).alias("diff"))
+        .with_columns(pl.lit(model).alias("model"))
+    )
     diff_frames.append(merged)
 
 diff_df = pl.concat(diff_frames)
@@ -93,9 +91,7 @@ fig = make_subplots(
 
 for col_idx, cell_line in enumerate(cell_lines, start=1):
     for model in models:
-        vals = diff_df.filter(
-            (pl.col("cell_line") == cell_line) & (pl.col("model") == model)
-        )["diff"].to_list()
+        vals = diff_df.filter((pl.col("cell_line") == cell_line) & (pl.col("model") == model))["diff"].to_list()
         fig.add_trace(
             go.Histogram(
                 x=vals,
@@ -105,7 +101,8 @@ for col_idx, cell_line in enumerate(cell_lines, start=1):
                 opacity=0.7,
                 xbins=dict(size=0.10),
             ),
-            row=1, col=col_idx,
+            row=1,
+            col=col_idx,
         )
 
 fig.update_layout(

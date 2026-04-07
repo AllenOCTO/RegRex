@@ -29,10 +29,10 @@ The data file must be a CSV or TSV containing:
 
 Example (TSV):
 
-```
-sequence	K562_log2FC	HepG2_log2FC	SKNSH_log2FC
-ACGTACGT...	0.61	0.23	-0.12
-TGCATGCA...	1.02	0.05	0.44
+```tsv
+sequence K562_log2FC HepG2_log2FC SKNSH_log2FC
+ACGTACGT... 0.61 0.23 -0.12
+TGCATGCA... 1.02 0.05 0.44
 ```
 
 Optional columns (ignored unless specified):
@@ -124,7 +124,7 @@ Logged each validation epoch:
 
 Runs are saved under `hydraruns/mpra/<date>/<time>/`:
 
-```
+```text
 hydraruns/mpra/2026-03-27/04-50-00/
 ├── checkpoints/
 │   ├── epoch=00-val__loss=1.23.ckpt

@@ -135,8 +135,8 @@ class MPRALightningModule(L.LightningModule):
         torch.Tensor
             Scalar training loss.
         """
-        seqs, targets = batch           # (B, L), (B, 1, C)
-        preds = self.model(seqs)        # (B, 1, C)
+        seqs, targets = batch  # (B, L), (B, 1, C)
+        preds = self.model(seqs)  # (B, 1, C)
         loss = self.loss_fn(preds, targets)
         self.log("train__loss", loss, on_step=False, on_epoch=True, prog_bar=True)
         return loss
@@ -147,15 +147,15 @@ class MPRALightningModule(L.LightningModule):
 
         Logs ``val__loss`` and ``val__corr__{name}`` for each output track.
         """
-        seqs, targets = batch           # (B, L), (B, 1, C)
-        preds = self.model(seqs)        # (B, 1, C)
+        seqs, targets = batch  # (B, L), (B, 1, C)
+        preds = self.model(seqs)  # (B, 1, C)
 
         loss = self.loss_fn(preds, targets)
         self.log("val__loss", loss, on_epoch=True, prog_bar=True)
 
         # Per-track Pearson correlation — squeeze the single-bin dimension
-        preds_flat = preds.squeeze(1)       # (B, C)
-        targets_flat = targets.squeeze(1)   # (B, C)
+        preds_flat = preds.squeeze(1)  # (B, C)
+        targets_flat = targets.squeeze(1)  # (B, C)
         for k, name in enumerate(self.target_names):
             corr = _pearson(preds_flat[:, k], targets_flat[:, k])
             self.log(
