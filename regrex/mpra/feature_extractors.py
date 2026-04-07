@@ -64,7 +64,7 @@ def get_feature_extractor(name: str, **kwargs) -> nn.Module:
             repo_id="gtca/alphagenome_pytorch",
             filename="model_all_folds.safetensors",
         )
-        alphagenome = AlphaGenome.from_pretrained(weights_path, device="cuda")
+        alphagenome = AlphaGenome.from_pretrained(weights_path)
 
         # Untested fix to make things more in Alan's style:
         # alphagenome_conv = nn.Sequential(
