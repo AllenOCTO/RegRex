@@ -34,9 +34,9 @@ def get_feature_extractor(name: str, **kwargs) -> nn.Module:
             nn.AdaptiveAvgPool1d(1),  # (B, 1536, 1)
             Rearrange("b c 1 -> b c"),  # (B, 1536)
         )
-        enformer_conv.output_dim = 1536
+        enformer_conv.output_dim = 1536  # type: ignore[assignment]
 
-        feature_extractor = enformer_conv
+        feature_extractor: nn.Module = enformer_conv
     elif name == "borzoi":
         borzoi = Borzoi.from_pretrained("johahi/borzoi-replicate-0")
 

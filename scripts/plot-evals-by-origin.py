@@ -56,7 +56,7 @@ df_obs = (
 df_all = df_obs.clone()
 
 models = list(MODEL_CHECKPOINTS.keys())
-MODEL_COLORS = {model: color for model, color in zip(models, ["#e07b39", "#6c4b9e"])}
+MODEL_COLORS = dict(zip(models, ["#e07b39", "#6c4b9e"], strict=False))
 
 for model, checkpoint in MODEL_CHECKPOINTS.items():
     print(f"Computing predictions for {model}")
@@ -85,7 +85,7 @@ for cell_line in cell_lines:
         .len()
         .sort("origin")
     )
-    count_map = dict(zip(origin_counts["origin"].to_list(), origin_counts["len"].to_list()))
+    count_map = dict(zip(origin_counts["origin"].to_list(), origin_counts["len"].to_list(), strict=False))
     column_titles_with_counts = [f"{o} ({count_map.get(o, 0)})" for o in origins]
 
     fig = make_subplots(
@@ -131,7 +131,7 @@ for cell_line in cell_lines:
             # split into regular and highlighted points
             reg_x, reg_y = [], []
             hi_x, hi_y = [], []
-            for x, y, s in zip(x_vals, y_vals, seqs_sorted):
+            for x, y, s in zip(x_vals, y_vals, seqs_sorted, strict=False):
                 if s == HIGHLIGHT_SEQ:
                     hi_x.append(x)
                     hi_y.append(y)
@@ -144,7 +144,7 @@ for cell_line in cell_lines:
                     x=reg_x,
                     y=reg_y,
                     mode="markers",
-                    marker=dict(color=MODEL_COLORS[model], size=4, opacity=0.6),
+                    marker={"color": MODEL_COLORS[model], "size": 4, "opacity": 0.6},
                     name=model,
                     showlegend=(col_idx == 1),
                     hovertemplate="observed: %{x:.3f}<br>predicted: %{y:.3f}<extra></extra>",
@@ -158,11 +158,11 @@ for cell_line in cell_lines:
                         x=hi_x,
                         y=hi_y,
                         mode="markers",
-                        marker=dict(
-                            color=MODEL_COLORS[model],
-                            size=12,
-                            line=dict(color="black", width=2),
-                        ),
+                        marker={
+                            "color": MODEL_COLORS[model],
+                            "size": 12,
+                            "line": {"color": "black", "width": 2},
+                        },
                         name=f"{model} (highlight)",
                         showlegend=False,
                         hovertemplate="observed: %{x:.3f}<br>predicted: %{y:.3f}<extra></extra>",
@@ -175,7 +175,7 @@ for cell_line in cell_lines:
                     x=[diag_min, diag_max],
                     y=[diag_min, diag_max],
                     mode="lines",
-                    line=dict(dash="dot", color="black", width=1),
+                    line={"dash": "dot", "color": "black", "width": 1},
                     showlegend=False,
                 ),
                 row=row_idx,
@@ -201,8 +201,8 @@ for cell_line in cell_lines:
 
     for row_idx in range(1, len(models) + 1):
         for col_idx in range(1, len(origins) + 1):
-            fig.add_hline(y=0, line=dict(dash="solid", color="gray", width=1), row=row_idx, col=col_idx)
-            fig.add_vline(x=0, line=dict(dash="solid", color="gray", width=1), row=row_idx, col=col_idx)
+            fig.add_hline(y=0, line={"dash": "solid", "color": "gray", "width": 1}, row=row_idx, col=col_idx)
+            fig.add_vline(x=0, line={"dash": "solid", "color": "gray", "width": 1}, row=row_idx, col=col_idx)
 
     highlight_title = "<br>".join(HIGHLIGHT_SEQ[i : i + 100] for i in range(0, len(HIGHLIGHT_SEQ), 100))
     fig.update_layout(

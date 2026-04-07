@@ -58,7 +58,7 @@ def collate_mpra(
     >>> seqs.shape, targets.shape
     (torch.Size([2, 3]), torch.Size([2, 1, 2]))
     """
-    seqs, targets = zip(*batch)
+    seqs, targets = zip(*batch, strict=False)
     max_len = max(s.size(0) for s in seqs)
     padded = torch.full((len(seqs), max_len), PADDING_INDEX, dtype=torch.long)
     for i, s in enumerate(seqs):
@@ -192,9 +192,9 @@ class MPRADataModule(L.LightningDataModule):
             val_indices = idx[n_test : n_test + n_val]
             train_indices = idx[n_test + n_val :]
 
-            train_mask = np.zeros(len(df), dtype=bool)
-            val_mask = np.zeros(len(df), dtype=bool)
-            test_mask = np.zeros(len(df), dtype=bool)
+            train_mask = np.zeros(len(df), dtype=bool)  # type: ignore[assignment]
+            val_mask = np.zeros(len(df), dtype=bool)  # type: ignore[assignment]
+            test_mask = np.zeros(len(df), dtype=bool)  # type: ignore[assignment]
             train_mask[train_indices] = True
             val_mask[val_indices] = True
             test_mask[test_indices] = True

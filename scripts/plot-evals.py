@@ -71,8 +71,8 @@ HIGHLIGHT_SEQ = df["sequence"].sample(n=1, seed=1)[0]
 
 models = list(MODEL_CHECKPOINTS.keys())
 cell_lines = TARGET_NAMES
-CELL_LINE_COLORS = {cl: color for cl, color in zip(cell_lines, ["#345995", "#70ae6e", "#b0413e"])}
-MODEL_COLORS = {model: color for model, color in zip(models, ["#e07b39", "#6c4b9e"])}
+CELL_LINE_COLORS = dict(zip(cell_lines, ["#345995", "#70ae6e", "#b0413e"], strict=False))
+MODEL_COLORS = dict(zip(models, ["#e07b39", "#6c4b9e"], strict=False))
 
 fig = make_subplots(
     rows=len(models),
@@ -96,7 +96,7 @@ for row_idx, model in enumerate(models, start=1):
         # regular points (non-highlighted)
         reg_x, reg_y, reg_custom = [], [], []
         hi_x, hi_y, hi_custom = [], [], []
-        for x, y, s in zip(x_vals, y_vals, seqs_sorted):
+        for x, y, s in zip(x_vals, y_vals, seqs_sorted, strict=False):
             wrapped = "<br>".join(s[i : i + 50] for i in range(0, len(s), 50))
             if s == HIGHLIGHT_SEQ:
                 hi_x.append(x)
@@ -112,7 +112,7 @@ for row_idx, model in enumerate(models, start=1):
                 x=reg_x,
                 y=reg_y,
                 mode="markers",
-                marker=dict(color=MODEL_COLORS[model], size=6),
+                marker={"color": MODEL_COLORS[model], "size": 6},
                 name=model,
                 showlegend=(col_idx == 1),
                 customdata=reg_custom,
@@ -127,11 +127,11 @@ for row_idx, model in enumerate(models, start=1):
                     x=hi_x,
                     y=hi_y,
                     mode="markers",
-                    marker=dict(
-                        color=MODEL_COLORS[model],
-                        size=12,
-                        line=dict(color="black", width=2),
-                    ),
+                    marker={
+                        "color": MODEL_COLORS[model],
+                        "size": 12,
+                        "line": {"color": "black", "width": 2},
+                    },
                     name=f"{cell_line} (highlight)",
                     showlegend=False,
                     customdata=hi_custom,
@@ -145,7 +145,7 @@ for row_idx, model in enumerate(models, start=1):
                 x=[diag_min, diag_max],
                 y=[diag_min, diag_max],
                 mode="lines",
-                line=dict(dash="dot", color="black", width=1),
+                line={"dash": "dot", "color": "black", "width": 1},
                 showlegend=False,
             ),
             row=row_idx,
@@ -164,7 +164,7 @@ for row_idx, model in enumerate(models, start=1):
             x=0.05,
             y=0.95,
             showarrow=False,
-            font=dict(size=12),
+            font={"size": 12},
             row=row_idx,
             col=col_idx,
         )
@@ -174,8 +174,8 @@ fig.update_yaxes(title_text="predicted")
 
 for row_idx in range(1, len(models) + 1):
     for col_idx in range(1, len(cell_lines) + 1):
-        fig.add_hline(y=0, line=dict(dash="solid", color="gray", width=1), row=row_idx, col=col_idx)
-        fig.add_vline(x=0, line=dict(dash="solid", color="gray", width=1), row=row_idx, col=col_idx)
+        fig.add_hline(y=0, line={"dash": "solid", "color": "gray", "width": 1}, row=row_idx, col=col_idx)
+        fig.add_vline(x=0, line={"dash": "solid", "color": "gray", "width": 1}, row=row_idx, col=col_idx)
 highlight_title = "<br>".join(HIGHLIGHT_SEQ[i : i + 100] for i in range(0, len(HIGHLIGHT_SEQ), 100))
 fig.update_layout(
     height=400 * len(models),

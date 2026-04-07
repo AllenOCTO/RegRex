@@ -62,7 +62,7 @@ for model, checkpoint in MODEL_CHECKPOINTS.items():
 
 models = list(MODEL_CHECKPOINTS.keys())
 cell_lines = TARGET_NAMES
-MODEL_COLORS = {model: color for model, color in zip(models, ["#e07b39", "#6c4b9e"])}
+MODEL_COLORS = dict(zip(models, ["#e07b39", "#6c4b9e"], strict=False))
 
 # compute absolute difference between observed and each model's predictions
 obs_df = df.filter(pl.col("measurement") == "observed").rename({"value": "observed"})
@@ -99,7 +99,7 @@ for col_idx, cell_line in enumerate(cell_lines, start=1):
                 marker_color=MODEL_COLORS[model],
                 showlegend=(col_idx == 1),
                 opacity=0.7,
-                xbins=dict(size=0.10),
+                xbins={"size": 0.10},
             ),
             row=1,
             col=col_idx,

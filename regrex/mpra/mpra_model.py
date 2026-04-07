@@ -4,6 +4,8 @@ tower from a pre-trained seq2fun model that uses long sequences as input
 and predicts multiple tracks as output (for example, Enformer, Borzoi, or Alphagenome).
 """
 
+from typing import cast
+
 import torch
 import torch.nn as nn
 
@@ -55,7 +57,7 @@ class MPRABaseModel(BaseModel):
         self.num_outputs = num_outputs
         self._target_names = target_names
         self._input_length = input_length
-        self.mpra_head = nn.Linear(feature_extractor.output_dim, num_outputs)
+        self.mpra_head = nn.Linear(cast(int, feature_extractor.output_dim), num_outputs)
 
     # ------------------------------------------------------------------
     # Forward paths
