@@ -59,22 +59,13 @@ class MPRADataset(Dataset):
         targets = np.asarray(targets, dtype=np.float32)
 
         if len(sequences) != len(targets):
-            raise ValueError(
-                f"len(sequences)={len(sequences)} must equal len(targets)={len(targets)}"
-            )
+            raise ValueError(f"len(sequences)={len(sequences)} must equal len(targets)={len(targets)}")
         if targets.ndim != 2:
-            raise ValueError(
-                f"targets must be 2-D (N, num_outputs), got shape {targets.shape}"
-            )
+            raise ValueError(f"targets must be 2-D (N, num_outputs), got shape {targets.shape}")
         if len(target_names) != targets.shape[1]:
-            raise ValueError(
-                f"len(target_names)={len(target_names)} must equal "
-                f"targets.shape[1]={targets.shape[1]}"
-            )
+            raise ValueError(f"len(target_names)={len(target_names)} must equal targets.shape[1]={targets.shape[1]}")
 
-        self._seqs: list[torch.Tensor] = [
-            torch.from_numpy(seq_to_indices(s).astype(np.int64)) for s in sequences
-        ]
+        self._seqs: list[torch.Tensor] = [torch.from_numpy(seq_to_indices(s).astype(np.int64)) for s in sequences]
         self._targets = torch.from_numpy(np.array(targets, dtype=np.float32))
         self._target_names = list(target_names)
 

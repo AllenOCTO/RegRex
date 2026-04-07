@@ -17,7 +17,6 @@ import torch.nn as nn
 
 from enhancerdesigner.mpra.mpra_model import MPRABaseModel
 
-
 OUTPUT_DIM = 32
 NUM_OUTPUTS = 3
 INPUT_LENGTH = 200

@@ -28,9 +28,6 @@ Coverage:
     - raises ValueError when no target columns are found
 """
 
-import io
-import textwrap
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -39,15 +36,12 @@ import torch
 from enhancerdesigner.mpra.lightning_datamodule import MPRADataModule, collate_mpra
 from enhancerdesigner.mpra.mpra_dataset import MPRADataset
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 _SEQS = ["ACGT", "TGCA", "NNNN", "ACGN"]
-_TARGETS_2D = np.array(
-    [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0]], dtype=np.float32
-)
+_TARGETS_2D = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0]], dtype=np.float32)
 _NAMES = ["brain", "liver"]
 
 
@@ -172,7 +166,7 @@ class TestCollateMpra:
         # Short sequence padded on the right with -1
         batch = [
             (torch.tensor([0, 1, 2]), torch.zeros(1, 2)),
-            (torch.tensor([3]),       torch.ones(1, 2)),
+            (torch.tensor([3]), torch.ones(1, 2)),
         ]
         seqs, _ = collate_mpra(batch)
         assert seqs[1, 1].item() == -1
@@ -202,10 +196,7 @@ class TestMPRADataModuleRandomSplit:
 
     @pytest.fixture
     def csv_path(self, tmp_path):
-        rows = [
-            {"sequence": "ACGT" * 5, "brain": float(i), "liver": float(i) * 2}
-            for i in range(100)
-        ]
+        rows = [{"sequence": "ACGT" * 5, "brain": float(i), "liver": float(i) * 2} for i in range(100)]
         return _make_csv(tmp_path, rows)
 
     def test_setup_creates_train_and_val(self, csv_path):
@@ -217,11 +208,7 @@ class TestMPRADataModuleRandomSplit:
     def test_split_sizes_sum_to_total(self, csv_path):
         dm = MPRADataModule(csv_path, val_fraction=0.1, test_fraction=0.1, seed=0)
         dm.setup()
-        total = (
-            len(dm.train_dataset)
-            + len(dm.val_dataset)
-            + (len(dm.test_dataset) if dm.test_dataset else 0)
-        )
+        total = len(dm.train_dataset) + len(dm.val_dataset) + (len(dm.test_dataset) if dm.test_dataset else 0)
         assert total == 100
 
     def test_val_fraction_respected(self, csv_path):
@@ -266,10 +253,9 @@ class TestMPRADataModuleSplitCol:
         assert "split" not in dm.train_dataset.target_names
 
     def test_case_insensitive_split_labels(self, tmp_path):
-        rows = (
-            [{"sequence": "ACGT", "y": 1.0, "split": "Train"}] * 10
-            + [{"sequence": "TGCA", "y": 2.0, "split": "VAL"}] * 5
-        )
+        rows = [{"sequence": "ACGT", "y": 1.0, "split": "Train"}] * 10 + [
+            {"sequence": "TGCA", "y": 2.0, "split": "VAL"}
+        ] * 5
         path = _make_csv(tmp_path, rows, "case_test.csv")
         dm = MPRADataModule(path, split_col="split", target_cols=["y"])
         dm.setup()
@@ -282,10 +268,7 @@ class TestMPRADataModuleTargetCols:
 
     @pytest.fixture
     def csv_path(self, tmp_path):
-        rows = [
-            {"sequence": "ACGT", "brain": 1.0, "liver": 2.0, "kidney": 3.0}
-            for _ in range(20)
-        ]
+        rows = [{"sequence": "ACGT", "brain": 1.0, "liver": 2.0, "kidney": 3.0} for _ in range(20)]
         return _make_csv(tmp_path, rows)
 
     def test_auto_discovers_all_activity_cols(self, csv_path):
@@ -317,10 +300,7 @@ class TestMPRADataModuleDataLoaders:
 
     @pytest.fixture
     def dm(self, tmp_path):
-        rows = [
-            {"sequence": f"ACGT{'N' * i}", "brain": float(i), "liver": float(i)}
-            for i in range(40)
-        ]
+        rows = [{"sequence": f"ACGT{'N' * i}", "brain": float(i), "liver": float(i)} for i in range(40)]
         path = _make_csv(tmp_path, rows)
         dm = MPRADataModule(
             path,
@@ -335,8 +315,8 @@ class TestMPRADataModuleDataLoaders:
 
     def test_train_batch_shapes(self, dm):
         seqs, targets = next(iter(dm.train_dataloader()))
-        assert seqs.ndim == 2          # (B, L)
-        assert targets.ndim == 3       # (B, 1, C)
+        assert seqs.ndim == 2  # (B, L)
+        assert targets.ndim == 3  # (B, 1, C)
         assert targets.shape[1] == 1
         assert targets.shape[2] == 2  # brain, liver
 

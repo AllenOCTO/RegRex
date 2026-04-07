@@ -52,8 +52,7 @@ def main(cfg: DictConfig) -> None:
 
     target_names = datamodule.train_dataset.target_names
     logger.info(
-        f"Training on {len(target_names)} tracks: {target_names[:5]}"
-        + ("..." if len(target_names) > 5 else "")
+        f"Training on {len(target_names)} tracks: {target_names[:5]}" + ("..." if len(target_names) > 5 else "")
     )
     logger.info(f"  Train size : {len(datamodule.train_dataset)}")
     logger.info(f"  Val size   : {len(datamodule.val_dataset)}")
@@ -91,9 +90,7 @@ def main(cfg: DictConfig) -> None:
         logger.info("Setting up experiment logger...")
         lightning_logger = hydra.utils.instantiate(cfg.logger)
         if lightning_logger:
-            lightning_logger.log_hyperparams(
-                OmegaConf.to_container(cfg, resolve=True)
-            )
+            lightning_logger.log_hyperparams(OmegaConf.to_container(cfg, resolve=True))
 
     # ------------------------------------------------------------------
     # Trainer
@@ -105,10 +102,7 @@ def main(cfg: DictConfig) -> None:
         logger=lightning_logger,
     )
 
-    logger.info(
-        f"Training: max_epochs={trainer.max_epochs}, "
-        f"lr={cfg.learning_rate}, batch_size={cfg.data.batch_size}"
-    )
+    logger.info(f"Training: max_epochs={trainer.max_epochs}, lr={cfg.learning_rate}, batch_size={cfg.data.batch_size}")
 
     # ------------------------------------------------------------------
     # Fit
@@ -129,9 +123,7 @@ def main(cfg: DictConfig) -> None:
 
     logger.info("Training complete!")
     if trainer.checkpoint_callback:
-        logger.info(
-            f"Best checkpoint: {trainer.checkpoint_callback.best_model_path}"
-        )
+        logger.info(f"Best checkpoint: {trainer.checkpoint_callback.best_model_path}")
 
 
 if __name__ == "__main__":

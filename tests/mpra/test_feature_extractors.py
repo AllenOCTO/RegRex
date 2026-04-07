@@ -9,7 +9,6 @@ Test coverage includes:
 from unittest.mock import MagicMock, patch
 
 import pytest
-import torch
 from torch import nn
 
 
@@ -41,7 +40,9 @@ def mock_alphagenome_pretrained():
     """Mock AlphaGenome.from_pretrained to avoid downloading AlphaGenome weights."""
     mock_alphagenome = MagicMock()
     mock_alphagenome.encoder = nn.Identity()
-    with patch("enhancerdesigner.mpra.feature_extractors.AlphaGenome.from_pretrained", return_value=mock_alphagenome) as mock:
+    with patch(
+        "enhancerdesigner.mpra.feature_extractors.AlphaGenome.from_pretrained", return_value=mock_alphagenome
+    ) as mock:
         yield mock
 
 

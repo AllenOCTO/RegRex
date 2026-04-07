@@ -12,27 +12,27 @@ Covers the full training loop:
     and that loss decreases over training
 """
 
+from pathlib import Path
+
+import lightning as L
+import matplotlib
 import pytest
 import torch
 import torch.nn as nn
-from pathlib import Path
+from lightning import Trainer
 from torch.utils.data import DataLoader, Dataset, TensorDataset
 
-import lightning as L
-from lightning import Trainer
-import matplotlib
 matplotlib.use("Agg")  # non-interactive backend, safe in test environments
 import matplotlib.pyplot as plt
 
 from enhancerdesigner.mpra.mpra_model import MPRABaseModel
 
-
 # ---------------------------------------------------------------------------
 # Simulated-data constants
 # ---------------------------------------------------------------------------
 BATCH_SIZE = 4
-SEQ_LEN_MIN = 200   # variable-length sequences: minimum bp
-SEQ_LEN_MAX = 300   # variable-length sequences: maximum bp
+SEQ_LEN_MIN = 200  # variable-length sequences: minimum bp
+SEQ_LEN_MAX = 300  # variable-length sequences: maximum bp
 NUM_OUTPUTS = 3
 OUTPUT_DIM = 16
 N_TRAIN = 24
@@ -45,15 +45,16 @@ MOTIF_WEIGHT = 3.0
 # One short motif per output track (A=0, C=1, G=2, T=3)
 # brain: ACAT, liver: TGCA, heart: GCGC
 _MOTIFS: list[list[int]] = [
-    [0, 1, 0, 3],   # ACAT
-    [3, 2, 1, 0],   # TGCA
-    [2, 1, 2, 1],   # GCGC
+    [0, 1, 0, 3],  # ACAT
+    [3, 2, 1, 0],  # TGCA
+    [2, 1, 2, 1],  # GCGC
 ]
 
 
 # ---------------------------------------------------------------------------
 # Motif-based data simulation
 # ---------------------------------------------------------------------------
+
 
 def _count_motif(seq: torch.Tensor, motif: list[int]) -> int:
     """Count non-overlapping occurrences of ``motif`` in a 1-D integer-encoded sequence."""
@@ -77,9 +78,7 @@ def _motif_targets(seq: torch.Tensor, rng: torch.Generator) -> torch.Tensor:
     For track k: target = MOTIF_WEIGHT * count(motif_k, seq) + N(0, NOISE_STD)
     """
     values = [
-        MOTIF_WEIGHT * _count_motif(seq, motif)
-        + torch.randn(1, generator=rng).item() * NOISE_STD
-        for motif in _MOTIFS
+        MOTIF_WEIGHT * _count_motif(seq, motif) + torch.randn(1, generator=rng).item() * NOISE_STD for motif in _MOTIFS
     ]
     return torch.tensor(values, dtype=torch.float32).unsqueeze(0)  # (1, NUM_OUTPUTS)
 
@@ -129,6 +128,7 @@ def _collate_variable_length(batch):
 # Stub feature extractor (mimics the Enformer conv-tower interface)
 # ---------------------------------------------------------------------------
 
+
 class _StubEnformerExtractor(nn.Module):
     """
     Lightweight stand-in for the Enformer convolutional tower.
@@ -156,6 +156,7 @@ class _StubEnformerExtractor(nn.Module):
 # Minimal Lightning wrapper for MPRABaseModel
 # ---------------------------------------------------------------------------
 
+
 class _MPRALightningModule(L.LightningModule):
     """Minimal Lightning wrapper used only inside this integration test."""
 
@@ -170,8 +171,8 @@ class _MPRALightningModule(L.LightningModule):
         return self.model(x)
 
     def training_step(self, batch, batch_idx):
-        seqs, targets = batch          # seqs: (B, L), targets: (B, 1, C)
-        preds = self.model(seqs)       # (B, 1, C)
+        seqs, targets = batch  # seqs: (B, L), targets: (B, 1, C)
+        preds = self.model(seqs)  # (B, 1, C)
         loss = self.loss_fn(preds, targets)
         self.log("train_loss", loss, on_epoch=True, on_step=False, prog_bar=False)
         return loss
@@ -193,6 +194,7 @@ _PLOTS_DIR = Path(__file__).parent / "plots"
 # Loss recorder callback
 # ---------------------------------------------------------------------------
 
+
 class _LossRecorder(L.Callback):
     """Accumulates per-epoch train and validation losses during a training run."""
 
@@ -212,6 +214,7 @@ class _LossRecorder(L.Callback):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _make_dataloaders():
     """
@@ -247,6 +250,7 @@ def _make_lightning_module() -> _MPRALightningModule:
 # ---------------------------------------------------------------------------
 # Integration tests
 # ---------------------------------------------------------------------------
+
 
 class TestMPRATrainingIntegration:
     """End-to-end training loop with simulated data."""
@@ -298,9 +302,7 @@ class TestMPRATrainingIntegration:
         loss_1 = _run(1)
         loss_5 = _run(5)
         assert loss_1 is not None and loss_5 is not None
-        assert loss_5 < loss_1, (
-            f"Expected loss to decrease: loss@1={loss_1:.4f}, loss@5={loss_5:.4f}"
-        )
+        assert loss_5 < loss_1, f"Expected loss to decrease: loss@1={loss_1:.4f}, loss@5={loss_5:.4f}"
 
     def test_loss_curve_and_scatter_plot(self, dataloaders, tmp_path):
         """
@@ -324,7 +326,7 @@ class TestMPRATrainingIntegration:
         )
 
         trainer = Trainer(
-            max_epochs=500,          # high ceiling; early stopping will fire first
+            max_epochs=500,  # high ceiling; early stopping will fire first
             accelerator="cpu",
             enable_progress_bar=False,
             enable_model_summary=False,
@@ -356,10 +358,10 @@ class TestMPRATrainingIntegration:
         all_preds, all_targets = [], []
         with torch.no_grad():
             for seqs, targets in val_loader:
-                preds = lm.model(seqs)          # (B, 1, NUM_OUTPUTS)
-                all_preds.append(preds.squeeze(1))   # (B, NUM_OUTPUTS)
+                preds = lm.model(seqs)  # (B, 1, NUM_OUTPUTS)
+                all_preds.append(preds.squeeze(1))  # (B, NUM_OUTPUTS)
                 all_targets.append(targets.squeeze(1))  # (B, NUM_OUTPUTS)
-        preds_np = torch.cat(all_preds).numpy()    # (N, NUM_OUTPUTS)
+        preds_np = torch.cat(all_preds).numpy()  # (N, NUM_OUTPUTS)
         targets_np = torch.cat(all_targets).numpy()
 
         fig, axes = plt.subplots(1, NUM_OUTPUTS, figsize=(4 * NUM_OUTPUTS, 4))
@@ -387,6 +389,7 @@ class TestMPRATrainingIntegration:
 # Integration tests using the REAL Enformer feature extractor
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.slow
 @pytest.mark.integration
 class TestMPRAWithRealEnformerExtractor:
@@ -409,6 +412,7 @@ class TestMPRAWithRealEnformerExtractor:
     def extractor(self):
         """Load the real Enformer feature extractor once per class."""
         from enhancerdesigner.mpra.feature_extractors import get_feature_extractor
+
         return get_feature_extractor("enformer")
 
     @pytest.fixture(scope="class")
@@ -471,6 +475,7 @@ class TestMPRAWithRealBorzoiExtractor:
     def extractor(self):
         """Load the real Borzoi feature extractor once per class."""
         from enhancerdesigner.mpra.feature_extractors import get_feature_extractor
+
         return get_feature_extractor("borzoi")
 
     @pytest.fixture(scope="class")

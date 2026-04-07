@@ -1,17 +1,16 @@
-import polars as pl
 import numpy as np
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
+import polars as pl
 import yaml
-
-from eval import evaluate_model, TARGET_NAMES
+from eval import TARGET_NAMES, evaluate_model
+from plotly.subplots import make_subplots
 
 # global constants
 NROWS = 10000
-DATA_CONFIG = "conf/data/gosai_2024.yaml" # adjust this file to evaluate on a different dataset.
+DATA_CONFIG = "conf/data/gosai_2024.yaml"  # adjust this file to evaluate on a different dataset.
 
 # load config for training
-with open(DATA_CONFIG, 'r') as f:
+with open(DATA_CONFIG) as f:
     conf = yaml.safe_load(f)
 
 GROUND_TRUTH_FILE = conf["csv_path"]
@@ -23,7 +22,7 @@ CELL_LINE_MAP = {
 
 MODEL_CHECKPOINTS = {
     "borzoi": "hydraruns/mpra/2026-03-27/06-35-29/checkpoints/last.ckpt",
-    "enformer": "hydraruns/mpra/2026-03-27/04-53-38/checkpoints/last.ckpt"
+    "enformer": "hydraruns/mpra/2026-03-27/04-53-38/checkpoints/last.ckpt",
 }
 
 # identify relevant columns
@@ -86,14 +85,8 @@ fig = make_subplots(
 
 for row_idx, model in enumerate(models, start=1):
     for col_idx, cell_line in enumerate(cell_lines, start=1):
-        obs = (
-            df.filter((pl.col("cell_line") == cell_line) & (pl.col("measurement") == "observed"))
-            .sort("sequence")
-        )
-        pred = (
-            df.filter((pl.col("cell_line") == cell_line) & (pl.col("measurement") == model))
-            .sort("sequence")
-        )
+        obs = df.filter((pl.col("cell_line") == cell_line) & (pl.col("measurement") == "observed")).sort("sequence")
+        pred = df.filter((pl.col("cell_line") == cell_line) & (pl.col("measurement") == model)).sort("sequence")
         x_vals = obs["value"].to_list()
         y_vals = pred["value"].to_list()
         diag_min = min(x_vals + y_vals)
@@ -104,15 +97,20 @@ for row_idx, model in enumerate(models, start=1):
         reg_x, reg_y, reg_custom = [], [], []
         hi_x, hi_y, hi_custom = [], [], []
         for x, y, s in zip(x_vals, y_vals, seqs_sorted):
-            wrapped = "<br>".join(s[i:i+50] for i in range(0, len(s), 50))
+            wrapped = "<br>".join(s[i : i + 50] for i in range(0, len(s), 50))
             if s == HIGHLIGHT_SEQ:
-                hi_x.append(x); hi_y.append(y); hi_custom.append(wrapped)
+                hi_x.append(x)
+                hi_y.append(y)
+                hi_custom.append(wrapped)
             else:
-                reg_x.append(x); reg_y.append(y); reg_custom.append(wrapped)
+                reg_x.append(x)
+                reg_y.append(y)
+                reg_custom.append(wrapped)
 
         fig.add_trace(
             go.Scatter(
-                x=reg_x, y=reg_y,
+                x=reg_x,
+                y=reg_y,
                 mode="markers",
                 marker=dict(color=MODEL_COLORS[model], size=6),
                 name=model,
@@ -120,12 +118,14 @@ for row_idx, model in enumerate(models, start=1):
                 customdata=reg_custom,
                 hovertemplate="observed: %{x:.3f}<br>predicted: %{y:.3f}<br>sequence: %{customdata}<extra></extra>",
             ),
-            row=row_idx, col=col_idx,
+            row=row_idx,
+            col=col_idx,
         )
         if hi_x:
             fig.add_trace(
                 go.Scatter(
-                    x=hi_x, y=hi_y,
+                    x=hi_x,
+                    y=hi_y,
                     mode="markers",
                     marker=dict(
                         color=MODEL_COLORS[model],
@@ -137,7 +137,8 @@ for row_idx, model in enumerate(models, start=1):
                     customdata=hi_custom,
                     hovertemplate="observed: %{x:.3f}<br>predicted: %{y:.3f}<br>sequence: %{customdata}<extra></extra>",
                 ),
-                row=row_idx, col=col_idx,
+                row=row_idx,
+                col=col_idx,
             )
         fig.add_trace(
             go.Scatter(
@@ -158,11 +159,14 @@ for row_idx, model in enumerate(models, start=1):
         r2 = 1 - ss_res / ss_tot if ss_tot > 0 else float("nan")
         fig.add_annotation(
             text=f"R²={r2:.3f}",
-            xref="x domain", yref="y domain",
-            x=0.05, y=0.95,
+            xref="x domain",
+            yref="y domain",
+            x=0.05,
+            y=0.95,
             showarrow=False,
             font=dict(size=12),
-            row=row_idx, col=col_idx,
+            row=row_idx,
+            col=col_idx,
         )
 
 fig.update_xaxes(title_text="observed")
@@ -172,7 +176,7 @@ for row_idx in range(1, len(models) + 1):
     for col_idx in range(1, len(cell_lines) + 1):
         fig.add_hline(y=0, line=dict(dash="solid", color="gray", width=1), row=row_idx, col=col_idx)
         fig.add_vline(x=0, line=dict(dash="solid", color="gray", width=1), row=row_idx, col=col_idx)
-highlight_title = "<br>".join(HIGHLIGHT_SEQ[i:i+100] for i in range(0, len(HIGHLIGHT_SEQ), 100))
+highlight_title = "<br>".join(HIGHLIGHT_SEQ[i : i + 100] for i in range(0, len(HIGHLIGHT_SEQ), 100))
 fig.update_layout(
     height=400 * len(models),
     width=400 * len(cell_lines),
