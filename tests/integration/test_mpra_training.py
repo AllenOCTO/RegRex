@@ -116,7 +116,7 @@ def _collate_variable_length(batch):
     Padding value is ``-1`` (the project convention for padding in
     integer-encoded sequences; ``indices_to_onehot`` maps it to ONEHOT_PAD).
     """
-    seqs, targets = zip(*batch)
+    seqs, targets = zip(*batch, strict=False)
     max_len = max(s.size(0) for s in seqs)
     padded = torch.full((len(seqs), max_len), -1, dtype=torch.long)
     for i, s in enumerate(seqs):
@@ -365,7 +365,7 @@ class TestMPRATrainingIntegration:
         targets_np = torch.cat(all_targets).numpy()
 
         fig, axes = plt.subplots(1, NUM_OUTPUTS, figsize=(4 * NUM_OUTPUTS, 4))
-        for k, (ax, name) in enumerate(zip(axes, TARGET_NAMES)):
+        for k, (ax, name) in enumerate(zip(axes, TARGET_NAMES, strict=False)):
             ax.scatter(targets_np[:, k], preds_np[:, k], alpha=0.7, edgecolors="k", linewidths=0.5)
             lims = [
                 min(targets_np[:, k].min(), preds_np[:, k].min()),
