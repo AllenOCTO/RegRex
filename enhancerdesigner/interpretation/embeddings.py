@@ -7,6 +7,7 @@ inside a :class:`~enhancerdesigner.models.base.BaseModel`.
 from __future__ import annotations
 
 import torch
+from tqdm import tqdm
 
 from enhancerdesigner.interpretation.utils import prepare_onehot
 from enhancerdesigner.models.base import BaseModel
@@ -62,13 +63,18 @@ def extract_layer_embeddings(
     # Validate layer name
     module_dict = dict(model.named_modules())
     if layer_name not in module_dict:
-        available = model.list_layers()
+        if hasattr(model, "list_layers"):
+            available = model.list_layers()
+        else:
+            available = list(module_dict.keys())
         raise ValueError(f"Layer {layer_name!r} not found in model. Available layers (last 10): {available[-10:]}")
 
     target_module = module_dict[layer_name]
 
-    x_onehot = prepare_onehot(x, model).detach()  # (B, input_length, 4)
-    B = x_onehot.shape[0]
+    # Infer model device so we can move each batch lazily (avoid moving the
+    # entire sequence tensor to GPU at once, which would OOM on large datasets)
+    model_device = next(model.parameters()).device
+    B = x.shape[0]
 
     model.eval()
     results: list[torch.Tensor] = []
@@ -93,9 +99,11 @@ def extract_layer_embeddings(
             )
         captured.append(selected.detach())
 
-    for start in range(0, B, batch_size):
+    n_batches = (B + batch_size - 1) // batch_size
+    for start in tqdm(range(0, B, batch_size), total=n_batches, desc="Embeddings", unit="batch"):
         end = min(start + batch_size, B)
-        batch = x_onehot[start:end]
+        # Move only the current batch to device, then one-hot encode
+        batch = prepare_onehot(x[start:end].to(model_device), model).detach()
 
         captured.clear()
         handle = target_module.register_forward_hook(_hook_fn)
@@ -115,6 +123,6 @@ def extract_layer_embeddings(
                 "single forward pass (module may be reused). Using the "
                 "last captured activation."
             )
-        results.append(captured[-1])
+        results.append(captured[-1].cpu())
 
     return torch.cat(results, dim=0)

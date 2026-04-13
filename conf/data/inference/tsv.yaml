@@ -13,3 +13,4 @@ sequence_column: sequence # Column containing nucleotide strings
 species_column: null      # Column mapping sequences to species heads (optional, for multi-species models)
 metadata_columns: []      # Columns to carry through for UMAP colouring and plot titles
 max_sequences: null       # Limit number of sequences (null = use all)
+sample_fraction: null     # Randomly sample this fraction of sequences (e.g. 0.01 for 1%); applied after max_sequences
