@@ -607,4 +607,32 @@ def load_enformer_from_lightning_checkpoint(
     logger.info("Successfully loaded model from Lightning checkpoint")
     logger.info(f"  Model type: {type(model).__name__}")
 
+    # HeadAdapterWrapper (third-party) doesn't implement BaseModel.forward_onehot.
+    # Patch it in so the interpretation/inference pipeline can call it uniformly.
+    # this should be removed once finetuning is refactored to use the BaseModel 
+    if not hasattr(model, "forward_onehot"):
+        import types
+
+        def _forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:  # noqa: ARG001
+            # Disable gradient checkpointing during inference — checkpoint_sequential
+            # bypasses the transformer Sequential's own forward(), which prevents
+            # forward hooks (used for embedding extraction) from firing.
+            enformer_inner = getattr(self, "enformer", None)
+            orig_ckpt = getattr(enformer_inner, "use_checkpointing", False)
+            if enformer_inner is not None:
+                enformer_inner.use_checkpointing = False
+            try:
+                return self.forward(x)
+            finally:
+                if enformer_inner is not None:
+                    enformer_inner.use_checkpointing = orig_ckpt
+
+        model.forward_onehot = types.MethodType(_forward_onehot, model)
+        logger.info("  Patched forward_onehot onto HeadAdapterWrapper")
+
+    # Patch num_tracks so attribution methods can resolve target indices.
+    if not hasattr(model, "num_tracks") and hasattr(model, "target_names"):
+        model.num_tracks = len(model.target_names)
+        logger.info(f"  Patched num_tracks={model.num_tracks} onto HeadAdapterWrapper")
+
     return model
