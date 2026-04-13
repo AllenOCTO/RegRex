@@ -609,7 +609,7 @@ def load_enformer_from_lightning_checkpoint(
 
     # HeadAdapterWrapper (third-party) doesn't implement BaseModel.forward_onehot.
     # Patch it in so the interpretation/inference pipeline can call it uniformly.
-    # this should be removed once finetuning is refactored to use the BaseModel 
+    # this should be removed once finetuning is refactored to use the BaseModel
     if not hasattr(model, "forward_onehot"):
         import types
 
