@@ -7,9 +7,11 @@ inside a :class:`~enhancerdesigner.models.base.BaseModel`.
 from __future__ import annotations
 
 import torch
-from tqdm import tqdm
 
-from enhancerdesigner.interpretation.utils import prepare_onehot
+from enhancerdesigner.interpretation.utils import (
+    _batch_iterator,
+    prepare_onehot,
+)
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 
@@ -74,7 +76,6 @@ def extract_layer_embeddings(
     # Infer model device so we can move each batch lazily (avoid moving the
     # entire sequence tensor to GPU at once, which would OOM on large datasets)
     model_device = next(model.parameters()).device
-    B = x.shape[0]
 
     model.eval()
     results: list[torch.Tensor] = []
@@ -99,30 +100,28 @@ def extract_layer_embeddings(
             )
         captured.append(selected.detach())
 
-    n_batches = (B + batch_size - 1) // batch_size
-    for start in tqdm(range(0, B, batch_size), total=n_batches, desc="Embeddings", unit="batch"):
-        end = min(start + batch_size, B)
-        # Move only the current batch to device, then one-hot encode
-        batch = prepare_onehot(x[start:end].to(model_device), model).detach()
+    handle = target_module.register_forward_hook(_hook_fn)
+    try:
+        for start, end in _batch_iterator(x.shape[0], batch_size, desc="Embeddings"):
+            # Move only the current batch to device, then one-hot encode
+            batch = prepare_onehot(x[start:end].to(model_device), model).detach()
 
-        captured.clear()
-        handle = target_module.register_forward_hook(_hook_fn)
-        try:
+            captured.clear()
             with torch.no_grad():
                 model.forward_onehot(batch, species=species)
-        finally:
-            handle.remove()
 
-        if not captured:
-            raise RuntimeError(
-                f"Hook on {layer_name!r} was not triggered. The layer may not be on the forward path for this input."
-            )
-        if len(captured) > 1:
-            logger.warning(
-                f"Hook on {layer_name!r} fired {len(captured)} times in a "
-                "single forward pass (module may be reused). Using the "
-                "last captured activation."
-            )
-        results.append(captured[-1].cpu())
+            if not captured:
+                raise RuntimeError(
+                    f"Hook on {layer_name!r} was not triggered. The layer may not be on the forward path for this input."
+                )
+            if len(captured) > 1:
+                logger.warning(
+                    f"Hook on {layer_name!r} fired {len(captured)} times in a "
+                    "single forward pass (module may be reused). Using the "
+                    "last captured activation."
+                )
+            results.append(captured[-1].cpu())
+    finally:
+        handle.remove()
 
     return torch.cat(results, dim=0)
