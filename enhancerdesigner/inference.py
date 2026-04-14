@@ -84,10 +84,7 @@ def load_sequences_from_tabular(cfg_data: DictConfig) -> pd.DataFrame:
     if cfg_data.get("sample_fraction") is not None:
         frac = cfg_data.sample_fraction
         if not (0 < frac <= 1):
-            raise ValueError(
-                f"sample_fraction must be in the range (0, 1], got {frac!r} "
-                f"(file: {cfg_data.file_path})"
-            )
+            raise ValueError(f"sample_fraction must be in the range (0, 1], got {frac!r} (file: {cfg_data.file_path})")
         df = df.sample(frac=frac, random_state=42).reset_index(drop=True)
 
     logger.info(f"Loaded {len(df)} sequences from {cfg_data.file_path}")
