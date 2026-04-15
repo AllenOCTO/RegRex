@@ -166,7 +166,7 @@ def indices_to_onehot(t: torch.Tensor, padding: int = PADDING_INDEX) -> torch.Te
     """
     is_padding = t == padding
     # Clamp to valid range for one_hot (N_INDEX=4 needs num_classes=5)
-    t_clamped = t.clamp(min=0)
+    t_clamped = t.clamp(min=0).long()
     one_hot = F.one_hot(t_clamped, num_classes=N_INDEX + 1)
     # Slice off the N column: standard bases get one-hot, N gets zeros
     out = one_hot[..., :NUM_BASES].float()

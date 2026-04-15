@@ -148,7 +148,7 @@ def test_analyze_seqlets_shapes(sample_sequences, sample_attributions, motifs_fi
 
 def test_analyze_seqlets_annotation_error(sample_sequences, sample_attributions):
     """Test that annotation errors are handled gracefully."""
-    with patch("enhancerdesigner.interpretation.tangermeme.seqlets.annotate_seqlets") as mock_annotate:
+    with patch("enhancerdesigner.interpretation.tangermeme.seqlets._annotate_seqlets_numpy") as mock_annotate:
         # Simulate annotation error
         mock_annotate.side_effect = ValueError("Annotation failed")
 

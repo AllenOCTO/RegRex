@@ -140,10 +140,13 @@ class EnformerWrapper(BaseModel):
             Multi-species: ``dict[species, [B, T, F]]``.
         """
         # Convert integer-encoded input to one-hot
-        if seq.dim() == 2 and seq.dtype in (torch.int32, torch.int64, torch.long):
+        if seq.dim() == 2 and seq.dtype in (torch.int8, torch.int32, torch.int64, torch.long):
             from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
 
             seq = indices_to_onehot(seq)  # (B, L) -> (B, L, 4)
+        elif seq.dim() == 3 and seq.shape[1] == 4 and seq.shape[2] != 4:
+            # (B, 4, L) channels-first (e.g. from tangermeme) -> (B, L, 4) channels-last
+            seq = seq.permute(0, 2, 1)
 
         # Validate input size
         if seq.dim() == 3 and seq.size(1) != self._input_length:
@@ -499,6 +502,130 @@ def create_enformer(
     return ew
 
 
+class HeadAdapterWrapperCompat(BaseModel):
+    """
+    Wrapper to make HeadAdapterWrapper compatible with BaseModel interface.
+    
+    HeadAdapterWrapper from enformer_pytorch.finetune doesn't inherit from BaseModel
+    and lacks methods like forward_onehot() and list_layers(). This wrapper provides
+    those methods while delegating to the underlying HeadAdapterWrapper.
+    """
+
+    def __init__(self, head_adapter, disable_checkpointing: bool = True):
+        """
+        Args:
+            head_adapter: HeadAdapterWrapper instance from fine-tuned checkpoint
+            disable_checkpointing: Whether to disable gradient checkpointing for interpretability
+        """
+        super().__init__()
+        self.model = head_adapter
+        
+        # Model specs (set by load_enformer_from_lightning_checkpoint)
+        self._input_length = None
+        self._bin_size = None
+        self._output_bins = None
+        self._target_names = []
+        
+        # Disable gradient checkpointing for interpretability (gradient-based attribution)
+        if disable_checkpointing:
+            self._disable_checkpointing()
+    
+    def _disable_checkpointing(self):
+        """Disable gradient checkpointing for interpretability."""
+        logger.info("  Disabling gradient checkpointing for interpretability...")
+        
+        # HeadAdapterWrapper has .enformer attribute
+        if hasattr(self.model, "enformer"):
+            enformer = self.model.enformer
+            if hasattr(enformer, "use_checkpointing"):
+                enformer.use_checkpointing = False
+                logger.info("    - Disabled use_checkpointing on Enformer")
+            
+            # Also disable in transformer blocks if they exist
+            if hasattr(enformer, "_trunk") and hasattr(enformer._trunk, "_transformer"):
+                for block in enformer._trunk._transformer:
+                    if hasattr(block, "use_checkpointing"):
+                        block.use_checkpointing = False
+                logger.info("    - Disabled checkpointing in transformer blocks")
+        
+        logger.info("    - Gradient checkpointing fully disabled")
+
+    def forward(self, seq):
+        """Forward pass (training path) - accepts integer-encoded or one-hot input.
+
+        Accepts:
+          - (B, L) integer-encoded
+          - (B, L, 4) one-hot channels-last
+          - (B, 4, L) one-hot channels-first (used by tangermeme attribution)
+        """
+        if seq.dim() == 2 and seq.dtype in (torch.int8, torch.int32, torch.int64, torch.long):
+            from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+            seq = indices_to_onehot(seq)  # (B, L) -> (B, L, 4)
+        elif seq.dim() == 3 and seq.shape[1] == 4 and seq.shape[2] != 4:
+            # (B, 4, L) channels-first (e.g. from tangermeme) -> (B, L, 4) channels-last
+            seq = seq.permute(0, 2, 1)
+
+        return self.model(seq)
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        """
+        Forward pass on one-hot input (design/generation path).
+        
+        Args:
+            x: One-hot sequence, channels-last: (B, input_length, 4)
+            species: Unused for single-head models
+            
+        Returns:
+            Model predictions: (B, output_bins, num_tracks)
+        """
+        return self.model(x)
+
+    @property
+    def target_names(self):
+        """Names of output tracks."""
+        return self._target_names
+
+    @target_names.setter
+    def target_names(self, value):
+        self._target_names = value
+
+    @property
+    def input_length(self) -> int:
+        """Input sequence length in base pairs."""
+        return self._input_length
+
+    @input_length.setter
+    def input_length(self, value: int):
+        self._input_length = value
+
+    @property
+    def bin_size(self) -> int:
+        """Number of base pairs per output bin."""
+        return self._bin_size
+
+    @bin_size.setter
+    def bin_size(self, value: int):
+        self._bin_size = value
+
+    @property
+    def output_bins(self) -> int:
+        """Number of output bins (temporal dimension)."""
+        return self._output_bins
+
+    @output_bins.setter
+    def output_bins(self, value: int):
+        self._output_bins = value
+
+    @property
+    def num_tracks(self) -> int:
+        """Number of output tracks."""
+        return len(self._target_names) if self._target_names else 0
+
+    def list_layers(self) -> list[str]:
+        """Return the names of all submodules that can be hooked for embeddings."""
+        return sorted(name for name, _ in self.named_modules() if name)
+
+
 def load_enformer_from_lightning_checkpoint(
     checkpoint_path: str | Path,
     map_location: str | None = None,
@@ -511,8 +638,8 @@ def load_enformer_from_lightning_checkpoint(
 
     For retrained models (BaseLightningModule checkpoints), returns an
     EnformerWrapper.  For finetuned models (EnformerFinetuningModule checkpoints),
-    returns a HeadAdapterWrapper with target_names and model spec attributes
-    propagated from the Lightning module.
+    returns a HeadAdapterWrapperCompat that wraps HeadAdapterWrapper to provide
+    BaseModel interface compatibility.
 
     Args:
         checkpoint_path: Path to the Lightning .ckpt file
@@ -567,19 +694,28 @@ def load_enformer_from_lightning_checkpoint(
     model = lightning_module.model
     model.eval()
 
-    # Propagate metadata from the Lightning module to the model when missing.
-    # This is needed for finetuned models where the inner model is a
-    # HeadAdapterWrapper (third-party) that doesn't carry target_names or
-    # model spec attributes, but the Lightning module stores them.
-    if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
-        model.target_names = lightning_module.target_names
-        logger.info(f"  Propagated target_names ({len(model.target_names)} tracks) to model")
+    # Wrap HeadAdapterWrapper for BaseModel compatibility
+    if is_finetuned:
+        logger.info("  Wrapping HeadAdapterWrapper for BaseModel compatibility")
+        wrapper = HeadAdapterWrapperCompat(model)
+        wrapper.input_length = input_length
+        wrapper.bin_size = bin_size
+        wrapper.output_bins = output_bins
+        if hasattr(lightning_module, "target_names"):
+            wrapper.target_names = lightning_module.target_names
+            logger.info(f"  Set target_names ({len(wrapper.target_names)} tracks) on wrapper")
+        model = wrapper
+    else:
+        # For non-finetuned models, propagate metadata if missing
+        if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
+            model.target_names = lightning_module.target_names
+            logger.info(f"  Propagated target_names ({len(model.target_names)} tracks) to model")
 
-    if not hasattr(model, "input_length"):
-        model.input_length = input_length
-        model.bin_size = bin_size
-        model.output_bins = output_bins
-        logger.info(f"  Set model specs (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})")
+        if not hasattr(model, "input_length"):
+            model.input_length = input_length
+            model.bin_size = bin_size
+            model.output_bins = output_bins
+            logger.info(f"  Set model specs (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})")
 
     logger.info("Successfully loaded model from Lightning checkpoint")
     logger.info(f"  Model type: {type(model).__name__}")
