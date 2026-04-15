@@ -13,6 +13,9 @@ from enhancerdesigner.inference import (
     run_embeddings,
     run_genomic_region,
     run_seqlets,
+    run_variant_effects,
+    _parse_risk_allele,
+    _normalise_chrom,
 )
 from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
 
@@ -502,6 +505,78 @@ class TestRunSeqlets:
         # Visualization files depend on seqlets being found
         # (may or may not exist depending on attributions)
 
+    def test_seqlets_csv_contains_target_info(self, conv_model, tmp_path: Path):
+        """seqlets.csv must have target_idx and target_name columns."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        sequences = encode_and_pad(seqs, SEQ_LEN)
+        meta = pd.DataFrame({"sequence": seqs})
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "seqlets": {
+                    "target_idx": 1,
+                    "n_sequences": 1,
+                    "n_shuffles": 2,
+                    "batch_size": 1,
+                    "random_state": 42,
+                    "motifs_file": None,
+                    "visualize": False,
+                    "plot_top_n": 5,
+                },
+            }
+        )
+
+        run_seqlets(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        df = pd.read_csv(tmp_path / "seqlets.csv")
+        assert "target_idx" in df.columns
+        assert "target_name" in df.columns
+        if len(df) > 0:
+            assert (df["target_idx"] == 1).all()
+            # conv_model has target_names ["track_0", "track_1", "track_2"]
+            assert (df["target_name"] == "track_1").all()
+
+    def test_seqlets_png_contains_target_name(self, conv_model, tmp_path: Path):
+        """Seqlet PNG filenames must include the target name."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        sequences = encode_and_pad(seqs, SEQ_LEN)
+        meta = pd.DataFrame({"sequence": seqs})
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "seqlets": {
+                    "target_idx": 2,
+                    "n_sequences": 1,
+                    "n_shuffles": 2,
+                    "batch_size": 1,
+                    "random_state": 42,
+                    "motifs_file": None,
+                    "visualize": True,
+                    "plot_top_n": 2,
+                },
+            }
+        )
+
+        run_seqlets(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        pngs = list(tmp_path.glob("seqlet_*.png"))
+        for png in pngs:
+            assert "track_2" in png.name, f"Expected 'track_2' in filename: {png.name}"
+
 
 # ---------------------------------------------------------------------------
 # run_genomic_region
@@ -648,3 +723,253 @@ class TestRunGenomicRegion:
         run_genomic_region(conv_model, sequences, meta, cfg, "cpu", tmp_path)
         # Function should complete without raising exceptions
         assert (tmp_path / "genomic_region_plot.png").exists()
+
+
+# ---------------------------------------------------------------------------
+# _parse_risk_allele / _normalise_chrom unit tests
+# ---------------------------------------------------------------------------
+
+
+class TestParseRiskAllele:
+    def test_standard_snp(self):
+        assert _parse_risk_allele("rs805297-A") == "A"
+
+    def test_lowercase_allele_is_uppercased(self):
+        assert _parse_risk_allele("rs123-g") == "G"
+
+    def test_ambiguous_question_mark(self):
+        assert _parse_risk_allele("rs123-?") is None
+
+    def test_nr_value(self):
+        assert _parse_risk_allele("rs123-NR") is None
+
+    def test_non_acgt_characters(self):
+        assert _parse_risk_allele("rs123-X") is None
+
+    def test_missing_dash(self):
+        assert _parse_risk_allele("rs123") is None
+
+    def test_non_string(self):
+        assert _parse_risk_allele(None) is None
+
+    def test_multi_base_indel(self):
+        # Multi-base allele is valid to parse; caller decides whether to skip
+        assert _parse_risk_allele("rs123-ACG") == "ACG"
+
+
+class TestNormaliseChrom:
+    def test_exact_match(self):
+        assert _normalise_chrom("chr1", {"chr1", "chr2"}) == "chr1"
+
+    def test_adds_chr_prefix(self):
+        assert _normalise_chrom("1", {"chr1", "chr2"}) == "chr1"
+
+    def test_strips_chr_prefix(self):
+        assert _normalise_chrom("chr1", {"1", "2"}) == "1"
+
+    def test_no_match_returns_none(self):
+        assert _normalise_chrom("chrX", {"chr1"}) is None
+
+    def test_case_insensitive_prefix_strip(self):
+        # 'CHR1' should strip to '1' and hit '1' in the set
+        assert _normalise_chrom("CHR1", {"1"}) == "1"
+
+
+# ---------------------------------------------------------------------------
+# run_variant_effects
+# ---------------------------------------------------------------------------
+
+
+def _write_fasta(path: Path, seqs: dict) -> None:
+    """Write a minimal FASTA file (60-char wrapped lines)."""
+    with open(path, "w") as fh:
+        for name, seq in seqs.items():
+            fh.write(f">{name}\n")
+            for i in range(0, len(seq), 60):
+                fh.write(seq[i : i + 60] + "\n")
+
+
+def _make_gwas_df(**extra_rows) -> pd.DataFrame:
+    """Return a minimal GWAS Catalog-shaped DataFrame."""
+    base = {
+        "CHR_ID": ["1"],
+        "CHR_POS": [100],
+        "STRONGEST SNP-RISK ALLELE": ["rs1-C"],
+        "SNPS": ["rs1"],
+        "DISEASE/TRAIT": ["test_trait"],
+    }
+    base.update(extra_rows)
+    return pd.DataFrame(base)
+
+
+class TestRunVariantEffects:
+    """Tests for the variant_effects inference task."""
+
+    # Chromosome: 200 bp of repeating ACGT
+    CHROM_SEQ = ("ACGT" * 50)  # 200 bp; position 100 (1-based) → index 99, base = G
+
+    @pytest.fixture()
+    def fasta_path(self, tmp_path: Path) -> Path:
+        fa = tmp_path / "test.fa"
+        _write_fasta(fa, {"chr1": self.CHROM_SEQ})
+        return fa
+
+    @pytest.fixture()
+    def gwas_tsv(self, tmp_path: Path) -> Path:
+        df = _make_gwas_df()
+        path = tmp_path / "gwas.tsv"
+        df.to_csv(path, sep="\t", index=False)
+        return path
+
+    def _make_cfg(self, tmp_path, fasta_path, gwas_path, **overrides):
+        from omegaconf import OmegaConf
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "model": {"bin_size": 1},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "variant_effects": {
+                    "gwas_file": str(gwas_path),
+                    "fasta_file": str(fasta_path),
+                    "target_idx": 0,
+                    "batch_size": 8,
+                    "max_variants": None,
+                    "output_file": "variant_effects.tsv",
+                    "plot_top_n": 2,
+                    "mapped_gene_col": "MAPPED_GENE",
+                    "separator": "\t",
+                    "chr_col": "CHR_ID",
+                    "pos_col": "CHR_POS",
+                    "allele_col": "STRONGEST SNP-RISK ALLELE",
+                },
+            }
+        )
+        for k, v in overrides.items():
+            OmegaConf.update(cfg, k, v)
+        return cfg
+
+    def test_basic_output_file_created(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
+        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        assert (tmp_path / "variant_effects.tsv").exists()
+
+    def test_histogram_is_created(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
+        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        pngs = list(tmp_path.glob("variant_effects_histogram_*.png"))
+        assert len(pngs) >= 1
+
+    def test_top_hit_plot_is_created(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
+        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        pngs = list(tmp_path.glob("variant_effects_top1_*.png"))
+        assert len(pngs) >= 1
+
+    def test_output_has_delta_column(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
+        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        assert "delta_track_0" in df.columns
+        assert len(df) == 1
+
+    def test_ref_base_and_alt_allele_columns(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        """Output must contain ref_base and alt_allele columns derived from the FASTA."""
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
+        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        assert "ref_base" in df.columns
+        assert "alt_allele" in df.columns
+        assert df["alt_allele"].iloc[0] == "C"
+
+    def test_identity_mutation_gives_zero_delta(self, conv_model, tmp_path, fasta_path, tmp_path_factory):
+        """When the risk allele equals the reference base, delta must be 0."""
+        from omegaconf import OmegaConf
+
+        # Position 100 (1-based) in CHROM_SEQ = "ACGT" * 50 → index 99 → 99 % 4 = 3 → base T
+        # Use T as the risk allele → identity mutation → ALT == WT → delta == 0
+        gwas_path = tmp_path / "gwas_identity.tsv"
+        _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-T"]}).to_csv(
+            gwas_path, sep="\t", index=False
+        )
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
+        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        assert abs(df["delta_track_0"].iloc[0]) < 1e-6
+
+    def test_skips_indel_allele(self, conv_model, tmp_path, fasta_path):
+        """Multi-base alleles (indels) should be skipped; output file absent or empty."""
+        gwas_path = tmp_path / "gwas_indel.tsv"
+        _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-ACG"]}).to_csv(
+            gwas_path, sep="\t", index=False
+        )
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
+        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        assert not (tmp_path / "variant_effects.tsv").exists()
+
+    def test_skips_ambiguous_allele(self, conv_model, tmp_path, fasta_path):
+        """Alleles encoded as '?' must be skipped."""
+        gwas_path = tmp_path / "gwas_ambig.tsv"
+        _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-?"]}).to_csv(
+            gwas_path, sep="\t", index=False
+        )
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
+        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        assert not (tmp_path / "variant_effects.tsv").exists()
+
+    def test_chr_prefix_normalisation(self, conv_model, tmp_path, fasta_path):
+        """CHR_ID without 'chr' prefix should still match a FASTA key with prefix."""
+        gwas_path = tmp_path / "gwas_chr.tsv"
+        # Default fixture already uses '1' as CHR_ID, FASTA has 'chr1'
+        _make_gwas_df().to_csv(gwas_path, sep="\t", index=False)
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
+        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        assert len(df) == 1
+
+    def test_multiple_target_indices(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        """Requesting multiple target tracks produces one delta column per track."""
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv, **{"variant_effects.target_idx": [0, 1]})
+        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        assert "delta_track_0" in df.columns
+        assert "delta_track_1" in df.columns
+
+    def test_passthrough_of_gwas_columns(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        """All original GWAS columns plus target_idx and target_name must be present in the output."""
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
+        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        for col in ["CHR_ID", "CHR_POS", "SNPS", "DISEASE/TRAIT", "target_idx", "target_name"]:
+            assert col in df.columns
+        assert df["target_name"].iloc[0] == "track_0"
+        assert int(df["target_idx"].iloc[0]) == 0
+
+    def test_max_variants_cap(self, conv_model, tmp_path, fasta_path):
+        """max_variants should cap how many rows are processed."""
+        gwas_path = tmp_path / "gwas_multi.tsv"
+        # 5 variants at positions 20, 40, 60, 80, 100 — all SNPs
+        df = pd.DataFrame(
+            {
+                "CHR_ID": ["1"] * 5,
+                "CHR_POS": [20, 40, 60, 80, 100],
+                "STRONGEST SNP-RISK ALLELE": ["rs1-C", "rs2-A", "rs3-T", "rs4-G", "rs5-C"],
+                "SNPS": [f"rs{i}" for i in range(1, 6)],
+                "DISEASE/TRAIT": ["trait"] * 5,
+            }
+        )
+        df.to_csv(gwas_path, sep="\t", index=False)
+        cfg = self._make_cfg(
+            tmp_path, fasta_path, gwas_path, **{"variant_effects.max_variants": 3}
+        )
+        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        out_df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        assert len(out_df) <= 3
+
+    def test_missing_required_column_raises(self, conv_model, tmp_path, fasta_path):
+        """A ValueError is raised when a required column is absent from the GWAS file."""
+        gwas_path = tmp_path / "gwas_bad.tsv"
+        pd.DataFrame({"CHR_ID": ["1"], "CHR_POS": [100]}).to_csv(gwas_path, sep="\t", index=False)
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
+        with pytest.raises(ValueError, match="STRONGEST SNP-RISK ALLELE"):
+            run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)

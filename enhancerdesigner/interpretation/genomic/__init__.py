@@ -13,6 +13,7 @@ from .annotations import (
 )
 from .visualization import (
     plot_genomic_region,
+    plot_variant_effect,
     style_track_axis,
 )
 
@@ -24,5 +25,6 @@ __all__ = [
     "extract_cell_type_from_bigwig",
     # Visualization
     "plot_genomic_region",
+    "plot_variant_effect",
     "style_track_axis",
 ]

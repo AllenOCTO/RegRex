@@ -6,8 +6,29 @@ Wraps tangermeme's attribution methods for use with enhancer-designer models.
 
 import torch
 from tangermeme.deep_lift_shap import deep_lift_shap as _tangermeme_deep_lift_shap
+from tqdm import tqdm
 
 from enhancerdesigner.utils.logger import setup_logger
+
+
+class _BinAggregatedModel(torch.nn.Module):
+    """Wraps a model that returns (batch, n_bins, n_tracks) so tangermeme sees
+    (batch, n_tracks), which is what it requires for the convergence delta check.
+    Bins are summed, matching the typical interpretation goal of explaining total
+    predicted signal across the locus for a given track.
+    """
+
+    def __init__(self, model):
+        super().__init__()
+        self._model = model
+
+    def forward(self, x):
+        out = self._model(x)
+        if isinstance(out, dict):
+            out = next(iter(out.values()))
+        if out.dim() == 3:  # (batch, n_bins, n_tracks) → (batch, n_tracks)
+            out = out.sum(dim=1)
+        return out
 
 logger = setup_logger(__name__)
 
@@ -61,6 +82,16 @@ def deep_lift_shap(
     # Move input to device
     X = X.to(device)
 
+    # tangermeme requires strictly binary one-hot (0s and 1s) with no unknown characters.
+    # Our encoding uses [0.25, 0.25, 0.25, 0.25] for padding and [0, 0, 0, 0] for N.
+    # Binarize: positions where a channel == 1.0 keep it; everything else becomes 'A' ([1,0,0,0]).
+    # Using 'A' for unknown positions keeps dinucleotide_shuffle happy; their attributions
+    # will be near zero regardless since they carry no real sequence information.
+    X_bin = (X >= 1.0).float()
+    unknown = (X_bin.sum(dim=1, keepdim=True) == 0)  # (B, 1, L) — padding / N positions
+    X_bin[:, 0:1, :] = torch.clamp(X_bin[:, 0:1, :] + unknown.float(), max=1.0)
+    X = X_bin
+
     # Clear cache before attribution to maximize available memory
     if device == "cuda":
         torch.cuda.empty_cache()
@@ -70,18 +101,29 @@ def deep_lift_shap(
 
     logger.info(f"Computing DeepLIFT/SHAP attributions: n_shuffles={n_shuffles}, target={target}, device={device}")
 
-    # Call tangermeme's deep_lift_shap
-    attributions = _tangermeme_deep_lift_shap(
-        model=model,
-        X=X,
-        args=None,
-        target=target,
-        hypothetical=False,
-        n_shuffles=n_shuffles,
-        batch_size=batch_size,
-        random_state=random_state,
-        device=device,
-    )
+    # Wrap the model so it returns (batch, n_tracks) instead of (batch, n_bins, n_tracks).
+    # tangermeme's convergence delta check does model(X_)[:, target] expecting (batch, n_targets),
+    # but Enformer returns (batch, n_bins, n_targets). The wrapper sums over bins first.
+    wrapped_model = _BinAggregatedModel(model)
+
+    # Process sequences one-by-one so tqdm can show per-sequence progress.
+    # Each sequence takes meaningful wall time due to n_shuffles references.
+    results = []
+    for i in tqdm(range(X.shape[0]), desc="DeepLIFT/SHAP", unit="seq"):
+        attr_i = _tangermeme_deep_lift_shap(
+            model=wrapped_model,
+            X=X[i : i + 1],
+            args=None,
+            target=target,
+            hypothetical=False,
+            n_shuffles=n_shuffles,
+            batch_size=batch_size,
+            random_state=random_state,
+            device=device,
+        )
+        results.append(attr_i)
+
+    attributions = torch.cat(results, dim=0)
 
     logger.info(f"Computed attributions with shape: {attributions.shape}")
 

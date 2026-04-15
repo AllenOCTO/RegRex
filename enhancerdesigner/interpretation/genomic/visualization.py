@@ -11,11 +11,67 @@ import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
+from matplotlib.transforms import blended_transform_factory
 from omegaconf import DictConfig
 
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+# ENCODE cCRE type colors (matching the ENCODE browser palette)
+CCRE_COLORS = {
+    "PLS": "#FF0000",           # Promoter-like signature: red
+    "pELS": "#FFA500",          # Proximal enhancer-like signature: orange
+    "dELS": "#FFCD00",          # Distal enhancer-like signature: yellow
+    "CTCF-only": "#00B0F0",     # CTCF-only: blue
+    "DNase-H3K4me3": "#FF69B4", # DNase-H3K4me3: pink
+    "CTCF-bound": "#34BAAD",    # CTCF-bound (secondary tag): teal
+}
+CCRE_DEFAULT_COLOR = "#AAAAAA"
+
+
+def load_ccres_from_bed(bed_file: str, chrom: str, start: int, end: int) -> list:
+    """Load cCRE elements from a BED file overlapping a genomic region.
+
+    Args:
+        bed_file: Path to BED file (format: chrom, start, end, id1, id2, types)
+        chrom: Chromosome name
+        start: Region start (0-based)
+        end: Region end (0-based, exclusive)
+
+    Returns:
+        List of dicts with keys: start, end, id, types (list of str), primary_type
+    """
+    ccres = []
+    with open(bed_file) as f:
+        for line in f:
+            if line.startswith("#") or not line.strip():
+                continue
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 3:
+                continue
+            c, s, e = parts[0], int(parts[1]), int(parts[2])
+            if c != chrom:
+                continue
+            if e <= start or s >= end:
+                continue
+            types = parts[5].split(",") if len(parts) >= 6 else []
+            # Primary type: first non-CTCF-bound type, or CTCF-only/CTCF-bound
+            primary = next(
+                (t for t in types if t not in ("CTCF-bound",)),
+                types[0] if types else "unknown",
+            )
+            ccres.append(
+                {
+                    "start": s,
+                    "end": e,
+                    "id": parts[3] if len(parts) >= 4 else "",
+                    "types": types,
+                    "primary_type": primary,
+                }
+            )
+    return ccres
 
 
 def style_track_axis(ax, show_grid=True):
@@ -48,6 +104,7 @@ def plot_genomic_region(
     output_dir: Path,
     cell_type: str = None,
     enhancers: list = None,
+    ccre_tracks: list = None,
 ):
     """Create a comprehensive multi-panel plot of a genomic region.
 
@@ -64,6 +121,9 @@ def plot_genomic_region(
         output_dir: Output directory for saving plots
         cell_type: Cell type name to display (optional)
         enhancers: List of enhancer dictionaries with keys: start, end, gene, celltypes (optional)
+        ccre_tracks: List of (label, elements) tuples where elements is a list of cCRE dicts.
+            Each entry renders as a separate track row. Example:
+            [("All cCREs", all_ccres), ("Immune B/T", immune_ccres)]
 
     Examples:
         >>> plot_genomic_region(
@@ -71,7 +131,13 @@ def plot_genomic_region(
         ...     genes, phylop, cfg, output_dir
         ... )
     """
-    viz_cfg = cfg.analysis.visualization
+    # Support both config hierarchies:
+    # - scripts/interpret_model.py: cfg.analysis.visualization
+    # - inference.py: cfg.genomic_region.visualization
+    if hasattr(cfg, "analysis") and hasattr(cfg.analysis, "visualization"):
+        viz_cfg = cfg.analysis.visualization
+    else:
+        viz_cfg = cfg.genomic_region.visualization
 
     # Determine which tracks to show
     tracks_to_show = []
@@ -81,6 +147,9 @@ def plot_genomic_region(
         tracks_to_show.append("prediction")
     if viz_cfg.show_attribution:
         tracks_to_show.append("attribution")
+    for _i, (label, elements) in enumerate(ccre_tracks or []):
+        if viz_cfg.get("show_ccres", True) and elements:
+            tracks_to_show.append(f"ccres_{_i}")
     if viz_cfg.show_genes and len(genes) > 0:
         tracks_to_show.append("genes")
     if viz_cfg.show_enhancers and enhancers and len(enhancers) > 0:
@@ -184,6 +253,45 @@ def plot_genomic_region(
             ax.set_xlim(start, end)  # Explicit xlim
             ax.axhline(y=0, color="gray", linestyle="--", linewidth=0.5, alpha=0.5)
             style_track_axis(ax)
+        track_idx += 1
+
+    # Plot cCRE tracks (one row per entry in ccre_tracks)
+    for _i, (label, elements) in enumerate(ccre_tracks or []):
+        if f"ccres_{_i}" not in tracks_to_show:
+            continue
+        ax = axes[track_idx]
+        ax.set_xlim(start, end)
+        ccre_height = 0.6
+
+        for ccre in elements:
+            cs = max(ccre["start"], start)
+            ce = min(ccre["end"], end)
+            if ce <= cs:
+                continue
+            color = CCRE_COLORS.get(ccre["primary_type"], CCRE_DEFAULT_COLOR)
+            rect = mpatches.Rectangle(
+                (cs, 0.2),
+                ce - cs,
+                ccre_height,
+                linewidth=0,
+                facecolor=color,
+                alpha=0.85,
+                zorder=2,
+            )
+            ax.add_patch(rect)
+
+        # Legend
+        seen_types = {c["primary_type"] for c in elements}
+        legend_handles = [
+            mpatches.Patch(facecolor=CCRE_COLORS.get(t, CCRE_DEFAULT_COLOR), label=t)
+            for t in sorted(seen_types)
+        ]
+        ax.legend(handles=legend_handles, fontsize=7, loc="upper right", ncol=3,
+                  framealpha=0.8, edgecolor="none")
+        ax.set_ylim(0, 1.5)
+        ax.set_ylabel(label, fontsize=10)
+        ax.set_yticks([])
+        style_track_axis(ax, show_grid=False)
         track_idx += 1
 
     # Plot gene track
@@ -461,3 +569,277 @@ def plot_genomic_region(
     plt.close()
 
     logger.info(f"Saved genomic region plot to {output_path}")
+
+
+def plot_variant_effect(
+    chrom: str,
+    window_start: int,
+    window_end: int,
+    var_pos: int,
+    ref_base: str,
+    alt_allele: str,
+    wt_bins: np.ndarray,
+    alt_bins: np.ndarray,
+    bin_size: int,
+    model_bin_size: int | None = None,
+    title: str = "",
+    genes: list | None = None,
+    phylop_scores: np.ndarray | None = None,
+    ccre_tracks: list | None = None,
+    enhancers: list | None = None,
+    figsize_width: int = 12,
+    figsize_per_track: float = 1.4,
+    dpi: int = 150,
+) -> plt.Figure:
+    """Create a multi-panel variant effect plot with WT and ALT prediction tracks.
+
+    Produces a figure with the following tracks (annotation tracks only shown when
+    data is provided):
+
+    1. WT (ref) predicted activity
+    2. ALT (risk) predicted activity
+    3. Δ = ALT − WT
+    4. Genes (optional)
+    5. PhyloP conservation (optional)
+    6. cCRE tracks (optional, one per entry in *ccre_tracks*)
+    7. Enhancers (optional)
+
+    A bold red tick mark on the x-axis of the bottom track marks the variant position.
+
+    Parameters
+    ----------
+    chrom
+        Chromosome name (for x-axis label).
+    window_start, window_end
+        Genomic coordinates of the sequence window (0-based, half-open).
+    var_pos
+        Variant position (0-based, within the window).
+    ref_base
+        Reference base character.
+    alt_allele
+        Alternate (risk) allele character.
+    wt_bins
+        WT model output, shape ``(n_bins,)``.
+    alt_bins
+        ALT model output, same shape as *wt_bins*.
+    bin_size
+        Genomic bp per output bin (used for WT/ALT/delta track x-axis).
+    model_bin_size
+        Genomic bp per input bin used for annotation tracks (PhyloP).  When
+        ``None``, falls back to *bin_size*.
+    title
+        Figure title.
+    genes, phylop_scores, ccre_tracks, enhancers
+        Optional annotation data — same format as :func:`plot_genomic_region`.
+    figsize_width
+        Figure width in inches.
+    figsize_per_track
+        Height in inches per track row.
+    dpi
+        Figure DPI.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+    """
+    delta_bins = alt_bins - wt_bins
+    n_bins = len(wt_bins)
+    bin_centers = window_start + (np.arange(n_bins) + 0.5) * bin_size
+    var_genomic = window_start + var_pos  # genomic coordinate of variant
+    _model_bin_size = model_bin_size if model_bin_size is not None else bin_size
+
+    # Build track list
+    tracks: list[str] = ["wt", "alt", "delta"]
+    if genes:
+        tracks.append("genes")
+    for i, (_, elems) in enumerate(ccre_tracks or []):
+        if elems:
+            tracks.append(f"ccres_{i}")
+    if enhancers:
+        tracks.append("enhancers")
+    if phylop_scores is not None:
+        tracks.append("phylop")
+
+    n_tracks = len(tracks)
+    fig, axes = plt.subplots(
+        n_tracks, 1,
+        figsize=(figsize_width, figsize_per_track * n_tracks),
+        sharex=True,
+    )
+    if n_tracks == 1:
+        axes = [axes]
+
+    y_max = max(np.max(np.abs(wt_bins)), np.max(np.abs(alt_bins)), 1e-9) * 1.15
+
+    for ax_i, track_name in enumerate(tracks):
+        ax = axes[ax_i]
+
+        if track_name == "wt":
+            ax.fill_between(bin_centers, 0, wt_bins, color="steelblue", alpha=0.75, linewidth=0)
+            ax.plot(bin_centers, wt_bins, color="steelblue", linewidth=0.6)
+            ax.set_ylabel(f"WT (ref {ref_base})", fontsize=9)
+            ax.set_ylim(0, y_max)
+
+        elif track_name == "alt":
+            ax.fill_between(bin_centers, 0, alt_bins, color="firebrick", alpha=0.75, linewidth=0)
+            ax.plot(bin_centers, alt_bins, color="firebrick", linewidth=0.6)
+            ax.set_ylabel(f"ALT ({alt_allele})", fontsize=9)
+            ax.set_ylim(0, y_max)
+
+        elif track_name == "delta":
+            ax.fill_between(bin_centers, delta_bins, 0, where=delta_bins >= 0,
+                            color="firebrick", alpha=0.65, linewidth=0, label="ALT > WT")
+            ax.fill_between(bin_centers, delta_bins, 0, where=delta_bins < 0,
+                            color="steelblue", alpha=0.65, linewidth=0, label="ALT < WT")
+            ax.axhline(0, color="black", linewidth=0.5)
+            ax.set_ylabel("Δ (ALT−WT)", fontsize=9)
+            ax.legend(fontsize=7, frameon=False, loc="upper right")
+
+        elif track_name == "genes":
+            _draw_gene_track(ax, genes, window_start, window_end)
+
+        elif track_name == "phylop":
+            input_bin_centers = window_start + (np.arange(len(phylop_scores)) + 0.5) * _model_bin_size
+            ax.fill_between(input_bin_centers, 0, phylop_scores, color="green", alpha=0.5, linewidth=0)
+            ax.plot(input_bin_centers, phylop_scores, color="darkgreen", linewidth=0.4, alpha=0.8)
+            ax.axhline(0, color="gray", linestyle="--", linewidth=0.5, alpha=0.5)
+            ax.set_ylabel("PhyloP", fontsize=9)
+
+        elif track_name.startswith("ccres_"):
+            idx = int(track_name.split("_")[1])
+            label, elems = ccre_tracks[idx]
+            _draw_ccre_track(ax, elems, window_start, window_end, label)
+
+        elif track_name == "enhancers":
+            _draw_enhancer_track(ax, enhancers, window_start, window_end)
+
+        # Draw a bold red tick mark on the three signal tracks only
+        if track_name in ("wt", "alt", "delta"):
+            trans = blended_transform_factory(ax.transData, ax.transAxes)
+            ax.plot(
+                [var_genomic, var_genomic], [0, -0.045],
+                color="firebrick", linewidth=2,
+                transform=trans, clip_on=False, zorder=10,
+            )
+            # Show the position label only on the delta track
+            if track_name == "delta":
+                ax.text(
+                    var_genomic, -0.09,
+                    f"{var_genomic:,}",
+                    transform=trans,
+                    color="firebrick", fontsize=7, fontweight="bold",
+                    ha="center", va="top", clip_on=False,
+                )
+
+        ax.set_xlim(window_start, window_end)
+        style_track_axis(ax, show_grid=(track_name not in ("genes", "enhancers") and not track_name.startswith("ccres_")))
+
+    axes[-1].set_xlabel(f"{chrom} position (bp)", fontsize=10)
+    if title:
+        fig.suptitle(title, fontsize=10, y=1.0)
+    fig.tight_layout()
+    return fig
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers shared by plot_variant_effect
+# ---------------------------------------------------------------------------
+
+def _draw_gene_track(ax: plt.Axes, genes: list, start: int, end: int) -> None:
+    exon_height = 0.6
+    arrow_width = (end - start) * 0.01
+    y_positions: dict = {}
+
+    for gene in genes:
+        gene_start = max(gene["start"], start)
+        gene_end = min(gene["end"], end)
+        gene_name = gene["gene_name"]
+        strand = gene["strand"]
+        exons = gene.get("exons", [])
+
+        y_pos = 0
+        while True:
+            if not any(
+                py == y_pos and not (gene_end < ps or gene_start > pe)
+                for ps, pe, py in y_positions.values()
+            ):
+                break
+            y_pos += 1
+        y_positions[gene_name] = (gene_start, gene_end, y_pos)
+
+        color = "darkgreen" if strand == "+" else "darkred"
+        ax.plot([gene_start, gene_end], [y_pos, y_pos], color=color, linewidth=1, alpha=0.5, zorder=1)
+
+        for ex_s, ex_e in exons:
+            vs, ve = max(ex_s, start), min(ex_e, end)
+            if ve > vs:
+                ax.add_patch(mpatches.Rectangle(
+                    (vs, y_pos - exon_height / 2), ve - vs, exon_height,
+                    linewidth=0.5, edgecolor="black", facecolor=color, alpha=0.8, zorder=2,
+                ))
+
+        ax.text(
+            (gene_start + gene_end) / 2, y_pos + exon_height,
+            gene_name[:20], fontsize=7, ha="center", va="bottom", weight="bold",
+            bbox=dict(boxstyle="round,pad=0.2", facecolor="white", alpha=0.7, edgecolor="none"),
+        )
+
+        for i in range(5):
+            ax_pos = gene_start + (i + 0.5) * (gene_end - gene_start) / 5
+            if start <= ax_pos <= end:
+                ax.annotate(
+                    "",
+                    xy=(ax_pos + (arrow_width / 2 if strand == "+" else -arrow_width / 2), y_pos),
+                    xytext=(ax_pos - (arrow_width / 2 if strand == "+" else -arrow_width / 2), y_pos),
+                    arrowprops=dict(arrowstyle="->", color=color, lw=1.2, alpha=0.6),
+                    zorder=3,
+                )
+
+    max_y = max((p[2] for p in y_positions.values()), default=0)
+    ax.set_ylim(-0.5, max_y + 2)
+    ax.set_ylabel("Genes", fontsize=9)
+    ax.set_yticks([])
+
+
+def _draw_ccre_track(ax: plt.Axes, elements: list, start: int, end: int, label: str) -> None:
+    ccre_height = 0.6
+    for ccre in elements:
+        cs, ce = max(ccre["start"], start), min(ccre["end"], end)
+        if ce <= cs:
+            continue
+        color = CCRE_COLORS.get(ccre["primary_type"], CCRE_DEFAULT_COLOR)
+        ax.add_patch(mpatches.Rectangle(
+            (cs, 0.2), ce - cs, ccre_height,
+            linewidth=0, facecolor=color, alpha=0.85, zorder=2,
+        ))
+    seen = {c["primary_type"] for c in elements}
+    handles = [mpatches.Patch(facecolor=CCRE_COLORS.get(t, CCRE_DEFAULT_COLOR), label=t) for t in sorted(seen)]
+    ax.legend(handles=handles, fontsize=7, loc="upper right", ncol=3, framealpha=0.8, edgecolor="none")
+    ax.set_ylim(0, 1.5)
+    ax.set_ylabel(label, fontsize=9)
+    ax.set_yticks([])
+
+
+def _draw_enhancer_track(ax: plt.Axes, enhancers: list, start: int, end: int) -> None:
+    enh_height = 0.4
+    y_positions: dict = {}
+    for enh in sorted(enhancers, key=lambda x: x["start"]):
+        es, ee = max(enh["start"], start), min(enh["end"], end)
+        y_pos = 0
+        while any(
+            py == y_pos and not (ee + 100 < ps or es > pe + 100)
+            for ps, pe, py in y_positions.values()
+        ):
+            y_pos += 1
+        y_positions[f"{es}_{ee}"] = (es, ee, y_pos)
+        ax.add_patch(mpatches.Rectangle(
+            (es, y_pos - enh_height / 2), ee - es, enh_height,
+            linewidth=0.5, edgecolor="black", facecolor="orange", alpha=0.7, zorder=2,
+        ))
+        ax.text((es + ee) / 2, y_pos, enh.get("gene", ""), fontsize=6, ha="center", va="center",
+                weight="bold", color="black")
+    max_y = max((p[2] for p in y_positions.values()), default=0)
+    ax.set_ylim(-0.5, max_y + 1.5)
+    ax.set_ylabel("Enhancers", fontsize=9)
+    ax.set_yticks([])
+

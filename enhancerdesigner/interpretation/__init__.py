@@ -22,6 +22,7 @@ from enhancerdesigner.interpretation.genomic import (
     load_enhancers_from_tsv,
     load_genes_from_gtf,
     plot_genomic_region,
+    plot_variant_effect,
     style_track_axis,
 )
 from enhancerdesigner.interpretation.gradient import (
@@ -72,5 +73,6 @@ __all__ = [
     "extract_bigwig_values",
     "extract_cell_type_from_bigwig",
     "plot_genomic_region",
+    "plot_variant_effect",
     "style_track_axis",
 ]
