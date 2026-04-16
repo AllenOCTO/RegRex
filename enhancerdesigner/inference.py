@@ -27,7 +27,6 @@ Usage examples::
         contributions.n_sequences=10 contributions.method=saliency_map
 """
 
-import warnings
 from pathlib import Path
 
 import hydra
@@ -42,9 +41,8 @@ from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
 # Suppress noisy runtime warnings from numpy/torch/tangermeme internals.
-#warnings.filterwarnings("ignore", category=RuntimeWarning)
-#warnings.filterwarnings("ignore", category=UserWarning)
-
+# warnings.filterwarnings("ignore", category=RuntimeWarning)
+# warnings.filterwarnings("ignore", category=UserWarning)
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
@@ -183,10 +181,7 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
     if max_sequences is not None:
         dataset.indices = dataset.indices[: int(max_sequences)]
 
-    logger.info(
-        f"Loading {len(dataset)} sequences from zarr "
-        f"(split={split}, chroms={chroms})"
-    )
+    logger.info(f"Loading {len(dataset)} sequences from zarr (split={split}, chroms={chroms})")
 
     sequences = torch.stack(
         [dataset[i]["seq"] for i in tqdm(range(len(dataset)), desc="Loading sequences", unit="seq")]
@@ -511,8 +506,6 @@ def run_seqlets(
 
     seqlets_cfg = cfg.seqlets
     n = min(seqlets_cfg.get("n_sequences", len(sequences)), len(sequences))
-    species_col = cfg.data.get("species_column")
-    default_species = cfg.get("species")
 
     target_idx = seqlets_cfg.get("target_idx", 0)
     target_names = getattr(model, "target_names", None)
@@ -605,8 +598,12 @@ def run_seqlets(
                     f"seq={example_idx}, pos={start}-{end}, score={row['attribution']:.3f}"
                 )
                 plt.tight_layout()
-                safe_target = target_name.replace(' ', '_')
-                fig.savefig(output_dir / f"seqlet_{rank}_{motif_name.replace(' ', '_')}_{safe_target}.png", dpi=150, bbox_inches="tight")
+                safe_target = target_name.replace(" ", "_")
+                fig.savefig(
+                    output_dir / f"seqlet_{rank}_{motif_name.replace(' ', '_')}_{safe_target}.png",
+                    dpi=150,
+                    bbox_inches="tight",
+                )
                 plt.close(fig)
 
             logger.info(f"Saved {len(top_motifs)} motif seqlet visualizations to {output_dir}")
@@ -625,9 +622,11 @@ def run_seqlets(
                 plot_logo(attributions[example_idx].cpu().numpy(), ax=ax, start=start, end=end)
                 ax.set_xlabel("Position")
                 ax.set_ylabel("Attribution Score")
-                ax.set_title(f"Seqlet {idx + 1}: seq={example_idx}, pos={start}-{end}, score={row['attribution']:.3f}  [{target_name}]")
+                ax.set_title(
+                    f"Seqlet {idx + 1}: seq={example_idx}, pos={start}-{end}, score={row['attribution']:.3f}  [{target_name}]"
+                )
                 plt.tight_layout()
-                safe_target = target_name.replace(' ', '_')
+                safe_target = target_name.replace(" ", "_")
                 fig.savefig(output_dir / f"seqlet_{idx + 1}_{safe_target}.png", dpi=150, bbox_inches="tight")
                 plt.close(fig)
 
@@ -734,10 +733,7 @@ def run_variant_effects(
     allele_col = ve_cfg.get("allele_col", "STRONGEST SNP-RISK ALLELE")
     for col in [chr_col, pos_col, allele_col]:
         if col not in df.columns:
-            raise ValueError(
-                f"Required column {col!r} not found in GWAS file. "
-                f"Available columns: {list(df.columns)}"
-            )
+            raise ValueError(f"Required column {col!r} not found in GWAS file. Available columns: {list(df.columns)}")
 
     # --- Target indices ---
     target_idx_cfg = ve_cfg.get("target_idx", 0)
@@ -774,11 +770,11 @@ def run_variant_effects(
         wt_out = out_summed[:n]
         alt_out = out_summed[n:]
         delta = (alt_out - wt_out).cpu().numpy()  # (n, tracks)
-        for row_dict, delta_row in zip(row_batch, delta):
+        for row_dict, delta_row in zip(row_batch, delta, strict=True):
             record = dict(row_dict)
             record["target_idx"] = target_indices[0] if len(target_indices) == 1 else str(target_indices)
             record["target_name"] = target_names[0] if len(target_names) == 1 else ",".join(target_names)
-            for ti, tname in zip(target_indices, target_names):
+            for ti, tname in zip(target_indices, target_names, strict=True):
                 record[f"delta_{tname}"] = float(delta_row[ti])
             results.append(record)
         wt_batch.clear()
@@ -820,9 +816,7 @@ def run_variant_effects(
             skipped += 1
             continue
         if len(alt_allele) != 1:
-            logger.warning(
-                f"Indel allele {alt_allele!r} at {chrom}:{pos} — only SNPs are supported, skipping"
-            )
+            logger.warning(f"Indel allele {alt_allele!r} at {chrom}:{pos} — only SNPs are supported, skipping")
             skipped += 1
             continue
 
@@ -858,7 +852,7 @@ def run_variant_effects(
             continue
 
         ref_base = wt_str[var_in_window]
-        alt_str = wt_str[:var_in_window] + alt_allele + wt_str[var_in_window + 1:]
+        alt_str = wt_str[:var_in_window] + alt_allele + wt_str[var_in_window + 1 :]
 
         wt_batch.append(_encode(wt_str))
         alt_batch.append(_encode(alt_str))
@@ -881,15 +875,15 @@ def run_variant_effects(
     logger.info(f"Saved variant effects to {output_file}")
 
     # --- Plots ---
-    from enhancerdesigner.interpretation.genomic.visualization import (
-        plot_variant_effect,
-    )
     from enhancerdesigner.interpretation import (
         extract_bigwig_values,
         load_enhancers_from_tsv,
         load_genes_from_gtf,
     )
-    from enhancerdesigner.interpretation.genomic.visualization import load_ccres_from_bed
+    from enhancerdesigner.interpretation.genomic.visualization import (
+        load_ccres_from_bed,
+        plot_variant_effect,
+    )
 
     plot_top_n = ve_cfg.get("plot_top_n", 10)
     mapped_gene_col = ve_cfg.get("mapped_gene_col", "MAPPED_GENE")
@@ -941,7 +935,7 @@ def run_variant_effects(
             window_end = int(window_end)
             wt_str = str(fasta[chrom][window_start:window_end]).upper()
             var_in_window = pos_0 - window_start
-            alt_str = wt_str[:var_in_window] + alt_allele + wt_str[var_in_window + 1:]
+            alt_str = wt_str[:var_in_window] + alt_allele + wt_str[var_in_window + 1 :]
 
             wt_t = _encode(wt_str).unsqueeze(0).to(device)
             alt_t = _encode(alt_str).unsqueeze(0).to(device)
@@ -1077,11 +1071,11 @@ def run_genomic_region(
         # when a key exists in the config with a null value.
         row_avail = not fasta_only and i < len(meta)
         chrom = (row.get(region_cfg.chromosome_column) if row_avail else None) or region_cfg.get("chromosome")
-        start_raw = (row.get(region_cfg.start_column) if row_avail else None)
+        start_raw = row.get(region_cfg.start_column) if row_avail else None
         if start_raw is None:
             start_raw = region_cfg.get("start")
         start = int(start_raw) if start_raw is not None else 0
-        end_raw = (row.get(region_cfg.end_column) if row_avail else None)
+        end_raw = row.get(region_cfg.end_column) if row_avail else None
         if end_raw is None:
             end_raw = region_cfg.get("end")
         end = int(end_raw) if end_raw is not None else start + model.input_length
@@ -1094,7 +1088,7 @@ def run_genomic_region(
             sequence_str = str(fasta[chrom][start:end]).upper()
             from enhancerdesigner.utils.sequence_encoding import seq_to_indices
 
-            seq_tensor = torch.from_numpy(seq_to_indices(sequence_str)).unsqueeze(0).to(device)
+            seq_tensor = torch.from_numpy(seq_to_indices(sequence_str)).long().unsqueeze(0).to(device)
         else:
             seq_tensor = sequences[i : i + 1].to(device)
 
@@ -1232,9 +1226,8 @@ def main(cfg: DictConfig) -> None:
     #    variant_effects.gwas_file + fasta_file).
     _task_set = set(cfg.tasks)
     _fasta_only = (
-        (_task_set == {"genomic_region"} and cfg.genomic_region.get("fasta_file") is not None)
-        or _task_set == {"variant_effects"}
-    )
+        _task_set == {"genomic_region"} and cfg.genomic_region.get("fasta_file") is not None
+    ) or _task_set == {"variant_effects"}
     if _fasta_only:
         meta = pd.DataFrame()
         sequences = torch.empty(0)
