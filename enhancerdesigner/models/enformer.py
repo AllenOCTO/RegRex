@@ -144,14 +144,14 @@ class EnformerWrapper(BaseModel):
         if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
             from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
 
-
-            # TODO not sure that this should be taken care of here
-            elif x.dim() == 3 and x.shape[1] == 4 and x.shape[2] != 4:
-                # (B, 4, L) channels-first (e.g. from tangermeme) -> (B, L, 4) channels-last
-                x = x.permute(0, 2, 1)
-            
             x = indices_to_onehot(x)  # (B, L) -> (B, L, 4)
 
+        # TODO not sure that this should be taken care of here
+        # Handle channels-first one-hot input (e.g. from tangermeme attribution)
+        # tangermeme outputs one-hot in (B, 4, L) format, but Enformer expects (B, L, 4).
+        elif x.dim() == 3 and x.shape[1] == 4 and x.shape[2] != 4:
+            # (B, 4, L) channels-first (e.g. from tangermeme) -> (B, L, 4) channels-last
+            x = x.permute(0, 2, 1)
 
         # Validate input size
         if x.dim() == 3 and x.size(1) != self._input_length:
@@ -526,7 +526,7 @@ def create_enformer(
 class HeadAdapterWrapperCompat(BaseModel):
     """
     Wrapper to make HeadAdapterWrapper compatible with BaseModel interface.
-    
+
     HeadAdapterWrapper from enformer_pytorch.finetune doesn't inherit from BaseModel
     and lacks methods like forward_onehot() and list_layers(). This wrapper provides
     those methods while delegating to the underlying HeadAdapterWrapper.
@@ -540,35 +540,35 @@ class HeadAdapterWrapperCompat(BaseModel):
         """
         super().__init__()
         self.model = head_adapter
-        
+
         # Model specs (set by load_enformer_from_lightning_checkpoint)
         self._input_length = None
         self._bin_size = None
         self._output_bins = None
         self._target_names = []
-        
+
         # Disable gradient checkpointing for interpretability (gradient-based attribution)
         if disable_checkpointing:
             self._disable_checkpointing()
-    
+
     def _disable_checkpointing(self):
         """Disable gradient checkpointing for interpretability."""
         logger.info("  Disabling gradient checkpointing for interpretability...")
-        
+
         # HeadAdapterWrapper has .enformer attribute
         if hasattr(self.model, "enformer"):
             enformer = self.model.enformer
             if hasattr(enformer, "use_checkpointing"):
                 enformer.use_checkpointing = False
                 logger.info("    - Disabled use_checkpointing on Enformer")
-            
+
             # Also disable in transformer blocks if they exist
             if hasattr(enformer, "_trunk") and hasattr(enformer._trunk, "_transformer"):
                 for block in enformer._trunk._transformer:
                     if hasattr(block, "use_checkpointing"):
                         block.use_checkpointing = False
                 logger.info("    - Disabled checkpointing in transformer blocks")
-        
+
         logger.info("    - Gradient checkpointing fully disabled")
 
     def forward(self, seq):
@@ -581,6 +581,7 @@ class HeadAdapterWrapperCompat(BaseModel):
         """
         if seq.dim() == 2 and seq.dtype in (torch.int8, torch.int32, torch.int64, torch.long):
             from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+
             seq = indices_to_onehot(seq)  # (B, L) -> (B, L, 4)
         elif seq.dim() == 3 and seq.shape[1] == 4 and seq.shape[2] != 4:
             # (B, 4, L) channels-first (e.g. from tangermeme) -> (B, L, 4) channels-last
@@ -591,11 +592,11 @@ class HeadAdapterWrapperCompat(BaseModel):
     def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
         """
         Forward pass on one-hot input (design/generation path).
-        
+
         Args:
             x: One-hot sequence, channels-last: (B, input_length, 4)
             species: Unused for single-head models
-            
+
         Returns:
             Model predictions: (B, output_bins, num_tracks)
         """
@@ -693,6 +694,10 @@ def load_enformer_from_lightning_checkpoint(
     # Finetuned checkpoints have pretrained_model_name in model_config
     model_config = hyper_parameters.get("model_config", {})
     is_finetuned = "pretrained_model_name" in model_config
+
+    input_length = model_config.get("input_length", ENFORMER_DEFAULT_INPUT_LENGTH)
+    bin_size = model_config.get("bin_size", ENFORMER_DEFAULT_BIN_SIZE)
+    output_bins = model_config.get("output_bins", ENFORMER_DEFAULT_OUTPUT_BINS)
 
     lightning_module: BaseLightningModule | EnformerFinetuningModule
     if is_finetuned:
