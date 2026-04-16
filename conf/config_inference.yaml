@@ -46,7 +46,19 @@ seqlets:
   random_state: 42
   motifs_file: null          # path to MEME file for motif annotation (optional)
   visualize: true            # create seqlet visualizations
-  plot_top_n: 5              # number of top seqlets to visualize
+  plot_top_n: 10             # number of top motifs/seqlets to visualize
+  # Seqlet calling method: recursive | tfmodisco
+  # recursive: fewer false positives, conservative boundaries, good for general use
+  # tfmodisco: longer seqlets with more flanking context, better for pattern discovery
+  method: recursive
+  # recursive-specific parameters
+  additional_flanks: 0       # extra bp added to each seqlet boundary
+  threshold: 0.01            # p-value threshold
+  min_seqlet_len: 4
+  max_seqlet_len: 25
+  # tfmodisco-specific parameters
+  window_size: 21            # attribution summing window (smaller = shorter seqlets)
+  flank: 10                  # extra bp of context around each seqlet core
 
 # --- Genomic region visualization ---
 genomic_region:
@@ -56,18 +68,66 @@ genomic_region:
   n_shuffles: 10             # shuffles for deep_lift_shap
   random_state: 42
   # Coordinate columns in metadata (if not provided, use defaults below)
-  chromosome_column: chromosome
+  chromosome_column: chrom
   start_column: start
   end_column: end
   # Default values if columns not in metadata
   chromosome: null
   start: null
+  end: null
   # Annotation files (all optional)
-  fasta_file: null           # genome FASTA for extracting sequences
-  bigwig_file: null          # experimental data BigWig for targets
-  gtf_file: null             # gene annotations (GTF/GFF)
-  enhancer_file: null        # enhancer annotations (TSV)
-  phylop_file: null          # PhyloP conservation scores (BigWig)
+  fasta_file: /home/aland/genome/hg38.fa
+  bigwig_file: /data/aland/L1_overall/CD8__T__cell__All_Coverage.bw
+  gtf_file: /home/aland/genome/hg38.ncbiRefSeq.gtf.gz
+  enhancer_file: /home/aland/ActivePromoterEnhancerLinks_hg38.tsv
+  phylop_file: /data/aland/phylop/241-mammalian-2020v2.bigWig
+  ccre_file: /home/aland/enhancer-designer/tmp_data/GRCh38-cCREs.bed
+  ccre_file_immune: /home/aland/enhancer-designer/tmp_data/GRCh38-cCREs.immune_BT.bed
+  # Visualization settings
+  visualization:
+    output_file: genomic_region_plot.png
+    dpi: 150
+    figsize_width: 16
+    figsize_per_track: 1.5
+    show_target: true
+    show_prediction: true
+    show_attribution: true
+    show_genes: true
+    show_phylop: true
+    show_enhancers: true
+    show_ccres: true
+    gene_track:
+      show_gene_names: true
+      font_size: 8
+      max_gene_name_length: 20
+    attribution_track:
+      plot_type: line
+      color: purple
+
+# --- Variant effects (SAD — SNP Activity Difference) ---
+# Input: GWAS Catalog TSV (or any TSV containing CHR_ID, CHR_POS, and a risk
+# allele column in the format rsID-ALLELE).  A reference genome FASTA is
+# required to fetch the sequence context around each variant.
+variant_effects:
+  gwas_file: ???                         # path to GWAS Catalog TSV (required)
+  fasta_file: /home/aland/genome/hg38.fa # reference genome FASTA
+  target_idx: 0                          # track index (int) or list of ints
+  batch_size: 1                          # variants per forward-pass batch (keep low for large models like Enformer)
+  max_variants: null                     # cap number of variants (null = all)
+  output_file: variant_effects.tsv       # output filename (written to Hydra run dir)
+  plot_top_n: 10                         # number of top |Δ| variants to plot WT vs ALT
+  mapped_gene_col: MAPPED_GENE           # GWAS column used for gene labels in plots
+  separator: "\t"                        # separator for the GWAS file
+  # Column names — defaults match the GWAS Catalog download format
+  chr_col: CHR_ID
+  pos_col: CHR_POS
+  allele_col: "STRONGEST SNP-RISK ALLELE"
+  # Annotation files for top-hit plots (all optional — set to null to skip)
+  gtf_file: null                         # gene annotations (same as genomic_region.gtf_file)
+  phylop_file: null                      # PhyloP conservation BigWig
+  enhancer_file: null                    # enhancer TSV
+  ccre_file: null                        # cCRE BED (all)
+  ccre_file_immune: null                 # cCRE BED (immune B/T)
 
 save_embeddings: true  # save embeddings tensor (.pt) and metadata TSV
 
