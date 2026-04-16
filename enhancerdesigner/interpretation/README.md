@@ -10,6 +10,100 @@ The interpretability module supports three main types of analysis:
 2. **Marginalization Analysis** - Test the effect of specific motifs on predictions
 3. **Seqlets Analysis** - Discover and annotate important sequence patterns
 
+## Choosing the Right Tool
+
+The enhancerdesigner package provides two interfaces for interpretation:
+
+### 1. `inference.py` - Streamlined analysis for single sequences or small batches
+
+Best for:
+
+- Quick exploratory analysis
+- Well-defined sequences from a CSV/TSV file
+- Running multiple independent tasks (embeddings, contributions, seqlets, genomic region visualization)
+
+```bash
+# First, prepare a TSV/CSV file with sequences (e.g., sequences.tsv with "sequence" column)
+# Example format:
+#   sequence
+#   ACGTACGTACGT...
+#   TTGGTTGGTTGG...
+
+# Compute contributions with gradient-based methods (fast, works for any model)
+uv run python enhancerdesigner/inference.py \
+  data.file_path=sequences.tsv \
+  tasks=[contributions] \
+  contributions.backend=gradient \
+  contributions.method=saliency_map
+
+# Or use tangermeme backend (more robust for Enformer, requires more compute)
+uv run python enhancerdesigner/inference.py \
+  data.file_path=sequences.tsv \
+  tasks=[contributions] \
+  contributions.backend=tangermeme \
+  contributions.n_shuffles=20
+
+# Discover sequence patterns
+uv run python enhancerdesigner/inference.py \
+  data.file_path=sequences.tsv \
+  tasks=[seqlets] \
+  seqlets.motifs_file=data/motifs.meme
+
+# Visualize genomic regions with annotations (requires chromosome, start, end columns)
+uv run python enhancerdesigner/inference.py \
+  data.file_path=regions.tsv \
+  tasks=[genomic_region] \
+  genomic_region.gtf_file=genes.gtf \
+  genomic_region.bigwig_file=experiment.bw
+```
+
+### 2. `scripts/interpret_model.py` - Comprehensive batch analysis
+
+Best for:
+
+- Multiple sequences/targets
+- Motif marginalization experiments
+- Research workflows requiring custom analysis logic
+- Processing full genomic regions with complex annotations
+
+```bash
+# Standard analysis (tests multiple targets, motif effects, position scanning)
+uv run python scripts/interpret_model.py \
+  analysis=interpret/standard
+
+# Quick analysis preset (faster, fewer shuffles)
+uv run python scripts/interpret_model.py \
+  analysis=interpret/quick
+
+# Override specific settings
+uv run python scripts/interpret_model.py \
+  analysis=interpret/standard \
+  device=cuda \
+  output_dir=my_analysis_output
+```
+
+### Comparison Tables
+
+**Feature comparison:**
+
+| Feature | `inference.py` | `scripts/interpret_model.py` |
+|---------|---------------|------------------------------|
+| Input format | TSV/CSV sequences | FASTA or Hydra config |
+| Attribution backends | Gradient + Tangermeme | Tangermeme only |
+| Seqlets discovery | ✓ | ✓ |
+| Motif marginalization | ✗ | ✓ |
+| Genomic region viz | ✓ | ✓ (more options) |
+| Multi-target batching | Single task per run | Multiple targets in one run |
+| Best for | Quick analysis, exploration | Research workflows, batch processing |
+
+**Attribution method comparison:**
+
+| Method | Backend | Speed | Memory | Best For |
+|--------|---------|-------|--------|----------|
+| `saliency_map` | gradient | Fast | Low | Quick exploration, debugging |
+| `integrated_grad` | gradient | Medium | Medium | More accurate than saliency |
+| `deep_lift_shap` | tangermeme | Slow | High | Most robust, publication quality |
+
 ## 1. Attribution Analysis (DeepLIFT/SHAP)
 
 ### What it does
@@ -385,16 +479,41 @@ Here are examples of seqlet visualizations showing the top 5 most important sequ
 
 ## Running Full Interpretability Pipeline
 
-The `scripts/interpret_model.py` script provides a complete pipeline for running all three analyses with Hydra configuration:
+The `scripts/interpret_model.py` script provides a complete pipeline for running all three analyses with Hydra configuration.
+
+### Basic Usage
+
+For a complete interpretability analysis on a finetuned checkpoint:
 
 ```bash
-python scripts/interpret_model.py \
-    checkpoint=path/to/model.ckpt \
-    device=cuda \
-    analysis.attribution.n_shuffles=20 \
-    analysis.marginalization.enabled=true \
-    analysis.seqlets.enabled=true
+# Use default settings (uses checkpoint path from config)
+uv run python scripts/interpret_model.py
+
+# Use quick analysis preset (faster, fewer shuffles)
+uv run python scripts/interpret_model.py analysis=interpret/quick
+
+# Override device setting
+uv run python scripts/interpret_model.py device=cuda
+
+# Combine multiple overrides
+uv run python scripts/interpret_model.py analysis=interpret/quick device=cuda
 ```
+
+### Analysis Presets
+
+**`standard` (default):**
+
+- 20 shuffles for attribution
+- Tests 3 motifs (GATA, E-box, Ets)
+- Position-specific testing
+- Comprehensive analysis for publication
+
+**`quick`:**
+
+- 5 shuffles for attribution
+- Tests 2 motifs
+- Skips position testing
+- Faster for exploratory work
 
 ### Configuration
 
@@ -407,7 +526,7 @@ attribution:
     mode: single  # Options: single, list, range, pattern, all
     index: 0      # For mode=single
   species: human
-  n_shuffles: 10
+  n_shuffles: 20
   batch_size: 1
 
 marginalization:
@@ -422,14 +541,38 @@ seqlets:
   motifs_file: data/test_motifs.meme
 ```
 
+### Key Overrides
+
 Override any setting via command line:
 
 ```bash
+# Change device
+python scripts/interpret_model.py device=cuda
+
+# Adjust attribution shuffles
+python scripts/interpret_model.py analysis.attribution.n_shuffles=10
+
+# Test different motifs
 python scripts/interpret_model.py \
-    analysis.attribution.n_shuffles=5 \
-    analysis.marginalization.motifs=[GATAA,TACAGT] \
-    analysis.seqlets.motifs_file=path/to/my_motifs.meme
+    analysis.marginalization.motifs=[GATAA,TACAGT,CAGCTG]
+
+# Change output directory
+python scripts/interpret_model.py output_dir=my_analysis_output
+
+# Use specific checkpoint
+python scripts/interpret_model.py checkpoint=path/to/model.ckpt
 ```
+
+### Output
+
+The analysis generates:
+
+- **Attribution visualizations**: Importance tracks and attribution logos
+- **Motif effects**: Quantified effects of regulatory motifs (GATA, E-box, Ets)
+- **Position analysis**: Motif effects at different sequence positions
+- **Seqlet discoveries**: Important sequence patterns matched to known motifs
+- **Plots**: Saved to `interpretability_plots/` (or custom `output_dir`)
+- **Config**: Saved to `hydraruns/interpret_run/` for reproducibility
 
 ## Selecting Targets for Analysis
 
