@@ -7,6 +7,8 @@ import pytest
 import torch
 
 from enhancerdesigner.inference import (
+    _normalise_chrom,
+    _parse_risk_allele,
     encode_and_pad,
     load_sequences_from_tabular,
     run_contributions,
@@ -14,8 +16,6 @@ from enhancerdesigner.inference import (
     run_genomic_region,
     run_seqlets,
     run_variant_effects,
-    _parse_risk_allele,
-    _normalise_chrom,
 )
 from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
 
@@ -806,7 +806,7 @@ class TestRunVariantEffects:
     """Tests for the variant_effects inference task."""
 
     # Chromosome: 200 bp of repeating ACGT
-    CHROM_SEQ = ("ACGT" * 50)  # 200 bp; position 100 (1-based) → index 99, base = G
+    CHROM_SEQ = "ACGT" * 50  # 200 bp; position 100 (1-based) → index 99, base = G
 
     @pytest.fixture()
     def fasta_path(self, tmp_path: Path) -> Path:
@@ -884,14 +884,11 @@ class TestRunVariantEffects:
 
     def test_identity_mutation_gives_zero_delta(self, conv_model, tmp_path, fasta_path, tmp_path_factory):
         """When the risk allele equals the reference base, delta must be 0."""
-        from omegaconf import OmegaConf
 
         # Position 100 (1-based) in CHROM_SEQ = "ACGT" * 50 → index 99 → 99 % 4 = 3 → base T
         # Use T as the risk allele → identity mutation → ALT == WT → delta == 0
         gwas_path = tmp_path / "gwas_identity.tsv"
-        _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-T"]}).to_csv(
-            gwas_path, sep="\t", index=False
-        )
+        _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-T"]}).to_csv(gwas_path, sep="\t", index=False)
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
         run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
         df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
@@ -900,9 +897,7 @@ class TestRunVariantEffects:
     def test_skips_indel_allele(self, conv_model, tmp_path, fasta_path):
         """Multi-base alleles (indels) should be skipped; output file absent or empty."""
         gwas_path = tmp_path / "gwas_indel.tsv"
-        _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-ACG"]}).to_csv(
-            gwas_path, sep="\t", index=False
-        )
+        _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-ACG"]}).to_csv(gwas_path, sep="\t", index=False)
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
         run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
         assert not (tmp_path / "variant_effects.tsv").exists()
@@ -910,9 +905,7 @@ class TestRunVariantEffects:
     def test_skips_ambiguous_allele(self, conv_model, tmp_path, fasta_path):
         """Alleles encoded as '?' must be skipped."""
         gwas_path = tmp_path / "gwas_ambig.tsv"
-        _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-?"]}).to_csv(
-            gwas_path, sep="\t", index=False
-        )
+        _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-?"]}).to_csv(gwas_path, sep="\t", index=False)
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
         run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
         assert not (tmp_path / "variant_effects.tsv").exists()
@@ -959,9 +952,7 @@ class TestRunVariantEffects:
             }
         )
         df.to_csv(gwas_path, sep="\t", index=False)
-        cfg = self._make_cfg(
-            tmp_path, fasta_path, gwas_path, **{"variant_effects.max_variants": 3}
-        )
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_path, **{"variant_effects.max_variants": 3})
         run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
         out_df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
         assert len(out_df) <= 3
