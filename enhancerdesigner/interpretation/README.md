@@ -105,13 +105,13 @@ plt.savefig("attributions.png")
 
 **Example importance track visualization:**
 
-<img src="../../interpretability_plots/importance_track.png" width="100%">
+<img src="../../interpretability_plots/importance_track.png" width="100%" alt="Importance track showing sum of absolute attributions across sequence">
 
 *Sum of absolute attributions across the full sequence. Peaks indicate regions with high importance. Red dashed lines mark the top 5 most important positions.*
 
 **Example attribution logo visualization:**
 
-<img src="../../interpretability_plots/attribution_logo.png" width="100%">
+<img src="../../interpretability_plots/attribution_logo.png" width="100%" alt="Attribution logo visualization showing scores around an important region">
 
 *Attribution scores visualized as a sequence logo around an important region. The height of each letter indicates its attribution score - taller letters have stronger effects on the prediction.*
 
@@ -123,18 +123,18 @@ plt.savefig("attributions.png")
 
 ## 2. Marginalization Analysis
 
-### What it does
+### What it does (Marginalization)
 
 Marginalization tests the effect of specific motifs by substituting them into sequences and measuring the change in predictions. This is an **in silico mutagenesis** approach.
 
-### When to use it
+### When to use it (Marginalization)
 
 - **Test motif function**: Does inserting a GATA motif increase expression?
 - **Compare motif variants**: Which version of a motif has stronger effects?
 - **Find optimal positions**: Where in the sequence does a motif have the strongest effect?
 - **Validate model knowledge**: Does the model respond to known regulatory motifs?
 
-### How it works
+### How it works (Marginalization)
 
 1. Takes your input sequences and a motif (e.g., "GATAA")
 2. Substitutes the motif at one or more positions in the sequence
@@ -142,7 +142,7 @@ Marginalization tests the effect of specific motifs by substituting them into se
 4. Returns predictions before and after substitution
 5. You compute the effect as the difference in predictions
 
-### Example usage
+### Example usage (Marginalization)
 
 ```python
 from enhancerdesigner.interpretation import marginalize
@@ -190,13 +190,13 @@ best_position = positions[np.argmax(np.abs(effects))]
 print(f"Strongest effect at position {best_position}")
 ```
 
-### Key parameters
+### Key parameters (Marginalization)
 
 - **`motif`**: Either a string (e.g., "GATAA") or a one-hot encoded tensor of shape `(4, motif_length)`
 - **`start`**: Position to substitute the motif. If `None`, substitutes at the center of the sequence.
 - **`batch_size`**: Number of sequences to process at once.
 
-### Interpreting results
+### Interpreting results (Marginalization)
 
 Returns `(y_before, y_after)` where:
 
@@ -257,25 +257,25 @@ for variant in gata_variants:
 
 ## 3. Seqlets Analysis
 
-### What it does
+### What it does (Seqlets)
 
 Seqlets analysis discovers and annotates important sequence patterns (seqlets) from attribution scores. It identifies regions with high attribution and matches them to known motifs from a database.
 
-### When to use it
+### When to use it (Seqlets)
 
 - **Discover important patterns**: Find recurrent sequence patterns the model responds to
 - **Annotate regulatory elements**: Match important regions to known transcription factor motifs
 - **Compare across sequences**: Identify common elements across multiple enhancers
 - **Validate model learning**: Check if the model learned biologically relevant motifs
 
-### How it works
+### How it works (Seqlets)
 
 1. Takes attribution scores from DeepLIFT/SHAP analysis
 2. Identifies contiguous regions with high attribution (seqlets)
 3. Matches seqlets to known motifs from a MEME file
 4. Returns seqlet coordinates and motif annotations
 
-### Example usage
+### Example usage (Seqlets)
 
 ```python
 from enhancerdesigner.interpretation import analyze_seqlets
@@ -329,7 +329,7 @@ Returns a tuple:
 
 You can use motifs from databases like JASPAR, HOCOMOCO, or create your own MEME file:
 
-```
+```text
 MEME version 4
 
 ALPHABET= ACGT
@@ -343,7 +343,7 @@ letter-probability matrix: alength= 4 w= 5
  0.97  0.01  0.01  0.01
 ```
 
-### Interpreting results
+### Interpreting results (Seqlets)
 
 Seqlets represent **important functional elements** identified by the model. High-attribution seqlets matched to known motifs suggest the model has learned biologically meaningful patterns.
 
@@ -367,19 +367,19 @@ for idx, row in top_seqlets.iterrows():
 Here are examples of seqlet visualizations showing the top 5 most important sequence patterns discovered by the model:
 
 **Seqlet 1:**
-<img src="../../interpretability_plots/seqlet_1.png" width="100%">
+<img src="../../interpretability_plots/seqlet_1.png" width="100%" alt="Seqlet 1 visualization showing attribution pattern">
 
 **Seqlet 2:**
-<img src="../../interpretability_plots/seqlet_2.png" width="100%">
+<img src="../../interpretability_plots/seqlet_2.png" width="100%" alt="Seqlet 2 visualization showing attribution pattern">
 
 **Seqlet 3:**
-<img src="../../interpretability_plots/seqlet_3.png" width="100%">
+<img src="../../interpretability_plots/seqlet_3.png" width="100%" alt="Seqlet 3 visualization showing attribution pattern">
 
 **Seqlet 4:**
-<img src="../../interpretability_plots/seqlet_4.png" width="100%">
+<img src="../../interpretability_plots/seqlet_4.png" width="100%" alt="Seqlet 4 visualization showing attribution pattern">
 
 **Seqlet 5:**
-<img src="../../interpretability_plots/seqlet_5.png" width="100%">
+<img src="../../interpretability_plots/seqlet_5.png" width="100%" alt="Seqlet 5 visualization showing attribution pattern">
 
 *Each seqlet visualization shows the attribution pattern as a sequence logo within the identified important region.*
 
@@ -437,7 +437,7 @@ For multi-output models (e.g., Enformer with 5000+ tracks), you can select which
 
 ### Target Selection Modes
 
-**1. Single Target (Default)**
+#### 1. Single Target (Default)
 
 Analyze one specific track:
 
@@ -447,7 +447,7 @@ python scripts/interpret_model.py \
     analysis.attribution.targets.index=42
 ```
 
-**2. List of Targets**
+#### 2. List of Targets
 
 Analyze specific tracks by index:
 
@@ -457,7 +457,7 @@ python scripts/interpret_model.py \
     analysis.attribution.targets.indices=[0,5,10,42,100]
 ```
 
-**3. Range of Targets**
+#### 3. Range of Targets
 
 Analyze a range of consecutive tracks:
 
@@ -469,7 +469,7 @@ python scripts/interpret_model.py \
     analysis.attribution.targets.step=10
 ```
 
-**4. Pattern Matching**
+#### 4. Pattern Matching
 
 Find and analyze tracks matching description patterns (most flexible!):
 
@@ -485,7 +485,7 @@ python scripts/interpret_model.py \
     'analysis.attribution.targets.patterns=["DNASE:K562","CHIP:.*H3K27ac"]'
 ```
 
-**5. All Targets**
+#### 5. All Targets
 
 Analyze all available tracks (use with caution!):
 
@@ -566,7 +566,7 @@ attribution:
 
 Results are saved as:
 
-```
+```text
 interpretability_plots/
 ├── by_target/
 │   ├── attributions_target_0.pt
@@ -725,7 +725,7 @@ All interpretation methods can be run via `inference.py` without writing Python 
 
 **Note:** `inference.py` requires a TSV/CSV file with sequences. Example format:
 
-```
+```text
 sequence
 ACGTACGTACGTACGTACGTACGT...
 TTGGTTGGTTGGTTGGTTGGTTGG...
