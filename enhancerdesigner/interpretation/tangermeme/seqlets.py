@@ -43,11 +43,7 @@ def _annotate_seqlets_numpy(X_seq, seqlets, motifs, max_seqlets=500):
         motif_pwms.append(np.log2(pwm / 0.25).T)  # (L_motif, 4)
 
     # Sort seqlets by attribution descending, only annotate the top max_seqlets
-    annotate_idx = (
-        seqlets["attribution"]
-        .nlargest(min(max_seqlets, len(seqlets)))
-        .index
-    )
+    annotate_idx = seqlets["attribution"].nlargest(min(max_seqlets, len(seqlets))).index
     annotate_set = set(annotate_idx)
 
     best_idxs = np.full(len(seqlets), -1, dtype=np.int32)
@@ -72,10 +68,7 @@ def _annotate_seqlets_numpy(X_seq, seqlets, motifs, max_seqlets=500):
             else:
                 # Sliding dot product via stride trick
                 n_pos = s_len - m_len + 1
-                scores = np.array([
-                    np.dot(seq[i : i + m_len].ravel(), pwm.ravel())
-                    for i in range(n_pos)
-                ])
+                scores = np.array([np.dot(seq[i : i + m_len].ravel(), pwm.ravel()) for i in range(n_pos)])
                 score = float(scores.max())
             if score > best_score:
                 best_score = score
@@ -165,7 +158,7 @@ def analyze_seqlets(
             X_attr_summed,
             window_size=window_size,
             flank=flank,
-            device='cpu',
+            device="cpu",
         )
 
         # tfmodisco returns example_idx values in [0, n_subsampled). Remap them back
@@ -191,7 +184,6 @@ def analyze_seqlets(
     try:
         if motifs_file and len(seqlets) > 0:
             motifs = read_meme(motifs_file)
-            motif_names = list(motifs.keys())
             motif_idxs, best_names = _annotate_seqlets_numpy(X_seq, seqlets, motifs)
             seqlets = seqlets.copy()
             seqlets["motif_idx"] = motif_idxs.squeeze(1).numpy()

@@ -30,6 +30,7 @@ class _BinAggregatedModel(torch.nn.Module):
             out = out.sum(dim=1)
         return out
 
+
 logger = setup_logger(__name__)
 
 
@@ -88,7 +89,7 @@ def deep_lift_shap(
     # Using 'A' for unknown positions keeps dinucleotide_shuffle happy; their attributions
     # will be near zero regardless since they carry no real sequence information.
     X_bin = (X >= 1.0).float()
-    unknown = (X_bin.sum(dim=1, keepdim=True) == 0)  # (B, 1, L) — padding / N positions
+    unknown = X_bin.sum(dim=1, keepdim=True) == 0  # (B, 1, L) — padding / N positions
     X_bin[:, 0:1, :] = torch.clamp(X_bin[:, 0:1, :] + unknown.float(), max=1.0)
     X = X_bin
 
