@@ -23,7 +23,7 @@ def sample_sequences():
     # GATA = G(0,2), A(1,0), T(2,3), A(3,0)
     positions = [10, 11, 12, 13]
     nucleotides = [2, 0, 3, 0]  # G, A, T, A
-    for pos, nuc in zip(positions, nucleotides):
+    for pos, nuc in zip(positions, nucleotides, strict=True):
         X[0, pos, nuc] = 1.0
 
     # Fill rest with random nucleotides
