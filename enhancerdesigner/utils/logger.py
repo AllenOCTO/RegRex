@@ -1,6 +1,4 @@
-"""
-Customized colored logger with added GPU/RAM reporting functionality.
-"""
+"""Customized colored logger with optional GPU/RAM reporting."""
 
 import logging
 import socket
@@ -53,17 +51,16 @@ class SystemStatsFilter(logging.Filter):
         return True
 
 
-def setup_logger(name: str = "python_pkg", level: str = "INFO", show_stats: bool = False):
-    """
-    Setup a logger with the exact format you want.
+def setup_logger(name: str = "python_pkg", level: str = "INFO", show_stats: bool = False) -> logging.Logger:
+    """Set up a colored logger with optional system stats.
 
     Args:
-        name: Logger name
-        level: Log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
-        show_stats: Whether to show GPU/RAM stats in logs
+        name: Logger name.
+        level: Log level (``DEBUG``, ``INFO``, ``WARNING``, ``ERROR``, ``CRITICAL``).
+        show_stats: Whether to show GPU/RAM stats in log lines.
 
     Returns:
-        Configured logger
+        Configured :class:`logging.Logger`.
     """
     logger = logging.getLogger(name)
 

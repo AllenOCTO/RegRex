@@ -1,0 +1,719 @@
+"""
+Tests for BorzoiWrapper model properties and predict_on_sequence functionality.
+
+Test coverage includes:
+- Model properties (input_length, bin_size, output_bins, etc.)
+- Input validation
+- predict_on_sequence method (single and multi-species)
+- Signal extraction with metadata
+- Error handling
+"""
+
+from unittest.mock import Mock, patch
+
+import pytest
+import torch
+
+from enhancerdesigner.models.base import BaseModel
+from enhancerdesigner.models.borzoi import BorzoiWrapper
+
+
+@pytest.fixture
+def mock_borzoi_from_hparams():
+    """Mock Borzoi.from_hparams to avoid loading actual model."""
+    with patch("enhancerdesigner.models.borzoi.Borzoi.from_hparams") as mock:
+        # Create a mock model that returns predictable outputs
+        mock_model = Mock()
+        mock_model.use_checkpointing = False
+
+        # Make the mock callable and return a tensor (not dict)
+        # Borzoi returns (B, tracks, T) which gets transposed to (B, T, tracks)
+        def mock_forward(seq, head="human"):
+            # Return (B, tracks, bins) format - Borzoi native format
+            # Preserve requires_grad if input has it
+            output = torch.zeros(seq.shape[0], 4, 8)
+            if seq.requires_grad:
+                output = output.requires_grad_(True)
+            return output
+
+        mock_model.side_effect = mock_forward
+
+        mock.return_value = mock_model
+        yield mock
+
+
+@pytest.fixture
+def mock_borzoi_multi_species():
+    """Mock Borzoi for multi-species models."""
+    with patch("enhancerdesigner.models.borzoi.Borzoi.from_hparams") as mock:
+        mock_model = Mock()
+        mock_model.use_checkpointing = False
+
+        # Support both single-head and return_all_heads=True calling conventions.
+        def mock_forward(seq, head="human", return_all_heads=False, **kwargs):
+            # Return (B, tracks, bins) format - Borzoi native format
+            if return_all_heads:
+                return {
+                    "human": torch.zeros(seq.shape[0], 4, 8),
+                    "mouse": torch.zeros(seq.shape[0], 4, 8),
+                }
+            output = torch.zeros(seq.shape[0], 4, 8)
+            if seq.requires_grad:
+                output = output.requires_grad_(True)
+            return output
+
+        mock_model.side_effect = mock_forward
+
+        mock.return_value = mock_model
+        yield mock
+
+
+class TestModelProperties:
+    """Test model property accessors."""
+
+    def test_input_length_property(self, mock_borzoi_from_hparams):
+        """Test input_length property."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        assert wrapper.input_length == 128
+
+    def test_bin_size_property(self, mock_borzoi_from_hparams):
+        """Test bin_size property."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        assert wrapper.bin_size == 32
+
+    def test_output_bins_property(self, mock_borzoi_from_hparams):
+        """Test output_bins property."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        assert wrapper.output_bins == 8
+
+    def test_output_length_bp_property(self, mock_borzoi_from_hparams):
+        """Test output_length_bp computed property."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        # output_bins * bin_size
+        assert wrapper.output_length_bp == 8 * 32
+        assert wrapper.output_length_bp == 256
+
+    def test_receptive_field_property(self, mock_borzoi_from_hparams):
+        """Test receptive_field property."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        # Should equal input_length for Borzoi
+        assert wrapper.receptive_field == 128
+
+    def test_default_bin_size(self, mock_borzoi_from_hparams):
+        """Test default bin_size when not specified."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, output_bins=8)
+        assert wrapper.bin_size == 32  # Default
+
+    def test_default_output_bins(self, mock_borzoi_from_hparams):
+        """Test default output_bins when not specified."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=196608, bin_size=32)
+        assert wrapper.output_bins == 16384  # BORZOI_DEFAULT_OUTPUT_BINS
+
+    def test_custom_parameters(self, mock_borzoi_from_hparams):
+        """Test custom bin_size and output_bins."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=262144, bin_size=64, output_bins=4096)
+        assert wrapper.input_length == 262144
+        assert wrapper.bin_size == 64
+        assert wrapper.output_bins == 4096
+        assert wrapper.output_length_bp == 4096 * 64
+
+
+class TestForwardPass:
+    """Test forward pass and input validation."""
+
+    def test_basic_forward_pass(self, mock_borzoi_from_hparams):
+        """Test basic forward pass with correct input size."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        seq = torch.randn(2, 128, 4)  # [B, L, 4]
+        output = wrapper.forward(seq)
+
+        # Should return single-species output (not dict)
+        assert isinstance(output, torch.Tensor)
+        assert output.shape == (2, 8, 4)
+
+    def test_forward_pass_multi_species(self, mock_borzoi_multi_species):
+        """Test forward pass with multi-species output."""
+        wrapper = BorzoiWrapper(
+            output_heads={"human": 4, "mouse": 4},  # Multi-species output_heads
+            input_length=128,
+            bin_size=32,
+            output_bins=8,
+        )
+
+        seq = torch.randn(2, 128, 4)
+        output = wrapper.forward(seq)
+
+        # Should return dict for multi-species
+        assert isinstance(output, dict)
+        assert "human" in output
+        assert "mouse" in output
+        assert output["human"].shape == (2, 8, 4)
+        assert output["mouse"].shape == (2, 8, 4)
+
+    def test_input_length_validation(self, mock_borzoi_from_hparams):
+        """Test input length validation."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        # Wrong input length
+        seq = torch.randn(2, 50, 4)
+
+        with pytest.raises(ValueError, match="Input sequence length .* does not match"):
+            wrapper.forward(seq)
+
+    def test_forward_with_correct_input(self, mock_borzoi_from_hparams):
+        """Test that correct input length passes validation."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        seq = torch.randn(1, 128, 4)
+        output = wrapper.forward(seq)
+
+        assert output.shape == (1, 8, 4)
+
+    def test_integer_input_conversion(self, mock_borzoi_from_hparams):
+        """Test that integer-encoded input is converted to one-hot."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        # Integer-encoded input [B, L]
+        seq = torch.randint(0, 4, (2, 128))
+        output = wrapper.forward(seq)
+
+        assert output.shape == (2, 8, 4)
+
+
+class TestPredictOnSequence:
+    """Test predict_on_sequence method."""
+
+    def test_predict_without_extraction(self, mock_borzoi_from_hparams):
+        """Test predict_on_sequence without signal extraction."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        seq = torch.randn(1, 128, 4)
+        # For Borzoi: output covers 8 * 32 = 256bp
+        # Use left_pad within valid range for output bins
+        metadata = {"original_length": 64, "left_pad": 96, "right_pad": 96}
+
+        output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=False)
+
+        # Should return full output
+        assert output.shape == (1, 8, 4)
+        assert info["extracted_design"] is False
+        assert "bin_mapping" in info
+        assert "metadata" in info
+
+    def test_predict_with_extraction(self, mock_borzoi_from_hparams):
+        """Test predict_on_sequence with signal extraction."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        seq = torch.randn(1, 128, 4)
+        # 64bp region = 2 bins at 32bp/bin (Borzoi output covers 256bp)
+        # Center the region: left_pad = (256 - 64) / 2 = 96
+        metadata = {
+            "original_length": 64,
+            "left_pad": 96,  # Centered within output range
+            "right_pad": 96,
+        }
+
+        output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=True)
+
+        # Should extract only 2 bins
+        assert output.shape == (1, 2, 4)
+        assert info["extracted_design"] is True
+        assert info["bin_mapping"]["design_bins_count"] == 2
+
+    def test_predict_multi_species_without_species_arg(self, mock_borzoi_multi_species):
+        """Test multi-species prediction returning all species."""
+        wrapper = BorzoiWrapper(
+            output_heads={"human": 4, "mouse": 4},  # Multi-species output_heads
+            input_length=128,
+            bin_size=32,
+            output_bins=8,
+        )
+
+        seq = torch.randn(1, 128, 4)
+        metadata = {"original_length": 64, "left_pad": 96}
+
+        output, info = wrapper.predict_on_sequence(seq, metadata, species=None, extract_design=True)
+
+        # Should return dict with all species
+        assert isinstance(output, dict)
+        assert "human" in output
+        assert "mouse" in output
+        assert output["human"].shape == (1, 2, 4)
+        assert output["mouse"].shape == (1, 2, 4)
+
+    def test_predict_multi_species_specific_species(self, mock_borzoi_multi_species):
+        """Test multi-species prediction for specific species."""
+        wrapper = BorzoiWrapper(
+            output_heads={"human": 4, "mouse": 4},  # Multi-species output_heads
+            input_length=128,
+            bin_size=32,
+            output_bins=8,
+        )
+
+        seq = torch.randn(1, 128, 4)
+        metadata = {"original_length": 64, "left_pad": 96}
+
+        output, info = wrapper.predict_on_sequence(seq, metadata, species="human", extract_design=True)
+
+        # Should return tensor for single species
+        assert isinstance(output, torch.Tensor)
+        assert output.shape == (1, 2, 4)
+
+    def test_predict_invalid_species(self, mock_borzoi_multi_species):
+        """Test error when requesting invalid species."""
+        wrapper = BorzoiWrapper(
+            output_heads={"human": 4, "mouse": 4},  # Multi-species output_heads
+            input_length=128,
+            bin_size=32,
+            output_bins=8,
+        )
+
+        seq = torch.randn(1, 128, 4)
+        metadata = {"original_length": 64, "left_pad": 96}
+
+        with pytest.raises(ValueError, match="Species .* not in model outputs"):
+            wrapper.predict_on_sequence(seq, metadata, species="dog", extract_design=True)
+
+    def test_predict_batch(self, mock_borzoi_from_hparams):
+        """Test prediction on batch of sequences."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        batch_size = 5
+        seq = torch.randn(batch_size, 128, 4)
+        # Left pad within valid output range
+        metadata = {"original_length": 128, "left_pad": 64}
+
+        output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=True)
+
+        # 128bp = 4 bins at 32bp/bin
+        assert output.shape == (batch_size, 4, 4)
+
+    def test_predict_different_sequence_lengths(self, mock_borzoi_from_hparams):
+        """Test prediction with different sequence lengths."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        seq = torch.randn(1, 128, 4)
+
+        # Test with different original_length values
+        # left_pad aligned to bin boundaries for exact bin counts
+        test_cases = [
+            (32, 64, 1),  # 1 bin
+            (64, 64, 2),  # 2 bins
+            (96, 64, 3),  # 3 bins
+            (128, 32, 4),  # 4 bins
+            (256, 0, 8),  # 8 bins (full output)
+        ]
+
+        for original_length, left_pad, expected_bins in test_cases:
+            metadata = {"original_length": original_length, "left_pad": left_pad}
+
+            output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=True)
+
+            assert output.shape == (1, expected_bins, 4), (
+                f"Failed for length {original_length}: got {output.shape}, expected (1, {expected_bins}, 4)"
+            )
+            assert info["bin_mapping"]["design_bins_count"] == expected_bins
+
+
+class TestBinMapping:
+    """Test bin mapping information."""
+
+    def test_bin_mapping_returned(self, mock_borzoi_from_hparams):
+        """Test that bin mapping info is returned."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        seq = torch.randn(1, 128, 4)
+        metadata = {"original_length": 64, "left_pad": 96}
+
+        output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=True)
+
+        bin_mapping = info["bin_mapping"]
+        assert "design_bin_start" in bin_mapping
+        assert "design_bin_end" in bin_mapping
+        assert "design_bins_count" in bin_mapping
+        assert "bin_size" in bin_mapping
+        assert "total_bins" in bin_mapping
+
+    def test_bin_mapping_calculations(self, mock_borzoi_from_hparams):
+        """Test bin mapping calculations are correct."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        seq = torch.randn(1, 128, 4)
+        # 128bp centered = 4 bins at 32bp/bin
+        # Center within output range (256bp): left_pad = (256 - 128) / 2 = 64
+        left_pad = (256 - 128) // 2
+        left_pad = (left_pad // 32) * 32  # Align to bins
+
+        metadata = {"original_length": 128, "left_pad": left_pad}
+
+        output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=True)
+
+        bin_mapping = info["bin_mapping"]
+        assert bin_mapping["design_bins_count"] == 4
+        assert bin_mapping["bin_size"] == 32
+        assert bin_mapping["total_bins"] == 8
+
+        # Check that bins are reasonably positioned (not at edges)
+        bin_start = bin_mapping["design_bin_start"]
+        bin_end = bin_mapping["design_bin_end"]
+        # Should be within the output range
+        assert 0 <= bin_start < bin_end <= 8
+        # Should occupy a reasonable portion near center
+        assert bin_start > 0  # Not too close to start
+        assert bin_end < 8  # Not too close to end
+
+
+class TestMetadata:
+    """Test metadata handling."""
+
+    def test_metadata_preserved(self, mock_borzoi_from_hparams):
+        """Test that original metadata is preserved in output."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        seq = torch.randn(1, 128, 4)
+        metadata = {
+            "original_length": 64,
+            "left_pad": 96,
+            "right_pad": 96,
+            "region": "chr1:1000-1256",
+            "strand": "+",
+        }
+
+        output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=True)
+
+        # Original metadata should be preserved
+        assert info["metadata"] == metadata
+        assert info["metadata"]["region"] == "chr1:1000-1256"
+        assert info["metadata"]["strand"] == "+"
+
+    def test_metadata_with_custom_fields(self, mock_borzoi_from_hparams):
+        """Test that custom metadata fields are preserved."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        seq = torch.randn(1, 128, 4)
+        metadata = {
+            "original_length": 64,
+            "left_pad": 96,
+            "custom_field": "custom_value",
+            "another_field": 42,
+        }
+
+        output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=True)
+
+        assert info["metadata"]["custom_field"] == "custom_value"
+        assert info["metadata"]["another_field"] == 42
+
+
+class TestForwardOnehot:
+    """Test forward_onehot method for differentiable generation."""
+
+    def test_forward_onehot_single_species(self, mock_borzoi_from_hparams):
+        """Test forward_onehot for single-species model."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        seq = torch.randn(2, 128, 4, requires_grad=True)
+        output = wrapper.forward_onehot(seq)
+
+        assert output.shape == (2, 8, 4)
+        assert output.requires_grad  # Should preserve gradient
+
+    def test_forward_onehot_multi_species(self, mock_borzoi_multi_species):
+        """Test forward_onehot for multi-species model."""
+        wrapper = BorzoiWrapper(
+            output_heads={"human": 4, "mouse": 4},
+            input_length=128,
+            bin_size=32,
+            output_bins=8,
+        )
+
+        seq = torch.randn(2, 128, 4, requires_grad=True)
+        output = wrapper.forward_onehot(seq, species="human")
+
+        assert output.shape == (2, 8, 4)
+        assert output.requires_grad
+
+    def test_forward_onehot_multi_species_no_species_arg(self, mock_borzoi_multi_species):
+        """Test that forward_onehot raises error when species not specified for multi-species."""
+        wrapper = BorzoiWrapper(
+            output_heads={"human": 4, "mouse": 4},
+            input_length=128,
+            bin_size=32,
+            output_bins=8,
+        )
+
+        seq = torch.randn(2, 128, 4)
+
+        with pytest.raises(ValueError, match="Multi-species model requires 'species' argument"):
+            wrapper.forward_onehot(seq)
+
+    def test_forward_onehot_invalid_species(self, mock_borzoi_multi_species):
+        """Test error when specifying invalid species."""
+        wrapper = BorzoiWrapper(
+            output_heads={"human": 4, "mouse": 4},
+            input_length=128,
+            bin_size=32,
+            output_bins=8,
+        )
+
+        seq = torch.randn(2, 128, 4)
+
+        with pytest.raises(ValueError, match="Species .* not in model outputs"):
+            wrapper.forward_onehot(seq, species="dog")
+
+
+class TestTargetNames:
+    """Test target_names property."""
+
+    def test_target_names_single_species(self, mock_borzoi_from_hparams):
+        """Test target_names for single-species model."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        target_names = ["track1", "track2", "track3"]
+        wrapper.target_names = target_names
+
+        assert wrapper.target_names == target_names
+        assert isinstance(wrapper.target_names, list)
+
+    def test_target_names_multi_species(self, mock_borzoi_multi_species):
+        """Test target_names for multi-species model."""
+        wrapper = BorzoiWrapper(
+            output_heads={"human": 4, "mouse": 4},
+            input_length=128,
+            bin_size=32,
+            output_bins=8,
+        )
+
+        target_names = {
+            "human": ["h_track1", "h_track2"],
+            "mouse": ["m_track1", "m_track2"],
+        }
+        wrapper.target_names = target_names
+
+        assert wrapper.target_names == target_names
+        assert isinstance(wrapper.target_names, dict)
+        assert "human" in wrapper.target_names
+        assert "mouse" in wrapper.target_names
+
+
+class TestInheritance:
+    """Test that BorzoiWrapper properly inherits from BaseModel."""
+
+    def test_inherits_from_base_model(self, mock_borzoi_from_hparams):
+        """Test that BorzoiWrapper inherits from BaseModel."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        assert isinstance(wrapper, BaseModel)
+
+    def test_required_properties_exist(self, mock_borzoi_from_hparams):
+        """Test that all required BaseModel properties are implemented."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        # All these properties should exist and be accessible
+        assert hasattr(wrapper, "input_length")
+        assert hasattr(wrapper, "bin_size")
+        assert hasattr(wrapper, "output_bins")
+        assert hasattr(wrapper, "target_names")
+        assert hasattr(wrapper, "receptive_field")
+
+        # Test they return valid values
+        assert wrapper.input_length == 128
+        assert wrapper.bin_size == 32
+        assert wrapper.output_bins == 8
+        assert wrapper.receptive_field == 128
+
+
+class TestCreateBorzoi:
+    """Test the create_borzoi factory function."""
+
+    def test_create_borzoi_single_species(self, mock_borzoi_from_hparams):
+        """Test creating single-species Borzoi model."""
+        from enhancerdesigner.models.borzoi import create_borzoi
+
+        target_names = ["track1", "track2", "track3"]
+        wrapper = create_borzoi(
+            target_names=target_names,
+            input_length=128,
+            bin_size=32,
+            output_bins=8,
+        )
+
+        assert isinstance(wrapper, BorzoiWrapper)
+        assert wrapper.target_names == target_names
+        assert wrapper.output_heads == {"head": 3}
+
+    def test_create_borzoi_multi_species(self, mock_borzoi_multi_species):
+        """Test creating multi-species Borzoi model."""
+        from enhancerdesigner.models.borzoi import create_borzoi
+
+        target_names = {
+            "human": ["h1", "h2", "h3"],
+            "mouse": ["m1", "m2", "m3", "m4"],
+        }
+        wrapper = create_borzoi(
+            target_names=target_names,
+            species_list=["human", "mouse"],
+            input_length=128,
+            bin_size=32,
+            output_bins=8,
+        )
+
+        assert isinstance(wrapper, BorzoiWrapper)
+        assert wrapper.target_names == target_names
+        assert wrapper.output_heads == {"human": 3, "mouse": 4}
+
+    def test_create_borzoi_infers_species_list(self, mock_borzoi_multi_species):
+        """Test that create_borzoi infers species_list from target_names dict."""
+        from enhancerdesigner.models.borzoi import create_borzoi
+
+        target_names = {
+            "human": ["h1", "h2"],
+            "mouse": ["m1", "m2"],
+        }
+        wrapper = create_borzoi(
+            target_names=target_names,
+            input_length=128,
+            bin_size=32,
+            output_bins=8,
+        )
+
+        assert wrapper.output_heads == {"human": 2, "mouse": 2}
+
+
+class TestModelDimParameter:
+    """Test the dim parameter that controls transformer feature dimension."""
+
+    def test_dim_defaults_to_1536(self, mock_borzoi_from_hparams):
+        """Test that dim defaults to 1536 when not specified."""
+        _wrapper = BorzoiWrapper(
+            output_heads={"head": 4},
+            input_length=128,
+            bin_size=32,
+            output_bins=16,
+        )
+
+        # Check that Borzoi.from_hparams was called with the default dim=1536
+        call_kwargs = mock_borzoi_from_hparams.call_args[1]
+        assert call_kwargs["dim"] == 1536, "Should default to 1536 feature dimension"
+
+    def test_dim_explicit_value(self, mock_borzoi_from_hparams):
+        """Test that dim can be set explicitly."""
+        _wrapper = BorzoiWrapper(
+            output_heads={"head": 4},
+            dim=2048,  # Explicit feature dimension
+            input_length=128,
+            bin_size=32,
+            output_bins=16,
+        )
+
+        # Check that Borzoi.from_hparams was called with the explicit dim
+        call_kwargs = mock_borzoi_from_hparams.call_args[1]
+        assert call_kwargs["dim"] == 2048, "Should use explicit dim value"
+
+    def test_dim_parameter_passed_to_borzoi(self, mock_borzoi_from_hparams):
+        """Test that an explicit dim value is forwarded to borzoi-pytorch."""
+        _wrapper = BorzoiWrapper(
+            output_heads={"head": 4},
+            dim=2048,
+            input_length=128,
+            bin_size=32,
+            output_bins=16,
+        )
+
+        # Verify the explicit dim is passed through to Borzoi.from_hparams
+        call_kwargs = mock_borzoi_from_hparams.call_args[1]
+        assert call_kwargs["dim"] == 2048, "Explicit dim should be forwarded to borzoi-pytorch"
+        # bins_to_return is separate from dim
+        assert call_kwargs["bins_to_return"] == 16, "bins_to_return should match output_bins"
+
+    def test_backward_compatibility_small_dim(self, mock_borzoi_from_hparams):
+        """Test backward compatibility when dim matches expected feature dimension."""
+        _wrapper = BorzoiWrapper(
+            output_heads={"head": 4},
+            dim=1536,  # Old configs might have this
+            input_length=196608,
+            bin_size=128,
+            output_bins=1536,
+        )
+
+        # Should still default to 1536 for feature dimension
+        call_kwargs = mock_borzoi_from_hparams.call_args[1]
+        assert call_kwargs["dim"] == 1536
+
+    def test_bins_to_return_uses_output_bins(self, mock_borzoi_from_hparams):
+        """Test that bins_to_return is set from output_bins, not dim."""
+        _wrapper = BorzoiWrapper(
+            output_heads={"head": 4},
+            dim=16384,
+            input_length=128,
+            bin_size=32,
+            output_bins=16,
+        )
+
+        call_kwargs = mock_borzoi_from_hparams.call_args[1]
+        assert call_kwargs["bins_to_return"] == 16, "bins_to_return should match output_bins"
+
+
+class TestPredictOnDesign:
+    """Test inherited BaseModel.predict_on_design for BorzoiWrapper.
+
+    Regression tests for a bug where output_bins mismatch caused silent NaN
+    when the model returns fewer bins than output_bins indicates (e.g.,
+    pretrained Borzoi crops to 6144 center bins out of 16384).
+    """
+
+    def test_short_design_no_nan(self, mock_borzoi_from_hparams):
+        """Short design (<< input_length) should not produce NaN."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        wrapper.eval()
+
+        # 32bp design in a 128bp model
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 32)), num_classes=4).float().permute(0, 2, 1)
+
+        with torch.no_grad():
+            y = wrapper.predict_on_design(x, reduce="mean", species="human")
+
+        assert y.shape == (1, 4)
+        assert not torch.isnan(y).any(), "predict_on_design produced NaN for short sequence"
+
+    def test_output_bins_mismatch_raises(self, mock_borzoi_from_hparams):
+        """When output_bins property doesn't match actual output, raise ValueError.
+
+        Regression test: pretrained Borzoi may report output_bins=16384 while
+        actually returning 6144 bins.  The old code silently computed wrong bin
+        indices causing NaN for short sequences.  Now we fail loudly.
+        """
+        # Mock returns 8 bins, but we claim 16 — simulates the mismatch
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=16)
+        wrapper.eval()
+
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 32)), num_classes=4).float().permute(0, 2, 1)
+
+        with pytest.raises(ValueError, match="output_bins property"):
+            with torch.no_grad():
+                wrapper.predict_on_design(x, reduce="mean", species="human")
+
+    def test_design_too_large_for_output_window(self, mock_borzoi_from_hparams):
+        """Design longer than the model's output window should raise ValueError."""
+        # Mock returns 8 bins → output window is 8 * 32 = 256 bp.
+        # A 128bp input_length with 8 output bins → design = 128bp = 4 bins.
+        # That fits. But if we force output to 2 bins, a 128bp design = 4 bins > 2.
+        mock_model = Mock()
+        mock_model.use_checkpointing = False
+
+        # Return only 2 bins
+        def mock_forward_small(seq, head="human"):
+            return torch.zeros(seq.shape[0], 4, 2)
+
+        mock_model.side_effect = mock_forward_small
+        mock_borzoi_from_hparams.return_value = mock_model
+
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=2)
+        wrapper.eval()
+
+        # 96bp → 3 bins at 32bp/bin, but output only has 2 bins
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 96)), num_classes=4).float().permute(0, 2, 1)
+
+        with pytest.raises(ValueError, match="exceeds model output"):
+            with torch.no_grad():
+                wrapper.predict_on_design(x, reduce="mean", species="human")

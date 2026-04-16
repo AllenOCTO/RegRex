@@ -9,8 +9,19 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-def center_crop_target(target: torch.Tensor, mask: torch.Tensor | None, output_length: int):
-    """Center crop target and optionally mask to match output length."""
+def center_crop_target(
+    target: torch.Tensor, mask: torch.Tensor | None, output_length: int
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Center crop target and optionally mask to match output length.
+
+    Args:
+        target: Target tensor ``(B, L, C)``.
+        mask: Optional mask tensor ``(B, L, C)``.
+        output_length: Desired temporal length after cropping.
+
+    Returns:
+        Tuple of (cropped_target, cropped_mask). Mask is ``None`` if input mask was ``None``.
+    """
     target_center = target.size(1) // 2
     start = target_center - output_length // 2
     end = start + output_length
@@ -48,16 +59,24 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
         bin_mask = seq_mask.unsqueeze(-1).expand(B, n_bins, n_channels)
         return bin_mask
 
-    # Pool mask to bin level using adaptive pooling.
-    # This handles: binned models (L/bin_size → n_bins), GAP models
-    # (n_bins=1, bin_size=1), and cases where L is not perfectly divisible.
-    import torch.nn.functional as F
+    # Pool mask to bin level
+    # When L is exactly divisible by n_bins, use reshape for efficiency and numerical stability
+    # Otherwise, fall back to adaptive pooling
+    if L % n_bins == 0:
+        # Exact division: reshape and take mean
+        bin_width = L // n_bins
+        # Reshape [B, L] -> [B, n_bins, bin_width] and take mean over bin_width
+        seq_mask_reshaped = seq_mask.view(B, n_bins, bin_width)
+        # Bin is valid if all positions in it are valid (to be conservative)
+        bin_mask = (seq_mask_reshaped.mean(dim=2) > 0.99).float()  # [B, n_bins]
+    else:
+        # Non-exact division: use adaptive pooling
+        import torch.nn.functional as F
 
-    # Reshape to [B, 1, L] for adaptive pooling
-    seq_mask_pooled = F.adaptive_avg_pool1d(seq_mask.unsqueeze(1), n_bins)  # [B, 1, n_bins]
-
-    # Bin is valid if all positions in it are valid (to be conservative)
-    bin_mask = (seq_mask_pooled.squeeze(1) > 0.99).float()  # [B, n_bins]
+        # Reshape to [B, 1, L] for adaptive pooling
+        seq_mask_pooled = F.adaptive_avg_pool1d(seq_mask.unsqueeze(1), n_bins)  # [B, 1, n_bins]
+        # Bin is valid if all positions in it are valid (to be conservative)
+        bin_mask = (seq_mask_pooled.squeeze(1) > 0.99).float()  # [B, n_bins]
 
     # Expand to [B, n_bins, n_channels]
     bin_mask = bin_mask.unsqueeze(-1).expand(B, n_bins, n_channels)
@@ -68,10 +87,20 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
 def process_single_batch(
     batch: dict[str, torch.Tensor],
     model: torch.nn.Module,
-    loss_fn,
+    loss_fn: torch.nn.Module,
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Process a single-species batch."""
+    """Process a single-species batch.
+
+    Args:
+        batch: Dict with ``"seq"`` and ``"target"`` keys.
+        model: Sequence-to-function model.
+        loss_fn: Loss function.
+        device: Target device.
+
+    Returns:
+        Tuple of ``(loss, output, target, mask)``.
+    """
     seq = batch["seq"].to(device, non_blocking=True)  # B (batch), L (seq len)
     if seq.max() > 4:
         logger.warning("Sequence tensor contains values > 4; replacing values > 4 with -1 for padding.")
@@ -80,15 +109,32 @@ def process_single_batch(
 
     output = model(seq)  # B, bins, C
 
+    # Debug logging
+    logger.debug("Output shape after model forward: %s", output.shape)
+    logger.debug("Target shape before cropping: %s", target.shape)
+    logger.debug(
+        "Model attributes - bin_size: %s, output_bins: %s",
+        getattr(model, "bin_size", "NOT FOUND"),
+        getattr(model, "output_bins", "NOT FOUND"),
+    )
+
     # Center crop target if needed FIRST
     if output.size(1) < target.size(1):
         target = center_crop_target(target=target, mask=None, output_length=output.size(1))[0]
+        logger.debug("Target shape after cropping: %s", target.shape)
 
     # Get bin_size from model if available, default to 128
     bin_size = getattr(model, "bin_size", 128)
 
     # Create bin-level mask from sequence padding (now with correct output size)
     mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2), bin_size)
+    logger.debug(
+        "Mask shape: %s, created with n_bins=%s, n_channels=%s, bin_size=%s",
+        mask.shape,
+        output.size(1),
+        output.size(2),
+        bin_size,
+    )
 
     # Apply mask to exclude padded regions from loss
     mask = mask.bool()
@@ -99,11 +145,22 @@ def process_single_batch(
 def process_multi_batch(
     batch_dict: dict[str, dict[str, torch.Tensor]],
     model: torch.nn.Module,
-    loss_fn,
+    loss_fn: torch.nn.Module,
     device: torch.device,
     species_list: list[str],
 ) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor]]:
-    """Process a multi-species batch."""
+    """Process a multi-species batch.
+
+    Args:
+        batch_dict: Dict mapping species to batch dicts.
+        model: Sequence-to-function model.
+        loss_fn: Loss function.
+        device: Target device.
+        species_list: Species to process.
+
+    Returns:
+        Tuple of ``(losses, outputs, targets, masks)`` dicts keyed by species.
+    """
     losses = {}
     outputs = {}
     targets = {}
@@ -142,33 +199,11 @@ def process_multi_batch(
     return losses, outputs, targets, masks
 
 
-def process_multi_batch_cross_species(
-    # batch_dict: dict[str, dict[str, torch.Tensor]],
-    # model: torch.nn.Module,
-    # loss_fn,
-    # device: torch.device,
-    # species_list: list[str],
-) -> dict[str, torch.Tensor]:
-    """
-    Process a multi-species batch with orthologous targets (Mode 4).
+def process_multi_batch_cross_species() -> dict[str, torch.Tensor]:
+    """Process a multi-species batch with orthologous targets (Mode 4).
 
-    TODO: Implement when data loader provides orthologous targets.
-
-    Each input should have:
-    - seq: input sequence
-    - targets: dict of targets for all species {species: target tensor}
-    - masks: dict of masks for all species {species: mask tensor}
-    - similarity_scores: dict of similarity scores to other species {species: score tensor}
-
-    Args:
-        batch_dict: Dict mapping species -> batch dict (with orthologous targets)
-        model: Model (returns dict of all head outputs)
-        loss_fn: CrossSpeciesConservationLoss
-        device: Device
-        species_list: List of species
-
-    Returns:
-        Dict mapping input_species -> loss
+    Not yet implemented. Requires data loader modifications to provide
+    orthologous targets. See ``zarr_dataset.py`` for TODOs.
     """
     raise NotImplementedError(
         "Mode 4 requires data loader modifications to provide orthologous targets. See zarr_dataset.py for TODOs."
@@ -209,8 +244,8 @@ def process_multi_batch_cross_species(
 
 def process_finetune_batch(
     batch: dict[str, torch.Tensor],
-    model,  # HeadAdapterWrapper instance
-    loss_fn,
+    model: torch.nn.Module,
+    loss_fn: torch.nn.Module,
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """

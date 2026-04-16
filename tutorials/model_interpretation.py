@@ -33,6 +33,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 import torch
+import tfmindi as tm
 from pyfaidx import Fasta
 from umap import UMAP
 
@@ -42,6 +43,7 @@ from enhancerdesigner.interpretation import (
 )
 from enhancerdesigner.models.enformer import EnformerWrapper
 from enhancerdesigner.utils.logger import setup_logger
+from enhancerdesigner.utils.sequence_encoding import to_one_hot
 from enhancerdesigner.utils.sequence_utils import fetch_sequence, parse_region
 from enhancerdesigner.utils.visualize_contributions import plot_contribution_scores
 
@@ -295,15 +297,25 @@ contrib_seqs = sequences[: N_CONTRIB_SEQUENCES]
 
 logger.info(f"Computing contribution scores for {N_CONTRIB_SEQUENCES} sequences …")
 
+CROP_SIZE = 600  # fixed window around the enhancer centre
+all_scores_crop = []
+all_seq_crop = []
+
 for i in range(N_CONTRIB_SEQUENCES):
     row = contrib_meta.iloc[i]
     species_name = ASSEMBLY_TO_SPECIES[row["Species"]]
     chrom, start, end = parse_region(row["Coordinates"])
     enhancer_len = end - start
 
-    # Where the enhancer sits within the padded input
+    # Where the enhancer centre sits within the padded input
     pad_total = INPUT_LENGTH - enhancer_len
     left_pad = pad_total // 2
+    enhancer_centre = left_pad + enhancer_len // 2
+
+    # Fixed bp crop centred on the enhancer
+    crop_start = max(enhancer_centre - CROP_SIZE // 2, 0)
+    crop_end = min(crop_start + CROP_SIZE, INPUT_LENGTH)
+    crop_start = crop_end - CROP_SIZE
 
     # Compute scores for this single sequence
     seq_tensor = contrib_seqs[i : i + 1].to(DEVICE)
@@ -318,9 +330,12 @@ for i in range(N_CONTRIB_SEQUENCES):
     scores_np = scores_tensor[0, 0].cpu().numpy()  # (L, 4)
     seq_np = contrib_seqs[i].numpy()  # (L,)
 
-    # Crop to the enhancer region only
-    scores_crop = scores_np[left_pad : left_pad + enhancer_len]
-    seq_crop = seq_np[left_pad : left_pad + enhancer_len]
+    # Crop to the CROP_SIZE region around the enhancer
+    scores_crop = scores_np[crop_start:crop_end]
+    seq_crop = seq_np[crop_start:crop_end]
+
+    all_scores_crop.append(scores_crop)
+    all_seq_crop.append(seq_crop)
 
     fig = plot_contribution_scores(
         scores_crop,
@@ -328,4 +343,70 @@ for i in range(N_CONTRIB_SEQUENCES):
         style="logo",
         title=f"{row['Enhancer ID']}  |  {row['Coordinates']}  |  {row['Primary TCP']}  ({species_name})",
     )
+    plt.show()
+
+# %% [markdown]
+# ## Annotate contribution scores with TF-motif databases using tf-mindi
+#
+# To further explore the contribution scores of each enhancer regions we identify seqlets and annotate with TF-motif databases such as JASPAR. We use tf-mindi to identify seqlets, annotate them and then re-visualize the contribution score tracks but now with annotations!
+
+# %%
+# Stack and transpose: (N, length, 4) -> (N, 4, length)
+all_scores_crop = np.array(all_scores_crop).transpose(0, 2, 1)  # (N, 4, length)
+all_seq_crop = np.array(all_seq_crop)  # (N, length)
+
+# Convert integer-encoded sequences to one-hot: (N, length, 4) -> (N, 4, length)
+all_seq_onehot = np.stack([to_one_hot(s) for s in all_seq_crop]).transpose(0, 2, 1)  # (N, 4, length)
+
+# Extract seqlets from contribution scores
+seqlets_df, seqlet_matrices = tm.pp.extract_seqlets(
+    contrib=all_scores_crop,  # (n_examples, 4, length)
+    oh=all_seq_onehot,        # (n_examples, 4, length)
+    threshold=0.1
+)
+
+# Calculate motif similarity
+motif_collection = tm.load_motif_collection(
+    tm.fetch_motif_collection()
+)
+motif_annotations = tm.load_motif_annotations(
+    tm.fetch_motif_annotations()
+)
+motif_to_db = tm.load_motif_to_dbd(motif_annotations)
+
+similarity_matrix = tm.pp.calculate_motif_similarity(
+    seqlet_matrices,
+    motif_collection,
+    chunk_size=10000
+)
+
+# Create AnnData object for analysis
+adata = tm.pp.create_seqlet_adata(
+    similarity_matrix,
+    seqlets_df,
+    seqlet_matrices=seqlet_matrices,
+    oh_sequences=all_seq_onehot,
+    contrib_scores=all_scores_crop,
+    motif_collection=motif_collection,
+    motif_annotations=motif_annotations,
+    motif_to_dbd=motif_to_db,
+)
+
+## Cluster seqlets and tf database based on motif similarity
+tm.tl.cluster_seqlets(adata, resolution=3.0)
+
+# %%
+for idx in sorted(adata.obs.example_idx.unique()):
+    fig = tm.pl.region_contributions(adata,
+        example_idx=idx,
+        region_name=None,
+        overlap_threshold=25, ## Minimum distance (in base pairs) between seqlet labels to avoid overlap. Labels will be stacked vertically if they are too close together.
+        show_unannotated=True,
+        dbd_names=None,
+        cmap='tab20',
+        show=False,
+        height=1)
+    ## Add a title with the enhancer ID and class
+    row = contrib_meta.iloc[idx]
+    fig.suptitle(f"{row['Enhancer ID']}  |  {row['Coordinates']}  |  {row['Primary TCP']}  ({species_name})", fontsize=8)
     plt.show()

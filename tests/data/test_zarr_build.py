@@ -15,7 +15,6 @@ import zarr
 from pyfaidx import Fasta
 
 from enhancerdesigner.data.zarr_build import (
-    adjust_window_to_length,
     bigwig_bins_strict,
     load_chromosome_mapping,
     read_bigwig_for_windows,
@@ -65,38 +64,6 @@ class TestSequenceEncoding:
         indices = np.array([4], dtype=np.uint8)  # N
         result = to_one_hot(indices)
         np.testing.assert_array_equal(result[0], [0, 0, 0, 0])
-
-
-class TestWindowAdjustment:
-    """Test window adjustment and padding logic"""
-
-    def test_no_adjustment_needed(self):
-        """Test window that's already the correct length"""
-        start, end, lpad, rpad, success = adjust_window_to_length("chr1", 1000, 2000, 1000, 10000)
-        assert success
-        assert (start, end, lpad, rpad) == (1000, 2000, 0, 0)
-
-    def test_extend_and_center(self):
-        """Test extending a window while maintaining center"""
-        start, end, lpad, rpad, success = adjust_window_to_length("chr1", 1000, 1500, 1000, 10000)
-        assert success
-        assert end - start == 1000
-        assert lpad == 0 and rpad == 0
-        assert (start + end) // 2 == 1250  # Original center preserved
-
-    def test_boundary_padding(self):
-        """Test padding when window extends beyond chromosome"""
-        start, end, lpad, rpad, success = adjust_window_to_length("chr1", 100, 600, 1000, 10000)
-        assert success
-        assert (end - start) + lpad + rpad == 1000
-        assert lpad > 0 and start == 0
-
-    def test_short_chromosome(self):
-        """Test handling chromosomes shorter than window size"""
-        start, end, lpad, rpad, success = adjust_window_to_length("chr1", 10, 20, 1000, 100)
-        assert success
-        assert (end - start) + lpad + rpad == 1000
-        assert start == 0 and end == 100
 
 
 class TestChromosomeMapping:

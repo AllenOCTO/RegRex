@@ -149,3 +149,80 @@ class TestNumpyTorchConsistency:
         np_oh = to_one_hot(idx)
         torch_oh = indices_to_onehot(torch.tensor(idx, dtype=torch.long)).numpy()
         np.testing.assert_array_almost_equal(np_oh, torch_oh)
+
+
+# ---------------------------------------------------------------------------
+# reverse_complement
+# ---------------------------------------------------------------------------
+
+
+class TestReverseComplement:
+    """Tests for the reverse_complement utility."""
+
+    def test_index_encoded_standard_bases(self):
+        """AACG (0012) → rev GCAA (2100) → complement CGTT (1233)."""
+        from enhancerdesigner.utils.sequence_encoding import reverse_complement
+
+        seq = torch.tensor([0, 0, 1, 2])  # AACG
+        rc = reverse_complement(seq)
+        assert rc.tolist() == [1, 2, 3, 3]  # CGTT
+
+    def test_index_encoded_preserves_special(self):
+        """N (4) and padding (-1) must not be complemented."""
+        from enhancerdesigner.utils.sequence_encoding import reverse_complement
+
+        seq = torch.tensor([0, 4, -1, 3])  # A, N, pad, T
+        rc = reverse_complement(seq)
+        # reversed: T, pad, N, A → complement: A, pad, N, T
+        assert rc.tolist() == [0, -1, 4, 3]
+
+    def test_onehot_single(self):
+        """One-hot (L, 4): ACG → reverse GCA → complement CGT."""
+        from enhancerdesigner.utils.sequence_encoding import reverse_complement
+
+        # A=[1,0,0,0] C=[0,1,0,0] G=[0,0,1,0]
+        seq = torch.tensor([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]], dtype=torch.float)
+        rc = reverse_complement(seq)
+        # Expected: C=[0,1,0,0] G=[0,0,1,0] T=[0,0,0,1]
+        expected = torch.tensor([[0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], dtype=torch.float)
+        torch.testing.assert_close(rc, expected)
+
+    def test_index_encoded_batch(self):
+        """Batched index-encoded (B, L) reverse complement with L != 4."""
+        from enhancerdesigner.utils.sequence_encoding import reverse_complement
+
+        # Use L=5 to avoid shape ambiguity with one-hot (L, 4)
+        seq = torch.tensor([[0, 1, 2, 3, 0], [3, 2, 1, 0, 1]])
+        rc = reverse_complement(seq)
+        assert rc.shape == (2, 5)
+        # Row 0: ACGTA → rev ATGCA → comp TACGT = [3,0,1,2,3]
+        assert rc[0].tolist() == [3, 0, 1, 2, 3]
+        # Row 1: TGCAC → rev CACGT → comp GTGCA = [2,3,2,1,0]
+        assert rc[1].tolist() == [2, 3, 2, 1, 0]
+
+    def test_index_encoded_batch_l4(self):
+        """Batched index-encoded (B, L) with L=4 is not misclassified as one-hot."""
+        from enhancerdesigner.utils.sequence_encoding import reverse_complement
+
+        # AACT → rev TCAA → comp AGTT = [0,2,3,3]
+        seq = torch.tensor([[0, 0, 1, 3]])
+        rc = reverse_complement(seq)
+        assert rc.shape == (1, 4)
+        assert rc[0].tolist() == [0, 2, 3, 3]
+
+    def test_onehot_batch(self):
+        """Batched one-hot (B, L, 4) reverse complement."""
+        from enhancerdesigner.utils.sequence_encoding import reverse_complement
+
+        seq = torch.eye(4).unsqueeze(0).expand(2, -1, -1).clone()  # (2, 4, 4) = ACGT
+        rc = reverse_complement(seq)
+        assert rc.shape == (2, 4, 4)
+        # ACGT → rev TGCA → comp ACGT
+        torch.testing.assert_close(rc, seq)
+
+    def test_unsupported_shape_raises(self):
+        """4-D tensor should raise ValueError."""
+        from enhancerdesigner.utils.sequence_encoding import reverse_complement
+
+        with pytest.raises(ValueError, match="Unsupported shape"):
+            reverse_complement(torch.randn(2, 3, 4, 5))

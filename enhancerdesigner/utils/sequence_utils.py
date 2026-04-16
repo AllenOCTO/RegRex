@@ -177,7 +177,7 @@ def pad_sequence(
     propagates here automatically.
 
     Args:
-        seq: Input sequence tensor [B, 4, L] (channels-first one-hot)
+        seq: Input sequence tensor [B, L, 4] (channels-last one-hot)
         left_pad: Number of bases to pad on the left
         right_pad: Number of bases to pad on the right
         mode: Padding mode - 'random', 'N', or 'genomic'
@@ -264,11 +264,8 @@ def pad_sequence(
     else:
         raise ValueError(f"Unknown padding mode: {mode}. Use 'random', 'N', or 'genomic'.")
 
-    # Convert input from [B, 4, L] to [B, L, 4]
-    seq_transposed = seq.permute(0, 2, 1)
-
-    # Concatenate: [padding | design_seq | padding]
-    padded_seq = torch.cat([left_padding, seq_transposed, right_padding], dim=1)
+    # Concatenate: [padding | design_seq | padding]  — all (B, *, 4)
+    padded_seq = torch.cat([left_padding, seq, right_padding], dim=1)
 
     return padded_seq
 
@@ -283,8 +280,7 @@ def adjust_sequence_to_length(
     """
     Adjust genomic coordinates to exactly match target length.
 
-    This function mirrors the logic from zarr_build.py's adjust_window_to_length.
-    It extends or crops a genomic window to match the required length, handling
+    Extends or crops a genomic window to match the required length, handling
     chromosome boundaries appropriately.
 
     Args:
