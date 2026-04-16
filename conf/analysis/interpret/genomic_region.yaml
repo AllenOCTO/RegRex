@@ -56,6 +56,7 @@ visualization:
   show_phylop: true
   show_phastcons: false  # Disabled for now
   show_enhancers: true  # Enable enhancer track
+  show_ccres: true  # Enable cCRE track
 
   # Gene track settings
   gene_track:
