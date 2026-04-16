@@ -199,6 +199,64 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
     return sequences, meta
 
 
+def load_sequences_from_synthetic(cfg_data: DictConfig, target_length: int) -> tuple[torch.Tensor, pd.DataFrame]:
+    """Generate synthetic sequences with embedded motifs.
+
+    Creates random DNA sequences with specific motifs embedded at defined positions,
+    useful for controlled interpretation experiments.
+
+    Parameters
+    ----------
+    cfg_data
+        The ``data`` sub-config (``conf/data/inference/synthetic.yaml``).
+        Should contain:
+        - ``n_sequences``: Number of sequences to generate
+        - ``motifs``: Dictionary mapping motif strings to position lists
+        - ``background``: "random" or "uniform" (default: "random")
+        - ``seed``: Random seed for reproducibility
+    target_length
+        Length of sequences to generate (typically model.input_length).
+
+    Returns
+    -------
+    Tuple of:
+    - Integer-encoded sequences ``(N, L)`` — dtype int64
+    - Metadata DataFrame with sequence indices and motif information
+    """
+    from enhancerdesigner.data.synthetic import generate_synthetic_sequence
+    from enhancerdesigner.utils.sequence_encoding import seq_to_indices
+
+    n_sequences = cfg_data.get("n_sequences", 1)
+    motifs = cfg_data.get("motifs", None)
+    background = cfg_data.get("background", "random")
+    seed = cfg_data.get("seed", 42)
+
+    logger.info(f"Generating {n_sequences} synthetic sequences of length {target_length}")
+    if motifs:
+        logger.info(f"Embedding motifs: {list(motifs.keys())}")
+
+    sequences_list = []
+    for i in range(n_sequences):
+        seq_seed = seed + i if seed is not None else None
+        seq = generate_synthetic_sequence(
+            length=target_length, motifs=motifs, background=background, random_seed=seq_seed
+        )
+        seq_indices = torch.from_numpy(seq_to_indices(seq)).long()
+        sequences_list.append(seq_indices)
+
+    sequences = torch.stack(sequences_list)
+
+    # Build metadata
+    meta_dict = {"sequence_index": list(range(n_sequences))}
+    if motifs:
+        meta_dict["motifs"] = [",".join(motifs.keys())] * n_sequences
+    meta = pd.DataFrame(meta_dict)
+
+    logger.info(f"Generated {len(sequences)} synthetic sequences, shape {sequences.shape}")
+
+    return sequences, meta
+
+
 # ---------------------------------------------------------------------------
 # Embedding task
 # ---------------------------------------------------------------------------
@@ -375,6 +433,9 @@ def run_contributions(
     methods (optimized for Enformer). The backend is selected via
     ``contributions.backend`` config.
 
+    Can analyze single or multiple targets. When multiple targets are specified,
+    optionally saves individual results per target and/or computes aggregate statistics.
+
     Parameters
     ----------
     model
@@ -399,71 +460,256 @@ def run_contributions(
     backend = cont_cfg.get("backend", "gradient")
     n = min(cont_cfg.n_sequences, len(sequences))
     species_col = cfg.data.get("species_column")
-    default_species = cfg.get("species")
+    default_species = cfg.get("species", "human")
     seq_col = cfg.data.sequence_column
     input_len = sequences.shape[1]
 
-    logger.info(f"Computing contributions using {backend} backend")
+    # Resolve target indices
+    target_indices = []
+    if cont_cfg.get("targets") is not None:
+        # Use new multi-target configuration
+        from omegaconf import ListConfig
 
-    for i in range(n):
-        row = meta.iloc[i]
-        species = row[species_col] if species_col and species_col in meta.columns else default_species
-        seq_tensor = sequences[i : i + 1].to(device)
+        from enhancerdesigner.interpretation import resolve_targets
 
-        if backend == "tangermeme":
-            # Use tangermeme backend (deep_lift_shap)
-            from enhancerdesigner.interpretation import deep_lift_shap
+        target_spec = cont_cfg.targets
 
-            # Convert to one-hot for tangermeme (batch, 4, length)
-            onehot = indices_to_onehot(seq_tensor).to(device)  # (1, length, 4)
-            onehot = onehot.permute(0, 2, 1)  # (1, 4, length)
-
-            # Compute attributions
-            attributions = deep_lift_shap(
-                model=model,
-                X=onehot,
-                target=cont_cfg.target_idx,
-                n_shuffles=cont_cfg.get("n_shuffles", 10),
-                batch_size=cont_cfg.get("batch_size", 1),
-                random_state=cont_cfg.get("random_state", 42),
-                device=device,
-            )
-            # Convert from (1, 4, length) to (1, 1, length, 4) for compatibility
-            scores_tensor = attributions.permute(0, 2, 1).unsqueeze(1)
+        # Handle direct list/int from command line (e.g., contributions.targets=[0,5,10])
+        if isinstance(target_spec, (list, tuple, ListConfig)):
+            target_indices = list(target_spec)
+            logger.info(f"Using direct target list: {target_indices}")
+        elif isinstance(target_spec, int):
+            target_indices = [target_spec]
+            logger.info(f"Using single target: {target_spec}")
         else:
-            # Use gradient-based backend
-            from enhancerdesigner.interpretation import contribution_scores
+            # Use resolve_targets for complex specs (dict configs)
+            target_indices = resolve_targets(target_spec, model=model, species=cont_cfg.get("species", "human"))
+            logger.info(f"Resolved {len(target_indices)} targets for contribution analysis")
+    elif cont_cfg.get("target_idx") is not None:
+        # Legacy single target
+        target_indices = [cont_cfg.target_idx]
+    else:
+        # Default: sum over all tracks (None)
+        target_indices = [None]
 
-            scores_tensor, _onehot = contribution_scores(
-                model,
-                seq_tensor,
-                target_idx=cont_cfg.target_idx,
-                method=cont_cfg.method,
-                species=species,
-            )
+    # Multi-target settings
+    multi_cfg = cont_cfg.get("multi_target", {})
+    save_individual = multi_cfg.get("save_individual", True) if len(target_indices) > 1 else False
+    aggregate = multi_cfg.get("aggregate", False) if len(target_indices) > 1 else False
+    output_subdir = multi_cfg.get("output_subdir", "by_target")
 
-        scores_np = scores_tensor[0, 0].detach().cpu().numpy()  # (L, 4)
-        seq_np = sequences[i].numpy()  # (L,)
+    # Create subdirectory for individual targets if needed
+    by_target_dir = output_dir / output_subdir
+    if save_individual:
+        by_target_dir.mkdir(exist_ok=True)
 
-        # Crop to the actual sequence region (non-padding)
-        raw_len = len(str(row[seq_col]))
-        pad_total = input_len - raw_len
-        left_pad = max(pad_total // 2, 0)
-        scores_crop = scores_np[left_pad : left_pad + raw_len]
-        seq_crop = seq_np[left_pad : left_pad + raw_len]
+    logger.info(f"Computing contributions using {backend} backend for {len(target_indices)} target(s)")
 
-        # Build a descriptive title from metadata columns
-        title_parts = [str(i)]
-        for col in cfg.data.metadata_columns or []:
-            if col in meta.columns and col != seq_col:
-                title_parts.append(f"{col}={row[col]}")
-        title = "  |  ".join(title_parts)
+    # Storage for aggregate analysis
+    all_attributions = {} if aggregate else None
 
-        fig = plot_contribution_scores(scores_crop, seq_crop, style=cont_cfg.style, title=title)
-        fig.savefig(output_dir / f"contributions_{i}.png", dpi=200, bbox_inches="tight")
-        plt.close(fig)
+    for target_idx in tqdm(target_indices, desc="Processing targets", disable=len(target_indices) == 1):
+        target_str = str(target_idx) if target_idx is not None else "all"
+        logger.info(f"\nProcessing target: {target_str}")
 
-    logger.info(f"Saved {n} contribution plots to {output_dir}")
+        # Determine output directory for this target
+        if save_individual and len(target_indices) > 1:
+            curr_output_dir = by_target_dir / f"target_{target_str}"
+            curr_output_dir.mkdir(exist_ok=True)
+        else:
+            curr_output_dir = output_dir
+
+        for i in tqdm(range(n), desc=f"Computing attributions (target {target_str})", leave=False):
+            row = meta.iloc[i]
+            species = row[species_col] if species_col and species_col in meta.columns else default_species
+            seq_tensor = sequences[i : i + 1].to(device)
+
+            if backend == "tangermeme":
+                # Use tangermeme backend (deep_lift_shap)
+                from enhancerdesigner.interpretation import deep_lift_shap
+
+                # Convert to one-hot for tangermeme (batch, 4, length)
+                onehot = indices_to_onehot(seq_tensor).to(device)  # (1, length, 4)
+                onehot = onehot.permute(0, 2, 1)  # (1, 4, length)
+
+                # Compute attributions
+                attributions = deep_lift_shap(
+                    model=model,
+                    X=onehot,
+                    target=target_idx,
+                    n_shuffles=cont_cfg.get("n_shuffles", 10),
+                    batch_size=cont_cfg.get("batch_size", 1),
+                    random_state=cont_cfg.get("random_state", 42),
+                    device=device,
+                )
+                # Convert from (1, 4, length) to (1, 1, length, 4) for compatibility
+                scores_tensor = attributions.permute(0, 2, 1).unsqueeze(1)
+
+                # Store for aggregation
+                if aggregate:
+                    if target_idx not in all_attributions:
+                        all_attributions[target_idx] = []
+                    all_attributions[target_idx].append(attributions)
+            else:
+                # Use gradient-based backend
+                from enhancerdesigner.interpretation import contribution_scores
+
+                scores_tensor, _onehot = contribution_scores(
+                    model,
+                    seq_tensor,
+                    target_idx=target_idx,
+                    method=cont_cfg.method,
+                    species=species,
+                )
+
+            scores_np = scores_tensor[0, 0].detach().cpu().numpy()  # (L, 4)
+            seq_np = sequences[i].numpy()  # (L,)
+
+            # Crop to the actual sequence region (non-padding)
+            # For synthetic data, metadata might not have sequence column
+            if seq_col in row and pd.notna(row[seq_col]):
+                raw_len = len(str(row[seq_col]))
+            else:
+                # Use full sequence if column not available (e.g., synthetic data)
+                raw_len = input_len
+
+            pad_total = input_len - raw_len
+            left_pad = max(pad_total // 2, 0)
+            scores_crop = scores_np[left_pad : left_pad + raw_len]
+            seq_crop = seq_np[left_pad : left_pad + raw_len]
+
+            # Build a descriptive title from metadata columns
+            title_parts = [f"seq_{i}"]
+            if len(target_indices) > 1:
+                title_parts.append(f"target_{target_str}")
+            for col in cfg.data.get("metadata_columns", []) or []:
+                if col in meta.columns and col != seq_col and col in row and pd.notna(row[col]):
+                    title_parts.append(f"{col}={row[col]}")
+            title = "  |  ".join(title_parts)
+
+            # For very long sequences (>5000 bp), skip the detailed logo plot
+            # as it's too slow and unreadable. Rely on tangermeme visualizations instead.
+            max_logo_length = 5000
+            if len(scores_crop) <= max_logo_length:
+                logger.debug(f"Plotting contributions for sequence {i}, target {target_str}")
+                fig = plot_contribution_scores(scores_crop, seq_crop, style=cont_cfg.style, title=title)
+
+                # Maintain backwards compatibility: use simple naming when only one target
+                if len(target_indices) == 1:
+                    filename = f"contributions_{i}.png"
+                else:
+                    filename = f"contributions_seq{i}_target{target_str}.png"
+
+                fig.savefig(curr_output_dir / filename, dpi=200, bbox_inches="tight")
+                plt.close(fig)
+            else:
+                logger.info(
+                    f"Skipping detailed logo plot for sequence {i} (length {len(scores_crop)} > {max_logo_length}). "
+                    f"See importance track and zoomed logo plots instead."
+                )
+
+            # Create additional visualizations for tangermeme backend
+            if backend == "tangermeme":
+                from tangermeme.plot import plot_logo
+
+                logger.info(f"Creating additional tangermeme visualizations for sequence {i}, target {target_str}...")
+
+                # Compute importance (sum of absolute attributions across nucleotides)
+                importance = attributions.abs().sum(dim=1).squeeze(0)  # (length,)
+
+                # 1. Importance track across full sequence
+                # For very long sequences, downsample for plotting performance
+                max_plot_points = 50000
+                seq_len = len(importance)
+
+                if seq_len > max_plot_points:
+                    logger.debug(f"Sequence length {seq_len} > {max_plot_points}, downsampling importance track")
+                    # Downsample by averaging in windows
+                    window_size = seq_len // max_plot_points
+                    importance_np = importance.cpu().numpy()
+                    importance_downsampled = importance_np.reshape(-1, window_size).mean(axis=1)
+                    x_coords = torch.arange(0, seq_len, window_size)[: len(importance_downsampled)]
+                else:
+                    importance_downsampled = importance.cpu().numpy()
+                    x_coords = torch.arange(seq_len)
+
+                top_k = 5
+                top_positions = importance.topk(min(top_k, len(importance))).indices
+
+                logger.debug("Plotting importance track...")
+                fig_imp, ax_imp = plt.subplots(figsize=(15, 4))
+                ax_imp.plot(x_coords, importance_downsampled)
+                ax_imp.set_xlabel("Position")
+                ax_imp.set_ylabel("Importance (sum of abs attributions)")
+                ax_imp.set_title(f"Importance Track: {title}")
+                # Mark top positions
+                for pos in top_positions[:5]:
+                    ax_imp.axvline(x=pos.item(), color="red", alpha=0.3, linestyle="--")
+                ax_imp.grid(alpha=0.3)
+                plt.tight_layout()
+
+                if len(target_indices) == 1:
+                    imp_filename = f"importance_track_{i}.png"
+                else:
+                    imp_filename = f"importance_track_seq{i}_target{target_str}.png"
+
+                logger.debug(f"Saving importance track to {imp_filename}")
+                fig_imp.savefig(curr_output_dir / imp_filename, dpi=150, bbox_inches="tight")
+                plt.close(fig_imp)
+
+                # 2. Auto-zoomed logo plot around most important position
+                logger.debug("Creating zoomed logo plot...")
+                if len(importance) > 0:
+                    most_important_pos = top_positions[0].item()
+                    window_size = 200  # bases around the peak
+                    start_pos = max(0, most_important_pos - window_size // 2)
+                    end_pos = min(len(importance), most_important_pos + window_size // 2)
+
+                    fig_logo, ax_logo = plt.subplots(figsize=(12, 3))
+                    plot_logo(attributions[0].cpu().numpy(), ax=ax_logo, start=start_pos, end=end_pos)
+                    ax_logo.set_xlabel(f"Position (centered on {most_important_pos})")
+                    ax_logo.set_ylabel("Attribution Score")
+                    ax_logo.set_title(f"Zoomed Attributions: {start_pos}-{end_pos}\n{title}")
+                    plt.tight_layout()
+
+                    if len(target_indices) == 1:
+                        logo_filename = f"attribution_logo_zoomed_{i}.png"
+                    else:
+                        logo_filename = f"attribution_logo_zoomed_seq{i}_target{target_str}.png"
+
+                    logger.debug(f"Saving logo plot to {logo_filename}")
+                    fig_logo.savefig(curr_output_dir / logo_filename, dpi=150, bbox_inches="tight")
+                    plt.close(fig_logo)
+
+                logger.info(f"  ✓ Completed visualizations for sequence {i}, target {target_str}")
+
+        logger.info(f"Saved {n} contribution plots for target {target_str} to {curr_output_dir}")
+
+    # Compute aggregate statistics if requested
+    if aggregate and all_attributions:
+        logger.info("\nComputing aggregate statistics across targets...")
+        for seq_idx in range(n):
+            # Stack attributions for this sequence across all targets
+            seq_attrs = [all_attributions[t][seq_idx] for t in target_indices if t in all_attributions]
+            if seq_attrs:
+                attr_stack = torch.stack(seq_attrs)  # (n_targets, 1, 4, length)
+                mean_attr = attr_stack.mean(dim=0)
+                std_attr = attr_stack.std(dim=0)
+                max_attr = attr_stack.max(dim=0).values
+
+                # Save aggregate tensors
+                torch.save(
+                    {
+                        "mean": mean_attr,
+                        "std": std_attr,
+                        "max": max_attr,
+                        "target_indices": target_indices,
+                        "sequence_index": seq_idx,
+                    },
+                    output_dir / f"contributions_aggregate_seq{seq_idx}.pt",
+                )
+
+        logger.info(f"Saved aggregate statistics to {output_dir}")
 
 
 # ---------------------------------------------------------------------------
@@ -631,6 +877,76 @@ def run_seqlets(
                 plt.close(fig)
 
             logger.info(f"Saved {n} seqlet visualizations to {output_dir}")
+
+
+# ---------------------------------------------------------------------------
+# Marginalization task
+# ---------------------------------------------------------------------------
+
+
+def run_marginalization(
+    model: BaseModel,
+    sequences: torch.Tensor,
+    meta: pd.DataFrame,
+    cfg: DictConfig,
+    device: str,
+    output_dir: Path,
+) -> None:
+    """Run motif marginalization analysis.
+
+    Tests the effect of specific motifs on model predictions by inserting them
+    at various positions in the input sequences and measuring prediction changes.
+
+    Parameters
+    ----------
+    model
+        Model implementing :class:`~enhancerdesigner.models.base.BaseModel`.
+    sequences
+        Integer-encoded sequences ``(N, L)``.
+    meta
+        Metadata DataFrame aligned with *sequences*.
+    cfg
+        Full inference config.
+    device
+        Torch device string.
+    output_dir
+        Directory for saved outputs.
+    """
+    from enhancerdesigner.interpretation import run_marginalization_analysis
+    from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+
+    marg_cfg = cfg.marginalization
+    motifs = marg_cfg.get("motifs", [])
+
+    if not motifs:
+        logger.warning("No motifs specified for marginalization analysis. Skipping.")
+        return
+
+    logger.info(f"Running marginalization analysis on {len(sequences)} sequences with {len(motifs)} motifs")
+
+    # Convert sequences to one-hot (batch, length, 4) then permute to (batch, 4, length)
+    sequences_onehot = indices_to_onehot(sequences).permute(0, 2, 1).float().to(device)
+
+    # Run analysis
+    results = run_marginalization_analysis(
+        model=model,
+        sequences=sequences_onehot,
+        motifs=motifs,
+        device=device,
+        batch_size=marg_cfg.get("batch_size", 32),
+        position_testing=marg_cfg.get("position_testing"),
+        output_dir=output_dir,
+    )
+
+    # Save detailed results
+    torch.save(results, output_dir / "marginalization_results.pt")
+    logger.info(f"Saved marginalization results to {output_dir / 'marginalization_results.pt'}")
+
+    # Create comparison visualizations if multiple motifs
+    if len(motifs) > 1:
+        from enhancerdesigner.interpretation import compare_motif_effects
+
+        compare_motif_effects(results, top_k=min(10, len(motifs)), output_dir=output_dir)
 
 
 # ---------------------------------------------------------------------------
@@ -1232,6 +1548,8 @@ def main(cfg: DictConfig) -> None:
         meta = pd.DataFrame()
         sequences = torch.empty(0)
         logger.info("Skipping TSV loading: genomic_region task with fasta_file")
+    elif cfg.data.get("source") == "synthetic":
+        sequences, meta = load_sequences_from_synthetic(cfg.data, model.input_length)
     elif cfg.data.get("zarr_root") is not None:
         sequences, meta = load_sequences_from_zarr(cfg.data)
         logger.info(f"Loaded {len(sequences)} sequences from zarr, shape {sequences.shape}")
@@ -1252,6 +1570,8 @@ def main(cfg: DictConfig) -> None:
             run_contributions(model, sequences, meta, cfg, device, output_dir)
         elif task == "seqlets":
             run_seqlets(model, sequences, meta, cfg, device, output_dir)
+        elif task == "marginalization":
+            run_marginalization(model, sequences, meta, cfg, device, output_dir)
         elif task == "genomic_region":
             run_genomic_region(model, sequences, meta, cfg, device, output_dir)
         elif task == "variant_effects":

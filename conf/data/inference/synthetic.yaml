@@ -1,0 +1,25 @@
+# @package _global_
+
+# Synthetic sequence data source for controlled interpretation experiments.
+# Generates random sequences with embedded motifs at specific positions.
+#
+# Usage:
+#   uv run python enhancerdesigner/inference.py \
+#     data=inference/synthetic \
+#     tasks=[marginalization,contributions]
+
+data:
+  source: synthetic
+  n_sequences: 10
+  seed: 42
+  background: random  # random | uniform
+
+  # Motifs to embed: dictionary mapping motif strings to position lists
+  motifs:
+    GATAA: [50000, 98000, 146000]      # GATA motifs at left, center, right
+    CACGTG: [60000, 108000, 136000]    # E-box motifs
+
+  # These are not used for synthetic data but kept for compatibility
+  sequence_column: sequence
+  metadata_columns: [sequence_index]
+  max_sequences: null

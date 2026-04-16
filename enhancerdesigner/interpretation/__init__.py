@@ -32,6 +32,12 @@ from enhancerdesigner.interpretation.gradient import (
     saliency_map,
 )
 
+# Marginalization analysis
+from enhancerdesigner.interpretation.marginalization_analysis import (
+    compare_motif_effects,
+    run_marginalization_analysis,
+)
+
 # Tangermeme-based methods (higher-level)
 from enhancerdesigner.interpretation.tangermeme import (
     EnformerWrapper,
@@ -75,4 +81,7 @@ __all__ = [
     "plot_genomic_region",
     "plot_variant_effect",
     "style_track_axis",
+    # Marginalization analysis
+    "run_marginalization_analysis",
+    "compare_motif_effects",
 ]

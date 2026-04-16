@@ -158,7 +158,6 @@ def analyze_seqlets(
             X_attr_summed,
             window_size=window_size,
             flank=flank,
-            device="cpu",
         )
 
         # tfmodisco returns example_idx values in [0, n_subsampled). Remap them back

@@ -104,6 +104,99 @@ uv run python scripts/interpret_model.py \
 | `integrated_grad` | gradient | Medium | Medium | More accurate than saliency |
 | `deep_lift_shap` | tangermeme | Slow | High | Most robust, publication quality |
 
+### Inference Pipeline Architecture
+
+The inference system supports multiple data sources and tasks:
+
+```text
+┌─────────────────────────────────────────────────────────────┐
+│                    inference.py main()                      │
+│  1. Load model → 2. Load data → 3. Run tasks → 4. Save      │
+└─────────────────────────────────────────────────────────────┘
+                              │
+              ┌───────────────┼───────────────┐
+              ▼               ▼               ▼
+        ┌──────────┐    ┌──────────┐    ┌──────────┐
+        │ Tabular  │    │   Zarr   │    │Synthetic │
+        │CSV/TSV   │    │ Genomic  │    │Generated │
+        └──────────┘    └──────────┘    └──────────┘
+              │               │               │
+              └───────────────┴───────────────┘
+                              │
+                    Sequences (N, L) int64
+                              │
+              ┌───────────────┼───────────────┬──────────────┐
+              ▼               ▼               ▼              ▼
+        ┌──────────┐    ┌──────────┐    ┌─────────┐   ┌─────────┐
+        │Embeddings│    │Contrib.  │    │Seqlets  │   │ Genomic │
+        │          │    │          │    │         │   │ Region  │
+        └──────────┘    └──────────┘    └─────────┘   └─────────┘
+```
+
+**Task-specific workflows:**
+
+**Contributions Task:**
+
+```text
+Sequences → One-hot encode → Attribution backend → Attributions (N, L, 4)
+                                     │
+                     ┌───────────────┴───────────────┐
+                     ▼                               ▼
+              Gradient Backend              Tangermeme Backend
+              (saliency_map,                (deep_lift_shap with
+               integrated_grad)              shuffled references)
+```
+
+**Seqlets Task:**
+
+```text
+Sequences → DeepLiftShap → Attributions → Seqlet discovery → JASPAR matching
+                                                 │
+                                 ┌───────────────┴────────────┐
+                                 ▼                            ▼
+                           Recursive method            TF-MoDISco method
+                           (fast, new)                 (established)
+                                 │                            │
+                                 └────────────┬───────────────┘
+                                              ▼
+                                        Annotated seqlets CSV
+```
+
+### Quick Command Reference
+
+```bash
+# Multiple tasks in one run
+uv run python enhancerdesigner/inference.py \
+  data.file_path=sequences.tsv \
+  tasks=[embeddings,contributions,seqlets]
+
+# Use synthetic data for testing
+uv run python enhancerdesigner/inference.py \
+  data=inference/synthetic \
+  data.n_sequences=10 \
+  tasks=[contributions]
+
+# Load from zarr genome dataset
+uv run python enhancerdesigner/inference.py \
+  data=inference/zarr \
+  data.zarr_root=/path/to/dataset.zarr \
+  data.test_chroms=[chr1,chr3] \
+  tasks=[embeddings]
+```
+
+### Output Structure
+
+```text
+outputs/YYYY-MM-DD/HH-MM-SS/inference/
+  ├── embeddings.npz              # (N, D) array + metadata
+  ├── embeddings_umap.png         # If UMAP enabled
+  ├── contributions.npz           # (N, L, 4) attributions + metadata
+  ├── contributions_logo_*.png    # Logo plots per sequence
+  ├── seqlets.csv                 # Discovered patterns with motif annotations
+  ├── seqlet_motif_*.png          # Top motif visualizations
+  └── genomic_region_*.png        # Multi-panel genomic plots
+```
+
 ## 1. Attribution Analysis (DeepLIFT/SHAP)
 
 ### What it does
