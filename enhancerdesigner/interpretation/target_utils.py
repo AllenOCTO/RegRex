@@ -276,7 +276,7 @@ def print_target_summary(targets: list[int], species: str = "human", max_display
     try:
         metadata = load_target_metadata(species)
 
-        for i, target_idx in enumerate(targets[:max_display]):
+        for _i, target_idx in enumerate(targets[:max_display]):
             info = get_target_info(target_idx, species, metadata)
             logger.info(f"  [{target_idx:4d}] {info['description']}")
 

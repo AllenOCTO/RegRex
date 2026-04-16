@@ -47,7 +47,7 @@ class EnformerWrapper(nn.Module):
 
             # Also disable checkpointing in transformer blocks if they exist
             if hasattr(enformer, "_trunk") and hasattr(enformer._trunk, "_transformer"):
-                for i, block in enumerate(enformer._trunk._transformer):
+                for _i, block in enumerate(enformer._trunk._transformer):
                     if hasattr(block, "use_checkpointing"):
                         block.use_checkpointing = False
 
