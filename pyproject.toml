@@ -79,6 +79,7 @@ dev = [
     "types-pyyaml>=6.0.12.20250915",
     "nvitop>=1.6.2",
     "nbformat>=5.10.4",
+    "pytest-xdist>=3.8.0",
 ]
 notebooks = [
     "ipykernel>=6.30.1",
