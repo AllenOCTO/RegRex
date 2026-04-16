@@ -170,14 +170,6 @@ class PearsonCorrMeanPerTarget(torchmetrics.Metric):
 
     Suitable for multi-bin models (Enformer) in training steps where a noisy
     trend indicator is sufficient.
-
-    Args:
-        preds:  ``[B, L, C]`` predictions.
-        target: ``[B, L, C]`` targets.
-        mask:   optional ``[B, L, C]`` validity mask.
-
-    Returns:
-        Scalar mean correlation (running average over accumulated batches).
     """
 
     higher_is_better: bool = True
@@ -194,11 +186,19 @@ class PearsonCorrMeanPerTarget(torchmetrics.Metric):
         self.add_state("count", default=torch.tensor(0), dist_reduce_fx="sum")
 
     def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Accumulate one batch.
+
+        Args:
+            preds: ``[B, L, C]`` predictions.
+            target: ``[B, L, C]`` targets.
+            mask: Optional ``[B, L, C]`` validity mask.
+        """
         corr = pearson_correlation_per_sample_per_celltype(preds, target, mask)  # [B, C]
         self.corr_sum += corr.mean()
         self.count += 1
 
     def compute(self) -> torch.Tensor:
+        """Return scalar mean correlation."""
         return self.corr_sum / self.count.clamp(min=1)
 
 
@@ -210,14 +210,6 @@ class PearsonCorrPerSamplePerTarget(torchmetrics.Metric):
     returns ``[C]`` mean correlation per target at :meth:`compute` time.
 
     Use for multi-bin models (Enformer): measures profile shape agreement.
-
-    Args:
-        preds:  ``[B, L, C]`` predictions.
-        target: ``[B, L, C]`` targets.
-        mask:   optional ``[B, L, C]`` validity mask.
-
-    Returns:
-        ``[C]`` mean Pearson r per target across all accumulated samples.
     """
 
     higher_is_better: bool = True
@@ -232,10 +224,18 @@ class PearsonCorrPerSamplePerTarget(torchmetrics.Metric):
         self.add_state("corrs", default=[], dist_reduce_fx="cat")
 
     def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Accumulate one batch.
+
+        Args:
+            preds: ``[B, L, C]`` predictions.
+            target: ``[B, L, C]`` targets.
+            mask: Optional ``[B, L, C]`` validity mask.
+        """
         corr = pearson_correlation_per_sample_per_celltype(preds, target, mask)  # [B, C]
         self.corrs.append(corr)
 
     def compute(self) -> torch.Tensor:
+        """Return ``[C]`` mean Pearson r per target."""
         # After DDP sync dist_reduce_fx="cat" may have already
         # concatenated the list into a single Tensor.
         if isinstance(self.corrs, torch.Tensor):
@@ -257,15 +257,6 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
 
     Use for scalar-output models (DilatedCNN with GAP): each sample produces a
     single value per target and correlation is measured across samples.
-
-    Args:
-        preds:  ``[B, 1, C]`` or ``[B, C]`` predictions.
-        target: ``[B, 1, C]`` or ``[B, C]`` targets.
-        mask:   ignored — GAP models produce a single output bin per sample
-                so there is no bin-level padding to mask.
-
-    Returns:
-        ``[C]`` Pearson r per target across all accumulated samples.
     """
 
     higher_is_better: bool = True
@@ -282,6 +273,13 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
         self.add_state("targets_list", default=[], dist_reduce_fx="cat")
 
     def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Accumulate one batch.
+
+        Args:
+            preds: ``[B, 1, C]`` or ``[B, C]`` predictions.
+            target: ``[B, 1, C]`` or ``[B, C]`` targets.
+            mask: Ignored (GAP models have no bin-level padding).
+        """
         if preds.dim() == 3:
             preds = preds.squeeze(1)  # [B, C]
         if target.dim() == 3:
@@ -304,6 +302,7 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
         return torch.cat(state, dim=0)
 
     def compute(self) -> torch.Tensor:
+        """Return ``[C]`` Pearson r per target across all accumulated samples."""
         all_preds = self._cat_state(self.preds_list)
         all_targets = self._cat_state(self.targets_list)
         if all_preds is None or all_targets is None:
@@ -332,14 +331,12 @@ class PearsonCorrMeanAcrossBatchPerTarget(PearsonCorrAcrossBatchPerTarget):
     logging (``self.log`` requires scalars for ``on_step=True``).
 
     Use for scalar-output models (DilatedCNN) in training steps.
-
-    Returns:
-        Scalar mean Pearson r across all targets and accumulated samples.
     """
 
     is_per_target: bool = False
 
     def compute(self) -> torch.Tensor:
+        """Return scalar mean Pearson r across all targets."""
         return super().compute().mean()  # scalar
 
 
@@ -348,14 +345,6 @@ class MaskedMeanAbsoluteError(torchmetrics.Metric):
 
     Accepts ``[B, L, C]`` tensors with an optional ``[B, L, C]`` mask.
     Valid elements (mask == 1) are flattened before computing MAE.
-
-    Args:
-        preds:  ``[B, L, C]``.
-        target: ``[B, L, C]``.
-        mask:   optional ``[B, L, C]``.
-
-    Returns:
-        Scalar MAE.
     """
 
     higher_is_better: bool = False
@@ -372,6 +361,13 @@ class MaskedMeanAbsoluteError(torchmetrics.Metric):
         self.add_state("count", default=torch.tensor(0), dist_reduce_fx="sum")
 
     def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Accumulate one batch.
+
+        Args:
+            preds: ``[B, L, C]``.
+            target: ``[B, L, C]``.
+            mask: Optional ``[B, L, C]``.
+        """
         if mask is not None:
             m = mask.bool()
             preds = preds[m]
@@ -383,6 +379,7 @@ class MaskedMeanAbsoluteError(torchmetrics.Metric):
         self.count += preds.numel()
 
     def compute(self) -> torch.Tensor:
+        """Return scalar MAE."""
         return self.sum_abs_error / self.count.clamp(min=1)
 
 
@@ -391,14 +388,6 @@ class MaskedMeanSquaredError(torchmetrics.Metric):
 
     Accepts ``[B, L, C]`` tensors with an optional ``[B, L, C]`` mask.
     Valid elements (mask == 1) are flattened before computing MSE.
-
-    Args:
-        preds:  ``[B, L, C]``.
-        target: ``[B, L, C]``.
-        mask:   optional ``[B, L, C]``.
-
-    Returns:
-        Scalar MSE.
     """
 
     higher_is_better: bool = False
@@ -415,6 +404,13 @@ class MaskedMeanSquaredError(torchmetrics.Metric):
         self.add_state("count", default=torch.tensor(0), dist_reduce_fx="sum")
 
     def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Accumulate one batch.
+
+        Args:
+            preds: ``[B, L, C]``.
+            target: ``[B, L, C]``.
+            mask: Optional ``[B, L, C]``.
+        """
         if mask is not None:
             m = mask.bool()
             preds = preds[m]
@@ -426,6 +422,7 @@ class MaskedMeanSquaredError(torchmetrics.Metric):
         self.count += preds.numel()
 
     def compute(self) -> torch.Tensor:
+        """Return scalar MSE."""
         return self.sum_sq_error / self.count.clamp(min=1)
 
 
@@ -435,14 +432,6 @@ class MaskedCosineSimilarity(torchmetrics.Metric):
     Valid bins (any channel unmasked) are selected from ``[B, L, C]``,
     giving shape ``[N_bins, C]``.  Cosine similarity is computed between
     each predicted and target bin vector across the C-dimensional track space.
-
-    Args:
-        preds:  ``[B, L, C]``.
-        target: ``[B, L, C]``.
-        mask:   optional ``[B, L, C]``.
-
-    Returns:
-        Scalar mean cosine similarity.
     """
 
     higher_is_better: bool = True
@@ -459,6 +448,13 @@ class MaskedCosineSimilarity(torchmetrics.Metric):
         self.add_state("count", default=torch.tensor(0), dist_reduce_fx="sum")
 
     def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Accumulate one batch.
+
+        Args:
+            preds: ``[B, L, C]``.
+            target: ``[B, L, C]``.
+            mask: Optional ``[B, L, C]``.
+        """
         if mask is not None:
             # Select bins where at least one channel is valid
             valid = mask.any(dim=-1)  # [B, L]
@@ -478,6 +474,7 @@ class MaskedCosineSimilarity(torchmetrics.Metric):
         self.count += cos.numel()
 
     def compute(self) -> torch.Tensor:
+        """Return scalar mean cosine similarity."""
         return self.sum_cosine / self.count.clamp(min=1)
 
 
@@ -494,14 +491,6 @@ class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
     CCC = 1 means perfect agreement, 0 means no agreement, -1 means perfect disagreement.
 
     Use for scalar-output models (DilatedCNN) in validation.
-
-    Args:
-        preds:  ``[B, 1, C]`` or ``[B, C]`` predictions.
-        target: ``[B, 1, C]`` or ``[B, C]`` targets.
-        mask:   ignored — GAP models produce one output bin per sample.
-
-    Returns:
-        ``[C]`` CCC per target across all accumulated samples.
     """
 
     higher_is_better: bool = True
@@ -518,6 +507,13 @@ class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
         self.add_state("targets_list", default=[], dist_reduce_fx="cat")
 
     def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Accumulate one batch.
+
+        Args:
+            preds: ``[B, 1, C]`` or ``[B, C]`` predictions.
+            target: ``[B, 1, C]`` or ``[B, C]`` targets.
+            mask: Ignored (GAP models have no bin-level padding).
+        """
         if preds.dim() == 3:
             preds = preds.squeeze(1)  # [B, C]
         if target.dim() == 3:
@@ -535,6 +531,7 @@ class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
         return torch.cat(state, dim=0)
 
     def compute(self) -> torch.Tensor:
+        """Return ``[C]`` CCC per target across all accumulated samples."""
         all_preds = self._cat_state(self.preds_list)
         all_targets = self._cat_state(self.targets_list)
         if all_preds is None or all_targets is None:
@@ -570,12 +567,6 @@ class ZeroPenaltyMetric(torchmetrics.Metric):
         zero_threshold:
             Targets below this value are considered "silent".
             Default ``0.5`` (suitable for Softplus-activated outputs).
-        preds:  ``[B, 1, C]`` or ``[B, C]`` predictions.
-        target: ``[B, 1, C]`` or ``[B, C]`` targets.
-        mask:   ignored.
-
-    Returns:
-        Scalar mean prediction for silent target positions.
     """
 
     higher_is_better: bool = False
@@ -593,6 +584,13 @@ class ZeroPenaltyMetric(torchmetrics.Metric):
         self.add_state("count", default=torch.tensor(0), dist_reduce_fx="sum")
 
     def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Accumulate one batch.
+
+        Args:
+            preds: ``[B, 1, C]`` or ``[B, C]`` predictions.
+            target: ``[B, 1, C]`` or ``[B, C]`` targets.
+            mask: Ignored.
+        """
         if preds.dim() == 3:
             preds = preds.squeeze(1)  # [B, C]
         if target.dim() == 3:
@@ -602,4 +600,5 @@ class ZeroPenaltyMetric(torchmetrics.Metric):
         self.count += silent.sum()
 
     def compute(self) -> torch.Tensor:
+        """Return scalar mean prediction for silent target positions."""
         return self.sum_pred / self.count.clamp(min=1)

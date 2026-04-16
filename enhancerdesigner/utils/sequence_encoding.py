@@ -26,6 +26,9 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 # Standard DNA base to index mapping: A=0, C=1, G=2, T=3, N=4
 NUC_TO_IDX = {"A": 0, "C": 1, "G": 2, "T": 3, "N": 4}
 IDX_TO_NUC = ["A", "C", "G", "T", "N"]
@@ -319,6 +322,59 @@ def create_random_one_hot_torch(
         return one_hot.transpose(0, 1)  # (L, 4) -> (4, L)
     else:
         raise ValueError(f"Unsupported shape: {shape}")
+
+
+def reverse_complement(seq: torch.Tensor) -> torch.Tensor:
+    """Reverse complement a DNA sequence tensor.
+
+    Supports both integer-encoded and one-hot-encoded sequences.
+
+    For integer-encoded tensors ``(L,)`` or ``(B, L)``:
+        Reverses the sequence and complements standard bases via ``3 - idx``
+        (A↔T, C↔G). Special indices (N=4, padding=-1) are preserved.
+
+    For one-hot tensors ``(L, 4)`` or ``(B, L, 4)`` (float dtype):
+        Reverses positions and flips the channel axis (ACGT→TGCA).
+
+    A 2-D tensor is treated as one-hot only when it has a floating-point
+    dtype **and** last dim == 4. Integer 2-D tensors are always treated
+    as batched index-encoded sequences, even when ``L == 4``.
+
+    Args:
+        seq: Integer-encoded ``(L,)``/``(B, L)`` or one-hot ``(L, 4)``/``(B, L, 4)`` tensor.
+
+    Returns:
+        Reverse-complemented tensor with same shape and dtype.
+
+    Examples:
+        >>> rc = reverse_complement(torch.tensor([0, 0, 1, 2]))
+        >>> rc.tolist()
+        [1, 2, 3, 3]
+    """
+    if seq.dim() == 1:
+        # Index-encoded (L,)
+        rc = seq.flip(0)
+        is_standard = (rc >= 0) & (rc <= 3)
+        return torch.where(is_standard, 3 - rc, rc)
+
+    if seq.dim() == 2:
+        if seq.dtype.is_floating_point and seq.shape[-1] == NUM_BASES:
+            msg = "2-D float tensor with last dim 4 is treated as one-hot"
+            logger.warning(msg)
+            # One-hot (L, 4)
+            return seq.flip(0).flip(1)
+        # Index-encoded batch (B, L)
+        rc = seq.flip(1)
+        is_standard = (rc >= 0) & (rc <= 3)
+        return torch.where(is_standard, 3 - rc, rc)
+
+    if seq.dim() == 3 and seq.shape[-1] == NUM_BASES:
+        # One-hot batch (B, L, 4)
+        return seq.flip(1).flip(2)
+
+    msg = f"Unsupported shape for reverse_complement: {seq.shape}"
+    logger.error(msg)
+    raise ValueError(msg)
 
 
 def validate_dna_sequence(seq: str, allow_n: bool = True, allow_padding: bool = False) -> bool:

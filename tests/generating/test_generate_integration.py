@@ -27,6 +27,7 @@ class MockEnformerModel(torch.nn.Module):
     def __init__(self):
         super().__init__()
         self.conv = torch.nn.Conv1d(4, 4, 1)
+        self.target_names = [f"track_{i}" for i in range(5313)]
         self.model = Mock()
         self.model.use_checkpointing = False
 
@@ -74,7 +75,7 @@ def temp_config_dir():
             },
             "generator": {
                 "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
-                "target_config": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
+                "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                 "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
             },
         }
@@ -156,7 +157,7 @@ class TestGenerateMainFunction:
                 },
                 "generator": {
                     "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
-                    "target_config": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
+                    "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                     "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
                 },
             }
@@ -181,7 +182,7 @@ class TestGenerateMainFunction:
                 },
                 "generator": {
                     "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
-                    "target_config": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
+                    "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                     "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
                 },
             }
@@ -237,10 +238,10 @@ class TestConfigurationValidation:
         provider = RandomSequenceProvider(length=2048)
 
         target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
-        generator = LedidiGenerator(model=model, sequence_provider=provider, target_config=target_config)
+        generator = LedidiGenerator(models=[model], sequence_provider=provider, target_configs=target_config)
 
-        assert generator.target_config == target_config
-        assert generator.model == model
+        assert generator.target_configs == [target_config]
+        assert generator.models == [model]
         assert generator.sequence_provider == provider
 
 
@@ -269,7 +270,7 @@ class TestEndToEndWorkflow:
                 },
                 "generator": {
                     "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
-                    "target_config": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
+                    "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                     "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
                 },
             }
@@ -303,7 +304,7 @@ class TestEndToEndWorkflow:
                 },
                 "generator": {
                     "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
-                    "target_config": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
+                    "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                     "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
                 },
             }
@@ -343,7 +344,7 @@ class TestLoggingAndOutput:
                 },
                 "generator": {
                     "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
-                    "target_config": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
+                    "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                     "ledidi_params": {"return_history": True},
                 },
                 "logger": {"project": "test", "name": "test-run"},
@@ -474,7 +475,7 @@ class TestEdgeCasesAndErrors:
                 },
                 "generator": {
                     "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
-                    "target_config": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
+                    "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                     "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
                 },
                 "logger": {"project": "test", "name": "test"},

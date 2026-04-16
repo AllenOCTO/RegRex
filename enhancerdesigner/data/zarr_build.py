@@ -15,6 +15,7 @@ from zarr.codecs import Blosc
 
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import seq_to_indices, to_one_hot
+from enhancerdesigner.utils.sequence_utils import adjust_sequence_to_length
 
 logger = setup_logger(__name__, show_stats=False, level="DEBUG")
 
@@ -24,7 +25,6 @@ logger.info("zarr_build starting...")
 __all__ = [
     "seq_to_indices",
     "to_one_hot",
-    "adjust_window_to_length",
     "bigwig_bins_strict",
     "bigwig_bins_intervals",
     "read_bigwig_for_windows",
@@ -105,73 +105,6 @@ def translate_chromosome_name(chrom: str, mapping: dict, try_variants: bool = Tr
     return chrom
 
 
-def adjust_window_to_length(chrom: str, start: int, end: int, L: int, chrom_length: int):
-    """
-    Adjust a window to exactly length L by cropping or extending.
-    If extension goes beyond chromosome boundaries, recenter and pad with '.' or 'N'.
-
-    Strategy:
-    - If chromosome is long enough: use '.' padding (enformer-style boundary padding)
-    - If chromosome is too short: use 'N' padding (missing data)
-
-    Returns:
-        tuple: (new_start, new_end, left_pad, right_pad, success)
-            left_pad, right_pad: number of bases to pad on each side
-            success: False if window cannot be properly created
-    """
-    current_length = end - start
-
-    # If already correct length, return as-is
-    if current_length == L:
-        return start, end, 0, 0, True
-
-    # Calculate center of current window
-    center = (start + end) // 2
-
-    # Calculate desired start and end centered on current window
-    half_L = L // 2
-    new_start = center - half_L
-    new_end = new_start + L
-
-    left_pad = 0
-    right_pad = 0
-
-    # Check if we go beyond chromosome boundaries
-    if new_start < 0:
-        # Need left padding
-        left_pad = -new_start
-        new_start = 0
-
-        # Adjust end to ensure we have exactly L positions
-        available_bases = chrom_length - new_start
-        if available_bases < L - left_pad:
-            right_pad = L - left_pad - available_bases
-            new_end = chrom_length
-        else:
-            new_end = new_start + (L - left_pad)
-
-    elif new_end > chrom_length:
-        # Need right padding
-        right_pad = new_end - chrom_length
-        new_end = chrom_length
-
-        # Adjust start to ensure we have exactly L positions
-        available_bases = new_end - 0
-        if available_bases < L - right_pad:
-            left_pad = L - right_pad - available_bases
-            new_start = 0
-        else:
-            new_start = new_end - (L - right_pad)
-
-    # Final validation
-    actual_length = (new_end - new_start) + left_pad + right_pad
-    if actual_length != L:
-        logger.warning(f"Window {chrom}:{start}-{end} adjustment failed: got length {actual_length}, expected {L}")
-        return start, end, 0, 0, False
-
-    return new_start, new_end, left_pad, right_pad, True
-
-
 def bigwig_bins_intervals(
     bw: pyBigWig.pyBigWig,
     chrom: str,
@@ -194,13 +127,14 @@ def bigwig_bins_intervals(
     Args:
       bw: open pyBigWig handle
       chrom: contig name
-      start/end: 0-based half-open window
+      start: 0-based start position of the genomic window.
+      end: 0-based exclusive end position of the genomic window.
       T: number of bins (must evenly divide window length)
       agg_name: "mean" | "sum"
       require_chrom: if False, missing contig returns zeros
 
     Returns:
-      np.ndarray shape (T,), dtype float32
+      np.ndarray: shape (T,), dtype float32
 
     Note:
       Currently only mean and sum are supported. Additional aggregations
@@ -444,7 +378,7 @@ def write_species(
             continue
 
         # Adjust window to exact length L
-        new_start, new_end, left_pad, right_pad, success = adjust_window_to_length(
+        new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
             actual_chrom, start, end, L, chrom_len
         )
 

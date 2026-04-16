@@ -257,18 +257,47 @@ class BaseModel(ABC, nn.Module):
 
             x = torch.cat([lpad, x, rpad], dim=2)
 
-        # Pad: (B, 4, adjusted_design_length) -> (B, input_length, 4) channels-last
+        # Transpose to channels-last for pad_sequence and forward_onehot
+        x = x.permute(0, 2, 1)  # (B, 4, L) -> (B, L, 4)
         x_padded = pad_sequence(x, left_pad, right_pad, mode=padding_mode)
         x_padded.requires_grad_(True)
 
         # Forward pass via the differentiable one-hot path
         out = self.forward_onehot(x_padded, species=species)  # (B, output_bins, num_tracks)
 
-        # Extract bins corresponding to the design region
-        design_bins = adjusted_design_length // self.bin_size
-        center_bin = self.output_bins // 2
-        bin_start = center_bin - (design_bins // 2)
-        bin_end = bin_start + design_bins
+        # Validate that the actual output matches the declared output_bins.
+        actual_output_bins = out.shape[1]
+        if actual_output_bins != self.output_bins:
+            msg = (
+                f"Model returned {actual_output_bins} output bins but output_bins property "
+                f"reports {self.output_bins}. This mismatch will produce incorrect bin "
+                f"extraction. Fix the model's output_bins configuration."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        # Extract bins corresponding to the design region.
+        # Scalar/GAP models (output_bins=1) already pool the full input into
+        # a single bin — no spatial extraction needed, return everything.
+        if self.output_bins == 1:
+            bin_start = 0
+            bin_end = 1
+        else:
+            design_bins = adjusted_design_length // self.bin_size
+            center_bin = self.output_bins // 2
+            bin_start = center_bin - (design_bins // 2)
+            bin_end = bin_start + design_bins
+
+            if bin_start < 0 or bin_end > self.output_bins:
+                msg = (
+                    f"Design region ({design_bins} bins, {adjusted_design_length} bp) exceeds "
+                    f"model output ({self.output_bins} bins, "
+                    f"{self.output_bins * self.bin_size} bp). "
+                    f"bin_start={bin_start}, bin_end={bin_end}. "
+                    f"The design sequence is too long for this model's output window."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
 
         # Select target tracks
         if target_tracks is not None:
