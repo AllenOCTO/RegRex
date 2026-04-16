@@ -30,12 +30,24 @@ contributions:
   backend: gradient          # gradient | tangermeme
   method: saliency_map       # saliency_map | integrated_grad | expected_integrated_grad | mutagenesis (gradient only)
   target_idx: null           # track index to explain (null = all tracks summed)
+  # Multi-target analysis (only used when target_idx is a list or uses target resolution)
+  targets: null              # Can be: int, list of ints, "all", or search string (e.g., "DNASE:Keratinocyte")
+  species: human             # Species for target resolution (human | mouse)
+  multi_target:
+    save_individual: true    # Save individual attribution files per target
+    aggregate: false         # Compute aggregate statistics across targets
+    output_subdir: by_target # Subdirectory for individual target results
   style: logo                # logo | bar
   n_sequences: 5             # compute for the first N sequences
   batch_size: 4
   # Tangermeme-specific options (used when backend=tangermeme)
   n_shuffles: 10             # number of shuffles for deep_lift_shap
   random_state: 42           # random seed for shuffles
+  # Additional visualizations (tangermeme backend only)
+  # Creates:
+  #   - contributions_*.png: Main contribution plot
+  #   - importance_track_*.png: Line plot showing importance across full sequence with top-5 peaks marked
+  #   - attribution_logo_zoomed_*.png: Auto-zoomed logo centered on most important region (±100bp)
 
 # --- Seqlet analysis ---
 seqlets:
@@ -59,6 +71,27 @@ seqlets:
   # tfmodisco-specific parameters
   window_size: 21            # attribution summing window (smaller = shorter seqlets)
   flank: 10                  # extra bp of context around each seqlet core
+
+# --- Marginalization analysis ---
+# Tests the effect of motifs on model predictions by inserting them at various
+# positions and measuring prediction changes.
+marginalization:
+  motifs:                    # list of motif sequences to test
+    - GATAA                  # GATA motif
+    - CACGTG                 # E-box motif
+    - CANNTG                 # Generic E-box (N = any nucleotide)
+  batch_size: 32             # batch size for marginalization
+  # Optional: test motifs at different positions
+  position_testing:
+    enabled: false
+    motif_index: 0           # which motif from the list to use for position testing (0 = first)
+    positions:
+      - name: left_quarter
+        fraction: 0.25
+      - name: center
+        fraction: 0.5
+      - name: right_quarter
+        fraction: 0.75
 
 # --- Genomic region visualization ---
 genomic_region:
