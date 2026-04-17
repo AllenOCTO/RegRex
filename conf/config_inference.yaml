@@ -145,7 +145,7 @@ variant_effects:
   gwas_file: ???                         # path to GWAS Catalog TSV (required)
   fasta_file: /home/aland/genome/hg38.fa # reference genome FASTA
   target_idx: 0                          # track index (int) or list of ints
-  batch_size: 1                          # variants per forward-pass batch (keep low for large models like Enformer)
+  batch_size: 8                          # variants per forward-pass batch (increase for faster processing, decrease if OOM)
   max_variants: null                     # cap number of variants (null = all)
   output_file: variant_effects.tsv       # output filename (written to Hydra run dir)
   plot_top_n: 10                         # number of top |Δ| variants to plot WT vs ALT
@@ -161,6 +161,37 @@ variant_effects:
   enhancer_file: null                    # enhancer TSV
   ccre_file: null                        # cCRE BED (all)
   ccre_file_immune: null                 # cCRE BED (immune B/T)
+
+  # --- Multi-track prioritization (only used when target_idx is a list) ---
+  # Per-variant analysis: rank each variant across all specified cell types/tracks
+  per_variant_ranking:
+    enabled: true                        # compute rankings and percentiles
+    output_file: variant_rankings.tsv    # separate file with ranking columns
+    include_percentiles: true            # add percentile_* columns
+    include_binary_flags: true           # add is_top_{k}_{track} boolean columns
+    flag_threshold_k: 100                # top-k threshold for binary flags
+
+  # Per-cell-type analysis: find important variants for each track
+  per_celltype_selection:
+    enabled: true                        # create filtered lists per track
+    output_dir: top_variants_by_track    # subdirectory for per-track files
+    method: adaptive_threshold           # top_k | fixed_threshold | adaptive_threshold | percentile
+
+    # Method-specific parameters
+    top_k: 100                           # used when method=top_k
+    fixed_threshold: 0.1                 # used when method=fixed_threshold (|delta| > threshold)
+    percentile: 95                       # used when method=percentile (top X%)
+
+    # Adaptive threshold configuration (used when method=adaptive_threshold)
+    adaptive_threshold:
+      method: mad                        # mad | iqr | zscore
+      n_mad: 2.0                         # median + n_mad * MAD (for method=mad)
+      n_iqr: 1.5                         # Q3 + n_iqr * IQR (for method=iqr)
+      n_std: 2.0                         # mean + n_std * std (for method=zscore)
+
+    # Additional filters
+    min_effect_size: 0.01                # absolute minimum |delta| regardless of method
+    save_plots: true                     # create distribution plots showing thresholds
 
 save_embeddings: true  # save embeddings tensor (.pt) and metadata TSV
 

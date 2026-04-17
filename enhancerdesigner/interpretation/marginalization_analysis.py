@@ -25,6 +25,7 @@ def run_marginalization_analysis(
     batch_size: int = 32,
     position_testing: dict | None = None,
     output_dir: Path | None = None,
+    species: str = "human",
 ) -> dict[str, dict]:
     """
     Run comprehensive motif marginalization analysis.
@@ -52,6 +53,8 @@ def run_marginalization_analysis(
         - "motif_index": int, which motif from the list to use (default: 0)
     output_dir
         Optional directory to save plots and results.
+    species
+        Species to use for multi-species models (default: 'human').
 
     Returns
     -------
@@ -98,6 +101,7 @@ def run_marginalization_analysis(
             start=center,
             device=device,
             batch_size=batch_size,
+            species=species,
         )
 
         # Compute effects
@@ -151,6 +155,7 @@ def run_marginalization_analysis(
                 start=pos,
                 device=device,
                 batch_size=batch_size,
+                species=species,
             )
 
             effect = (y_after - y_before).mean().item()

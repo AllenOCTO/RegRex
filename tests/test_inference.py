@@ -964,3 +964,278 @@ class TestRunVariantEffects:
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
         with pytest.raises(ValueError, match="STRONGEST SNP-RISK ALLELE"):
             run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+
+    def test_prioritization_files_created_multi_track(self, conv_model, tmp_path, fasta_path):
+        """When multiple tracks are specified, prioritization files should be created."""
+        gwas_path = tmp_path / "gwas_multi.tsv"
+        df = pd.DataFrame(
+            {
+                "CHR_ID": ["1"] * 5,
+                "CHR_POS": [20, 40, 60, 80, 100],
+                "STRONGEST SNP-RISK ALLELE": ["rs1-C", "rs2-A", "rs3-T", "rs4-G", "rs5-C"],
+                "SNPS": [f"rs{i}" for i in range(1, 6)],
+                "DISEASE/TRAIT": ["trait"] * 5,
+            }
+        )
+        df.to_csv(gwas_path, sep="\t", index=False)
+        cfg = self._make_cfg(
+            tmp_path,
+            fasta_path,
+            gwas_path,
+            **{
+                "variant_effects.target_idx": [0, 1],
+                "variant_effects.per_variant_ranking.enabled": True,
+                "variant_effects.per_celltype_selection.enabled": True,
+                "variant_effects.per_celltype_selection.method": "top_k",
+                "variant_effects.per_celltype_selection.top_k": 3,
+                "variant_effects.per_celltype_selection.save_plots": False,
+            },
+        )
+        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+
+        # Check main output exists
+        assert (tmp_path / "variant_effects.tsv").exists()
+
+        # Check ranking file exists
+        assert (tmp_path / "variant_rankings.tsv").exists()
+        rankings_df = pd.read_csv(tmp_path / "variant_rankings.tsv", sep="\t")
+        assert "rank_track_0" in rankings_df.columns
+        assert "rank_track_1" in rankings_df.columns
+        assert "percentile_track_0" in rankings_df.columns
+        assert "n_tracks_significant" in rankings_df.columns
+
+        # Check per-track files exist
+        track_dir = tmp_path / "top_variants_by_track"
+        assert track_dir.exists()
+        assert (track_dir / "track_0_top_variants.tsv").exists()
+        assert (track_dir / "track_1_top_variants.tsv").exists()
+
+        # Check per-track files have expected columns
+        track0_df = pd.read_csv(track_dir / "track_0_top_variants.tsv", sep="\t")
+        assert "abs_delta" in track0_df.columns
+        assert "threshold_used" in track0_df.columns
+        assert "delta_percentile" in track0_df.columns
+
+    def test_prioritization_disabled_single_track(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        """Prioritization files should NOT be created when only one track is used."""
+        cfg = self._make_cfg(
+            tmp_path,
+            fasta_path,
+            gwas_tsv,
+            **{
+                "variant_effects.target_idx": 0,
+                "variant_effects.per_variant_ranking.enabled": True,
+                "variant_effects.per_celltype_selection.enabled": True,
+            },
+        )
+        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+
+        # Main file should exist
+        assert (tmp_path / "variant_effects.tsv").exists()
+
+        # Prioritization files should NOT exist (single track)
+        assert not (tmp_path / "variant_rankings.tsv").exists()
+        assert not (tmp_path / "top_variants_by_track").exists()
+
+
+# ---------------------------------------------------------------------------
+# Prioritization helper functions
+# ---------------------------------------------------------------------------
+
+
+class TestComputeVariantRankings:
+    """Tests for _compute_variant_rankings helper function."""
+
+    def test_basic_ranking(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _compute_variant_rankings
+
+        df = pd.DataFrame(
+            {
+                "SNP": ["rs1", "rs2", "rs3"],
+                "delta_K562": [0.5, 0.1, 0.3],
+                "delta_HepG2": [0.2, 0.8, 0.1],
+            }
+        )
+        cfg = OmegaConf.create(
+            {
+                "include_percentiles": True,
+                "include_binary_flags": True,
+                "flag_threshold_k": 2,
+            }
+        )
+        result = _compute_variant_rankings(df, ["K562", "HepG2"], cfg)
+
+        # Check ranking columns
+        assert "rank_K562" in result.columns
+        assert "rank_HepG2" in result.columns
+        assert result.loc[0, "rank_K562"] == 1  # rs1 has largest |delta| for K562
+        assert result.loc[1, "rank_HepG2"] == 1  # rs2 has largest |delta| for HepG2
+
+        # Check percentile columns
+        assert "percentile_K562" in result.columns
+        assert "percentile_HepG2" in result.columns
+
+        # Check binary flags
+        assert "is_top2_K562" in result.columns
+        assert result.loc[0, "is_top2_K562"]  # rank 1 <= 2
+
+        # Check n_tracks_significant
+        assert "n_tracks_significant" in result.columns
+
+    def test_ranking_uses_absolute_values(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _compute_variant_rankings
+
+        df = pd.DataFrame(
+            {
+                "SNP": ["rs1", "rs2"],
+                "delta_track": [-0.9, 0.3],  # Negative delta should rank first
+            }
+        )
+        cfg = OmegaConf.create({"include_percentiles": False, "include_binary_flags": False})
+        result = _compute_variant_rankings(df, ["track"], cfg)
+
+        assert result.loc[0, "rank_track"] == 1  # |-0.9| > |0.3|
+        assert result.loc[1, "rank_track"] == 2
+
+
+class TestSelectTopVariantsForTrack:
+    """Tests for _select_top_variants_for_track helper function."""
+
+    def test_top_k_method(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame(
+            {
+                "SNP": ["rs1", "rs2", "rs3", "rs4", "rs5"],
+                "delta_track": [0.9, 0.3, 0.7, 0.1, 0.5],
+            }
+        )
+        cfg = OmegaConf.create({"method": "top_k", "top_k": 3, "min_effect_size": 0.0})
+        result, threshold = _select_top_variants_for_track(df, "track", cfg)
+
+        assert len(result) == 3
+        assert threshold == 0.5  # 3rd largest value
+        assert result.iloc[0]["SNP"] == "rs1"  # Sorted by abs_delta descending
+
+    def test_fixed_threshold_method(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame(
+            {
+                "SNP": ["rs1", "rs2", "rs3"],
+                "delta_track": [0.9, 0.05, 0.3],
+            }
+        )
+        cfg = OmegaConf.create({"method": "fixed_threshold", "fixed_threshold": 0.2, "min_effect_size": 0.0})
+        result, threshold = _select_top_variants_for_track(df, "track", cfg)
+
+        assert len(result) == 2  # Only rs1 and rs3 have |delta| >= 0.2
+        assert threshold == 0.2
+
+    def test_percentile_method(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame({"SNP": [f"rs{i}" for i in range(100)], "delta_track": [i / 100.0 for i in range(100)]})
+        cfg = OmegaConf.create({"method": "percentile", "percentile": 90, "min_effect_size": 0.0})
+        result, threshold = _select_top_variants_for_track(df, "track", cfg)
+
+        assert len(result) == 10  # Top 10%
+
+    def test_adaptive_threshold_mad(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame(
+            {"SNP": [f"rs{i}" for i in range(10)], "delta_track": [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.9, 1.0]}
+        )
+        cfg = OmegaConf.create(
+            {
+                "method": "adaptive_threshold",
+                "adaptive_threshold": {"method": "mad", "n_mad": 2.0},
+                "min_effect_size": 0.0,
+            }
+        )
+        result, threshold = _select_top_variants_for_track(df, "track", cfg)
+
+        # Median is 0.1, MAD is small, so threshold should be low
+        # Only the outliers (0.9, 1.0) should be selected
+        assert len(result) >= 2
+
+    def test_adaptive_threshold_iqr(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame({"SNP": [f"rs{i}" for i in range(10)], "delta_track": [i / 10.0 for i in range(10)]})
+        cfg = OmegaConf.create(
+            {
+                "method": "adaptive_threshold",
+                "adaptive_threshold": {"method": "iqr", "n_iqr": 1.5},
+                "min_effect_size": 0.0,
+            }
+        )
+        result, threshold = _select_top_variants_for_track(df, "track", cfg)
+
+        # Should select outliers beyond Q3 + 1.5*IQR
+        assert isinstance(threshold, float)
+
+    def test_adaptive_threshold_zscore(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame({"SNP": [f"rs{i}" for i in range(10)], "delta_track": [i / 10.0 for i in range(10)]})
+        cfg = OmegaConf.create(
+            {
+                "method": "adaptive_threshold",
+                "adaptive_threshold": {"method": "zscore", "n_std": 1.0},
+                "min_effect_size": 0.0,
+            }
+        )
+        result, threshold = _select_top_variants_for_track(df, "track", cfg)
+
+        # Should select values beyond mean + 1*std
+        assert len(result) < len(df)
+
+    def test_min_effect_size_filter(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame(
+            {
+                "SNP": ["rs1", "rs2", "rs3"],
+                "delta_track": [0.05, 0.03, 0.01],
+            }
+        )
+        cfg = OmegaConf.create({"method": "top_k", "top_k": 10, "min_effect_size": 0.02})
+        result, _ = _select_top_variants_for_track(df, "track", cfg)
+
+        # Only rs1 and rs2 meet the minimum effect size
+        assert len(result) == 2
+
+    def test_output_columns(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame({"SNP": ["rs1", "rs2"], "delta_track": [0.9, 0.3]})
+        cfg = OmegaConf.create({"method": "top_k", "top_k": 2, "min_effect_size": 0.0})
+        result, _ = _select_top_variants_for_track(df, "track", cfg)
+
+        # Check expected output columns
+        assert "abs_delta" in result.columns
+        assert "threshold_used" in result.columns
+        assert "delta_percentile" in result.columns
+        assert result["abs_delta"].iloc[0] >= result["abs_delta"].iloc[1]  # Sorted descending

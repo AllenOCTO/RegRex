@@ -541,6 +541,7 @@ def run_contributions(
                     batch_size=cont_cfg.get("batch_size", 1),
                     random_state=cont_cfg.get("random_state", 42),
                     device=device,
+                    species=species,
                 )
                 # Convert from (1, 4, length) to (1, 1, length, 4) for compatibility
                 scores_tensor = attributions.permute(0, 2, 1).unsqueeze(1)
@@ -627,8 +628,11 @@ def run_contributions(
                     # Downsample by averaging in windows
                     window_size = seq_len // max_plot_points
                     importance_np = importance.cpu().numpy()
-                    importance_downsampled = importance_np.reshape(-1, window_size).mean(axis=1)
-                    x_coords = torch.arange(0, seq_len, window_size)[: len(importance_downsampled)]
+                    # Trim to make length divisible by window_size
+                    trim_len = (len(importance_np) // window_size) * window_size
+                    importance_trimmed = importance_np[:trim_len]
+                    importance_downsampled = importance_trimmed.reshape(-1, window_size).mean(axis=1)
+                    x_coords = torch.arange(0, trim_len, window_size)
                 else:
                     importance_downsampled = importance.cpu().numpy()
                     x_coords = torch.arange(seq_len)
@@ -755,8 +759,23 @@ def run_seqlets(
 
     target_idx = seqlets_cfg.get("target_idx", 0)
     target_names = getattr(model, "target_names", None)
-    if target_names is not None and isinstance(target_names, (list, tuple)) and target_idx < len(target_names):
-        target_name = target_names[target_idx]
+
+    # Get species from config (for multi-species models)
+    species = cfg.get("species", "human")
+
+    # Get target name, handling both single-species (list) and multi-species (dict)
+    if target_names is not None:
+        if isinstance(target_names, dict):
+            # Multi-species model
+            if species in target_names and target_idx < len(target_names[species]):
+                target_name = target_names[species][target_idx]
+            else:
+                target_name = str(target_idx)
+        elif isinstance(target_names, (list, tuple)) and target_idx < len(target_names):
+            # Single-species model
+            target_name = target_names[target_idx]
+        else:
+            target_name = str(target_idx)
     else:
         target_name = str(target_idx)
 
@@ -779,6 +798,7 @@ def run_seqlets(
         batch_size=seqlets_cfg.get("batch_size", 1),
         random_state=seqlets_cfg.get("random_state", 42),
         device=device,
+        species=species,
     )
 
     # Analyze seqlets
@@ -927,6 +947,9 @@ def run_marginalization(
     # Convert sequences to one-hot (batch, length, 4) then permute to (batch, 4, length)
     sequences_onehot = indices_to_onehot(sequences).permute(0, 2, 1).float().to(device)
 
+    # Get species for multi-species models
+    species = cfg.get("species", "human")
+
     # Run analysis
     results = run_marginalization_analysis(
         model=model,
@@ -936,6 +959,7 @@ def run_marginalization(
         batch_size=marg_cfg.get("batch_size", 32),
         position_testing=marg_cfg.get("position_testing"),
         output_dir=output_dir,
+        species=species,
     )
 
     # Save detailed results
@@ -991,6 +1015,279 @@ def _normalise_chrom(chrom: str, fasta_keys: set) -> str | None:
         if candidate in fasta_keys:
             return candidate
     return None
+
+
+def _compute_variant_rankings(
+    result_df: pd.DataFrame,
+    track_names: list[str],
+    cfg: DictConfig,
+) -> pd.DataFrame:
+    """Compute per-variant rankings across all tracks.
+
+    For each track, computes:
+    - rank_{track}: Rank by absolute delta (1 = largest effect)
+    - percentile_{track}: Percentile of absolute delta (0-100)
+    - is_top_{k}_{track}: Boolean flag for top-k variants (optional)
+
+    Also computes cross-track summary:
+    - n_tracks_significant: Number of tracks where variant is in top-k
+
+    Parameters
+    ----------
+    result_df
+        DataFrame with delta_{track} columns.
+    track_names
+        List of track names.
+    cfg
+        per_variant_ranking config section.
+
+    Returns
+    -------
+    DataFrame with ranking columns added.
+    """
+    rankings = result_df.copy()
+
+    flag_threshold_k = cfg.get("flag_threshold_k", 100)
+    include_percentiles = cfg.get("include_percentiles", True)
+    include_binary_flags = cfg.get("include_binary_flags", True)
+
+    for track in track_names:
+        delta_col = f"delta_{track}"
+        if delta_col not in result_df.columns:
+            continue
+
+        abs_deltas = result_df[delta_col].abs()
+
+        # Rank by absolute effect (largest = rank 1)
+        rankings[f"rank_{track}"] = abs_deltas.rank(ascending=False, method="min").astype(int)
+
+        # Percentile
+        if include_percentiles:
+            rankings[f"percentile_{track}"] = abs_deltas.rank(pct=True) * 100
+
+        # Top-k binary flag
+        if include_binary_flags:
+            rankings[f"is_top{flag_threshold_k}_{track}"] = rankings[f"rank_{track}"] <= flag_threshold_k
+
+    # Count how many tracks show top-k effects
+    if include_binary_flags:
+        flag_cols = [f"is_top{flag_threshold_k}_{track}" for track in track_names]
+        flag_cols = [c for c in flag_cols if c in rankings.columns]
+        if flag_cols:
+            rankings["n_tracks_significant"] = rankings[flag_cols].sum(axis=1).astype(int)
+
+    return rankings
+
+
+def _select_top_variants_for_track(
+    result_df: pd.DataFrame,
+    track_name: str,
+    cfg: DictConfig,
+) -> tuple[pd.DataFrame, float]:
+    """Select important variants for one track using configured threshold method.
+
+    Parameters
+    ----------
+    result_df
+        DataFrame with delta_{track} column.
+    track_name
+        Name of the track to analyze.
+    cfg
+        per_celltype_selection config section.
+
+    Returns
+    -------
+    filtered_df
+        Variants that pass selection criteria, sorted by abs(delta).
+    threshold
+        The threshold value used (for reporting and visualization).
+    """
+    delta_col = f"delta_{track_name}"
+    if delta_col not in result_df.columns:
+        return pd.DataFrame(), 0.0
+
+    abs_deltas = result_df[delta_col].abs()
+    method = cfg.get("method", "top_k")
+
+    if method == "top_k":
+        k = cfg.get("top_k", 100)
+        k = min(k, len(abs_deltas))  # cap at available variants
+        threshold = abs_deltas.nlargest(k).min() if k > 0 else 0.0
+        mask = abs_deltas >= threshold
+
+    elif method == "fixed_threshold":
+        threshold = cfg.get("fixed_threshold", 0.1)
+        mask = abs_deltas >= threshold
+
+    elif method == "percentile":
+        pct = cfg.get("percentile", 95)
+        threshold = abs_deltas.quantile(pct / 100.0)
+        mask = abs_deltas >= threshold
+
+    elif method == "adaptive_threshold":
+        adapt_cfg = cfg.get("adaptive_threshold", {})
+        adapt_method = adapt_cfg.get("method", "mad")
+
+        if adapt_method == "mad":
+            median = abs_deltas.median()
+            mad = (abs_deltas - median).abs().median()
+            n_mad = adapt_cfg.get("n_mad", 2.0)
+            threshold = median + n_mad * mad
+
+        elif adapt_method == "iqr":
+            q1, q3 = abs_deltas.quantile([0.25, 0.75])
+            iqr = q3 - q1
+            n_iqr = adapt_cfg.get("n_iqr", 1.5)
+            threshold = q3 + n_iqr * iqr
+
+        elif adapt_method == "zscore":
+            mean = abs_deltas.mean()
+            std = abs_deltas.std()
+            n_std = adapt_cfg.get("n_std", 2.0)
+            threshold = mean + n_std * std
+
+        else:
+            logger.warning(f"Unknown adaptive threshold method {adapt_method!r}, using MAD")
+            median = abs_deltas.median()
+            mad = (abs_deltas - median).abs().median()
+            threshold = median + adapt_cfg.get("n_mad", 2.0) * mad
+
+        mask = abs_deltas >= threshold
+
+    else:
+        logger.warning(f"Unknown selection method {method!r}, using top_k")
+        k = cfg.get("top_k", 100)
+        k = min(k, len(abs_deltas))
+        threshold = abs_deltas.nlargest(k).min() if k > 0 else 0.0
+        mask = abs_deltas >= threshold
+
+    # Apply minimum effect size filter
+    min_effect = cfg.get("min_effect_size", 0.0)
+    if min_effect > 0:
+        mask &= abs_deltas >= min_effect
+
+    # Build filtered dataframe
+    filtered = result_df[mask].copy()
+    filtered["abs_delta"] = abs_deltas[mask]
+    filtered["threshold_used"] = threshold
+    filtered["delta_percentile"] = abs_deltas[mask].rank(pct=True) * 100
+    filtered = filtered.sort_values("abs_delta", ascending=False).reset_index(drop=True)
+
+    return filtered, threshold
+
+
+def _plot_track_distribution(
+    result_df: pd.DataFrame,
+    track_name: str,
+    threshold: float,
+    output_path: Path,
+) -> None:
+    """Plot distribution of variant effects for one track with threshold line.
+
+    Parameters
+    ----------
+    result_df
+        DataFrame with delta_{track} column.
+    track_name
+        Name of the track.
+    threshold
+        Threshold value to mark on the plot.
+    output_path
+        Path to save the plot.
+    """
+    delta_col = f"delta_{track_name}"
+    if delta_col not in result_df.columns:
+        return
+
+    deltas = result_df[delta_col].values
+    abs_deltas = np.abs(deltas)
+
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+
+    # Left: signed delta distribution
+    ax = axes[0]
+    ax.hist(deltas, bins=60, color="steelblue", edgecolor="none", alpha=0.85)
+    ax.axvline(0, color="black", linewidth=1.0, linestyle="--", label="Zero")
+    ax.set_xlabel(f"Δ prediction ({track_name})", fontsize=11)
+    ax.set_ylabel("Number of variants", fontsize=11)
+    ax.set_title(f"Signed effect distribution — {track_name}", fontsize=12)
+    ax.legend(frameon=False)
+
+    # Right: absolute delta with threshold
+    ax = axes[1]
+    ax.hist(abs_deltas, bins=60, color="coral", edgecolor="none", alpha=0.85)
+    ax.axvline(threshold, color="red", linewidth=2.0, linestyle="-", label=f"Threshold = {threshold:.4f}")
+    n_above = (abs_deltas >= threshold).sum()
+    ax.set_xlabel(f"|Δ| prediction ({track_name})", fontsize=11)
+    ax.set_ylabel("Number of variants", fontsize=11)
+    ax.set_title(f"Absolute effect with threshold — {track_name}\n({n_above} variants selected)", fontsize=12)
+    ax.legend(frameon=False)
+
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
+def _validate_variant_row(
+    row: pd.Series,
+    chr_col: str,
+    pos_col: str,
+    allele_col: str,
+    fasta_keys: set[str],
+) -> tuple[bool, str | None, int | None, str | None, str | None]:
+    """Validate a variant row before processing.
+
+    Performs quick validation without expensive FASTA lookups.
+
+    Parameters
+    ----------
+    row
+        Variant row from DataFrame.
+    chr_col, pos_col, allele_col
+        Column names for chromosome, position, and allele.
+    fasta_keys
+        Set of valid chromosome names in FASTA.
+
+    Returns
+    -------
+    is_valid : bool
+        Whether the variant passes validation.
+    chrom : str | None
+        Normalized chromosome name, or None if invalid.
+    pos : int | None
+        Position (1-based), or None if invalid.
+    alt_allele : str | None
+        Parsed allele, or None if invalid.
+    skip_reason : str | None
+        Reason for skipping (None if valid).
+    """
+    # Validate chromosome
+    chrom_raw = str(row[chr_col]).strip()
+    if chrom_raw in ("nan", "NaN", ""):
+        return False, None, None, None, "Missing chromosome"
+
+    chrom = _normalise_chrom(chrom_raw, fasta_keys)
+    if chrom is None:
+        return False, None, None, None, f"Chromosome {chrom_raw!r} not in FASTA"
+
+    # Validate position
+    try:
+        pos = int(row[pos_col])
+        if pos <= 0:
+            return False, chrom, None, None, f"Invalid position {pos}"
+    except (ValueError, TypeError):
+        return False, chrom, None, None, f"Could not parse position {row[pos_col]!r}"
+
+    # Validate allele
+    alt_allele = _parse_risk_allele(str(row[allele_col]))
+    if alt_allele is None:
+        return False, chrom, pos, None, f"Could not parse allele {row[allele_col]!r}"
+
+    # Check for SNP (not indel)
+    if len(alt_allele) != 1:
+        return False, chrom, pos, alt_allele, f"Indel not supported (allele={alt_allele!r})"
+
+    return True, chrom, pos, alt_allele, None
 
 
 # ---------------------------------------------------------------------------
@@ -1051,22 +1348,112 @@ def run_variant_effects(
         if col not in df.columns:
             raise ValueError(f"Required column {col!r} not found in GWAS file. Available columns: {list(df.columns)}")
 
+    # --- Deduplicate variants by (chromosome, position, allele) ---
+    # Multiple GWAS studies can report the same variant; keep first occurrence
+    n_before_dedup = len(df)
+    df = df.drop_duplicates(subset=[chr_col, pos_col, allele_col], keep="first").reset_index(drop=True)
+    n_duplicates = n_before_dedup - len(df)
+    if n_duplicates > 0:
+        logger.info(f"Removed {n_duplicates} duplicate variants; {len(df)} unique variants remain")
+    else:
+        logger.info(f"No duplicates found; all {len(df)} variants are unique")
+
     # --- Target indices ---
     target_idx_cfg = ve_cfg.get("target_idx", 0)
     target_indices = [target_idx_cfg] if isinstance(target_idx_cfg, int) else list(target_idx_cfg)
-    target_names = [model.target_names[i] for i in target_indices]
+
+    # Handle both single-species (list) and multi-species (dict) target names
+    species = cfg.get("species")
+    if isinstance(model.target_names, dict):
+        # Multi-species model (e.g., pre-trained Enformer)
+        if species is None:
+            species = "human"  # Default to human for pre-trained models
+            logger.info(f"No species specified; defaulting to '{species}' for multi-species model")
+        if species not in model.target_names:
+            available = list(model.target_names.keys())
+            raise ValueError(f"Species '{species}' not in model target_names. Available: {available}")
+        target_names = [model.target_names[species][i] for i in target_indices]
+    else:
+        # Single-species model (e.g., fine-tuned checkpoint)
+        target_names = [model.target_names[i] for i in target_indices]
 
     # --- Open FASTA ---
     fasta = Fasta(ve_cfg.fasta_file)
     fasta_keys = set(fasta.keys())
-    species = cfg.get("species")
     input_length = model.input_length
     batch_size = ve_cfg.get("batch_size", 32)
 
     model.eval()
 
+    # --- Pre-validate all variants to avoid expensive GPU work on invalid data ---
+    logger.info("Pre-validating variants...")
+    valid_mask = []
+    validation_data = []  # Store (chrom, pos, alt_allele) for valid variants
+
+    for _, row in tqdm(df.iterrows(), total=len(df), desc="Validating variants", leave=False):
+        is_valid, chrom, pos, alt_allele, skip_reason = _validate_variant_row(
+            row, chr_col, pos_col, allele_col, fasta_keys
+        )
+        valid_mask.append(is_valid)
+        if is_valid:
+            validation_data.append((chrom, pos, alt_allele))
+
+    # Filter to valid variants
+    df = df[valid_mask].reset_index(drop=True)
+    skipped = (~pd.Series(valid_mask)).sum()
+
+    if len(df) == 0:
+        logger.warning(f"All {skipped} variants were invalid, no processing to do")
+        return
+
+    logger.info(f"Pre-validation complete: {len(df)} valid variants, {skipped} skipped")
+
+    # Define encoding function (used during pre-fetch)
+    def _encode(seq_str: str) -> torch.Tensor:
+        arr = seq_to_indices(seq_str).astype(np.int64)
+        t = torch.from_numpy(arr)
+        length = len(t)
+        if length < input_length:
+            pad = input_length - length
+            t = torch.cat([t, torch.full((pad,), PADDING_INDEX, dtype=t.dtype)])
+        elif length > input_length:
+            t = t[:input_length]
+        return t
+
+    # --- Pre-fetch and encode all sequences (I/O + CPU encoding upfront) ---
+    logger.info("Pre-fetching and encoding sequences from FASTA...")
+    sequence_data: list[
+        tuple[torch.Tensor, torch.Tensor, str, str]
+    ] = []  # (wt_tensor, alt_tensor, ref_base, alt_allele)
+
+    for idx, _ in tqdm(df.iterrows(), total=len(df), desc="Fetching & encoding", unit="var", leave=False):
+        chrom, pos, alt_allele = validation_data[idx]
+
+        pos_0 = pos - 1
+        chrom_len = len(fasta[chrom])
+        half = input_length // 2
+        window_start = max(0, pos_0 - half)
+        window_end = window_start + input_length
+        if window_end > chrom_len:
+            window_end = chrom_len
+            window_start = max(0, window_end - input_length)
+        window_start = int(window_start)
+        window_end = int(window_end)
+
+        wt_str = str(fasta[chrom][window_start:window_end]).upper()
+        var_in_window = pos_0 - window_start
+        ref_base = wt_str[var_in_window]
+        alt_str = wt_str[:var_in_window] + alt_allele + wt_str[var_in_window + 1 :]
+
+        # Encode during pre-fetch phase
+        wt_tensor = _encode(wt_str)
+        alt_tensor = _encode(alt_str)
+
+        sequence_data.append((wt_tensor, alt_tensor, ref_base, alt_allele))
+
+    logger.info(f"All sequences pre-encoded, starting GPU processing with batch_size={batch_size}")
+
     results: list[dict] = []
-    skipped = 0
 
     # Batch accumulators
     wt_batch: list[torch.Tensor] = []
@@ -1097,89 +1484,30 @@ def run_variant_effects(
         alt_batch.clear()
         row_batch.clear()
 
-    def _encode(seq_str: str) -> torch.Tensor:
-        arr = seq_to_indices(seq_str).astype(np.int64)
-        t = torch.from_numpy(arr)
-        length = len(t)
-        if length < input_length:
-            pad = input_length - length
-            t = torch.cat([t, torch.full((pad,), PADDING_INDEX, dtype=t.dtype)])
-        elif length > input_length:
-            t = t[:input_length]
-        return t
+    # Process pre-encoded sequences on GPU
+    pbar = tqdm(total=len(df), desc="GPU processing", unit="var")
 
-    for _, row in tqdm(df.iterrows(), total=len(df), desc="Processing variants"):
-        # Chromosome
-        chrom_raw = str(row[chr_col]).strip()
-        chrom = _normalise_chrom(chrom_raw, fasta_keys)
-        if chrom is None:
-            logger.warning(f"Chromosome {chrom_raw!r} not found in FASTA, skipping")
-            skipped += 1
-            continue
+    for idx, row in df.iterrows():
+        wt_tensor, alt_tensor, ref_base, alt_allele = sequence_data[idx]
 
-        # Position (GWAS Catalog is 1-based)
-        try:
-            pos = int(row[pos_col])
-        except (ValueError, TypeError):
-            logger.warning(f"Invalid position {row[pos_col]!r}, skipping")
-            skipped += 1
-            continue
-
-        # Alt allele
-        alt_allele = _parse_risk_allele(str(row[allele_col]))
-        if alt_allele is None:
-            logger.warning(f"Could not parse allele from {row[allele_col]!r}, skipping")
-            skipped += 1
-            continue
-        if len(alt_allele) != 1:
-            logger.warning(f"Indel allele {alt_allele!r} at {chrom}:{pos} — only SNPs are supported, skipping")
-            skipped += 1
-            continue
-
-        # Fetch reference window (pyfaidx uses 0-based half-open slices)
-        pos_0 = pos - 1
-        try:
-            chrom_len = len(fasta[chrom])
-        except Exception:
-            logger.warning(f"Could not determine length of {chrom!r}, skipping")
-            skipped += 1
-            continue
-
-        half = input_length // 2
-        window_start = max(0, pos_0 - half)
-        window_end = window_start + input_length
-        if window_end > chrom_len:
-            window_end = chrom_len
-            window_start = max(0, window_end - input_length)
-        window_start = int(window_start)
-        window_end = int(window_end)
-
-        try:
-            wt_str = str(fasta[chrom][window_start:window_end]).upper()
-        except Exception as exc:
-            logger.warning(f"FASTA fetch failed for {chrom}:{window_start}-{window_end}: {exc}")
-            skipped += 1
-            continue
-
-        var_in_window = pos_0 - window_start
-        if not 0 <= var_in_window < len(wt_str):
-            logger.warning(f"Variant position out of window for {chrom}:{pos}, skipping")
-            skipped += 1
-            continue
-
-        ref_base = wt_str[var_in_window]
-        alt_str = wt_str[:var_in_window] + alt_allele + wt_str[var_in_window + 1 :]
-
-        wt_batch.append(_encode(wt_str))
-        alt_batch.append(_encode(alt_str))
+        wt_batch.append(wt_tensor)
+        alt_batch.append(alt_tensor)
         row_batch.append({**{k: row[k] for k in df.columns}, "ref_base": ref_base, "alt_allele": alt_allele})
 
         if len(wt_batch) >= batch_size:
+            batch_len = len(wt_batch)
             _flush()
+            pbar.update(batch_len)
 
-    _flush()  # remaining items
+    # Flush remaining items
+    if len(wt_batch) > 0:
+        batch_len = len(wt_batch)
+        _flush()
+        pbar.update(batch_len)
 
-    logger.info(f"Processed {len(results)} variants ({skipped} skipped)")
+    pbar.close()
+
+    logger.info(f"Processed {len(results)} variants ({skipped} skipped during validation)")
 
     if not results:
         logger.warning("No variants were successfully processed")
@@ -1189,6 +1517,42 @@ def run_variant_effects(
     output_file = output_dir / ve_cfg.get("output_file", "variant_effects.tsv")
     result_df.to_csv(output_file, sep="\t", index=False)
     logger.info(f"Saved variant effects to {output_file}")
+
+    # --- Multi-track prioritization (only when multiple tracks are analyzed) ---
+    if len(target_names) > 1:
+        # Per-variant ranking analysis
+        pvr_cfg = ve_cfg.get("per_variant_ranking", {})
+        if pvr_cfg.get("enabled", True):
+            logger.info("Computing per-variant rankings across tracks...")
+            rankings_df = _compute_variant_rankings(result_df, target_names, pvr_cfg)
+            rankings_file = output_dir / pvr_cfg.get("output_file", "variant_rankings.tsv")
+            rankings_df.to_csv(rankings_file, sep="\t", index=False)
+            logger.info(f"Saved variant rankings to {rankings_file}")
+
+        # Per-cell-type selection analysis
+        pcs_cfg = ve_cfg.get("per_celltype_selection", {})
+        if pcs_cfg.get("enabled", True):
+            logger.info("Selecting top variants per track...")
+            pcs_output_dir = output_dir / pcs_cfg.get("output_dir", "top_variants_by_track")
+            pcs_output_dir.mkdir(exist_ok=True)
+
+            for track in target_names:
+                filtered_df, threshold = _select_top_variants_for_track(result_df, track, pcs_cfg)
+
+                if len(filtered_df) > 0:
+                    # Save filtered variants
+                    track_file = pcs_output_dir / f"{track}_top_variants.tsv"
+                    filtered_df.to_csv(track_file, sep="\t", index=False)
+                    logger.info(f"  {track}: {len(filtered_df)} variants selected (threshold={threshold:.4f})")
+
+                    # Optional: plot distribution with threshold
+                    if pcs_cfg.get("save_plots", True):
+                        plot_path = pcs_output_dir / f"{track}_distribution.png"
+                        _plot_track_distribution(result_df, track, threshold, plot_path)
+                else:
+                    logger.warning(f"  {track}: No variants passed selection criteria")
+
+            logger.info(f"Saved per-track results to {pcs_output_dir}")
 
     # --- Plots ---
     from enhancerdesigner.interpretation import (
@@ -1410,10 +1774,10 @@ def run_genomic_region(
 
         # Run model prediction
         logger.info("Running model prediction...")
+        species = region_cfg.get("species", "human")
         with torch.no_grad():
             predictions = model(seq_tensor)
             if isinstance(predictions, dict):
-                species = region_cfg.get("species", "human")
                 predictions = predictions[species]
             predictions = predictions.cpu().numpy()[0]  # (n_bins, n_targets)
 
@@ -1448,6 +1812,7 @@ def run_genomic_region(
                 batch_size=1,
                 random_state=region_cfg.get("random_state", 42),
                 device=device,
+                species=species,
             )
             # Aggregate across nucleotides
             attributions = attr_tensor[0].abs().sum(dim=0).cpu().numpy()

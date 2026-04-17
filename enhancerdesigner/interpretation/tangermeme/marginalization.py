@@ -12,6 +12,32 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
+class SingleSpeciesWrapper(torch.nn.Module):
+    """Wrapper to extract single species output from multi-species model.
+
+    Tangermeme expects models to return tensors, but multi-species models
+    return dicts. This wrapper extracts just one species output.
+
+    The model is stored as an attribute (not a child module) to prevent tangermeme
+    from registering hooks on its internal layers.
+    """
+
+    def __init__(self, model, species: str = "human"):
+        super().__init__()
+        # Store model as non-module attribute to prevent hook registration on child layers
+        object.__setattr__(self, "model", model)
+        self.species = species
+
+    def forward(self, x):
+        output = self.model(x)
+        if isinstance(output, dict):
+            if self.species not in output:
+                available = list(output.keys())
+                raise ValueError(f"Species '{self.species}' not in output. Available: {available}")
+            return output[self.species]
+        return output
+
+
 def marginalize(
     model,
     X: torch.Tensor,
@@ -19,6 +45,7 @@ def marginalize(
     start: int | None = None,
     batch_size: int = 32,
     device: str = "cuda",
+    species: str = "human",
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """
     Marginalize over a motif by substituting it into sequences.
@@ -33,6 +60,7 @@ def marginalize(
         start: Start position for substitution (None = substitute at center)
         batch_size: Batch size for processing
         device: Device to use ('cuda' or 'cpu')
+        species: Species output to use for multi-species models (default: 'human')
 
     Returns:
         Tuple of (y_before, y_after):
@@ -56,9 +84,10 @@ def marginalize(
         >>> # Test motif at specific position
         >>> y_before, y_after = marginalize(model, X, "GATAA", start=1000)
     """
-    # Move model to device and set to eval mode
-    model = model.to(device)
-    model.eval()
+    # Wrap model for multi-species compatibility
+    wrapped_model = SingleSpeciesWrapper(model, species=species)
+    wrapped_model = wrapped_model.to(device)
+    wrapped_model.eval()
 
     # Move input to device
     X = X.to(device)
@@ -71,7 +100,7 @@ def marginalize(
     # Call tangermeme's marginalize
     # Note: tangermeme.marginalize only accepts 'start' parameter, not 'end'
     y_before, y_after = _tangermeme_marginalize(
-        model=model,
+        model=wrapped_model,
         X=X,
         motif=motif,
         start=start,

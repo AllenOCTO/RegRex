@@ -16,16 +16,25 @@ class _BinAggregatedModel(torch.nn.Module):
     (batch, n_tracks), which is what it requires for the convergence delta check.
     Bins are summed, matching the typical interpretation goal of explaining total
     predicted signal across the locus for a given track.
+
+    The model is stored as an attribute (not a child module) to prevent tangermeme
+    from registering hooks on its internal layers, which would see multi-species
+    dict outputs.
     """
 
-    def __init__(self, model):
+    def __init__(self, model, species: str = "human"):
         super().__init__()
-        self._model = model
+        # Store model as non-module attribute to prevent hook registration on child layers
+        object.__setattr__(self, "_model", model)
+        self.species = species
 
     def forward(self, x):
         out = self._model(x)
         if isinstance(out, dict):
-            out = next(iter(out.values()))
+            if self.species not in out:
+                available = list(out.keys())
+                raise ValueError(f"Species '{self.species}' not in output. Available: {available}")
+            out = out[self.species]
         if out.dim() == 3:  # (batch, n_bins, n_tracks) → (batch, n_tracks)
             out = out.sum(dim=1)
         return out
@@ -42,6 +51,7 @@ def deep_lift_shap(
     batch_size: int = 32,
     random_state: int | None = None,
     device: str = "cuda",
+    species: str = "human",
 ) -> torch.Tensor:
     """
     Compute DeepLIFT/SHAP attributions using tangermeme.
@@ -58,6 +68,7 @@ def deep_lift_shap(
         batch_size: Batch size for processing
         random_state: Random seed for reproducibility
         device: Device to use ('cuda' or 'cpu')
+        species: For multi-species models, which species to compute attributions for
 
     Returns:
         Attribution scores, shape (batch, 4, length)
@@ -100,12 +111,14 @@ def deep_lift_shap(
         mem_reserved = torch.cuda.memory_reserved() / 1e9
         logger.info(f"Pre-attribution GPU memory: {mem_allocated:.2f} GB allocated, {mem_reserved:.2f} GB reserved")
 
-    logger.info(f"Computing DeepLIFT/SHAP attributions: n_shuffles={n_shuffles}, target={target}, device={device}")
+    logger.info(
+        f"Computing DeepLIFT/SHAP attributions: n_shuffles={n_shuffles}, target={target}, species={species}, device={device}"
+    )
 
     # Wrap the model so it returns (batch, n_tracks) instead of (batch, n_bins, n_tracks).
     # tangermeme's convergence delta check does model(X_)[:, target] expecting (batch, n_targets),
     # but Enformer returns (batch, n_bins, n_targets). The wrapper sums over bins first.
-    wrapped_model = _BinAggregatedModel(model)
+    wrapped_model = _BinAggregatedModel(model, species=species)
 
     # Process sequences one-by-one so tqdm can show per-sequence progress.
     # Each sequence takes meaningful wall time due to n_shuffles references.
