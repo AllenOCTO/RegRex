@@ -66,6 +66,8 @@ Full documentation: **[reimagined-lamp-kznyv6q.pages.github.io](https://reimagin
 uv sync --group dev
 uv run pre-commit install
 uv run pytest
+# there are a large number of tests, to speed up testing with multiple cores:
+uv run pytest -n 16 --dist=loadscope
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for commit conventions, PR guidelines, and how to contribute.
