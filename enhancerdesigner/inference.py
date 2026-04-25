@@ -53,6 +53,38 @@ logger = setup_logger(__name__)
 
 
 # ---------------------------------------------------------------------------
+# Helper utilities
+# ---------------------------------------------------------------------------
+
+
+def sanitize_track_name(track_name: str, max_length: int = 100) -> str:
+    """Sanitize track name for safe use in filenames.
+
+    Replaces non-alphanumeric characters with underscores and truncates
+    to max_length to avoid filesystem path length limitations.
+
+    Parameters
+    ----------
+    track_name
+        Original track name (may contain special chars like : / etc.)
+    max_length
+        Maximum length for sanitized name (default: 100)
+
+    Returns
+    -------
+    Sanitized track name safe for filesystem use
+    """
+    # Replace non-alphanumeric chars with underscore
+    sanitized = "".join(c if c.isalnum() else "_" for c in track_name)
+    # Remove leading/trailing underscores and collapse multiple underscores
+    sanitized = "_".join(filter(None, sanitized.split("_")))
+    # Truncate if too long
+    if len(sanitized) > max_length:
+        sanitized = sanitized[:max_length]
+    return sanitized
+
+
+# ---------------------------------------------------------------------------
 # Data loading
 # ---------------------------------------------------------------------------
 
@@ -1045,11 +1077,12 @@ def _compute_variant_rankings(
     -------
     DataFrame with ranking columns added.
     """
-    rankings = result_df.copy()
-
     flag_threshold_k = cfg.get("flag_threshold_k", 100)
     include_percentiles = cfg.get("include_percentiles", True)
     include_binary_flags = cfg.get("include_binary_flags", True)
+
+    # Build all new columns in a dict to avoid DataFrame fragmentation
+    new_columns = {}
 
     for track in track_names:
         delta_col = f"delta_{track}"
@@ -1059,22 +1092,25 @@ def _compute_variant_rankings(
         abs_deltas = result_df[delta_col].abs()
 
         # Rank by absolute effect (largest = rank 1)
-        rankings[f"rank_{track}"] = abs_deltas.rank(ascending=False, method="min").astype(int)
+        new_columns[f"rank_{track}"] = abs_deltas.rank(ascending=False, method="min").astype(int)
 
         # Percentile
         if include_percentiles:
-            rankings[f"percentile_{track}"] = abs_deltas.rank(pct=True) * 100
+            new_columns[f"percentile_{track}"] = abs_deltas.rank(pct=True) * 100
 
         # Top-k binary flag
         if include_binary_flags:
-            rankings[f"is_top{flag_threshold_k}_{track}"] = rankings[f"rank_{track}"] <= flag_threshold_k
+            new_columns[f"is_top{flag_threshold_k}_{track}"] = new_columns[f"rank_{track}"] <= flag_threshold_k
 
     # Count how many tracks show top-k effects
     if include_binary_flags:
         flag_cols = [f"is_top{flag_threshold_k}_{track}" for track in track_names]
-        flag_cols = [c for c in flag_cols if c in rankings.columns]
+        flag_cols = [c for c in flag_cols if c in new_columns]
         if flag_cols:
-            rankings["n_tracks_significant"] = rankings[flag_cols].sum(axis=1).astype(int)
+            new_columns["n_tracks_significant"] = sum(new_columns[c] for c in flag_cols).astype(int)
+
+    # Concatenate all new columns at once (avoids fragmentation)
+    rankings = pd.concat([result_df, pd.DataFrame(new_columns)], axis=1)
 
     return rankings
 
@@ -1359,8 +1395,16 @@ def run_variant_effects(
         logger.info(f"No duplicates found; all {len(df)} variants are unique")
 
     # --- Target indices ---
-    target_idx_cfg = ve_cfg.get("target_idx", 0)
-    target_indices = [target_idx_cfg] if isinstance(target_idx_cfg, int) else list(target_idx_cfg)
+    target_idx_cfg = ve_cfg.get("target_idx", None)
+
+    # Handle None (use all targets), int (single target), or list (multiple targets)
+    if target_idx_cfg is None:
+        # Use all available targets
+        target_indices = None  # Placeholder; will be set after getting target_names
+    elif isinstance(target_idx_cfg, int):
+        target_indices = [target_idx_cfg]
+    else:
+        target_indices = list(target_idx_cfg)
 
     # Handle both single-species (list) and multi-species (dict) target names
     species = cfg.get("species")
@@ -1372,10 +1416,18 @@ def run_variant_effects(
         if species not in model.target_names:
             available = list(model.target_names.keys())
             raise ValueError(f"Species '{species}' not in model target_names. Available: {available}")
-        target_names = [model.target_names[species][i] for i in target_indices]
+        all_target_names = model.target_names[species]
     else:
         # Single-species model (e.g., fine-tuned checkpoint)
-        target_names = [model.target_names[i] for i in target_indices]
+        all_target_names = model.target_names
+
+    # If target_indices is None, use all available targets
+    if target_indices is None:
+        target_indices = list(range(len(all_target_names)))
+        logger.info(f"target_idx not specified; using all {len(target_indices)} available targets")
+
+    # Select target names
+    target_names = [all_target_names[i] for i in target_indices]
 
     # --- Open FASTA ---
     fasta = Fasta(ve_cfg.fasta_file)
@@ -1518,6 +1570,20 @@ def run_variant_effects(
     result_df.to_csv(output_file, sep="\t", index=False)
     logger.info(f"Saved variant effects to {output_file}")
 
+    # Save targets metadata file for downstream analysis (rank_variants, celltype_analysis)
+    # Save alongside the output file so downstream scripts can find it
+    targets_metadata_file = output_file.parent / "targets.txt"
+    targets_df = pd.DataFrame(
+        {
+            "index": range(len(target_names)),
+            "genome": "hg38",
+            "identifier": target_names,
+            "description": target_names,  # For single-species models, description = target name
+        }
+    )
+    targets_df.to_csv(targets_metadata_file, sep="\t", index=False)
+    logger.info(f"Saved targets metadata ({len(targets_df)} targets) to {targets_metadata_file}")
+
     # --- Multi-track prioritization (only when multiple tracks are analyzed) ---
     if len(target_names) > 1:
         # Per-variant ranking analysis
@@ -1540,14 +1606,15 @@ def run_variant_effects(
                 filtered_df, threshold = _select_top_variants_for_track(result_df, track, pcs_cfg)
 
                 if len(filtered_df) > 0:
-                    # Save filtered variants
-                    track_file = pcs_output_dir / f"{track}_top_variants.tsv"
+                    # Save filtered variants (sanitize track name for filename)
+                    safe_track_name = sanitize_track_name(track)
+                    track_file = pcs_output_dir / f"{safe_track_name}_top_variants.tsv"
                     filtered_df.to_csv(track_file, sep="\t", index=False)
                     logger.info(f"  {track}: {len(filtered_df)} variants selected (threshold={threshold:.4f})")
 
                     # Optional: plot distribution with threshold
                     if pcs_cfg.get("save_plots", True):
-                        plot_path = pcs_output_dir / f"{track}_distribution.png"
+                        plot_path = pcs_output_dir / f"{safe_track_name}_distribution.png"
                         _plot_track_distribution(result_df, track, threshold, plot_path)
                 else:
                     logger.warning(f"  {track}: No variants passed selection criteria")
@@ -1573,6 +1640,9 @@ def run_variant_effects(
         if delta_col not in result_df.columns:
             continue
 
+        # Sanitize track name for safe filenames
+        safe_tname = sanitize_track_name(tname)
+
         # 1. Distribution histogram
         fig, ax = plt.subplots(figsize=(7, 4))
         deltas = result_df[delta_col].dropna().values
@@ -1582,7 +1652,7 @@ def run_variant_effects(
         ax.set_ylabel("Number of variants", fontsize=12)
         ax.set_title(f"SAD distribution — {tname}", fontsize=13)
         fig.tight_layout()
-        hist_path = output_dir / f"variant_effects_histogram_{tname}.png"
+        hist_path = output_dir / f"variant_effects_histogram_{safe_tname}.png"
         fig.savefig(hist_path, dpi=150, bbox_inches="tight")
         plt.close(fig)
         logger.info(f"Saved histogram to {hist_path}")
@@ -1662,9 +1732,32 @@ def run_variant_effects(
 
             gene = str(hit.get(mapped_gene_col, "")) if mapped_gene_col in hit.index else ""
             snp = str(hit.get("SNPS", f"{chrom}:{pos}"))
-            plot_title = f"#{rank}  {snp}  {ref_base}→{alt_allele}  Δ={hit[delta_col]:+.4f}  |  {tname}"
-            if gene:
-                plot_title += f"  [{gene}]"
+
+            # Pretty-print cell type name (remove underscores, capitalize properly)
+            pretty_tname = tname.replace("_", " ").strip()
+
+            # Multi-line title with one piece of info per line
+            plot_title = f"{snp}  {ref_base}→{alt_allele}\n"
+            plot_title += f"Δ = {hit[delta_col]:+.4f}\n"
+            plot_title += f"{pretty_tname}"
+            # Only add gene if it exists and is not empty/placeholder
+            if gene and gene.strip() and gene.strip() != ".":
+                plot_title += f"\n[{gene}]"
+
+            # Adjust figure width based on plot region
+            plot_start_custom = ve_cfg.get("plot_start", None)
+            plot_end_custom = ve_cfg.get("plot_end", None)
+            figsize_width_cfg = ve_cfg.get("figsize_width", None)
+
+            if figsize_width_cfg is not None:
+                # Use explicit width from config
+                figsize_width = figsize_width_cfg
+            elif plot_start_custom is not None and plot_end_custom is not None:
+                plot_width = plot_end_custom - plot_start_custom
+                # Scale width: smaller regions need narrower plots
+                figsize_width = max(8, min(11.2, 11.2 * (plot_width / (window_end - window_start))))
+            else:
+                figsize_width = 11.2
 
             fig = plot_variant_effect(
                 chrom=chrom,
@@ -1682,9 +1775,12 @@ def run_variant_effects(
                 phylop_scores=phylop_scores,
                 ccre_tracks=ccre_tracks_data or None,
                 enhancers=enhancers or None,
+                plot_start=plot_start_custom,
+                plot_end=plot_end_custom,
+                figsize_width=figsize_width,
             )
             safe_snp = snp.replace("/", "_").replace(":", "_")
-            plot_path = output_dir / f"variant_effects_top{rank}_{safe_snp}_{tname}.png"
+            plot_path = output_dir / f"variant_effects_top{rank}_{safe_snp}_{safe_tname}.png"
             fig.savefig(plot_path, dpi=150, bbox_inches="tight")
             plt.close(fig)
 
@@ -1784,18 +1880,24 @@ def run_genomic_region(
         target_idx = region_cfg.get("target_idx", 0)
         pred_for_target = predictions[:, target_idx]
 
+        # Bin geometry (needed for both BigWig loading and PhyloP)
+        model_bin_size = cfg.model.get("bin_size", 128)
+        n_input_bins = (end - start) // model_bin_size
+
         # Load target data from BigWig
         bigwig_file = region_cfg.get("bigwig_file")
         if bigwig_file:
             logger.info(f"Loading target data from {bigwig_file}")
-            model_bin_size = cfg.model.get("bin_size", 128)
-            n_input_bins = (end - start) // model_bin_size
-
             targets_full = extract_bigwig_values(bigwig_file, chrom, start, end, n_input_bins, model_bin_size)
-            cell_type = extract_cell_type_from_bigwig(bigwig_file)
+            cell_type = region_cfg.get("cell_type_name") or extract_cell_type_from_bigwig(bigwig_file)
         else:
-            targets_full = np.zeros_like(pred_for_target)
-            cell_type = None
+            targets_full = np.zeros(n_input_bins)
+            cell_type = region_cfg.get("cell_type_name") or None
+            # No target data — suppress the target track so it doesn't render as a flat zero line
+            from omegaconf import OmegaConf
+
+            viz_override = OmegaConf.create({"visualization": {"show_target": False}})
+            cfg = OmegaConf.merge(cfg, {"genomic_region": viz_override})
 
         # Compute attributions if enabled
         attributions = None

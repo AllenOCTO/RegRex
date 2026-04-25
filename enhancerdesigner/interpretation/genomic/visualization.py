@@ -87,7 +87,7 @@ def style_track_axis(ax, show_grid=True):
     ax.spines["bottom"].set_visible(False)
     if show_grid:
         ax.grid(axis="y", alpha=0.2, linewidth=0.5)
-    ax.tick_params(axis="y", labelsize=8)
+    ax.tick_params(axis="y", labelsize=18)
     ax.tick_params(axis="x", length=0)
 
 
@@ -145,7 +145,7 @@ def plot_genomic_region(
         tracks_to_show.append("target")
     if viz_cfg.show_prediction:
         tracks_to_show.append("prediction")
-    if viz_cfg.show_attribution:
+    if viz_cfg.show_attribution and attributions is not None:
         tracks_to_show.append("attribution")
     for _i, (_label, elements) in enumerate(ccre_tracks or []):
         if viz_cfg.get("show_ccres", True) and elements:
@@ -208,6 +208,21 @@ def plot_genomic_region(
     if phylop_scores is not None:
         logger.info(f"  phylop_scores: {phylop_scores.shape}")
 
+    # Determine x-axis display range: custom region, full input, or output region
+    plot_start_override = viz_cfg.get("plot_start", None)
+    plot_end_override = viz_cfg.get("plot_end", None)
+
+    if plot_start_override is not None or plot_end_override is not None:
+        # Use custom plot region if specified
+        display_start = plot_start_override if plot_start_override is not None else start
+        display_end = plot_end_override if plot_end_override is not None else end
+        logger.info(f"Using custom plot region: {display_start:,} - {display_end:,}")
+    else:
+        # Fall back to show_flanking_grey logic
+        show_flanking = viz_cfg.get("show_flanking_grey", True)
+        display_start = start if show_flanking else pred_start
+        display_end = end if show_flanking else pred_end
+
     track_idx = 0
 
     # Plot target track
@@ -215,14 +230,17 @@ def plot_genomic_region(
         ax = axes[track_idx]
         # Plot target over full input region using bin centers
         ax.fill_between(input_bin_centers, 0, targets_full, color="royalblue", alpha=0.7, linewidth=0)
-        ax.set_ylabel("Target", fontsize=10)
+        ax.set_ylabel("Target", fontsize=24, rotation=0, ha="left", va="center")
+        ax.yaxis.set_label_coords(-0.25, 0.5)
         ax.set_ylim(0, np.max(targets_full) * 1.1 if np.max(targets_full) > 0 else 1)
-        ax.set_xlim(start, end)  # Explicit xlim
+        ax.set_xlim(display_start, display_end)  # Explicit xlim
         style_track_axis(ax)
 
         # Grey out flanking regions (outside model prediction region)
-        ax.axvspan(start, pred_start, alpha=0.3, color="gray", zorder=10)
-        ax.axvspan(pred_end, end, alpha=0.3, color="gray", zorder=10)
+        # Skip if custom plot region is specified
+        if viz_cfg.get("show_flanking_grey", True) and plot_start_override is None and plot_end_override is None:
+            ax.axvspan(start, pred_start, alpha=0.3, color="gray", zorder=10)
+            ax.axvspan(pred_end, end, alpha=0.3, color="gray", zorder=10)
         track_idx += 1
 
     # Plot prediction track
@@ -230,14 +248,17 @@ def plot_genomic_region(
         ax = axes[track_idx]
         # Predictions only exist in central region, using bin centers
         ax.fill_between(pred_bin_centers, 0, predictions, color="darkorange", alpha=0.7, linewidth=0)
-        ax.set_ylabel("Prediction", fontsize=10)
+        ax.set_ylabel("Prediction", fontsize=24, rotation=0, ha="left", va="center")
+        ax.yaxis.set_label_coords(-0.25, 0.5)
         ax.set_ylim(0, np.max(predictions) * 1.1 if np.max(predictions) > 0 else 1)
-        ax.set_xlim(start, end)  # Explicit xlim
+        ax.set_xlim(display_start, display_end)  # Explicit xlim
         style_track_axis(ax)
 
         # Grey out flanking regions (no predictions here)
-        ax.axvspan(start, pred_start, alpha=0.3, color="gray", zorder=10)
-        ax.axvspan(pred_end, end, alpha=0.3, color="gray", zorder=10)
+        # Skip if custom plot region is specified
+        if viz_cfg.get("show_flanking_grey", True) and plot_start_override is None and plot_end_override is None:
+            ax.axvspan(start, pred_start, alpha=0.3, color="gray", zorder=10)
+            ax.axvspan(pred_end, end, alpha=0.3, color="gray", zorder=10)
         track_idx += 1
 
     # Plot attribution track
@@ -249,8 +270,9 @@ def plot_genomic_region(
             ax.fill_between(
                 attr_positions, 0, attributions, color=viz_cfg.attribution_track.color, alpha=0.3, linewidth=0
             )
-            ax.set_ylabel("Contribution\nScore", fontsize=10)
-            ax.set_xlim(start, end)  # Explicit xlim
+            ax.set_ylabel("Contribution\nScore", fontsize=24, rotation=0, ha="left", va="center")
+            ax.yaxis.set_label_coords(-0.25, 0.5)
+            ax.set_xlim(display_start, display_end)  # Explicit xlim
             ax.axhline(y=0, color="gray", linestyle="--", linewidth=0.5, alpha=0.5)
             style_track_axis(ax)
         track_idx += 1
@@ -260,12 +282,16 @@ def plot_genomic_region(
         if f"ccres_{_i}" not in tracks_to_show:
             continue
         ax = axes[track_idx]
-        ax.set_xlim(start, end)
+        ax.set_xlim(display_start, display_end)
         ccre_height = 0.6
 
         for ccre in elements:
-            cs = max(ccre["start"], start)
-            ce = min(ccre["end"], end)
+            # Skip cCREs that don't overlap with display region
+            if ccre["end"] < display_start or ccre["start"] > display_end:
+                continue
+
+            cs = max(ccre["start"], display_start)
+            ce = min(ccre["end"], display_end)
             if ce <= cs:
                 continue
             color = CCRE_COLORS.get(ccre["primary_type"], CCRE_DEFAULT_COLOR)
@@ -285,9 +311,10 @@ def plot_genomic_region(
         legend_handles = [
             mpatches.Patch(facecolor=CCRE_COLORS.get(t, CCRE_DEFAULT_COLOR), label=t) for t in sorted(seen_types)
         ]
-        ax.legend(handles=legend_handles, fontsize=7, loc="upper right", ncol=3, framealpha=0.8, edgecolor="none")
+        ax.legend(handles=legend_handles, fontsize=10, loc="upper right", ncol=3, framealpha=0.8, edgecolor="none")
         ax.set_ylim(0, 1.5)
-        ax.set_ylabel(label, fontsize=10)
+        ax.set_ylabel(label, fontsize=24, rotation=0, ha="left", va="center")
+        ax.yaxis.set_label_coords(-0.25, 0.5)
         ax.set_yticks([])
         style_track_axis(ax, show_grid=False)
         track_idx += 1
@@ -295,29 +322,44 @@ def plot_genomic_region(
     # Plot gene track
     if "genes" in tracks_to_show:
         ax = axes[track_idx]
-        ax.set_xlim(start, end)  # Explicit xlim
-        exon_height = 0.6
-        arrow_width = (end - start) * 0.01  # Arrow size proportional to region
+        ax.set_xlim(display_start, display_end)  # Explicit xlim
+        exon_height = 1.0
+        display_width = display_end - display_start
+        arrow_width = display_width * 0.01  # Arrow size proportional to displayed region
         y_positions = {}  # Track y position for each gene to avoid overlaps
 
+        # Add margin for gene name labels to prevent overlap (10% of displayed region width on each side)
+        label_margin = display_width * 0.10
+        vertical_spacing = 4.0  # Increased to accommodate taller gene bodies and larger labels above them
+
         for gene in genes:
-            gene_start = max(gene["start"], start)
-            gene_end = min(gene["end"], end)
+            # Skip genes that don't overlap with display region
+            if gene["end"] < display_start or gene["start"] > display_end:
+                continue
+
+            gene_start = max(gene["start"], display_start)
+            gene_end = min(gene["end"], display_end)
             gene_name = gene["gene_name"]
             strand = gene["strand"]
             exons = gene.get("exons", [])
 
-            # Find a y position that doesn't overlap
-            y_pos = 0
+            # Find a y position that doesn't overlap (with label margin)
+            # Start from base position to center genes vertically
+            base_y = 1.5
+            y_pos = base_y
             while True:
                 overlaps = False
                 for placed_start, placed_end, placed_y in y_positions.values():
-                    if placed_y == y_pos and not (gene_end < placed_start or gene_start > placed_end):
-                        overlaps = True
-                        break
+                    # Check if on same level and gene bodies (plus label margins) overlap
+                    if abs(placed_y - y_pos) < vertical_spacing:
+                        gene_start_with_margin = gene_start - label_margin
+                        gene_end_with_margin = gene_end + label_margin
+                        if not (gene_end_with_margin < placed_start or gene_start_with_margin > placed_end):
+                            overlaps = True
+                            break
                 if not overlaps:
                     break
-                y_pos += 1
+                y_pos += vertical_spacing
 
             y_positions[gene_name] = (gene_start, gene_end, y_pos)
 
@@ -331,8 +373,8 @@ def plot_genomic_region(
                 # Draw each exon as a rectangle
                 for exon_start, exon_end in exons:
                     # Clip exon to visible region
-                    visible_start = max(exon_start, start)
-                    visible_end = min(exon_end, end)
+                    visible_start = max(exon_start, display_start)
+                    visible_end = min(exon_end, display_end)
 
                     if visible_end > visible_start:
                         rect = mpatches.Rectangle(
@@ -351,7 +393,7 @@ def plot_genomic_region(
                 arrow_spacing = (gene_end - gene_start) / 5  # 5 arrows per gene
                 for i in range(5):
                     arrow_x = gene_start + (i + 0.5) * arrow_spacing
-                    if start <= arrow_x <= end:
+                    if display_start <= arrow_x <= display_end:
                         if strand == "+":
                             ax.annotate(
                                 "",
@@ -405,21 +447,33 @@ def plot_genomic_region(
             if viz_cfg.gene_track.show_gene_names:
                 display_name = gene_name[: viz_cfg.gene_track.max_gene_name_length]
                 gene_center = (gene_start + gene_end) / 2
-                # Position text above gene
+                # Position text above gene body
                 ax.text(
                     gene_center,
-                    y_pos + exon_height,
+                    y_pos + exon_height + 0.3,
                     display_name,
                     fontsize=viz_cfg.gene_track.font_size,
                     ha="center",
                     va="bottom",
                     weight="bold",
-                    bbox={"boxstyle": "round,pad=0.3", "facecolor": "white", "alpha": 0.7, "edgecolor": "none"},
+                    bbox={"boxstyle": "round,pad=0.3", "facecolor": "white", "alpha": 1.0, "edgecolor": "none"},
                 )
 
-        max_y = max([pos[2] for pos in y_positions.values()]) if y_positions else 0
-        ax.set_ylim(-0.5, max_y + 2)
-        ax.set_ylabel("Genes", fontsize=10)
+        max_y = max([pos[2] for pos in y_positions.values()]) if y_positions else 1.5
+        min_y = min([pos[2] for pos in y_positions.values()]) if y_positions else 1.5
+
+        # Center gene bodies vertically with symmetric padding
+        # Gene bodies extend ±0.5 from their y position, labels add ~1.3 above
+        bottom_of_genes = min_y - 0.5
+        top_of_labels = max_y + 1.0 + 0.3  # exon_height + label offset
+
+        # Add symmetric padding to center everything
+        total_content_height = top_of_labels - bottom_of_genes
+        padding = total_content_height * 0.15  # 15% padding on each side
+
+        ax.set_ylim(bottom_of_genes - padding, top_of_labels + padding)
+        ax.set_ylabel("Genes", fontsize=24, rotation=0, ha="left", va="center")
+        ax.yaxis.set_label_coords(-0.25, 0.5)
         ax.set_yticks([])
         style_track_axis(ax, show_grid=False)
         track_idx += 1
@@ -427,7 +481,7 @@ def plot_genomic_region(
     # Plot enhancer track
     if "enhancers" in tracks_to_show:
         ax = axes[track_idx]
-        ax.set_xlim(start, end)  # Explicit xlim
+        ax.set_xlim(display_start, display_end)  # Explicit xlim
         enh_height = 0.4
         y_positions = {}  # Track y position for each enhancer to avoid overlaps
 
@@ -435,8 +489,12 @@ def plot_genomic_region(
         enhancers_sorted = sorted(enhancers, key=lambda x: x["start"])
 
         for enh in enhancers_sorted:
-            enh_start = max(enh["start"], start)
-            enh_end = min(enh["end"], end)
+            # Skip enhancers that don't overlap with display region
+            if enh["end"] < display_start or enh["start"] > display_end:
+                continue
+
+            enh_start = max(enh["start"], display_start)
+            enh_end = min(enh["end"], display_end)
             enh_gene = enh["gene"]
 
             # Find a y position that doesn't overlap (with small margin for spacing)
@@ -476,11 +534,12 @@ def plot_genomic_region(
 
             # Add gene name label
             enh_center = (enh_start + enh_end) / 2
-            ax.text(enh_center, y_pos, enh_gene, fontsize=6, ha="center", va="center", weight="bold", color="black")
+            ax.text(enh_center, y_pos, enh_gene, fontsize=9, ha="center", va="center", weight="bold", color="black")
 
         max_y = max([pos[2] for pos in y_positions.values()]) if y_positions else 0
         ax.set_ylim(-0.5, max_y + 1.5)
-        ax.set_ylabel("Enhancers", fontsize=10)
+        ax.set_ylabel("Enhancers", fontsize=24, rotation=0, ha="left", va="center")
+        ax.yaxis.set_label_coords(-0.25, 0.5)
         ax.set_yticks([])
         style_track_axis(ax, show_grid=False)
         track_idx += 1
@@ -491,71 +550,115 @@ def plot_genomic_region(
         # PhyloP should span full input region (like attributions)
         ax.fill_between(input_bin_centers, 0, phylop_scores, color="green", alpha=0.5, linewidth=0)
         ax.plot(input_bin_centers, phylop_scores, color="darkgreen", linewidth=0.5, alpha=0.8)
-        ax.set_ylabel("PhyloP\nConservation", fontsize=10)
-        ax.set_xlim(start, end)  # Explicit xlim
+        ax.set_ylabel("PhyloP\nConservation", fontsize=24, rotation=0, ha="left", va="center")
+        ax.yaxis.set_label_coords(-0.25, 0.5)
+        ax.set_xlim(display_start, display_end)  # Explicit xlim
         ax.axhline(y=0, color="gray", linestyle="--", linewidth=0.5, alpha=0.5)
         style_track_axis(ax)
         track_idx += 1
 
     # Set x-axis label on bottom track
-    axes[-1].set_xlabel(f"{chrom} Position (bp)", fontsize=11)
-    axes[-1].set_xlim(start, end)
+    axes[-1].set_xlabel(f"{chrom} Position (bp)", fontsize=20)
+    axes[-1].tick_params(axis="x", labelsize=18)
+    axes[-1].set_xlim(display_start, display_end)
+
+    # Format x-axis tick labels with M/k suffixes instead of scientific notation
+    from matplotlib.ticker import FuncFormatter
+
+    def format_tick(x, pos):
+        if x >= 1_000_000:
+            return f"{x / 1_000_000:.2f}M".rstrip("0").rstrip(".")
+        elif x >= 1_000:
+            return f"{x / 1_000:.1f}k".rstrip("0").rstrip(".")
+        else:
+            return f"{int(x)}"
+
+    axes[-1].xaxis.set_major_formatter(FuncFormatter(format_tick))
 
     # Add main title
-    region_str = f"{chrom}:{start:,}-{end:,}"
-    central_str = f"Model output region: {pred_start:,}-{pred_end:,}"
+    def format_coord(pos):
+        """Format genomic coordinate with 'k' suffix for thousands."""
+        if pos >= 1_000_000:
+            return f"{pos / 1_000_000:.2f}M".rstrip("0").rstrip(".")
+        elif pos >= 1_000:
+            return f"{pos / 1_000:.1f}k".rstrip("0").rstrip(".")
+        else:
+            return str(int(pos))
+
+    show_input = viz_cfg.get("show_input_region", True)
+    plot_start_override = viz_cfg.get("plot_start", None)
+    plot_end_override = viz_cfg.get("plot_end", None)
+
+    if show_input:
+        input_region_str = f"Input region: {chrom}:{format_coord(start)}-{format_coord(end)}"
+    output_region_str = f"Output region: {chrom}:{format_coord(pred_start)}-{format_coord(pred_end)}"
+
+    # If custom plot region is specified, show it
+    if plot_start_override is not None or plot_end_override is not None:
+        plot_region_str = f"Plot region: {chrom}:{format_coord(display_start)}-{format_coord(display_end)}"
 
     if cell_type:
-        title = f"Genomic Region Analysis: {region_str} | Cell Type: {cell_type}\n{central_str}"
+        # Auto-pluralize cell type name if not already plural
+        if not cell_type.endswith("s"):
+            title = f"{cell_type}s"
+        else:
+            title = cell_type
     else:
-        title = f"Genomic Region Analysis: {region_str}\n{central_str}"
+        if plot_start_override is not None or plot_end_override is not None:
+            # Show custom plot region
+            title = plot_region_str
+        elif show_input:
+            title = f"{input_region_str}\n{output_region_str}"
+        else:
+            title = output_region_str
 
-    fig.suptitle(title, fontsize=14, y=0.995, weight="bold")
+    fig.suptitle(title, fontsize=28, y=0.995, weight="bold")
 
     plt.tight_layout()
 
     # Add continuous vertical lines across all panels to indicate model prediction region
     # These are drawn after tight_layout to span the full figure height
+    # Skip if custom plot region is specified
+    if viz_cfg.get("show_flanking_grey", True) and plot_start_override is None and plot_end_override is None:
+        # Convert genomic positions to figure coordinates
+        # Use the bottom axis to convert x position, then span full figure height
+        x_pred_start_data = pred_start
+        x_pred_end_data = pred_end
 
-    # Convert genomic positions to figure coordinates
-    # Use the bottom axis to convert x position, then span full figure height
-    x_pred_start_data = pred_start
-    x_pred_end_data = pred_end
+        # Transform from data coordinates to figure coordinates
+        # For x: use data coordinates from axes[0]
+        # For y: span from 0 to 1 in figure coordinates
+        trans_x_data_to_fig = axes[0].transData.transform
+        trans_fig = fig.transFigure.inverted().transform
 
-    # Transform from data coordinates to figure coordinates
-    # For x: use data coordinates from axes[0]
-    # For y: span from 0 to 1 in figure coordinates
-    trans_x_data_to_fig = axes[0].transData.transform
-    trans_fig = fig.transFigure.inverted().transform
+        # Get x position in figure coordinates
+        x_start_fig = trans_fig(trans_x_data_to_fig([[x_pred_start_data, 0]]))[0][0]
+        x_end_fig = trans_fig(trans_x_data_to_fig([[x_pred_end_data, 0]]))[0][0]
 
-    # Get x position in figure coordinates
-    x_start_fig = trans_fig(trans_x_data_to_fig([[x_pred_start_data, 0]]))[0][0]
-    x_end_fig = trans_fig(trans_x_data_to_fig([[x_pred_end_data, 0]]))[0][0]
+        # Draw lines spanning full figure height
+        line1 = Line2D(
+            [x_start_fig, x_start_fig],
+            [0.05, 0.92],
+            transform=fig.transFigure,
+            color="black",
+            linestyle="--",
+            linewidth=1.5,
+            alpha=0.6,
+            zorder=10,
+        )
+        line2 = Line2D(
+            [x_end_fig, x_end_fig],
+            [0.05, 0.92],
+            transform=fig.transFigure,
+            color="black",
+            linestyle="--",
+            linewidth=1.5,
+            alpha=0.6,
+            zorder=10,
+        )
 
-    # Draw lines spanning full figure height
-    line1 = Line2D(
-        [x_start_fig, x_start_fig],
-        [0.05, 0.92],
-        transform=fig.transFigure,
-        color="black",
-        linestyle="--",
-        linewidth=1.5,
-        alpha=0.6,
-        zorder=10,
-    )
-    line2 = Line2D(
-        [x_end_fig, x_end_fig],
-        [0.05, 0.92],
-        transform=fig.transFigure,
-        color="black",
-        linestyle="--",
-        linewidth=1.5,
-        alpha=0.6,
-        zorder=10,
-    )
-
-    fig.add_artist(line1)
-    fig.add_artist(line2)
+        fig.add_artist(line1)
+        fig.add_artist(line2)
 
     # Save figure
     output_path = output_dir / viz_cfg.output_file
@@ -581,9 +684,11 @@ def plot_variant_effect(
     phylop_scores: np.ndarray | None = None,
     ccre_tracks: list | None = None,
     enhancers: list | None = None,
-    figsize_width: int = 12,
-    figsize_per_track: float = 1.4,
+    figsize_width: float = 11.2,
+    figsize_per_track: float = 2.25,
     dpi: int = 150,
+    plot_start: int | None = None,
+    plot_end: int | None = None,
 ) -> plt.Figure:
     """Create a multi-panel variant effect plot with WT and ALT prediction tracks.
 
@@ -631,6 +736,10 @@ def plot_variant_effect(
         Height in inches per track row.
     dpi
         Figure DPI.
+    plot_start, plot_end
+        Optional custom plot region (genomic coordinates). If specified, zooms
+        the x-axis to this subset of the sequence window. When ``None``, shows
+        the full window.
 
     Returns
     -------
@@ -641,6 +750,13 @@ def plot_variant_effect(
     bin_centers = window_start + (np.arange(n_bins) + 0.5) * bin_size
     var_genomic = window_start + var_pos  # genomic coordinate of variant
     _model_bin_size = model_bin_size if model_bin_size is not None else bin_size
+
+    # Y-axis label positioning (horizontal labels on left side)
+    ylabel_x_coord = -0.48
+
+    # Determine x-axis display range: custom region or full window
+    display_start = plot_start if plot_start is not None else window_start
+    display_end = plot_end if plot_end is not None else window_end
 
     # Build track list
     tracks: list[str] = ["wt", "alt", "delta"]
@@ -672,13 +788,15 @@ def plot_variant_effect(
         if track_name == "wt":
             ax.fill_between(bin_centers, 0, wt_bins, color="steelblue", alpha=0.75, linewidth=0)
             ax.plot(bin_centers, wt_bins, color="steelblue", linewidth=0.6)
-            ax.set_ylabel(f"WT (ref {ref_base})", fontsize=9)
+            ax.set_ylabel(f"WT (ref {ref_base})", fontsize=24, rotation=0, ha="left", va="center")
+            ax.yaxis.set_label_coords(ylabel_x_coord, 0.5)
             ax.set_ylim(0, y_max)
 
         elif track_name == "alt":
             ax.fill_between(bin_centers, 0, alt_bins, color="firebrick", alpha=0.75, linewidth=0)
             ax.plot(bin_centers, alt_bins, color="firebrick", linewidth=0.6)
-            ax.set_ylabel(f"ALT ({alt_allele})", fontsize=9)
+            ax.set_ylabel(f"ALT ({alt_allele})", fontsize=24, rotation=0, ha="left", va="center")
+            ax.yaxis.set_label_coords(ylabel_x_coord, 0.5)
             ax.set_ylim(0, y_max)
 
         elif track_name == "delta":
@@ -703,26 +821,28 @@ def plot_variant_effect(
                 label="ALT < WT",
             )
             ax.axhline(0, color="black", linewidth=0.5)
-            ax.set_ylabel("Δ (ALT−WT)", fontsize=9)
-            ax.legend(fontsize=7, frameon=False, loc="upper right")
+            ax.set_ylabel("Δ (ALT−WT)", fontsize=24, rotation=0, ha="left", va="center")
+            ax.yaxis.set_label_coords(ylabel_x_coord, 0.5)
+            ax.legend(fontsize=10, frameon=False, loc="upper right")
 
         elif track_name == "genes":
-            _draw_gene_track(ax, genes, window_start, window_end)
+            _draw_gene_track(ax, genes, display_start, display_end)
 
         elif track_name == "phylop":
             input_bin_centers = window_start + (np.arange(len(phylop_scores)) + 0.5) * _model_bin_size
             ax.fill_between(input_bin_centers, 0, phylop_scores, color="green", alpha=0.5, linewidth=0)
             ax.plot(input_bin_centers, phylop_scores, color="darkgreen", linewidth=0.4, alpha=0.8)
             ax.axhline(0, color="gray", linestyle="--", linewidth=0.5, alpha=0.5)
-            ax.set_ylabel("PhyloP", fontsize=9)
+            ax.set_ylabel("PhyloP", fontsize=24, rotation=0, ha="left", va="center")
+            ax.yaxis.set_label_coords(ylabel_x_coord, 0.5)
 
         elif track_name.startswith("ccres_"):
             idx = int(track_name.split("_")[1])
             label, elems = ccre_tracks[idx]
-            _draw_ccre_track(ax, elems, window_start, window_end, label)
+            _draw_ccre_track(ax, elems, display_start, display_end, label)
 
         elif track_name == "enhancers":
-            _draw_enhancer_track(ax, enhancers, window_start, window_end)
+            _draw_enhancer_track(ax, enhancers, display_start, display_end)
 
         # Draw a bold red tick mark on the three signal tracks only
         if track_name in ("wt", "alt", "delta"):
@@ -744,22 +864,58 @@ def plot_variant_effect(
                     f"{var_genomic:,}",
                     transform=trans,
                     color="firebrick",
-                    fontsize=7,
+                    fontsize=12,
                     fontweight="bold",
                     ha="center",
                     va="top",
                     clip_on=False,
                 )
 
-        ax.set_xlim(window_start, window_end)
+        ax.set_xlim(display_start, display_end)
         style_track_axis(
             ax, show_grid=(track_name not in ("genes", "enhancers") and not track_name.startswith("ccres_"))
         )
 
-    axes[-1].set_xlabel(f"{chrom} position (bp)", fontsize=10)
+    axes[-1].set_xlabel(f"{chrom} position (bp)", fontsize=20)
+    axes[-1].tick_params(axis="x", labelsize=18)
+
+    # Reduce tick density for cleaner appearance
+    from matplotlib.ticker import FuncFormatter, MaxNLocator
+
+    axes[-1].xaxis.set_major_locator(MaxNLocator(nbins=3, prune="both"))
+
+    # Format x-axis tick labels with M/k suffixes and 3 significant figures
+    def format_coord(x, pos):
+        if x >= 1_000_000:
+            # Format with M suffix, 3 significant figures
+            val = x / 1_000_000
+            if val >= 100:
+                return f"{val:.0f}M"  # e.g., 123M
+            elif val >= 10:
+                return f"{val:.1f}M"  # e.g., 12.3M
+            else:
+                return f"{val:.2f}M"  # e.g., 2.30M
+        elif x >= 1_000:
+            # Format with k suffix, 3 significant figures
+            val = x / 1_000
+            if val >= 100:
+                return f"{val:.0f}k"  # e.g., 123k
+            elif val >= 10:
+                return f"{val:.1f}k"  # e.g., 12.3k
+            else:
+                return f"{val:.2f}k"  # e.g., 2.30k
+        else:
+            return f"{int(x)}"
+
+    axes[-1].xaxis.set_major_formatter(FuncFormatter(format_coord))
+
+    # Use manual layout instead of tight_layout for better control
+    # Left margin accommodates horizontal y-axis labels
+    fig.subplots_adjust(left=0.25, right=0.95, top=0.85, bottom=0.08, hspace=0.3)
+
     if title:
-        fig.suptitle(title, fontsize=10, y=1.0)
-    fig.tight_layout()
+        fig.suptitle(title, fontsize=24, weight="bold", linespacing=1.3)
+
     return fig
 
 
@@ -769,22 +925,38 @@ def plot_variant_effect(
 
 
 def _draw_gene_track(ax: plt.Axes, genes: list, start: int, end: int) -> None:
-    exon_height = 0.6
+    exon_height = 1.0
     arrow_width = (end - start) * 0.01
+    display_width = end - start
+    label_margin = display_width * 0.10
+    vertical_spacing = 4.0
     y_positions: dict = {}
 
     for gene in genes:
+        # Skip genes that don't overlap with display region
+        if gene["end"] < start or gene["start"] > end:
+            continue
+
         gene_start = max(gene["start"], start)
         gene_end = min(gene["end"], end)
         gene_name = gene["gene_name"]
         strand = gene["strand"]
         exons = gene.get("exons", [])
 
-        y_pos = 0
+        base_y = 1.5
+        y_pos = base_y
         while True:
-            if not any(py == y_pos and not (gene_end < ps or gene_start > pe) for ps, pe, py in y_positions.values()):
+            overlaps = False
+            for placed_start, placed_end, placed_y in y_positions.values():
+                if abs(placed_y - y_pos) < vertical_spacing:
+                    gene_start_with_margin = gene_start - label_margin
+                    gene_end_with_margin = gene_end + label_margin
+                    if not (gene_end_with_margin < placed_start or gene_start_with_margin > placed_end):
+                        overlaps = True
+                        break
+            if not overlaps:
                 break
-            y_pos += 1
+            y_pos += vertical_spacing
         y_positions[gene_name] = (gene_start, gene_end, y_pos)
 
         color = "darkgreen" if strand == "+" else "darkred"
@@ -808,13 +980,13 @@ def _draw_gene_track(ax: plt.Axes, genes: list, start: int, end: int) -> None:
 
         ax.text(
             (gene_start + gene_end) / 2,
-            y_pos + exon_height,
+            y_pos + exon_height + 0.3,
             gene_name[:20],
-            fontsize=7,
+            fontsize=16,
             ha="center",
             va="bottom",
             weight="bold",
-            bbox={"boxstyle": "round,pad=0.2", "facecolor": "white", "alpha": 0.7, "edgecolor": "none"},
+            bbox={"boxstyle": "round,pad=0.3", "facecolor": "white", "alpha": 1.0, "edgecolor": "none"},
         )
 
         for i in range(5):
@@ -828,9 +1000,15 @@ def _draw_gene_track(ax: plt.Axes, genes: list, start: int, end: int) -> None:
                     zorder=3,
                 )
 
-    max_y = max((p[2] for p in y_positions.values()), default=0)
-    ax.set_ylim(-0.5, max_y + 2)
-    ax.set_ylabel("Genes", fontsize=9)
+    max_y = max((p[2] for p in y_positions.values()), default=1.5)
+    min_y = min((p[2] for p in y_positions.values()), default=1.5)
+    bottom_of_genes = min_y - 0.5
+    top_of_labels = max_y + 1.0 + 0.3
+    total_content_height = top_of_labels - bottom_of_genes
+    padding = total_content_height * 0.15
+    ax.set_ylim(bottom_of_genes - padding, top_of_labels + padding)
+    ax.set_ylabel("Genes", fontsize=24, rotation=0, ha="left", va="center")
+    ax.yaxis.set_label_coords(-0.48, 0.5)
     ax.set_yticks([])
 
 
@@ -854,9 +1032,10 @@ def _draw_ccre_track(ax: plt.Axes, elements: list, start: int, end: int, label: 
         )
     seen = {c["primary_type"] for c in elements}
     handles = [mpatches.Patch(facecolor=CCRE_COLORS.get(t, CCRE_DEFAULT_COLOR), label=t) for t in sorted(seen)]
-    ax.legend(handles=handles, fontsize=7, loc="upper right", ncol=3, framealpha=0.8, edgecolor="none")
+    ax.legend(handles=handles, fontsize=10, loc="upper right", ncol=3, framealpha=0.8, edgecolor="none")
     ax.set_ylim(0, 1.5)
-    ax.set_ylabel(label, fontsize=9)
+    ax.set_ylabel(label, fontsize=24, rotation=0, ha="left", va="center")
+    ax.yaxis.set_label_coords(-0.48, 0.5)
     ax.set_yticks([])
 
 
@@ -885,7 +1064,7 @@ def _draw_enhancer_track(ax: plt.Axes, enhancers: list, start: int, end: int) ->
             (es + ee) / 2,
             y_pos,
             enh.get("gene", ""),
-            fontsize=6,
+            fontsize=9,
             ha="center",
             va="center",
             weight="bold",
@@ -893,5 +1072,6 @@ def _draw_enhancer_track(ax: plt.Axes, enhancers: list, start: int, end: int) ->
         )
     max_y = max((p[2] for p in y_positions.values()), default=0)
     ax.set_ylim(-0.5, max_y + 1.5)
-    ax.set_ylabel("Enhancers", fontsize=9)
+    ax.set_ylabel("Enhancers", fontsize=24, rotation=0, ha="left", va="center")
+    ax.yaxis.set_label_coords(-0.48, 0.5)
     ax.set_yticks([])
