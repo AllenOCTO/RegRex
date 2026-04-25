@@ -111,6 +111,7 @@ genomic_region:
   # Annotation files (all optional)
   fasta_file: /home/aland/genome/hg38.fa
   bigwig_file: /data/aland/L1_overall/CD8__T__cell__All_Coverage.bw
+  cell_type_name: null
   gtf_file: /home/aland/genome/hg38.ncbiRefSeq.gtf.gz
   enhancer_file: /home/aland/ActivePromoterEnhancerLinks_hg38.tsv
   phylop_file: /data/aland/phylop/241-mammalian-2020v2.bigWig
@@ -120,8 +121,8 @@ genomic_region:
   visualization:
     output_file: genomic_region_plot.png
     dpi: 150
-    figsize_width: 16
-    figsize_per_track: 1.5
+    figsize_width: 11.2
+    figsize_per_track: 2.25
     show_target: true
     show_prediction: true
     show_attribution: true
@@ -129,9 +130,15 @@ genomic_region:
     show_phylop: true
     show_enhancers: true
     show_ccres: true
+    show_input_region: true
+    show_flanking_grey: true
+    # Optional: specify custom plot region (subset of predicted region)
+    # If specified, these override show_flanking_grey and show_input_region
+    plot_start: null  # e.g., 116700000 (if null, uses show_flanking_grey logic)
+    plot_end: null    # e.g., 116800000 (if null, uses show_flanking_grey logic)
     gene_track:
       show_gene_names: true
-      font_size: 8
+      font_size: 16
       max_gene_name_length: 20
     attribution_track:
       plot_type: line
@@ -144,7 +151,7 @@ genomic_region:
 variant_effects:
   gwas_file: ???                         # path to GWAS Catalog TSV (required)
   fasta_file: /home/aland/genome/hg38.fa # reference genome FASTA
-  target_idx: 0                          # track index (int) or list of ints
+  target_idx: null                       # track index (int), list of ints, or null for all tracks
   batch_size: 8                          # variants per forward-pass batch (increase for faster processing, decrease if OOM)
   max_variants: null                     # cap number of variants (null = all)
   output_file: variant_effects.tsv       # output filename (written to Hydra run dir)
@@ -161,6 +168,10 @@ variant_effects:
   enhancer_file: null                    # enhancer TSV
   ccre_file: null                        # cCRE BED (all)
   ccre_file_immune: null                 # cCRE BED (immune B/T)
+  # Optional: specify custom plot region (subset of sequence window)
+  plot_start: null                       # e.g., 2301000 (if null, uses full sequence window)
+  plot_end: null                         # e.g., 2303000 (if null, uses full sequence window)
+  figsize_width: null                    # figure width in inches (if null, auto-scales based on plot region)
 
   # --- Multi-track prioritization (only used when target_idx is a list) ---
   # Per-variant analysis: rank each variant across all specified cell types/tracks
