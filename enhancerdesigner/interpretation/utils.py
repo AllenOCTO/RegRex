@@ -1,12 +1,85 @@
 """Shared utilities for the interpretation module."""
 
+from collections.abc import Iterator
+
 import torch
+from tqdm import tqdm
 
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
 
 logger = setup_logger(__name__)
+
+
+def _batch_iterator(
+    total: int,
+    batch_size: int,
+    desc: str | None = None,
+) -> Iterator[tuple[int, int]]:
+    """Yield (start, end) batch indices for processing data in chunks.
+
+    Parameters
+    ----------
+    total
+        Total number of items to batch.
+    batch_size
+        Maximum batch size.
+    desc
+        Optional description for progress bar. If provided, wraps iterator in tqdm.
+
+    Yields
+    ------
+    Tuples of (start_index, end_index) for each batch.
+    """
+    n_batches = (total + batch_size - 1) // batch_size
+    iterator = range(0, total, batch_size)
+    if desc:
+        iterator = tqdm(iterator, total=n_batches, desc=desc, unit="batch")
+    for start in iterator:
+        yield start, min(start + batch_size, total)
+
+
+def _batched_forward_with_device_transfer(
+    sequences: torch.Tensor,
+    model: BaseModel,
+    species: str | None,
+    batch_size: int,
+    model_device: torch.device,
+    desc: str | None = None,
+) -> Iterator[torch.Tensor]:
+    """Batch sequences, transfer to device, one-hot encode, and yield forward outputs.
+
+    This handles the common pattern of:
+    1. Batching integer-encoded sequences (kept on CPU to avoid OOM)
+    2. Transferring each batch to model device
+    3. One-hot encoding
+    4. Running forward pass
+    5. Yielding the output
+
+    Parameters
+    ----------
+    sequences
+        Integer-encoded sequences ``(N, L)`` on CPU.
+    model
+        Model to run forward on.
+    species
+        Species head for multi-species models.
+    batch_size
+        Batch size for processing.
+    model_device
+        Device where model resides.
+    desc
+        Optional progress bar description.
+
+    Yields
+    ------
+    Output tensors from model forward pass, one per batch.
+    """
+    for start, end in _batch_iterator(sequences.shape[0], batch_size, desc):
+        batch = prepare_onehot(sequences[start:end].to(model_device), model).detach()
+        with torch.no_grad():
+            yield model.forward_onehot(batch, species=species)
 
 
 def prepare_onehot(
@@ -144,8 +217,7 @@ def _batched_gradients(
     """
     all_grads = []
 
-    for start in range(0, inputs.shape[0], batch_size):
-        end = min(start + batch_size, inputs.shape[0])
+    for start, end in _batch_iterator(inputs.shape[0], batch_size):
         chunk = inputs[start:end].detach().clone().requires_grad_(True)
         out = model.forward_onehot(chunk, species=species)
         scalar = reduce_output(out, tidx, reduce_bins)
@@ -170,8 +242,7 @@ def _batched_forward(
     """
     all_preds: dict[int | None, list[torch.Tensor]] = {tidx: [] for tidx in target_indices}
 
-    for start in range(0, inputs.shape[0], batch_size):
-        end = min(start + batch_size, inputs.shape[0])
+    for start, end in _batch_iterator(inputs.shape[0], batch_size):
         chunk = inputs[start:end]
         out = model.forward_onehot(chunk, species=species)
         for tidx in target_indices:

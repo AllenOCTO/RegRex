@@ -38,6 +38,7 @@ import seaborn as sns
 import torch
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
+from tqdm import tqdm
 
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
@@ -79,6 +80,7 @@ def load_sequences_from_tabular(cfg_data: DictConfig) -> pd.DataFrame:
         raise ValueError(f"Column {seq_col!r} not found in {cfg_data.file_path}. Available columns: {list(df.columns)}")
 
     df = df.dropna(subset=[seq_col]).reset_index(drop=True)
+
     logger.info(f"Loaded {len(df)} sequences from {cfg_data.file_path}")
     return df
 
@@ -102,7 +104,7 @@ def encode_and_pad(sequences: list[str], target_length: int) -> torch.Tensor:
     Integer-encoded tensor of shape ``(N, target_length)``.
     """
     encoded = []
-    for seq in sequences:
+    for seq in tqdm(sequences, desc="Encoding", unit="seq"):
         idx = seq_to_indices(seq)
         seq_len = len(idx)
         if seq_len >= target_length:
@@ -168,7 +170,7 @@ def run_embeddings(
     else:
         embeddings = extract_layer_embeddings(
             model,
-            sequences.to(device),
+            sequences,  # keep on CPU; extract_layer_embeddings moves batches to device
             layer_name=emb_cfg.layer,
             species=default_species,
             batch_size=emb_cfg.batch_size,
@@ -226,7 +228,7 @@ def _extract_per_species(
         logger.info(f"  {species_val}: {len(species_seqs)} sequences")
         emb = extract_layer_embeddings(
             model,
-            species_seqs.to(device),
+            species_seqs,  # keep on CPU; extract_layer_embeddings moves batches to device
             layer_name=emb_cfg.layer,
             species=species_val,
             batch_size=emb_cfg.batch_size,
@@ -322,7 +324,7 @@ def run_contributions(
     seq_col = cfg.data.sequence_column
     input_len = sequences.shape[1]
 
-    for i in range(n):
+    for i in tqdm(range(n), desc="Contributions", unit="seq"):
         row = meta.iloc[i]
         species = row[species_col] if species_col and species_col in meta.columns else default_species
         seq_tensor = sequences[i : i + 1].to(device)
