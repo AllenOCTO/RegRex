@@ -3,12 +3,14 @@
 import pytest
 import torch
 
+from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.interpretation import (
     contribution_scores,
     in_silico_mutagenesis,
     integrated_gradients,
     saliency_map,
 )
+from enhancerdesigner.utils.sequence_encoding import indices_to_seq
 from tests.interpretation.conftest import ConvScalarModel, LinearScalarModel, MultiSpeciesModel
 
 SEQ_LEN = 64
@@ -31,9 +33,11 @@ def conv_model():
 
 
 @pytest.fixture()
-def sequences():
-    """Random integer-encoded sequences (B, L)."""
-    return torch.randint(0, 4, (BATCH, SEQ_LEN))
+def sequences(linear_model):
+    """Random SequenceData (B sequences of length SEQ_LEN), bound to ``linear_model``."""
+    raw = torch.randint(0, 4, (BATCH, SEQ_LEN))
+    seqs = [indices_to_seq(raw[i].numpy()) for i in range(BATCH)]
+    return SequenceData(seqs, model=linear_model)
 
 
 # ── saliency_map ──────────────────────────────────────────────────────────
@@ -121,9 +125,8 @@ class TestIntegratedGradients:
         ∫₀¹ ∇f(0 + α·x) dα = ∇f = 1 everywhere.
         IG = (x - 0) · 1 = x, i.e. the one-hot encoding.
         """
-        from enhancerdesigner.interpretation.utils import prepare_onehot
-
-        seq = torch.randint(0, 4, (1, SEQ_LEN))
+        seq_tensor = torch.randint(0, 4, (1, SEQ_LEN))
+        seq = SequenceData([indices_to_seq(seq_tensor[0].numpy())], model=linear_model)
         scores = integrated_gradients(
             linear_model,
             seq,
@@ -131,7 +134,7 @@ class TestIntegratedGradients:
             baseline_type="zeros",
             num_steps=50,
         )
-        expected = prepare_onehot(seq, linear_model).detach()  # (1, L, 4)
+        expected = seq.prepare_onehot().detach()  # (1, L, 4)
         # scores shape: (1, 1, L, 4)
         torch.testing.assert_close(scores[0, 0], expected[0], atol=1e-4, rtol=1e-4)
 
@@ -151,7 +154,7 @@ class TestISM:
     def test_identity_mutation_is_zero(self, conv_model):
         """Mutating to the same base should give ~0 score at that position."""
         # Single A-only sequence
-        seq = torch.zeros(1, SEQ_LEN, dtype=torch.long)  # all A's
+        seq = SequenceData("A" * SEQ_LEN, model=conv_model)
         scores = in_silico_mutagenesis(conv_model, seq, target_idx=0)
         # At every position, mutating A→A (base index 0) should yield ~0
         assert scores[0, 0, :, 0].abs().max() < 1e-5
@@ -236,8 +239,10 @@ class TestMultiSpeciesValidation:
         return m
 
     @pytest.fixture()
-    def sequences(self):
-        return torch.randint(0, 4, (BATCH, SEQ_LEN))
+    def sequences(self, multi_model):
+        raw = torch.randint(0, 4, (BATCH, SEQ_LEN))
+        seqs = [indices_to_seq(raw[i].numpy()) for i in range(BATCH)]
+        return SequenceData(seqs, model=multi_model)
 
     def test_valid_human_track(self, multi_model, sequences):
         """Human head has 5 tracks, idx=4 should be valid."""

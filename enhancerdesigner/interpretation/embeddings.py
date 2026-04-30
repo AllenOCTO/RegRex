@@ -9,7 +9,6 @@ from __future__ import annotations
 import torch
 
 from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.interpretation.utils import prepare_onehot
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 
@@ -18,7 +17,7 @@ logger = setup_logger(__name__)
 
 def extract_layer_embeddings(
     model: BaseModel,
-    x: BaseSequenceData | torch.Tensor,
+    x: BaseSequenceData,
     layer_name: str,
     species: str | None = None,
     batch_size: int = 8,
@@ -26,12 +25,18 @@ def extract_layer_embeddings(
 ) -> torch.Tensor:
     """Extract activations from a named layer for all input sequences.
 
+    Sequences are processed in batches that are streamed to the model's
+    device one at a time via
+    :meth:`~enhancerdesigner.data.base.BaseSequenceData.iter_onehot_batches`,
+    and captured activations are moved back to CPU after each batch to
+    bound GPU memory usage.
+
     Parameters
     ----------
     model
         Any model implementing :class:`BaseModel`.
     x
-        Integer-encoded sequences ``(B, L)`` or a :class:`BaseSequenceData`.
+        A :class:`~enhancerdesigner.data.base.BaseSequenceData` instance.
     layer_name
         Fully-qualified name of the submodule to hook (as returned by
         :meth:`BaseModel.list_layers`).
@@ -48,8 +53,8 @@ def extract_layer_embeddings(
 
     Returns
     -------
-    Concatenated activations from the requested layer, shape
-    ``(B, ...)`` where the trailing dimensions depend on the layer.
+    Concatenated activations on CPU, shape ``(B, ...)`` where the
+    trailing dimensions depend on the layer.
 
     Raises
     ------
@@ -68,10 +73,6 @@ def extract_layer_embeddings(
 
     target_module = module_dict[layer_name]
 
-    x_onehot = prepare_onehot(x, model).detach()  # (B, input_length, 4)
-    B = x_onehot.shape[0]
-
-    model.eval()
     results: list[torch.Tensor] = []
     captured: list[torch.Tensor] = []
 
@@ -94,28 +95,40 @@ def extract_layer_embeddings(
             )
         captured.append(selected.detach())
 
-    for start in range(0, B, batch_size):
-        end = min(start + batch_size, B)
-        batch = x_onehot[start:end]
-
-        captured.clear()
-        handle = target_module.register_forward_hook(_hook_fn)
-        try:
+    # Save and restore training state so this function does not silently
+    # mutate caller-visible model state.
+    was_training = model.training
+    model.eval()
+    handle = target_module.register_forward_hook(_hook_fn)
+    try:
+        for _start, _end, batch in x.iter_onehot_batches(batch_size, desc="Embeddings"):
+            captured.clear()
             with torch.no_grad():
                 model.forward_onehot(batch, species=species)
-        finally:
-            handle.remove()
 
-        if not captured:
-            raise RuntimeError(
-                f"Hook on {layer_name!r} was not triggered. The layer may not be on the forward path for this input."
-            )
-        if len(captured) > 1:
-            logger.warning(
-                f"Hook on {layer_name!r} fired {len(captured)} times in a "
-                "single forward pass (module may be reused). Using the "
-                "last captured activation."
-            )
-        results.append(captured[-1])
+            if not captured:
+                raise RuntimeError(
+                    f"Hook on {layer_name!r} was not triggered. The layer may not be on the forward path for this input."
+                )
+            if len(captured) > 1:
+                logger.warning(
+                    f"Hook on {layer_name!r} fired {len(captured)} times in a "
+                    "single forward pass (module may be reused). Using the "
+                    "last captured activation."
+                )
+            results.append(captured[-1].cpu())
+            # Drop GPU references for this batch before the next forward
+            # pass allocates new activations.
+            captured.clear()
+            del batch
+    finally:
+        handle.remove()
+        if was_training:
+            model.train()
+        # Free the captured-list closure reference and reclaim any
+        # fragmented allocator blocks before returning to the caller.
+        captured.clear()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     return torch.cat(results, dim=0)

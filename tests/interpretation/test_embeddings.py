@@ -3,7 +3,9 @@
 import pytest
 import torch
 
+from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.interpretation import extract_layer_embeddings
+from enhancerdesigner.utils.sequence_encoding import indices_to_seq
 from tests.interpretation.conftest import ConvScalarModel, ReusedModuleModel, TupleLayerModel
 
 SEQ_LEN = 64
@@ -20,8 +22,10 @@ def conv_model():
 
 
 @pytest.fixture()
-def sequences():
-    return torch.randint(0, 4, (BATCH, SEQ_LEN))
+def sequences(conv_model):
+    raw = torch.randint(0, 4, (BATCH, SEQ_LEN))
+    seqs = [indices_to_seq(raw[i].numpy()) for i in range(BATCH)]
+    return SequenceData(seqs, model=conv_model)
 
 
 class TestListLayers:

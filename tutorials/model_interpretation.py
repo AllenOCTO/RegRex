@@ -44,7 +44,6 @@ from enhancerdesigner.interpretation import (
 from enhancerdesigner.models.enformer import EnformerWrapper
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import to_one_hot
-from enhancerdesigner.utils.sequence_utils import parse_region
 from enhancerdesigner.utils.visualize_contributions import plot_contribution_scores
 
 logger = setup_logger("enformer_interpretation")
@@ -103,11 +102,14 @@ GENOME_PATHS = {
 genomic_data = GenomicData(
     enhancers,
     genome_path=GENOME_PATHS,
-    target_length=INPUT_LENGTH,
+    model=model,
     assembly_column="Species",
 )
 
-sequences = genomic_data.integer_encoded  # (N, INPUT_LENGTH)
+# ``genomic_data`` now owns the encoded sequences, the model binding,
+# and per-region metadata.  Downstream code should slice it with
+# ``genomic_data[indices_or_mask]`` rather than manipulating the raw
+# integer tensor.
 meta = genomic_data.metadata_df
 
 # %% [markdown]
@@ -156,11 +158,13 @@ for species_assembly, species_name in ASSEMBLY_TO_SPECIES.items():
     mask = meta["Species"] == species_assembly
     if not mask.any():
         continue
-    species_seqs = sequences[mask.values]
-    logger.info(f"  {species_name}: {len(species_seqs)} sequences")
+    # Slice the GenomicData directly: returns a new GenomicData bound
+    # to the same model, with metadata preserved.
+    species_data = genomic_data[torch.from_numpy(mask.values)]
+    logger.info(f"  {species_name}: {len(species_data)} sequences")
     emb = extract_layer_embeddings(
         model,
-        species_seqs.to(DEVICE),
+        species_data,
         layer_name=EMBED_LAYER,
         species=species_name,
         batch_size=BATCH_SIZE,
@@ -176,6 +180,7 @@ for mask, emb in embeddings_list:
         emb = emb.mean(dim=1)
     all_embeddings[mask.values] = emb
 
+del embeddings_list
 logger.info(f"Embedding matrix: {all_embeddings.shape}")
 
 # %% [markdown]
@@ -241,6 +246,16 @@ plt.show()
 # few sequences.  Because enhancers are short (a few hundred bp) relative
 # to the full 196 608 bp input, we plot only the enhancer region.
 
+# %%
+# Round-trip the model through CPU to force PyTorch to release any
+# fragmented GPU allocations left over from embedding extraction.
+# Without this, the saliency forward pass below tends to OOM on
+# Enformer even at batch_size=1.
+if DEVICE == "cuda":
+    model.cpu()
+    torch.cuda.empty_cache()
+    model.to(DEVICE)
+
 # %% [markdown]
 # The `plot_contribution_scores` utility from the package supports two styles:
 #
@@ -248,49 +263,47 @@ plt.show()
 # - **`style="bar"`** — coloured bar chart (one bar per position)
 
 # %%
-# Pre-parse enhancer coordinates so we know which slice of the padded
-# input corresponds to the actual enhancer.
-contrib_meta = meta.head(N_CONTRIB_SEQUENCES).copy()
-contrib_seqs = sequences[: N_CONTRIB_SEQUENCES]
+# Subset the GenomicData to the first N sequences and use
+# ``crop_to_regions`` to compute the windows that re-centre each
+# enhancer within the padded input.  contribution_scores accepts the
+# data class directly and runs one batched pass per species.
+contrib_data = genomic_data[: N_CONTRIB_SEQUENCES]
+contrib_meta = contrib_data.metadata_df
+CROP_SIZE = 600  # fixed window around the enhancer centre
+crops = contrib_data.crop_to_regions(CROP_SIZE)
 
 logger.info(f"Computing contribution scores for {N_CONTRIB_SEQUENCES} sequences …")
 
-CROP_SIZE = 600  # fixed window around the enhancer centre
-all_scores_crop = []
-all_seq_crop = []
-
-for i in range(N_CONTRIB_SEQUENCES):
-    row = contrib_meta.iloc[i]
-    species_name = ASSEMBLY_TO_SPECIES[row["Species"]]
-    chrom, start, end = parse_region(row["Coordinates"])
-    enhancer_len = end - start
-
-    # Where the enhancer centre sits within the padded input
-    pad_total = INPUT_LENGTH - enhancer_len
-    left_pad = pad_total // 2
-    enhancer_centre = left_pad + enhancer_len // 2
-
-    # Fixed bp crop centred on the enhancer
-    crop_start = max(enhancer_centre - CROP_SIZE // 2, 0)
-    crop_end = min(crop_start + CROP_SIZE, INPUT_LENGTH)
-    crop_start = crop_end - CROP_SIZE
-
-    # Compute scores for this single sequence
-    seq_tensor = contrib_seqs[i : i + 1].to(DEVICE)
-    scores_tensor, onehot = contribution_scores(
+# Pre-compute per-species scores in a single batched call each.
+scores_by_idx: dict[int, np.ndarray] = {}
+for species_assembly, species_name in ASSEMBLY_TO_SPECIES.items():
+    mask = contrib_meta["Species"] == species_assembly
+    if not mask.any():
+        continue
+    sub_data = contrib_data[torch.from_numpy(mask.values)]
+    sub_scores, _ = contribution_scores(
         model,
-        seq_tensor,
+        sub_data,
         target_idx=None,
         method="saliency_map",
         species=species_name,
+        batch_size=1,  # Enformer is memory-hungry; batch one sequence at a time
     )
-    # scores_tensor: (1, C, L, 4) — C=1 for target_idx=None
-    scores_np = scores_tensor[0, 0].cpu().numpy()  # (L, 4)
-    seq_np = contrib_seqs[i].numpy()  # (L,)
+    # sub_scores: (n_sub, 1, L, 4) on CPU. Map back to global indices.
+    sub_scores_np = sub_scores[:, 0].numpy()  # (n_sub, L, 4)
+    for local_i, global_i in enumerate(np.where(mask.values)[0]):
+        scores_by_idx[int(global_i)] = sub_scores_np[local_i]
 
-    # Crop to the CROP_SIZE region around the enhancer
-    scores_crop = scores_np[crop_start:crop_end]
-    seq_crop = seq_np[crop_start:crop_end]
+all_scores_crop = []
+all_seq_crop = []
+seq_int_np = contrib_data.integer_encoded.numpy()  # (N, L)
+
+for i, (crop_start, crop_end) in enumerate(crops):
+    row = contrib_meta.iloc[i]
+    species_name = ASSEMBLY_TO_SPECIES[row["Species"]]
+
+    scores_crop = scores_by_idx[i][crop_start:crop_end]
+    seq_crop = seq_int_np[i, crop_start:crop_end]
 
     all_scores_crop.append(scores_crop)
     all_seq_crop.append(seq_crop)

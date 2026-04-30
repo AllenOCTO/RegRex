@@ -12,10 +12,10 @@ Example
 >>> gd = GenomicData(
 ...     regions=["chr1:1000-2000", "chr2:5000-5500"],
 ...     genome_path="/path/to/hg38.fa",
-...     target_length=196_608,
+...     model=my_model,
 ... )
->>> gd.integer_encoded.shape   # (2, 196_608)
->>> gd.one_hot.shape           # (2, 196_608, 4)
+>>> gd.integer_encoded.shape   # (2, my_model.input_length)
+>>> gd.one_hot.shape           # (2, my_model.input_length, 4)
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from enhancerdesigner.utils.sequence_utils import fetch_sequence, parse_region
 
 if TYPE_CHECKING:
     from enhancerdesigner.data.sequence_data import SequenceData
+    from enhancerdesigner.models.base import BaseModel
 
 logger = setup_logger(__name__)
 
@@ -108,6 +109,10 @@ class GenomicData(BaseSequenceData):
           *coord_column* containing region strings.  If
           *assembly_column* is provided, each row specifies which
           genome assembly to use.
+    model
+        :class:`~enhancerdesigner.models.base.BaseModel` this batch
+        will be fed to.  Bound at construction so downstream calls
+        do not need to re-pass it.  ``model.input_length`` defines the\n        fetch window length.
     genome_path
         Path to a genome FASTA file, **or** a dict mapping assembly
         names to FASTA paths (e.g.,
@@ -115,8 +120,6 @@ class GenomicData(BaseSequenceData):
         When *regions* is a DataFrame with an assembly column, a dict
         is expected; when *regions* is a string or list, a single path
         suffices.
-    target_length
-        Fetch this many bp of genomic context centred on each region.
     coord_column
         Column name in the DataFrame that contains the region strings.
         Ignored when *regions* is a string or list.
@@ -136,9 +139,9 @@ class GenomicData(BaseSequenceData):
     --------
     Single genome:
 
-    >>> gd = GenomicData("chr1:1000-2000", "/genomes/hg38.fa", target_length=1024)
+    >>> gd = GenomicData("chr1:1000-2000", "/genomes/hg38.fa", model=my_model)
     >>> gd.integer_encoded.shape
-    torch.Size([1, 1024])
+    torch.Size([1, my_model.input_length])
 
     Multi-genome with DataFrame:
 
@@ -150,7 +153,7 @@ class GenomicData(BaseSequenceData):
     >>> gd = GenomicData(
     ...     df,
     ...     {"hg38": "/genomes/hg38.fa", "mm10": "/genomes/mm10.fa"},
-    ...     target_length=196_608,
+    ...     model=my_model,
     ...     assembly_column="Species",
     ... )
     """
@@ -159,14 +162,11 @@ class GenomicData(BaseSequenceData):
         self,
         regions: str | list[str] | pd.DataFrame,
         genome_path: str | Path | dict[str, str | Path],
-        target_length: int,
+        model: BaseModel,
         coord_column: str = "Coordinates",
         assembly_column: str | None = None,
     ) -> None:
-        if not isinstance(target_length, int) or target_length <= 0:
-            raise ValueError(f"target_length must be a positive integer, got {target_length!r}.")
-
-        self._target_length = target_length
+        self._model = model
 
         # Normalise regions into a DataFrame
         if isinstance(regions, str):
@@ -205,21 +205,14 @@ class GenomicData(BaseSequenceData):
             for genome in genomes.values():
                 genome.close()
 
-        # Lazy caches
-        self._one_hot: torch.Tensor | None = None
-
     # ------------------------------------------------------------------ #
     # Public properties
     # ------------------------------------------------------------------ #
 
     @property
-    def metadata_df(self) -> pd.DataFrame:
-        """Per-sequence metadata from the input DataFrame.
-
-        Only rows for successfully fetched sequences are included.
-        The DataFrame is reset-indexed.
-        """
-        return self._metadata_df
+    def model(self) -> BaseModel:
+        """Model bound to this batch (set at construction)."""
+        return self._model
 
     @property
     def original_lengths(self) -> list[int]:
@@ -228,15 +221,48 @@ class GenomicData(BaseSequenceData):
 
     @property
     def target_length(self) -> int:
-        """Target length that all sequences are fetched to."""
-        return self._target_length
+        """Target length that all sequences are fetched to (``model.input_length``)."""
+        return int(self._model.input_length)
 
     def __len__(self) -> int:
         """Number of successfully fetched sequences."""
         return len(self._integer_encoded)
 
-    def __repr__(self) -> str:
-        return f"GenomicData(n={len(self)}, target_length={self._target_length})"
+    def __getitem__(self, key: int | slice | list[int] | torch.Tensor) -> GenomicData:
+        """Return a new ``GenomicData`` with the selected rows.
+
+        Slicing reuses the already-fetched integer tensor and metadata
+        rather than re-opening the FASTA, via
+        :meth:`_from_components`.
+        """
+        indices = self._normalize_index(key)
+        return GenomicData._from_components(
+            model=self._model,
+            integer_encoded=self._integer_encoded[indices].clone(),
+            metadata_df=self._metadata_df.iloc[indices].reset_index(drop=True).copy(),
+        )
+
+    @classmethod
+    def _from_components(
+        cls,
+        model: BaseModel,
+        integer_encoded: torch.Tensor,
+        metadata_df: pd.DataFrame,
+    ) -> GenomicData:
+        """Construct a :class:`GenomicData` from already-fetched components.
+
+        Bypasses FASTA fetching; used by :meth:`__getitem__` and any
+        future code path (e.g. deserialization) that already has the
+        encoded tensor and metadata in hand.
+
+        Centralising this avoids the fragility of ad-hoc
+        ``object.__new__`` calls scattered across the class.
+        """
+        instance = object.__new__(cls)
+        instance._model = model
+        instance._integer_encoded = integer_encoded
+        instance._metadata_df = metadata_df
+        return instance
 
     # ------------------------------------------------------------------ #
     # Encoded views
@@ -256,23 +282,42 @@ class GenomicData(BaseSequenceData):
         """Per-sequence metadata dictionaries.
 
         Each dict contains ``original_length``, ``target_length``,
-        ``chrom``, ``start``, ``end``, and any extra columns from the
-        input DataFrame.
+        ``left_pad``, ``right_pad``, ``chrom``, ``start``, ``end``, and
+        any extra columns from the input DataFrame.  Columns whose
+        names overlap with the reserved keys are skipped (with a
+        warning).
         """
-        reserved = {"_original_length", "_chrom", "_start", "_end"}
+        reserved = {
+            "original_length",
+            "target_length",
+            "left_pad",
+            "right_pad",
+            "chrom",
+            "start",
+            "end",
+            "_original_length",
+            "_chrom",
+            "_start",
+            "_end",
+        }
         result = []
+        tl = int(self._model.input_length)
         for i in range(len(self)):
             row = self._metadata_df.iloc[i]
+            orig = int(row["_original_length"])
+            pad_total = tl - orig
+            left_pad = max(pad_total // 2, 0)
+            right_pad = max(pad_total - left_pad, 0)
             entry: dict = {
-                "original_length": row["_original_length"],
-                "target_length": self._target_length,
+                "original_length": orig,
+                "target_length": tl,
+                "left_pad": left_pad,
+                "right_pad": right_pad,
                 "chrom": row["_chrom"],
                 "start": row["_start"],
                 "end": row["_end"],
             }
-            for key, val in row.to_dict().items():
-                if key not in reserved:
-                    entry[key] = val
+            self._merge_extra_metadata(entry, i, reserved)
             result.append(entry)
         return result
 
@@ -290,7 +335,7 @@ class GenomicData(BaseSequenceData):
 
         return SequenceData(
             raw_seqs,
-            target_length=self._target_length,
+            model=self._model,
             metadata_df=self._metadata_df,
         )
 
@@ -316,15 +361,16 @@ class GenomicData(BaseSequenceData):
         if indices is None:
             indices = list(range(len(self)))
 
+        tl = int(self._model.input_length)
         crops: list[tuple[int, int]] = []
         for i in indices:
             original_length = self._metadata_df.iloc[i]["_original_length"]
-            pad_total = self._target_length - original_length
+            pad_total = tl - original_length
             left_pad = pad_total // 2
             centre = left_pad + original_length // 2
 
             crop_start = max(centre - crop_size // 2, 0)
-            crop_end = min(crop_start + crop_size, self._target_length)
+            crop_end = min(crop_start + crop_size, tl)
             crop_start = crop_end - crop_size
             crops.append((crop_start, crop_end))
         return crops
@@ -351,6 +397,7 @@ class GenomicData(BaseSequenceData):
         starts: list[int] = []
         ends: list[int] = []
         original_lengths: list[int] = []
+        target_length = int(self._model.input_length)
 
         for i in range(len(df)):
             row = df.iloc[i]
@@ -383,20 +430,18 @@ class GenomicData(BaseSequenceData):
                 continue
 
             region_length = end - start
-            if region_length > self._target_length:
-                logger.warning(
-                    f"Skipping row {i}: region length {region_length} exceeds target_length {self._target_length}"
-                )
+            if region_length > target_length:
+                logger.warning(f"Skipping row {i}: region length {region_length} exceeds target_length {target_length}")
                 continue
 
             try:
-                seq = _centre_and_fetch(genome, chrom, start, end, self._target_length)
+                seq = _centre_and_fetch(genome, chrom, start, end, target_length)
             except (KeyError, ValueError) as exc:
                 logger.warning(f"Skipping row {i}: {exc}")
                 continue
 
-            if len(seq) != self._target_length:
-                logger.warning(f"Skipping row {i}: fetched length {len(seq)} != target_length {self._target_length}")
+            if len(seq) != target_length:
+                logger.warning(f"Skipping row {i}: fetched length {len(seq)} != target_length {target_length}")
                 continue
 
             encoded_sequences.append(torch.from_numpy(seq.astype(np.int64)))

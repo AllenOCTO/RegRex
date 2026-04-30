@@ -168,9 +168,14 @@ def run_embeddings(
     if species_col and species_col in meta.columns:
         embeddings = _extract_per_species(model, sequences, meta, species_col, emb_cfg, device)
     else:
+        from enhancerdesigner.data.sequence_data import SequenceData
+        from enhancerdesigner.utils.sequence_encoding import indices_to_seq
+
+        seqs = [indices_to_seq(sequences[i].numpy()) for i in range(len(sequences))]
+        seq_data = SequenceData(seqs, model)
         embeddings = extract_layer_embeddings(
             model,
-            sequences,  # keep on CPU; extract_layer_embeddings moves batches to device
+            seq_data,
             layer_name=emb_cfg.layer,
             species=default_species,
             batch_size=emb_cfg.batch_size,
@@ -226,9 +231,15 @@ def _extract_per_species(
         mask = meta[species_col] == species_val
         species_seqs = sequences[mask.values]
         logger.info(f"  {species_val}: {len(species_seqs)} sequences")
+
+        from enhancerdesigner.data.sequence_data import SequenceData
+        from enhancerdesigner.utils.sequence_encoding import indices_to_seq
+
+        seqs = [indices_to_seq(species_seqs[i].numpy()) for i in range(len(species_seqs))]
+        seq_data = SequenceData(seqs, model)
         emb = extract_layer_embeddings(
             model,
-            species_seqs,  # keep on CPU; extract_layer_embeddings moves batches to device
+            seq_data,
             layer_name=emb_cfg.layer,
             species=species_val,
             batch_size=emb_cfg.batch_size,
@@ -312,7 +323,9 @@ def run_contributions(
     output_dir
         Directory for saved outputs.
     """
+    from enhancerdesigner.data.sequence_data import SequenceData
     from enhancerdesigner.interpretation import contribution_scores
+    from enhancerdesigner.utils.sequence_encoding import indices_to_seq
     from enhancerdesigner.utils.visualize_contributions import (
         plot_contribution_scores,
     )
@@ -327,11 +340,12 @@ def run_contributions(
     for i in tqdm(range(n), desc="Contributions", unit="seq"):
         row = meta.iloc[i]
         species = row[species_col] if species_col and species_col in meta.columns else default_species
-        seq_tensor = sequences[i : i + 1].to(device)
+        seq_str = indices_to_seq(sequences[i].numpy())
+        seq_data = SequenceData([seq_str], model)
 
         scores_tensor, _onehot = contribution_scores(
             model,
-            seq_tensor,
+            seq_data,
             target_idx=cont_cfg.target_idx,
             method=cont_cfg.method,
             species=species,

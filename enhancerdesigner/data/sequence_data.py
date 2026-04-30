@@ -9,12 +9,14 @@ variable-length inputs without manual preprocessing.
 Example
 -------
 >>> from enhancerdesigner.data.sequence_data import SequenceData
->>> seq = SequenceData(["ACGTACGT", "NNACGT"], target_length=196_608)
->>> seq.integer_encoded.shape   # (2, 196_608)
->>> seq.one_hot.shape           # (2, 196_608, 4)
+>>> seq = SequenceData(["ACGTACGT", "NNACGT"], model=my_model)
+>>> seq.integer_encoded.shape   # (2, my_model.input_length)
+>>> seq.one_hot.shape           # (2, my_model.input_length, 4)
 """
 
 from __future__ import annotations
+
+from typing import TYPE_CHECKING
 
 import pandas as pd
 import torch
@@ -25,6 +27,9 @@ from enhancerdesigner.utils.sequence_encoding import (
     validate_dna_sequence,
 )
 from enhancerdesigner.utils.sequence_utils import center_pad_or_crop
+
+if TYPE_CHECKING:
+    from enhancerdesigner.models.base import BaseModel
 
 
 class SequenceData(BaseSequenceData):
@@ -40,9 +45,12 @@ class SequenceData(BaseSequenceData):
     sequences
         One or more DNA strings (``ACGTN``).  A single string is
         automatically wrapped in a list.
-    target_length
-        Pad or centre-crop every sequence to this length.  When
-        omitted the longest sequence in the batch determines *L*.
+    model
+        :class:`~enhancerdesigner.models.base.BaseModel` this batch
+        will be fed to.  Bound at construction so downstream calls
+        (:meth:`prepare_onehot`, :meth:`iter_onehot_batches`) do not
+        need to re-pass it.  ``model.input_length`` defines the
+        target length that every sequence is padded or centre-cropped to.
     metadata_df
         Optional :class:`pandas.DataFrame` with one row per sequence.
         The DataFrame index is used as sequence names.  Any extra
@@ -56,7 +64,7 @@ class SequenceData(BaseSequenceData):
 
     Examples
     --------
-    >>> seq = SequenceData("ACGTACGT", target_length=16)
+    >>> seq = SequenceData("ACGTACGT", model=my_model)
     >>> seq.integer_encoded.shape
     torch.Size([1, 16])
     >>> seq.one_hot.shape
@@ -66,13 +74,9 @@ class SequenceData(BaseSequenceData):
     def __init__(
         self,
         sequences: str | list[str],
-        target_length: int | None = None,
+        model: BaseModel,
         metadata_df: pd.DataFrame | None = None,
     ) -> None:
-
-        if target_length is not None:
-            if not isinstance(target_length, int) or target_length <= 0:
-                raise ValueError(f"target_length must be a positive integer or None, got {target_length!r}.")
 
         if isinstance(sequences, str):
             sequences = [sequences]
@@ -94,15 +98,20 @@ class SequenceData(BaseSequenceData):
                 )
 
         self._raw_sequences: list[str] = sequences
+        self._model = model
+        self._target_length: int = int(model.input_length)
 
         if metadata_df is not None and len(metadata_df) != len(sequences):
             raise ValueError(f"metadata_df has {len(metadata_df)} rows but {len(sequences)} sequences were provided.")
         self._metadata_df = metadata_df
-        self._target_length: int | None = target_length
 
-        # Lazy caches
-        self._integer_encoded: torch.Tensor | None = None
-        self._one_hot: torch.Tensor | None = None
+        # Eagerly build the integer-encoded tensor: cheap, and avoids
+        # a per-access None check / type-annotation mismatch with
+        # ``BaseSequenceData._integer_encoded: torch.Tensor``.  Sequences
+        # longer than ``model.input_length`` are centre-cropped here
+        # (matching the documented contract); shorter sequences are
+        # centre-padded with ``PADDING_INDEX``.
+        self._integer_encoded: torch.Tensor = self._build_integer_encoded()
 
     # ------------------------------------------------------------------ #
     # Public properties
@@ -114,9 +123,9 @@ class SequenceData(BaseSequenceData):
         return self._raw_sequences
 
     @property
-    def metadata_df(self) -> pd.DataFrame | None:
-        """User-supplied metadata DataFrame (one row per sequence)."""
-        return self._metadata_df
+    def model(self) -> BaseModel:
+        """Model bound to this batch (set at construction)."""
+        return self._model
 
     @property
     def original_lengths(self) -> list[int]:
@@ -124,27 +133,27 @@ class SequenceData(BaseSequenceData):
         return [len(s) for s in self._raw_sequences]
 
     @property
-    def target_length(self) -> int | None:
-        """Resolved target length.
-
-        If the user provided a target length explicitly, that value is
-        returned. Otherwise, if the integer-encoded representation has
-        already been built, the length dimension of that tensor is
-        returned. If neither is available yet, ``None`` is returned.
-        """
-        if self._target_length is not None:
-            return self._target_length
-        if self._integer_encoded is not None:
-            return int(self._integer_encoded.shape[1])
-        return None
+    def target_length(self) -> int:
+        """Resolved target length (``model.input_length``)."""
+        return self._target_length
 
     def __len__(self) -> int:
         """Number of sequences in the batch."""
         return len(self._raw_sequences)
 
-    def __repr__(self) -> str:
-        tl = self.target_length
-        return f"SequenceData(n={len(self)}, original_lengths={self.original_lengths}, target_length={tl})"
+    def __getitem__(self, key: int | slice | list[int] | torch.Tensor) -> SequenceData:
+        """Return a new ``SequenceData`` containing the selected rows.
+
+        Parameters
+        ----------
+        key
+            Integer index, slice, list of indices, or boolean mask
+            tensor.
+        """
+        indices = self._normalize_index(key)
+        sub_seqs = [self._raw_sequences[i] for i in indices]
+        sub_meta = self._metadata_df.iloc[indices].copy() if self._metadata_df is not None else None
+        return SequenceData(sub_seqs, model=self._model, metadata_df=sub_meta)
 
     # ------------------------------------------------------------------ #
     # Encoded views (lazily computed)
@@ -154,18 +163,14 @@ class SequenceData(BaseSequenceData):
     def integer_encoded(self) -> torch.Tensor:
         """Integer-encoded sequences, shape ``(N, L)``.
 
-        If a target length was resolved the sequences are centre-padded
-        (with :data:`~enhancerdesigner.utils.sequence_encoding.PADDING_INDEX`)
-        or centre-cropped to that length.  Otherwise ``L`` equals the
-        length of the longest sequence in the batch (shorter sequences
-        are centre-padded).
+        Sequences are centre-padded (with
+        :data:`~enhancerdesigner.utils.sequence_encoding.PADDING_INDEX`)
+        to ``model.input_length``.  Built eagerly at construction.
 
         Returns
         -------
         ``torch.Tensor`` with dtype ``torch.int64``.
         """
-        if self._integer_encoded is None:
-            self._integer_encoded = self._build_integer_encoded()
         return self._integer_encoded
 
     # ------------------------------------------------------------------ #
@@ -178,9 +183,10 @@ class SequenceData(BaseSequenceData):
         Each dict contains ``original_length``, ``target_length``,
         ``left_pad``, ``right_pad``, and ``name`` (from
         ``metadata_df.index``).  Any extra columns in ``metadata_df``
-        are included as well.
+        are included as well; columns whose names overlap with the
+        reserved keys are skipped (with a warning).
         """
-        tl = self.integer_encoded.shape[1]
+        tl = self._target_length
         names = self.names
         reserved = {"original_length", "target_length", "left_pad", "right_pad", "name"}
         result = []
@@ -201,11 +207,7 @@ class SequenceData(BaseSequenceData):
             }
             if names is not None:
                 entry["name"] = names[i]
-            if self._metadata_df is not None:
-                row = self._metadata_df.iloc[i]
-                for key, val in row.to_dict().items():
-                    if key not in reserved:
-                        entry[key] = val
+            self._merge_extra_metadata(entry, i, reserved)
             result.append(entry)
         return result
 
@@ -216,12 +218,5 @@ class SequenceData(BaseSequenceData):
     def _build_integer_encoded(self) -> torch.Tensor:
         """Encode raw strings and pad/crop to the resolved target length."""
         raw_indices = [seq_to_indices(s) for s in self._raw_sequences]
-
-        if self._target_length is not None:
-            tl = self._target_length
-        else:
-            # No explicit target: use the longest sequence in the batch
-            tl = max(len(idx) for idx in raw_indices)
-
-        encoded = [torch.from_numpy(center_pad_or_crop(idx, tl)) for idx in raw_indices]
+        encoded = [torch.from_numpy(center_pad_or_crop(idx, self._target_length)) for idx in raw_indices]
         return torch.stack(encoded)
