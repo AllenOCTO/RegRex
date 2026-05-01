@@ -23,6 +23,7 @@ import torch
 
 from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.utils.sequence_encoding import (
+    PADDING_INDEX,
     seq_to_indices,
     validate_dna_sequence,
 )
@@ -97,9 +98,10 @@ class SequenceData(BaseSequenceData):
                     f"SequenceData: {preview}"
                 )
 
-        self._raw_sequences: list[str] = sequences
-        self._model = model
-        self._target_length: int = int(model.input_length)
+        self._raw_sequences: list[str] | None = sequences
+        self._input_length = int(model.input_length)
+        self._bin_size = int(model.bin_size)
+        self._model_device = next(model.parameters()).device
 
         if metadata_df is not None and len(metadata_df) != len(sequences):
             raise ValueError(f"metadata_df has {len(metadata_df)} rows but {len(sequences)} sequences were provided.")
@@ -108,7 +110,7 @@ class SequenceData(BaseSequenceData):
         # Eagerly build the integer-encoded tensor: cheap, and avoids
         # a per-access None check / type-annotation mismatch with
         # ``BaseSequenceData._integer_encoded: torch.Tensor``.  Sequences
-        # longer than ``model.input_length`` are centre-cropped here
+        # longer than ``input_length`` are centre-cropped here
         # (matching the documented contract); shorter sequences are
         # centre-padded with ``PADDING_INDEX``.
         self._integer_encoded: torch.Tensor = self._build_integer_encoded()
@@ -119,27 +121,36 @@ class SequenceData(BaseSequenceData):
 
     @property
     def raw_sequences(self) -> list[str]:
-        """Original DNA strings as provided by the caller."""
-        return self._raw_sequences
+        """Original DNA strings as provided by the caller.
 
-    @property
-    def model(self) -> BaseModel:
-        """Model bound to this batch (set at construction)."""
-        return self._model
+        When the instance was built from a pre-encoded integer tensor
+        (via :meth:`from_integer_encoded`), the strings are derived from
+        the integer tensor on access, with padding stripped and ``N``
+        positions preserved.
+        """
+        if self._raw_sequences is None:
+            from enhancerdesigner.utils.sequence_encoding import IDX_TO_NUC
+
+            decoded: list[str] = []
+            for row in self._integer_encoded.tolist():
+                # Drop padding (PADDING_INDEX) so length reflects the
+                # original (un-padded) sequence; preserve N as 'N'.
+                decoded.append("".join(IDX_TO_NUC[i] for i in row if 0 <= i <= 4))
+            return decoded
+        return self._raw_sequences
 
     @property
     def original_lengths(self) -> list[int]:
         """Length (in bp) of each raw sequence before padding/cropping."""
+        if self._raw_sequences is None:
+            # Pre-encoded tensors carry padding markers; the original
+            # length is the count of non-padding positions per row.
+            return (self._integer_encoded != PADDING_INDEX).sum(dim=1).tolist()
         return [len(s) for s in self._raw_sequences]
-
-    @property
-    def target_length(self) -> int:
-        """Resolved target length (``model.input_length``)."""
-        return self._target_length
 
     def __len__(self) -> int:
         """Number of sequences in the batch."""
-        return len(self._raw_sequences)
+        return int(self._integer_encoded.shape[0])
 
     def __getitem__(self, key: int | slice | list[int] | torch.Tensor) -> SequenceData:
         """Return a new ``SequenceData`` containing the selected rows.
@@ -151,9 +162,122 @@ class SequenceData(BaseSequenceData):
             tensor.
         """
         indices = self._normalize_index(key)
-        sub_seqs = [self._raw_sequences[i] for i in indices]
         sub_meta = self._metadata_df.iloc[indices].copy() if self._metadata_df is not None else None
-        return SequenceData(sub_seqs, model=self._model, metadata_df=sub_meta)
+        if self._raw_sequences is None:
+            # Slice the encoded tensor directly so padding is preserved.
+            return SequenceData._from_integer_encoded_components(
+                integer_encoded=self._integer_encoded[indices].clone(),
+                input_length=self._input_length,
+                bin_size=self._bin_size,
+                model_device=self._model_device,
+                metadata_df=sub_meta,
+            )
+        sub_seqs = [self._raw_sequences[i] for i in indices]
+        return SequenceData._from_components(
+            sequences=sub_seqs,
+            input_length=self._input_length,
+            bin_size=self._bin_size,
+            model_device=self._model_device,
+            metadata_df=sub_meta,
+        )
+
+    @classmethod
+    def _from_components(
+        cls,
+        sequences: list[str],
+        input_length: int,
+        bin_size: int,
+        model_device: torch.device,
+        metadata_df: pd.DataFrame | None = None,
+    ) -> SequenceData:
+        """Construct a :class:`SequenceData` from already-extracted fields.
+
+        Bypasses the need for a :class:`BaseModel` reference; used by
+        :meth:`__getitem__` and by
+        :meth:`~enhancerdesigner.data.genomic_data.GenomicData.to_sequence_data`.
+        """
+        instance = object.__new__(cls)
+        instance._raw_sequences = list(sequences)
+        instance._input_length = int(input_length)
+        instance._bin_size = int(bin_size)
+        instance._model_device = model_device
+        instance._metadata_df = metadata_df
+        instance._integer_encoded = instance._build_integer_encoded()
+        return instance
+
+    @classmethod
+    def from_integer_encoded(
+        cls,
+        integer_encoded: torch.Tensor,
+        model: BaseModel,
+        metadata_df: pd.DataFrame | None = None,
+    ) -> SequenceData:
+        """Build a :class:`SequenceData` from a pre-encoded integer tensor.
+
+        This is the preferred path when you already have an integer
+        tensor (e.g., the output of
+        :func:`~enhancerdesigner.inference.encode_and_pad`) and want to
+        avoid a lossy round-trip through DNA strings (which would clip
+        :data:`~enhancerdesigner.utils.sequence_encoding.PADDING_INDEX`
+        positions to ``A``).
+
+        Parameters
+        ----------
+        integer_encoded
+            Integer-encoded sequences, shape ``(N, L)``.  ``L`` must
+            equal ``model.input_length``; the tensor is consumed as-is
+            so any existing padding markers (``PADDING_INDEX``) are
+            preserved end-to-end.
+        model
+            Model used to extract ``input_length``, ``bin_size`` and the
+            target device.  Not stored on the resulting instance.
+        metadata_df
+            Optional per-sequence metadata DataFrame.
+
+        Raises
+        ------
+        ValueError
+            If *integer_encoded* is not 2-D, its second dimension does
+            not match ``model.input_length``, or *metadata_df* row count
+            does not match the number of sequences.
+        """
+        if integer_encoded.ndim != 2:
+            raise ValueError(f"integer_encoded must be 2-D (N, L); got shape {tuple(integer_encoded.shape)}.")
+        if integer_encoded.shape[1] != int(model.input_length):
+            raise ValueError(
+                f"integer_encoded length {integer_encoded.shape[1]} does not match "
+                f"model.input_length {int(model.input_length)}."
+            )
+        if metadata_df is not None and len(metadata_df) != integer_encoded.shape[0]:
+            raise ValueError(
+                f"metadata_df has {len(metadata_df)} rows but {integer_encoded.shape[0]} sequences were provided."
+            )
+        return cls._from_integer_encoded_components(
+            integer_encoded=integer_encoded.to(torch.int64),
+            input_length=int(model.input_length),
+            bin_size=int(model.bin_size),
+            model_device=next(model.parameters()).device,
+            metadata_df=metadata_df,
+        )
+
+    @classmethod
+    def _from_integer_encoded_components(
+        cls,
+        integer_encoded: torch.Tensor,
+        input_length: int,
+        bin_size: int,
+        model_device: torch.device,
+        metadata_df: pd.DataFrame | None = None,
+    ) -> SequenceData:
+        """Internal counterpart to :meth:`_from_components` for pre-encoded data."""
+        instance = object.__new__(cls)
+        instance._raw_sequences = None
+        instance._input_length = int(input_length)
+        instance._bin_size = int(bin_size)
+        instance._model_device = model_device
+        instance._metadata_df = metadata_df
+        instance._integer_encoded = integer_encoded
+        return instance
 
     # ------------------------------------------------------------------ #
     # Encoded views (lazily computed)
@@ -186,11 +310,12 @@ class SequenceData(BaseSequenceData):
         are included as well; columns whose names overlap with the
         reserved keys are skipped (with a warning).
         """
-        tl = self._target_length
+        tl = self._input_length
         names = self.names
         reserved = {"original_length", "target_length", "left_pad", "right_pad", "name"}
         result = []
-        for i, seq in enumerate(self._raw_sequences):
+        raw_sources = self._raw_sequences if self._raw_sequences is not None else self.raw_sequences
+        for i, seq in enumerate(raw_sources):
             orig = len(seq)
             if orig >= tl:
                 left_pad = 0
@@ -218,5 +343,5 @@ class SequenceData(BaseSequenceData):
     def _build_integer_encoded(self) -> torch.Tensor:
         """Encode raw strings and pad/crop to the resolved target length."""
         raw_indices = [seq_to_indices(s) for s in self._raw_sequences]
-        encoded = [torch.from_numpy(center_pad_or_crop(idx, self._target_length)) for idx in raw_indices]
+        encoded = [torch.from_numpy(center_pad_or_crop(idx, self._input_length)) for idx in raw_indices]
         return torch.stack(encoded)

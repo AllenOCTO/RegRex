@@ -368,10 +368,10 @@ class TestPrepareOnehot:
         assert out.dtype == torch.float32
 
     def test_raises_if_too_long(self, model):
-        # Construct with a larger model first so validation passes; then re-bind a shorter one
+        # Construct with a larger model first so validation passes; then re-bind a shorter input length
         seq = SequenceData(["ACGT" * 8], model=make_model(32))  # length 32 sequence
-        seq._model = model  # rebind to length-16 model to trigger error
-        with pytest.raises(ValueError, match="exceeds model input length"):
+        seq._input_length = int(model.input_length)  # shrink to trigger error
+        with pytest.raises(ValueError, match="exceeds input length"):
             seq.prepare_onehot()
 
 
@@ -413,6 +413,6 @@ class TestIterOnehotBatches:
 
     def test_raises_if_too_long(self, model):
         seq = SequenceData(["ACGT" * 8], model=make_model(32))  # length 32
-        seq._model = model  # rebind to length-16 model to trigger error
-        with pytest.raises(ValueError, match="exceeds model input length"):
+        seq._input_length = int(model.input_length)  # shrink to trigger error
+        with pytest.raises(ValueError, match="exceeds input length"):
             next(iter(seq.iter_onehot_batches(batch_size=1)))

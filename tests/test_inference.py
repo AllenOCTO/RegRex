@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 import torch
 
+from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.inference import (
     encode_and_pad,
     load_sequences_from_tabular,
@@ -150,12 +151,13 @@ class TestLoadSequencesFromTabular:
 
 
 class TestEncodeAndPad:
-    def test_pads_short_sequences(self):
+    def test_pads_short_sequences(self, conv_model):
         seqs = ["ACGT"]  # length 4
-        tensor = encode_and_pad(seqs, target_length=10)
-        assert tensor.shape == (1, 10)
+        seq_data = encode_and_pad(seqs, conv_model)
+        tensor = seq_data.integer_encoded
+        assert tensor.shape == (1, SEQ_LEN)
         # Middle positions should be 0,1,2,3 (ACGT)
-        pad_left = (10 - 4) // 2  # 3
+        pad_left = (SEQ_LEN - 4) // 2
         assert tensor[0, pad_left].item() == 0  # A
         assert tensor[0, pad_left + 1].item() == 1  # C
         assert tensor[0, pad_left + 2].item() == 2  # G
@@ -164,34 +166,37 @@ class TestEncodeAndPad:
         assert tensor[0, 0].item() == PADDING_INDEX
         assert tensor[0, -1].item() == PADDING_INDEX
 
-    def test_crops_long_sequences(self):
-        # Sequence of length 20, target 10 → centre-crop
-        seqs = ["ACGT" * 5]  # length 20
-        tensor = encode_and_pad(seqs, target_length=10)
-        assert tensor.shape == (1, 10)
+    def test_crops_long_sequences(self, conv_model):
+        # Sequence longer than input_length → centre-crop
+        seqs = ["ACGT" * (SEQ_LEN // 2)]  # length SEQ_LEN * 2
+        seq_data = encode_and_pad(seqs, conv_model)
+        tensor = seq_data.integer_encoded
+        assert tensor.shape == (1, SEQ_LEN)
         # No padding should be present
         assert (tensor != PADDING_INDEX).all()
 
-    def test_exact_length(self):
-        seqs = ["ACGTACGT"]  # length 8
-        tensor = encode_and_pad(seqs, target_length=8)
-        assert tensor.shape == (1, 8)
+    def test_exact_length(self, conv_model):
+        seqs = ["ACGT" * (SEQ_LEN // 4)]  # length SEQ_LEN
+        seq_data = encode_and_pad(seqs, conv_model)
+        tensor = seq_data.integer_encoded
+        assert tensor.shape == (1, SEQ_LEN)
         assert (tensor != PADDING_INDEX).all()
 
-    def test_multiple_sequences(self):
+    def test_multiple_sequences(self, conv_model):
         seqs = ["ACGT", "TTTT", "GGCC"]
-        tensor = encode_and_pad(seqs, target_length=10)
-        assert tensor.shape == (3, 10)
+        seq_data = encode_and_pad(seqs, conv_model)
+        assert seq_data.integer_encoded.shape == (3, SEQ_LEN)
 
-    def test_handles_n_bases(self):
+    def test_handles_n_bases(self, conv_model):
         seqs = ["ACNGT"]  # N=4
-        tensor = encode_and_pad(seqs, target_length=8)
-        pad_left = (8 - 5) // 2  # 1
+        seq_data = encode_and_pad(seqs, conv_model)
+        tensor = seq_data.integer_encoded
+        pad_left = (SEQ_LEN - 5) // 2
         assert tensor[0, pad_left + 2].item() == 4  # N
 
-    def test_output_dtype(self):
-        tensor = encode_and_pad(["ACGT"], target_length=10)
-        assert tensor.dtype == torch.int64
+    def test_output_dtype(self, conv_model):
+        seq_data = encode_and_pad(["ACGT"], conv_model)
+        assert seq_data.integer_encoded.dtype == torch.int64
 
 
 # ---------------------------------------------------------------------------
@@ -204,8 +209,8 @@ class TestRunEmbeddings:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)] * 5
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs, "label": ["a", "b", "c", "d", "e"]})
+        seq_data = SequenceData(seqs, model=conv_model, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -225,7 +230,7 @@ class TestRunEmbeddings:
             }
         )
 
-        emb = run_embeddings(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        emb = run_embeddings(conv_model, seq_data, cfg, tmp_path)
         assert emb.shape[0] == 5
         assert emb.ndim == 2
         assert (tmp_path / "embeddings.pt").exists()
@@ -236,8 +241,8 @@ class TestRunEmbeddings:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)] * 3
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, model=conv_model, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -259,7 +264,7 @@ class TestRunEmbeddings:
 
         # ConvScalarModel ignores species, so this just checks the
         # value flows through without error.
-        emb = run_embeddings(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        emb = run_embeddings(conv_model, seq_data, cfg, tmp_path)
         assert emb.shape[0] == 3
 
     def test_embeddings_with_species_column(self, tmp_path: Path):
@@ -273,8 +278,8 @@ class TestRunEmbeddings:
         model.eval()
 
         seqs = ["ACGT" * (SEQ_LEN // 4)] * 4
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs, "species": ["human", "human", "mouse", "mouse"]})
+        seq_data = SequenceData(seqs, model=model, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -294,7 +299,7 @@ class TestRunEmbeddings:
             }
         )
 
-        emb = run_embeddings(model, sequences, meta, cfg, "cpu", tmp_path)
+        emb = run_embeddings(model, seq_data, cfg, tmp_path)
         assert emb.shape[0] == 4
 
 
@@ -308,8 +313,8 @@ class TestRunContributions:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)] * 3
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs, "label": ["a", "b", "c"]})
+        seq_data = SequenceData(seqs, model=conv_model, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -329,7 +334,7 @@ class TestRunContributions:
             }
         )
 
-        run_contributions(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        run_contributions(conv_model, seq_data, cfg, tmp_path)
         assert (tmp_path / "contributions_0.png").exists()
         assert (tmp_path / "contributions_1.png").exists()
         # Only asked for 2
@@ -340,8 +345,8 @@ class TestRunContributions:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)]
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, model=conv_model, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -361,6 +366,6 @@ class TestRunContributions:
             }
         )
 
-        run_contributions(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        run_contributions(conv_model, seq_data, cfg, tmp_path)
         assert (tmp_path / "contributions_0.png").exists()
         assert not (tmp_path / "contributions_1.png").exists()

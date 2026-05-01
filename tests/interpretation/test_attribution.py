@@ -163,6 +163,25 @@ class TestISM:
         scores = in_silico_mutagenesis(conv_model, sequences, target_idx=[0, 2])
         assert scores.shape == (BATCH, 2, SEQ_LEN, 4)
 
+    def test_n_position_evaluates_all_four_bases(self, conv_model):
+        """At an N position the WT one-hot is all-zero, so every A/C/G/T
+        mutation actually changes the input. None of the four entries
+        should be left at zero by the identity-skip optimisation.
+        """
+        # Sequence with an N at the centre; flanks are A so the rest of
+        # the input is unambiguous.
+        centre = SEQ_LEN // 2
+        seq_str = "A" * centre + "N" + "A" * (SEQ_LEN - centre - 1)
+        seq = SequenceData(seq_str, model=conv_model)
+        scores = in_silico_mutagenesis(conv_model, seq, target_idx=0)
+        # All four mutations at the N position must have been evaluated
+        # (i.e. none are still at the initial zero placeholder).
+        assert scores[0, 0, centre].abs().sum() > 0
+        for base in range(4):
+            assert scores[0, 0, centre, base].abs().item() > 0, (
+                f"mutation N\u2192{base} at the N position was incorrectly skipped"
+            )
+
 
 # ── contribution_scores dispatcher ───────────────────────────────────────
 

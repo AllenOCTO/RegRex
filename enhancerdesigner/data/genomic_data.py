@@ -166,7 +166,9 @@ class GenomicData(BaseSequenceData):
         coord_column: str = "Coordinates",
         assembly_column: str | None = None,
     ) -> None:
-        self._model = model
+        self._input_length = int(model.input_length)
+        self._bin_size = int(model.bin_size)
+        self._model_device = next(model.parameters()).device
 
         # Normalise regions into a DataFrame
         if isinstance(regions, str):
@@ -210,19 +212,9 @@ class GenomicData(BaseSequenceData):
     # ------------------------------------------------------------------ #
 
     @property
-    def model(self) -> BaseModel:
-        """Model bound to this batch (set at construction)."""
-        return self._model
-
-    @property
     def original_lengths(self) -> list[int]:
         """Original region lengths (in bp) before extending to target_length."""
         return self._metadata_df["_original_length"].tolist()
-
-    @property
-    def target_length(self) -> int:
-        """Target length that all sequences are fetched to (``model.input_length``)."""
-        return int(self._model.input_length)
 
     def __len__(self) -> int:
         """Number of successfully fetched sequences."""
@@ -237,7 +229,9 @@ class GenomicData(BaseSequenceData):
         """
         indices = self._normalize_index(key)
         return GenomicData._from_components(
-            model=self._model,
+            input_length=self._input_length,
+            bin_size=self._bin_size,
+            model_device=self._model_device,
             integer_encoded=self._integer_encoded[indices].clone(),
             metadata_df=self._metadata_df.iloc[indices].reset_index(drop=True).copy(),
         )
@@ -245,7 +239,9 @@ class GenomicData(BaseSequenceData):
     @classmethod
     def _from_components(
         cls,
-        model: BaseModel,
+        input_length: int,
+        bin_size: int,
+        model_device: torch.device,
         integer_encoded: torch.Tensor,
         metadata_df: pd.DataFrame,
     ) -> GenomicData:
@@ -259,7 +255,9 @@ class GenomicData(BaseSequenceData):
         ``object.__new__`` calls scattered across the class.
         """
         instance = object.__new__(cls)
-        instance._model = model
+        instance._input_length = int(input_length)
+        instance._bin_size = int(bin_size)
+        instance._model_device = model_device
         instance._integer_encoded = integer_encoded
         instance._metadata_df = metadata_df
         return instance
@@ -301,7 +299,7 @@ class GenomicData(BaseSequenceData):
             "_end",
         }
         result = []
-        tl = int(self._model.input_length)
+        tl = self._input_length
         for i in range(len(self)):
             row = self._metadata_df.iloc[i]
             orig = int(row["_original_length"])
@@ -329,13 +327,12 @@ class GenomicData(BaseSequenceData):
         the returned object's ``metadata_df``.
         """
         from enhancerdesigner.data.sequence_data import SequenceData
-        from enhancerdesigner.utils.sequence_encoding import indices_to_seq
 
-        raw_seqs = [indices_to_seq(self._integer_encoded[i].numpy()) for i in range(len(self))]
-
-        return SequenceData(
-            raw_seqs,
-            model=self._model,
+        return SequenceData._from_integer_encoded_components(
+            integer_encoded=self._integer_encoded.clone(),
+            input_length=self._input_length,
+            bin_size=self._bin_size,
+            model_device=self._model_device,
             metadata_df=self._metadata_df,
         )
 
@@ -361,7 +358,7 @@ class GenomicData(BaseSequenceData):
         if indices is None:
             indices = list(range(len(self)))
 
-        tl = int(self._model.input_length)
+        tl = self._input_length
         crops: list[tuple[int, int]] = []
         for i in indices:
             original_length = self._metadata_df.iloc[i]["_original_length"]
@@ -397,7 +394,7 @@ class GenomicData(BaseSequenceData):
         starts: list[int] = []
         ends: list[int] = []
         original_lengths: list[int] = []
-        target_length = int(self._model.input_length)
+        target_length = self._input_length
 
         for i in range(len(df)):
             row = df.iloc[i]

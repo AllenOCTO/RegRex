@@ -89,6 +89,8 @@ def saliency_map(
     C = len(target_indices)
     scores = torch.zeros(n_total, C, L, D)  # CPU
 
+    x.assert_compatible_with(model)
+
     with _eval_mode(model):
         for start, end, batch in x.iter_onehot_batches(batch_size, desc="Saliency"):
             # batch: (b, L, D) on device, no grad. One forward pass shared
@@ -166,6 +168,8 @@ def integrated_gradients(
     device = next(model.parameters()).device
     scores = torch.zeros(n_total, C, L, D)  # CPU
     steps = torch.linspace(0.0, 1.0, num_steps + 1, device=device)  # include both endpoints
+
+    x.assert_compatible_with(model)
 
     # Process one sequence at a time so only a single sequence's onehot,
     # baselines, and interpolated path live on GPU at once.
@@ -247,6 +251,8 @@ def in_silico_mutagenesis(
     C = len(target_indices)
     scores = torch.zeros(n_total, C, L, D)  # CPU
 
+    x.assert_compatible_with(model)
+
     with _eval_mode(model):
         for start, _end, batch in x.iter_onehot_batches(1, desc="ISM"):
             seq = batch.detach()  # (1, L, D)
@@ -257,15 +263,22 @@ def in_silico_mutagenesis(
 
             # Identify the wild-type base index per position so we can skip
             # identity mutants (whose delta from wt is zero by definition).
-            wt_bases = seq[0].argmax(dim=-1)  # (L,) on device
+            # Only skip when the wild-type base is a concrete A/C/G/T:
+            # at ambiguous positions (N = all-zero one-hot) or padding
+            # (uniform 0.25s), every "mutation" produces a real change in
+            # the input encoding and must be evaluated.  A position is
+            # concrete iff exactly one channel equals 1.0.
+            is_concrete = (seq[0] == 1.0).any(dim=-1)  # (L,) on device
+            wt_bases = seq[0].argmax(dim=-1)  # (L,) on device; only meaningful where is_concrete
 
             # Build the list of non-identity mutant (pos, base) pairs;
             # identity entries stay at zero in the output tensor.
             mut_pos: list[int] = []
             mut_base: list[int] = []
             wt_bases_cpu = wt_bases.tolist()
+            is_concrete_cpu = is_concrete.tolist()
             for pos in range(L):
-                wt_b = wt_bases_cpu[pos]
+                wt_b = wt_bases_cpu[pos] if is_concrete_cpu[pos] else -1
                 for base in range(D):
                     if base == wt_b:
                         continue
@@ -317,6 +330,7 @@ def contribution_scores(
     species: str | None = None,
     output_dir: str | os.PathLike | None = None,
     all_class_names: list[str] | None = None,
+    batch_size: int | None = None,
     **kwargs,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Calculate contribution scores using the specified method.
@@ -344,9 +358,14 @@ def contribution_scores(
         If provided, saves ``.npz`` files per class to this directory.
     all_class_names
         Human-readable class names for file naming when saving.
+    batch_size
+        Forwarded to the underlying scoring method and used when
+        streaming the one-hot tensor back to CPU.  When ``None``
+        (default), each scoring method uses its own default and the
+        one-hot reconstruction falls back to a small batch of ``8``.
     **kwargs
-        Forwarded to the underlying method function (e.g. ``batch_size``,
-        ``num_steps``, ``seed``).
+        Forwarded to the underlying method function (e.g. ``num_steps``,
+        ``seed``).
 
     Returns
     -------
@@ -355,6 +374,9 @@ def contribution_scores(
     """
     if isinstance(target_idx, list) and len(target_idx) == 0:
         target_idx = None
+
+    if batch_size is not None:
+        kwargs["batch_size"] = batch_size
 
     if method == "saliency_map":
         scores = saliency_map(model, x, target_idx=target_idx, species=species, **kwargs)
@@ -385,7 +407,10 @@ def contribution_scores(
         )
 
     # Assemble one_hot on CPU by streaming batches (avoids materialising on GPU).
-    onehot_chunks = [batch.cpu() for _, _, batch in x.iter_onehot_batches(batch_size=8)]
+    # Use the caller's batch_size when supplied so memory tuning is consistent
+    # between scoring and one-hot reconstruction.
+    onehot_batch_size = batch_size if batch_size is not None else 8
+    onehot_chunks = [batch.cpu() for _, _, batch in x.iter_onehot_batches(batch_size=onehot_batch_size)]
     one_hot = torch.cat(onehot_chunks, dim=0)
 
     # Save to disk — pass the already-normalised index list so _save_scores

@@ -73,6 +73,12 @@ def extract_layer_embeddings(
 
     target_module = module_dict[layer_name]
 
+    # Fail fast if the data container was bound to a different model:
+    # iter_onehot_batches uses the cached input_length / bin_size /
+    # device, which would silently produce wrong-shape inputs or
+    # device errors otherwise.
+    x.assert_compatible_with(model)
+
     results: list[torch.Tensor] = []
     captured: list[torch.Tensor] = []
 
