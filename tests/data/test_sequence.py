@@ -17,7 +17,6 @@ import torch
 from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
-from tests.data.conftest import make_model
 
 # ---------------------------------------------------------------------------
 # Construction
@@ -28,34 +27,34 @@ class TestConstruction:
     """Test SequenceData creation from various inputs."""
 
     def test_single_string(self):
-        seq = SequenceData("ACGT", model=make_model(4))
+        seq = SequenceData("ACGT", input_length=4)
         assert len(seq) == 1
         assert seq.raw_sequences == ["ACGT"]
 
     def test_list_of_strings(self):
-        seq = SequenceData(["ACGT", "AAAA"], model=make_model(4))
+        seq = SequenceData(["ACGT", "AAAA"], input_length=4)
         assert len(seq) == 2
 
     def test_with_metadata_df(self):
         df = pd.DataFrame({"col": [1, 2]}, index=["enh1", "enh2"])
-        seq = SequenceData(["ACGT", "TTTT"], model=make_model(4), metadata_df=df)
+        seq = SequenceData(["ACGT", "TTTT"], input_length=4, metadata_df=df)
         assert seq.names == ["enh1", "enh2"]
 
     def test_metadata_df_length_mismatch_raises(self):
         df = pd.DataFrame({"col": [1, 2]}, index=["a", "b"])
         with pytest.raises(ValueError, match="metadata_df"):
-            SequenceData(["ACGT"], model=make_model(4), metadata_df=df)
+            SequenceData(["ACGT"], input_length=4, metadata_df=df)
 
     def test_empty_raises(self):
         with pytest.raises(ValueError, match="At least one"):
-            SequenceData([], model=make_model(4))
+            SequenceData([], input_length=4)
 
     def test_invalid_sequence_raises(self):
         with pytest.raises(ValueError, match="invalid character"):
-            SequenceData("ACGTXYZ", model=make_model(8))
+            SequenceData("ACGTXYZ", input_length=8)
 
     def test_repr(self):
-        seq = SequenceData(["ACGT", "TT"], model=make_model(8))
+        seq = SequenceData(["ACGT", "TT"], input_length=8)
         r = repr(seq)
         assert "n=2" in r
         assert "target_length=8" in r
@@ -70,16 +69,16 @@ class TestIntegerEncoding:
     """Test integer_encoded property."""
 
     def test_shape_with_target_length(self):
-        seq = SequenceData("ACGT", model=make_model(16))
+        seq = SequenceData("ACGT", input_length=16)
         assert seq.integer_encoded.shape == (1, 16)
 
     def test_values_no_padding(self):
-        seq = SequenceData("ACGT", model=make_model(4))
+        seq = SequenceData("ACGT", input_length=4)
         expected = torch.tensor([[0, 1, 2, 3]], dtype=torch.int64)
         assert torch.equal(seq.integer_encoded, expected)
 
     def test_padding_applied(self):
-        seq = SequenceData("AC", model=make_model(6))
+        seq = SequenceData("AC", input_length=6)
         ie = seq.integer_encoded[0]
         # Centre-padded: 2 pads left, 2 pads right
         assert ie[0].item() == PADDING_INDEX
@@ -90,7 +89,7 @@ class TestIntegerEncoding:
         assert ie[5].item() == PADDING_INDEX
 
     def test_cropping_applied(self):
-        seq = SequenceData("AACCGGTT", model=make_model(4))
+        seq = SequenceData("AACCGGTT", input_length=4)
         ie = seq.integer_encoded
         assert ie.shape == (1, 4)
         # Centre crop of AACCGGTT (len 8, target 4): start=(8-4)//2=2 → CCGG
@@ -101,7 +100,7 @@ class TestIntegerEncoding:
 
     def test_mixed_lengths_padded_to_max(self):
         """Sequences are centre-padded to the model's input length."""
-        seq = SequenceData(["ACGT", "AC"], model=make_model(4))
+        seq = SequenceData(["ACGT", "AC"], input_length=4)
         ie = seq.integer_encoded
         assert ie.shape == (2, 4)
         # Second sequence should be centre-padded to length 4
@@ -111,12 +110,12 @@ class TestIntegerEncoding:
         assert ie[1, 3].item() == PADDING_INDEX
 
     def test_n_bases_encoded(self):
-        seq = SequenceData("ANGN", model=make_model(4))
+        seq = SequenceData("ANGN", input_length=4)
         ie = seq.integer_encoded[0]
         assert ie[1].item() == 4  # N → 4
 
     def test_dtype(self):
-        seq = SequenceData("ACGT", model=make_model(4))
+        seq = SequenceData("ACGT", input_length=4)
         assert seq.integer_encoded.dtype == torch.int64
 
 
@@ -124,15 +123,15 @@ class TestOneHotEncoding:
     """Test one_hot property."""
 
     def test_shape(self):
-        seq = SequenceData("ACGT", model=make_model(8))
+        seq = SequenceData("ACGT", input_length=8)
         assert seq.one_hot.shape == (1, 8, 4)
 
     def test_dtype(self):
-        seq = SequenceData("ACGT", model=make_model(4))
+        seq = SequenceData("ACGT", input_length=4)
         assert seq.one_hot.dtype == torch.float32
 
     def test_values_for_known_sequence(self):
-        seq = SequenceData("ACGT", model=make_model(4))
+        seq = SequenceData("ACGT", input_length=4)
         oh = seq.one_hot[0]
         # A=[1,0,0,0], C=[0,1,0,0], G=[0,0,1,0], T=[0,0,0,1]
         assert torch.equal(oh[0], torch.tensor([1.0, 0.0, 0.0, 0.0]))
@@ -142,7 +141,7 @@ class TestOneHotEncoding:
 
     def test_padding_onehot(self):
         """Padding positions should get ONEHOT_PAD = [0.25, 0.25, 0.25, 0.25]."""
-        seq = SequenceData("AC", model=make_model(4))
+        seq = SequenceData("AC", input_length=4)
         oh = seq.one_hot[0]
         # First position is padding
         assert torch.allclose(oh[0], torch.tensor([0.25, 0.25, 0.25, 0.25]))
@@ -157,11 +156,11 @@ class TestMetadata:
     """Test padding_mask and metadata() helpers."""
 
     def test_padding_mask_shape(self):
-        seq = SequenceData("AC", model=make_model(6))
+        seq = SequenceData("AC", input_length=6)
         assert seq.padding_mask.shape == (1, 6)
 
     def test_padding_mask_values(self):
-        seq = SequenceData("AC", model=make_model(6))
+        seq = SequenceData("AC", input_length=6)
         mask = seq.padding_mask[0]
         # padding at [0,1] and [4,5]
         assert mask[0].item() is True
@@ -173,7 +172,7 @@ class TestMetadata:
 
     def test_metadata_contents(self):
         df = pd.DataFrame({"col": [10, 20]}, index=["s1", "s2"])
-        seq = SequenceData(["ACGT", "AC"], model=make_model(8), metadata_df=df)
+        seq = SequenceData(["ACGT", "AC"], input_length=8, metadata_df=df)
         meta = seq.metadata()
         assert len(meta) == 2
         assert meta[0]["original_length"] == 4
@@ -188,7 +187,7 @@ class TestMetadata:
         assert meta[1]["right_pad"] == 3
 
     def test_metadata_no_names(self):
-        seq = SequenceData("ACGT", model=make_model(4))
+        seq = SequenceData("ACGT", input_length=4)
         meta = seq.metadata()
         assert "name" not in meta[0]
 
@@ -202,18 +201,18 @@ class TestBaseClass:
     """Test that SequenceData inherits from BaseSequenceData."""
 
     def test_isinstance(self):
-        seq = SequenceData("ACGT", model=make_model(4))
+        seq = SequenceData("ACGT", input_length=4)
         assert isinstance(seq, BaseSequenceData)
 
     def test_base_class_provides_one_hot(self):
         """one_hot is inherited from BaseSequenceData."""
-        seq = SequenceData("ACGT", model=make_model(4))
+        seq = SequenceData("ACGT", input_length=4)
         assert seq.one_hot.shape == (1, 4, 4)
         assert seq.one_hot.dtype == torch.float32
 
     def test_base_class_provides_padding_mask(self):
         """padding_mask is inherited from BaseSequenceData."""
-        seq = SequenceData("AC", model=make_model(6))
+        seq = SequenceData("AC", input_length=6)
         assert seq.padding_mask.shape == (1, 6)
         assert seq.padding_mask[0, 0].item() is True
         assert seq.padding_mask[0, 2].item() is False
@@ -221,17 +220,17 @@ class TestBaseClass:
     def test_base_class_provides_names(self):
         """names is inherited from BaseSequenceData."""
         df = pd.DataFrame({"col": [1]}, index=["enh1"])
-        seq = SequenceData(["ACGT"], model=make_model(4), metadata_df=df)
+        seq = SequenceData(["ACGT"], input_length=4, metadata_df=df)
         assert seq.names == ["enh1"]
 
     def test_metadata_when_cropped(self):
-        seq = SequenceData("AACCGGTT", model=make_model(4))
+        seq = SequenceData("AACCGGTT", input_length=4)
         meta = seq.metadata()
         assert meta[0]["left_pad"] == 0
         assert meta[0]["right_pad"] == 0
 
     def test_original_lengths(self):
-        seq = SequenceData(["ACGT", "AC"], model=make_model(4))
+        seq = SequenceData(["ACGT", "AC"], input_length=4)
         assert seq.original_lengths == [4, 2]
 
 
@@ -244,14 +243,14 @@ class TestCaching:
     """Verify that repeated access returns the same tensor objects."""
 
     def test_integer_encoded_cached(self):
-        seq = SequenceData("ACGT", model=make_model(8))
+        seq = SequenceData("ACGT", input_length=8)
         first = seq.integer_encoded
         second = seq.integer_encoded
         assert first is second
 
     def test_one_hot_recomputed(self):
         """one_hot is intentionally not cached so that streaming consumers\n        do not pay a hidden CPU memory cost."""
-        seq = SequenceData("ACGT", model=make_model(8))
+        seq = SequenceData("ACGT", input_length=8)
         first = seq.one_hot
         second = seq.one_hot
         assert first is not second
@@ -267,22 +266,22 @@ class TestEdgeCases:
     """Edge cases and boundary conditions."""
 
     def test_single_base(self):
-        seq = SequenceData("A", model=make_model(1))
+        seq = SequenceData("A", input_length=1)
         assert seq.integer_encoded.shape == (1, 1)
         assert seq.integer_encoded[0, 0].item() == 0
 
     def test_all_ns(self):
-        seq = SequenceData("NNNN", model=make_model(4))
+        seq = SequenceData("NNNN", input_length=4)
         assert (seq.integer_encoded == 4).all()
 
     def test_lowercase_accepted(self):
-        seq = SequenceData("acgt", model=make_model(4))
+        seq = SequenceData("acgt", input_length=4)
         expected = torch.tensor([[0, 1, 2, 3]], dtype=torch.int64)
         assert torch.equal(seq.integer_encoded, expected)
 
     def test_no_target_length_single_seq(self):
         """Single short sequence is padded to model input length."""
-        seq = SequenceData("ACGT", model=make_model(4))
+        seq = SequenceData("ACGT", input_length=4)
         assert seq.integer_encoded.shape == (1, 4)
 
 
@@ -295,11 +294,11 @@ class TestTargetLengthResolution:
     """Test that target_length tracks the bound model."""
 
     def test_target_length_matches_model(self):
-        seq = SequenceData("ACGT", model=make_model(16))
+        seq = SequenceData("ACGT", input_length=16)
         assert seq.target_length == 16
 
     def test_repr_shows_resolved_length(self):
-        seq = SequenceData("ACGT", model=make_model(4))
+        seq = SequenceData("ACGT", input_length=4)
         r = repr(seq)
         assert "target_length=4" in r
 
@@ -317,7 +316,7 @@ class TestMetadataReservedKeys:
             {"original_length": [999], "target_length": [999], "custom_col": [42]},
             index=["s1"],
         )
-        seq = SequenceData(["ACGT"], model=make_model(8), metadata_df=df)
+        seq = SequenceData(["ACGT"], input_length=8, metadata_df=df)
         meta = seq.metadata()[0]
         # Reserved keys should keep their computed values
         assert meta["original_length"] == 4  # not 999
@@ -343,33 +342,33 @@ class TestPrepareOnehot:
         return m
 
     def test_output_shape_matching_length(self, model):
-        seq = SequenceData(["ACGT" * 4], model=model)  # length 16, matches model
+        seq = SequenceData.from_model(["ACGT" * 4], model=model)  # length 16, matches model
         out = seq.prepare_onehot()
         assert out.shape == (1, 16, 4)
 
     def test_output_shape_shorter_padded(self, model):
-        seq = SequenceData(["ACGT"], model=model)  # length 4, needs padding to 16
+        seq = SequenceData.from_model(["ACGT"], model=model)  # length 4, needs padding to 16
         out = seq.prepare_onehot()
         assert out.shape == (1, 16, 4)
 
     def test_requires_grad_defaults_false(self, model):
-        seq = SequenceData(["ACGT" * 4], model=model)
+        seq = SequenceData.from_model(["ACGT" * 4], model=model)
         out = seq.prepare_onehot()
         assert not out.requires_grad
 
     def test_requires_grad_opt_in(self, model):
-        seq = SequenceData(["ACGT" * 4], model=model)
+        seq = SequenceData.from_model(["ACGT" * 4], model=model)
         out = seq.prepare_onehot(requires_grad=True)
         assert out.requires_grad
 
     def test_dtype_float32(self, model):
-        seq = SequenceData(["ACGT" * 4], model=model)
+        seq = SequenceData.from_model(["ACGT" * 4], model=model)
         out = seq.prepare_onehot()
         assert out.dtype == torch.float32
 
     def test_raises_if_too_long(self, model):
         # Construct with a larger model first so validation passes; then re-bind a shorter input length
-        seq = SequenceData(["ACGT" * 8], model=make_model(32))  # length 32 sequence
+        seq = SequenceData(["ACGT" * 8], input_length=32)  # length 32 sequence
         seq._input_length = int(model.input_length)  # shrink to trigger error
         with pytest.raises(ValueError, match="exceeds input length"):
             seq.prepare_onehot()
@@ -392,7 +391,7 @@ class TestIterOnehotBatches:
         return m
 
     def test_yields_full_coverage(self, model):
-        seq = SequenceData(["ACGT" * 4] * 5, model=model)
+        seq = SequenceData.from_model(["ACGT" * 4] * 5, model=model)
         seen = []
         for start, end, batch in seq.iter_onehot_batches(batch_size=2):
             assert batch.shape == (end - start, 16, 4)
@@ -401,18 +400,18 @@ class TestIterOnehotBatches:
         assert seen == [(0, 2), (2, 4), (4, 5)]
 
     def test_pads_shorter_sequences(self, model):
-        seq = SequenceData(["ACGT"] * 3, model=model)  # length 4, needs padding to 16
+        seq = SequenceData.from_model(["ACGT"] * 3, model=model)  # length 4, needs padding to 16
         for _start, _end, batch in seq.iter_onehot_batches(batch_size=2):
             assert batch.shape[1] == 16
 
     def test_matches_prepare_onehot(self, model):
-        seq = SequenceData(["ACGT" * 4, "AAAA" * 4, "GGCC" * 4], model=model)
+        seq = SequenceData.from_model(["ACGT" * 4, "AAAA" * 4, "GGCC" * 4], model=model)
         full = seq.prepare_onehot().detach().cpu()
         chunks = [batch.cpu() for _, _, batch in seq.iter_onehot_batches(batch_size=2)]
         torch.testing.assert_close(torch.cat(chunks, dim=0), full)
 
     def test_raises_if_too_long(self, model):
-        seq = SequenceData(["ACGT" * 8], model=make_model(32))  # length 32
+        seq = SequenceData(["ACGT" * 8], input_length=32)  # length 32
         seq._input_length = int(model.input_length)  # shrink to trigger error
         with pytest.raises(ValueError, match="exceeds input length"):
             next(iter(seq.iter_onehot_batches(batch_size=1)))

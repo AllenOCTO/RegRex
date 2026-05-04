@@ -210,7 +210,7 @@ class TestRunEmbeddings:
 
         seqs = ["ACGT" * (SEQ_LEN // 4)] * 5
         meta = pd.DataFrame({"sequence": seqs, "label": ["a", "b", "c", "d", "e"]})
-        seq_data = SequenceData(seqs, model=conv_model, metadata_df=meta)
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -242,7 +242,7 @@ class TestRunEmbeddings:
 
         seqs = ["ACGT" * (SEQ_LEN // 4)] * 3
         meta = pd.DataFrame({"sequence": seqs})
-        seq_data = SequenceData(seqs, model=conv_model, metadata_df=meta)
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -279,7 +279,7 @@ class TestRunEmbeddings:
 
         seqs = ["ACGT" * (SEQ_LEN // 4)] * 4
         meta = pd.DataFrame({"sequence": seqs, "species": ["human", "human", "mouse", "mouse"]})
-        seq_data = SequenceData(seqs, model=model, metadata_df=meta)
+        seq_data = SequenceData.from_model(seqs, model=model, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -314,7 +314,7 @@ class TestRunContributions:
 
         seqs = ["ACGT" * (SEQ_LEN // 4)] * 3
         meta = pd.DataFrame({"sequence": seqs, "label": ["a", "b", "c"]})
-        seq_data = SequenceData(seqs, model=conv_model, metadata_df=meta)
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -346,7 +346,7 @@ class TestRunContributions:
 
         seqs = ["ACGT" * (SEQ_LEN // 4)]
         meta = pd.DataFrame({"sequence": seqs})
-        seq_data = SequenceData(seqs, model=conv_model, metadata_df=meta)
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {

@@ -113,7 +113,7 @@ def encode_and_pad(
     :class:`SequenceData` ready to be fed to interpretation /
     embedding routines.
     """
-    return SequenceData(sequences, model=model, metadata_df=metadata_df)
+    return SequenceData.from_model(sequences, model=model, metadata_df=metadata_df)
 
 
 # ---------------------------------------------------------------------------
@@ -387,7 +387,7 @@ def main(cfg: DictConfig) -> None:
     # Load and encode sequences into a SequenceData container that
     # carries the per-sequence metadata alongside the encoded tensor.
     meta = load_sequences_from_tabular(cfg.data)
-    seq_data = SequenceData(
+    seq_data = SequenceData.from_model(
         meta[cfg.data.sequence_column].tolist(),
         model=model,
         metadata_df=meta,

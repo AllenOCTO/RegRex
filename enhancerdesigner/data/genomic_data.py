@@ -328,11 +328,11 @@ class GenomicData(BaseSequenceData):
         """
         from enhancerdesigner.data.sequence_data import SequenceData
 
-        return SequenceData._from_integer_encoded_components(
+        return SequenceData.from_integer_encoded(
             integer_encoded=self._integer_encoded.clone(),
             input_length=self._input_length,
             bin_size=self._bin_size,
-            model_device=self._model_device,
+            device=self._model_device,
             metadata_df=self._metadata_df,
         )
 
