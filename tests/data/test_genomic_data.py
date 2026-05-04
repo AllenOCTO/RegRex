@@ -86,15 +86,6 @@ class TestConstruction:
         with pytest.raises(ValueError, match="At least one"):
             GenomicData([], single_genome, input_length=50)
 
-    def test_invalid_target_length_raises(self, single_genome):
-        # GenomicData no longer accepts target_length; must come from the model.
-        # A model with input_length<=0 is impossible to construct, so this case
-        # is no longer reachable.
-        pytest.skip("target_length parameter removed; comes from model")
-
-    def test_negative_target_length_raises(self, single_genome):
-        pytest.skip("target_length parameter removed; comes from model")
-
     def test_missing_coord_column_raises(self, single_genome):
         df = pd.DataFrame({"wrong_col": ["chr1:10-20"]})
         with pytest.raises(ValueError, match="Coordinates"):

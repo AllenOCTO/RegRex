@@ -415,3 +415,40 @@ class TestIterOnehotBatches:
         seq._input_length = int(model.input_length)  # shrink to trigger error
         with pytest.raises(ValueError, match="exceeds input length"):
             next(iter(seq.iter_onehot_batches(batch_size=1)))
+
+
+# ---------------------------------------------------------------------------
+# from_model classmethod
+# ---------------------------------------------------------------------------
+
+
+class TestFromModel:
+    """Test the SequenceData.from_model() convenience constructor."""
+
+    def test_from_model_basic(self):
+        from tests.data.conftest import make_model
+
+        model = make_model(16)
+        seq = SequenceData.from_model("ACGT", model=model)
+        assert seq.input_length == 16
+        assert seq.bin_size == 1
+        assert seq.integer_encoded.shape == (1, 16)
+
+    def test_from_model_with_metadata(self):
+        import pandas as pd
+
+        from tests.data.conftest import make_model
+
+        model = make_model(8)
+        df = pd.DataFrame({"col": [1]}, index=["s1"])
+        seq = SequenceData.from_model(["ACGT"], model=model, metadata_df=df)
+        assert seq.names == ["s1"]
+
+    def test_from_integer_encoded_with_model(self):
+        from tests.data.conftest import make_model
+
+        model = make_model(4)
+        ie = torch.tensor([[0, 1, 2, 3]], dtype=torch.int64)
+        seq = SequenceData.from_integer_encoded_with_model(ie, model=model)
+        assert seq.input_length == 4
+        assert torch.equal(seq.integer_encoded, ie)
