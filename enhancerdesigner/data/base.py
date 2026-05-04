@@ -71,6 +71,28 @@ class BaseSequenceData(ABC):
     _model_device: torch.device
 
     # ------------------------------------------------------------------ #
+    # Geometry validation
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    def _validate_geometry(input_length: int, bin_size: int) -> None:
+        """Validate geometry parameters at construction time.
+
+        Raises
+        ------
+        ValueError
+            If *input_length* is not positive or *bin_size* is less than 1.
+        """
+        if input_length <= 0:
+            msg = f"input_length must be > 0, got {input_length}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if bin_size < 1:
+            msg = f"bin_size must be >= 1, got {bin_size}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+    # ------------------------------------------------------------------ #
     # Encoded views
     # ------------------------------------------------------------------ #
 

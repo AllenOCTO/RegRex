@@ -170,6 +170,7 @@ class GenomicData(BaseSequenceData):
         coord_column: str = "Coordinates",
         assembly_column: str | None = None,
     ) -> None:
+        self._validate_geometry(input_length, bin_size)
         self._input_length = int(input_length)
         self._bin_size = int(bin_size)
         self._model_device = device

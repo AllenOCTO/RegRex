@@ -86,6 +86,18 @@ class TestConstruction:
         with pytest.raises(ValueError, match="At least one"):
             GenomicData([], single_genome, input_length=50)
 
+    def test_zero_input_length_raises(self, single_genome):
+        with pytest.raises(ValueError, match="input_length must be > 0"):
+            GenomicData("chr1:10-20", single_genome, input_length=0)
+
+    def test_negative_input_length_raises(self, single_genome):
+        with pytest.raises(ValueError, match="input_length must be > 0"):
+            GenomicData("chr1:10-20", single_genome, input_length=-5)
+
+    def test_zero_bin_size_raises(self, single_genome):
+        with pytest.raises(ValueError, match="bin_size must be >= 1"):
+            GenomicData("chr1:10-20", single_genome, input_length=50, bin_size=0)
+
     def test_missing_coord_column_raises(self, single_genome):
         df = pd.DataFrame({"wrong_col": ["chr1:10-20"]})
         with pytest.raises(ValueError, match="Coordinates"):

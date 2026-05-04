@@ -82,6 +82,7 @@ class SequenceData(BaseSequenceData):
         device: torch.device = torch.device("cpu"),
         metadata_df: pd.DataFrame | None = None,
     ) -> None:
+        self._validate_geometry(input_length, bin_size)
 
         if isinstance(sequences, str):
             sequences = [sequences]
@@ -258,6 +259,7 @@ class SequenceData(BaseSequenceData):
             not match *input_length*, or *metadata_df* row count does
             not match the number of sequences.
         """
+        cls._validate_geometry(input_length, bin_size)
         if integer_encoded.ndim != 2:
             raise ValueError(f"integer_encoded must be 2-D (N, L); got shape {tuple(integer_encoded.shape)}.")
         if integer_encoded.shape[1] != int(input_length):

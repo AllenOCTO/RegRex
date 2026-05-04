@@ -53,6 +53,18 @@ class TestConstruction:
         with pytest.raises(ValueError, match="invalid character"):
             SequenceData("ACGTXYZ", input_length=8)
 
+    def test_zero_input_length_raises(self):
+        with pytest.raises(ValueError, match="input_length must be > 0"):
+            SequenceData("ACGT", input_length=0)
+
+    def test_negative_input_length_raises(self):
+        with pytest.raises(ValueError, match="input_length must be > 0"):
+            SequenceData("ACGT", input_length=-1)
+
+    def test_zero_bin_size_raises(self):
+        with pytest.raises(ValueError, match="bin_size must be >= 1"):
+            SequenceData("ACGT", input_length=4, bin_size=0)
+
     def test_repr(self):
         seq = SequenceData(["ACGT", "TT"], input_length=8)
         r = repr(seq)
