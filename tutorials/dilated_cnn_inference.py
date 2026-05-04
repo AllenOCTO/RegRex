@@ -105,7 +105,7 @@ selected = selected.assign(
     + selected["end"].astype(int).astype(str),
 )
 
-genomic_data = GenomicData(
+genomic_data = GenomicData.from_model(
     selected,
     genome_path=GENOME_FASTA,
     model=model,
