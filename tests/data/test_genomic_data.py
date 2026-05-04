@@ -15,7 +15,6 @@ import torch
 
 from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.data.genomic_data import GenomicData
-from tests.data.conftest import make_model
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -56,21 +55,21 @@ class TestConstruction:
     """Test GenomicData creation from various inputs."""
 
     def test_single_string(self, single_genome):
-        gd = GenomicData("chr1:10-20", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:10-20", single_genome, input_length=50)
         assert len(gd) == 1
 
     def test_list_of_strings(self, single_genome):
-        gd = GenomicData(["chr1:10-20", "chr1:50-60"], single_genome, model=make_model(50))
+        gd = GenomicData(["chr1:10-20", "chr1:50-60"], single_genome, input_length=50)
         assert len(gd) == 2
 
     def test_dataframe(self, single_genome):
         df = pd.DataFrame({"Coordinates": ["chr1:10-20", "chr1:50-60"]})
-        gd = GenomicData(df, single_genome, model=make_model(50))
+        gd = GenomicData(df, single_genome, input_length=50)
         assert len(gd) == 2
 
     def test_dataframe_custom_coord_column(self, single_genome):
         df = pd.DataFrame({"region": ["chr1:10-20"]})
-        gd = GenomicData(df, single_genome, model=make_model(50), coord_column="region")
+        gd = GenomicData(df, single_genome, input_length=50, coord_column="region")
         assert len(gd) == 1
 
     def test_multi_genome(self, genome_dir):
@@ -80,12 +79,12 @@ class TestConstruction:
                 "Species": ["hg38", "mm10"],
             }
         )
-        gd = GenomicData(df, genome_dir, model=make_model(50), assembly_column="Species")
+        gd = GenomicData(df, genome_dir, input_length=50, assembly_column="Species")
         assert len(gd) == 2
 
     def test_empty_raises(self, single_genome):
         with pytest.raises(ValueError, match="At least one"):
-            GenomicData([], single_genome, model=make_model(50))
+            GenomicData([], single_genome, input_length=50)
 
     def test_invalid_target_length_raises(self, single_genome):
         # GenomicData no longer accepts target_length; must come from the model.
@@ -99,18 +98,18 @@ class TestConstruction:
     def test_missing_coord_column_raises(self, single_genome):
         df = pd.DataFrame({"wrong_col": ["chr1:10-20"]})
         with pytest.raises(ValueError, match="Coordinates"):
-            GenomicData(df, single_genome, model=make_model(50))
+            GenomicData(df, single_genome, input_length=50)
 
     def test_invalid_regions_type_raises(self, single_genome):
         with pytest.raises(TypeError, match="regions must be"):
-            GenomicData(42, single_genome, model=make_model(50))
+            GenomicData(42, single_genome, input_length=50)
 
     def test_invalid_genome_path_type_raises(self):
         with pytest.raises(TypeError, match="genome_path must be"):
-            GenomicData("chr1:10-20", 42, model=make_model(50))
+            GenomicData("chr1:10-20", 42, input_length=50)
 
     def test_repr(self, single_genome):
-        gd = GenomicData("chr1:10-20", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:10-20", single_genome, input_length=50)
         r = repr(gd)
         assert "n=1" in r
         assert "target_length=50" in r
@@ -125,31 +124,31 @@ class TestEncoding:
     """Test integer_encoded and one_hot properties."""
 
     def test_integer_encoded_shape(self, single_genome):
-        gd = GenomicData(["chr1:10-20", "chr1:50-60"], single_genome, model=make_model(50))
+        gd = GenomicData(["chr1:10-20", "chr1:50-60"], single_genome, input_length=50)
         assert gd.integer_encoded.shape == (2, 50)
 
     def test_integer_encoded_dtype(self, single_genome):
-        gd = GenomicData("chr1:10-20", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:10-20", single_genome, input_length=50)
         assert gd.integer_encoded.dtype == torch.int64
 
     def test_one_hot_shape(self, single_genome):
-        gd = GenomicData("chr1:10-20", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:10-20", single_genome, input_length=50)
         assert gd.one_hot.shape == (1, 50, 4)
 
     def test_one_hot_dtype(self, single_genome):
-        gd = GenomicData("chr1:10-20", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:10-20", single_genome, input_length=50)
         assert gd.one_hot.dtype == torch.float32
 
     def test_no_padding_in_fully_covered_region(self, single_genome):
         """A region well within chromosome bounds should have no padding."""
-        gd = GenomicData("chr1:50-60", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:50-60", single_genome, input_length=50)
         assert not gd.padding_mask.any()
 
     def test_values_match_known_sequence(self, single_genome):
         """Verify encoding matches the expected genome content."""
         # The genome is "ACGT" * 50, so position 0..3 = A,C,G,T repeating
         # Fetching chr1:0-4 with target_length=4 should give exactly ACGT
-        gd = GenomicData("chr1:0-4", single_genome, model=make_model(4))
+        gd = GenomicData("chr1:0-4", single_genome, input_length=4)
         ie = gd.integer_encoded[0]
         assert ie[0].item() == 0  # A
         assert ie[1].item() == 1  # C
@@ -172,12 +171,12 @@ class TestMetadata:
                 "label": ["enhancer", "promoter"],
             }
         )
-        gd = GenomicData(df, single_genome, model=make_model(50))
+        gd = GenomicData(df, single_genome, input_length=50)
         assert "label" in gd.metadata_df.columns
         assert len(gd.metadata_df) == 2
 
     def test_metadata_dict(self, single_genome):
-        gd = GenomicData("chr1:10-20", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:10-20", single_genome, input_length=50)
         meta = gd.metadata()
         assert len(meta) == 1
         assert meta[0]["original_length"] == 10
@@ -187,11 +186,11 @@ class TestMetadata:
         assert meta[0]["end"] == 20
 
     def test_original_lengths(self, single_genome):
-        gd = GenomicData(["chr1:10-20", "chr1:50-80"], single_genome, model=make_model(100))
+        gd = GenomicData(["chr1:10-20", "chr1:50-80"], single_genome, input_length=100)
         assert gd.original_lengths == [10, 30]
 
     def test_target_length_property(self, single_genome):
-        gd = GenomicData("chr1:10-20", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:10-20", single_genome, input_length=50)
         assert gd.target_length == 50
 
     def test_extra_columns_preserved(self, single_genome):
@@ -202,7 +201,7 @@ class TestMetadata:
                 "Primary TCP": ["L5_ET"],
             }
         )
-        gd = GenomicData(df, single_genome, model=make_model(50))
+        gd = GenomicData(df, single_genome, input_length=50)
         meta = gd.metadata()
         assert meta[0]["Class"] == "On_Target_strong"
         assert meta[0]["Primary TCP"] == "L5_ET"
@@ -218,14 +217,14 @@ class TestEdgeCases:
 
     def test_region_near_chrom_start(self, single_genome):
         """Region near position 0 should still work (window shifted)."""
-        gd = GenomicData("chr1:0-5", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:0-5", single_genome, input_length=50)
         assert len(gd) == 1
         assert gd.integer_encoded.shape == (1, 50)
 
     def test_region_near_chrom_end(self, single_genome):
         """Region near chrom end should work (window shifted)."""
         # Genome is 200 bp, region near the end
-        gd = GenomicData("chr1:195-200", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:195-200", single_genome, input_length=50)
         assert len(gd) == 1
         assert gd.integer_encoded.shape == (1, 50)
 
@@ -237,7 +236,7 @@ class TestEdgeCases:
                 "Species": ["hg38", "unknown"],
             }
         )
-        gd = GenomicData(df, genome_dir, model=make_model(50), assembly_column="Species")
+        gd = GenomicData(df, genome_dir, input_length=50, assembly_column="Species")
         assert len(gd) == 1
 
     def test_skips_invalid_region(self, single_genome):
@@ -245,7 +244,7 @@ class TestEdgeCases:
         gd = GenomicData(
             ["chr1:10-20", "bad_region"],
             single_genome,
-            model=make_model(50),
+            input_length=50,
         )
         assert len(gd) == 1
 
@@ -254,23 +253,23 @@ class TestEdgeCases:
         gd = GenomicData(
             ["chr1:10-20", "chr1:0-100"],
             single_genome,
-            model=make_model(50),
+            input_length=50,
         )
         assert len(gd) == 1
 
     def test_all_invalid_raises(self, single_genome):
         """If all rows are invalid, ValueError is raised."""
         with pytest.raises(ValueError, match="No valid sequences"):
-            GenomicData(["bad_region"], single_genome, model=make_model(50))
+            GenomicData(["bad_region"], single_genome, input_length=50)
 
     def test_multi_genome_without_assembly_column_raises(self, genome_dir):
         """Multiple genomes without assembly_column should raise."""
         with pytest.raises(ValueError, match="assembly_column"):
-            GenomicData("chr1:10-20", genome_dir, model=make_model(50))
+            GenomicData("chr1:10-20", genome_dir, input_length=50)
 
     def test_genomes_are_closed_after_construction(self, single_genome):
         """Verify the FASTA handles are closed after init."""
-        gd = GenomicData("chr1:10-20", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:10-20", single_genome, input_length=50)
         # If genomes were properly closed, the object still works from cache
         assert gd.integer_encoded.shape == (1, 50)
 
@@ -280,7 +279,7 @@ class TestEdgeCases:
         fa_path.write_text(">chr1\nACGT\n")
         # Reference a chromosome that doesn't exist — triggers skip → no valid sequences
         with pytest.raises(ValueError, match="No valid sequences"):
-            GenomicData("chrZ:0-4", str(fa_path), model=make_model(4))
+            GenomicData("chrZ:0-4", str(fa_path), input_length=4)
 
 
 # ---------------------------------------------------------------------------
@@ -292,16 +291,16 @@ class TestBaseClass:
     """Test that GenomicData inherits from BaseSequenceData."""
 
     def test_isinstance(self, single_genome):
-        gd = GenomicData("chr1:10-20", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:10-20", single_genome, input_length=50)
         assert isinstance(gd, BaseSequenceData)
 
     def test_base_class_provides_one_hot(self, single_genome):
-        gd = GenomicData("chr1:10-20", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:10-20", single_genome, input_length=50)
         assert gd.one_hot.shape == (1, 50, 4)
         assert gd.one_hot.dtype == torch.float32
 
     def test_base_class_provides_padding_mask(self, single_genome):
-        gd = GenomicData("chr1:10-20", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:10-20", single_genome, input_length=50)
         assert gd.padding_mask.shape == (1, 50)
         # Fully covered region should have no padding
         assert not gd.padding_mask.any()
@@ -317,7 +316,7 @@ class TestCropToRegions:
 
     def test_crop_centred_on_region(self, single_genome):
         # region is 10 bp (10-20), target_length=50, crop_size=20
-        gd = GenomicData("chr1:10-20", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:10-20", single_genome, input_length=50)
         crops = gd.crop_to_regions(crop_size=20)
         assert len(crops) == 1
         start, end = crops[0]
@@ -331,14 +330,14 @@ class TestCropToRegions:
         gd = GenomicData(
             ["chr1:10-20", "chr1:30-40"],
             single_genome,
-            model=make_model(50),
+            input_length=50,
         )
         crops = gd.crop_to_regions(crop_size=20, indices=[1])
         assert len(crops) == 1
 
     def test_crop_clamps_to_target_length(self, single_genome):
         # region near start, crop_size almost as large as target_length
-        gd = GenomicData("chr1:0-10", single_genome, model=make_model(50))
+        gd = GenomicData("chr1:0-10", single_genome, input_length=50)
         crops = gd.crop_to_regions(crop_size=48)
         start, end = crops[0]
         assert start >= 0

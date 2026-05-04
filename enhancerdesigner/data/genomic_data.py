@@ -91,7 +91,7 @@ class GenomicData(BaseSequenceData):
     :class:`pandas.DataFrame` with a coordinates column and optional
     assembly column (for multi-genome support).  Sequences are fetched
     from genome FASTA files, centred on the region, and extended with
-    flanking genomic context up to *target_length*.
+    flanking genomic context up to *input_length*.
 
     The class exposes the same encoded-tensor interface as
     :class:`~enhancerdesigner.data.sequence_data.SequenceData`:
@@ -109,10 +109,6 @@ class GenomicData(BaseSequenceData):
           *coord_column* containing region strings.  If
           *assembly_column* is provided, each row specifies which
           genome assembly to use.
-    model
-        :class:`~enhancerdesigner.models.base.BaseModel` this batch
-        will be fed to.  Bound at construction so downstream calls
-        do not need to re-pass it.  ``model.input_length`` defines the\n        fetch window length.
     genome_path
         Path to a genome FASTA file, **or** a dict mapping assembly
         names to FASTA paths (e.g.,
@@ -120,6 +116,12 @@ class GenomicData(BaseSequenceData):
         When *regions* is a DataFrame with an assembly column, a dict
         is expected; when *regions* is a string or list, a single path
         suffices.
+    input_length
+        Target sequence length in base pairs (fetch window length).
+    bin_size
+        Bin size used for padding alignment. Defaults to 1.
+    device
+        Device that one-hot batches are moved to.
     coord_column
         Column name in the DataFrame that contains the region strings.
         Ignored when *regions* is a string or list.
@@ -139,9 +141,9 @@ class GenomicData(BaseSequenceData):
     --------
     Single genome:
 
-    >>> gd = GenomicData("chr1:1000-2000", "/genomes/hg38.fa", model=my_model)
+    >>> gd = GenomicData("chr1:1000-2000", "/genomes/hg38.fa", input_length=196608)
     >>> gd.integer_encoded.shape
-    torch.Size([1, my_model.input_length])
+    torch.Size([1, 196608])
 
     Multi-genome with DataFrame:
 
@@ -153,7 +155,7 @@ class GenomicData(BaseSequenceData):
     >>> gd = GenomicData(
     ...     df,
     ...     {"hg38": "/genomes/hg38.fa", "mm10": "/genomes/mm10.fa"},
-    ...     model=my_model,
+    ...     input_length=196608,
     ...     assembly_column="Species",
     ... )
     """
@@ -162,13 +164,15 @@ class GenomicData(BaseSequenceData):
         self,
         regions: str | list[str] | pd.DataFrame,
         genome_path: str | Path | dict[str, str | Path],
-        model: BaseModel,
+        input_length: int,
+        bin_size: int = 1,
+        device: torch.device = torch.device("cpu"),
         coord_column: str = "Coordinates",
         assembly_column: str | None = None,
     ) -> None:
-        self._input_length = int(model.input_length)
-        self._bin_size = int(model.bin_size)
-        self._model_device = next(model.parameters()).device
+        self._input_length = int(input_length)
+        self._bin_size = int(bin_size)
+        self._model_device = device
 
         # Normalise regions into a DataFrame
         if isinstance(regions, str):
@@ -207,6 +211,46 @@ class GenomicData(BaseSequenceData):
             for genome in genomes.values():
                 genome.close()
 
+    @classmethod
+    def from_model(
+        cls,
+        regions: str | list[str] | pd.DataFrame,
+        genome_path: str | Path | dict[str, str | Path],
+        model: BaseModel,
+        coord_column: str = "Coordinates",
+        assembly_column: str | None = None,
+    ) -> GenomicData:
+        """Convenience constructor extracting input_length, bin_size, device from a model.
+
+        Parameters
+        ----------
+        regions
+            Genomic regions (string, list, or DataFrame).
+        genome_path
+            Path to genome FASTA or dict mapping assembly names to paths.
+        model
+            Model whose ``input_length``, ``bin_size`` and parameter
+            device define the container geometry.
+        coord_column
+            Column name for region strings in a DataFrame.
+        assembly_column
+            Column name for assembly per row in a DataFrame.
+
+        Returns
+        -------
+        :class:`GenomicData` bound to the model's geometry and device.
+        """
+        device = next(model.parameters()).device
+        return cls(
+            regions,
+            genome_path,
+            input_length=model.input_length,
+            bin_size=model.bin_size,
+            device=device,
+            coord_column=coord_column,
+            assembly_column=assembly_column,
+        )
+
     # ------------------------------------------------------------------ #
     # Public properties
     # ------------------------------------------------------------------ #
@@ -224,42 +268,15 @@ class GenomicData(BaseSequenceData):
         """Return a new ``GenomicData`` with the selected rows.
 
         Slicing reuses the already-fetched integer tensor and metadata
-        rather than re-opening the FASTA, via
-        :meth:`_from_components`.
+        rather than re-opening the FASTA.
         """
         indices = self._normalize_index(key)
-        return GenomicData._from_components(
-            input_length=self._input_length,
-            bin_size=self._bin_size,
-            model_device=self._model_device,
-            integer_encoded=self._integer_encoded[indices].clone(),
-            metadata_df=self._metadata_df.iloc[indices].reset_index(drop=True).copy(),
-        )
-
-    @classmethod
-    def _from_components(
-        cls,
-        input_length: int,
-        bin_size: int,
-        model_device: torch.device,
-        integer_encoded: torch.Tensor,
-        metadata_df: pd.DataFrame,
-    ) -> GenomicData:
-        """Construct a :class:`GenomicData` from already-fetched components.
-
-        Bypasses FASTA fetching; used by :meth:`__getitem__` and any
-        future code path (e.g. deserialization) that already has the
-        encoded tensor and metadata in hand.
-
-        Centralising this avoids the fragility of ad-hoc
-        ``object.__new__`` calls scattered across the class.
-        """
-        instance = object.__new__(cls)
-        instance._input_length = int(input_length)
-        instance._bin_size = int(bin_size)
-        instance._model_device = model_device
-        instance._integer_encoded = integer_encoded
-        instance._metadata_df = metadata_df
+        instance = object.__new__(GenomicData)
+        instance._input_length = self._input_length
+        instance._bin_size = self._bin_size
+        instance._model_device = self._model_device
+        instance._integer_encoded = self._integer_encoded[indices].clone()
+        instance._metadata_df = self._metadata_df.iloc[indices].reset_index(drop=True).copy()
         return instance
 
     # ------------------------------------------------------------------ #
