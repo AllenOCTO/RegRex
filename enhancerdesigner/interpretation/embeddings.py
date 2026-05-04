@@ -9,6 +9,7 @@ from __future__ import annotations
 import torch
 
 from enhancerdesigner.data.base import BaseSequenceData
+from enhancerdesigner.interpretation.utils import eval_mode
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 
@@ -101,36 +102,31 @@ def extract_layer_embeddings(
             )
         captured.append(selected.detach())
 
-    # Save and restore training state so this function does not silently
-    # mutate caller-visible model state.
-    was_training = model.training
-    model.eval()
     handle = target_module.register_forward_hook(_hook_fn)
     try:
-        for _start, _end, batch in x.iter_onehot_batches(batch_size, desc="Embeddings"):
-            captured.clear()
-            with torch.no_grad():
-                model.forward_onehot(batch, species=species)
+        with eval_mode(model):
+            for _start, _end, batch in x.iter_onehot_batches(batch_size, desc="Embeddings"):
+                captured.clear()
+                with torch.no_grad():
+                    model.forward_onehot(batch, species=species)
 
-            if not captured:
-                raise RuntimeError(
-                    f"Hook on {layer_name!r} was not triggered. The layer may not be on the forward path for this input."
-                )
-            if len(captured) > 1:
-                logger.warning(
-                    f"Hook on {layer_name!r} fired {len(captured)} times in a "
-                    "single forward pass (module may be reused). Using the "
-                    "last captured activation."
-                )
-            results.append(captured[-1].cpu())
-            # Drop GPU references for this batch before the next forward
-            # pass allocates new activations.
-            captured.clear()
-            del batch
+                if not captured:
+                    raise RuntimeError(
+                        f"Hook on {layer_name!r} was not triggered. The layer may not be on the forward path for this input."
+                    )
+                if len(captured) > 1:
+                    logger.warning(
+                        f"Hook on {layer_name!r} fired {len(captured)} times in a "
+                        "single forward pass (module may be reused). Using the "
+                        "last captured activation."
+                    )
+                results.append(captured[-1].cpu())
+                # Drop GPU references for this batch before the next forward
+                # pass allocates new activations.
+                captured.clear()
+                del batch
     finally:
         handle.remove()
-        if was_training:
-            model.train()
         # Free the captured-list closure reference and reclaim any
         # fragmented allocator blocks before returning to the caller.
         captured.clear()
