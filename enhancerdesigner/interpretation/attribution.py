@@ -93,16 +93,16 @@ def saliency_map(
 
     with _eval_mode(model):
         for start, end, batch in x.iter_onehot_batches(batch_size, desc="Saliency"):
-            # batch: (b, L, D) on device, no grad. One forward pass shared
-            # across all C target tracks; per-track backward uses
-            # retain_graph for all but the last call.
-            chunk = batch.detach().clone().requires_grad_(True)
-            out = model.forward_onehot(chunk, species=species)
+            # batch: (b, L, D) on device, no grad.
+            # grad_input: detached clone with grad enabled — the tensor
+            # w.r.t. which we compute the gradient.
+            grad_input = batch.detach().clone().requires_grad_(True)
+            out = model.forward_onehot(grad_input, species=species)
             for ci, tidx in enumerate(target_indices):
                 scalar = reduce_output(out, tidx, reduce_bins)
                 (grad,) = torch.autograd.grad(
                     scalar.sum(),
-                    chunk,
+                    grad_input,
                     retain_graph=(ci < C - 1),
                 )
                 scores[start:end, ci] = (grad.detach() * batch).cpu()
