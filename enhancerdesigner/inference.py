@@ -77,7 +77,9 @@ def load_sequences_from_tabular(cfg_data: DictConfig) -> pd.DataFrame:
 
     seq_col = cfg_data.sequence_column
     if seq_col not in df.columns:
-        raise ValueError(f"Column {seq_col!r} not found in {cfg_data.file_path}. Available columns: {list(df.columns)}")
+        msg = f"Column {seq_col!r} not found in {cfg_data.file_path}. Available columns: {list(df.columns)}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     df = df.dropna(subset=[seq_col]).reset_index(drop=True)
 
@@ -178,9 +180,9 @@ def _extract_per_species(
 
     meta = seq_data.metadata_df
     if meta is None or species_col not in meta.columns:
-        raise ValueError(
-            f"seq_data.metadata_df must contain the species column {species_col!r} for per-species embedding extraction."
-        )
+        msg = f"seq_data.metadata_df must contain the species column {species_col!r} for per-species embedding extraction."
+        logger.error(msg)
+        raise ValueError(msg)
 
     embeddings: torch.Tensor | None = None
 

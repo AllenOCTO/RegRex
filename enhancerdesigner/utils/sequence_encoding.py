@@ -335,7 +335,9 @@ def create_random_one_hot_torch(
         one_hot = F.one_hot(indices, num_classes=NUM_BASES).float()
         return one_hot.transpose(0, 1)  # (L, 4) -> (4, L)
     else:
-        raise ValueError(f"Unsupported shape: {shape}")
+        msg = f"Unsupported shape: {shape}"
+        logger.error(msg)
+        raise ValueError(msg)
 
 
 def reverse_complement(seq: torch.Tensor) -> torch.Tensor:

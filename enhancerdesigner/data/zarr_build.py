@@ -141,7 +141,9 @@ def bigwig_bins_intervals(
       (max, min, coverage) can be added if needed in the future.
     """
     if agg_name not in ("mean", "sum"):
-        raise ValueError(f"Unsupported agg_name '{agg_name}'. Only 'mean' and 'sum' are currently supported.")
+        msg = f"Unsupported agg_name '{agg_name}'. Only 'mean' and 'sum' are currently supported."
+        logger.error(msg)
+        raise ValueError(msg)
 
     # Validate contig present, with chr<->nochr fallback
     chroms = bw.chroms()
@@ -150,7 +152,9 @@ def bigwig_bins_intervals(
         if alt in chroms:
             chrom = alt
         elif require_chrom:
-            raise ValueError(f"bigWig missing contig '{chrom}' (and alt '{alt}')")
+            msg = f"bigWig missing contig '{chrom}' (and alt '{alt}')"
+            logger.error(msg)
+            raise ValueError(msg)
         else:
             logger.warning(
                 f"bigWig missing contig '{chrom}' (and alt '{alt}') - returning zeros for {T} bins. "
@@ -160,14 +164,18 @@ def bigwig_bins_intervals(
 
     chrom_len = chroms[chrom]
     if not (0 <= start < end <= chrom_len):
-        raise ValueError(
+        msg = (
             f"Invalid interval for {chrom}: start={start}, end={end}, chromLen={chrom_len} "
             "(must satisfy 0 <= start < end <= chromLen)"
         )
+        logger.error(msg)
+        raise ValueError(msg)
 
     L = end - start
     if L % T != 0:
-        raise ValueError(f"Window length {L} not divisible by T={T}")
+        msg = f"Window length {L} not divisible by T={T}"
+        logger.error(msg)
+        raise ValueError(msg)
     bin_size = L // T
 
     # Fast path: if no intervals at all, return zeros
@@ -648,7 +656,9 @@ def build_from_cfg(cfg: dict):
     B = int(cfg.get("batch_size", 64))
     agg_name = str(cfg.get("aggregation_method", "mean"))  # type: ignore
     if agg_name not in ["mean", "sum"]:
-        raise ValueError(f"Invalid aggregation_method: {agg_name}. Only 'mean' and 'sum' are currently supported.")
+        msg = f"Invalid aggregation_method: {agg_name}. Only 'mean' and 'sum' are currently supported."
+        logger.error(msg)
+        raise ValueError(msg)
     store_seq_onehot = bool(cfg.get("store_seq_onehot", False))
     n_workers = int(cfg.get("n_workers", 1))
 

@@ -171,9 +171,9 @@ class BaseSequenceData(ABC):
         if model_device != self._model_device:
             mismatches.append(f"device: data={self._model_device}, model={model_device}")
         if mismatches:
-            raise ValueError(
-                f"{type(self).__name__} is not compatible with the provided model: " + "; ".join(mismatches)
-            )
+            msg = f"{type(self).__name__} is not compatible with the provided model: " + "; ".join(mismatches)
+            logger.error(msg)
+            raise ValueError(msg)
 
     # ------------------------------------------------------------------ #
     # One-hot preparation
@@ -348,9 +348,13 @@ class BaseSequenceData(ABC):
         if isinstance(key, torch.Tensor):
             if key.dtype == torch.bool:
                 if key.numel() != len(self):
-                    raise IndexError(f"Boolean mask length {key.numel()} != n_sequences {len(self)}")
+                    msg = f"Boolean mask length {key.numel()} != n_sequences {len(self)}"
+                    logger.error(msg)
+                    raise IndexError(msg)
                 return torch.nonzero(key, as_tuple=False).flatten().tolist()
             return key.flatten().tolist()
         if isinstance(key, list):
             return list(key)
-        raise TypeError(f"Unsupported index type: {type(key).__name__}")
+        msg = f"Unsupported index type: {type(key).__name__}"
+        logger.error(msg)
+        raise TypeError(msg)

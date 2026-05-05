@@ -180,16 +180,20 @@ class GenomicData(BaseSequenceData):
             regions = [regions]
         if isinstance(regions, list):
             if not regions:
-                raise ValueError("At least one region must be provided.")
+                msg = "At least one region must be provided."
+                logger.error(msg)
+                raise ValueError(msg)
             df = pd.DataFrame({coord_column: regions})
         elif isinstance(regions, pd.DataFrame):
             if coord_column not in regions.columns:
-                raise ValueError(
-                    f"DataFrame must contain column '{coord_column}', found columns: {list(regions.columns)}"
-                )
+                msg = f"DataFrame must contain column '{coord_column}', found columns: {list(regions.columns)}"
+                logger.error(msg)
+                raise ValueError(msg)
             df = regions.copy()
         else:
-            raise TypeError(f"regions must be a string, list of strings, or DataFrame, got {type(regions).__name__}.")
+            msg = f"regions must be a string, list of strings, or DataFrame, got {type(regions).__name__}."
+            logger.error(msg)
+            raise TypeError(msg)
 
         # Normalise genome_path into a dict
         if isinstance(genome_path, (str, Path)):
@@ -197,7 +201,9 @@ class GenomicData(BaseSequenceData):
         elif isinstance(genome_path, dict):
             genome_paths = genome_path
         else:
-            raise TypeError(f"genome_path must be a path string or dict of paths, got {type(genome_path).__name__}.")
+            msg = f"genome_path must be a path string or dict of paths, got {type(genome_path).__name__}."
+            logger.error(msg)
+            raise TypeError(msg)
 
         # Open genomes
         genomes: dict[str, Fasta] = {}
@@ -379,9 +385,13 @@ class GenomicData(BaseSequenceData):
             If *crop_size* is not positive or exceeds :attr:`input_length`.
         """
         if crop_size <= 0:
-            raise ValueError(f"crop_size must be positive, got {crop_size}")
+            msg = f"crop_size must be positive, got {crop_size}"
+            logger.error(msg)
+            raise ValueError(msg)
         if crop_size > self._input_length:
-            raise ValueError(f"crop_size ({crop_size}) exceeds input_length ({self._input_length})")
+            msg = f"crop_size ({crop_size}) exceeds input_length ({self._input_length})"
+            logger.error(msg)
+            raise ValueError(msg)
 
         if indices is None:
             indices = list(range(len(self)))
@@ -443,10 +453,12 @@ class GenomicData(BaseSequenceData):
                 elif len(genomes) == 1:
                     genome = next(iter(genomes.values()))
                 else:
-                    raise ValueError(
+                    msg = (
                         "Multiple genomes provided but no assembly_column specified. "
                         "Set assembly_column to map rows to genomes."
                     )
+                    logger.error(msg)
+                    raise ValueError(msg)
 
             try:
                 chrom, start, end = parse_region(coord_str)
@@ -477,7 +489,9 @@ class GenomicData(BaseSequenceData):
             original_lengths.append(region_length)
 
         if not encoded_sequences:
-            raise ValueError("No valid sequences could be fetched from the provided regions.")
+            msg = "No valid sequences could be fetched from the provided regions."
+            logger.error(msg)
+            raise ValueError(msg)
 
         # Build filtered metadata — preserve the original index so that
         # BaseSequenceData.names returns the caller's identifiers.

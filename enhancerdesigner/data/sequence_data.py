@@ -22,6 +22,7 @@ import pandas as pd
 import torch
 
 from enhancerdesigner.data.base import BaseSequenceData
+from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import (
     PADDING_INDEX,
     seq_to_indices,
@@ -31,6 +32,8 @@ from enhancerdesigner.utils.sequence_utils import center_pad_or_crop
 
 if TYPE_CHECKING:
     from enhancerdesigner.models.base import BaseModel
+
+logger = setup_logger(__name__)
 
 
 class SequenceData(BaseSequenceData):
@@ -88,20 +91,26 @@ class SequenceData(BaseSequenceData):
             sequences = [sequences]
 
         if not sequences:
-            raise ValueError("At least one sequence must be provided.")
+            msg = "At least one sequence must be provided."
+            logger.error(msg)
+            raise ValueError(msg)
 
         for i, seq in enumerate(sequences):
             if not seq:
-                raise ValueError(f"Invalid DNA sequence at index {i}: sequence is empty.")
+                msg = f"Invalid DNA sequence at index {i}: sequence is empty."
+                logger.error(msg)
+                raise ValueError(msg)
             if not validate_dna_sequence(seq, allow_n=True, allow_padding=False):
                 preview = seq[:40] + ("…" if len(seq) > 40 else "")
                 invalid_chars = sorted({c for c in seq if c.upper() not in "ACGTN"})
-                raise ValueError(
+                msg = (
                     f"Invalid DNA sequence at index {i}: contains "
                     f"invalid character(s) {invalid_chars}. "
                     f"Only A, C, G, T, N are allowed. "
                     f"SequenceData: {preview}"
                 )
+                logger.error(msg)
+                raise ValueError(msg)
 
         self._raw_sequences: list[str] | None = sequences
         self._input_length = int(input_length)
@@ -109,7 +118,9 @@ class SequenceData(BaseSequenceData):
         self._model_device = device
 
         if metadata_df is not None and len(metadata_df) != len(sequences):
-            raise ValueError(f"metadata_df has {len(metadata_df)} rows but {len(sequences)} sequences were provided.")
+            msg = f"metadata_df has {len(metadata_df)} rows but {len(sequences)} sequences were provided."
+            logger.error(msg)
+            raise ValueError(msg)
         self._metadata_df = metadata_df
 
         # Eagerly build the integer-encoded tensor: cheap, and avoids
@@ -260,15 +271,17 @@ class SequenceData(BaseSequenceData):
         """
         cls._validate_geometry(input_length, bin_size)
         if integer_encoded.ndim != 2:
-            raise ValueError(f"integer_encoded must be 2-D (N, L); got shape {tuple(integer_encoded.shape)}.")
+            msg = f"integer_encoded must be 2-D (N, L); got shape {tuple(integer_encoded.shape)}."
+            logger.error(msg)
+            raise ValueError(msg)
         if integer_encoded.shape[1] != int(input_length):
-            raise ValueError(
-                f"integer_encoded length {integer_encoded.shape[1]} does not match input_length {int(input_length)}."
-            )
+            msg = f"integer_encoded length {integer_encoded.shape[1]} does not match input_length {int(input_length)}."
+            logger.error(msg)
+            raise ValueError(msg)
         if metadata_df is not None and len(metadata_df) != integer_encoded.shape[0]:
-            raise ValueError(
-                f"metadata_df has {len(metadata_df)} rows but {integer_encoded.shape[0]} sequences were provided."
-            )
+            msg = f"metadata_df has {len(metadata_df)} rows but {integer_encoded.shape[0]} sequences were provided."
+            logger.error(msg)
+            raise ValueError(msg)
         instance = object.__new__(cls)
         instance._raw_sequences = None
         instance._input_length = int(input_length)

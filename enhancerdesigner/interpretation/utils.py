@@ -65,7 +65,9 @@ def reduce_output(
     elif reduce_bins == "mean":
         return out.mean(dim=-1)  # (B,)
     else:
-        raise ValueError(f"Unknown reduce_bins mode: {reduce_bins!r}")
+        msg = f"Unknown reduce_bins mode: {reduce_bins!r}"
+        logger.error(msg)
+        raise ValueError(msg)
 
 
 def make_baselines(
@@ -108,7 +110,9 @@ def make_baselines(
                 baselines[b, s] = x_onehot[b, perm]
         return baselines
 
-    raise ValueError(f"Unknown baseline_type {baseline_type!r}. Must be 'zeros' or 'random'.")
+    msg = f"Unknown baseline_type {baseline_type!r}. Must be 'zeros' or 'random'."
+    logger.error(msg)
+    raise ValueError(msg)
 
 
 def _batched_gradients(
