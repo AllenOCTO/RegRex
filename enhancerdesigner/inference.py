@@ -32,7 +32,6 @@ from pathlib import Path
 import hydra
 import matplotlib
 import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
 import seaborn as sns
 import torch
@@ -40,9 +39,10 @@ from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
+from enhancerdesigner.data.base import BaseSequenceData
+from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
 
 matplotlib.use("Agg")
 
@@ -77,52 +77,14 @@ def load_sequences_from_tabular(cfg_data: DictConfig) -> pd.DataFrame:
 
     seq_col = cfg_data.sequence_column
     if seq_col not in df.columns:
-        raise ValueError(f"Column {seq_col!r} not found in {cfg_data.file_path}. Available columns: {list(df.columns)}")
+        msg = f"Column {seq_col!r} not found in {cfg_data.file_path}. Available columns: {list(df.columns)}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     df = df.dropna(subset=[seq_col]).reset_index(drop=True)
 
     logger.info(f"Loaded {len(df)} sequences from {cfg_data.file_path}")
     return df
-
-
-def encode_and_pad(sequences: list[str], target_length: int) -> torch.Tensor:
-    """Integer-encode nucleotide strings and centre-pad to *target_length*.
-
-    Sequences shorter than *target_length* are padded on both sides with
-    :data:`~enhancerdesigner.utils.sequence_encoding.PADDING_INDEX`.
-    Sequences longer than *target_length* are centre-cropped.
-
-    Parameters
-    ----------
-    sequences
-        List of DNA strings (ACGTN).
-    target_length
-        Desired output length (typically ``model.input_length``).
-
-    Returns
-    -------
-    Integer-encoded tensor of shape ``(N, target_length)``.
-    """
-    encoded = []
-    for seq in tqdm(sequences, desc="Encoding", unit="seq"):
-        idx = seq_to_indices(seq)
-        seq_len = len(idx)
-        if seq_len >= target_length:
-            start = (seq_len - target_length) // 2
-            idx = idx[start : start + target_length]
-        else:
-            pad_total = target_length - seq_len
-            pad_left = pad_total // 2
-            pad_right = pad_total - pad_left
-            idx = np.concatenate(
-                [
-                    np.full(pad_left, PADDING_INDEX, dtype=idx.dtype),
-                    idx,
-                    np.full(pad_right, PADDING_INDEX, dtype=idx.dtype),
-                ]
-            )
-        encoded.append(torch.from_numpy(idx.astype(np.int64)))
-    return torch.stack(encoded)
 
 
 # ---------------------------------------------------------------------------
@@ -132,10 +94,8 @@ def encode_and_pad(sequences: list[str], target_length: int) -> torch.Tensor:
 
 def run_embeddings(
     model: BaseModel,
-    sequences: torch.Tensor,
-    meta: pd.DataFrame,
+    seq_data: BaseSequenceData,
     cfg: DictConfig,
-    device: str,
     output_dir: Path,
 ) -> torch.Tensor:
     """Extract layer embeddings. Optionally run UMAP and save plots.
@@ -144,14 +104,13 @@ def run_embeddings(
     ----------
     model
         Model implementing :class:`~enhancerdesigner.models.base.BaseModel`.
-    sequences
-        Integer-encoded sequences ``(N, L)``.
-    meta
-        Metadata DataFrame aligned with *sequences*.
+    seq_data
+        :class:`~enhancerdesigner.data.base.BaseSequenceData` carrying
+        the encoded sequences and (optionally) per-sequence metadata.
+        Per-species routing requires ``seq_data.metadata_df`` to contain
+        the ``cfg.data.species_column``.
     cfg
         Full inference config.
-    device
-        Torch device string.
     output_dir
         Directory for saved outputs.
 
@@ -164,13 +123,14 @@ def run_embeddings(
     emb_cfg = cfg.embeddings
     species_col = cfg.data.get("species_column")
     default_species = cfg.get("species")
+    meta = seq_data.metadata_df if seq_data.metadata_df is not None else pd.DataFrame(index=range(len(seq_data)))
 
     if species_col and species_col in meta.columns:
-        embeddings = _extract_per_species(model, sequences, meta, species_col, emb_cfg, device)
+        embeddings = _extract_per_species(model, seq_data, species_col, emb_cfg)
     else:
         embeddings = extract_layer_embeddings(
             model,
-            sequences,  # keep on CPU; extract_layer_embeddings moves batches to device
+            seq_data,
             layer_name=emb_cfg.layer,
             species=default_species,
             batch_size=emb_cfg.batch_size,
@@ -211,24 +171,29 @@ def run_embeddings(
 
 def _extract_per_species(
     model: BaseModel,
-    sequences: torch.Tensor,
-    meta: pd.DataFrame,
+    seq_data: BaseSequenceData,
     species_col: str,
     emb_cfg: DictConfig,
-    device: str,
 ) -> torch.Tensor:
     """Extract embeddings separately per species head."""
     from enhancerdesigner.interpretation import extract_layer_embeddings
 
+    meta = seq_data.metadata_df
+    if meta is None or species_col not in meta.columns:
+        msg = f"seq_data.metadata_df must contain the species column {species_col!r} for per-species embedding extraction."
+        logger.error(msg)
+        raise ValueError(msg)
+
     embeddings: torch.Tensor | None = None
 
     for species_val in meta[species_col].unique():
-        mask = meta[species_col] == species_val
-        species_seqs = sequences[mask.values]
-        logger.info(f"  {species_val}: {len(species_seqs)} sequences")
+        mask = torch.as_tensor((meta[species_col] == species_val).to_numpy().copy(), dtype=torch.bool)
+        species_data = seq_data[mask]
+        logger.info(f"  {species_val}: {len(species_data)} sequences")
+
         emb = extract_layer_embeddings(
             model,
-            species_seqs,  # keep on CPU; extract_layer_embeddings moves batches to device
+            species_data,
             layer_name=emb_cfg.layer,
             species=species_val,
             batch_size=emb_cfg.batch_size,
@@ -237,8 +202,8 @@ def _extract_per_species(
             emb = emb.mean(dim=1)
         emb = emb.cpu()
         if embeddings is None:
-            embeddings = torch.zeros(len(meta), emb.shape[-1])
-        embeddings[mask.values] = emb
+            embeddings = torch.zeros(len(seq_data), emb.shape[-1])
+        embeddings[mask] = emb
 
     assert embeddings is not None, "No species found — metadata is empty"
     return embeddings
@@ -289,10 +254,8 @@ def _plot_umap(
 
 def run_contributions(
     model: BaseModel,
-    sequences: torch.Tensor,
-    meta: pd.DataFrame,
+    seq_data: BaseSequenceData,
     cfg: DictConfig,
-    device: str,
     output_dir: Path,
 ) -> None:
     """Compute and plot contribution scores for the first N sequences.
@@ -301,14 +264,11 @@ def run_contributions(
     ----------
     model
         Model implementing :class:`~enhancerdesigner.models.base.BaseModel`.
-    sequences
-        Integer-encoded sequences ``(N, L)``.
-    meta
-        Metadata DataFrame aligned with *sequences*.
+    seq_data
+        :class:`~enhancerdesigner.data.base.BaseSequenceData` carrying
+        the encoded sequences and (optionally) per-sequence metadata.
     cfg
         Full inference config.
-    device
-        Torch device string.
     output_dir
         Directory for saved outputs.
     """
@@ -318,29 +278,34 @@ def run_contributions(
     )
 
     cont_cfg = cfg.contributions
-    n = min(cont_cfg.n_sequences, len(sequences))
+    n = min(cont_cfg.n_sequences, len(seq_data))
     species_col = cfg.data.get("species_column")
     default_species = cfg.get("species")
     seq_col = cfg.data.sequence_column
-    input_len = sequences.shape[1]
+    input_len = seq_data.input_length
+    integer_encoded = seq_data.integer_encoded
+    original_lengths = seq_data.original_lengths
+    meta = seq_data.metadata_df
 
     for i in tqdm(range(n), desc="Contributions", unit="seq"):
-        row = meta.iloc[i]
-        species = row[species_col] if species_col and species_col in meta.columns else default_species
-        seq_tensor = sequences[i : i + 1].to(device)
+        row = meta.iloc[i] if meta is not None else None
+        species = (
+            row[species_col] if row is not None and species_col and species_col in meta.columns else default_species
+        )
+        single = seq_data[i : i + 1]
 
         scores_tensor, _onehot = contribution_scores(
             model,
-            seq_tensor,
+            single,
             target_idx=cont_cfg.target_idx,
             method=cont_cfg.method,
             species=species,
         )
         scores_np = scores_tensor[0, 0].cpu().numpy()  # (L, 4)
-        seq_np = sequences[i].numpy()  # (L,)
+        seq_np = integer_encoded[i].cpu().numpy()  # (L,)
 
-        # Crop to the actual sequence region (non-padding)
-        raw_len = len(str(row[seq_col]))
+        # Crop to the actual sequence region (non-padding).
+        raw_len = original_lengths[i]
         pad_total = input_len - raw_len
         left_pad = max(pad_total // 2, 0)
         scores_crop = scores_np[left_pad : left_pad + raw_len]
@@ -348,9 +313,10 @@ def run_contributions(
 
         # Build a descriptive title from metadata columns
         title_parts = [str(i)]
-        for col in cfg.data.metadata_columns or []:
-            if col in meta.columns and col != seq_col:
-                title_parts.append(f"{col}={row[col]}")
+        if meta is not None:
+            for col in cfg.data.metadata_columns or []:
+                if col in meta.columns and col != seq_col:
+                    title_parts.append(f"{col}={row[col]}")
         title = "  |  ".join(title_parts)
 
         fig = plot_contribution_scores(scores_crop, seq_crop, style=cont_cfg.style, title=title)
@@ -389,21 +355,23 @@ def main(cfg: DictConfig) -> None:
     model.eval()
     logger.info(f"Model: {type(model).__name__}, input_length={model.input_length}")
 
-    # Load and encode sequences
+    # Load and encode sequences into a SequenceData container that
+    # carries the per-sequence metadata alongside the encoded tensor.
     meta = load_sequences_from_tabular(cfg.data)
-    sequences = encode_and_pad(
+    seq_data = SequenceData.from_model(
         meta[cfg.data.sequence_column].tolist(),
-        model.input_length,
+        model=model,
+        metadata_df=meta,
     )
-    logger.info(f"Encoded {len(sequences)} sequences, shape {sequences.shape}")
+    logger.info(f"Encoded {len(seq_data)} sequences, shape {seq_data.integer_encoded.shape}")
 
     # Run tasks
     for task in cfg.tasks:
         logger.info(f"Running task: {task}")
         if task == "embeddings":
-            run_embeddings(model, sequences, meta, cfg, device, output_dir)
+            run_embeddings(model, seq_data, cfg, output_dir)
         elif task == "contributions":
-            run_contributions(model, sequences, meta, cfg, device, output_dir)
+            run_contributions(model, seq_data, cfg, output_dir)
         else:
             logger.warning(f"Unknown task: {task!r}, skipping")
 

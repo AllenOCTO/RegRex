@@ -8,6 +8,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
 NUC_COLORS = {"A": "#009e73", "C": "#0072b2", "G": "#f0e442", "T": "#d55e00"}
 IDX_TO_NUC = {0: "A", 1: "C", 2: "G", 3: "T"}
 
@@ -54,10 +58,14 @@ def plot_contribution_scores(
     matplotlib.figure.Figure
     """
     if style not in ("logo", "bar"):
-        raise ValueError(f"style must be 'logo' or 'bar', got {style!r}")
+        msg = f"style must be 'logo' or 'bar', got {style!r}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     if scores.ndim != 2 or scores.shape[1] != 4:
-        raise ValueError(f"scores must have shape (L, 4), got {scores.shape}")
+        msg = f"scores must have shape (L, 4), got {scores.shape}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     colors = colors or NUC_COLORS
 
@@ -121,7 +129,9 @@ def _plot_bars(
     L = scores.shape[0]
 
     if seq_indices is None:
-        raise ValueError("seq_indices is required for style='bar'")
+        msg = "seq_indices is required for style='bar'"
+        logger.error(msg)
+        raise ValueError(msg)
 
     own_fig = ax is None
     if own_fig:
