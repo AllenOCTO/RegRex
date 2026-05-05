@@ -26,10 +26,6 @@
 
 ## Utilities
 
-::: enhancerdesigner.interpretation.utils.prepare_onehot
-    options:
-      show_source: true
-
 ::: enhancerdesigner.interpretation.utils.reduce_output
     options:
       show_source: true
