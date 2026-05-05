@@ -277,7 +277,7 @@ class GenomicData(BaseSequenceData):
         instance._bin_size = self._bin_size
         instance._model_device = self._model_device
         instance._integer_encoded = self._integer_encoded[indices].clone()
-        instance._metadata_df = self._metadata_df.iloc[indices].reset_index(drop=True).copy()
+        instance._metadata_df = self._metadata_df.iloc[indices].copy()
         return instance
 
     # ------------------------------------------------------------------ #
@@ -372,7 +372,17 @@ class GenomicData(BaseSequenceData):
         Returns
         -------
         list of (crop_start, crop_end) tuples, one per requested sequence.
+
+        Raises
+        ------
+        ValueError
+            If *crop_size* is not positive or exceeds :attr:`input_length`.
         """
+        if crop_size <= 0:
+            raise ValueError(f"crop_size must be positive, got {crop_size}")
+        if crop_size > self._input_length:
+            raise ValueError(f"crop_size ({crop_size}) exceeds input_length ({self._input_length})")
+
         if indices is None:
             indices = list(range(len(self)))
 
@@ -469,9 +479,9 @@ class GenomicData(BaseSequenceData):
         if not encoded_sequences:
             raise ValueError("No valid sequences could be fetched from the provided regions.")
 
-        # Build filtered metadata
+        # Build filtered metadata — preserve the original index so that
+        # BaseSequenceData.names returns the caller's identifiers.
         meta = df.iloc[valid_indices].copy()
-        meta = meta.reset_index(drop=True)
         meta["_original_length"] = original_lengths
         meta["_chrom"] = chroms
         meta["_start"] = starts

@@ -39,7 +39,7 @@ class SequenceData(BaseSequenceData):
     The class lazily encodes, pads/crops, and converts sequences so that
     downstream functions can work with a single object instead of
     requiring the user to manually call ``seq_to_indices``,
-    ``encode_and_pad``, ``indices_to_onehot``, etc.
+    ``indices_to_onehot``, etc.
 
     Parameters
     ----------
@@ -230,8 +230,7 @@ class SequenceData(BaseSequenceData):
         """Build a :class:`SequenceData` from a pre-encoded integer tensor.
 
         This is the preferred path when you already have an integer
-        tensor (e.g., the output of
-        :func:`~enhancerdesigner.inference.encode_and_pad`) and want to
+        tensor and want to
         avoid a lossy round-trip through DNA strings (which would clip
         :data:`~enhancerdesigner.utils.sequence_encoding.PADDING_INDEX`
         positions to ``A``).

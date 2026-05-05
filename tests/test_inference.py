@@ -8,7 +8,6 @@ import torch
 
 from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.inference import (
-    encode_and_pad,
     load_sequences_from_tabular,
     run_contributions,
     run_embeddings,
@@ -146,14 +145,14 @@ class TestLoadSequencesFromTabular:
 
 
 # ---------------------------------------------------------------------------
-# encode_and_pad
+# SequenceData.from_model (encoding + padding via class-based API)
 # ---------------------------------------------------------------------------
 
 
-class TestEncodeAndPad:
+class TestSequenceDataFromModel:
     def test_pads_short_sequences(self, conv_model):
         seqs = ["ACGT"]  # length 4
-        seq_data = encode_and_pad(seqs, conv_model)
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
         tensor = seq_data.integer_encoded
         assert tensor.shape == (1, SEQ_LEN)
         # Middle positions should be 0,1,2,3 (ACGT)
@@ -169,7 +168,7 @@ class TestEncodeAndPad:
     def test_crops_long_sequences(self, conv_model):
         # Sequence longer than input_length → centre-crop
         seqs = ["ACGT" * (SEQ_LEN // 2)]  # length SEQ_LEN * 2
-        seq_data = encode_and_pad(seqs, conv_model)
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
         tensor = seq_data.integer_encoded
         assert tensor.shape == (1, SEQ_LEN)
         # No padding should be present
@@ -177,25 +176,25 @@ class TestEncodeAndPad:
 
     def test_exact_length(self, conv_model):
         seqs = ["ACGT" * (SEQ_LEN // 4)]  # length SEQ_LEN
-        seq_data = encode_and_pad(seqs, conv_model)
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
         tensor = seq_data.integer_encoded
         assert tensor.shape == (1, SEQ_LEN)
         assert (tensor != PADDING_INDEX).all()
 
     def test_multiple_sequences(self, conv_model):
         seqs = ["ACGT", "TTTT", "GGCC"]
-        seq_data = encode_and_pad(seqs, conv_model)
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
         assert seq_data.integer_encoded.shape == (3, SEQ_LEN)
 
     def test_handles_n_bases(self, conv_model):
         seqs = ["ACNGT"]  # N=4
-        seq_data = encode_and_pad(seqs, conv_model)
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
         tensor = seq_data.integer_encoded
         pad_left = (SEQ_LEN - 5) // 2
         assert tensor[0, pad_left + 2].item() == 4  # N
 
     def test_output_dtype(self, conv_model):
-        seq_data = encode_and_pad(["ACGT"], conv_model)
+        seq_data = SequenceData.from_model(["ACGT"], model=conv_model)
         assert seq_data.integer_encoded.dtype == torch.int64
 
 

@@ -378,13 +378,6 @@ class TestPrepareOnehot:
         out = seq.prepare_onehot()
         assert out.dtype == torch.float32
 
-    def test_raises_if_too_long(self, model):
-        # Construct with a larger model first so validation passes; then re-bind a shorter input length
-        seq = SequenceData(["ACGT" * 8], input_length=32)  # length 32 sequence
-        seq._input_length = int(model.input_length)  # shrink to trigger error
-        with pytest.raises(ValueError, match="exceeds input length"):
-            seq.prepare_onehot()
-
 
 # ---------------------------------------------------------------------------
 # iter_onehot_batches
@@ -422,12 +415,6 @@ class TestIterOnehotBatches:
         chunks = [batch.cpu() for _, _, batch in seq.iter_onehot_batches(batch_size=2)]
         torch.testing.assert_close(torch.cat(chunks, dim=0), full)
 
-    def test_raises_if_too_long(self, model):
-        seq = SequenceData(["ACGT" * 8], input_length=32)  # length 32
-        seq._input_length = int(model.input_length)  # shrink to trigger error
-        with pytest.raises(ValueError, match="exceeds input length"):
-            next(iter(seq.iter_onehot_batches(batch_size=1)))
-
 
 # ---------------------------------------------------------------------------
 # from_model classmethod
@@ -464,3 +451,83 @@ class TestFromModel:
         seq = SequenceData.from_integer_encoded_with_model(ie, model=model)
         assert seq.input_length == 4
         assert torch.equal(seq.integer_encoded, ie)
+
+
+# ---------------------------------------------------------------------------
+# bin_size > 1 (Enformer-like geometry)
+# ---------------------------------------------------------------------------
+
+
+class TestNonTrivialBinSize:
+    """Verify data containers work correctly with bin_size=128."""
+
+    BIN_SIZE = 128
+    INPUT_LENGTH = 128 * 8  # 1024, divisible by bin_size
+
+    @pytest.fixture()
+    def model(self):
+        from tests.data.conftest import make_model
+
+        return make_model(self.INPUT_LENGTH, bin_size=self.BIN_SIZE)
+
+    def test_prepare_onehot_shape(self, model):
+        dna = "ACGT" * (self.INPUT_LENGTH // 4)
+        seq = SequenceData.from_model([dna], model=model)
+        out = seq.prepare_onehot()
+        assert out.shape == (1, self.INPUT_LENGTH, 4)
+
+    def test_prepare_onehot_shorter_sequence(self, model):
+        # Shorter sequence padded to input_length at construction
+        dna = "ACGT" * 10  # 40 bp << 1024
+        seq = SequenceData.from_model([dna], model=model)
+        out = seq.prepare_onehot()
+        assert out.shape == (1, self.INPUT_LENGTH, 4)
+
+    def test_iter_onehot_batches_shape(self, model):
+        dna = "ACGT" * (self.INPUT_LENGTH // 4)
+        seq = SequenceData.from_model([dna] * 3, model=model)
+        for start, end, batch in seq.iter_onehot_batches(batch_size=2):
+            assert batch.shape == (end - start, self.INPUT_LENGTH, 4)
+            assert batch.dtype == torch.float32
+
+    def test_iter_matches_prepare(self, model):
+        dna = "ACGT" * (self.INPUT_LENGTH // 4)
+        seq = SequenceData.from_model([dna, "A" * self.INPUT_LENGTH], model=model)
+        full = seq.prepare_onehot().detach().cpu()
+        chunks = [b.cpu() for _, _, b in seq.iter_onehot_batches(batch_size=1)]
+        torch.testing.assert_close(torch.cat(chunks, dim=0), full)
+
+    def test_assert_compatible_with_catches_bin_size_mismatch(self, model):
+        from tests.data.conftest import make_model
+
+        dna = "ACGT" * (self.INPUT_LENGTH // 4)
+        seq = SequenceData(dna, input_length=self.INPUT_LENGTH, bin_size=self.BIN_SIZE)
+        wrong_model = make_model(self.INPUT_LENGTH, bin_size=1)
+        with pytest.raises(ValueError, match="bin_size"):
+            seq.assert_compatible_with(wrong_model)
+
+    def test_assert_compatible_with_passes_when_matching(self, model):
+        dna = "ACGT" * (self.INPUT_LENGTH // 4)
+        seq = SequenceData.from_model([dna], model=model)
+        # Should not raise
+        seq.assert_compatible_with(model)
+
+    def test_padding_metadata_consistent(self, model):
+        short_dna = "ACGT" * 10  # 40 bp
+        seq = SequenceData.from_model([short_dna], model=model)
+        meta = seq.metadata()[0]
+
+        # Metadata reports padding from center_pad_or_crop
+        assert meta["original_length"] == 40
+        assert meta["target_length"] == self.INPUT_LENGTH
+        assert meta["left_pad"] + meta["right_pad"] == self.INPUT_LENGTH - 40
+
+        # Actual padding in tensor matches metadata
+        mask = seq.padding_mask[0]
+        actual_pad_count = mask.sum().item()
+        assert actual_pad_count == self.INPUT_LENGTH - 40
+
+    def test_bin_size_stored(self, model):
+        dna = "ACGT" * (self.INPUT_LENGTH // 4)
+        seq = SequenceData.from_model([dna], model=model)
+        assert seq.bin_size == self.BIN_SIZE

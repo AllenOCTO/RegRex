@@ -85,37 +85,6 @@ def load_sequences_from_tabular(cfg_data: DictConfig) -> pd.DataFrame:
     return df
 
 
-def encode_and_pad(
-    sequences: list[str],
-    model: BaseModel,
-    metadata_df: pd.DataFrame | None = None,
-) -> SequenceData:
-    """Wrap a list of DNA strings in a :class:`SequenceData` container.
-
-    Thin convenience wrapper around the :class:`SequenceData`
-    constructor.  Sequences shorter than ``model.input_length`` are
-    centre-padded with
-    :data:`~enhancerdesigner.utils.sequence_encoding.PADDING_INDEX`;
-    longer sequences are centre-cropped.
-
-    Parameters
-    ----------
-    sequences
-        List of DNA strings (ACGTN).
-    model
-        Model whose ``input_length`` and ``bin_size`` define the target
-        encoding shape.
-    metadata_df
-        Optional per-sequence metadata DataFrame (one row per sequence).
-
-    Returns
-    -------
-    :class:`SequenceData` ready to be fed to interpretation /
-    embedding routines.
-    """
-    return SequenceData.from_model(sequences, model=model, metadata_df=metadata_df)
-
-
 # ---------------------------------------------------------------------------
 # Embedding task
 # ---------------------------------------------------------------------------

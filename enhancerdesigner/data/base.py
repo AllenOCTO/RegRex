@@ -19,7 +19,6 @@ import torch
 
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX, indices_to_onehot
-from enhancerdesigner.utils.sequence_utils import calculate_padding, pad_sequence
 
 if TYPE_CHECKING:
     from enhancerdesigner.models.base import BaseModel
@@ -50,7 +49,7 @@ class BaseSequenceData(ABC):
     * :attr:`original_lengths` — per-sequence lengths before padding
     * :attr:`target_length` — resolved sequence length (``int``)
     * :meth:`metadata` — list of per-sequence dicts
-    * :meth:`prepare_onehot` — full padded one-hot tensor on device
+    * :meth:`prepare_onehot` — full one-hot tensor on device
     * :meth:`iter_onehot_batches` — memory-bounded batched iterator
     * :meth:`__getitem__` — slice/index/boolean-mask into a new instance
 
@@ -177,38 +176,14 @@ class BaseSequenceData(ABC):
             )
 
     # ------------------------------------------------------------------ #
-    # Padding helper
+    # One-hot preparation
     # ------------------------------------------------------------------ #
 
-    def _resolve_padding(self) -> tuple[int, int]:
-        """Return ``(left_pad, right_pad)`` to reach :attr:`input_length`.
-
-        Returns ``(0, 0)`` when the sequence length already matches.
-
-        Raises
-        ------
-        ValueError
-            If the sequence length exceeds :attr:`input_length`.
-        """
-        seq_len = self.integer_encoded.shape[1]
-        if seq_len == self._input_length:
-            return 0, 0
-        if seq_len > self._input_length:
-            raise ValueError(f"Sequence length {seq_len} exceeds input length {self._input_length}")
-        _, left_pad, right_pad = calculate_padding(
-            seq_len,
-            self._input_length,
-            self._bin_size,
-            align_to_bins=True,
-        )
-        return left_pad, right_pad
-
     def prepare_onehot(self, requires_grad: bool = False) -> torch.Tensor:
-        """One-hot encode and pad sequences to :attr:`input_length`.
+        """One-hot encode sequences and move to :attr:`model_device`.
 
         Converts :attr:`integer_encoded` to a channels-last one-hot
-        tensor, pads (N-mode) to :attr:`input_length` when necessary,
-        and moves the result to :attr:`model_device`.
+        tensor and moves the result to :attr:`model_device`.
 
         Parameters
         ----------
@@ -224,18 +199,8 @@ class BaseSequenceData(ABC):
         ``torch.Tensor``
             One-hot tensor of shape ``(N, input_length, 4)``,
             ``float32``, on :attr:`model_device`.
-
-        Raises
-        ------
-        ValueError
-            If the sequence length exceeds :attr:`input_length`.
         """
-        device = self._model_device
-        left_pad, right_pad = self._resolve_padding()
-        onehot = self.one_hot
-        if left_pad or right_pad:
-            onehot = pad_sequence(onehot, left_pad, right_pad, mode="N")
-        onehot = onehot.to(device)
+        onehot = self.one_hot.to(self._model_device)
         if requires_grad:
             onehot = onehot.detach().clone().requires_grad_(True)
         return onehot
@@ -246,12 +211,12 @@ class BaseSequenceData(ABC):
         desc: str | None = None,
         requires_grad: bool = False,
     ) -> Iterator[tuple[int, int, torch.Tensor]]:
-        """Yield padded one-hot batches moved to :attr:`model_device`.
+        """Yield one-hot batches moved to :attr:`model_device`.
 
         Unlike :meth:`prepare_onehot`, this iterator never materialises
         the full one-hot tensor on GPU.  Each batch is taken from the
-        CPU integer-encoded tensor, transferred to :attr:`model_device`,
-        one-hot encoded, and (if needed) padded to :attr:`input_length`.
+        CPU integer-encoded tensor, one-hot encoded, and transferred to
+        :attr:`model_device`.
         Use this when the full batch would not fit in GPU memory.
 
         Parameters
@@ -271,16 +236,8 @@ class BaseSequenceData(ABC):
             ``(start, end, batch)`` where ``batch`` has shape
             ``(end - start, input_length, 4)``, dtype ``float32``,
             and lives on :attr:`model_device`.
-
-        Raises
-        ------
-        ValueError
-            If the sequence length exceeds :attr:`input_length`.
         """
         device = self._model_device
-        left_pad, right_pad = self._resolve_padding()
-        needs_padding = bool(left_pad or right_pad)
-
         int_enc = self.integer_encoded
         n_total = int_enc.shape[0]
 
@@ -295,8 +252,6 @@ class BaseSequenceData(ABC):
             end = min(start + batch_size, n_total)
             batch_int = int_enc[start:end].to(device)
             batch_oh = indices_to_onehot(batch_int).float()
-            if needs_padding:
-                batch_oh = pad_sequence(batch_oh, left_pad, right_pad, mode="N")
             if requires_grad:
                 batch_oh = batch_oh.detach().clone().requires_grad_(True)
             yield start, end, batch_oh
