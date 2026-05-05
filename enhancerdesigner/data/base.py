@@ -71,6 +71,28 @@ class BaseSequenceData(ABC):
     _model_device: torch.device
 
     # ------------------------------------------------------------------ #
+    # Geometry validation
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    def _validate_geometry(input_length: int, bin_size: int) -> None:
+        """Validate geometry parameters at construction time.
+
+        Raises
+        ------
+        ValueError
+            If *input_length* is not positive or *bin_size* is less than 1.
+        """
+        if input_length <= 0:
+            msg = f"input_length must be > 0, got {input_length}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if bin_size < 1:
+            msg = f"bin_size must be >= 1, got {bin_size}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+    # ------------------------------------------------------------------ #
     # Encoded views
     # ------------------------------------------------------------------ #
 
@@ -117,14 +139,15 @@ class BaseSequenceData(ABC):
     def assert_compatible_with(self, model: BaseModel) -> None:
         """Raise ``ValueError`` if *model* is not compatible with this batch.
 
-        Verifies that ``model.input_length``, ``model.bin_size``, and the
-        device of ``model``'s parameters match the values cached on this
-        container at construction time.  Call this at the start of any
-        function that takes both a :class:`BaseSequenceData` and a model
-        and forwards batches from the former through the latter — the
-        container's :meth:`prepare_onehot` / :meth:`iter_onehot_batches`
-        rely on the cached values, so a mismatch silently produces
-        wrong-shape inputs, wrong padding, or device errors.
+        Verifies that ``model.spec`` geometry (``input_length``,
+        ``bin_size``) and the device of ``model``'s parameters match the
+        values cached on this container at construction time.  Call this
+        at the start of any function that takes both a
+        :class:`BaseSequenceData` and a model and forwards batches from
+        the former through the latter — the container's
+        :meth:`prepare_onehot` / :meth:`iter_onehot_batches` rely on the
+        cached values, so a mismatch silently produces wrong-shape
+        inputs, wrong padding, or device errors.
 
         Parameters
         ----------
@@ -136,11 +159,12 @@ class BaseSequenceData(ABC):
         ValueError
             If ``input_length``, ``bin_size``, or device disagree.
         """
+        spec = model.spec
         mismatches: list[str] = []
-        if int(model.input_length) != self._input_length:
-            mismatches.append(f"input_length: data={self._input_length}, model={int(model.input_length)}")
-        if int(model.bin_size) != self._bin_size:
-            mismatches.append(f"bin_size: data={self._bin_size}, model={int(model.bin_size)}")
+        if spec.input_length != self._input_length:
+            mismatches.append(f"input_length: data={self._input_length}, model={spec.input_length}")
+        if spec.bin_size != self._bin_size:
+            mismatches.append(f"bin_size: data={self._bin_size}, model={spec.bin_size}")
         try:
             model_device = next(model.parameters()).device
         except StopIteration:  # pragma: no cover - models without parameters are rare

@@ -9,9 +9,9 @@ variable-length inputs without manual preprocessing.
 Example
 -------
 >>> from enhancerdesigner.data.sequence_data import SequenceData
->>> seq = SequenceData(["ACGTACGT", "NNACGT"], model=my_model)
->>> seq.integer_encoded.shape   # (2, my_model.input_length)
->>> seq.one_hot.shape           # (2, my_model.input_length, 4)
+>>> seq = SequenceData(["ACGTACGT", "NNACGT"], input_length=16)
+>>> seq.integer_encoded.shape   # (2, 16)
+>>> seq.one_hot.shape           # (2, 16, 4)
 """
 
 from __future__ import annotations
@@ -46,12 +46,14 @@ class SequenceData(BaseSequenceData):
     sequences
         One or more DNA strings (``ACGTN``).  A single string is
         automatically wrapped in a list.
-    model
-        :class:`~enhancerdesigner.models.base.BaseModel` this batch
-        will be fed to.  Bound at construction so downstream calls
-        (:meth:`prepare_onehot`, :meth:`iter_onehot_batches`) do not
-        need to re-pass it.  ``model.input_length`` defines the
-        target length that every sequence is padded or centre-cropped to.
+    input_length
+        Target sequence length in base pairs.  Every sequence is padded
+        or centre-cropped to this length.
+    bin_size
+        Bin size used for padding alignment. Defaults to 1.
+    device
+        Device that one-hot batches are moved to in
+        :meth:`prepare_onehot` / :meth:`iter_onehot_batches`.
     metadata_df
         Optional :class:`pandas.DataFrame` with one row per sequence.
         The DataFrame index is used as sequence names.  Any extra
@@ -65,7 +67,7 @@ class SequenceData(BaseSequenceData):
 
     Examples
     --------
-    >>> seq = SequenceData("ACGTACGT", model=my_model)
+    >>> seq = SequenceData("ACGTACGT", input_length=16)
     >>> seq.integer_encoded.shape
     torch.Size([1, 16])
     >>> seq.one_hot.shape
@@ -75,9 +77,12 @@ class SequenceData(BaseSequenceData):
     def __init__(
         self,
         sequences: str | list[str],
-        model: BaseModel,
+        input_length: int,
+        bin_size: int = 1,
+        device: torch.device = torch.device("cpu"),
         metadata_df: pd.DataFrame | None = None,
     ) -> None:
+        self._validate_geometry(input_length, bin_size)
 
         if isinstance(sequences, str):
             sequences = [sequences]
@@ -99,9 +104,9 @@ class SequenceData(BaseSequenceData):
                 )
 
         self._raw_sequences: list[str] | None = sequences
-        self._input_length = int(model.input_length)
-        self._bin_size = int(model.bin_size)
-        self._model_device = next(model.parameters()).device
+        self._input_length = int(input_length)
+        self._bin_size = int(bin_size)
+        self._model_device = device
 
         if metadata_df is not None and len(metadata_df) != len(sequences):
             raise ValueError(f"metadata_df has {len(metadata_df)} rows but {len(sequences)} sequences were provided.")
@@ -165,51 +170,61 @@ class SequenceData(BaseSequenceData):
         sub_meta = self._metadata_df.iloc[indices].copy() if self._metadata_df is not None else None
         if self._raw_sequences is None:
             # Slice the encoded tensor directly so padding is preserved.
-            return SequenceData._from_integer_encoded_components(
+            return SequenceData.from_integer_encoded(
                 integer_encoded=self._integer_encoded[indices].clone(),
                 input_length=self._input_length,
                 bin_size=self._bin_size,
-                model_device=self._model_device,
+                device=self._model_device,
                 metadata_df=sub_meta,
             )
         sub_seqs = [self._raw_sequences[i] for i in indices]
-        return SequenceData._from_components(
+        return SequenceData(
             sequences=sub_seqs,
             input_length=self._input_length,
             bin_size=self._bin_size,
-            model_device=self._model_device,
+            device=self._model_device,
             metadata_df=sub_meta,
         )
 
     @classmethod
-    def _from_components(
+    def from_model(
         cls,
-        sequences: list[str],
-        input_length: int,
-        bin_size: int,
-        model_device: torch.device,
+        sequences: str | list[str],
+        model: BaseModel,
         metadata_df: pd.DataFrame | None = None,
     ) -> SequenceData:
-        """Construct a :class:`SequenceData` from already-extracted fields.
+        """Convenience constructor extracting input_length, bin_size, device from a model.
 
-        Bypasses the need for a :class:`BaseModel` reference; used by
-        :meth:`__getitem__` and by
-        :meth:`~enhancerdesigner.data.genomic_data.GenomicData.to_sequence_data`.
+        Parameters
+        ----------
+        sequences
+            One or more DNA strings (``ACGTN``).
+        model
+            Model whose ``input_length``, ``bin_size`` and parameter
+            device define the container geometry.
+        metadata_df
+            Optional per-sequence metadata DataFrame.
+
+        Returns
+        -------
+        :class:`SequenceData` bound to the model's geometry and device.
         """
-        instance = object.__new__(cls)
-        instance._raw_sequences = list(sequences)
-        instance._input_length = int(input_length)
-        instance._bin_size = int(bin_size)
-        instance._model_device = model_device
-        instance._metadata_df = metadata_df
-        instance._integer_encoded = instance._build_integer_encoded()
-        return instance
+        device = next(model.parameters()).device
+        return cls(
+            sequences,
+            input_length=model.input_length,
+            bin_size=model.bin_size,
+            device=device,
+            metadata_df=metadata_df,
+        )
 
     @classmethod
     def from_integer_encoded(
         cls,
         integer_encoded: torch.Tensor,
-        model: BaseModel,
+        input_length: int,
+        bin_size: int = 1,
+        device: torch.device = torch.device("cpu"),
         metadata_df: pd.DataFrame | None = None,
     ) -> SequenceData:
         """Build a :class:`SequenceData` from a pre-encoded integer tensor.
@@ -225,12 +240,15 @@ class SequenceData(BaseSequenceData):
         ----------
         integer_encoded
             Integer-encoded sequences, shape ``(N, L)``.  ``L`` must
-            equal ``model.input_length``; the tensor is consumed as-is
-            so any existing padding markers (``PADDING_INDEX``) are
-            preserved end-to-end.
-        model
-            Model used to extract ``input_length``, ``bin_size`` and the
-            target device.  Not stored on the resulting instance.
+            equal *input_length*; the tensor is consumed as-is so any
+            existing padding markers (``PADDING_INDEX``) are preserved
+            end-to-end.
+        input_length
+            Expected sequence length in base pairs.
+        bin_size
+            Bin size used for padding alignment. Defaults to 1.
+        device
+            Device that one-hot batches are moved to.
         metadata_df
             Optional per-sequence metadata DataFrame.
 
@@ -238,46 +256,58 @@ class SequenceData(BaseSequenceData):
         ------
         ValueError
             If *integer_encoded* is not 2-D, its second dimension does
-            not match ``model.input_length``, or *metadata_df* row count
-            does not match the number of sequences.
+            not match *input_length*, or *metadata_df* row count does
+            not match the number of sequences.
         """
+        cls._validate_geometry(input_length, bin_size)
         if integer_encoded.ndim != 2:
             raise ValueError(f"integer_encoded must be 2-D (N, L); got shape {tuple(integer_encoded.shape)}.")
-        if integer_encoded.shape[1] != int(model.input_length):
+        if integer_encoded.shape[1] != int(input_length):
             raise ValueError(
-                f"integer_encoded length {integer_encoded.shape[1]} does not match "
-                f"model.input_length {int(model.input_length)}."
+                f"integer_encoded length {integer_encoded.shape[1]} does not match input_length {int(input_length)}."
             )
         if metadata_df is not None and len(metadata_df) != integer_encoded.shape[0]:
             raise ValueError(
                 f"metadata_df has {len(metadata_df)} rows but {integer_encoded.shape[0]} sequences were provided."
             )
-        return cls._from_integer_encoded_components(
-            integer_encoded=integer_encoded.to(torch.int64),
-            input_length=int(model.input_length),
-            bin_size=int(model.bin_size),
-            model_device=next(model.parameters()).device,
-            metadata_df=metadata_df,
-        )
-
-    @classmethod
-    def _from_integer_encoded_components(
-        cls,
-        integer_encoded: torch.Tensor,
-        input_length: int,
-        bin_size: int,
-        model_device: torch.device,
-        metadata_df: pd.DataFrame | None = None,
-    ) -> SequenceData:
-        """Internal counterpart to :meth:`_from_components` for pre-encoded data."""
         instance = object.__new__(cls)
         instance._raw_sequences = None
         instance._input_length = int(input_length)
         instance._bin_size = int(bin_size)
-        instance._model_device = model_device
+        instance._model_device = device
         instance._metadata_df = metadata_df
-        instance._integer_encoded = integer_encoded
+        instance._integer_encoded = integer_encoded.to(torch.int64)
         return instance
+
+    @classmethod
+    def from_integer_encoded_with_model(
+        cls,
+        integer_encoded: torch.Tensor,
+        model: BaseModel,
+        metadata_df: pd.DataFrame | None = None,
+    ) -> SequenceData:
+        """Build from a pre-encoded integer tensor using a model for geometry.
+
+        Convenience wrapper around :meth:`from_integer_encoded` that
+        extracts ``input_length``, ``bin_size``, and device from *model*.
+
+        Parameters
+        ----------
+        integer_encoded
+            Integer-encoded sequences, shape ``(N, L)``.
+        model
+            Model whose geometry and device define the container.
+        metadata_df
+            Optional per-sequence metadata DataFrame.
+        """
+        device = next(model.parameters()).device
+        return cls.from_integer_encoded(
+            integer_encoded=integer_encoded,
+            input_length=model.input_length,
+            bin_size=model.bin_size,
+            device=device,
+            metadata_df=metadata_df,
+        )
 
     # ------------------------------------------------------------------ #
     # Encoded views (lazily computed)

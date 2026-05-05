@@ -37,7 +37,7 @@ def sequences(linear_model):
     """Random SequenceData (B sequences of length SEQ_LEN), bound to ``linear_model``."""
     raw = torch.randint(0, 4, (BATCH, SEQ_LEN))
     seqs = [indices_to_seq(raw[i].numpy()) for i in range(BATCH)]
-    return SequenceData(seqs, model=linear_model)
+    return SequenceData.from_model(seqs, model=linear_model)
 
 
 # ── saliency_map ──────────────────────────────────────────────────────────
@@ -126,7 +126,7 @@ class TestIntegratedGradients:
         IG = (x - 0) · 1 = x, i.e. the one-hot encoding.
         """
         seq_tensor = torch.randint(0, 4, (1, SEQ_LEN))
-        seq = SequenceData([indices_to_seq(seq_tensor[0].numpy())], model=linear_model)
+        seq = SequenceData.from_model([indices_to_seq(seq_tensor[0].numpy())], model=linear_model)
         scores = integrated_gradients(
             linear_model,
             seq,
@@ -154,7 +154,7 @@ class TestISM:
     def test_identity_mutation_is_zero(self, conv_model):
         """Mutating to the same base should give ~0 score at that position."""
         # Single A-only sequence
-        seq = SequenceData("A" * SEQ_LEN, model=conv_model)
+        seq = SequenceData.from_model("A" * SEQ_LEN, model=conv_model)
         scores = in_silico_mutagenesis(conv_model, seq, target_idx=0)
         # At every position, mutating A→A (base index 0) should yield ~0
         assert scores[0, 0, :, 0].abs().max() < 1e-5
@@ -172,7 +172,7 @@ class TestISM:
         # the input is unambiguous.
         centre = SEQ_LEN // 2
         seq_str = "A" * centre + "N" + "A" * (SEQ_LEN - centre - 1)
-        seq = SequenceData(seq_str, model=conv_model)
+        seq = SequenceData.from_model(seq_str, model=conv_model)
         scores = in_silico_mutagenesis(conv_model, seq, target_idx=0)
         # All four mutations at the N position must have been evaluated
         # (i.e. none are still at the initial zero placeholder).
@@ -261,7 +261,7 @@ class TestMultiSpeciesValidation:
     def sequences(self, multi_model):
         raw = torch.randint(0, 4, (BATCH, SEQ_LEN))
         seqs = [indices_to_seq(raw[i].numpy()) for i in range(BATCH)]
-        return SequenceData(seqs, model=multi_model)
+        return SequenceData.from_model(seqs, model=multi_model)
 
     def test_valid_human_track(self, multi_model, sequences):
         """Human head has 5 tracks, idx=4 should be valid."""

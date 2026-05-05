@@ -7,12 +7,30 @@ reductions, baseline construction, batched forward/backward over
 already-materialised tensors).
 """
 
+from contextlib import contextmanager
+
 import torch
 
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+@contextmanager
+def eval_mode(model: torch.nn.Module):
+    """Temporarily switch *model* to ``eval`` mode and restore on exit.
+
+    All interpretation methods need ``training=False`` (BatchNorm / Dropout
+    behaviour) but should not silently mutate caller state.
+    """
+    was_training = model.training
+    model.eval()
+    try:
+        yield
+    finally:
+        if was_training:
+            model.train()
 
 
 def reduce_output(

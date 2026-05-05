@@ -25,7 +25,7 @@ def conv_model():
 def sequences(conv_model):
     raw = torch.randint(0, 4, (BATCH, SEQ_LEN))
     seqs = [indices_to_seq(raw[i].numpy()) for i in range(BATCH)]
-    return SequenceData(seqs, model=conv_model)
+    return SequenceData.from_model(seqs, model=conv_model)
 
 
 class TestListLayers:

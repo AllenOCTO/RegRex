@@ -99,7 +99,7 @@ GENOME_PATHS = {
     "mm10": "/data/kasia/data/genomes/fasta/mm10.fa",
 }
 
-genomic_data = GenomicData(
+genomic_data = GenomicData.from_model(
     enhancers,
     genome_path=GENOME_PATHS,
     model=model,

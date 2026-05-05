@@ -11,7 +11,6 @@ preserve gradient flow.
 from __future__ import annotations
 
 import os
-from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +19,7 @@ import torch
 from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.interpretation.utils import (
     _batched_gradients,
+    eval_mode,
     make_baselines,
     reduce_output,
 )
@@ -27,22 +27,6 @@ from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
-
-
-@contextmanager
-def _eval_mode(model: torch.nn.Module):
-    """Temporarily switch *model* to ``eval`` mode and restore on exit.
-
-    All attribution methods need ``training=False`` (BatchNorm / Dropout
-    behaviour) but should not silently mutate caller state.
-    """
-    was_training = model.training
-    model.eval()
-    try:
-        yield
-    finally:
-        if was_training:
-            model.train()
 
 
 # ---------------------------------------------------------------------------
@@ -91,18 +75,18 @@ def saliency_map(
 
     x.assert_compatible_with(model)
 
-    with _eval_mode(model):
+    with eval_mode(model):
         for start, end, batch in x.iter_onehot_batches(batch_size, desc="Saliency"):
-            # batch: (b, L, D) on device, no grad. One forward pass shared
-            # across all C target tracks; per-track backward uses
-            # retain_graph for all but the last call.
-            chunk = batch.detach().clone().requires_grad_(True)
-            out = model.forward_onehot(chunk, species=species)
+            # batch: (b, L, D) on device, no grad.
+            # grad_input: detached clone with grad enabled — the tensor
+            # w.r.t. which we compute the gradient.
+            grad_input = batch.detach().clone().requires_grad_(True)
+            out = model.forward_onehot(grad_input, species=species)
             for ci, tidx in enumerate(target_indices):
                 scalar = reduce_output(out, tidx, reduce_bins)
                 (grad,) = torch.autograd.grad(
                     scalar.sum(),
-                    chunk,
+                    grad_input,
                     retain_graph=(ci < C - 1),
                 )
                 scores[start:end, ci] = (grad.detach() * batch).cpu()
@@ -173,7 +157,7 @@ def integrated_gradients(
 
     # Process one sequence at a time so only a single sequence's onehot,
     # baselines, and interpolated path live on GPU at once.
-    with _eval_mode(model):
+    with eval_mode(model):
         for start, _end, batch in x.iter_onehot_batches(1, desc="IG"):
             seq = batch.detach()  # (1, L, D)
             # Use a per-sequence seed so different sequences get different
@@ -253,7 +237,7 @@ def in_silico_mutagenesis(
 
     x.assert_compatible_with(model)
 
-    with _eval_mode(model):
+    with eval_mode(model):
         for start, _end, batch in x.iter_onehot_batches(1, desc="ISM"):
             seq = batch.detach()  # (1, L, D)
 
