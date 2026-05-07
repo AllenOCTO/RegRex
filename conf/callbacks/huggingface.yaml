@@ -1,0 +1,6 @@
+_target_: enhancerdesigner.training.callbacks.HuggingFaceHubCallback
+repo_id: ???  # Required: e.g. "org/model-name"
+private: false
+description: null
+tags: null
+create_model_card: true
