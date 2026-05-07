@@ -96,12 +96,18 @@ def load_model(
     s3_kwargs: dict | None = None,
     hf_token: str | None = None,
 ) -> BaseModel:
-    """Load a model from the zoo by name.
+    """Load a model from the zoo by name, or directly from a HuggingFace Hub repo.
+
+    If *name* matches a registered model, loads from the registry. Otherwise,
+    if *name* looks like a HuggingFace repo ID (contains ``/``), downloads the
+    checkpoint from that repo and auto-detects the architecture. This enables
+    loading private models that are not in the public registry.
 
     Parameters
     ----------
     name
-        Registered model name (see :func:`list_models`).
+        Registered model name (see :func:`list_models`) **or** a HuggingFace
+        repo ID (e.g. ``"AllenInstitute/BG-human"``).
     device
         Map checkpoint weights to this device (e.g. ``"cpu"``, ``"cuda:0"``).
     cache_dir
@@ -124,6 +130,20 @@ def load_model(
     registry = _load_registry(registry_path)
 
     if name not in registry:
+        # If it looks like a HuggingFace repo ID, try loading directly
+        if "/" in name:
+            logger.info(f"Model '{name}' not in registry, attempting HuggingFace Hub download")
+            model = _load_from_hub_repo(
+                name,
+                hf_token=hf_token,
+                cache_dir=Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR,
+                device=device,
+            )
+            model.eval()
+            if device is not None:
+                model.to(device)
+            return model
+
         available = ", ".join(sorted(registry))
         raise ValueError(f"Unknown model '{name}'. Available models: {available}")
 
@@ -192,6 +212,95 @@ def _load_from_huggingface(
     msg = f"HuggingFace loading not supported for architecture '{architecture}'"
     logger.error(msg)
     raise ValueError(msg)
+
+
+def _load_from_hub_repo(
+    repo_id: str,
+    *,
+    hf_token: str | None = None,
+    cache_dir: Path = DEFAULT_CACHE_DIR,
+    device: str | None = None,
+) -> BaseModel:
+    """Download a Lightning checkpoint from a HuggingFace Hub repo and load it.
+
+    Auto-detects the architecture from the checkpoint's
+    ``hyper_parameters.model_config._target_``.
+
+    Parameters
+    ----------
+    repo_id
+        HuggingFace repository ID (e.g. ``"org/model-name"``).
+    hf_token
+        Token for private repo access.
+    cache_dir
+        Local directory for caching downloaded files.
+    device
+        Map checkpoint weights to this device.
+
+    Returns
+    -------
+    BaseModel loaded from the checkpoint.
+
+    Raises
+    ------
+    ValueError
+        If no ``.ckpt`` file is found in the repo, or architecture cannot
+        be determined from the checkpoint.
+    """
+    from huggingface_hub import hf_hub_download, list_repo_files
+
+    from enhancerdesigner.hub.auth import get_hf_token
+    from enhancerdesigner.hub.model_card import _get_architecture
+
+    token = get_hf_token(hf_token)
+
+    # Find the .ckpt file in the repo
+    try:
+        files = list_repo_files(repo_id, token=token)
+    except Exception as e:
+        msg = f"Failed to list files in HuggingFace repo '{repo_id}': {e}"
+        logger.error(msg)
+        raise ValueError(msg) from e
+
+    ckpt_files = [f for f in files if f.endswith(".ckpt")]
+    if not ckpt_files:
+        msg = f"No .ckpt file found in HuggingFace repo '{repo_id}'. Files: {files}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    # Use the first .ckpt file found
+    ckpt_filename = ckpt_files[0]
+    if len(ckpt_files) > 1:
+        logger.warning(f"Multiple .ckpt files in '{repo_id}', using: {ckpt_filename}")
+
+    # Download to cache
+    logger.info(f"Downloading {ckpt_filename} from {repo_id}")
+    local_path = Path(
+        hf_hub_download(
+            repo_id=repo_id,
+            filename=ckpt_filename,
+            token=token,
+            cache_dir=str(cache_dir / "huggingface"),
+        )
+    )
+
+    # Auto-detect architecture from checkpoint
+    import torch
+
+    checkpoint = torch.load(local_path, map_location="cpu", weights_only=False)
+    hparams = checkpoint.get("hyper_parameters", {})
+    architecture = _get_architecture(hparams)
+
+    if architecture is None:
+        msg = (
+            f"Cannot determine architecture from checkpoint in '{repo_id}'. "
+            f"hyper_parameters.model_config._target_ not found."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+    logger.info(f"Detected architecture: {architecture}")
+    return _load_from_checkpoint(architecture, local_path, device)
 
 
 def _load_from_checkpoint(
