@@ -115,8 +115,17 @@ class TestLoadModelHuggingFace:
 
         result = load_model("test-hf-model", registry_path=sample_registry)
 
-        mock_hf.assert_called_once_with("enformer", "EleutherAI/enformer-official-rough")
+        mock_hf.assert_called_once_with("enformer", "EleutherAI/enformer-official-rough", hf_token=None)
         assert result is mock_model
+
+    @patch("enhancerdesigner.models.model_zoo._load_from_huggingface")
+    def test_passes_hf_token_to_huggingface_loader(self, mock_hf, sample_registry):
+        mock_model = MagicMock(spec=nn.Module)
+        mock_hf.return_value = mock_model
+
+        load_model("test-hf-model", registry_path=sample_registry, hf_token="my-secret-token")
+
+        mock_hf.assert_called_once_with("enformer", "EleutherAI/enformer-official-rough", hf_token="my-secret-token")
 
 
 class TestLoadModelS3:

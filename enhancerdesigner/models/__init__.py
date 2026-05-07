@@ -1,3 +1,4 @@
+from enhancerdesigner.hub.push import push_to_hub
 from enhancerdesigner.models.base import ModelSpec
 from enhancerdesigner.models.borzoi import BorzoiWrapper
 from enhancerdesigner.models.enformer import EnformerWrapper
@@ -9,4 +10,5 @@ __all__ = [
     "ModelSpec",
     "list_models",
     "load_model",
+    "push_to_hub",
 ]

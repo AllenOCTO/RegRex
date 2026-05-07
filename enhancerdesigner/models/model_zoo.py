@@ -94,6 +94,7 @@ def load_model(
     cache_dir: str | Path | None = None,
     registry_path: Path | None = None,
     s3_kwargs: dict | None = None,
+    hf_token: str | None = None,
 ) -> BaseModel:
     """Load a model from the zoo by name.
 
@@ -112,6 +113,9 @@ def load_model(
         Extra keyword arguments forwarded to ``boto3.client("s3", ...)``.
         Useful for passing credentials, e.g.
         ``{"aws_access_key_id": "...", "aws_secret_access_key": "..."}``.
+    hf_token
+        HuggingFace Hub token for accessing private models.
+        Resolution order: explicit arg → ``HF_TOKEN`` env var → anonymous.
 
     Returns
     -------
@@ -129,7 +133,7 @@ def load_model(
     path = entry["path"]
 
     if source == "huggingface":
-        model = _load_from_huggingface(architecture, path)
+        model = _load_from_huggingface(architecture, path, hf_token=hf_token)
 
     elif source == "s3":
         local_path = _download_from_s3(
@@ -153,17 +157,37 @@ def load_model(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
-def _load_from_huggingface(architecture: str, model_name: str) -> BaseModel:
-    """Load a model from HuggingFace."""
+def _load_from_huggingface(
+    architecture: str,
+    model_name: str,
+    *,
+    hf_token: str | None = None,
+) -> BaseModel:
+    """Load a model from HuggingFace.
+
+    Parameters
+    ----------
+    architecture
+        Model architecture identifier.
+    model_name
+        HuggingFace model name or repository ID.
+    hf_token
+        HuggingFace token for private model access.
+        Resolved via :func:`~enhancerdesigner.hub.auth.get_hf_token`.
+    """
+    from enhancerdesigner.hub.auth import get_hf_token
+
+    token = get_hf_token(hf_token)
+
     if architecture == "enformer":
         from enhancerdesigner.models.enformer import EnformerWrapper
 
-        return EnformerWrapper.from_pretrained(model_name)
+        return EnformerWrapper.from_pretrained(model_name, token=token)
 
     elif architecture == "borzoi":
         from enhancerdesigner.models.borzoi import BorzoiWrapper
 
-        return BorzoiWrapper.from_pretrained(model_name)
+        return BorzoiWrapper.from_pretrained(model_name, token=token)
 
     msg = f"HuggingFace loading not supported for architecture '{architecture}'"
     logger.error(msg)
