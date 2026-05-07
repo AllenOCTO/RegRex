@@ -14,6 +14,7 @@ To add a new model:
 
 import hydra
 import lightning as L
+from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
@@ -46,6 +47,7 @@ OmegaConf.register_new_resolver("species_str", species_str)
 @hydra.main(version_base=None, config_path="../conf", config_name="config_train")
 def main(cfg: DictConfig):
     """Main training function."""
+    load_dotenv()
 
     hydra_cfg = HydraConfig.get()
     model_choice = hydra_cfg.runtime.choices["model"]

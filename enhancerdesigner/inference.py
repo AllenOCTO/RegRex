@@ -35,6 +35,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
 import torch
+from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
@@ -334,6 +335,8 @@ def run_contributions(
 @hydra.main(version_base=None, config_path="../conf", config_name="config_inference")
 def main(cfg: DictConfig) -> None:
     """Run inference tasks on sequences from a tabular file."""
+    load_dotenv()
+
     logger.info("Configuration:\n%s", OmegaConf.to_yaml(cfg))
 
     torch.manual_seed(cfg.seed)
