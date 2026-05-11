@@ -79,9 +79,9 @@ def get_wandb_run_id(checkpoint_dir: Path | str) -> str | None:
 def setup_logger_with_wandb_resume(cfg: DictConfig) -> object | None:
     """Instantiate the Lightning logger with W&B run continuity support.
 
-    If ``<checkpoint_dir>/wandb_run_id.txt`` exists the same W&B run is
+    If ``<checkpoint_dir>/wandb_run_id.txt`` exists, the same W&B run is
     continued (``id=<saved_id>``, ``resume="allow"``).  After creating the
-    logger the run ID is written to the file so that the next restart can
+    logger, the run ID is written to the file so that the next restart can
     pick it up.
 
     Hyperparameters are logged to the logger before returning.
