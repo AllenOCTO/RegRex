@@ -19,6 +19,10 @@ seed: 2301
 # Default finetuning learning rate
 learning_rate: 1e-4
 
+# Stable checkpoint directory — independent of per-launch timestamp so that
+# automated restarts can always locate last.ckpt without knowing the run dir.
+checkpoint_dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${species_str:${data.species}}/checkpoints
+
 matmul_precision:
   _target_: torch.set_float32_matmul_precision
   precision: medium

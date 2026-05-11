@@ -1,0 +1,130 @@
+"""Utilities for stable checkpoint paths, auto-resume, and W&B run continuity.
+
+These helpers are shared by ``train.py`` and ``finetune.py``.  They keep
+checkpoint saving independent of per-launch timestamps so that automated
+restarts can always find the previous checkpoint without knowing the exact
+run directory.
+"""
+
+from pathlib import Path
+
+import hydra
+from omegaconf import DictConfig, OmegaConf
+
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+_WANDB_RUN_ID_FILENAME = "wandb_run_id.txt"
+
+
+def resolve_ckpt_path(cfg: DictConfig) -> str | None:
+    """Return the checkpoint path to resume from, or ``None`` to start fresh.
+
+    Resolution order:
+
+    1. ``resume_from_checkpoint`` config key — returned as-is when set.
+    2. ``<checkpoint_dir>/last.ckpt`` — used when present and
+       ``resume_from_checkpoint`` is not set.
+    3. ``None`` — no existing checkpoint; training starts from scratch.
+
+    Args:
+        cfg: Hydra config with at least ``checkpoint_dir`` and an optional
+            ``resume_from_checkpoint`` key.
+
+    Returns:
+        Absolute path string of the checkpoint to resume, or ``None``.
+    """
+    explicit: str | None = cfg.get("resume_from_checkpoint", None)
+    if explicit is not None:
+        logger.info(f"Resuming from explicit checkpoint: {explicit}")
+        return str(explicit)
+
+    last_ckpt = Path(cfg.checkpoint_dir) / "last.ckpt"
+    if last_ckpt.exists():
+        logger.info(f"Auto-resuming from last checkpoint: {last_ckpt}")
+        return str(last_ckpt)
+
+    logger.info("No checkpoint found, starting training from scratch.")
+    return None
+
+
+def save_wandb_run_id(checkpoint_dir: Path | str, run_id: str) -> None:
+    """Persist a W&B run ID to ``<checkpoint_dir>/wandb_run_id.txt``.
+
+    Args:
+        checkpoint_dir: Directory where ``wandb_run_id.txt`` is written.
+        run_id: W&B run ID string returned by ``wandb.run.id``.
+    """
+    checkpoint_dir = Path(checkpoint_dir)
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    (checkpoint_dir / _WANDB_RUN_ID_FILENAME).write_text(run_id)
+
+
+def get_wandb_run_id(checkpoint_dir: Path | str) -> str | None:
+    """Read a previously-saved W&B run ID from ``<checkpoint_dir>/wandb_run_id.txt``.
+
+    Args:
+        checkpoint_dir: Directory where ``wandb_run_id.txt`` may exist.
+
+    Returns:
+        The run ID string, or ``None`` if the file does not exist.
+    """
+    run_id_file = Path(checkpoint_dir) / _WANDB_RUN_ID_FILENAME
+    if run_id_file.exists():
+        return run_id_file.read_text().strip()
+    return None
+
+
+def setup_logger_with_wandb_resume(cfg: DictConfig) -> object | None:
+    """Instantiate the Lightning logger with W&B run continuity support.
+
+    If ``<checkpoint_dir>/wandb_run_id.txt`` exists the same W&B run is
+    continued (``id=<saved_id>``, ``resume="allow"``).  After creating the
+    logger the run ID is written to the file so that the next restart can
+    pick it up.
+
+    Hyperparameters are logged to the logger before returning.
+
+    Args:
+        cfg: Hydra config with ``logger``, ``checkpoint_dir``, and any other
+            keys that should be logged as hyperparameters.
+
+    Returns:
+        Instantiated Lightning logger, or ``None`` when ``cfg.logger`` is not
+        set.
+    """
+    if not cfg.get("logger"):
+        return None
+
+    log = setup_logger(__name__)
+    log.info("Setting up logger...")
+
+    checkpoint_dir = Path(cfg.checkpoint_dir)
+    existing_run_id = get_wandb_run_id(checkpoint_dir)
+
+    if existing_run_id:
+        log.info(f"Resuming W&B run: {existing_run_id}")
+        lightning_logger = hydra.utils.instantiate(
+            cfg.logger,
+            id=existing_run_id,
+            resume="allow",
+        )
+    else:
+        lightning_logger = hydra.utils.instantiate(cfg.logger)
+
+    if lightning_logger is None:
+        return None
+
+    lightning_logger.log_hyperparams(OmegaConf.to_container(cfg, resolve=True))
+
+    # Persist run ID for future restarts.  Accessing .experiment triggers
+    # wandb.init; any failure (e.g. offline / no W&B key) is non-fatal.
+    try:
+        run_id = lightning_logger.experiment.id  # type: ignore[union-attr]
+        save_wandb_run_id(checkpoint_dir, run_id)
+        log.info(f"W&B run ID saved: {run_id}")
+    except Exception as exc:  # pragma: no cover
+        log.warning(f"Could not save W&B run ID: {exc}")
+
+    return lightning_logger
