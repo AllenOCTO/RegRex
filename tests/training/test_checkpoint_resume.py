@@ -1,9 +1,6 @@
-"""Unit tests for checkpoint path resolution and W&B run continuity.
+"""Unit tests for checkpoint path resolution and W&B run continuity."""
 
-These tests require only ``pytest`` and ``omegaconf`` — no torch or lightning
-dependency — so they remain fast and runnable in minimal environments.
-"""
-
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from omegaconf import OmegaConf
@@ -44,7 +41,7 @@ def test_checkpoint_dir_contains_no_timestamp(tmp_path):
 
 
 def test_auto_resume_when_last_ckpt_exists(tmp_path):
-    """resolve_ckpt_path returns last.ckpt path when it exists."""
+    """resolve_ckpt_path returns the resolved absolute last.ckpt path when it exists."""
     ckpt_dir = tmp_path / "checkpoints"
     ckpt_dir.mkdir()
     last_ckpt = ckpt_dir / "last.ckpt"
@@ -56,7 +53,8 @@ def test_auto_resume_when_last_ckpt_exists(tmp_path):
             "resume_from_checkpoint": None,
         }
     )
-    assert resolve_ckpt_path(cfg) == str(last_ckpt)
+    result = resolve_ckpt_path(cfg)
+    assert result == str(last_ckpt.resolve())
 
 
 def test_no_auto_resume_when_no_last_ckpt(tmp_path):
@@ -71,7 +69,7 @@ def test_no_auto_resume_when_no_last_ckpt(tmp_path):
 
 
 def test_explicit_checkpoint_overrides_auto_resume(tmp_path):
-    """Explicit resume_from_checkpoint takes precedence over auto-detect."""
+    """Explicit resume_from_checkpoint is resolved to an absolute path."""
     ckpt_dir = tmp_path / "checkpoints"
     ckpt_dir.mkdir()
     (ckpt_dir / "last.ckpt").touch()
@@ -83,13 +81,31 @@ def test_explicit_checkpoint_overrides_auto_resume(tmp_path):
             "resume_from_checkpoint": explicit,
         }
     )
-    assert resolve_ckpt_path(cfg) == explicit
+    result = resolve_ckpt_path(cfg)
+    assert result == str((tmp_path / "my_checkpoint.ckpt").resolve())
 
 
 def test_no_auto_resume_when_missing_key(tmp_path):
     """resolve_ckpt_path returns None when resume_from_checkpoint key absent."""
     cfg = OmegaConf.create({"checkpoint_dir": str(tmp_path / "checkpoints")})
     assert resolve_ckpt_path(cfg) is None
+
+
+def test_resolve_ckpt_path_returns_absolute_path(tmp_path):
+    """resolve_ckpt_path always returns an absolute path string, never relative."""
+    ckpt_dir = tmp_path / "checkpoints"
+    ckpt_dir.mkdir()
+    (ckpt_dir / "last.ckpt").touch()
+
+    cfg = OmegaConf.create(
+        {
+            "checkpoint_dir": str(ckpt_dir),
+            "resume_from_checkpoint": None,
+        }
+    )
+    result = resolve_ckpt_path(cfg)
+    assert result is not None
+    assert Path(result).is_absolute()
 
 
 # ---------------------------------------------------------------------------

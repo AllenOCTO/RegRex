@@ -19,11 +19,12 @@ _WANDB_RUN_ID_FILENAME = "wandb_run_id.txt"
 
 
 def resolve_ckpt_path(cfg: DictConfig) -> str | None:
-    """Return the checkpoint path to resume from, or ``None`` to start fresh.
+    """Return the resolved (absolute) checkpoint path to resume from, or ``None``.
 
     Resolution order:
 
-    1. ``resume_from_checkpoint`` config key — returned as-is when set.
+    1. ``resume_from_checkpoint`` config key — resolved to an absolute path
+       when set.
     2. ``<checkpoint_dir>/last.ckpt`` — used when present and
        ``resume_from_checkpoint`` is not set.
     3. ``None`` — no existing checkpoint; training starts from scratch.
@@ -33,14 +34,15 @@ def resolve_ckpt_path(cfg: DictConfig) -> str | None:
             ``resume_from_checkpoint`` key.
 
     Returns:
-        Absolute path string of the checkpoint to resume, or ``None``.
+        Resolved absolute path string of the checkpoint to resume, or ``None``.
     """
     explicit: str | None = cfg.get("resume_from_checkpoint", None)
     if explicit is not None:
-        logger.info(f"Resuming from explicit checkpoint: {explicit}")
-        return str(explicit)
+        resolved = str(Path(explicit).resolve())
+        logger.info(f"Resuming from explicit checkpoint: {resolved}")
+        return resolved
 
-    last_ckpt = Path(cfg.checkpoint_dir) / "last.ckpt"
+    last_ckpt = (Path(cfg.checkpoint_dir) / "last.ckpt").resolve()
     if last_ckpt.exists():
         logger.info(f"Auto-resuming from last checkpoint: {last_ckpt}")
         return str(last_ckpt)
