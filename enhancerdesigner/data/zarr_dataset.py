@@ -34,7 +34,9 @@ def build_celltype_union_mapping(zarr_root: Path, species_list: list[str]) -> di
         elif "celltype_names" in specie_group["target"].attrs:
             celltypes = specie_group["target"].attrs["celltype_names"]
         else:
-            raise ValueError(f"No celltype_names metadata found for {species}")
+            msg = f"No celltype_names metadata found for {species}"
+            logger.error(msg)
+            raise ValueError(msg)
 
         specie_celltypes[species] = celltypes
         all_celltypes.update(celltypes)
@@ -143,7 +145,9 @@ class SingleSpecieDataset(Dataset):
         elif split_method == "orthology":
             return self._split_by_orthology(split_config)
         else:
-            raise ValueError(f"split_config.method must be 'chromosome' or 'orthology', got: {split_method}")
+            msg = f"split_config.method must be 'chromosome' or 'orthology', got: {split_method}"
+            logger.error(msg)
+            raise ValueError(msg)
 
     def _split_by_chromosome(self, split_config: dict) -> list[int]:
         """Split by chromosome (declarative, no preprocessing needed).
@@ -159,7 +163,9 @@ class SingleSpecieDataset(Dataset):
         coords_path = tables_dir / f"{self.species}_coords.parquet"
 
         if not coords_path.exists():
-            raise FileNotFoundError(f"Coords file not found: {coords_path}")
+            msg = f"Coords file not found: {coords_path}"
+            logger.error(msg)
+            raise FileNotFoundError(msg)
 
         coords = pd.read_parquet(coords_path)
 
@@ -168,19 +174,23 @@ class SingleSpecieDataset(Dataset):
         chr_list = split_config.get(chr_key)
 
         if chr_list is None:
-            raise ValueError(
+            msg = (
                 f"No '{chr_key}' in split_config. "
                 f"Required keys for chromosome split: train_chroms, val_chroms, test_chroms"
             )
+            logger.error(msg)
+            raise ValueError(msg)
 
         # Filter by chromosome
         indices = coords[coords["chrom"].isin(chr_list)].index.tolist()
 
         if len(indices) == 0:
-            raise ValueError(
+            msg = (
                 f"No windows found for split='{self.split}' with chromosomes {chr_list}. "
                 f"Available chromosomes: {sorted(coords['chrom'].unique())}"
             )
+            logger.error(msg)
+            raise ValueError(msg)
 
         logger.debug(f"[{self.species}] {self.split}: {len(indices)} windows on chromosomes {chr_list}")
         return indices

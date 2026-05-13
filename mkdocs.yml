@@ -108,6 +108,7 @@ nav:
       - Finetuning: guides/finetuning.md
       - Inference: guides/inference.md
       - Generation: guides/generation.md
+      - Sequence Containers: guides/sequence-containers.md
       - Data Preparation:
           - Overview: guides/data-preparation/overview.md
           - Single-Species: guides/data-preparation/single-species.md

@@ -10,6 +10,26 @@
         name=inference_run
     ```
 
+## Data handling
+
+All Python-API inference flows in this guide funnel sequences through the
+[`SequenceData`](../api/data.md#enhancerdesigner.data.sequence_data) and
+[`GenomicData`](../api/data.md#enhancerdesigner.data.genomic_data)
+containers rather than building tensors by hand. The containers own:
+
+- integer / one-hot encoding,
+- centre-padding (or centre-cropping) to `model.input_length`,
+- transfer to the model's device,
+- per-sequence metadata (`metadata_df`, `metadata()`),
+- memory-bounded batched iteration via `iter_onehot_batches`.
+
+Build them with `SequenceData.from_model(...)` (DNA strings) or
+`GenomicData.from_model(...)` (genomic coordinates + FASTA), then call
+`prepare_onehot()` for a single padded tensor or iterate
+`iter_onehot_batches(batch_size=...)` for batched runs. See the
+[Sequence Containers guide](sequence-containers.md) for the full API and
+multi-genome / metadata patterns.
+
 ## CLI workflow (recommended)
 
 Use the dedicated inference entry point (`conf/config_inference.yaml`) when your sequences are in TSV/CSV files.
@@ -61,31 +81,33 @@ Load the official pretrained Enformer from HuggingFace and predict on a DNA sequ
 
 ```python
 import torch
+from enhancerdesigner.data import SequenceData
 from enhancerdesigner.models.enformer import EnformerWrapper
-from enhancerdesigner.utils.sequence_encoding import seq_to_one_hot_torch
 
 # Load pretrained model (downloads weights on first call)
 model = EnformerWrapper.from_pretrained(
     model_name="EleutherAI/enformer-official-rough"
 )
 model.eval()
+model = model.to("cuda" if torch.cuda.is_available() else "cpu")
 
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-model = model.to(device)
-
-# Encode a sequence (must be 196,608 bp for Enformer)
+# Wrap the sequence in a SequenceData container.  Geometry
+# (input_length, bin_size, device) is taken from the model.
 sequence = "ATCG" * 49152  # 196,608 bp
-x = seq_to_one_hot_torch(sequence)  # shape: (196608, 4)
-x = x.unsqueeze(0).to(device)       # shape: (1, 196608, 4)
+seqs = SequenceData.from_model(sequence, model=model)
 
 # Predict
 with torch.no_grad():
-    predictions = model.forward_onehot(x)  # shape: (1, 896, 5313)
+    predictions = model.forward_onehot(seqs.prepare_onehot())  # (1, 896, 5313)
 
 print(f"Output shape: {predictions.shape}")
 print(f"Tracks: {len(model.target_names)}")
 print(f"First 5 tracks: {model.target_names[:5]}")
 ```
+
+Sequences shorter than `model.input_length` are centre-padded automatically;
+longer sequences are centre-cropped. See the
+[Sequence Containers guide](sequence-containers.md) for details.
 
 ### Working with specific tracks
 
@@ -109,24 +131,19 @@ Load a DilatedCNN trained with this codebase:
 
 ```python
 import torch
+from enhancerdesigner.data import SequenceData
 from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
-from enhancerdesigner.utils.sequence_encoding import seq_to_indices
 
 # Load from checkpoint
 model = load_dilated_cnn_from_lightning_checkpoint("/path/to/checkpoint.ckpt")
 model.eval()
+model = model.to("cuda" if torch.cuda.is_available() else "cpu")
 
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-model = model.to(device)
+sequence = "ATCGATCG" * 264  # any length — SequenceData will pad/crop to model.input_length
+seqs = SequenceData.from_model(sequence, model=model)
 
-# Encode sequence (DilatedCNN uses integer encoding)
-sequence = "ATCGATCG" * 264  # 2112 bp (check model.input_length for exact size)
-indices = seq_to_indices(sequence)
-x = torch.tensor(indices, dtype=torch.long).unsqueeze(0).to(device)  # (1, 2112)
-
-# Predict
 with torch.no_grad():
-    predictions = model(x)  # shape: (1, 1, num_tracks)
+    predictions = model.forward_onehot(seqs.prepare_onehot())  # (1, 1, num_tracks)
 
 print(f"Output shape: {predictions.shape}")
 print(f"Tracks: {model.target_names[:5]}")
@@ -147,30 +164,28 @@ The rest of the inference workflow is the same as the pretrained Enformer exampl
 
 ## Batched inference
 
-For large-scale inference, process sequences in batches:
+For large-scale inference, prefer the
+[`SequenceData`](../api/data.md#enhancerdesigner.data.sequence_data) /
+[`GenomicData`](../api/data.md#enhancerdesigner.data.genomic_data)
+containers — they handle integer encoding, padding to `model.input_length`,
+device transfers, and per-sequence metadata in one place. See the
+[Sequence Containers guide](sequence-containers.md) for the full API.
 
 ```python
 import torch
-from enhancerdesigner.utils.sequence_encoding import seq_to_indices
+from enhancerdesigner.data import SequenceData
 
-def batched_inference(model, sequences: list[str], batch_size: int = 32):
-    """Run inference on a list of sequences."""
-    model.eval()
-    device = next(model.parameters()).device
-    all_predictions = []
+seqs = SequenceData.from_model(list_of_dna_strings, model=model)
 
-    for i in range(0, len(sequences), batch_size):
-        batch_seqs = sequences[i : i + batch_size]
-        # Integer-encode and stack
-        indices = [seq_to_indices(seq) for seq in batch_seqs]
-        x = torch.tensor(indices, dtype=torch.long).to(device)  # (B, L)
-
-        with torch.no_grad():
-            preds = model(x)  # (B, output_bins, num_tracks)
-        all_predictions.append(preds.cpu())
-
-    return torch.cat(all_predictions, dim=0)
+all_preds = []
+with torch.no_grad():
+    for _start, _end, batch in seqs.iter_onehot_batches(batch_size=32, desc="Inference"):
+        all_preds.append(model.forward_onehot(batch).cpu())
+predictions = torch.cat(all_preds, dim=0)
 ```
+
+For genomic regions, swap `SequenceData` for
+`GenomicData.from_model(df, genome_path=..., model=model)`.
 
 ## Input/output conventions
 
