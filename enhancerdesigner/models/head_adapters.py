@@ -379,6 +379,151 @@ class BorzoiAdapter(BaseAdapter):
         }
 
 
+class AlphaGenomeAdapter(BaseAdapter):
+    """
+    Adapter for AlphaGenome models.
+
+    Replaces the output head for a target modality with a new randomly-initialized
+    :class:`~alphagenome_pytorch.heads.GenomeTracksHead` for ``num_tracks`` output
+    tracks. The pretrained backbone (encoder, transformer tower, embedders) is
+    left intact and can be frozen via :func:`apply_freezing_config`.
+
+    The adapter preserves the :class:`AlphaGenomeWrapper` interface, so
+    :meth:`forward` and :meth:`forward_onehot` continue to accept integer-encoded
+    or one-hot sequences and return ``(B, output_bins, num_tracks)``.
+
+    Example:
+        >>> from enhancerdesigner.models.alphagenome import AlphaGenomeWrapper
+        >>> pretrained = AlphaGenomeWrapper.from_pretrained()
+        >>> adapter = AlphaGenomeAdapter(pretrained, num_tracks=50, modality="atac")
+        >>> # Now adapter implements BaseModel and can be used for finetuning
+    """
+
+    def __init__(
+        self,
+        model: BaseModel,
+        num_tracks: int,
+        modality: str = "atac",
+        primary_resolution: int = 128,
+        **kwargs,
+    ):
+        """
+        Initialize AlphaGenome adapter.
+
+        Args:
+            model: Pretrained :class:`~enhancerdesigner.models.alphagenome.AlphaGenomeWrapper`.
+            num_tracks: Number of output tracks for the new head.
+            modality: Assay modality whose head to replace
+                (``"atac"`` | ``"dnase"`` | ``"rna_seq"`` | ``"procap"`` |
+                ``"cage"`` | ``"chip_tf"`` | ``"chip_histone"``).
+            primary_resolution: Output resolution in bp (1 or 128).
+                Must be supported by the chosen modality.
+            **kwargs: Additional kwargs (ignored, for interface compatibility).
+        """
+        super().__init__(model, num_tracks)
+
+        if kwargs:
+            logger.debug(f"Ignoring unused kwargs for AlphaGenomeAdapter: {list(kwargs.keys())}")
+
+        from alphagenome_pytorch.heads import GenomeTracksHead
+
+        from enhancerdesigner.models.alphagenome import AlphaGenomeWrapper
+
+        if not isinstance(model, AlphaGenomeWrapper):
+            raise ValueError(
+                f"AlphaGenomeAdapter expects an AlphaGenomeWrapper instance, got {type(model).__name__}"
+            )
+
+        ag_model = model.model  # the underlying alphagenome_pytorch.AlphaGenome
+
+        available_modalities = list(ag_model.heads.keys())
+        if modality not in ag_model.heads:
+            raise ValueError(
+                f"Modality '{modality}' not found in AlphaGenome heads. "
+                f"Available: {available_modalities}"
+            )
+
+        existing_head = ag_model.heads[modality]
+        if primary_resolution not in existing_head.resolutions:
+            raise ValueError(
+                f"Resolution {primary_resolution} not supported by modality '{modality}'. "
+                f"Available resolutions: {existing_head.resolutions}"
+            )
+
+        # Replace the head for this modality with a new one for our num_tracks.
+        # in_channels=None lets GenomeTracksHead use AlphaGenome's canonical dims
+        # (3072 for 128 bp, TRUNK_DIM for 1 bp).
+        # num_organisms=2 keeps the same organism indexing as the backbone.
+        new_head = GenomeTracksHead(
+            in_channels=None,
+            num_tracks=num_tracks,
+            resolutions=(primary_resolution,),
+            num_organisms=ag_model.heads[modality].num_organisms,
+        )
+        ag_model.heads[modality] = new_head
+
+        self.adapted_model = model  # same object as self.base_model
+        self._modality = modality
+        self._primary_resolution = primary_resolution
+
+        logger.info(
+            f"Created AlphaGenomeAdapter: modality='{modality}', "
+            f"resolution={primary_resolution}bp, num_tracks={num_tracks}"
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Forward pass with integer-encoded or one-hot input.
+
+        Args:
+            x: Integer-encoded ``[B, L]`` or one-hot ``[B, L, 4]`` sequence.
+
+        Returns:
+            Predictions ``[B, output_bins, num_tracks]``.
+        """
+        return self.adapted_model.forward(x)
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        """
+        Forward pass with one-hot input.
+
+        Args:
+            x: One-hot ``[B, L, 4]`` sequence.
+            species: Unused; organism is fixed at wrapper construction time.
+
+        Returns:
+            Predictions ``[B, output_bins, num_tracks]``.
+        """
+        return self.adapted_model.forward_onehot(x, species=species)
+
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Named module groups for selective freezing.
+
+        Because :attr:`adapted_model` and :attr:`base_model` are the same object,
+        PyTorch registers it under ``base_model`` in :meth:`named_modules`.
+        All paths are prefixed accordingly.
+
+        - ``backbone`` — entire AlphaGenome model.
+        - ``encoder`` — CNN sequence encoder.
+        - ``transformer`` — transformer tower.
+        - ``embedders`` — output embedders and decoder (upstream of heads).
+        - ``head`` — the replaced prediction head for the target modality.
+        """
+        return {
+            "backbone": ["base_model.model"],
+            "encoder": ["base_model.model.encoder"],
+            "transformer": ["base_model.model.tower"],
+            "embedders": [
+                "base_model.model.decoder",
+                "base_model.model.embedder_128bp",
+                "base_model.model.embedder_1bp",
+            ],
+            "head": [f"base_model.model.heads.{self._modality}"],
+        }
+
+
 class GenericHeadAdapter(BaseAdapter):
     """
     Generic adapter that replaces the final linear layer.
@@ -516,8 +661,8 @@ def get_adapter_for_model(
     adapters = {
         "enformer": EnformerAdapter,
         "borzoi": BorzoiAdapter,
+        "alphagenome": AlphaGenomeAdapter,
         "generic": GenericHeadAdapter,
-        # Future: "alphagenome": AlphaGenomeAdapter,
     }
 
     if model_type not in adapters:

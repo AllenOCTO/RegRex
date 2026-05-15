@@ -171,8 +171,24 @@ def load_model_from_pretrained(
 
         logger.info(f"Successfully loaded {type(model).__name__} from HuggingFace")
         return model
+    elif source == "alphagenome":
+        from pathlib import Path as _Path
+
+        from enhancerdesigner.models.alphagenome import AlphaGenomeWrapper
+
+        # model_name may be a local file path or a HuggingFace repo ID
+        is_local = _Path(model_name).exists() or model_name.endswith((".safetensors", ".pt", ".pth"))
+        if is_local:
+            logger.info(f"Loading AlphaGenome from local file: {model_name}")
+            model = AlphaGenomeWrapper.from_pretrained(weights_path=model_name, **model_kwargs)
+        else:
+            logger.info(f"Loading AlphaGenome from HuggingFace Hub: {model_name}")
+            model = AlphaGenomeWrapper.from_pretrained(repo_id=model_name, **model_kwargs)
+
+        logger.info(f"Successfully loaded {type(model).__name__}")
+        return model
     else:
-        raise ValueError(f"Unknown source '{source}'. Supported sources: ['huggingface']")
+        raise ValueError(f"Unknown source '{source}'. Supported sources: ['huggingface', 'alphagenome']")
 
 
 def load_model_from_checkpoint(
