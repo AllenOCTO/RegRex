@@ -366,11 +366,13 @@ class BorzoiAdapter(BaseAdapter):
         the same BorzoiWrapper object; PyTorch's ``named_modules()`` only registers it
         under the first-encountered name (``base_model``).
 
+        - ``base_model.model`` — full Borzoi backbone (for coarse-grained freezing)
         - ``base_model.model.conv_dna``, ``base_model.model.res_tower`` — convolutional tower
         - ``base_model.model.transformer`` — transformer
         - ``base_model.model._heads.{species}`` — the replaced output head
         """
         return {
+            "backbone": ["base_model.model"],
             "conv_tower": ["base_model.model.conv_dna", "base_model.model.res_tower"],
             "transformer": ["base_model.model.transformer"],
             "head": [f"base_model.model._heads.{self.species}"],
