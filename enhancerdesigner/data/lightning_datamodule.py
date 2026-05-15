@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 import lightning as L
+from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
 from enhancerdesigner.data.zarr_dataset import (
@@ -52,7 +53,8 @@ class EnformerDataModule(L.LightningDataModule):
             seed: Random seed for multi-species sampling.
         """
         super().__init__()
-        self.save_hyperparameters()
+        self.save_hyperparameters(ignore=["split_config"])
+        self.hparams["split_config"] = OmegaConf.to_container(split_config, resolve=True) if hasattr(split_config, "_metadata") else dict(split_config)
 
         self.zarr_root = Path(zarr_root)
         self.mode = mode

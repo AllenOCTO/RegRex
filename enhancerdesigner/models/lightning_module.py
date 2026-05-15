@@ -38,7 +38,7 @@ import hydra
 import lightning as L
 import torch
 import torch.nn as nn
-from omegaconf import ListConfig
+from omegaconf import ListConfig, OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from enhancerdesigner.training.batch_utils import (
@@ -74,7 +74,16 @@ class BaseLightningModule(L.LightningModule):
         val_metrics_config: list[dict],
     ):
         super().__init__()
-        self.save_hyperparameters()
+        self.save_hyperparameters(ignore=["model_config", "optimizer_config", "scheduler_config", "loss_fn_config", "train_metrics_config", "val_metrics_config"])
+        # Save configs as plain Python dicts so torch.load(weights_only=True) can deserialize them.
+        self.hparams.update({
+            "model_config": OmegaConf.to_container(model_config, resolve=True) if hasattr(model_config, "_metadata") else dict(model_config),
+            "optimizer_config": OmegaConf.to_container(optimizer_config, resolve=True) if hasattr(optimizer_config, "_metadata") else dict(optimizer_config),
+            "scheduler_config": OmegaConf.to_container(scheduler_config, resolve=True) if hasattr(scheduler_config, "_metadata") else dict(scheduler_config),
+            "loss_fn_config": OmegaConf.to_container(loss_fn_config, resolve=True) if hasattr(loss_fn_config, "_metadata") else dict(loss_fn_config),
+            "train_metrics_config": OmegaConf.to_container(train_metrics_config, resolve=True) if hasattr(train_metrics_config, "_metadata") else list(train_metrics_config),
+            "val_metrics_config": OmegaConf.to_container(val_metrics_config, resolve=True) if hasattr(val_metrics_config, "_metadata") else list(val_metrics_config),
+        })
 
         self.learning_rate = learning_rate
         self.mode = mode
