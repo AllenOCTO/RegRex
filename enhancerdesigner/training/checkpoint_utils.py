@@ -128,7 +128,7 @@ def setup_logger_with_wandb_resume(cfg: DictConfig) -> object | None:
         # Persist run ID for future restarts.  Accessing .experiment triggers
         # wandb.init; any failure (e.g. offline / no W&B key) is non-fatal.
         try:
-            run_id = lightning_logger.experiment.id  # type: ignore[attr-defined]
+            run_id = lightning_logger.experiment.id
             save_wandb_run_id(checkpoint_dir, run_id)
             log.info(f"W&B run ID saved: {run_id}")
         except Exception as exc:  # pragma: no cover
