@@ -200,6 +200,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "alphagenome-pytorch"
+version = "0.3.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "safetensors" },
+    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+    { name = "torch", version = "2.12.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/82/3a/cd1577a6d33de806207c8be7c1722780c33b7e2617c64dcf24e8323f9310/alphagenome_pytorch-0.3.1.tar.gz", hash = "sha256:5a22de9b4aaad6c3798d8e752d10580e4cb0d6ce4b53e3d822c35a8bb00b04a3", size = 2427767, upload-time = "2026-04-17T21:38:25.775Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d3/48/9e82423976ad7283a452163e2b5bd4b7d1b2a3842612324941419e97a890/alphagenome_pytorch-0.3.1-py3-none-any.whl", hash = "sha256:0a9530b4d326c6a359df0f8faed4073208fba04a2fecb7c38573591556ad83cb", size = 190064, upload-time = "2026-04-17T21:38:23.566Z" },
+]
+
+[[package]]
 name = "anndata"
 version = "0.12.14"
 source = { registry = "https://pypi.org/simple" }
@@ -1235,6 +1250,7 @@ version = "0.1.1"
 source = { editable = "." }
 dependencies = [
     { name = "alphagenome" },
+    { name = "alphagenome-pytorch" },
     { name = "biopython" },
     { name = "borzoi-pytorch" },
     { name = "boto3" },
@@ -1317,6 +1333,7 @@ notebooks = [
 [package.metadata]
 requires-dist = [
     { name = "alphagenome", git = "https://github.com/google-deepmind/alphagenome.git" },
+    { name = "alphagenome-pytorch", specifier = ">=0.3.1" },
     { name = "biopython", specifier = ">=1.86" },
     { name = "borzoi-pytorch", git = "https://github.com/alandenadel-aifi/borzoi-pytorch.git?rev=e15b289" },
     { name = "boto3", specifier = ">=1.42.19" },

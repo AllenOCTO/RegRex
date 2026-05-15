@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "alphagenome",
+    "alphagenome-pytorch>=0.3.1",
     "biopython>=1.86",
     "borzoi-pytorch>=0.4.4",
     "boto3>=1.42.19",

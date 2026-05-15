@@ -1,0 +1,37 @@
+# Finetuning configuration for pretrained AlphaGenome models.
+# Uses prepare_for_transfer (linear probing) to add custom prediction heads
+# while keeping the pretrained trunk frozen.
+
+# Path to the local pretrained weights file (.safetensors / .pt / .pth).
+# Set to null to download automatically from HuggingFace Hub (gtca/alphagenome_pytorch).
+# Example local path: /data/alphagenome/model_all_folds.safetensors
+pretrained_weights_path: null
+
+# HuggingFace Hub settings (used when pretrained_weights_path is null).
+hf_repo_id: gtca/alphagenome_pytorch
+# Available files: model_all_folds.safetensors (ensemble), model_fold_{0..3}.safetensors
+hf_filename: model_all_folds.safetensors
+# Directory for caching downloaded weights. null = HuggingFace default (~/.cache/huggingface/hub).
+hf_cache_dir: null
+
+# Organism index for the pretrained model (0 = human, 1 = mouse).
+organism_index: 0
+
+# Assay modality to train a custom head for.
+# Valid values: atac | dnase | rna_seq | procap | cage | chip_tf | chip_histone
+modality: atac
+
+# Input sequence length in base pairs.
+# Use 1048576 (1 Mbp) to match the published pretrained model's training window.
+# Use 131072 for variant-scoring / memory-constrained settings.
+input_length: 1048576
+
+# Output resolution in base pairs for the custom head (1 or 128).
+primary_resolution: 128
+
+# Enable gradient checkpointing to reduce GPU memory usage during training.
+use_checkpointing: true
+
+# Freeze the entire backbone (encoder + transformer + decoder).
+# Set to false for full fine-tuning (all parameters trainable).
+freeze_backbone: true
