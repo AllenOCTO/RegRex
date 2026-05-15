@@ -109,7 +109,7 @@ uv run python enhancerdesigner/train.py \
 
 Checkpoints are saved to a **stable directory** derived from config:
 
-```
+```text
 hydraruns/<name>/<species>/checkpoints/
 ```
 

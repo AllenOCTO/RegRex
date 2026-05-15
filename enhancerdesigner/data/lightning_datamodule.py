@@ -54,7 +54,11 @@ class EnformerDataModule(L.LightningDataModule):
         """
         super().__init__()
         self.save_hyperparameters(ignore=["split_config"])
-        self.hparams["split_config"] = OmegaConf.to_container(split_config, resolve=True) if hasattr(split_config, "_metadata") else dict(split_config)
+        self.hparams["split_config"] = (
+            OmegaConf.to_container(split_config, resolve=True)
+            if hasattr(split_config, "_metadata")
+            else dict(split_config)
+        )
 
         self.zarr_root = Path(zarr_root)
         self.mode = mode

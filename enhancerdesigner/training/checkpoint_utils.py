@@ -37,7 +37,7 @@ def resolve_ckpt_path(cfg: DictConfig) -> str | None:
         Resolved absolute path string of the checkpoint to resume, or ``None``.
     """
     explicit: str | None = cfg.get("resume_from_checkpoint", None)
-    if explicit is not None:
+    if explicit is not None and str(explicit).strip():
         resolved = str(Path(explicit).resolve())
         logger.info(f"Resuming from explicit checkpoint: {resolved}")
         return resolved
@@ -103,15 +103,19 @@ def setup_logger_with_wandb_resume(cfg: DictConfig) -> object | None:
     log.info("Setting up logger...")
 
     checkpoint_dir = Path(cfg.checkpoint_dir)
-    existing_run_id = get_wandb_run_id(checkpoint_dir)
+    is_wandb = cfg.logger.get("_target_") == "lightning.pytorch.loggers.WandbLogger"
 
-    if existing_run_id:
-        log.info(f"Resuming W&B run: {existing_run_id}")
-        lightning_logger = hydra.utils.instantiate(
-            cfg.logger,
-            id=existing_run_id,
-            resume="allow",
-        )
+    if is_wandb:
+        existing_run_id = get_wandb_run_id(checkpoint_dir)
+        if existing_run_id:
+            log.info(f"Resuming W&B run: {existing_run_id}")
+            lightning_logger = hydra.utils.instantiate(
+                cfg.logger,
+                id=existing_run_id,
+                resume="allow",
+            )
+        else:
+            lightning_logger = hydra.utils.instantiate(cfg.logger)
     else:
         lightning_logger = hydra.utils.instantiate(cfg.logger)
 
@@ -120,13 +124,14 @@ def setup_logger_with_wandb_resume(cfg: DictConfig) -> object | None:
 
     lightning_logger.log_hyperparams(OmegaConf.to_container(cfg, resolve=True))
 
-    # Persist run ID for future restarts.  Accessing .experiment triggers
-    # wandb.init; any failure (e.g. offline / no W&B key) is non-fatal.
-    try:
-        run_id = lightning_logger.experiment.id  # type: ignore[union-attr]
-        save_wandb_run_id(checkpoint_dir, run_id)
-        log.info(f"W&B run ID saved: {run_id}")
-    except Exception as exc:  # pragma: no cover
-        log.warning(f"Could not save W&B run ID: {exc}")
+    if is_wandb:
+        # Persist run ID for future restarts.  Accessing .experiment triggers
+        # wandb.init; any failure (e.g. offline / no W&B key) is non-fatal.
+        try:
+            run_id = lightning_logger.experiment.id  # type: ignore[attr-defined]
+            save_wandb_run_id(checkpoint_dir, run_id)
+            log.info(f"W&B run ID saved: {run_id}")
+        except Exception as exc:  # pragma: no cover
+            log.warning(f"Could not save W&B run ID: {exc}")
 
     return lightning_logger

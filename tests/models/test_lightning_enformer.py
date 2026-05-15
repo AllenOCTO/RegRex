@@ -209,7 +209,7 @@ class TestInitialization:
         # Lightning automatically saves hparams
         assert hasattr(module, "hparams")
         assert module.hparams.mode == "single-species"
-        assert module.hparams.species == "Homo_sapiens"
+        assert module.hparams.species == ["Homo_sapiens"]
 
     def test_species_list_conversion(self, single_species_config: DictConfig):
         """Test that single species is converted to list."""

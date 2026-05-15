@@ -153,7 +153,7 @@ def test_setup_logger_returns_none_when_no_logger_key(tmp_path):
 
 
 def test_setup_logger_resumes_wandb_run(tmp_path):
-    """When wandb_run_id.txt exists, the logger is created with id and resume."""
+    """When wandb_run_id.txt exists, the WandbLogger is created with id and resume."""
     run_id = "existing_run_42"
     save_wandb_run_id(tmp_path, run_id)
 
@@ -161,7 +161,7 @@ def test_setup_logger_resumes_wandb_run(tmp_path):
         {
             "checkpoint_dir": str(tmp_path),
             "logger": {
-                "_target_": "unittest.mock.MagicMock",
+                "_target_": "lightning.pytorch.loggers.WandbLogger",
             },
         }
     )
@@ -169,7 +169,9 @@ def test_setup_logger_resumes_wandb_run(tmp_path):
     mock_logger = MagicMock()
     mock_logger.experiment.id = run_id
 
-    with patch("enhancerdesigner.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger) as mock_inst:
+    with patch(
+        "enhancerdesigner.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger
+    ) as mock_inst:
         result = setup_logger_with_wandb_resume(cfg)
 
     # Verify instantiate was called with resume kwargs
@@ -180,12 +182,12 @@ def test_setup_logger_resumes_wandb_run(tmp_path):
 
 
 def test_setup_logger_saves_run_id_for_new_run(tmp_path):
-    """For a fresh run, the W&B run ID is persisted to wandb_run_id.txt."""
+    """For a fresh W&B run, the run ID is persisted to wandb_run_id.txt."""
     cfg = OmegaConf.create(
         {
             "checkpoint_dir": str(tmp_path),
             "logger": {
-                "_target_": "unittest.mock.MagicMock",
+                "_target_": "lightning.pytorch.loggers.WandbLogger",
             },
         }
     )
@@ -201,12 +203,12 @@ def test_setup_logger_saves_run_id_for_new_run(tmp_path):
 
 
 def test_setup_logger_no_resume_args_for_fresh_run(tmp_path):
-    """For a fresh run (no wandb_run_id.txt), no id/resume args are passed."""
+    """For a fresh W&B run (no wandb_run_id.txt), no id/resume args are passed."""
     cfg = OmegaConf.create(
         {
             "checkpoint_dir": str(tmp_path),
             "logger": {
-                "_target_": "unittest.mock.MagicMock",
+                "_target_": "lightning.pytorch.loggers.WandbLogger",
             },
         }
     )
@@ -214,9 +216,43 @@ def test_setup_logger_no_resume_args_for_fresh_run(tmp_path):
     mock_logger = MagicMock()
     mock_logger.experiment.id = "brand_new"
 
-    with patch("enhancerdesigner.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger) as mock_inst:
+    with patch(
+        "enhancerdesigner.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger
+    ) as mock_inst:
         setup_logger_with_wandb_resume(cfg)
 
     call_kwargs = mock_inst.call_args
     assert "id" not in (call_kwargs.kwargs or {})
     assert "resume" not in (call_kwargs.kwargs or {})
+
+
+def test_setup_logger_non_wandb_ignores_run_id_file(tmp_path):
+    """When wandb_run_id.txt exists but logger is not WandbLogger, id/resume
+    are not passed and the run ID file is not written."""
+    run_id = "stale_wandb_run"
+    save_wandb_run_id(tmp_path, run_id)
+
+    cfg = OmegaConf.create(
+        {
+            "checkpoint_dir": str(tmp_path),
+            "logger": {
+                "_target_": "lightning.pytorch.loggers.CSVLogger",
+            },
+        }
+    )
+
+    mock_logger = MagicMock()
+
+    with patch(
+        "enhancerdesigner.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger
+    ) as mock_inst:
+        result = setup_logger_with_wandb_resume(cfg)
+
+    # id/resume must not be forwarded to a non-W&B logger
+    call_kwargs = mock_inst.call_args
+    assert "id" not in (call_kwargs.kwargs or {})
+    assert "resume" not in (call_kwargs.kwargs or {})
+    assert result is mock_logger
+
+    # The pre-existing run ID file must not be overwritten with a new value
+    assert get_wandb_run_id(tmp_path) == run_id
