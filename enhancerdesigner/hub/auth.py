@@ -15,7 +15,8 @@ def get_hf_token(token: str | None = None, *, required: bool = False) -> str | N
 
     Resolution order:
     1. Explicit ``token`` argument
-    2. ``HF_TOKEN`` environment variable
+    2. ``HF_TOKEN`` environment variable (includes values loaded from ``.env``
+       by ``load_dotenv()`` in entry points)
     3. ``None`` (anonymous access)
 
     Parameters
