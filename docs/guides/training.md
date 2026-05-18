@@ -105,6 +105,33 @@ uv run python enhancerdesigner/train.py \
     name=resumed_run
 ```
 
+### Stable checkpoints and auto-resume
+
+Checkpoints are saved to a **stable directory** derived from config:
+
+```text
+hydraruns/<name>/<species>/checkpoints/
+```
+
+The experiment name determines the run directory — same name always maps to the
+same directory, enabling seamless resume across restarts.
+
+Checkpoints are stored at `hydraruns/<name>/checkpoints/` (resolved via
+`${hydra:runtime.output_dir}/checkpoints` in the `ModelCheckpoint` callback).
+
+`last.ckpt` is always kept (via `save_last: true` on the `ModelCheckpoint`
+callback).  On the next launch, if `resume_from_checkpoint` is not explicitly
+set, the training script automatically detects `last.ckpt` and resumes from it.
+Optimizer and LR-scheduler state are included in Lightning checkpoints by
+default, so learning rate schedules continue from where they left off.
+
+### W&B run continuity
+
+When training starts, the W&B run ID is written to
+`hydraruns/<name>/wandb_run_id.txt`.  On resume, the same file is read and
+the existing W&B run is continued (`resume="allow"`), keeping metrics and
+logs in a single run across restarts.
+
 ## Multi-GPU training
 
 Lightning automatically uses all available GPUs. To control GPU count:
@@ -118,11 +145,14 @@ uv run python enhancerdesigner/train.py \
 
 ## Outputs
 
-Training creates a run directory under `hydraruns/<name>/<species>/<timestamp>/` containing:
+One directory per experiment, fully managed by Hydra:
 
-- `checkpoints/` — model checkpoints (best + last)
-- `.hydra/` — resolved config and overrides
-- W&B logs (if logger is configured)
+- `hydraruns/<name>/` — experiment directory (stable across restarts)
+  - `checkpoints/` — checkpoint directory
+    - `last.ckpt` — most recent checkpoint (used for auto-resume)
+    - `<epoch>-<val_loss>.ckpt` — top-k epoch checkpoints
+  - `wandb_run_id.txt` — persisted W&B run ID for continuity
+  - `.hydra/` — Hydra config snapshot
 
 ## Callbacks
 
