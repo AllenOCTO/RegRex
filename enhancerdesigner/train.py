@@ -16,32 +16,13 @@ import hydra
 import lightning as L
 from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
-from omegaconf import DictConfig, ListConfig, OmegaConf
+from omegaconf import DictConfig, OmegaConf
 
 from enhancerdesigner.models.lightning_module import BaseLightningModule
+from enhancerdesigner.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
-
-latin_to_common = {"Homo_sapiens": "human", "Callithrix_jacchus": "marmoset", "Macaca_mulatta": "macaque"}
-
-
-def species_str(species: str | list[str]) -> str:
-    """Convert species identifiers to a sorted, underscore-joined common-name string.
-
-    Args:
-        species: Latin or common species name, or list thereof.
-
-    Returns:
-        Common-name string, e.g. ``"human_macaque"``.
-    """
-    if isinstance(species, list | ListConfig):
-        return "_".join(sorted(latin_to_common.get(s, s) for s in species))
-
-    return latin_to_common.get(species, species)
-
-
-OmegaConf.register_new_resolver("species_str", species_str)
 
 
 @hydra.main(version_base=None, config_path="../conf", config_name="config_train")
@@ -102,15 +83,8 @@ def main(cfg: DictConfig):
                 callbacks.append(hydra.utils.instantiate(callback_cfg))
                 logger.info(f"  Added callback: {callback_name}")
 
-    # Instantiate logger
-    lightning_logger = None
-    if cfg.get("logger"):
-        logger.info("Setting up logger...")
-        lightning_logger = hydra.utils.instantiate(cfg.logger)
-
-        # Log hyperparameters
-        if lightning_logger:
-            lightning_logger.log_hyperparams(OmegaConf.to_container(cfg, resolve=True))
+    # Instantiate logger (with W&B run continuity when a previous run_id exists)
+    lightning_logger = setup_logger_with_wandb_resume(cfg)
 
     # Instantiate trainer
     logger.info("Initializing trainer...")
@@ -147,7 +121,7 @@ def main(cfg: DictConfig):
     trainer.fit(
         model=model,
         datamodule=datamodule,
-        ckpt_path=cfg.get("resume_from_checkpoint", None),
+        ckpt_path=resolve_ckpt_path(cfg),
     )
 
     # Test on best model if test dataset exists
