@@ -7,6 +7,7 @@ Tests adapter registry, freezing utilities, and BaseLightningModule finetuning m
 import pytest
 import torch
 import torch.nn as nn
+from unittest.mock import MagicMock, patch
 
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.models.head_adapters import GenericHeadAdapter, get_adapter_for_model
@@ -282,6 +283,143 @@ class TestFreezingStructureWithRealModels:
                 assert any(name == pattern or name.startswith(pattern + ".") for name in named), (
                     f"freezing_structure group '{group}' pattern '{pattern}' matches no submodule"
                 )
+
+
+class TestDilatedCNNAdapter:
+    """Tests for DilatedCNNAdapter and its registry entry."""
+
+    def _make_dilated_cnn_mock(self, num_tracks: int = 10):
+        """Create a minimal mock that looks like a DilatedCNN."""
+
+        class FakeDilatedCNN(BaseModel):
+            def __init__(self):
+                super().__init__()
+                self._num_tracks = num_tracks
+                self.first_conv = nn.Conv1d(4, 32, kernel_size=3, padding="same")
+                self.dil_layers = nn.ModuleList()
+                self.gap = nn.AdaptiveAvgPool1d(1)
+                self.output_linear = nn.Linear(32, num_tracks)
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+
+                x = indices_to_onehot(x).transpose(1, 2)
+                x = self.first_conv(x)
+                x = self.gap(x).squeeze(-1)
+                return self.output_linear(x).unsqueeze(1)
+
+            def forward_onehot(self, x: torch.Tensor, species=None) -> torch.Tensor:
+                x = x.transpose(1, 2)
+                x = self.first_conv(x)
+                x = self.gap(x).squeeze(-1)
+                return self.output_linear(x).unsqueeze(1)
+
+            @property
+            def target_names(self):
+                return [f"track_{i}" for i in range(self._num_tracks)]
+
+            @property
+            def input_length(self):
+                return 1000
+
+            @property
+            def bin_size(self):
+                return 1
+
+            @property
+            def output_bins(self):
+                return 1
+
+            @property
+            def freezing_structure(self):
+                return {
+                    "backbone": ["first_conv", "dil_layers"],
+                    "conv_blocks": ["dil_layers"],
+                    "head": ["output_linear"],
+                }
+
+        return FakeDilatedCNN()
+
+    def test_dilated_cnn_adapter_replaces_output_linear(self):
+        """DilatedCNNAdapter should replace output_linear with a new head."""
+        from enhancerdesigner.models.head_adapters import DilatedCNNAdapter
+
+        model = self._make_dilated_cnn_mock(num_tracks=10)
+        adapter = DilatedCNNAdapter(model, num_tracks=50)
+
+        assert adapter.new_num_tracks == 50
+        assert model.output_linear.out_features == 50
+
+    def test_dilated_cnn_adapter_forward_shape(self):
+        """DilatedCNNAdapter.forward should return (B, 1, num_tracks)."""
+        from enhancerdesigner.models.head_adapters import DilatedCNNAdapter
+
+        model = self._make_dilated_cnn_mock(num_tracks=10)
+        adapter = DilatedCNNAdapter(model, num_tracks=25)
+
+        x = torch.randint(0, 4, (2, 1000))
+        out = adapter(x)
+        assert out.shape == (2, 1, 25)
+
+    def test_dilated_cnn_adapter_freezing_structure(self):
+        """DilatedCNNAdapter.freezing_structure should prefix base model paths."""
+        from enhancerdesigner.models.head_adapters import DilatedCNNAdapter
+
+        model = self._make_dilated_cnn_mock()
+        adapter = DilatedCNNAdapter(model, num_tracks=20)
+
+        structure = adapter.freezing_structure
+        assert "backbone" in structure
+        assert "head" in structure
+        # Paths should be prefixed with "base_model."
+        assert all(p.startswith("base_model.") for paths in structure.values() for p in paths)
+
+    def test_dilated_cnn_adapter_in_registry(self):
+        """get_adapter_for_model should return a DilatedCNNAdapter for model_type='dilated_cnn'."""
+        from enhancerdesigner.models.head_adapters import DilatedCNNAdapter
+
+        model = self._make_dilated_cnn_mock()
+        adapter = get_adapter_for_model(model=model, model_type="dilated_cnn", num_tracks=30)
+
+        assert isinstance(adapter, DilatedCNNAdapter)
+        assert adapter.num_tracks == 30
+
+    def test_dilated_cnn_adapter_ignores_extra_kwargs(self):
+        """DilatedCNNAdapter should silently ignore unrecognised kwargs."""
+        from enhancerdesigner.models.head_adapters import DilatedCNNAdapter
+
+        model = self._make_dilated_cnn_mock()
+        # Should not raise despite unrecognised kwarg
+        adapter = DilatedCNNAdapter(model, num_tracks=10, post_transformer_embed=False)
+        assert adapter.num_tracks == 10
+
+
+class TestDilatedCNNFromPretrained:
+    """Tests for DilatedCNN.from_pretrained classmethod."""
+
+    @patch("enhancerdesigner.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint")
+    def test_from_pretrained_calls_hf_download_and_checkpoint_loader(self, mock_load_ckpt):
+        """from_pretrained should download from HF Hub then delegate to the checkpoint loader."""
+        from enhancerdesigner.models.dilated_cnn import DilatedCNN
+
+        fake_model = MagicMock()
+        mock_load_ckpt.return_value = fake_model
+
+        with patch(
+            "huggingface_hub.hf_hub_download",
+            return_value="/tmp/model.ckpt",
+        ) as mock_hf:
+            result = DilatedCNN.from_pretrained(
+                "your-org/dilated-cnn-human",
+                filename="weights.ckpt",
+                map_location="cpu",
+            )
+
+        mock_hf.assert_called_once_with(
+            repo_id="your-org/dilated-cnn-human", filename="weights.ckpt"
+        )
+        mock_load_ckpt.assert_called_once_with("/tmp/model.ckpt", map_location="cpu")
+        assert result is fake_model
 
 
 class TestMultiSpeciesFinetuningGuard:

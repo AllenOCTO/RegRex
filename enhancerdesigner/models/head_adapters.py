@@ -524,6 +524,63 @@ class AlphaGenomeAdapter(BaseAdapter):
         }
 
 
+class DilatedCNNAdapter(BaseAdapter):
+    """
+    Adapter for DilatedCNN models.
+
+    Replaces ``output_linear`` (the final ``nn.Linear`` layer) with a new
+    randomly-initialized linear layer for ``num_tracks`` output tracks, while
+    preserving the pretrained convolutional backbone.
+
+    This is a thin convenience wrapper around :class:`GenericHeadAdapter` that
+    hardcodes ``head_attr_name="output_linear"`` so users don't have to specify it
+    in the config.
+
+    Example:
+        >>> from enhancerdesigner.models.dilated_cnn import DilatedCNN
+        >>> pretrained = DilatedCNN.from_pretrained("your-org/dilated-cnn-human")
+        >>> adapter = DilatedCNNAdapter(pretrained, num_tracks=50)
+    """
+
+    def __init__(self, model: BaseModel, num_tracks: int, **kwargs):
+        """
+        Initialize DilatedCNN adapter.
+
+        Args:
+            model: Pretrained DilatedCNN model
+            num_tracks: Number of output tracks for the new head
+            **kwargs: Additional kwargs (ignored, for interface compatibility)
+        """
+        if kwargs:
+            logger.debug(f"Ignoring unused kwargs for DilatedCNNAdapter: {list(kwargs.keys())}")
+        super().__init__(model, num_tracks)
+        self._inner = GenericHeadAdapter(model, num_tracks, head_attr_name="output_linear")
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Forward pass delegates to inner GenericHeadAdapter."""
+        return self._inner.forward(x)
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        """Forward pass with one-hot input delegates to inner GenericHeadAdapter."""
+        return self._inner.forward_onehot(x, species=species)
+
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Freezing structure for DilatedCNNAdapter.
+
+        Delegates to :class:`GenericHeadAdapter`, which prefixes the base
+        model's named groups with ``"base_model."``::
+
+            {
+                "backbone":    ["base_model.first_conv", "base_model.dil_layers"],
+                "conv_blocks": ["base_model.dil_layers"],
+                "head":        ["base_model.output_linear"],
+            }
+        """
+        return self._inner.freezing_structure
+
+
 class GenericHeadAdapter(BaseAdapter):
     """
     Generic adapter that replaces the final linear layer.
@@ -662,6 +719,7 @@ def get_adapter_for_model(
         "enformer": EnformerAdapter,
         "borzoi": BorzoiAdapter,
         "alphagenome": AlphaGenomeAdapter,
+        "dilated_cnn": DilatedCNNAdapter,
         "generic": GenericHeadAdapter,
     }
 
