@@ -42,8 +42,10 @@ class HuggingFaceHubCallback(L.Callback):
 
     def on_train_end(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
         """Push best checkpoint to HuggingFace Hub after training completes."""
+        from lightning.pytorch.callbacks import ModelCheckpoint
+
         checkpoint_callback = trainer.checkpoint_callback
-        if checkpoint_callback is None:
+        if not isinstance(checkpoint_callback, ModelCheckpoint):
             logger.warning("No checkpoint callback found, skipping HuggingFace Hub push")
             return
 

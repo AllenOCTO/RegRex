@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from lightning.pytorch.callbacks import ModelCheckpoint
 
 from enhancerdesigner.training.callbacks.huggingface_hub import HuggingFaceHubCallback
 
@@ -24,7 +25,7 @@ def trainer_with_checkpoint(tmp_path):
     ckpt_path = tmp_path / "best.ckpt"
     ckpt_path.touch()
 
-    checkpoint_cb = MagicMock()
+    checkpoint_cb = MagicMock(spec=ModelCheckpoint)
     checkpoint_cb.best_model_path = str(ckpt_path)
 
     trainer = MagicMock()
@@ -58,7 +59,7 @@ class TestHuggingFaceHubCallback:
         assert "No checkpoint callback found" in caplog.text
 
     def test_skips_when_no_best_model_path(self, callback, caplog):
-        checkpoint_cb = MagicMock()
+        checkpoint_cb = MagicMock(spec=ModelCheckpoint)
         checkpoint_cb.best_model_path = ""
 
         trainer = MagicMock()
