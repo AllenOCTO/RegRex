@@ -1,14 +1,18 @@
-"""Utilities for stable checkpoint paths, auto-resume, and W&B run continuity.
+"""Utilities for checkpoint auto-resume and W&B run continuity.
 
-These helpers are shared by ``train.py`` and ``finetune.py``.  They keep
-checkpoint saving independent of per-launch timestamps so that automated
-restarts can always find the previous checkpoint without knowing the exact
-run directory.
+These helpers are shared by ``train.py`` and ``finetune.py``.  They use the
+Hydra output directory (stable per experiment name) to locate checkpoints and
+persist W&B run IDs so that restarts resume seamlessly.
+
+The Hydra runtime output directory is looked up internally via
+``HydraConfig.get()``, so these helpers must be called from within a
+``@hydra.main`` entry point.
 """
 
 from pathlib import Path
 
 import hydra
+from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
 from enhancerdesigner.utils.logger import setup_logger
@@ -18,6 +22,11 @@ logger = setup_logger(__name__)
 _WANDB_RUN_ID_FILENAME = "wandb_run_id.txt"
 
 
+def _get_run_dir() -> Path:
+    """Return the current Hydra runtime output directory as a ``Path``."""
+    return Path(HydraConfig.get().runtime.output_dir)
+
+
 def resolve_ckpt_path(cfg: DictConfig) -> str | None:
     """Return the resolved (absolute) checkpoint path to resume from, or ``None``.
 
@@ -25,13 +34,12 @@ def resolve_ckpt_path(cfg: DictConfig) -> str | None:
 
     1. ``resume_from_checkpoint`` config key — resolved to an absolute path
        when set.
-    2. ``<checkpoint_dir>/last.ckpt`` — used when present and
+    2. ``<hydra_output_dir>/checkpoints/last.ckpt`` — used when present and
        ``resume_from_checkpoint`` is not set.
     3. ``None`` — no existing checkpoint; training starts from scratch.
 
     Args:
-        cfg: Hydra config with at least ``checkpoint_dir`` and an optional
-            ``resume_from_checkpoint`` key.
+        cfg: Hydra config with an optional ``resume_from_checkpoint`` key.
 
     Returns:
         Resolved absolute path string of the checkpoint to resume, or ``None``.
@@ -42,7 +50,7 @@ def resolve_ckpt_path(cfg: DictConfig) -> str | None:
         logger.info(f"Resuming from explicit checkpoint: {resolved}")
         return resolved
 
-    last_ckpt = (Path(cfg.checkpoint_dir) / "last.ckpt").resolve()
+    last_ckpt = (_get_run_dir() / "checkpoints" / "last.ckpt").resolve()
     if last_ckpt.exists():
         logger.info(f"Auto-resuming from last checkpoint: {last_ckpt}")
         return str(last_ckpt)
@@ -51,28 +59,28 @@ def resolve_ckpt_path(cfg: DictConfig) -> str | None:
     return None
 
 
-def save_wandb_run_id(checkpoint_dir: Path | str, run_id: str) -> None:
-    """Persist a W&B run ID to ``<checkpoint_dir>/wandb_run_id.txt``.
+def save_wandb_run_id(run_dir: Path | str, run_id: str) -> None:
+    """Persist a W&B run ID to ``<run_dir>/wandb_run_id.txt``.
 
     Args:
-        checkpoint_dir: Directory where ``wandb_run_id.txt`` is written.
+        run_dir: Experiment run directory where ``wandb_run_id.txt`` is written.
         run_id: W&B run ID string returned by ``wandb.run.id``.
     """
-    checkpoint_dir = Path(checkpoint_dir)
-    checkpoint_dir.mkdir(parents=True, exist_ok=True)
-    (checkpoint_dir / _WANDB_RUN_ID_FILENAME).write_text(run_id)
+    run_dir = Path(run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / _WANDB_RUN_ID_FILENAME).write_text(run_id)
 
 
-def get_wandb_run_id(checkpoint_dir: Path | str) -> str | None:
-    """Read a previously-saved W&B run ID from ``<checkpoint_dir>/wandb_run_id.txt``.
+def get_wandb_run_id(run_dir: Path | str) -> str | None:
+    """Read a previously-saved W&B run ID from ``<run_dir>/wandb_run_id.txt``.
 
     Args:
-        checkpoint_dir: Directory where ``wandb_run_id.txt`` may exist.
+        run_dir: Experiment run directory where ``wandb_run_id.txt`` may exist.
 
     Returns:
         The run ID string, or ``None`` if the file does not exist.
     """
-    run_id_file = Path(checkpoint_dir) / _WANDB_RUN_ID_FILENAME
+    run_id_file = Path(run_dir) / _WANDB_RUN_ID_FILENAME
     if run_id_file.exists():
         return run_id_file.read_text().strip()
     return None
@@ -81,7 +89,7 @@ def get_wandb_run_id(checkpoint_dir: Path | str) -> str | None:
 def setup_logger_with_wandb_resume(cfg: DictConfig) -> object | None:
     """Instantiate the Lightning logger with W&B run continuity support.
 
-    If ``<checkpoint_dir>/wandb_run_id.txt`` exists, the same W&B run is
+    If ``<hydra_output_dir>/wandb_run_id.txt`` exists, the same W&B run is
     continued (``id=<saved_id>``, ``resume="allow"``).  After creating the
     logger, the run ID is written to the file so that the next restart can
     pick it up.
@@ -89,8 +97,8 @@ def setup_logger_with_wandb_resume(cfg: DictConfig) -> object | None:
     Hyperparameters are logged to the logger before returning.
 
     Args:
-        cfg: Hydra config with ``logger``, ``checkpoint_dir``, and any other
-            keys that should be logged as hyperparameters.
+        cfg: Hydra config with ``logger`` and any other keys that should be
+            logged as hyperparameters.
 
     Returns:
         Instantiated Lightning logger, or ``None`` when ``cfg.logger`` is not
@@ -102,11 +110,11 @@ def setup_logger_with_wandb_resume(cfg: DictConfig) -> object | None:
     log = setup_logger(__name__)
     log.info("Setting up logger...")
 
-    checkpoint_dir = Path(cfg.checkpoint_dir)
+    run_dir = _get_run_dir()
     is_wandb = cfg.logger.get("_target_") == "lightning.pytorch.loggers.WandbLogger"
 
     if is_wandb:
-        existing_run_id = get_wandb_run_id(checkpoint_dir)
+        existing_run_id = get_wandb_run_id(run_dir)
         if existing_run_id:
             log.info(f"Resuming W&B run: {existing_run_id}")
             lightning_logger = hydra.utils.instantiate(
@@ -129,7 +137,7 @@ def setup_logger_with_wandb_resume(cfg: DictConfig) -> object | None:
         # wandb.init; any failure (e.g. offline / no W&B key) is non-fatal.
         try:
             run_id = lightning_logger.experiment.id
-            save_wandb_run_id(checkpoint_dir, run_id)
+            save_wandb_run_id(run_dir, run_id)
             log.info(f"W&B run ID saved: {run_id}")
         except Exception as exc:  # pragma: no cover
             log.warning(f"Could not save W&B run ID: {exc}")

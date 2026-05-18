@@ -113,14 +113,11 @@ Checkpoints are saved to a **stable directory** derived from config:
 hydraruns/<name>/<species>/checkpoints/
 ```
 
-This path is independent of the per-launch timestamp used for logs, so automated
-job restarts can always find the previous checkpoint.
+The experiment name determines the run directory — same name always maps to the
+same directory, enabling seamless resume across restarts.
 
-Key config option:
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `checkpoint_dir` | `hydraruns/${name}/${species}/checkpoints` | Directory for all checkpoints |
+Checkpoints are stored at `hydraruns/<name>/checkpoints/` (resolved via
+`${hydra:runtime.output_dir}/checkpoints` in the `ModelCheckpoint` callback).
 
 `last.ckpt` is always kept (via `save_last: true` on the `ModelCheckpoint`
 callback).  On the next launch, if `resume_from_checkpoint` is not explicitly
@@ -131,7 +128,7 @@ default, so learning rate schedules continue from where they left off.
 ### W&B run continuity
 
 When training starts, the W&B run ID is written to
-`<checkpoint_dir>/wandb_run_id.txt`.  On resume, the same file is read and
+`hydraruns/<name>/wandb_run_id.txt`.  On resume, the same file is read and
 the existing W&B run is continued (`resume="allow"`), keeping metrics and
 logs in a single run across restarts.
 
@@ -148,12 +145,14 @@ uv run python enhancerdesigner/train.py \
 
 ## Outputs
 
-Training creates two output locations:
+One directory per experiment, fully managed by Hydra:
 
-- `hydraruns/<name>/<species>/<timestamp>/` — per-launch logs and Hydra config (`.hydra/`, W&B logs)
-- `hydraruns/<name>/<species>/checkpoints/` — **stable** checkpoint directory shared across restarts
-  - `last.ckpt` — most recent checkpoint (used for auto-resume)
-  - `<epoch>-<val_loss>.ckpt` — top-k epoch checkpoints
+- `hydraruns/<name>/` — experiment directory (stable across restarts)
+  - `checkpoints/` — checkpoint directory
+    - `last.ckpt` — most recent checkpoint (used for auto-resume)
+    - `<epoch>-<val_loss>.ckpt` — top-k epoch checkpoints
+  - `wandb_run_id.txt` — persisted W&B run ID for continuity
+  - `.hydra/` — Hydra config snapshot
 
 ## Callbacks
 
