@@ -6,33 +6,13 @@ Finetunes pretrained Enformer models on new datasets using HeadAdapterWrapper.
 
 import hydra
 import lightning as L
-from omegaconf import DictConfig, ListConfig, OmegaConf
+from omegaconf import DictConfig, OmegaConf
 
 from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
 from enhancerdesigner.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
-
-latin_to_common = {"Homo_sapiens": "human", "Callithrix_jacchus": "marmoset", "Macaca_mulatta": "macaque"}
-
-
-def species_str(species: str | list[str]) -> str:
-    """Convert species identifiers to a sorted, underscore-joined common-name string.
-
-    Args:
-        species: Latin or common species name, or list thereof.
-
-    Returns:
-        Common-name string, e.g. ``"human_macaque"``.
-    """
-    if isinstance(species, list | ListConfig):
-        return "_".join(sorted(latin_to_common.get(s, s) for s in species))
-
-    return latin_to_common.get(species, species)
-
-
-OmegaConf.register_new_resolver("species_str", species_str)
 
 
 @hydra.main(version_base=None, config_path="../conf", config_name="config_finetune")

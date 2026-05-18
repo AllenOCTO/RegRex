@@ -32,7 +32,7 @@ e.g. ``train__corr__human``, ``val__corr__mouse__track1``.
 """
 
 import copy
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import hydra
 import lightning as L
@@ -48,6 +48,13 @@ from enhancerdesigner.training.batch_utils import (
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+def _to_plain(obj: object) -> Any:
+    """Convert OmegaConf containers to plain Python types; pass others through."""
+    if OmegaConf.is_config(obj):
+        return OmegaConf.to_container(obj, resolve=True)
+    return obj
 
 
 class BaseLightningModule(L.LightningModule):
@@ -89,30 +96,14 @@ class BaseLightningModule(L.LightningModule):
         # Save configs as plain Python dicts so torch.load(weights_only=True) can deserialize them.
         self.hparams.update(
             {
-                "model_config": OmegaConf.to_container(model_config, resolve=True)
-                if hasattr(model_config, "_metadata")
-                else dict(model_config),
-                "optimizer_config": OmegaConf.to_container(optimizer_config, resolve=True)
-                if hasattr(optimizer_config, "_metadata")
-                else dict(optimizer_config),
-                "scheduler_config": OmegaConf.to_container(scheduler_config, resolve=True)
-                if hasattr(scheduler_config, "_metadata")
-                else dict(scheduler_config),
-                "loss_fn_config": OmegaConf.to_container(loss_fn_config, resolve=True)
-                if hasattr(loss_fn_config, "_metadata")
-                else dict(loss_fn_config),
-                "train_metrics_config": OmegaConf.to_container(train_metrics_config, resolve=True)
-                if hasattr(train_metrics_config, "_metadata")
-                else list(train_metrics_config),
-                "val_metrics_config": OmegaConf.to_container(val_metrics_config, resolve=True)
-                if hasattr(val_metrics_config, "_metadata")
-                else list(val_metrics_config),
-                "species": list(OmegaConf.to_container(species, resolve=True))
-                if hasattr(species, "_metadata")
-                else ([species] if isinstance(species, str) else list(species)),
-                "target_names": OmegaConf.to_container(target_names, resolve=True)
-                if hasattr(target_names, "_metadata")
-                else target_names,
+                "model_config": _to_plain(model_config),
+                "optimizer_config": _to_plain(optimizer_config),
+                "scheduler_config": _to_plain(scheduler_config),
+                "loss_fn_config": _to_plain(loss_fn_config),
+                "train_metrics_config": _to_plain(train_metrics_config),
+                "val_metrics_config": _to_plain(val_metrics_config),
+                "species": [species] if isinstance(species, str) else list(_to_plain(species)),
+                "target_names": _to_plain(target_names),
             }
         )
 

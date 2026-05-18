@@ -7,7 +7,38 @@ import torch
 from omegaconf import DictConfig, ListConfig, OmegaConf
 from torch import Tensor
 
-from enhancerdesigner.models.lightning_module import BaseLightningModule
+from enhancerdesigner.models.lightning_module import BaseLightningModule, _to_plain
+
+
+class TestToPlain:
+    """Unit tests for the _to_plain helper."""
+
+    def test_dictconfig_converted(self):
+        cfg = OmegaConf.create({"a": 1, "b": "x"})
+        result = _to_plain(cfg)
+        assert result == {"a": 1, "b": "x"}
+        assert isinstance(result, dict)
+        assert not OmegaConf.is_config(result)
+
+    def test_listconfig_converted(self):
+        cfg = OmegaConf.create(["a", "b"])
+        result = _to_plain(cfg)
+        assert result == ["a", "b"]
+        assert isinstance(result, list)
+        assert not OmegaConf.is_config(result)
+
+    def test_plain_dict_passed_through(self):
+        d = {"key": "value"}
+        assert _to_plain(d) is d
+
+    def test_plain_list_passed_through(self):
+        lst = [1, 2, 3]
+        assert _to_plain(lst) is lst
+
+    def test_scalar_passed_through(self):
+        assert _to_plain(42) == 42
+        assert _to_plain("hello") == "hello"
+        assert _to_plain(None) is None
 
 
 class MockEnformerModel(torch.nn.Module):
@@ -231,6 +262,33 @@ class TestInitialization:
 
         module = BaseLightningModule(**multi_species_config)
         assert set(module.species) == {"human", "mouse"}, "Expected species list to match"
+
+    def test_hparams_are_plain_python_types(self, single_species_config: DictConfig):
+        """All hparams values must be plain Python types (no OmegaConf containers)."""
+        # Wrap configs in OmegaConf to simulate what Hydra passes at runtime.
+        single_species_config["model_config"] = OmegaConf.create(dict(single_species_config["model_config"]))
+        single_species_config["optimizer_config"] = OmegaConf.create(dict(single_species_config["optimizer_config"]))
+
+        module = BaseLightningModule(**single_species_config)
+
+        for key, value in module.hparams.items():
+            assert not OmegaConf.is_config(value), (
+                f"hparams['{key}'] is still an OmegaConf container ({type(value).__name__}); "
+                "it must be a plain Python type for weights_only=True checkpoint loading."
+            )
+
+    def test_hparams_species_always_list(self, single_species_config: DictConfig):
+        """hparams.species must be a plain list even when a bare string is passed."""
+        module = BaseLightningModule(**single_species_config)
+        assert isinstance(module.hparams.species, list)
+        assert module.hparams.species == ["Homo_sapiens"]
+
+    def test_hparams_omegaconf_species_stored_as_list(self, multi_species_config: DictConfig):
+        """hparams.species must be a plain list when a ListConfig is passed."""
+        multi_species_config["species"] = OmegaConf.create(multi_species_config["species"])
+        module = BaseLightningModule(**multi_species_config)
+        assert isinstance(module.hparams.species, list)
+        assert not OmegaConf.is_config(module.hparams.species)
 
 
 class TestForward:
