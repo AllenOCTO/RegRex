@@ -445,3 +445,65 @@ class TestLoadModelFromCheckpoint:
         with pytest.raises(ValueError, match="Unknown source"):
             load_model_from_checkpoint(source="s3")
 
+
+class TestLoadModelFromPretrainedHuggingfaceCheckpoint:
+    """Tests for source='huggingface_checkpoint' in load_model_from_pretrained."""
+
+    @patch("huggingface_hub.hf_hub_download")
+    @patch("enhancerdesigner.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint")
+    def test_dilated_cnn_downloads_and_loads(self, mock_load_ckpt, mock_hf_download):
+        """source='huggingface_checkpoint' with architecture='dilated_cnn' should download
+        and delegate to load_dilated_cnn_from_lightning_checkpoint."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+
+        mock_hf_download.return_value = "/tmp/cached/model.ckpt"
+        fake_model = MagicMock()
+        mock_load_ckpt.return_value = fake_model
+
+        result = load_model_from_pretrained(
+            "your-org/dilated-cnn-human",
+            source="huggingface_checkpoint",
+            filename="model.ckpt",
+            architecture="dilated_cnn",
+        )
+
+        mock_hf_download.assert_called_once_with(
+            repo_id="your-org/dilated-cnn-human", filename="model.ckpt"
+        )
+        mock_load_ckpt.assert_called_once_with("/tmp/cached/model.ckpt", map_location=None)
+        assert result is fake_model
+
+    def test_missing_architecture_raises(self):
+        """source='huggingface_checkpoint' without architecture kwarg should raise ValueError."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+
+        with pytest.raises(ValueError, match="architecture"):
+            load_model_from_pretrained(
+                "your-org/dilated-cnn-human",
+                source="huggingface_checkpoint",
+                filename="model.ckpt",
+            )
+
+    def test_unsupported_architecture_raises(self):
+        """source='huggingface_checkpoint' with unknown architecture should raise ValueError."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+
+        with patch(
+            "huggingface_hub.hf_hub_download",
+            return_value="/tmp/model.ckpt",
+        ):
+            with pytest.raises(ValueError, match="Unsupported architecture"):
+                load_model_from_pretrained(
+                    "your-org/unknown-model",
+                    source="huggingface_checkpoint",
+                    filename="model.ckpt",
+                    architecture="unknown_arch",
+                )
+
+    def test_unknown_source_raises(self):
+        """An unrecognised source string should raise ValueError."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+
+        with pytest.raises(ValueError, match="Unknown source"):
+            load_model_from_pretrained("some/model", source="gcs")
+

@@ -1,15 +1,26 @@
 """
 Main training script using PyTorch Lightning and Hydra.
 
-This module provides a modular training pipeline that supports multiple model architectures.
-Models are instantiated through ``BaseLightningModule`` which uses
-``hydra.utils.instantiate`` on the model config's ``_target_`` to build the
-underlying ``nn.Module``.
+This module provides a modular training pipeline that supports both training from scratch
+and finetuning pretrained models. The mode is determined automatically by the presence of
+a ``finetuning`` section in the config:
 
-To add a new model:
+* **Training from scratch** (default): uses ``conf/config_train.yaml``. Models are
+  instantiated via a factory function referenced by ``_target_`` in the model config.
+* **Finetuning**: pass ``--config-name config_finetune`` (or any config with a
+  ``finetuning`` section). The pretrained model is loaded, an adapter head is applied,
+  and parameter groups are selectively frozen according to the config.
+
+To add a new model for training from scratch:
+
 1. Create a factory function (e.g., ``create_my_model(target_names, ...)``)
 2. Create a config file in ``conf/model/my_model.yaml`` with ``_target_:`` pointing to the factory
 3. Use it: ``uv run python enhancerdesigner/train.py model=my_model``
+
+To finetune a pretrained model::
+
+    uv run python enhancerdesigner/train.py --config-name config_finetune
+    uv run python enhancerdesigner/train.py --config-name config_finetune_borzoi
 """
 
 import hydra
@@ -45,10 +56,13 @@ OmegaConf.register_new_resolver("species_str", species_str)
 
 @hydra.main(version_base=None, config_path="../conf", config_name="config_train")
 def main(cfg: DictConfig):
-    """Main training function."""
+    """Main entry point for training and finetuning."""
+
+    is_finetuning = cfg.get("finetuning") is not None
 
     hydra_cfg = HydraConfig.get()
-    model_choice = hydra_cfg.runtime.choices["model"]
+    # The "model" defaults key is only present in training configs, not finetuning ones.
+    model_choice = hydra_cfg.runtime.choices.get("model") if not is_finetuning else None
 
     # Print config for debugging
     logger.info("Configuration:")
@@ -69,26 +83,50 @@ def main(cfg: DictConfig):
     datamodule.setup(stage="train")
     target_names = datamodule.train_dataset.celltype_names
 
-    # Use target_names from config if explicitly set, otherwise from data module
-    if cfg.model.get("target_names") is not None:
+    # Use target_names from model config if explicitly set (training only)
+    if not is_finetuning and cfg.model.get("target_names") is not None:
         target_names = cfg.model.target_names
         logger.info(f"Using target_names from model config ({len(target_names)} tracks)")
     else:
         logger.info(f"Using target_names from data module ({len(target_names)} tracks)")
 
-    # Instantiate model
-    logger.info(f"Initializing {model_choice} model in {cfg.mode} mode...")
+    if is_finetuning:
+        logger.info(
+            f"Finetuning for {len(target_names)} tracks: "
+            f"{target_names[:5]}{'...' if len(target_names) > 5 else ''}"
+        )
+        logger.info("Initializing model for finetuning...")
+        logger.info("Finetuning configuration:")
+        if "pretrained_model" in cfg.finetuning:
+            pretrained_cfg = cfg.finetuning.pretrained_model
+            if "model_name" in pretrained_cfg:
+                logger.info(f"  Pretrained model: {pretrained_cfg.model_name}")
+            elif "checkpoint_path" in pretrained_cfg:
+                logger.info(f"  Checkpoint: {pretrained_cfg.checkpoint_path}")
+        if "adapter" in cfg.finetuning:
+            logger.info(f"  Adapter type: {cfg.finetuning.adapter.get('model_type', 'generic')}")
+        if "freezing" in cfg.finetuning:
+            if "freeze_groups" in cfg.finetuning.freezing:
+                logger.info(f"  Freeze groups: {cfg.finetuning.freezing.freeze_groups}")
+            elif "unfreeze_groups" in cfg.finetuning.freezing:
+                logger.info(f"  Unfreeze groups: {cfg.finetuning.freezing.unfreeze_groups}")
+        model_config = cfg.get("model_config", {})
+    else:
+        logger.info(f"Initializing {model_choice} model in {cfg.mode} mode...")
+        model_config = cfg.model
+
     model = BaseLightningModule(
         mode=cfg.mode,
         species=cfg.data.species,
         target_names=target_names,
-        model_config=cfg.model,
+        model_config=model_config,
         optimizer_config=cfg.optimizer,
         scheduler_config=cfg.scheduler,
         loss_fn_config=cfg.loss,
         learning_rate=cfg.learning_rate,
         train_metrics_config=cfg.metrics.train_metrics,
         val_metrics_config=cfg.metrics.val_metrics,
+        finetuning_config=cfg.get("finetuning"),
     )
 
     # Instantiate callbacks
@@ -118,8 +156,8 @@ def main(cfg: DictConfig):
         logger=lightning_logger,
     )
 
-    # Log trainer info
-    logger.info("Training configuration:")
+    # Log configuration summary
+    logger.info(f"{'Finetuning' if is_finetuning else 'Training'} configuration:")
     logger.info(f"  Max epochs: {trainer.max_epochs}")
     logger.info(f"  Devices: {trainer.num_devices}")
     logger.info(f"  Accelerator: {trainer.accelerator}")
@@ -131,7 +169,7 @@ def main(cfg: DictConfig):
     logger.info(f"  Learning rate: {cfg.learning_rate}")
     logger.info(f"  Batch size: {cfg.data.batch_size}")
 
-    # log size of datasets
+    # Log dataset sizes
     logger.info("Dataset sizes:")
     if datamodule.train_dataset is not None:
         logger.info(f"  Train dataset size: {len(datamodule.train_dataset)}")
@@ -140,8 +178,8 @@ def main(cfg: DictConfig):
     if datamodule.test_dataset is not None:
         logger.info(f"  Test dataset size: {len(datamodule.test_dataset)}")
 
-    # Train
-    logger.info("Starting training...")
+    # Fit
+    logger.info(f"Starting {'finetuning' if is_finetuning else 'training'}...")
     trainer.fit(
         model=model,
         datamodule=datamodule,
@@ -153,9 +191,9 @@ def main(cfg: DictConfig):
         logger.info("Running test...")
         trainer.test(model=model, datamodule=datamodule, ckpt_path="best")
 
-    logger.info("Training complete!")
+    logger.info(f"{'Finetuning' if is_finetuning else 'Training'} complete!")
 
-    # Log final checkpoint path
+    # Log final checkpoint paths
     if trainer.checkpoint_callback:
         logger.info(f"Best model checkpoint: {trainer.checkpoint_callback.best_model_path}")
         logger.info(f"Last checkpoint: {trainer.checkpoint_callback.last_model_path}")

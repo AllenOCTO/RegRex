@@ -122,12 +122,24 @@ def load_model_from_pretrained(
     Load a pretrained model from an external source.
 
     Currently supports:
-    - HuggingFace model hub (for Enformer and Borzoi)
+
+    - ``"huggingface"`` — HuggingFace model hub (Enformer, Borzoi).
+      Model type is inferred from ``model_name``.
+    - ``"huggingface_checkpoint"`` — Lightning ``.ckpt`` hosted on HuggingFace Hub.
+      Requires ``filename`` and ``architecture`` kwargs (e.g. ``"dilated_cnn"``).
+      The checkpoint is downloaded via :func:`huggingface_hub.hf_hub_download` and
+      loaded with the architecture-specific loader.
+    - ``"alphagenome"`` — AlphaGenome weights hosted on HuggingFace Hub or local file.
 
     Args:
-        model_name: Model identifier (e.g., "EleutherAI/enformer-official-rough", "johahi/borzoi-replicate-0")
-        source: Source to load from ("huggingface")
-        **model_kwargs: Additional kwargs passed to model loader
+        model_name: Model or repository identifier
+            (e.g. ``"EleutherAI/enformer-official-rough"``,
+            ``"johahi/borzoi-replicate-0"``, ``"your-org/dilated-cnn-human"``).
+        source: Source type — ``"huggingface"``, ``"huggingface_checkpoint"``,
+            or ``"alphagenome"``.
+        **model_kwargs: Additional kwargs passed to the underlying loader.
+            For ``"huggingface_checkpoint"``: ``filename`` (str, default ``"model.ckpt"``)
+            and ``architecture`` (str, e.g. ``"dilated_cnn"``).
 
     Returns:
         Model instance implementing BaseModel interface
@@ -142,6 +154,13 @@ def load_model_from_pretrained(
         >>> model = load_model_from_pretrained(
         ...     "johahi/borzoi-replicate-0",
         ...     source="huggingface"
+        ... )
+        >>> # Load DilatedCNN checkpoint from HuggingFace
+        >>> model = load_model_from_pretrained(
+        ...     "your-org/dilated-cnn-human",
+        ...     source="huggingface_checkpoint",
+        ...     filename="model.ckpt",
+        ...     architecture="dilated_cnn",
         ... )
     """
     if source == "huggingface":
@@ -165,12 +184,50 @@ def load_model_from_pretrained(
 
             logger.warning(
                 f"Could not detect model type from name '{model_name}'. "
-                f"Defaulting to Enformer. Specify 'borzoi' or 'enformer' in the model name."
+                f"Defaulting to Enformer. Specify 'borzoi' or 'enformer' in the model name "
+                f"or use source='huggingface_checkpoint' with architecture='dilated_cnn'."
             )
             model = EnformerWrapper.from_pretrained(model_name, **model_kwargs)
 
         logger.info(f"Successfully loaded {type(model).__name__} from HuggingFace")
         return model
+    elif source == "huggingface_checkpoint":
+        from huggingface_hub import hf_hub_download
+
+        filename = model_kwargs.pop("filename", "model.ckpt")
+        architecture = model_kwargs.pop("architecture", None)
+        map_location = model_kwargs.pop("map_location", None)
+
+        if architecture is None:
+            raise ValueError(
+                "source='huggingface_checkpoint' requires an 'architecture' kwarg "
+                "(e.g. architecture='dilated_cnn')."
+            )
+
+        logger.info(f"Downloading checkpoint from HuggingFace Hub: {model_name}/{filename}")
+        local_path = hf_hub_download(repo_id=model_name, filename=filename)
+        logger.info(f"Downloaded to: {local_path}")
+
+        if architecture == "dilated_cnn":
+            from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
+
+            model = load_dilated_cnn_from_lightning_checkpoint(local_path, map_location=map_location)
+        elif architecture == "enformer":
+            from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
+
+            model = load_enformer_from_lightning_checkpoint(local_path, map_location=map_location)  # type: ignore[assignment]
+        elif architecture == "borzoi":
+            from enhancerdesigner.models.borzoi import load_borzoi_from_lightning_checkpoint
+
+            model = load_borzoi_from_lightning_checkpoint(local_path, map_location=map_location)  # type: ignore[assignment]
+        else:
+            raise ValueError(
+                f"Unsupported architecture '{architecture}' for source='huggingface_checkpoint'. "
+                f"Supported architectures: ['dilated_cnn', 'enformer', 'borzoi']."
+            )
+
+        logger.info(f"Successfully loaded {type(model).__name__} from HuggingFace checkpoint")
+        return model  # type: ignore[return-value]
     elif source == "alphagenome":
         from pathlib import Path as _Path
 
@@ -188,7 +245,7 @@ def load_model_from_pretrained(
         logger.info(f"Successfully loaded {type(model).__name__}")
         return model
     else:
-        raise ValueError(f"Unknown source '{source}'. Supported sources: ['huggingface', 'alphagenome']")
+        raise ValueError(f"Unknown source '{source}'. Supported sources: ['huggingface', 'huggingface_checkpoint', 'alphagenome']")
 
 
 def load_model_from_checkpoint(

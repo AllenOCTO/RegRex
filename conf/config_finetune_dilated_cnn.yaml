@@ -1,0 +1,62 @@
+defaults:
+  - data: L1_and_L2_5_scalar  # Scalar (GAP) output — matches DilatedCNN's output_length=1
+  - metrics: dilated_cnn       # Per-target scalar Pearson metrics
+  - logger: wandb
+  - trainer: default
+  - loss: poisson
+  - optimizer: adam
+  - scheduler: warmup
+  - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
+  - callbacks@callbacks.model_checkpoint: model_checkpoint
+  - callbacks@callbacks.early_stopping: early_stopping
+  - callbacks@callbacks.correlation_heatmap: correlation_heatmap
+  - callbacks@callbacks.visualize_tracks: visualize_tracks
+  - override hydra/job_logging: custom
+  - _self_
+
+seed: 2301
+
+# Default finetuning learning rate
+learning_rate: 1e-4
+
+matmul_precision:
+  _target_: torch.set_float32_matmul_precision
+  precision: medium
+
+mode: ${data.mode}
+name: finetune_dilated_cnn_${mode}
+
+# Finetuning configuration for DilatedCNN
+# This section configures the three-step finetuning process:
+# 1. Load pretrained DilatedCNN from HuggingFace Hub (Lightning .ckpt)
+# 2. Apply DilatedCNNAdapter (replaces output_linear with a new head)
+# 3. Apply freezing (freeze backbone, keep head trainable)
+finetuning:
+  # 1. Pretrained model loading
+  pretrained_model:
+    _target_: enhancerdesigner.models.checkpoint_utils.load_model_from_pretrained
+    model_name: ???  # Set to your HuggingFace repo ID, e.g. "your-org/dilated-cnn-human"
+    source: huggingface_checkpoint
+    filename: model.ckpt
+    architecture: dilated_cnn
+
+  # 2. Adapter configuration
+  adapter:
+    model_type: dilated_cnn  # Use DilatedCNNAdapter (replaces output_linear)
+    # num_tracks is inferred from data target_names
+
+  # 3. Freezing configuration
+  freezing:
+    unfreeze_groups: [head]  # Keep only the new output_linear trainable, freeze backbone
+    # For partial backbone unfreezing, use freeze_groups instead:
+    #   freeze_groups: [backbone]       # freeze first_conv + dil_layers
+    #   freeze_groups: [conv_blocks]    # freeze dil_layers only
+
+# Model config (unused in finetuning, kept for compatibility)
+model_config: {}
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${species_str:${data.species}}/${now:%Y-%m-%d}/${now:%H-%M-%S}
