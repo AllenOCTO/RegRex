@@ -13,10 +13,11 @@ def push_to_hub(
     checkpoint_path: str | Path,
     repo_id: str,
     *,
-    private: bool = False,
+    private: bool = True,
     token: str | None = None,
     description: str | None = None,
     tags: list[str] | None = None,
+    metrics: dict[str, float] | None = None,
     create_model_card: bool = True,
 ) -> str:
     """Upload a Lightning checkpoint to HuggingFace Hub.
@@ -39,6 +40,8 @@ def push_to_hub(
         Optional description for the model card.
     tags : list of str or None
         Additional tags for the model card.
+    metrics : dict of str to float or None
+        Training/validation metrics to include in the model card.
     create_model_card : bool
         Whether to generate and upload a model card.
 
@@ -88,6 +91,7 @@ def push_to_hub(
             repo_id,
             description=description,
             tags=tags,
+            metrics=metrics,
         )
         api.upload_file(
             path_or_fileobj=card_content.encode("utf-8"),

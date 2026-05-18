@@ -13,6 +13,7 @@ def generate_model_card(
     *,
     description: str | None = None,
     tags: list[str] | None = None,
+    metrics: dict[str, float] | None = None,
 ) -> str:
     """Generate a minimal HuggingFace model card from checkpoint hyperparameters.
 
@@ -29,6 +30,8 @@ def generate_model_card(
         Optional model description to include in the card.
     tags : list of str or None
         Additional tags for the model card metadata.
+    metrics : dict of str to float or None
+        Training/validation metrics to include in the card.
 
     Returns
     -------
@@ -82,6 +85,18 @@ def generate_model_card(
             for name in target_names[:10]:
                 lines.append(f"- {name}")
             lines.append(f"- ... ({len(target_names) - 10} more)")
+        lines.append("")
+
+    if metrics:
+        lines.append("## Metrics")
+        lines.append("")
+        lines.append("| Metric | Value |")
+        lines.append("|--------|-------|")
+        for key, value in sorted(metrics.items()):
+            if isinstance(value, float):
+                lines.append(f"| {key} | {value:.4f} |")
+            else:
+                lines.append(f"| {key} | {value} |")
         lines.append("")
 
     lines.append("## Usage")

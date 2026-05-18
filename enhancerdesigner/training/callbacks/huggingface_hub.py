@@ -28,7 +28,7 @@ class HuggingFaceHubCallback(L.Callback):
         self,
         repo_id: str,
         *,
-        private: bool = False,
+        private: bool = True,
         description: str | None = None,
         tags: list[str] | None = None,
         create_model_card: bool = True,
@@ -58,6 +58,15 @@ class HuggingFaceHubCallback(L.Callback):
 
         from enhancerdesigner.hub.push import push_to_hub
 
+        # Extract numeric metrics from trainer
+        metrics: dict[str, float] | None = None
+        if trainer.callback_metrics:
+            metrics = {
+                k: v.item() if hasattr(v, "item") else float(v)
+                for k, v in trainer.callback_metrics.items()
+                if isinstance(v, (int, float)) or hasattr(v, "item")
+            }
+
         try:
             url = push_to_hub(
                 checkpoint_path=best_model_path,
@@ -65,6 +74,7 @@ class HuggingFaceHubCallback(L.Callback):
                 private=self.private,
                 description=self.description,
                 tags=self.tags,
+                metrics=metrics or None,
                 create_model_card=self.create_model_card,
             )
             logger.info(f"Model pushed successfully: {url}")

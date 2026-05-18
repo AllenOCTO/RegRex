@@ -143,3 +143,21 @@ class TestGenerateModelCard:
         assert "# org/empty" in card
         assert "**Species:** unknown" in card
         assert "**Number of tracks:** 0" in card
+
+    def test_includes_metrics_table(self, checkpoint_path):
+        metrics = {"train__loss": 0.12345678, "eval__loss": 0.2345, "eval__corr__mean": 0.876}
+        card = generate_model_card(checkpoint_path, "org/my-model", metrics=metrics)
+        assert "## Metrics" in card
+        assert "| Metric | Value |" in card
+        assert "| eval__corr__mean | 0.8760 |" in card
+        assert "| train__loss | 0.1235 |" in card
+
+    def test_no_metrics_section_when_none(self, checkpoint_path):
+        card = generate_model_card(checkpoint_path, "org/my-model", metrics=None)
+        assert "## Metrics" not in card
+
+    def test_metrics_with_integer_values(self, checkpoint_path):
+        metrics = {"epoch": 10, "step": 5000}
+        card = generate_model_card(checkpoint_path, "org/my-model", metrics=metrics)
+        assert "| epoch | 10 |" in card
+        assert "| step | 5000 |" in card
