@@ -32,13 +32,13 @@ e.g. ``train__corr__human``, ``val__corr__mouse__track1``.
 """
 
 import copy
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import hydra
 import lightning as L
 import torch
 import torch.nn as nn
-from omegaconf import ListConfig
+from omegaconf import ListConfig, OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from enhancerdesigner.training.batch_utils import (
@@ -48,6 +48,13 @@ from enhancerdesigner.training.batch_utils import (
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+def _to_plain(obj: object) -> Any:
+    """Convert OmegaConf containers to plain Python types; pass others through."""
+    if OmegaConf.is_config(obj):
+        return OmegaConf.to_container(obj, resolve=True)
+    return obj
 
 
 class BaseLightningModule(L.LightningModule):
@@ -74,7 +81,31 @@ class BaseLightningModule(L.LightningModule):
         val_metrics_config: list[dict],
     ):
         super().__init__()
-        self.save_hyperparameters()
+        self.save_hyperparameters(
+            ignore=[
+                "model_config",
+                "optimizer_config",
+                "scheduler_config",
+                "loss_fn_config",
+                "train_metrics_config",
+                "val_metrics_config",
+                "species",
+                "target_names",
+            ]
+        )
+        # Save configs as plain Python dicts so torch.load(weights_only=True) can deserialize them.
+        self.hparams.update(
+            {
+                "model_config": _to_plain(model_config),
+                "optimizer_config": _to_plain(optimizer_config),
+                "scheduler_config": _to_plain(scheduler_config),
+                "loss_fn_config": _to_plain(loss_fn_config),
+                "train_metrics_config": _to_plain(train_metrics_config),
+                "val_metrics_config": _to_plain(val_metrics_config),
+                "species": [species] if isinstance(species, str) else list(_to_plain(species)),
+                "target_names": _to_plain(target_names),
+            }
+        )
 
         self.learning_rate = learning_rate
         self.mode = mode
