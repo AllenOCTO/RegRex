@@ -241,7 +241,7 @@ class BaseLightningModule(L.LightningModule):
     # Forward
     # ------------------------------------------------------------------
 
-    def forward(self, seq):
+    def forward(self, seq: torch.Tensor) -> torch.Tensor | dict[str, torch.Tensor]:
         """Forward pass through the underlying model.
 
         Args:
