@@ -45,6 +45,21 @@ uv run python enhancerdesigner/train.py scheduler=linear_warmup_linear_decay
 
 Available configs are in subdirectories of `conf/` (e.g., `conf/model/`, `conf/data/`, `conf/scheduler/`).
 
+### Using your own config directory
+
+The `conf/` directory in this repo contains only example and generic configs.
+For your experiments, maintain your own config directory and point Hydra to it:
+
+```bash
+uv run python enhancerdesigner/train.py \
+    hydra.searchpath=[file:///path/to/my/configs] \
+    data=my_dataset \
+    model=my_model \
+    name=my_experiment
+```
+
+This allows you to version-control experiment configs separately from the codebase.
+
 ### Run directories
 
 Output directory pattern depends on the entry point:
@@ -96,15 +111,17 @@ uv run python enhancerdesigner/generate.py \
 
 ### 4) Generation (multi-model)
 
+Multi-model generation embeds model definitions under `generator.models` in a custom generator config.
+Create your own generator config (see `conf/generator/ledidi_example.yaml` as a template) and point Hydra to it:
+
 ```bash
 uv run python enhancerdesigner/generate.py \
-    generator=ledidi_brain_multi-model \
+    hydra.searchpath=[file:///path/to/my/configs] \
+    generator=my_multi_model_generator \
     data=generate/fasta \
     data.file_path=/path/to/sequence.fa \
     name=quick_multi_model_generation
 ```
-
-In multi-model generation, model definitions are embedded under `generator.models`, so the top-level `model=...` override is not used.
 
 ## Next steps
 
