@@ -214,11 +214,11 @@ def load_model_from_pretrained(
         elif architecture == "enformer":
             from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
 
-            model = load_enformer_from_lightning_checkpoint(local_path, map_location=map_location)  # type: ignore[assignment]
+            model = load_enformer_from_lightning_checkpoint(local_path, map_location=map_location)
         elif architecture == "borzoi":
             from enhancerdesigner.models.borzoi import load_borzoi_from_lightning_checkpoint
 
-            model = load_borzoi_from_lightning_checkpoint(local_path, map_location=map_location)  # type: ignore[assignment]
+            model = load_borzoi_from_lightning_checkpoint(local_path, map_location=map_location)
         else:
             raise ValueError(
                 f"Unsupported architecture '{architecture}' for source='huggingface_checkpoint'. "
@@ -226,7 +226,7 @@ def load_model_from_pretrained(
             )
 
         logger.info(f"Successfully loaded {type(model).__name__} from HuggingFace checkpoint")
-        return model  # type: ignore[return-value]
+        return model
     elif source == "alphagenome":
         from pathlib import Path as _Path
 

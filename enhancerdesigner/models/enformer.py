@@ -649,12 +649,12 @@ def load_enformer_from_lightning_checkpoint(
                 if enformer_inner is not None:
                     enformer_inner.use_checkpointing = orig_ckpt
 
-        model.forward_onehot = types.MethodType(_forward_onehot, model)
+        model.forward_onehot = types.MethodType(_forward_onehot, model)  # type: ignore[method-assign]
         logger.info("  Patched forward_onehot onto HeadAdapterWrapper")
 
     # Patch num_tracks so attribution methods can resolve target indices.
     if not hasattr(model, "num_tracks") and hasattr(model, "target_names"):
-        model.num_tracks = len(model.target_names)
+        model.num_tracks = len(model.target_names)  # type: ignore[misc]
         logger.info(f"  Patched num_tracks={model.num_tracks} onto HeadAdapterWrapper")
 
     return model
