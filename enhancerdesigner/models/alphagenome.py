@@ -463,10 +463,7 @@ def create_alphagenome(
                 num_organisms=num_organisms,
             )
             wrapper.model.heads[primary_modality] = new_head
-            logger.info(
-                f"Replaced '{primary_modality}' head with {num_tracks}-track head "
-                f"(was default 256 tracks)"
-            )
+            logger.info(f"Replaced '{primary_modality}' head with {num_tracks}-track head (was default 256 tracks)")
         wrapper.target_names = target_names_list
 
     return wrapper

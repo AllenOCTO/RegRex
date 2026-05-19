@@ -4,10 +4,11 @@ Integration tests for unified finetuning system.
 Tests adapter registry, freezing utilities, and BaseLightningModule finetuning mode.
 """
 
+from unittest.mock import MagicMock, patch
+
 import pytest
 import torch
 import torch.nn as nn
-from unittest.mock import MagicMock, patch
 
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.models.head_adapters import GenericHeadAdapter, get_adapter_for_model
@@ -126,7 +127,6 @@ class TestAdapterRegistry:
 
     def test_base_adapter_freezing_structure_is_empty(self):
         """BaseAdapter.freezing_structure returns {} and does not delegate to base_model."""
-        from enhancerdesigner.models.head_adapters import BaseAdapter
 
         # Verify via GenericHeadAdapter that the base-class default is not the delegation
         # A model without any freezing_structure definition should yield empty dict
@@ -309,9 +309,7 @@ class TestAlphaGenomeAdapterFreezingStructure:
         adapter = self._make_adapter()
         for paths in adapter.freezing_structure.values():
             for path in paths:
-                assert path.startswith("base_model."), (
-                    f"Expected path starting with 'base_model.', got '{path}'"
-                )
+                assert path.startswith("base_model."), f"Expected path starting with 'base_model.', got '{path}'"
 
     def test_freezing_structure_head_uses_modality(self):
         """head group path must contain the modality name."""
@@ -319,9 +317,7 @@ class TestAlphaGenomeAdapterFreezingStructure:
             adapter = self._make_adapter(modality=modality)
             head_paths = adapter.freezing_structure["head"]
             assert len(head_paths) == 1
-            assert modality in head_paths[0], (
-                f"head path '{head_paths[0]}' does not contain modality '{modality}'"
-            )
+            assert modality in head_paths[0], f"head path '{head_paths[0]}' does not contain modality '{modality}'"
 
     def test_freezing_structure_embedders_has_both_resolutions(self):
         """embedders group must include paths for both 128bp and 1bp embedders."""
@@ -476,9 +472,7 @@ class TestDilatedCNNFromPretrained:
                 map_location="cpu",
             )
 
-        mock_hf.assert_called_once_with(
-            repo_id="your-org/dilated-cnn-human", filename="weights.ckpt"
-        )
+        mock_hf.assert_called_once_with(repo_id="your-org/dilated-cnn-human", filename="weights.ckpt")
         mock_load_ckpt.assert_called_once_with("/tmp/model.ckpt", map_location="cpu")
         assert result is fake_model
 
@@ -488,7 +482,7 @@ class TestMultiSpeciesFinetuningGuard:
 
     def test_build_finetuning_model_raises_for_dict_target_names(self):
         """_build_finetuning_model raises NotImplementedError when target_names is a dict."""
-        from unittest.mock import MagicMock, patch
+        from unittest.mock import patch
 
         from enhancerdesigner.models.lightning_module import BaseLightningModule
 

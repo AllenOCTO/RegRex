@@ -11,7 +11,6 @@ Test coverage:
 - freezing_structure property
 """
 
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -149,9 +148,7 @@ class TestForwardPass:
     def test_onehot_input_forward(self, mock_alphagenome_cls):
         _, mock_instance = mock_alphagenome_cls
         num_tracks = 3
-        mock_instance.side_effect = _make_mock_alphagenome(
-            input_length=_TEST_INPUT, num_tracks=num_tracks
-        ).side_effect
+        mock_instance.side_effect = _make_mock_alphagenome(input_length=_TEST_INPUT, num_tracks=num_tracks).side_effect
 
         wrapper = AlphaGenomeWrapper(
             primary_modality="atac",
@@ -168,9 +165,7 @@ class TestForwardPass:
         """Integer-encoded input should be converted to one-hot before calling model."""
         _, mock_instance = mock_alphagenome_cls
         num_tracks = 5
-        mock_instance.side_effect = _make_mock_alphagenome(
-            input_length=_TEST_INPUT, num_tracks=num_tracks
-        ).side_effect
+        mock_instance.side_effect = _make_mock_alphagenome(input_length=_TEST_INPUT, num_tracks=num_tracks).side_effect
 
         wrapper = AlphaGenomeWrapper(
             primary_modality="atac",
@@ -196,9 +191,7 @@ class TestForwardPass:
     def test_forward_onehot(self, mock_alphagenome_cls):
         _, mock_instance = mock_alphagenome_cls
         num_tracks = 4
-        mock_instance.side_effect = _make_mock_alphagenome(
-            input_length=_TEST_INPUT, num_tracks=num_tracks
-        ).side_effect
+        mock_instance.side_effect = _make_mock_alphagenome(input_length=_TEST_INPUT, num_tracks=num_tracks).side_effect
 
         wrapper = AlphaGenomeWrapper(
             primary_modality="atac",
@@ -366,7 +359,9 @@ class TestFromPretrainedHuggingFace:
 
     def test_hf_download_called_when_no_path(self, mock_alphagenome_cls):
         """from_pretrained() with no weights_path should call hf_hub_download."""
-        with patch("huggingface_hub.hf_hub_download", return_value="/tmp/cached/model_all_folds.safetensors") as mock_dl:
+        with patch(
+            "huggingface_hub.hf_hub_download", return_value="/tmp/cached/model_all_folds.safetensors"
+        ) as mock_dl:
             wrapper = AlphaGenomeWrapper.from_pretrained(
                 input_length=_TEST_INPUT,
                 bin_size=_BIN_SIZE,
