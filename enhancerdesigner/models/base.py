@@ -6,6 +6,7 @@ compatibility with training, inference, generation, and finetuning pipelines.
 """
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from typing import Literal
 
 import torch
@@ -14,6 +15,22 @@ import torch.nn as nn
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    """Architecture geometry required by data containers and compatibility checks.
+
+    Parameters
+    ----------
+    input_length
+        Expected input sequence length in base pairs.
+    bin_size
+        Base pairs per output bin. 1 for scalar/GAP models.
+    """
+
+    input_length: int
+    bin_size: int
 
 
 class BaseModel(ABC, nn.Module):
@@ -145,6 +162,11 @@ class BaseModel(ABC, nn.Module):
     def output_length_bp(self) -> int:
         """Output region length in base pairs."""
         return self.output_bins * self.bin_size
+
+    @property
+    def spec(self) -> ModelSpec:
+        """Architecture geometry spec for data container construction."""
+        return ModelSpec(input_length=self.input_length, bin_size=self.bin_size)
 
     def list_layers(self) -> list[str]:
         """Return the names of all submodules that can be hooked.

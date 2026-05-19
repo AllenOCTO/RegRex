@@ -2327,3 +2327,126 @@ class TestEmptyModelsValidation:
         # or zip(strict=True) raises for mismatched lengths
         with pytest.raises((ValueError, StopIteration)):
             gen.generate()
+
+
+class TestResolveInputMask:
+    """Tests for LedidiGenerator._resolve_input_mask."""
+
+    def _make_generator(self) -> LedidiGenerator:
+        """Create a minimal LedidiGenerator instance for testing _resolve_input_mask."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=256)
+        tc = {"tracks": [0], "signals": [1.0], "species": "human", "reduce": "mean"}
+        return LedidiGenerator(models=[model], sequence_provider=provider, target_configs=tc)
+
+    def test_none_returns_empty(self):
+        gen = self._make_generator()
+        assert gen._resolve_input_mask(None) == []
+
+    def test_plain_list(self):
+        gen = self._make_generator()
+        result = gen._resolve_input_mask([5, 2, 8, 2])
+        assert result == [2, 5, 8]
+
+    def test_plain_tuple(self):
+        gen = self._make_generator()
+        result = gen._resolve_input_mask((3, 1, 1))
+        assert result == [1, 3]
+
+    def test_ranges_single(self):
+        gen = self._make_generator()
+        result = gen._resolve_input_mask({"ranges": [[0, 4]]})
+        assert result == [0, 1, 2, 3, 4]
+
+    def test_ranges_multiple_merged(self):
+        gen = self._make_generator()
+        result = gen._resolve_input_mask({"ranges": [[0, 2], [5, 7]]})
+        assert result == [0, 1, 2, 5, 6, 7]
+
+    def test_ranges_overlapping(self):
+        gen = self._make_generator()
+        result = gen._resolve_input_mask({"ranges": [[0, 5], [3, 8]]})
+        assert result == [0, 1, 2, 3, 4, 5, 6, 7, 8]
+
+    def test_ranges_single_position(self):
+        gen = self._make_generator()
+        result = gen._resolve_input_mask({"ranges": [[10, 10]]})
+        assert result == [10]
+
+    def test_invalid_type_raises(self):
+        gen = self._make_generator()
+        with pytest.raises(ValueError, match="must be null, a list"):
+            gen._resolve_input_mask("bad")
+
+    def test_dict_missing_ranges_key_raises(self):
+        gen = self._make_generator()
+        with pytest.raises(ValueError, match="must contain a 'ranges' key"):
+            gen._resolve_input_mask({"bad_key": [[0, 5]]})
+
+    def test_range_start_gt_end_raises(self):
+        gen = self._make_generator()
+        with pytest.raises(ValueError, match="must be <= end"):
+            gen._resolve_input_mask({"ranges": [[10, 5]]})
+
+    def test_range_wrong_length_raises(self):
+        gen = self._make_generator()
+        with pytest.raises(ValueError, match="must be \\[start, end\\]"):
+            gen._resolve_input_mask({"ranges": [[1, 2, 3]]})
+
+    def test_init_resolves_mask(self):
+        """input_mask in ledidi_params is resolved during __init__."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=256)
+        tc = {"tracks": [0], "signals": [1.0], "species": "human", "reduce": "mean"}
+        gen = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs=tc,
+            ledidi_params={"input_mask": {"ranges": [[0, 9], [90, 99]]}},
+        )
+        expected = list(range(0, 10)) + list(range(90, 100))
+        assert gen.ledidi_params["input_mask"] == expected
+
+    def test_omegaconf_listconfig(self):
+        """ListConfig (Hydra-instantiated list) is accepted like a plain list."""
+        from omegaconf import ListConfig
+
+        gen = self._make_generator()
+        result = gen._resolve_input_mask(ListConfig([5, 2, 8, 2]))
+        assert result == [2, 5, 8]
+
+    def test_omegaconf_dictconfig_ranges(self):
+        """DictConfig (Hydra-instantiated dict) with ranges is accepted."""
+        from omegaconf import DictConfig
+
+        gen = self._make_generator()
+        result = gen._resolve_input_mask(DictConfig({"ranges": [[0, 4]]}))
+        assert result == [0, 1, 2, 3, 4]
+
+    def test_generate_raises_on_out_of_range_mask(self):
+        """input_mask indices beyond sequence length are caught at generate() time."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=256)
+        tc = {"tracks": [0], "signals": [1.0], "species": "human", "reduce": "mean"}
+        gen = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs=tc,
+            ledidi_params={"input_mask": [0, 5, 999]},
+        )
+        with pytest.raises(ValueError, match="out-of-range indices"):
+            gen.generate()
+
+    def test_generate_raises_on_negative_mask_index(self):
+        """Negative input_mask indices are rejected at generate() time."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=256)
+        tc = {"tracks": [0], "signals": [1.0], "species": "human", "reduce": "mean"}
+        gen = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs=tc,
+            ledidi_params={"input_mask": [-1, 0, 10]},
+        )
+        with pytest.raises(ValueError, match="out-of-range indices"):
+            gen.generate()

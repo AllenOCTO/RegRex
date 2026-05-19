@@ -68,18 +68,22 @@ def resolve_track_names_to_indices(
                 continue
             elif len(matches) > 1:
                 matched_names = [name for _, name in matches]
-                raise ValueError(
+                msg = (
                     f"Ambiguous track name '{track_name}'. Multiple matches found:\n"
                     + "\n".join(f"  - {name}" for name in matched_names)
                     + "\nPlease use a more specific name."
                 )
+                logger.error(msg)
+                raise ValueError(msg)
 
         # No match found
-        raise ValueError(
+        msg = (
             f"Could not resolve track name '{track_name}'. "
             f"Not found in model's {len(all_track_names)} track names. "
             f"Try using fuzzy_match=True or check available track names."
         )
+        logger.error(msg)
+        raise ValueError(msg)
 
     return track_indices, signal_values
 
@@ -142,7 +146,9 @@ def create_target_vector(
         )
 
     else:
-        raise ValueError(f"Invalid sparsity_mode: '{sparsity_mode}'. Must be one of: 'ignore', 'zero'")
+        msg = f"Invalid sparsity_mode: '{sparsity_mode}'. Must be one of: 'ignore', 'zero'"
+        logger.error(msg)
+        raise ValueError(msg)
 
     # Create metadata
     metadata = {

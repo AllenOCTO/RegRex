@@ -10,6 +10,7 @@ import yaml
 from enhancerdesigner.models.model_zoo import (
     _download_from_s3,
     _load_from_checkpoint,
+    _load_from_hub_repo,
     _load_from_huggingface,
     _load_registry,
     list_models,
@@ -115,8 +116,17 @@ class TestLoadModelHuggingFace:
 
         result = load_model("test-hf-model", registry_path=sample_registry)
 
-        mock_hf.assert_called_once_with("enformer", "EleutherAI/enformer-official-rough")
+        mock_hf.assert_called_once_with("enformer", "EleutherAI/enformer-official-rough", hf_token=None)
         assert result is mock_model
+
+    @patch("enhancerdesigner.models.model_zoo._load_from_huggingface")
+    def test_passes_hf_token_to_huggingface_loader(self, mock_hf, sample_registry):
+        mock_model = MagicMock(spec=nn.Module)
+        mock_hf.return_value = mock_model
+
+        load_model("test-hf-model", registry_path=sample_registry, hf_token="my-secret-token")
+
+        mock_hf.assert_called_once_with("enformer", "EleutherAI/enformer-official-rough", hf_token="my-secret-token")
 
 
 class TestLoadModelS3:
@@ -272,3 +282,86 @@ class TestDefaultRegistryIntegrity:
         for name, entry in registry.items():
             if entry["source"] == "s3":
                 assert entry["path"].startswith("s3://"), f"{name} S3 path doesn't start with s3://"
+
+
+class TestLoadModelDirectHubRepo:
+    """Tests for loading models directly from HuggingFace Hub by repo ID."""
+
+    @patch("enhancerdesigner.models.model_zoo._load_from_hub_repo")
+    def test_repo_id_with_slash_triggers_hub_download(self, mock_hub, sample_registry):
+        mock_model = MagicMock(spec=nn.Module)
+        mock_hub.return_value = mock_model
+
+        result = load_model("org/my-private-model", registry_path=sample_registry)
+
+        mock_hub.assert_called_once()
+        assert result is mock_model
+
+    @patch("enhancerdesigner.models.model_zoo._load_from_hub_repo")
+    def test_passes_hf_token_to_hub_repo_loader(self, mock_hub, sample_registry):
+        mock_model = MagicMock(spec=nn.Module)
+        mock_hub.return_value = mock_model
+
+        load_model("org/my-model", registry_path=sample_registry, hf_token="secret")
+
+        call_kwargs = mock_hub.call_args[1]
+        assert call_kwargs["hf_token"] == "secret"
+
+    @patch("enhancerdesigner.models.model_zoo._load_from_hub_repo")
+    def test_passes_device_and_cache_dir(self, mock_hub, sample_registry):
+        mock_model = MagicMock(spec=nn.Module)
+        mock_hub.return_value = mock_model
+
+        load_model(
+            "org/my-model",
+            registry_path=sample_registry,
+            device="cuda:0",
+            cache_dir="/tmp/cache",
+        )
+
+        call_kwargs = mock_hub.call_args[1]
+        assert call_kwargs["device"] == "cuda:0"
+        assert call_kwargs["cache_dir"] == Path("/tmp/cache")
+
+    def test_name_without_slash_not_in_registry_raises(self, sample_registry):
+        """Names without / that aren't in registry still raise ValueError."""
+        with pytest.raises(ValueError, match="Unknown model"):
+            load_model("not-a-repo-id", registry_path=sample_registry)
+
+
+class TestLoadFromHubRepo:
+    """Tests for _load_from_hub_repo internal helper."""
+
+    @patch("enhancerdesigner.models.model_zoo._load_from_checkpoint")
+    @patch("torch.load")
+    @patch("huggingface_hub.hf_hub_download")
+    @patch("huggingface_hub.list_repo_files")
+    def test_downloads_and_loads_ckpt(self, mock_list, mock_download, mock_torch_load, mock_load_ckpt):
+        mock_list.return_value = ["model.ckpt", "README.md"]
+        mock_download.return_value = "/tmp/cached/model.ckpt"
+        mock_torch_load.return_value = {
+            "hyper_parameters": {"model_config": {"_target_": "enhancerdesigner.models.dilated_cnn.create_dilated_cnn"}}
+        }
+        mock_model = MagicMock(spec=nn.Module)
+        mock_load_ckpt.return_value = mock_model
+
+        result = _load_from_hub_repo("org/model", hf_token="token")
+
+        mock_list.assert_called_once_with("org/model", token="token")
+        mock_download.assert_called_once()
+        mock_load_ckpt.assert_called_once_with("dilated_cnn", Path("/tmp/cached/model.ckpt"), None)
+        assert result is mock_model
+
+    @patch("huggingface_hub.list_repo_files")
+    def test_no_ckpt_file_raises(self, mock_list):
+        mock_list.return_value = ["README.md", "config.json"]
+
+        with pytest.raises(ValueError, match="No .ckpt file found"):
+            _load_from_hub_repo("org/model", hf_token="token")
+
+    @patch("huggingface_hub.list_repo_files")
+    def test_failed_repo_access_raises(self, mock_list):
+        mock_list.side_effect = Exception("404 Not Found")
+
+        with pytest.raises(ValueError, match="Failed to list files"):
+            _load_from_hub_repo("org/nonexistent", hf_token="token")

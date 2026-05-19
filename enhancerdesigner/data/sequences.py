@@ -120,7 +120,9 @@ class FileSequenceProvider(SequenceProvider):
         self.max_sequences = max_sequences
 
         if not self.file_path.exists():
-            raise FileNotFoundError(f"Sequence file not found: {self.file_path}")
+            msg = f"Sequence file not found: {self.file_path}"
+            logger.error(msg)
+            raise FileNotFoundError(msg)
 
         self.sequences = self._load_sequences()
         logger.info(f"Loaded {len(self.sequences)} sequences from {self.file_path}")
@@ -146,10 +148,14 @@ class FileSequenceProvider(SequenceProvider):
                             break
 
         else:
-            raise ValueError(f"Unsupported file format: {self.file_format}")
+            msg = f"Unsupported file format: {self.file_format}"
+            logger.error(msg)
+            raise ValueError(msg)
 
         if not sequences:
-            raise ValueError(f"No valid sequences found in {self.file_path}")
+            msg = f"No valid sequences found in {self.file_path}"
+            logger.error(msg)
+            raise ValueError(msg)
 
         # Validate sequences have same length
         lengths = [len(seq) for seq in sequences]
@@ -205,11 +211,15 @@ class YamlSequenceProvider(SequenceProvider):
     def _validate_sequences(self):
         """Validate that sequences are valid DNA."""
         if not self.sequences:
-            raise ValueError("No sequences provided")
+            msg = "No sequences provided"
+            logger.error(msg)
+            raise ValueError(msg)
 
         for i, seq in enumerate(self.sequences):
             if not validate_dna_sequence(seq, allow_n=True):
-                raise ValueError(f"Invalid DNA sequence at index {i}: {seq}")
+                msg = f"Invalid DNA sequence at index {i}: {seq}"
+                logger.error(msg)
+                raise ValueError(msg)
 
         # Check if all sequences have same length
         lengths = [len(seq) for seq in self.sequences]
@@ -302,7 +312,9 @@ class GenomicRegionProvider(SequenceProvider):
         region_str = region.replace(",", "")  # Remove commas
 
         if ":" not in region_str or "-" not in region_str:
-            raise ValueError(f"Invalid region format: '{region}'. Expected 'chr:start-end' format.")
+            msg = f"Invalid region format: '{region}'. Expected 'chr:start-end' format."
+            logger.error(msg)
+            raise ValueError(msg)
 
         chrom, coords = region_str.split(":", 1)
         start_str, end_str = coords.split("-", 1)
@@ -334,9 +346,9 @@ class GenomicRegionProvider(SequenceProvider):
                 return alt
 
         # No match found
-        raise ValueError(
-            f"Chromosome '{chrom}' not found in genome. Available: {list(self.chrom_lengths.keys())[:10]}..."
-        )
+        msg = f"Chromosome '{chrom}' not found in genome. Available: {list(self.chrom_lengths.keys())[:10]}..."
+        logger.error(msg)
+        raise ValueError(msg)
 
     def get_sequence(
         self,
@@ -488,7 +500,9 @@ class GenomicRegionProvider(SequenceProvider):
             Tensor of shape [batch_size, 4, length]
         """
         if not self.regions:
-            raise ValueError("No regions provided. Use get_sequence() with explicit region string or dict.")
+            msg = "No regions provided. Use get_sequence() with explicit region string or dict."
+            logger.error(msg)
+            raise ValueError(msg)
 
         sequences = []
         for i in range(batch_size):

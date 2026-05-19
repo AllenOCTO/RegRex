@@ -1,5 +1,33 @@
 # Data API
 
+## Sequence containers
+
+The container classes provide a uniform, read-only interface for feeding
+encoded DNA into models during inference, interpretation, and generation.
+See the [Sequence Containers guide](../guides/sequence-containers.md) for
+usage patterns.
+
+### Base interface
+
+::: enhancerdesigner.data.base
+    options:
+      show_source: true
+      members_order: source
+
+### SequenceData
+
+::: enhancerdesigner.data.sequence_data
+    options:
+      show_source: true
+      members_order: source
+
+### GenomicData
+
+::: enhancerdesigner.data.genomic_data
+    options:
+      show_source: true
+      members_order: source
+
 ## DataModule
 
 ::: enhancerdesigner.data.lightning_datamodule

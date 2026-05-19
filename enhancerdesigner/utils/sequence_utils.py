@@ -33,7 +33,9 @@ def parse_region(region: str) -> tuple[str, int, int]:
     """
     region = region.replace(",", "")
     if ":" not in region or "-" not in region:
-        raise ValueError(f"Invalid region format: '{region}'. Expected 'chr:start-end'.")
+        msg = f"Invalid region format: '{region}'. Expected 'chr:start-end'."
+        logger.error(msg)
+        raise ValueError(msg)
     chrom, coords = region.split(":", 1)
     start_str, end_str = coords.split("-", 1)
     return chrom, int(start_str), int(end_str)
@@ -110,7 +112,9 @@ def calculate_padding(
 
     # Check max sequence length
     if adjusted_sequence_length > target_length:
-        raise ValueError(f"Sequence length {adjusted_sequence_length} exceeds target length {target_length}")
+        msg = f"Sequence length {adjusted_sequence_length} exceeds target length {target_length}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     # Calculate symmetric padding
     total_pad = target_length - adjusted_sequence_length
@@ -220,7 +224,9 @@ def pad_sequence(
     elif mode == "genomic":
         # Extract flanking sequence from genome
         if genome is None or chrom is None or start is None or end is None:
-            raise ValueError("Genomic padding mode requires genome, chrom, start, and end parameters")
+            msg = "Genomic padding mode requires genome, chrom, start, and end parameters"
+            logger.error(msg)
+            raise ValueError(msg)
 
         from enhancerdesigner.utils.sequence_encoding import seq_to_indices, to_one_hot
 
@@ -264,7 +270,9 @@ def pad_sequence(
             right_padding = torch.zeros(batch_size, 0, NUM_BASES, device=device)
 
     else:
-        raise ValueError(f"Unknown padding mode: {mode}. Use 'random', 'N', or 'genomic'.")
+        msg = f"Unknown padding mode: {mode}. Use 'random', 'N', or 'genomic'."
+        logger.error(msg)
+        raise ValueError(msg)
 
     # Concatenate: [padding | design_seq | padding]  — all (B, *, 4)
     padded_seq = torch.cat([left_padding, seq, right_padding], dim=1)
@@ -355,6 +363,57 @@ def adjust_sequence_to_length(
     return new_start, new_end, left_pad, right_pad, True
 
 
+def center_pad_or_crop(indices: np.ndarray, target_length: int) -> np.ndarray:
+    """Centre-pad or centre-crop an integer-encoded sequence to *target_length*.
+
+    When padding, uses :data:`~enhancerdesigner.utils.sequence_encoding.PADDING_INDEX`.
+
+    Parameters
+    ----------
+    indices
+        1-D integer-encoded sequence (any NumPy integer dtype).
+    target_length
+        Desired output length.  Must be a positive integer.
+
+    Returns
+    -------
+    1-D ``int64`` array of length *target_length*.
+
+    Raises
+    ------
+    ValueError
+        If *indices* is not 1-D or *target_length* is not positive.
+    """
+    if indices.ndim != 1:
+        msg = f"indices must be 1-D, got {indices.ndim}-D array."
+        logger.error(msg)
+        raise ValueError(msg)
+    if target_length <= 0:
+        msg = f"target_length must be positive, got {target_length}."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
+
+    seq_len = len(indices)
+    indices = indices.astype(np.int64)
+    if seq_len == target_length:
+        return indices
+    if seq_len > target_length:
+        start = (seq_len - target_length) // 2
+        return indices[start : start + target_length]
+    pad_total = target_length - seq_len
+    pad_left = pad_total // 2
+    pad_right = pad_total - pad_left
+    return np.concatenate(
+        [
+            np.full(pad_left, PADDING_INDEX, dtype=np.int64),
+            indices,
+            np.full(pad_right, PADDING_INDEX, dtype=np.int64),
+        ]
+    )
+
+
 def validate_bin_divisibility(length: int, bin_size: int, name: str = "sequence") -> None:
     """
     Validate that a length is divisible by bin_size.
@@ -368,10 +427,12 @@ def validate_bin_divisibility(length: int, bin_size: int, name: str = "sequence"
         ValueError: If length is not divisible by bin_size
     """
     if length % bin_size != 0:
-        raise ValueError(
+        msg = (
             f"{name} length {length} is not divisible by bin_size {bin_size}. "
             f"Use calculate_padding() to adjust the design length."
         )
+        logger.error(msg)
+        raise ValueError(msg)
 
 
 def extract_sequence_signal(

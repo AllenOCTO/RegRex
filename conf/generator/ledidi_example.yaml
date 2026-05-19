@@ -38,7 +38,9 @@ ledidi_params:
   min_improvement: 1e-4
   lr: 0.1
   report_iter: 10
-  input_mask: null
+  input_mask: null         # freeze specific positions from editing; accepts:
+                           #   - a list of indices: [0, 1, 2, 500, 501]
+                           #   - ranges (inclusive): {ranges: [[0, 100], [900, 1023]]}
   initial_weights: null
   eps: 1e-4
   verbose: true

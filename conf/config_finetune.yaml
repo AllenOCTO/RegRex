@@ -24,10 +24,10 @@ matmul_precision:
   precision: medium
 
 mode: ${data.mode}
-name: finetune_${mode}
+name: ???
 
 hydra:
   job:
     chdir: false
   run:
-    dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${species_str:${data.species}}/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    dir: hydraruns/${name}

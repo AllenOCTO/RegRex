@@ -200,10 +200,14 @@ def ledidi_with_callback(
     device = kwargs.pop("device", "cuda")
 
     if not isinstance(n_repeats, int) or n_repeats <= 0:
-        raise ValueError(f"n_repeats must be a positive integer, not `{n_repeats}`")
+        msg = f"n_repeats must be a positive integer, not `{n_repeats}`"
+        logger.error(msg)
+        raise ValueError(msg)
 
     if n_samples is not None and (not isinstance(n_samples, int) or n_samples <= 0):
-        raise ValueError(f"n_samples must be a positive integer, not `{n_samples}`")
+        msg = f"n_samples must be a positive integer, not `{n_samples}`"
+        logger.error(msg)
+        raise ValueError(msg)
 
     if not isinstance(y_bar, list):
         y_bar = [y_bar]
@@ -503,9 +507,80 @@ class LedidiGenerator:
         self.output_path = Path(output_path)
         self.log_all_predictions = log_all_predictions
 
+        # Resolve range-based input_mask early so downstream code sees a plain list
+        if self.ledidi_params.get("input_mask") is not None:
+            self.ledidi_params["input_mask"] = self._resolve_input_mask(self.ledidi_params["input_mask"])
+
         logger.debug("Initialized LedidiGenerator")
         for m in self.models:
             m.eval()
+
+    def _resolve_input_mask(self, mask_cfg: Any) -> list[int]:
+        """Expand an ``input_mask`` config value into a flat sorted list of indices.
+
+        Accepted formats:
+
+        * **Plain list of ints** – returned as-is after validation.
+        * **Dict with ``ranges`` key** – each range is ``[start, end]``
+          (inclusive on both ends) and all ranges are expanded and merged.
+
+        Examples (YAML)::
+
+            # Plain list
+            input_mask: [0, 1, 2, 500, 501]
+
+            # Range-based
+            input_mask:
+              ranges: [[0, 100], [900, 1023]]
+
+        Args:
+            mask_cfg: Raw config value for ``input_mask``.
+
+        Returns:
+            Sorted, deduplicated list of integer position indices.
+
+        Raises:
+            ValueError: On invalid format or range bounds.
+        """
+        if mask_cfg is None:
+            return []
+
+        # Convert omegaconf containers to plain Python so isinstance checks work
+        if isinstance(mask_cfg, (DictConfig, ListConfig)):
+            mask_cfg = OmegaConf.to_container(mask_cfg, resolve=True)
+
+        # Dict with "ranges" key
+        if isinstance(mask_cfg, dict):
+            ranges = mask_cfg.get("ranges")
+            if ranges is None:
+                msg = f"input_mask dict must contain a 'ranges' key, got keys: {list(mask_cfg.keys())}"
+                logger.error(msg)
+                raise ValueError(msg)
+            indices: set[int] = set()
+            for r in ranges:
+                if not isinstance(r, (list, tuple)) or len(r) != 2:
+                    msg = f"Each range must be [start, end], got: {r}"
+                    logger.error(msg)
+                    raise ValueError(msg)
+                start, end = int(r[0]), int(r[1])
+                if start > end:
+                    msg = f"Range start ({start}) must be <= end ({end})"
+                    logger.error(msg)
+                    raise ValueError(msg)
+                indices.update(range(start, end + 1))
+            resolved = sorted(indices)
+            logger.info(f"Resolved input_mask ranges into {len(resolved)} frozen positions")
+            return resolved
+
+        # Plain list / tuple of ints
+        if isinstance(mask_cfg, (list, tuple)):
+            resolved = sorted({int(i) for i in mask_cfg})
+            logger.info(f"input_mask: {len(resolved)} frozen positions")
+            return resolved
+
+        msg = f"input_mask must be null, a list of indices, or a dict with 'ranges'. Got: {type(mask_cfg).__name__}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     def _prepare_target_from_names(
         self,
@@ -527,18 +602,22 @@ class LedidiGenerator:
 
         # Get model's track names
         if not hasattr(model, "target_names"):
-            raise ValueError(
+            msg = (
                 "Model does not have 'target_names' attribute. "
                 "Track name-based configuration requires models trained with lightning "
                 "or manually configured with target names."
             )
+            logger.error(msg)
+            raise ValueError(msg)
 
         all_track_names = model.target_names
         if isinstance(all_track_names, dict):
             # Multi-species model - use specified species
             species = config.get("species", "human")
             if species not in all_track_names:
-                raise ValueError(f"Species '{species}' not found in model. Available: {list(all_track_names.keys())}")
+                msg = f"Species '{species}' not found in model. Available: {list(all_track_names.keys())}"
+                logger.error(msg)
+                raise ValueError(msg)
             all_track_names = all_track_names[species]
 
         logger.info(f"Model has {len(all_track_names)} tracks")
@@ -546,9 +625,9 @@ class LedidiGenerator:
         # Get track specification
         track_targets = config.get("track_targets", {})
         if not track_targets:
-            raise ValueError(
-                "track_targets not specified in target_config. Expected dict mapping track names to target values."
-            )
+            msg = "track_targets not specified in target_config. Expected dict mapping track names to target values."
+            logger.error(msg)
+            raise ValueError(msg)
 
         # Get sparsity settings
         sparsity_mode = config.get("sparsity_mode", "ignore")
@@ -598,11 +677,15 @@ class LedidiGenerator:
 
         target_tracks = config.get("tracks")
         if target_tracks is None:
-            raise ValueError("'tracks' not specified in target_config")
+            msg = "'tracks' not specified in target_config"
+            logger.error(msg)
+            raise ValueError(msg)
 
         signals = config.get("signals")
         if signals is None:
-            raise ValueError("'signals' not specified in target_config")
+            msg = "'signals' not specified in target_config"
+            logger.error(msg)
+            raise ValueError(msg)
 
         # Convert to tensor
         y_bar = torch.tensor(signals, device=device, dtype=torch.float32).unsqueeze(0)  # [1, n_tracks]
@@ -640,10 +723,12 @@ class LedidiGenerator:
         configs = self.target_configs
 
         if len(models) != len(configs):
-            raise ValueError(
+            msg = (
                 f"Number of models ({len(models)}) must match number of target_configs ({len(configs)}). "
                 "Pass either a single target_config (shared by all models) or one per model."
             )
+            logger.error(msg)
+            raise ValueError(msg)
 
         # Move all models to device
         for i, m in enumerate(models):
@@ -671,6 +756,18 @@ class LedidiGenerator:
 
         design_length = X.shape[2]
         logger.info(f"Design sequence length: {design_length} bp")
+
+        # Validate input_mask indices against actual sequence length
+        input_mask = self.ledidi_params.get("input_mask")
+        if input_mask:
+            oob = [i for i in input_mask if i < 0 or i >= design_length]
+            if oob:
+                msg = (
+                    f"input_mask contains out-of-range indices for sequence length {design_length}. "
+                    f"Out-of-bounds indices: {oob}"
+                )
+                logger.error(msg)
+                raise ValueError(msg)
 
         # Build per-model oracles and prepare combined target
         per_model_oracles: list[DesignOracle] = []
@@ -722,10 +819,12 @@ class LedidiGenerator:
 
         # make sure y_bar is same shape as y_orig
         if y_bar.shape[1] != y_orig.shape[1]:
-            raise ValueError(
+            msg = (
                 f"Target shape {y_bar.shape} does not match oracle output shape {y_orig.shape}. "
                 f"Check track specification."
             )
+            logger.error(msg)
+            raise ValueError(msg)
 
         logger.info(f"Target predictions: {y_bar.squeeze().cpu().numpy()}")
 
@@ -912,10 +1011,12 @@ class LedidiGenerator:
         per_model_names: list[list[str]] = []
         for model, config in zip(self.models, self.target_configs, strict=True):
             if not hasattr(model, "target_names"):
-                raise ValueError(
+                msg = (
                     f"Model {model.__class__.__name__} does not have 'target_names' attribute. "
                     "All models must expose target_names for track-name resolution."
                 )
+                logger.error(msg)
+                raise ValueError(msg)
             names = model.target_names
             if isinstance(names, dict):
                 species = config.get("species", "human")
