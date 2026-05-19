@@ -13,7 +13,7 @@ All adapters:
 - Handle integer-encoded input via forward() (not one-hot)
 """
 
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 from typing import Any, cast
 
 import torch
@@ -25,12 +25,16 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-class BaseAdapter(ABC, nn.Module):
+class BaseAdapter(BaseModel):
     """
     Abstract base class for model adapters.
 
+    Inherits from :class:`~enhancerdesigner.models.base.BaseModel`, so all
+    adapters are valid :class:`BaseModel` instances.  The full BaseModel API
+    (``spec``, ``output_length_bp``, ``list_layers()``, ``predict_on_design()``,
+    etc.) is available on every concrete adapter without any extra code.
+
     All adapters wrap a pretrained model and replace its prediction head.
-    They must implement the full BaseModel interface to be drop-in replacements.
     """
 
     def __init__(self, model: BaseModel, num_tracks: int):
