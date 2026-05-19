@@ -111,17 +111,18 @@ uv run python enhancerdesigner/generate.py \
 
 ### 4) Generation (multi-model)
 
-Multi-model generation embeds model definitions under `generator.models` in a custom generator config.
-See the [generation guide](../guides/generation.md#multi-model) for the required YAML structure, then point Hydra to your config directory:
+Multi-model generation uses multiple oracle models simultaneously.
+An included example uses two DilatedCNN models from HuggingFace Hub:
 
 ```bash
 uv run python enhancerdesigner/generate.py \
-    hydra.searchpath=[file:///path/to/my/configs] \
-    generator=my_multi_model_generator \
-    data=generate/fasta \
-    data.file_path=/path/to/sequence.fa \
+    generator=ledidi_multi_model_example \
+    loss@generator.ledidi_params.input_loss=l1 \
+    loss@generator.ledidi_params.output_loss=poisson \
     name=quick_multi_model_generation
 ```
+
+See the [generation guide](../guides/generation.md#multi-model) for how to create your own multi-model configs.
 
 ## Next steps
 

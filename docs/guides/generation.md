@@ -52,56 +52,30 @@ uv run python enhancerdesigner/generate.py \
 
 ### Multi-model
 
-Create a generator config that defines `generator.models` with multiple model entries.
-In this mode, top-level `model=...` is ignored. Use `hydra.searchpath` to load your custom configs:
+Multi-model generation uses multiple oracle models simultaneously. An included example
+uses two DilatedCNN models (human and macaque Basal Ganglia) from HuggingFace Hub:
+
+```bash
+uv run python enhancerdesigner/generate.py \
+    generator=ledidi_multi_model_example \
+    loss@generator.ledidi_params.input_loss=l1 \
+    loss@generator.ledidi_params.output_loss=poisson \
+    name=multi_model_generation
+```
+
+In this mode, top-level `model=...` is ignored — models are defined in the generator config
+under `models:`. See `conf/generator/ledidi_multi_model_example.yaml` for the full structure.
+
+To create your own multi-model config, define a `models` list and a matching `target_configs` list
+(one entry per model). Models can be loaded from HuggingFace Hub via `load_model`, or instantiated
+directly from architecture-specific classes. For custom configs, use `hydra.searchpath`:
 
 ```bash
 uv run python enhancerdesigner/generate.py \
     hydra.searchpath=[file:///path/to/my/configs] \
     generator=my_multi_model_generator \
-    data=generate/fasta \
-    data.file_path=/path/to/sequence.fa \
     loss@generator.ledidi_params.output_loss=mse \
-    name=multi_model_generation
-```
-
-A multi-model generator config must define a `models` list and a matching `target_configs` list:
-
-```yaml
-# my_multi_model_generator.yaml
-_target_: enhancerdesigner.generating.generator.LedidiGenerator
-models:
-  - _target_: enhancerdesigner.models.enformer.EnformerWrapper.from_pretrained
-    model_name: EleutherAI/enformer-official-rough
-    targets_dir: null
-    input_length: 196608
-    bin_size: 128
-    output_bins: 896
-  - _target_: enhancerdesigner.models.borzoi.BorzoiWrapper.from_pretrained
-    model_name: johahi/borzoi-replicate-0
-    targets_dir: null
-    input_length: 524288
-    bin_size: 32
-    output_bins: 16384
-target_configs:
-  - track_targets:
-      "DNASE_HepG2__ENCFF577SOF": 4.0
-    sparsity_mode: "ignore"
-    fuzzy_match: false
-    species: "human"
-    reduce: "mean"
-    padding_mode: "random"
-  - track_targets:
-      "DNASE_HepG2__ENCFF577SOF": 4.0
-    sparsity_mode: "ignore"
-    fuzzy_match: false
-    species: "human"
-    reduce: "mean"
-    padding_mode: "random"
-ledidi_params:
-  input_loss: ???
-  output_loss: ???
-  # ... (same structure as ledidi_example.yaml)
+    name=custom_multi_model
 ```
 
 For single-model configs, see `conf/generator/ledidi_example.yaml`.
