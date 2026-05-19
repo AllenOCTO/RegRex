@@ -47,31 +47,23 @@ beaker session create --gpus N_GPUS --workspace ai1/nautilex-ed --image beaker:/
 
 ### Running experiments
 
-Use the provided `example_experiment.yaml` as a starting point:
+We use [`beaker-py`](https://github.com/allenai/beaker-py) to submit experiments programmatically.
+Install it with:
 
 ```bash
-beaker experiment create --workspace ai1/nautilex-ed -f example_experiment.yaml
+uv sync --group beaker
 ```
 
-The experiment config uses `ed-experiment`, which has the repo pre-cloned at `/work/enhancer-designer`. To update to a specific branch at runtime, uncomment and edit the following section of the config:
+Then adapt `submit_experiment.py` to your experiment:
 
-```yaml
-tasks:
-  - name: testing_generation
-    # ...
-    command: [bash, -c]
-    arguments:
-      - |
-      # ...
-      # If you want to use specific branch or version of the code, you can uncomment and modify the following lines:
-      echo -e "\n=== Package Installation ==="
-      git fetch origin
-      # change the branch name as needed
-      git checkout -B refactor/finetune origin/refactor/finetune
-      uv sync
+```bash
+python beaker/submit_experiment.py
 ```
 
-See `example_experiment.yaml` for the full configuration including GPU setup, secrets, and the experiment script.
+See `submit_experiment.py` for the full example including GPU setup, secrets, and how to
+build multi-run sweeps. The script uses `ed-experiment`, which has the repo pre-cloned at
+`/work/enhancer-designer`. To update to a specific branch at runtime, edit the setup script
+in `submit_experiment.py`.
 
 ## Building your own images
 
@@ -122,8 +114,8 @@ beaker image create --name ed-experiment ed-experiment:cuda12.8-dev-ubuntu22.04-
 
 ## Verifying your setup
 
-Submit the `example_experiment.yaml` experiment and check that it runs successfully with GPU support.
+Submit a test experiment using the Python script:
 
 ```bash
-beaker experiment create example_experiment.yaml --workspace <WORKSPACE_NAME>
+python beaker/submit_experiment.py
 ```
