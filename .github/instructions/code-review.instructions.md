@@ -21,19 +21,26 @@ excludeAgent: "cloud-agent"
   learning rates written as literals instead of coming from Hydra config or model properties.
 - **Checkpoint compatibility**: Changes to model `forward()` signatures, state dict keys,
   or Lightning module `__init__` params without updating checkpoint versioning.
+- **Backwards compatibility not flagged**: Any breaking change must be explicitly noted.
+  If it fixes a bug, that’s fine — but state it. Don’t silently preserve broken behavior.
 
 ## Code quality (flag these)
 
 - **`print()` instead of logger**: All output must use
   `from enhancerdesigner.utils.logger import setup_logger; logger = setup_logger(__name__)`.
   No `print()` anywhere in production code.
+- **Raising without `logger.error()`**: Before raising an exception, call `logger.error()`
+  with context. This includes source location in the logs and makes debugging easier.
 - **Broad exception handling**: `except Exception` or bare `except:` without re-raising.
   Exceptions must be specific and include context (expected vs actual values).
 - **Missing tests for new logic**: Every new function or method needs at least one test.
   Bug fixes need a regression test.
+- **Tests longer than needed**: Tests should test behavior, not implementation.
+  No unnecessary setup, assertions, or comments that restate the obvious.
 - **Missing type hints on public functions**: All public function signatures should have
   parameter and return type annotations.
 - **Missing docstring on public functions/classes**: Google-style docstrings required.
+- **Comments that restate the code**: Comments explain *why*, not *what*. Flag noise.
 - **Magic numbers**: Any numeric literal that should be a named constant or config value.
 - **Using `torch.testing.assert_equal` instead of `assert_close`**: Floating point tensor
   comparisons should use `torch.testing.assert_close()`.

@@ -38,6 +38,7 @@ logger = setup_logger(__name__)
 - `logger.warning()` for recoverable issues
 - `logger.debug()` for temporary diagnostics (remove before merge)
 - Never use `print()` — it bypasses structured logging
+- Always call `logger.error()` before raising — includes source location in logs
 
 ## W&B metric key format
 
@@ -60,25 +61,12 @@ Never use single underscores or dots as group separators.
 6. **Missing tests** — every new function or bug fix requires tests
 7. **Editing `.ipynb` files** — tutorials are percent-format `.py` scripts; notebooks are generated
 8. **Silent reshaping** — explain why a reshape is correct; assert shape invariants
+9. **Comments restating the code** — comments explain *why*, not *what*; remove noise
+10. **Raising without `logger.error()`** — always log before raising for readable tracebacks
 
 ## Test patterns
 
-```python
-import torch
-from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX, N_INDEX
-
-class TestMyFunction:
-    def test_output_shape(self):
-        x = torch.randint(0, 4, (2, 128))
-        result = my_function(x)
-        assert result.shape == (2, 128, 4)
-
-    def test_padding_handling(self):
-        x = torch.full((1, 10), PADDING_INDEX)
-        result = my_function(x)
-        torch.testing.assert_close(result, expected)
-```
-
+- Keep tests short and focused — test behavior, not implementation
 - Use `torch.testing.assert_close()` for tensor comparisons
 - Use synthetic data; avoid excessive mocking
 - Mark slow tests: `@pytest.mark.slow`
@@ -94,11 +82,17 @@ All models must implement:
 
 ## Error handling
 
+- Always call `logger.error(msg)` before raising — it includes source location in logs
 - Raise with context: expected vs actual values
 - No silent fallbacks or degradation without documentation
 - Validate at system boundaries (data loading, config parsing), not deep in logic
 
 <!-- content below this line is not read by Copilot code review -->
+
+```python
+logger.error("Expected shape (B, %d, %d), got %s", expected_bins, expected_tracks, tensor.shape)
+raise ValueError(f"Expected shape (B, {expected_bins}, {expected_tracks}), got {tensor.shape}")
+```
 
 ## Hydra configuration patterns
 
