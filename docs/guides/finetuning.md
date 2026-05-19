@@ -133,7 +133,7 @@ Alternatively, edit the YAML config directly to use `freeze_groups` without any 
 | Model init | Random weights | Pretrained from HuggingFace |
 | Default LR | `1e-4` | `1e-4` |
 | Layer freezing | No | Yes (configurable) |
-| DilatedCNN support | Yes | No |
+| DilatedCNN support | Yes | Yes |
 
 ## Outputs
 
