@@ -91,6 +91,7 @@ class BaseLightningModule(L.LightningModule):
                 "loss_fn_config",
                 "train_metrics_config",
                 "val_metrics_config",
+                "finetuning_config",
                 "species",
                 "target_names",
             ]
@@ -104,6 +105,7 @@ class BaseLightningModule(L.LightningModule):
                 "loss_fn_config": _to_plain(loss_fn_config),
                 "train_metrics_config": _to_plain(train_metrics_config),
                 "val_metrics_config": _to_plain(val_metrics_config),
+                "finetuning_config": _to_plain(finetuning_config),
                 "species": [species] if isinstance(species, str) else list(_to_plain(species)),
                 "target_names": _to_plain(target_names),
             }
