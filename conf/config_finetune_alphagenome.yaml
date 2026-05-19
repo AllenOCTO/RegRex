@@ -1,5 +1,5 @@
 defaults:
-  - data: L1_and_L2_5_alphagenome
+  - data: single_species_alphagenome
   - metrics: enformer
   - logger: wandb
   - trainer: default
