@@ -6,10 +6,8 @@ Finetunes pretrained Enformer models on new datasets using HeadAdapterWrapper.
 
 import hydra
 import lightning as L
-
 from dotenv import load_dotenv
-from omegaconf import DictConfig, ListConfig, OmegaConf
-
+from omegaconf import DictConfig, OmegaConf
 
 from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
 from enhancerdesigner.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
