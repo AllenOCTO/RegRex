@@ -1,5 +1,4 @@
-# Load Enformer from Lightning checkpoint
+# Load DilatedCNN from Lightning checkpoint
 _target_: enhancerdesigner.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint
-# checkpoint_path: /data/kasia/models/brain/enformer/BG_Enformer/human/2026-02-02/21-53-52/checkpoints/epoch=12-val_lossval/loss=0.21.ckpt
-checkpoint_path: /data/kasia/models/brain/crested/human_BG_20260204_finetune_epoch_12_pytorch.ckpt
+checkpoint_path: ???
 map_location: null  # Optional: 'cpu', 'cuda', etc.

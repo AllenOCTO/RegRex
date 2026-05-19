@@ -1,4 +1,4 @@
 defaults:
-  - preprocess: overlap
+  - preprocess: toy_single_species
   - override hydra/job_logging: custom # log hydra to a file, keep pretty logging in console
   - _self_
