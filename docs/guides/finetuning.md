@@ -102,6 +102,30 @@ uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenom
     name=finetuned_alphagenome_partial
 ```
 
+## Switching between `unfreeze_groups` and `freeze_groups`
+
+The default configs use `unfreeze_groups` (freeze everything except listed groups). To use `freeze_groups` instead (keep everything trainable except listed groups), you must remove the existing key with `~` and add the new one with `+`:
+
+```bash
+# Freeze only the conv_tower; everything else (transformer + head) stays trainable
+uv run python enhancerdesigner/train.py --config-name config_finetune \
+    '~finetuning.freezing.unfreeze_groups' \
+    '+finetuning.freezing.freeze_groups=[conv_tower]' \
+    data=single_species data.zarr_root=/path/to/data.zarr \
+    name=enformer_freeze_conv
+```
+
+This is necessary because Hydra's struct mode does not allow adding undeclared keys without `+`, and having both `freeze_groups` and `unfreeze_groups` present raises an error. Available groups per model:
+
+| Model | Groups |
+|-------|--------|
+| Enformer | `backbone`, `conv_tower`, `transformer`, `head` |
+| Borzoi | `backbone`, `conv_tower`, `transformer`, `head` |
+| AlphaGenome | `backbone`, `encoder`, `transformer`, `embedders`, `head` |
+| DilatedCNN | `backbone`, `conv_blocks`, `head` |
+
+Alternatively, edit the YAML config directly to use `freeze_groups` without any CLI gymnastics.
+
 ## Differences from training from scratch
 
 | Aspect | `config_train` | `config_finetune_*` |
