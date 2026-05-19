@@ -37,7 +37,7 @@ target_configs:
       "Endo": 0.0           # minimize in macaque model
     sparsity_mode: "ignore"
     fuzzy_match: false
-    species: "human"  # macaque models use "human" species key (single-species training)
+    species: "macaque"
     reduce: "mean"
     padding_mode: "random"
 
