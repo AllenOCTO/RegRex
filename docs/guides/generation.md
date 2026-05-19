@@ -52,21 +52,21 @@ uv run python enhancerdesigner/generate.py \
 
 ### Multi-model
 
-Use a generator config that defines `generator.models` (for example `ledidi_brain_multi-model`).
-In this mode, top-level `model=...` is ignored.
+Create a generator config that defines `generator.models` with multiple model entries.
+In this mode, top-level `model=...` is ignored. Use `hydra.searchpath` to load your custom configs:
 
 ```bash
 uv run python enhancerdesigner/generate.py \
-    generator=ledidi_brain_multi-model \
+    hydra.searchpath=[file:///path/to/my/configs] \
+    generator=my_multi_model_generator \
     data=generate/fasta \
     data.file_path=/path/to/sequence.fa \
-    '++generator.models.0.checkpoint_path=/path/to/model_a.ckpt' \
-    '++generator.models.1.checkpoint_path=/path/to/model_b.ckpt' \
     loss@generator.ledidi_params.output_loss=mse \
     name=multi_model_generation
 ```
 
-For per-model targets, edit `generator.target_configs` in the selected generator config.
+See `conf/generator/ledidi_example.yaml` as a template for creating multi-model generator configs.
+For per-model targets, define `generator.target_configs` in your custom generator config.
 
 ## Target tracks
 

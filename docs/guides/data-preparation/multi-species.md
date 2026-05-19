@@ -383,7 +383,7 @@ split/
 
 ### 7. Configure the `datamodule`
 
-Create a data module configuration file at `conf/data/multi_species.yaml`:
+Create a data module configuration file (e.g., in your own config directory):
 
 ```yaml
 _target_: enhancerdesigner.data.lightning_datamodule.EnformerDataModule

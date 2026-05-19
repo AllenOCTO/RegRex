@@ -37,7 +37,7 @@ Switch entire config sections using group overrides:
 uv run python enhancerdesigner/train.py model=dilated_cnn
 
 # Switch dataset
-uv run python enhancerdesigner/train.py data=multi_species
+uv run python enhancerdesigner/train.py data=single_species_toy
 
 # Switch scheduler
 uv run python enhancerdesigner/train.py scheduler=linear_warmup_linear_decay
