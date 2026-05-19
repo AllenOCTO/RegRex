@@ -319,7 +319,7 @@ class BorzoiWrapper(BaseModel):
         input_length: int = BORZOI_DEFAULT_INPUT_LENGTH,
         bin_size: int = BORZOI_DEFAULT_BIN_SIZE,
         output_bins: int = BORZOI_DEFAULT_OUTPUT_BINS,
-        **kwargs,
+        token: str | None = None,
     ):
         """
         Load pretrained Borzoi model with target names from HuggingFace.
@@ -346,7 +346,7 @@ class BorzoiWrapper(BaseModel):
             logger.debug(f"Ignoring unused kwargs for Borzoi: {list(kwargs.keys())}")
         # Load pretrained Borzoi
         logger.info(f"Loading pretrained Borzoi model: {model_name}")
-        borzoi_model = Borzoi.from_pretrained(model_name)
+        borzoi_model = Borzoi.from_pretrained(model_name, token=token)
         borzoi_model.eval()
 
         # Determine targets directory

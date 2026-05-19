@@ -108,6 +108,7 @@ nav:
       - Finetuning: guides/finetuning.md
       - Inference: guides/inference.md
       - Generation: guides/generation.md
+      - HuggingFace Hub: guides/huggingface-hub.md
       - Sequence Containers: guides/sequence-containers.md
       - Data Preparation:
           - Overview: guides/data-preparation/overview.md

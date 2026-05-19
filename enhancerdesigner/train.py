@@ -25,6 +25,7 @@ To finetune a pretrained model::
 
 import hydra
 import lightning as L
+from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
@@ -38,7 +39,7 @@ logger = setup_logger(__name__)
 @hydra.main(version_base=None, config_path="../conf", config_name="config_train")
 def main(cfg: DictConfig):
     """Main entry point for training and finetuning."""
-
+    load_dotenv()
     is_finetuning = cfg.get("finetuning") is not None
 
     hydra_cfg = HydraConfig.get()
