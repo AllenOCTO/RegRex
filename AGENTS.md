@@ -96,7 +96,7 @@ tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 ### Testing
 
 * Every function addition or modification must include unit tests.
-* Tests should be concise — test the behavior, not the implementation. No unnecessary setup or assertions.
+* Tests should be concise — verify inputs/outputs, not internal mechanics. If a refactor doesn't change the API, tests shouldn't break.
 * Use synthetic data when possible. Avoid excessive mocking.
 * Bug fixes require a regression test that fails before the fix and passes after.
 * Use `torch.testing.assert_close()` for tensor comparisons.
@@ -124,6 +124,8 @@ tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 * `indices_to_onehot()` is the canonical one-hot conversion — do not reimplement or use alternative approaches.
 * Zarr datasets use async I/O — be careful with thread safety when writing custom data loaders.
 * **Backwards compatibility**: Flag it explicitly in PRs. If something was broken before, fixing it is more important than keeping backwards compat. If compatible by design, state that briefly.
+* **Graph-breaking ops in training/forward paths**: `.item()`, `.numpy()`, `.cpu()` in forward or training-step code silently breaks autograd or kills performance. Keep these to logging/callbacks only.
+* **Config backwards compat**: New config parameters must have defaults so existing YAML files continue to work without modification.
 
 ## How to run
 

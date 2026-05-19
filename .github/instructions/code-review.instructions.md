@@ -22,7 +22,9 @@ excludeAgent: "cloud-agent"
 - **Checkpoint compatibility**: Changes to model `forward()` signatures, state dict keys,
   or Lightning module `__init__` params without updating checkpoint versioning.
 - **Backwards compatibility not flagged**: Any breaking change must be explicitly noted.
-  If it fixes a bug, that’s fine — but state it. Don’t silently preserve broken behavior.
+  If it fixes a bug, that’s fine — but state it. Don’t silently preserve broken behavior.- **Graph-breaking ops in forward/training paths**: `.item()`, `.numpy()`, `.cpu()` in
+  `forward()`, `forward_onehot()`, or `training_step()` silently breaks autograd or
+  tanks performance. These belong in logging/callbacks only.
 
 ## Code quality (flag these)
 
