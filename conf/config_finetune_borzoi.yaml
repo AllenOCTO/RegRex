@@ -48,7 +48,10 @@ finetuning:
   freezing:
     unfreeze_groups: [head]  # Keep only the new head trainable, freeze everything else
     # For more control, use freeze_groups instead:
-    #   - Borzoi: freeze_groups: [conv_tower, transformer]
+    #   - Enformer:    freeze_groups: [backbone, conv_tower]
+    #   - Borzoi:      freeze_groups: [conv_tower, transformer]
+    #   - AlphaGenome: freeze_groups: [encoder, transformer]   (see config_finetune_alphagenome.yaml)
+    #   - DilatedCNN:  freeze_groups: [backbone]               (see config_finetune_dilated_cnn.yaml)
     # To partially unfreeze the transformer:
     #   unfreeze_groups: [head, transformer]
 
