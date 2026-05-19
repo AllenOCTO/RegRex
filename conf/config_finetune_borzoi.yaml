@@ -1,5 +1,5 @@
 defaults:
-  - data: L1_and_L2_5_borzoi
+  - data: single_species_borzoi
   - metrics: enformer  # Multi-bin metrics (same for Borzoi and Enformer)
   - logger: wandb
   - trainer: default
