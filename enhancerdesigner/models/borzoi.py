@@ -320,6 +320,7 @@ class BorzoiWrapper(BaseModel):
         bin_size: int = BORZOI_DEFAULT_BIN_SIZE,
         output_bins: int = BORZOI_DEFAULT_OUTPUT_BINS,
         token: str | None = None,
+        **kwargs,
     ):
         """
         Load pretrained Borzoi model with target names from HuggingFace.
