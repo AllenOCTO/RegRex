@@ -112,7 +112,7 @@ uv run python enhancerdesigner/generate.py \
 ### 4) Generation (multi-model)
 
 Multi-model generation embeds model definitions under `generator.models` in a custom generator config.
-Create your own generator config (see `conf/generator/ledidi_example.yaml` as a template) and point Hydra to it:
+See the [generation guide](../guides/generation.md#multi-model) for the required YAML structure, then point Hydra to your config directory:
 
 ```bash
 uv run python enhancerdesigner/generate.py \

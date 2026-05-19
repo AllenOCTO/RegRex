@@ -65,8 +65,46 @@ uv run python enhancerdesigner/generate.py \
     name=multi_model_generation
 ```
 
-See `conf/generator/ledidi_example.yaml` as a template for creating multi-model generator configs.
-For per-model targets, define `generator.target_configs` in your custom generator config.
+A multi-model generator config must define a `models` list and a matching `target_configs` list:
+
+```yaml
+# my_multi_model_generator.yaml
+_target_: enhancerdesigner.generating.generator.LedidiGenerator
+models:
+  - _target_: enhancerdesigner.models.enformer.EnformerWrapper.from_pretrained
+    model_name: EleutherAI/enformer-official-rough
+    targets_dir: null
+    input_length: 196608
+    bin_size: 128
+    output_bins: 896
+  - _target_: enhancerdesigner.models.borzoi.BorzoiWrapper.from_pretrained
+    model_name: johahi/borzoi-replicate-0
+    targets_dir: null
+    input_length: 524288
+    bin_size: 32
+    output_bins: 16384
+target_configs:
+  - track_targets:
+      "DNASE_HepG2__ENCFF577SOF": 4.0
+    sparsity_mode: "ignore"
+    fuzzy_match: false
+    species: "human"
+    reduce: "mean"
+    padding_mode: "random"
+  - track_targets:
+      "DNASE_HepG2__ENCFF577SOF": 4.0
+    sparsity_mode: "ignore"
+    fuzzy_match: false
+    species: "human"
+    reduce: "mean"
+    padding_mode: "random"
+ledidi_params:
+  input_loss: ???
+  output_loss: ???
+  # ... (same structure as ledidi_example.yaml)
+```
+
+For single-model configs, see `conf/generator/ledidi_example.yaml`.
 
 ## Target tracks
 
