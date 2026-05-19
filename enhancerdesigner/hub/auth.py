@@ -3,6 +3,8 @@
 import logging
 import os
 
+from dotenv import load_dotenv
+
 logger = logging.getLogger(__name__)
 
 
@@ -15,8 +17,7 @@ def get_hf_token(token: str | None = None, *, required: bool = False) -> str | N
 
     Resolution order:
     1. Explicit ``token`` argument
-    2. ``HF_TOKEN`` environment variable (includes values loaded from ``.env``
-       by ``load_dotenv()`` in entry points)
+    2. ``HF_TOKEN`` environment variable (includes ``.env`` file)
     3. ``None`` (anonymous access)
 
     Parameters
@@ -39,6 +40,9 @@ def get_hf_token(token: str | None = None, *, required: bool = False) -> str | N
     if token:
         logger.debug("Using explicitly provided HF token")
         return token
+
+    # Load .env so HF_TOKEN is available regardless of entry point
+    load_dotenv()
 
     env_token = os.environ.get("HF_TOKEN")
     if env_token:

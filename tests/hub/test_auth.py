@@ -27,16 +27,17 @@ class TestGetHfToken:
 
     def test_returns_none_when_no_token_available(self):
         with patch.dict(os.environ, {}, clear=True):
-            # Ensure HF_TOKEN is not set
             os.environ.pop("HF_TOKEN", None)
-            result = get_hf_token(None)
-            assert result is None
+            with patch("enhancerdesigner.hub.auth.load_dotenv"):
+                result = get_hf_token(None)
+                assert result is None
 
     def test_required_raises_when_no_token(self):
         with patch.dict(os.environ, {}, clear=True):
             os.environ.pop("HF_TOKEN", None)
-            with pytest.raises(AuthenticationError, match="HuggingFace token is required"):
-                get_hf_token(None, required=True)
+            with patch("enhancerdesigner.hub.auth.load_dotenv"):
+                with pytest.raises(AuthenticationError, match="HuggingFace token is required"):
+                    get_hf_token(None, required=True)
 
     def test_required_does_not_raise_with_explicit_token(self):
         result = get_hf_token("my-token", required=True)
@@ -48,9 +49,10 @@ class TestGetHfToken:
             assert result == "env-token"
 
     def test_empty_string_token_treated_as_no_token(self):
-        result = get_hf_token("")
-        # Empty string is falsy, should fall through to env
-        assert result is None or result == ""
+        with patch("enhancerdesigner.hub.auth.load_dotenv"):
+            result = get_hf_token("")
+            # Empty string is falsy, should fall through to env
+            assert result is None or result == ""
 
     def test_env_empty_string_treated_as_no_token(self):
         with patch.dict(os.environ, {"HF_TOKEN": ""}):
