@@ -1,0 +1,103 @@
+# HuggingFace Hub
+
+Load private models and push trained checkpoints to [HuggingFace Hub](https://huggingface.co/).
+
+## Authentication
+
+Set your token in the `.env` file (copied from the `dotenv` template):
+
+```bash
+HF_TOKEN=hf_your_token_here
+```
+
+Token resolution order: explicit argument → `HF_TOKEN` env var → `.env` file → anonymous.
+
+!!! warning
+    Never commit tokens to version control. The `.env` file is gitignored.
+
+## Loading models
+
+### From the registry
+
+```python
+from enhancerdesigner.models import load_model
+
+# Public model (no token needed)
+model = load_model("enformer-pretrained")
+
+# Private model in registry (token resolved automatically)
+model = load_model("BG-human-enformer", hf_token="hf_...")
+```
+
+### Directly from a HuggingFace repo
+
+Models not in the registry can be loaded by passing the full repo ID:
+
+```python
+model = load_model("AllenInstitute/BG-human")
+```
+
+This will:
+
+1. Download the `.ckpt` file from the repo
+2. Auto-detect the architecture from checkpoint metadata
+3. Load the model in eval mode
+
+For private repos, ensure `HF_TOKEN` is set or pass `hf_token=` explicitly.
+
+## Pushing models
+
+### Python API
+
+```python
+from enhancerdesigner.hub import push_to_hub
+
+url = push_to_hub(
+    "outputs/checkpoints/best.ckpt",
+    repo_id="AllenInstitute/my-new-model",
+    private=True,
+    description="Dilated CNN trained on human brain enhancers",
+    tags=["brain", "enhancer"],
+)
+```
+
+### CLI
+
+```bash
+python scripts/push_model_to_hub.py path/to/checkpoint.ckpt \
+    --repo AllenInstitute/my-model \
+    --private \
+    --description "Model description"
+```
+
+### Auto-push callback
+
+Add the HuggingFace callback to your training config to automatically push the
+best checkpoint at the end of training:
+
+```yaml
+# In your training config or via Hydra override
+callbacks:
+  huggingface:
+    _target_: enhancerdesigner.training.callbacks.HuggingFaceHubCallback
+    repo_id: "AllenInstitute/my-model"
+    private: true
+```
+
+Or via command line:
+
+```bash
+uv run python enhancerdesigner/train.py \
+    +callbacks=huggingface \
+    callbacks.huggingface.repo_id="AllenInstitute/my-model"
+```
+
+## Model cards
+
+When pushing, a model card (`README.md`) is auto-generated from checkpoint
+metadata including:
+
+- Architecture (auto-detected from `model_config._target_`)
+- Species
+- Number and names of target tracks
+- Usage example

@@ -320,6 +320,7 @@ class EnformerWrapper(BaseModel):
         input_length: int = ENFORMER_DEFAULT_INPUT_LENGTH,
         bin_size: int = ENFORMER_DEFAULT_BIN_SIZE,
         output_bins: int = ENFORMER_DEFAULT_OUTPUT_BINS,
+        token: str | None = None,
     ) -> "EnformerWrapper":
         """
         Load pretrained Enformer model with target names from HuggingFace.
@@ -345,7 +346,7 @@ class EnformerWrapper(BaseModel):
 
         # Load pretrained Enformer
         logger.info(f"Loading pretrained Enformer model: {model_name}")
-        enformer_model = enformer_from_pretrained(model_name, use_tf_gamma=use_tf_gamma)
+        enformer_model = enformer_from_pretrained(model_name, use_tf_gamma=use_tf_gamma, token=token)
         enformer_model.eval()
 
         # Determine targets directory

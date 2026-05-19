@@ -6,6 +6,7 @@ Finetunes pretrained Enformer models on new datasets using HeadAdapterWrapper.
 
 import hydra
 import lightning as L
+from dotenv import load_dotenv
 from omegaconf import DictConfig, OmegaConf
 
 from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
@@ -18,6 +19,7 @@ logger = setup_logger(__name__)
 @hydra.main(version_base=None, config_path="../conf", config_name="config_finetune")
 def main(cfg: DictConfig):
     """Main finetuning function."""
+    load_dotenv()
 
     # Print config for debugging
     logger.info("Configuration:")
