@@ -45,8 +45,9 @@ def predict(self, sequences: torch.Tensor, track_indices: list[int] | None = Non
 ```
 
 - Document tensor shapes in Args with dimension semantics (B, L, C)
-- Document what exceptions are raised and when
 - Keep descriptions concise — one sentence if possible
+- Args/Returns only when non-obvious from type hints
+- Comments explain *why*, not *what* — remove comments that restate the code
 
 ## Test patterns
 
@@ -59,8 +60,6 @@ from enhancerdesigner.utils.sequence_encoding import (
 )
 
 class TestMyFunction:
-    """Tests for my_function covering shape, edge cases, and correctness."""
-
     @pytest.fixture()
     def sample_input(self) -> torch.Tensor:
         return torch.randint(0, 4, (2, 128))
@@ -73,21 +72,14 @@ class TestMyFunction:
         x = torch.full((1, 10), PADDING_INDEX)
         result = indices_to_onehot(x)
         torch.testing.assert_close(result, torch.full((1, 10, 4), 0.25))
-
-    @pytest.mark.slow
-    def test_large_batch(self) -> None:
-        x = torch.randint(0, 4, (256, 196_608))
-        result = my_function(x)
-        assert result.shape[0] == 256
 ```
 
+- **Keep tests short.** Test behavior, not implementation. No unnecessary setup or assertions.
 - Use synthetic data — never depend on external files for unit tests
 - Use `torch.testing.assert_close()` for floating-point tensor comparisons
-- Use `pytest.approx()` for scalar float comparisons
 - Minimal mocking — test real behavior where possible
 - Mark expensive tests: `@pytest.mark.slow`
 - Mark tests needing external resources: `@pytest.mark.integration`
-- Fixture scope: prefer function-scoped (default) unless setup is very expensive
 
 ## Ruff rules enforced (not auto-fixable ones to watch for)
 
@@ -119,8 +111,9 @@ logger = setup_logger(__name__)
 # Correct
 logger.info("Training started with %d tracks", num_tracks)
 
-# Wrong
-print(f"Training started with {num_tracks} tracks")
+# Before raising, always log for readable tracebacks
+logger.error("Expected %d tracks, got %d", expected, actual)
+raise ValueError(f"Expected {expected} tracks, got {actual}")
 ```
 
 ### Config — no magic numbers
