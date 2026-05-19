@@ -18,6 +18,7 @@ def push_to_hub(
     description: str | None = None,
     tags: list[str] | None = None,
     metrics: dict[str, float] | None = None,
+    wandb_run_dir: str | Path | None = None,
     create_model_card: bool = True,
 ) -> str:
     """Upload a Lightning checkpoint to HuggingFace Hub.
@@ -41,7 +42,11 @@ def push_to_hub(
     tags : list of str or None
         Additional tags for the model card.
     metrics : dict of str to float or None
-        Training/validation metrics to include in the model card.
+        Training/validation metrics to include in the model card. If None,
+        attempts to auto-discover from W&B summary relative to the checkpoint.
+    wandb_run_dir : str or Path or None
+        Explicit path to a W&B run directory for metrics discovery.
+        Only used if ``metrics`` is None.
     create_model_card : bool
         Whether to generate and upload a model card.
 
@@ -85,13 +90,20 @@ def push_to_hub(
 
     # Generate and upload model card
     if create_model_card:
+        # Auto-discover metrics from W&B if not explicitly provided
+        resolved_metrics = metrics
+        if resolved_metrics is None:
+            from enhancerdesigner.hub.metrics import load_metrics_from_wandb
+
+            resolved_metrics = load_metrics_from_wandb(checkpoint_path, wandb_run_dir=wandb_run_dir)
+
         logger.info("Generating model card")
         card_content = generate_model_card(
             checkpoint_path,
             repo_id,
             description=description,
             tags=tags,
-            metrics=metrics,
+            metrics=resolved_metrics,
         )
         api.upload_file(
             path_or_fileobj=card_content.encode("utf-8"),

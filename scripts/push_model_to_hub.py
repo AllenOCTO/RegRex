@@ -36,8 +36,14 @@ def main() -> None:
     parser.add_argument(
         "--private",
         action="store_true",
+        default=True,
+        help="Create a private repository (default: True)",
+    )
+    parser.add_argument(
+        "--public",
+        action="store_true",
         default=False,
-        help="Create a private repository",
+        help="Create a public repository",
     )
     parser.add_argument(
         "--description",
@@ -58,15 +64,22 @@ def main() -> None:
         default=False,
         help="Skip model card generation",
     )
+    parser.add_argument(
+        "--wandb-run-dir",
+        type=str,
+        default=None,
+        help="Path to W&B run directory for metrics (auto-discovered if not set)",
+    )
 
     args = parser.parse_args()
 
     url = push_to_hub(
         checkpoint_path=args.checkpoint,
         repo_id=args.repo,
-        private=args.private,
+        private=not args.public,
         description=args.description,
         tags=args.tags,
+        wandb_run_dir=args.wandb_run_dir,
         create_model_card=not args.no_model_card,
     )
 

@@ -145,12 +145,28 @@ class TestGenerateModelCard:
         assert "**Number of tracks:** 0" in card
 
     def test_includes_metrics_table(self, checkpoint_path):
-        metrics = {"train__loss": 0.12345678, "eval__loss": 0.2345, "eval__corr__mean": 0.876}
+        metrics = {"train/loss_epoch": 0.12345678, "val/loss": 0.2345, "epoch": 67}
         card = generate_model_card(checkpoint_path, "org/my-model", metrics=metrics)
         assert "## Metrics" in card
         assert "| Metric | Value |" in card
-        assert "| eval__corr__mean | 0.8760 |" in card
-        assert "| train__loss | 0.1235 |" in card
+        assert "| train/loss_epoch | 0.1235 |" in card
+        assert "| val/loss | 0.2345 |" in card
+
+    def test_per_track_metrics_in_details_block(self, checkpoint_path):
+        metrics = {
+            "train/loss_epoch": 0.18,
+            "train/corr/Astrocyte": 0.80,
+            "val/corr/Astrocyte": 0.67,
+        }
+        card = generate_model_card(checkpoint_path, "org/my-model", metrics=metrics)
+        assert "## Metrics" in card
+        assert "<details>" in card
+        assert "<summary>Per-track metrics</summary>" in card
+        assert "| train/corr/Astrocyte | 0.8000 |" in card
+        assert "| val/corr/Astrocyte | 0.6700 |" in card
+        assert "</details>" in card
+        # Aggregate should NOT be in details block
+        assert "| train/loss_epoch | 0.1800 |" in card
 
     def test_no_metrics_section_when_none(self, checkpoint_path):
         card = generate_model_card(checkpoint_path, "org/my-model", metrics=None)
@@ -161,3 +177,12 @@ class TestGenerateModelCard:
         card = generate_model_card(checkpoint_path, "org/my-model", metrics=metrics)
         assert "| epoch | 10 |" in card
         assert "| step | 5000 |" in card
+
+    def test_only_per_track_metrics_no_aggregate_header(self, checkpoint_path):
+        metrics = {
+            "train/corr/track_a": 0.9,
+            "val/corr/track_a": 0.7,
+        }
+        card = generate_model_card(checkpoint_path, "org/my-model", metrics=metrics)
+        assert "## Metrics" not in card
+        assert "<details>" in card

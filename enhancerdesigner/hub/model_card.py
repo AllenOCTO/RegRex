@@ -88,16 +88,36 @@ def generate_model_card(
         lines.append("")
 
     if metrics:
-        lines.append("## Metrics")
-        lines.append("")
-        lines.append("| Metric | Value |")
-        lines.append("|--------|-------|")
-        for key, value in sorted(metrics.items()):
-            if isinstance(value, float):
-                lines.append(f"| {key} | {value:.4f} |")
-            else:
-                lines.append(f"| {key} | {value} |")
-        lines.append("")
+        from enhancerdesigner.hub.metrics import classify_metrics
+
+        aggregate, per_track = classify_metrics(metrics)
+
+        if aggregate:
+            lines.append("## Metrics")
+            lines.append("")
+            lines.append("| Metric | Value |")
+            lines.append("|--------|-------|")
+            for key, value in sorted(aggregate.items()):
+                if isinstance(value, float):
+                    lines.append(f"| {key} | {value:.4f} |")
+                else:
+                    lines.append(f"| {key} | {value} |")
+            lines.append("")
+
+        if per_track:
+            lines.append("<details>")
+            lines.append("<summary>Per-track metrics</summary>")
+            lines.append("")
+            lines.append("| Metric | Value |")
+            lines.append("|--------|-------|")
+            for key, value in sorted(per_track.items()):
+                if isinstance(value, float):
+                    lines.append(f"| {key} | {value:.4f} |")
+                else:
+                    lines.append(f"| {key} | {value} |")
+            lines.append("")
+            lines.append("</details>")
+            lines.append("")
 
     lines.append("## Usage")
     lines.append("")
