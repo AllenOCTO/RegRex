@@ -157,6 +157,29 @@ class TestAdapterRegistry:
         )
         assert isinstance(adapter, GenericHeadAdapter)
 
+    def test_adapter_is_base_model_instance(self):
+        """Adapters are proper BaseModel instances and expose the full BaseModel API."""
+        model = MockModel(num_tracks=10)
+        adapter = GenericHeadAdapter(model, num_tracks=20, head_attr_name="classifier")
+
+        assert isinstance(adapter, BaseModel)
+
+        # spec is used by assert_compatible_with() in BaseSequenceData
+        from enhancerdesigner.models.base import ModelSpec
+
+        spec = adapter.spec
+        assert isinstance(spec, ModelSpec)
+        assert spec.input_length == model.input_length
+        assert spec.bin_size == model.bin_size
+
+        # output_length_bp
+        assert adapter.output_length_bp == model.output_bins * model.bin_size
+
+        # list_layers returns a non-empty sorted list
+        layers = adapter.list_layers()
+        assert isinstance(layers, list)
+        assert len(layers) > 0
+
 
 class TestFreezingUtilities:
     """Test freezing utilities."""
