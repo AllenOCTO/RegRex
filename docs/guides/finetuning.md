@@ -92,11 +92,11 @@ uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenom
     name=finetuned_alphagenome_rnaseq
 ```
 
-To partially unfreeze the transformer:
+To partially unfreeze (embedders + head, transformer stays frozen):
 
 ```bash
 uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenome \
-    "finetuning.freezing.unfreeze_groups=[transformer,head]" \
+    'finetuning.freezing.unfreeze_groups=[embedders,head]' \
     data.zarr_root=/path/to/data.zarr \
     data.split_config.tables_dir=/path/to/tables \
     name=finetuned_alphagenome_partial
