@@ -12,7 +12,6 @@ Example config:
       unfreeze_groups: [head]
 """
 
-import re
 from typing import Any, cast
 
 import torch.nn as nn
@@ -89,11 +88,13 @@ def _resolve_module_paths(
             except AttributeError:
                 pass
 
-            # Try as regex pattern against all module names
-            pattern_re = re.compile(pattern)
+            # Try as prefix match against all module names.
+            # Matches the module itself (name == pattern) and all its submodules
+            # (name.startswith(pattern + ".")).  Using a substring/regex search
+            # here would overmatch — e.g. "model" would also hit "base_model".
             matched = False
             for name, module in model.named_modules():
-                if pattern_re.search(name):
+                if name == pattern or name.startswith(pattern + "."):
                     modules.append(module)
                     matched = True
                     logger.debug(f"Resolved group '{group_name}' pattern '{pattern}' to '{name}'")
