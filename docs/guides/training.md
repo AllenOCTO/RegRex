@@ -75,9 +75,8 @@ uv run python enhancerdesigner/train.py \
 
 | Override | Description |
 |----------|-------------|
-| `data=single_species` | Full single-species dataset |
+| `data=single_species` | Full single-species dataset (requires `zarr_root`) |
 | `data=single_species_toy` | Small dataset (chr20-22) for testing |
-| `data=multi_species` | Multi-species with orthology splits |
 | `data.batch_size=N` | Override batch size |
 
 ### Training parameters
@@ -100,14 +99,16 @@ uv run python enhancerdesigner/train.py \
 
 ## Multi-species training
 
+Multi-species mode trains a shared encoder with species-specific output heads.
+Create your own data config following the [multi-species data preparation guide](data-preparation/multi-species.md) and pass it via `hydra.searchpath`:
+
 ```bash
 uv run python enhancerdesigner/train.py \
-    data=multi_species \
+    hydra.searchpath=[file:///path/to/my/configs] \
+    data=my_multi_species \
     trainer.max_epochs=20 \
     name=multi_species_run
 ```
-
-Multi-species mode trains a shared encoder with species-specific output heads. The data module handles orthology-aware train/val/test splits.
 
 ## Resume from checkpoint
 
