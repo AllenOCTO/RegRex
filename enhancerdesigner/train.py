@@ -74,8 +74,7 @@ def main(cfg: DictConfig):
 
     if is_finetuning:
         logger.info(
-            f"Finetuning for {len(target_names)} tracks: "
-            f"{target_names[:5]}{'...' if len(target_names) > 5 else ''}"
+            f"Finetuning for {len(target_names)} tracks: {target_names[:5]}{'...' if len(target_names) > 5 else ''}"
         )
         logger.info("Initializing model for finetuning...")
         logger.info("Finetuning configuration:")

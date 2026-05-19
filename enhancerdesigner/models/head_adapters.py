@@ -430,18 +430,13 @@ class AlphaGenomeAdapter(BaseAdapter):
         from enhancerdesigner.models.alphagenome import AlphaGenomeWrapper
 
         if not isinstance(model, AlphaGenomeWrapper):
-            raise ValueError(
-                f"AlphaGenomeAdapter expects an AlphaGenomeWrapper instance, got {type(model).__name__}"
-            )
+            raise ValueError(f"AlphaGenomeAdapter expects an AlphaGenomeWrapper instance, got {type(model).__name__}")
 
         ag_model = model.model  # the underlying alphagenome_pytorch.AlphaGenome
 
         available_modalities = list(ag_model.heads.keys())
         if modality not in ag_model.heads:
-            raise ValueError(
-                f"Modality '{modality}' not found in AlphaGenome heads. "
-                f"Available: {available_modalities}"
-            )
+            raise ValueError(f"Modality '{modality}' not found in AlphaGenome heads. Available: {available_modalities}")
 
         existing_head = ag_model.heads[modality]
         if primary_resolution not in existing_head.resolutions:

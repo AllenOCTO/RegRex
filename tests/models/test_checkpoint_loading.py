@@ -11,9 +11,9 @@ Covers:
 - load_model_from_checkpoint: delegation and validation for the universal entry point.
 """
 
-import pytest
 from unittest.mock import MagicMock, patch
 
+import pytest
 import torch
 import torch.nn as nn
 
@@ -467,9 +467,7 @@ class TestLoadModelFromPretrainedHuggingfaceCheckpoint:
             architecture="dilated_cnn",
         )
 
-        mock_hf_download.assert_called_once_with(
-            repo_id="your-org/dilated-cnn-human", filename="model.ckpt"
-        )
+        mock_hf_download.assert_called_once_with(repo_id="your-org/dilated-cnn-human", filename="model.ckpt")
         mock_load_ckpt.assert_called_once_with("/tmp/cached/model.ckpt", map_location=None)
         assert result is fake_model
 
@@ -506,4 +504,3 @@ class TestLoadModelFromPretrainedHuggingfaceCheckpoint:
 
         with pytest.raises(ValueError, match="Unknown source"):
             load_model_from_pretrained("some/model", source="gcs")
-

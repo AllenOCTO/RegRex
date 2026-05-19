@@ -200,8 +200,7 @@ def load_model_from_pretrained(
 
         if architecture is None:
             raise ValueError(
-                "source='huggingface_checkpoint' requires an 'architecture' kwarg "
-                "(e.g. architecture='dilated_cnn')."
+                "source='huggingface_checkpoint' requires an 'architecture' kwarg (e.g. architecture='dilated_cnn')."
             )
 
         logger.info(f"Downloading checkpoint from HuggingFace Hub: {model_name}/{filename}")
@@ -245,7 +244,9 @@ def load_model_from_pretrained(
         logger.info(f"Successfully loaded {type(model).__name__}")
         return model
     else:
-        raise ValueError(f"Unknown source '{source}'. Supported sources: ['huggingface', 'huggingface_checkpoint', 'alphagenome']")
+        raise ValueError(
+            f"Unknown source '{source}'. Supported sources: ['huggingface', 'huggingface_checkpoint', 'alphagenome']"
+        )
 
 
 def load_model_from_checkpoint(
