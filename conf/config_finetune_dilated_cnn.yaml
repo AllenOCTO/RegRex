@@ -1,5 +1,5 @@
 defaults:
-  - data: L1_and_L2_5_scalar  # Scalar (GAP) output — matches DilatedCNN's output_length=1
+  - data: single_species_scalar  # Scalar (GAP) output — matches DilatedCNN's output_length=1
   - metrics: dilated_cnn       # Per-target scalar Pearson metrics
   - logger: wandb
   - trainer: default
