@@ -190,10 +190,10 @@ class BaseModel(ABC, nn.Module):
         Example for Enformer::
 
             {
-                "backbone": ["_target_networks"],
-                "conv_tower": ["_target_networks.trunk"],
-                "transformer": ["_target_networks.transformer"],
-                "head": ["_pointwise_net", "_head"],
+                "backbone": ["model"],
+                "conv_tower": ["model.conv_tower"],
+                "transformer": ["model.transformer"],
+                "head": ["model._heads"],
             }
 
         Returns:
