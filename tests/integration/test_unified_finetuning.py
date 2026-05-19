@@ -285,6 +285,67 @@ class TestFreezingStructureWithRealModels:
                 )
 
 
+class TestAlphaGenomeAdapterFreezingStructure:
+    """Unit tests for AlphaGenomeAdapter.freezing_structure (no pretrained model required)."""
+
+    def _make_adapter(self, modality: str = "atac"):
+        """Construct an AlphaGenomeAdapter bypassing __init__ to avoid HF download."""
+        from enhancerdesigner.models.head_adapters import AlphaGenomeAdapter
+
+        adapter = object.__new__(AlphaGenomeAdapter)
+        # BaseAdapter stores base_model via nn.Module; set the minimal state needed.
+        nn.Module.__init__(adapter)
+        adapter._modality = modality
+        return adapter
+
+    def test_freezing_structure_keys(self):
+        """AlphaGenomeAdapter.freezing_structure must expose the documented groups."""
+        adapter = self._make_adapter()
+        structure = adapter.freezing_structure
+        assert set(structure.keys()) == {"backbone", "encoder", "transformer", "embedders", "head"}
+
+    def test_freezing_structure_paths_prefixed(self):
+        """All module paths must start with 'base_model.' (adapter wraps under base_model)."""
+        adapter = self._make_adapter()
+        for paths in adapter.freezing_structure.values():
+            for path in paths:
+                assert path.startswith("base_model."), (
+                    f"Expected path starting with 'base_model.', got '{path}'"
+                )
+
+    def test_freezing_structure_head_uses_modality(self):
+        """head group path must contain the modality name."""
+        for modality in ("atac", "dnase", "rna_seq"):
+            adapter = self._make_adapter(modality=modality)
+            head_paths = adapter.freezing_structure["head"]
+            assert len(head_paths) == 1
+            assert modality in head_paths[0], (
+                f"head path '{head_paths[0]}' does not contain modality '{modality}'"
+            )
+
+    def test_freezing_structure_embedders_has_both_resolutions(self):
+        """embedders group must include paths for both 128bp and 1bp embedders."""
+        adapter = self._make_adapter()
+        embedder_paths = adapter.freezing_structure["embedders"]
+        assert any("embedder_128bp" in p for p in embedder_paths)
+        assert any("embedder_1bp" in p for p in embedder_paths)
+
+    @pytest.mark.slow
+    def test_alphagenome_adapter_freezing_structure_names_are_valid(self):
+        """All freezing_structure paths must match real named modules (requires download)."""
+        from enhancerdesigner.models.alphagenome import AlphaGenomeWrapper
+        from enhancerdesigner.models.head_adapters import AlphaGenomeAdapter
+
+        wrapper = AlphaGenomeWrapper.from_pretrained()
+        adapter = AlphaGenomeAdapter(wrapper, num_tracks=10, modality="atac")
+        named = dict(adapter.named_modules())
+        for group, patterns in adapter.freezing_structure.items():
+            for pattern in patterns:
+                assert any(name == pattern or name.startswith(pattern + ".") for name in named), (
+                    f"freezing_structure group '{group}' pattern '{pattern}' matches no submodule"
+                )
+
+
 class TestDilatedCNNAdapter:
     """Tests for DilatedCNNAdapter and its registry entry."""
 
