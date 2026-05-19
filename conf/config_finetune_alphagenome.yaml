@@ -47,8 +47,8 @@ finetuning:
   # 3. Freeze everything except the new head.
   freezing:
     unfreeze_groups: [head]
-    # For partial unfreezing, e.g. fine-tune transformer + head:
-    # unfreeze_groups: [transformer, embedders, head]
+    # For partial unfreezing, e.g. fine-tune embedders + head (transformer stays frozen):
+    # unfreeze_groups: [embedders, head]
 
 hydra:
   job:
