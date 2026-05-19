@@ -95,9 +95,20 @@ def load_model_from_lightning_checkpoint(
 
     # Apply any model spec overrides
     for key, value in model_overrides.items():
-        if hasattr(model, key):
+        if not hasattr(model, key):
+            logger.warning(f"  Skipping override: model has no attribute '{key}'")
+            continue
+        try:
             setattr(model, key, value)
             logger.info(f"  Overrode model.{key} = {value}")
+        except AttributeError:
+            # Property has no setter; fall back to the private backing field
+            private_key = f"_{key}"
+            if hasattr(model, private_key):
+                setattr(model, private_key, value)
+                logger.info(f"  Overrode model.{private_key} = {value} (via backing field)")
+            else:
+                logger.warning(f"  Skipping override: model.{key} is read-only and has no backing field '_{key}'")
 
     # Log model info
     logger.info("Successfully loaded model from Lightning checkpoint")
