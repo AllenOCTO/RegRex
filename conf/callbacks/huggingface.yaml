@@ -1,5 +1,5 @@
 _target_: enhancerdesigner.training.callbacks.HuggingFaceHubCallback
-repo_id: ???  # Required: e.g. "org/model-name"
+repo_id: AllenInstitute/${name}
 private: true
 description: null
 tags: null

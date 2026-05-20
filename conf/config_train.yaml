@@ -13,6 +13,7 @@ defaults:
   - callbacks@callbacks.early_stopping: early_stopping
   - callbacks@callbacks.correlation_heatmap: correlation_heatmap
   - callbacks@callbacks.visualize_tracks: visualize_tracks
+  - callbacks@callbacks.huggingface: huggingface
   - override hydra/job_logging: custom
   - _self_
 
