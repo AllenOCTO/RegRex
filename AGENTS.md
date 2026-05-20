@@ -151,7 +151,6 @@ uv run python enhancerdesigner/train.py    # defaults to conf/config_train.yaml
 uv run python enhancerdesigner/generate.py # defaults to conf/config_generate.yaml
 uv run python enhancerdesigner/finetune.py # defaults to conf/config_finetune.yaml
 uv run python enhancerdesigner/inference.py # defaults to conf/config_inference.yaml
-uv run python enhancerdesigner/interpret.py # run interpretation methods
 
 # Hydra overrides:
 #   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
