@@ -115,6 +115,7 @@ tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 * Lint rules: E, W, F, I (isort), B (bugbear), C4 (comprehensions), UP (pyupgrade).
 * `snake_case` for functions/variables, `PascalCase` for classes, `UPPER_SNAKE_CASE` for constants.
 * Type hints on public functions and non-trivial internal logic.
+* **Function interfaces**: Pass what the function needs, not more. Don't pass a full config *and* values extracted from it — pick one. Prefer explicit parameters for testability; accept a config sub-object only when the function genuinely configures many things.
 
 ## Gotchas
 

@@ -51,6 +51,9 @@ excludeAgent: "cloud-agent"
 - **Editing `.ipynb` files directly**: Tutorials are percent-format `.py` scripts.
   Notebooks are generated artifacts.
 - **`import *` or relative imports crossing package boundaries**: Use explicit imports.
+- **Redundant function parameters**: A function that receives `cfg` should not also
+  receive `cfg.something` as a separate argument. Pass explicit values *or* the config
+  object — not both.
 
 ## Style (suggest, don't block)
 
