@@ -1,10 +1,10 @@
 """Lightning callback for pushing the best checkpoint to HuggingFace Hub."""
 
-import logging
-
 import lightning as L
 
-logger = logging.getLogger(__name__)
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 
 class HuggingFaceHubCallback(L.Callback):
