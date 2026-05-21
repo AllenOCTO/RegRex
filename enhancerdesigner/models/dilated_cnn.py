@@ -30,14 +30,17 @@ class DilatedCNN(BaseModel):
     All sub-modules (activations, normalization, dropout, pooling) are
     instantiated via Hydra ``_target_`` configs so nothing is hardcoded.
 
+    Supports both single-species (one output head) and multi-species
+    (per-species output heads sharing the CNN backbone) modes.
+
     Parameters
     ----------
     seq_len
         Input sequence length in base pairs.
     num_classes
-        Number of output tracks.
+        Number of output tracks. Deprecated — prefer ``output_heads``.
     target_names
-        Names of the output tracks.
+        Names of the output tracks (list for single-species, dict for multi-species).
     output_length
         Number of output bins. 1 for scalar (GAP) prediction.
     first_conv_filters
@@ -73,6 +76,11 @@ class DilatedCNN(BaseModel):
         Hydra config for output activation.
     dense_bias
         Whether to add bias to the output linear layer.
+    output_heads
+        Mapping from head name to number of output tracks.
+        For single-species, ``{"head": num_classes}``.
+        For multi-species, ``{species: num_tracks, ...}``.
+        If not provided, inferred from ``num_classes``.
     """
 
     def __init__(
@@ -80,7 +88,7 @@ class DilatedCNN(BaseModel):
         *,
         seq_len: int,
         num_classes: int,
-        target_names: list[str],
+        target_names: list[str] | dict[str, list[str]],
         output_length: int,
         first_conv_filters: int,
         first_conv_filter_size: int,
@@ -96,13 +104,23 @@ class DilatedCNN(BaseModel):
         dropout: dict | DictConfig | None,
         output_activation: dict | DictConfig | None,
         dense_bias: bool,
+        output_heads: dict[str, int] | None = None,
     ):
         super().__init__()
 
         self._seq_len = seq_len
         self._num_classes = num_classes
-        self._target_names = list(target_names) if not isinstance(target_names, list) else target_names
+        self._target_names: list[str] | dict[str, list[str]] = (
+            target_names if isinstance(target_names, dict) else list(target_names)
+        )
         self._output_length = output_length
+
+        # Determine output heads
+        if output_heads is not None:
+            self._output_heads = output_heads
+        else:
+            self._output_heads = {"head": num_classes}
+        self.is_single_head = len(self._output_heads) == 1
 
         if self._output_length != 1:
             msg = (
@@ -171,9 +189,11 @@ class DilatedCNN(BaseModel):
 
             self.dil_layers.append(layer_dict)
 
-        # ----- output head -----
+        # ----- output head(s) -----
         self.gap = nn.AdaptiveAvgPool1d(1)
-        self.output_linear = nn.Linear(num_filters, num_classes, bias=dense_bias)
+        self._heads = nn.ModuleDict(
+            {name: nn.Linear(num_filters, n_tracks, bias=dense_bias) for name, n_tracks in self._output_heads.items()}
+        )
         self.output_activation = hydra.utils.instantiate(output_activation) if output_activation is not None else None
 
     # ------------------------------------------------------------------
@@ -181,11 +201,12 @@ class DilatedCNN(BaseModel):
     # ------------------------------------------------------------------
 
     @property
-    def target_names(self) -> list[str]:
+    def target_names(self) -> list[str] | dict[str, list[str]]:
+        """Names of output tracks (list or per-species dict)."""
         return self._target_names
 
     @target_names.setter
-    def target_names(self, value: list[str]) -> None:
+    def target_names(self, value: list[str] | dict[str, list[str]]) -> None:
         self._target_names = value
 
     @property
@@ -210,17 +231,33 @@ class DilatedCNN(BaseModel):
             Dict mapping group names to module path patterns for DilatedCNN:
             - "backbone": Early convolutional stack (``first_conv``, ``dil_layers``)
             - "conv_blocks": Individual dilated convolutional blocks (``dil_layers``)
-            - "head": Output head layers (``output_linear``)
+            - "head": Output head layers (``_heads``)
         """
         return {
             "backbone": ["first_conv", "dil_layers"],
             "conv_blocks": ["dil_layers"],
-            "head": ["output_linear"],
+            "head": ["_heads"],
         }
 
     # ------------------------------------------------------------------
     # Pretrained loading
     # ------------------------------------------------------------------
+
+    def load_state_dict(self, state_dict: dict[str, torch.Tensor], strict: bool = True, **kwargs) -> None:
+        """Load state dict with backward compatibility for old checkpoints.
+
+        Migrates ``output_linear.*`` keys to ``_heads.head.*`` so that
+        checkpoints saved before the multi-head refactor still load.
+        """
+        migrated = {}
+        for key, value in state_dict.items():
+            if key.startswith("output_linear."):
+                new_key = key.replace("output_linear.", "_heads.head.", 1)
+                logger.debug("Migrating state_dict key: %s -> %s", key, new_key)
+                migrated[new_key] = value
+            else:
+                migrated[key] = value
+        super().load_state_dict(migrated, strict=strict, **kwargs)
 
     @classmethod
     def from_pretrained(
@@ -259,7 +296,7 @@ class DilatedCNN(BaseModel):
     # Forward
     # ------------------------------------------------------------------
 
-    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor | dict[str, torch.Tensor]:
         """
         Forward pass on one-hot input (design/generation path).
 
@@ -272,15 +309,31 @@ class DilatedCNN(BaseModel):
         x
             One-hot sequence, channels-last: ``(B, input_length, 4)``.
         species
-            Ignored.  Accepted for API compatibility with multi-species models.
+            For multi-species models, which species head to return.
+            If None, returns all heads as a dict (multi-head) or tensor (single-head).
 
         Returns
         -------
-        Predictions: ``(B, 1, num_classes)``.
+        Single-head: ``(B, 1, num_classes)``.
+        Multi-head with species: ``(B, 1, num_tracks)``.
+        Multi-head without species: ``dict[str, (B, 1, num_tracks)]``.
         """
-        return self._forward_onehot(x.transpose(1, 2))
+        out = self._forward_onehot(x.transpose(1, 2))
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.is_single_head:
+            return next(iter(out.values()))
+
+        # Multi-head
+        if species is not None:
+            if species not in self._output_heads:
+                msg = f"Species '{species}' not in model outputs. Available: {list(self._output_heads.keys())}"
+                logger.error(msg)
+                raise ValueError(msg)
+            return out[species]
+
+        return out
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor | dict[str, torch.Tensor]:
         """
         Forward pass.
 
@@ -291,7 +344,8 @@ class DilatedCNN(BaseModel):
 
         Returns
         -------
-        Predictions of shape ``(B, 1, num_classes)``.
+        Single-head: tensor of shape ``(B, 1, num_classes)``.
+        Multi-head: ``dict[str, (B, 1, num_tracks)]`` keyed by species.
         """
         # One-hot encode using the project's canonical encoding function
         x = indices_to_onehot(x)  # (B, L) -> (B, L, 4)
@@ -301,13 +355,21 @@ class DilatedCNN(BaseModel):
         # (B, L, 4) -> (B, 4, L) for Conv1d
         x = x.transpose(1, 2)
 
-        return self._forward_onehot(x)
+        out = self._forward_onehot(x)
 
-    def _forward_onehot(self, x: torch.Tensor) -> torch.Tensor:
+        if self.is_single_head:
+            return next(iter(out.values()))
+
+        return out
+
+    def _forward_onehot(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
         """Shared conv stack on channels-first one-hot input ``(B, 4, L)``.
 
         Both ``forward`` (integer path) and ``forward_onehot`` (one-hot
         path) delegate here after converting to ``(B, 4, L)``.
+
+        Returns:
+            Dict mapping head name to output tensor ``(B, 1, num_tracks)``.
         """
         # First conv block
         x = self.first_conv(x)
@@ -343,16 +405,18 @@ class DilatedCNN(BaseModel):
             if "dropout" in layer_dict:
                 x = layer_dict["dropout"](x)
 
-        # GAP -> linear -> activation
+        # GAP -> per-head linear -> activation
         x = self.gap(x).squeeze(-1)  # (B, num_filters)
-        x = self.output_linear(x)  # (B, num_classes)
-        if self.output_activation is not None:
-            x = self.output_activation(x)
 
-        # Reshape to (B, 1, num_classes) for consistency with binned models
-        x = x.unsqueeze(1)
+        outputs: dict[str, torch.Tensor] = {}
+        for name, head in self._heads.items():
+            h = head(x)  # (B, num_tracks)
+            if self.output_activation is not None:
+                h = self.output_activation(h)
+            h = h.unsqueeze(1)  # (B, 1, num_tracks)
+            outputs[name] = h
 
-        return x
+        return outputs
 
 
 def load_dilated_cnn_from_lightning_checkpoint(
@@ -406,7 +470,7 @@ def create_dilated_cnn(
     """
     Factory function to create a DilatedCNN from config kwargs.
 
-    Infers ``num_classes`` from ``target_names`` so it doesn't
+    Infers ``output_heads`` from ``target_names`` so it doesn't
     need to be specified in the YAML config.
 
     Parameters
@@ -424,16 +488,16 @@ def create_dilated_cnn(
     Initialized DilatedCNN.
     """
     if isinstance(target_names, dict):
-        msg = (
-            "DilatedCNN does not support multi-species target_names (dict). "
-            "Pass a flat list of track names instead. "
-            "Multi-species CNN support is planned in the future."
-        )
-        logger.error(msg)
-        raise NotImplementedError(msg)
+        output_heads = {species: len(tracks) for species, tracks in target_names.items()}
+        # num_classes is the total across all heads (for backward compat parameter)
+        num_classes = sum(output_heads.values())
+    else:
+        output_heads = {"head": len(target_names)}
+        num_classes = len(target_names)
 
     return DilatedCNN(
-        num_classes=len(target_names),
+        num_classes=num_classes,
         target_names=target_names,
+        output_heads=output_heads,
         **model_config,
     )

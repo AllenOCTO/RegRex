@@ -513,28 +513,29 @@ class TestCheckpointRoundTrip:
 class TestCreateDilatedCnn:
     """Test create_dilated_cnn factory function."""
 
-    def test_dict_target_names_raises(self):
-        """Multi-species dict target_names must raise NotImplementedError."""
-        with pytest.raises(NotImplementedError, match="does not support multi-species"):
-            create_dilated_cnn(
-                target_names={"human": ["h1", "h2"], "mouse": ["m1"]},
-                seq_len=100,
-                output_length=1,
-                first_conv_filters=16,
-                first_conv_filter_size=5,
-                first_conv_pool=None,
-                first_conv_activation={"_target_": "torch.nn.ReLU"},
-                first_conv_normalization=None,
-                first_conv_dropout=None,
-                n_dil_layers=2,
-                num_filters=16,
-                filter_size=3,
-                activation={"_target_": "torch.nn.ReLU"},
-                normalization=None,
-                dropout=None,
-                output_activation=None,
-                dense_bias=True,
-            )
+    def test_dict_target_names_creates_multihead(self):
+        """Multi-species dict target_names creates a multi-head model."""
+        model = create_dilated_cnn(
+            target_names={"human": ["h1", "h2"], "mouse": ["m1"]},
+            seq_len=100,
+            output_length=1,
+            first_conv_filters=16,
+            first_conv_filter_size=5,
+            first_conv_pool=None,
+            first_conv_activation={"_target_": "torch.nn.ReLU"},
+            first_conv_normalization=None,
+            first_conv_dropout=None,
+            n_dil_layers=2,
+            num_filters=16,
+            filter_size=3,
+            activation={"_target_": "torch.nn.ReLU"},
+            normalization=None,
+            dropout=None,
+            output_activation=None,
+            dense_bias=True,
+        )
+        assert isinstance(model, DilatedCNN)
+        assert model.is_single_head is False
 
     def test_list_target_names_works(self):
         """Single-species list target_names should succeed."""
