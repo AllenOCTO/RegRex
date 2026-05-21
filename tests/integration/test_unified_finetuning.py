@@ -501,10 +501,10 @@ class TestDilatedCNNFromPretrained:
 
 
 class TestMultiSpeciesFinetuningGuard:
-    """Finetuning must reject multi-species target_names until adapters support dict outputs."""
+    """Multi-species finetuning requires an EnformerWrapper pretrained model."""
 
-    def test_build_finetuning_model_raises_for_dict_target_names(self):
-        """_build_finetuning_model raises NotImplementedError when target_names is a dict."""
+    def test_build_finetuning_model_raises_for_non_enformer_pretrained(self):
+        """_build_finetuning_model raises TypeError when pretrained model is not EnformerWrapper."""
         from unittest.mock import patch
 
         from enhancerdesigner.models.lightning_module import BaseLightningModule
@@ -524,5 +524,5 @@ class TestMultiSpeciesFinetuningGuard:
             "enhancerdesigner.models.lightning_module.hydra.utils.instantiate",
             return_value=model,
         ):
-            with pytest.raises(NotImplementedError, match="multi-species"):
+            with pytest.raises(TypeError, match="EnformerWrapper"):
                 module._build_finetuning_model(finetuning_config, dict_target_names, {})

@@ -178,7 +178,6 @@ class BaseLightningModule(L.LightningModule):
         Returns:
             Model ready for finetuning (with adapter and freezing applied)
         """
-        from enhancerdesigner.models.head_adapters import get_adapter_for_model
         from enhancerdesigner.training.freezing import apply_freezing_config
 
         logger.info("Building model for finetuning mode")
@@ -198,21 +197,50 @@ class BaseLightningModule(L.LightningModule):
 
         logger.info(f"Loaded pretrained model: {type(pretrained_model).__name__}")
 
-        # 2. Apply adapter
+        # 2. Build adapted model — dispatch by single-species vs multi-species
+        if isinstance(target_names, dict):
+            adapted_model = self._build_multi_species_finetuning_model(
+                pretrained_model, target_names, finetuning_config, model_config
+            )
+        else:
+            adapted_model = self._build_single_species_finetuning_model(
+                pretrained_model, target_names, finetuning_config
+            )
+
+        # 3. Apply freezing
+        freezing_config = finetuning_config.get("freezing")
+        if freezing_config:
+            apply_freezing_config(adapted_model, freezing_config)
+        else:
+            logger.warning("No freezing config provided - all parameters will be trainable")
+
+        return cast(BaseModel, adapted_model)
+
+    def _build_single_species_finetuning_model(
+        self,
+        pretrained_model: nn.Module,
+        target_names: list[str],
+        finetuning_config: dict,
+    ) -> nn.Module:
+        """Build finetuning model for single-species mode using adapter pattern.
+
+        Args:
+            pretrained_model: Loaded pretrained model.
+            target_names: List of target track names.
+            finetuning_config: Full finetuning config dict.
+
+        Returns:
+            Adapted model with new output head.
+        """
+        from enhancerdesigner.models.head_adapters import get_adapter_for_model
+
         adapter_config = finetuning_config.get("adapter", {})
         if not adapter_config:
-            raise ValueError("finetuning_config must contain 'adapter' section")
+            msg = "finetuning_config must contain 'adapter' section"
+            logger.error(msg)
+            raise ValueError(msg)
 
-        # Determine number of tracks
-        if isinstance(target_names, dict):
-            raise NotImplementedError(
-                "Finetuning with mode='multi-species' is not yet supported. "
-                "Current adapters (EnformerAdapter, BorzoiAdapter, GenericHeadAdapter) produce a "
-                "single tensor output, but process_multi_batch expects model(seq) to return a "
-                "dict keyed by species. Use mode='single-species' for finetuning."
-            )
         num_tracks = len(target_names)
-
         model_type = adapter_config.get("model_type", "generic")
         adapter_kwargs = {k: v for k, v in adapter_config.items() if k != "model_type"}
 
@@ -223,19 +251,93 @@ class BaseLightningModule(L.LightningModule):
             **adapter_kwargs,
         )
 
-        # Set target_names on the adapted model for logging
         adapted_model.target_names = target_names
-
         logger.info(f"Applied {model_type} adapter with {num_tracks} output tracks")
+        return adapted_model
 
-        # 3. Apply freezing
-        freezing_config = finetuning_config.get("freezing")
-        if freezing_config:
-            apply_freezing_config(adapted_model, freezing_config)
-        else:
-            logger.warning("No freezing config provided - all parameters will be trainable")
+    def _build_multi_species_finetuning_model(
+        self,
+        pretrained_model: nn.Module,
+        target_names: dict[str, list[str]],
+        finetuning_config: dict,
+        model_config: dict,
+    ) -> nn.Module:
+        """Build finetuning model for multi-species mode.
 
-        return cast(BaseModel, adapted_model)
+        Constructs an EnformerWrapper with per-species output heads and copies
+        backbone weights from the pretrained model.  The adapter config is
+        skipped because adapters produce a single tensor, whereas multi-species
+        requires ``dict[str, Tensor]`` output.
+
+        Args:
+            pretrained_model: Loaded pretrained EnformerWrapper.
+            target_names: Dict mapping species to list of track names.
+            finetuning_config: Full finetuning config dict.
+            model_config: Model architecture config (provides depth, dim, heads
+                as fallback when not available on the pretrained model).
+
+        Returns:
+            New EnformerWrapper with per-species heads and pretrained backbone.
+        """
+        from enhancerdesigner.models.enformer import (
+            ENFORMER_DEFAULT_DIM,
+            EnformerWrapper,
+        )
+
+        if not isinstance(pretrained_model, EnformerWrapper):
+            msg = (
+                f"Multi-species finetuning requires an EnformerWrapper pretrained model, "
+                f"got {type(pretrained_model).__name__}"
+            )
+            logger.error(msg)
+            raise TypeError(msg)
+
+        logger.info(
+            "Multi-species finetuning: skipping adapter, constructing EnformerWrapper with per-species heads directly."
+        )
+
+        # Build output_heads from target_names
+        output_heads = {species: len(tracks) for species, tracks in target_names.items()}
+        logger.info(f"Output heads: {output_heads}")
+
+        # Extract architecture params: prefer model_config, fall back to defaults
+        # that match the standard pretrained Enformer from HuggingFace.
+        depth = model_config.get("depth", 11)
+        heads = model_config.get("heads", 8)
+        dim = model_config.get("dim", ENFORMER_DEFAULT_DIM)
+
+        # Forward any remaining model_config keys as enformer_kwargs
+        # (e.g. target_length, dropout_rate, use_checkpointing)
+        consumed_keys = {"depth", "heads", "dim", "_target_", "target_names", "species_list"}
+        extra_kwargs = {k: v for k, v in model_config.items() if k not in consumed_keys}
+
+        new_model = EnformerWrapper(
+            output_heads=output_heads,
+            depth=depth,
+            heads=heads,
+            dim=dim,
+            input_length=pretrained_model.input_length,
+            bin_size=pretrained_model.bin_size,
+            output_bins=pretrained_model.output_bins,
+            **extra_kwargs,
+        )
+
+        # Copy backbone weights, skip head weights (different shapes)
+        pretrained_state = pretrained_model.state_dict()
+        new_state = new_model.state_dict()
+        copied_keys = []
+        for key in pretrained_state:
+            if key.startswith("model._heads."):
+                continue
+            if key in new_state:
+                new_state[key] = pretrained_state[key]
+                copied_keys.append(key)
+
+        new_model.load_state_dict(new_state)
+        logger.info(f"Copied {len(copied_keys)} parameter tensors from pretrained backbone (skipped head weights)")
+
+        new_model.target_names = target_names
+        return new_model
 
     # ------------------------------------------------------------------
     # Forward
