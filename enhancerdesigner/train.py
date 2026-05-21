@@ -70,12 +70,21 @@ def main(cfg: DictConfig):
         target_names = cfg.model.target_names
         logger.info(f"Using target_names from model config ({len(target_names)} tracks)")
     else:
-        logger.info(f"Using target_names from data module ({len(target_names)} tracks)")
+        if isinstance(target_names, dict):
+            n_tracks = sum(len(v) for v in target_names.values())
+            logger.info(f"Using target_names from data module ({n_tracks} tracks across {len(target_names)} species)")
+        else:
+            logger.info(f"Using target_names from data module ({len(target_names)} tracks)")
 
     if is_finetuning:
-        logger.info(
-            f"Finetuning for {len(target_names)} tracks: {target_names[:5]}{'...' if len(target_names) > 5 else ''}"
-        )
+        if isinstance(target_names, dict):
+            n_tracks = sum(len(v) for v in target_names.values())
+            species_summary = ", ".join(f"{sp}: {len(tracks)}" for sp, tracks in target_names.items())
+            logger.info(f"Finetuning for {n_tracks} tracks across {len(target_names)} species: {species_summary}")
+        else:
+            logger.info(
+                f"Finetuning for {len(target_names)} tracks: {target_names[:5]}{'...' if len(target_names) > 5 else ''}"
+            )
         logger.info("Initializing model for finetuning...")
         logger.info("Finetuning configuration:")
         if "pretrained_model" in cfg.finetuning:
