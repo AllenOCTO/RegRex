@@ -527,13 +527,12 @@ class DilatedCNNAdapter(BaseAdapter):
     """
     Adapter for DilatedCNN models.
 
-    Replaces ``output_linear`` (the final ``nn.Linear`` layer) with a new
+    Replaces the single-head output layer (``_heads["head"]``) with a new
     randomly-initialized linear layer for ``num_tracks`` output tracks, while
     preserving the pretrained convolutional backbone.
 
-    This is a thin convenience wrapper around :class:`GenericHeadAdapter` that
-    hardcodes ``head_attr_name="output_linear"`` so users don't have to specify it
-    in the config.
+    Only supports single-head DilatedCNN checkpoints (the common case for
+    finetuning a pretrained single-species model onto a new set of tracks).
 
     Example:
         >>> from enhancerdesigner.models.dilated_cnn import DilatedCNN
@@ -546,38 +545,60 @@ class DilatedCNNAdapter(BaseAdapter):
         Initialize DilatedCNN adapter.
 
         Args:
-            model: Pretrained DilatedCNN model
+            model: Pretrained DilatedCNN model (must be single-head)
             num_tracks: Number of output tracks for the new head
             **kwargs: Additional kwargs (ignored, for interface compatibility)
         """
         if kwargs:
             logger.debug(f"Ignoring unused kwargs for DilatedCNNAdapter: {list(kwargs.keys())}")
         super().__init__(model, num_tracks)
-        self._inner = GenericHeadAdapter(model, num_tracks, head_attr_name="output_linear")
+
+        # Validate the model has the expected _heads ModuleDict
+        if not hasattr(model, "_heads"):
+            msg = (
+                f"Model does not have '_heads' attribute. "
+                f"Available attributes: {[name for name, _ in model.named_children()]}"
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        if not getattr(model, "is_single_head", False):
+            msg = "DilatedCNNAdapter only supports single-head models. Use multi-head training for multi-species."
+            logger.error(msg)
+            raise ValueError(msg)
+
+        # Replace the single head with a new linear layer
+        old_head = model._heads["head"]  # type: ignore[attr-defined]
+        in_features = old_head.in_features
+        model._heads["head"] = nn.Linear(in_features, num_tracks)  # type: ignore[attr-defined]
+
+        logger.info(
+            f"Created DilatedCNNAdapter: replaced _heads['head'] with Linear(in={in_features}, out={num_tracks})"
+        )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Forward pass delegates to inner GenericHeadAdapter."""
-        return self._inner.forward(x)
+        """Forward pass delegates to base model."""
+        return self.base_model(x)
 
     def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
-        """Forward pass with one-hot input delegates to inner GenericHeadAdapter."""
-        return self._inner.forward_onehot(x, species=species)
+        """Forward pass with one-hot input delegates to base model."""
+        return self.base_model.forward_onehot(x, species=species)
 
     @property
     def freezing_structure(self) -> dict[str, list[str]]:
         """
         Freezing structure for DilatedCNNAdapter.
 
-        Delegates to :class:`GenericHeadAdapter`, which prefixes the base
-        model's named groups with ``"base_model."``::
+        Prefixes the base model's named groups with ``"base_model."``::
 
             {
                 "backbone":    ["base_model.first_conv", "base_model.dil_layers"],
                 "conv_blocks": ["base_model.dil_layers"],
-                "head":        ["base_model.output_linear"],
+                "head":        ["base_model._heads"],
             }
         """
-        return self._inner.freezing_structure
+        base_structure = self.base_model.freezing_structure
+        return {group: [f"base_model.{p}" for p in patterns] for group, patterns in base_structure.items()}
 
 
 class GenericHeadAdapter(BaseAdapter):
