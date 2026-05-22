@@ -153,13 +153,21 @@ class SingleSpecieDataset(Dataset):
         """Split by chromosome (declarative, no preprocessing needed).
 
         Args:
-            split_config: Must contain {split}_chroms for each split
+            split_config: Must contain {split}_chroms for each split.
+                Optionally accepts ``tables_dir`` to override the default
+                ``zarr_root.parent / "tables"`` location. Useful when multiple
+                zarr datasets with different window sizes share the same parent
+                directory (e.g. Enformer 196 kbp and Borzoi 524 kbp datasets).
 
         Returns:
             List of indices for windows on specified chromosomes
         """
-        # Load coords
-        tables_dir = self.zarr_root.parent / "tables"
+        # Load coords — allow explicit override via split_config["tables_dir"]
+        tables_dir_override = split_config.get("tables_dir")
+        if tables_dir_override is not None:
+            tables_dir = Path(tables_dir_override)
+        else:
+            tables_dir = self.zarr_root.parent / "tables"
         coords_path = tables_dir / f"{self.species}_coords.parquet"
 
         if not coords_path.exists():

@@ -1,4 +1,0 @@
-# Load DilatedCNN from Lightning checkpoint
-_target_: enhancerdesigner.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint
-checkpoint_path: ???
-map_location: null  # Optional: 'cpu', 'cuda', etc.

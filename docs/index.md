@@ -71,7 +71,7 @@ For registry-based loading, update `conf/model_zoo.yaml` so `load_model()` and `
 |---|---|
 | [Installation](getting-started/installation.md) | Environment setup and dependency groups |
 | [Quick Start](getting-started/quick-start.md) | Hydra basics and first commands |
-| [Training](guides/training.md) | Train Enformer, Borzoi, or DilatedCNN |
+| [Training](guides/training.md) | Train Enformer, Borzoi, AlphaGenome, or DilatedCNN |
 | [Inference](guides/inference.md) | Run embeddings/contributions from tabular sequences |
 | [Generation](guides/generation.md) | Sequence design with single-model or multi-model Ledidi |
 | [Contributing](contributing/development.md) | Development setup, tests, and model extension workflow |
@@ -81,7 +81,7 @@ For registry-based loading, update `conf/model_zoo.yaml` so `load_model()` and `
 
 ```console
 enhancerdesigner/
-├── models/        # Model architectures (Enformer, Borzoi, DilatedCNN)
+├── models/        # Model architectures (Enformer, Borzoi, AlphaGenome, DilatedCNN)
 ├── data/          # Data loading, zarr datasets, sequence providers
 ├── training/      # Callbacks, schedulers, metrics
 ├── generating/    # Ledidi sequence generation
@@ -96,7 +96,7 @@ All experiments are configured via [Hydra](https://hydra.cc/) YAML files in `con
 Auto-generated from docstrings:
 
 - [Data](api/data.md) — DataModule, datasets, sequence providers
-- [Models](api/models.md) — BaseModel, EnformerWrapper, BorzoiWrapper, DilatedCNN, Lightning modules
+- [Models](api/models.md) — BaseModel, EnformerWrapper, BorzoiWrapper, AlphaGenomeWrapper, DilatedCNN, Lightning modules
 - [Training](api/training.md) — Callbacks, schedulers, metrics
 - [Generating](api/generating.md) — LedidiGenerator, oracle, callbacks
 - [Utils](api/utils.md) — Sequence encoding, logging, versioning
