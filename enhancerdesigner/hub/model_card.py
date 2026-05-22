@@ -4,7 +4,29 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from jinja2 import Environment, FileSystemLoader
+
 logger = logging.getLogger(__name__)
+
+_TEMPLATES_DIR = Path(__file__).parent / "templates"
+
+
+def _format_metric_value(value: float | int) -> str:
+    """Format a metric value for display in the model card table.
+
+    Parameters
+    ----------
+    value : float or int
+        Numeric metric value.
+
+    Returns
+    -------
+    str
+        ``"%.4f"``-formatted string for floats, plain string for integers.
+    """
+    if isinstance(value, float):
+        return f"{value:.4f}"
+    return str(value)
 
 
 def generate_model_card(
@@ -18,7 +40,8 @@ def generate_model_card(
     """Generate a minimal HuggingFace model card from checkpoint hyperparameters.
 
     Extracts architecture, target names, and training metadata from the
-    Lightning checkpoint's ``hyper_parameters`` dict.
+    Lightning checkpoint's ``hyper_parameters`` dict and renders them with a
+    Jinja2 template located at ``enhancerdesigner/hub/templates/model_card.md.j2``.
 
     Parameters
     ----------
@@ -38,7 +61,6 @@ def generate_model_card(
     str
         Markdown content for the model card (README.md).
     """
-
     checkpoint_path = Path(checkpoint_path)
     hparams = _extract_hyperparameters(checkpoint_path)
 
@@ -52,83 +74,32 @@ def generate_model_card(
     if architecture:
         all_tags.append(architecture)
 
-    # Build YAML frontmatter
-    lines = ["---"]
-    lines.append("library_name: enhancer-designer")
-    lines.append(f"tags: {all_tags}")
-    lines.append("---")
-    lines.append("")
-    lines.append(f"# {repo_id}")
-    lines.append("")
-
-    if description:
-        lines.append(description)
-        lines.append("")
-
-    lines.append("## Model Details")
-    lines.append("")
-    if architecture:
-        lines.append(f"- **Architecture:** {architecture}")
-    lines.append(f"- **Species:** {species}")
-    lines.append(f"- **Number of tracks:** {len(target_names)}")
-    lines.append("- **Framework:** PyTorch Lightning")
-    lines.append("- **Checkpoint format:** Lightning .ckpt")
-    lines.append("")
-
-    if target_names:
-        lines.append("## Target Tracks")
-        lines.append("")
-        if len(target_names) <= 20:
-            for name in target_names:
-                lines.append(f"- {name}")
-        else:
-            for name in target_names[:10]:
-                lines.append(f"- {name}")
-            lines.append(f"- ... ({len(target_names) - 10} more)")
-        lines.append("")
-
+    aggregate_metrics: dict[str, float] = {}
+    per_track_metrics: dict[str, float] = {}
     if metrics:
         from enhancerdesigner.hub.metrics import classify_metrics
 
-        aggregate, per_track = classify_metrics(metrics)
+        aggregate_metrics, per_track_metrics = classify_metrics(metrics)
 
-        if aggregate:
-            lines.append("## Metrics")
-            lines.append("")
-            lines.append("| Metric | Value |")
-            lines.append("|--------|-------|")
-            for key, value in sorted(aggregate.items()):
-                if isinstance(value, float):
-                    lines.append(f"| {key} | {value:.4f} |")
-                else:
-                    lines.append(f"| {key} | {value} |")
-            lines.append("")
+    env = Environment(
+        loader=FileSystemLoader(_TEMPLATES_DIR),
+        trim_blocks=True,
+        lstrip_blocks=True,
+        keep_trailing_newline=True,
+    )
+    env.filters["format_metric_value"] = _format_metric_value
 
-        if per_track:
-            lines.append("<details>")
-            lines.append("<summary>Per-track metrics</summary>")
-            lines.append("")
-            lines.append("| Metric | Value |")
-            lines.append("|--------|-------|")
-            for key, value in sorted(per_track.items()):
-                if isinstance(value, float):
-                    lines.append(f"| {key} | {value:.4f} |")
-                else:
-                    lines.append(f"| {key} | {value} |")
-            lines.append("")
-            lines.append("</details>")
-            lines.append("")
-
-    lines.append("## Usage")
-    lines.append("")
-    lines.append("```python")
-    lines.append("from enhancerdesigner.models import load_model")
-    lines.append("")
-    lines.append(f'model = load_model("{repo_id}")')
-    lines.append("```")
-    lines.append("")
-
-    return "\n".join(lines)
+    template = env.get_template("model_card.md.j2")
+    return template.render(
+        repo_id=repo_id,
+        all_tags=all_tags,
+        description=description,
+        architecture=architecture,
+        species=species,
+        target_names=target_names,
+        aggregate_metrics=aggregate_metrics,
+        per_track_metrics=per_track_metrics,
+    )
 
 
 def _extract_hyperparameters(checkpoint_path: Path) -> dict[str, Any]:
