@@ -153,9 +153,7 @@ class TestAdapterRegistry:
         model = MockModel(num_tracks=10)
 
         with pytest.raises(ValueError, match="Unknown adapter type"):
-            get_adapter_for_model(
-                model=model, model_type="unknown_type", num_tracks=20, head_attr_name="classifier"
-            )
+            get_adapter_for_model(model=model, model_type="unknown_type", num_tracks=20, head_attr_name="classifier")
 
     def test_adapter_is_base_model_instance(self):
         """Adapters are proper BaseModel instances and expose the full BaseModel API."""
