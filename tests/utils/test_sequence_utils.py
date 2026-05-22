@@ -1,11 +1,14 @@
 """Tests for sequence padding and signal extraction utilities."""
 
+import numpy as np
 import pytest
 import torch
 
+from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
 from enhancerdesigner.utils.sequence_utils import (
     calculate_output_bins,
     calculate_padding,
+    center_pad_or_crop,
     compute_output_bin_mapping,
     extract_sequence_signal,
     fetch_sequence,
@@ -729,7 +732,90 @@ class TestFetchSequence:
         assert len(result) == 5
 
     def test_dtype_is_int8(self, tiny_fasta):
-        import numpy as np
-
         result = fetch_sequence(tiny_fasta, "chr1", 0, 4)
         assert result.dtype == np.int8
+
+
+class TestCenterPadOrCrop:
+    """Tests for center_pad_or_crop function."""
+
+    def test_no_change_when_equal(self):
+        arr = np.array([0, 1, 2, 3], dtype=np.int8)
+        result = center_pad_or_crop(arr, 4)
+        assert list(result) == [0, 1, 2, 3]
+
+    def test_center_pad_even(self):
+        arr = np.array([0, 1], dtype=np.int8)
+        result = center_pad_or_crop(arr, 6)
+        assert len(result) == 6
+        assert result[0] == PADDING_INDEX
+        assert result[1] == PADDING_INDEX
+        assert result[2] == 0
+        assert result[3] == 1
+        assert result[4] == PADDING_INDEX
+        assert result[5] == PADDING_INDEX
+
+    def test_center_pad_odd(self):
+        """Odd total padding: left gets floor, right gets ceil."""
+        arr = np.array([0, 1, 2], dtype=np.int8)
+        result = center_pad_or_crop(arr, 6)
+        assert len(result) == 6
+        # pad_total=3, pad_left=1, pad_right=2
+        assert result[0] == PADDING_INDEX
+        assert list(result[1:4]) == [0, 1, 2]
+        assert result[4] == PADDING_INDEX
+        assert result[5] == PADDING_INDEX
+
+    def test_center_crop(self):
+        arr = np.array([0, 1, 2, 3, 4, 5], dtype=np.int8)
+        result = center_pad_or_crop(arr, 2)
+        assert len(result) == 2
+        # start = (6 - 2) // 2 = 2 → [2, 3]
+        assert list(result) == [2, 3]
+
+    def test_center_crop_odd(self):
+        """Odd-length input cropped to even target."""
+        arr = np.array([0, 1, 2, 3, 4], dtype=np.int8)
+        result = center_pad_or_crop(arr, 2)
+        # start = (5 - 2) // 2 = 1 → [1, 2]
+        assert list(result) == [1, 2]
+
+    def test_output_dtype_is_int64(self):
+        arr = np.array([0, 1], dtype=np.int8)
+        result = center_pad_or_crop(arr, 4)
+        assert result.dtype == np.int64
+
+    def test_single_element_padded(self):
+        arr = np.array([2], dtype=np.int8)
+        result = center_pad_or_crop(arr, 3)
+        assert len(result) == 3
+        assert result[0] == PADDING_INDEX
+        assert result[1] == 2
+        assert result[2] == PADDING_INDEX
+
+    def test_crop_to_one(self):
+        arr = np.array([0, 1, 2, 3, 4], dtype=np.int8)
+        result = center_pad_or_crop(arr, 1)
+        # start = (5 - 1) // 2 = 2 → [2]
+        assert list(result) == [2]
+
+    def test_preserves_n_encoding(self):
+        """N-bases (encoded as 4) survive round-trip."""
+        arr = np.array([0, 4, 2, 4], dtype=np.int8)
+        result = center_pad_or_crop(arr, 4)
+        assert list(result) == [0, 4, 2, 4]
+
+    def test_2d_input_raises(self):
+        arr = np.array([[0, 1], [2, 3]], dtype=np.int8)
+        with pytest.raises(ValueError, match="1-D"):
+            center_pad_or_crop(arr, 2)
+
+    def test_zero_target_length_raises(self):
+        arr = np.array([0, 1, 2], dtype=np.int8)
+        with pytest.raises(ValueError, match="positive"):
+            center_pad_or_crop(arr, 0)
+
+    def test_negative_target_length_raises(self):
+        arr = np.array([0, 1, 2], dtype=np.int8)
+        with pytest.raises(ValueError, match="positive"):
+            center_pad_or_crop(arr, -1)

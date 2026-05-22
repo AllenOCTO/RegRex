@@ -119,7 +119,9 @@ def build_orthology_index(
     for species in species_list:
         coords_path = tables_dir / f"{species}_coords.parquet"
         if not coords_path.exists():
-            raise FileNotFoundError(f"Coords file not found: {coords_path}")
+            msg = f"Coords file not found: {coords_path}"
+            logger.error(msg)
+            raise FileNotFoundError(msg)
         species_coords[species] = pd.read_parquet(coords_path)
         logger.info(f"  {species}: {len(species_coords[species])} windows")
 
@@ -253,7 +255,9 @@ def create_component_splits(
     logger.info(f"Found {len(components)} components (min_size={min_component_size})")
 
     if not components:
-        raise ValueError(f"No components found with min_size={min_component_size}")
+        msg = f"No components found with min_size={min_component_size}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     # Convert to list of (component, size) tuples
     component_sizes = [(comp, len(comp)) for comp in components]
@@ -413,7 +417,9 @@ def get_split_indices(
         If species is provided: list of indices for that species
     """
     if split_name not in splits:
-        raise ValueError(f"Split '{split_name}' not found. Available: {list(splits.keys())}")
+        msg = f"Split '{split_name}' not found. Available: {list(splits.keys())}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     split_data = splits[split_name]
 
@@ -421,6 +427,8 @@ def get_split_indices(
         return split_data
 
     if species not in split_data:
-        raise ValueError(f"Species '{species}' not found. Available: {list(split_data.keys())}")
+        msg = f"Species '{species}' not found. Available: {list(split_data.keys())}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     return split_data[species]

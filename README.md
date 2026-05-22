@@ -42,11 +42,13 @@ model = load_model("enformer-pretrained")
 |---|---|---|
 | `enformer-pretrained` | Enformer | Pretrained from [DeepMind](https://doi.org/10.1038/s41592-021-01252-x), 5313 human + 1643 mouse tracks |
 | `borzoi-pretrained` | Borzoi | Pretrained replicate 0 from [Calico](https://doi.org/10.1038/s41588-024-02053-6), 7611 human + 2609 mouse tracks |
-| `BG-human-enformer` | Enformer | Retrained on human Basal Ganglia data |
-| `BG-human-dilatedCNN` | DilatedCNN | Trained on human Basal Ganglia data |
-| `BG-macaque-dilatedCNN` | DilatedCNN | Trained on macaque Basal Ganglia data |
+| `BG-human-enformer` | Enformer | Retrained on human Basal Ganglia data (🔒 private) |
+| `BG-human-dilatedCNN` | DilatedCNN | Trained on human Basal Ganglia data (🔒 private, [paper](https://doi.org/10.64898/2025.12.15.694496)) |
+| `BG-macaque-dilatedCNN` | DilatedCNN | Trained on macaque Basal Ganglia data (🔒 private, [paper](https://doi.org/10.64898/2025.12.15.694496)) |
 
-Checkpoints are cached in `~/.cache/enhancerdesigner/model_zoo/` (S3) or `~/.cache/huggingface/` (HuggingFace).
+All models are hosted on HuggingFace Hub. Private models require a HuggingFace token with access to the `AllenInstitute` organization.
+
+Basal Ganglia models will be made public as soon as we make the EnhancerDesigner repository public since they rely on `enhancer-designer`'s `load_model` function for authentication and loading.
 
 ## Documentation
 
@@ -66,6 +68,8 @@ Full documentation: **[reimagined-lamp-kznyv6q.pages.github.io](https://reimagin
 uv sync --group dev
 uv run pre-commit install
 uv run pytest
+# there are a large number of tests, to speed up testing with multiple cores:
+uv run pytest -n 16 --dist=loadscope
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for commit conventions, PR guidelines, and how to contribute.

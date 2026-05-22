@@ -159,6 +159,15 @@ class TestBaseModelInterface:
         model.target_names = ["new_a", "new_b"]
         assert model.target_names == ["new_a", "new_b"]
 
+    def test_freezing_structure_names_are_valid(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        named = dict(model.named_modules())
+        for group, patterns in model.freezing_structure.items():
+            for pattern in patterns:
+                assert any(name == pattern or name.startswith(pattern + ".") for name in named), (
+                    f"freezing_structure group '{group}' pattern '{pattern}' matches no submodule"
+                )
+
 
 class TestActivationFunctions:
     """Test activation function selection via Hydra _target_."""

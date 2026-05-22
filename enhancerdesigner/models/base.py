@@ -6,6 +6,7 @@ compatibility with training, inference, generation, and finetuning pipelines.
 """
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 
 import torch
 import torch.nn as nn
@@ -13,6 +14,22 @@ import torch.nn as nn
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    """Architecture geometry required by data containers and compatibility checks.
+
+    Parameters
+    ----------
+    input_length
+        Expected input sequence length in base pairs.
+    bin_size
+        Base pairs per output bin. 1 for scalar/GAP models.
+    """
+
+    input_length: int
+    bin_size: int
 
 
 class BaseModel(ABC, nn.Module):
@@ -145,6 +162,46 @@ class BaseModel(ABC, nn.Module):
         """Output region length in base pairs."""
         return self.output_bins * self.bin_size
 
+    @property
+    def spec(self) -> ModelSpec:
+        """Architecture geometry spec for data container construction."""
+        return ModelSpec(input_length=self.input_length, bin_size=self.bin_size)
+
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Named groups of modules for selective freezing during finetuning.
+
+        Returns a dict mapping group names to lists of module path patterns.
+        Patterns can be exact attribute paths (e.g., "conv_tower.blocks")
+        or regex patterns matching module names.
+
+        This is optional; models without freezing_structure defined will
+        require explicit freezing_structure to be passed to freezing utilities.
+
+        Example for a CNN model::
+
+            {
+                "backbone": ["conv_tower"],
+                "conv_blocks": ["conv_tower.conv_blocks"],
+                "head": ["final_conv", "classifier"],
+            }
+
+        Example for Enformer::
+
+            {
+                "backbone": ["model"],
+                "conv_tower": ["model.conv_tower"],
+                "transformer": ["model.transformer"],
+                "head": ["model._heads"],
+            }
+
+        Returns:
+            Dict mapping group names to module path patterns.
+            Default implementation returns empty dict (no groups defined).
+        """
+        return {}
+
     def list_layers(self) -> list[str]:
         """Return the names of all submodules that can be hooked.
 
@@ -265,11 +322,39 @@ class BaseModel(ABC, nn.Module):
         # Forward pass via the differentiable one-hot path
         out = self.forward_onehot(x_padded, species=species)  # (B, output_bins, num_tracks)
 
-        # Extract bins corresponding to the design region
-        design_bins = adjusted_design_length // self.bin_size
-        center_bin = self.output_bins // 2
-        bin_start = center_bin - (design_bins // 2)
-        bin_end = bin_start + design_bins
+        # Validate that the actual output matches the declared output_bins.
+        actual_output_bins = out.shape[1]
+        if actual_output_bins != self.output_bins:
+            msg = (
+                f"Model returned {actual_output_bins} output bins but output_bins property "
+                f"reports {self.output_bins}. This mismatch will produce incorrect bin "
+                f"extraction. Fix the model's output_bins configuration."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        # Extract bins corresponding to the design region.
+        # Scalar/GAP models (output_bins=1) already pool the full input into
+        # a single bin — no spatial extraction needed, return everything.
+        if self.output_bins == 1:
+            bin_start = 0
+            bin_end = 1
+        else:
+            design_bins = adjusted_design_length // self.bin_size
+            center_bin = self.output_bins // 2
+            bin_start = center_bin - (design_bins // 2)
+            bin_end = bin_start + design_bins
+
+            if bin_start < 0 or bin_end > self.output_bins:
+                msg = (
+                    f"Design region ({design_bins} bins, {adjusted_design_length} bp) exceeds "
+                    f"model output ({self.output_bins} bins, "
+                    f"{self.output_bins * self.bin_size} bp). "
+                    f"bin_start={bin_start}, bin_end={bin_end}. "
+                    f"The design sequence is too long for this model's output window."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
 
         # Select target tracks
         if target_tracks is not None:

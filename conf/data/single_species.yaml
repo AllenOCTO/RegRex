@@ -1,5 +1,5 @@
 _target_: enhancerdesigner.data.lightning_datamodule.EnformerDataModule
-zarr_root: ??
+zarr_root: ???
 mode: single-species
 species: Homo_sapiens
 split_config:

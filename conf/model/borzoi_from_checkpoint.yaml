@@ -1,4 +1,0 @@
-# Load Borzoi from Lightning checkpoint
-_target_: enhancerdesigner.models.borzoi.load_borzoi_from_lightning_checkpoint
-checkpoint_path: /path/to/checkpoint.ckpt  # Update with actual path
-map_location: null  # Optional: 'cpu', 'cuda', etc.
