@@ -583,14 +583,14 @@ class GenericHeadAdapter(BaseAdapter):
     Example:
         >>> from enhancerdesigner.models.dilated_cnn import DilatedCNN
         >>> pretrained = load_dilated_cnn_from_lightning_checkpoint("checkpoint.ckpt")
-        >>> adapter = GenericHeadAdapter(pretrained, num_tracks=50)
+        >>> adapter = GenericHeadAdapter(pretrained, num_tracks=50, head_attr_name="output_linear")
     """
 
     def __init__(
         self,
         model: BaseModel,
         num_tracks: int,
-        head_attr_name: str = "classifier",
+        head_attr_name: str,
     ):
         """
         Initialize generic adapter.
@@ -599,7 +599,7 @@ class GenericHeadAdapter(BaseAdapter):
             model: Pretrained model implementing BaseModel
             num_tracks: Number of output tracks for new head
             head_attr_name: Name of the attribute containing the final layer
-                           Default "classifier", can also be "head", "final_conv", etc.
+                           (e.g. "output_linear", "head", "final_conv").
         """
         super().__init__(model, num_tracks)
         self._head_attr_name = head_attr_name
