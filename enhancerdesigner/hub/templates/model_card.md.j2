@@ -1,6 +1,9 @@
 ---
 library_name: enhancer-designer
-tags: {{ all_tags }}
+tags:
+{% for tag in all_tags %}
+- {{ tag }}
+{% endfor %}
 ---
 
 # {{ repo_id }}
