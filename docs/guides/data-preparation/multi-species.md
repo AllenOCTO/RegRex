@@ -383,7 +383,7 @@ split/
 
 ### 7. Configure the `datamodule`
 
-Create a data module configuration file at `conf/data/multi_species.yaml`:
+Create a data module configuration file (e.g., in your own config directory):
 
 ```yaml
 _target_: enhancerdesigner.data.lightning_datamodule.EnformerDataModule
@@ -442,7 +442,7 @@ The splitting algorithm:
 
 ## Loading Data for Training
 
-Use the multi-species data module:
+Use the multi-species data module with your own config (created in the step above):
 
 ```python
 from omegaconf import OmegaConf
@@ -451,7 +451,7 @@ from enhancerdesigner.utils import setup_logger
 
 # Setup
 logger = setup_logger("data_loader")
-cfg = OmegaConf.load("conf/data/multi_species.yaml")
+cfg = OmegaConf.load("path/to/your/multi_species.yaml")  # your config from step 7
 cfg.seed = 42
 
 logger.info("Configuration:")
@@ -560,7 +560,7 @@ for edge in list(orth_graph.edges())[:5]:
 ```python
 from omegaconf import OmegaConf
 
-cfg = OmegaConf.load("conf/preprocess/overlap.yaml")
+cfg = OmegaConf.load("path/to/your/preprocess.yaml")  # your preprocess config
 
 # Get cell types for each species
 species_celltypes = {}

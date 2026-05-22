@@ -48,6 +48,18 @@ uv run python enhancerdesigner/train.py \
     name=borzoi_test
 ```
 
+### AlphaGenome
+
+```bash
+uv run python enhancerdesigner/train.py \
+    model=alphagenome \
+    data=single_species_tables \
+    data.zarr_root=/path/to/alphagenome_data.zarr \
+    data.split_config.tables_dir=/path/to/alphagenome_tables \
+    trainer.max_epochs=5 \
+    name=alphagenome_test
+```
+
 ## Key configuration options
 
 ### Model
@@ -57,14 +69,14 @@ uv run python enhancerdesigner/train.py \
 | `model=enformer` | Enformer architecture (196,608 bp input, 896 output bins) |
 | `model=dilated_cnn` | Dilated CNN (2,114 bp input, GAP pooling, 1 output bin) |
 | `model=borzoi` | Borzoi architecture (524,288 bp input, 16,384 output bins) |
+| `model=alphagenome` | AlphaGenome architecture (1,048,576 bp input, 8,192 output bins) |
 
 ### Data
 
 | Override | Description |
 |----------|-------------|
-| `data=single_species` | Full single-species dataset |
+| `data=single_species` | Full single-species dataset (requires `zarr_root`) |
 | `data=single_species_toy` | Small dataset (chr20-22) for testing |
-| `data=multi_species` | Multi-species with orthology splits |
 | `data.batch_size=N` | Override batch size |
 
 ### Training parameters
@@ -87,14 +99,16 @@ uv run python enhancerdesigner/train.py \
 
 ## Multi-species training
 
+Multi-species mode trains a shared encoder with species-specific output heads.
+Create your own data config following the [multi-species data preparation guide](data-preparation/multi-species.md) and pass it via `hydra.searchpath`:
+
 ```bash
 uv run python enhancerdesigner/train.py \
-    data=multi_species \
+    hydra.searchpath=[file:///path/to/my/configs] \
+    data=my_multi_species \
     trainer.max_epochs=20 \
     name=multi_species_run
 ```
-
-Multi-species mode trains a shared encoder with species-specific output heads. The data module handles orthology-aware train/val/test splits.
 
 ## Resume from checkpoint
 
