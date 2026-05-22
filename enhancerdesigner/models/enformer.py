@@ -188,6 +188,25 @@ class EnformerWrapper(BaseModel):
         return self._output_bins
 
     @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Named groups for selective freezing during finetuning.
+
+        Returns:
+            Dict mapping group names to module path patterns for Enformer:
+            - "backbone": Full Enformer model
+            - "conv_tower": Convolutional tower
+            - "transformer": Transformer layers
+            - "head": Output head layers
+        """
+        return {
+            "backbone": ["model"],
+            "conv_tower": ["model.conv_tower"],
+            "transformer": ["model.transformer"],
+            "head": ["model._heads"],
+        }
+
+    @property
     def receptive_field(self) -> int:
         """
         Receptive field size in base pairs.
@@ -591,17 +610,18 @@ def load_enformer_from_lightning_checkpoint(
     # HeadAdapterWrapper (third-party) that doesn't carry target_names or
     # model spec attributes, but the Lightning module stores them.
     if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
-        model.target_names = lightning_module.target_names
-        logger.info(f"  Propagated target_names ({len(model.target_names)} tracks) to model")
+        propagated_names: list[str] | dict[str, list[str]] = lightning_module.target_names  # type: ignore[assignment]
+        model.target_names = propagated_names  # type: ignore[misc]
+        logger.info(f"  Propagated target_names ({len(propagated_names)} tracks) to model")
 
     if not hasattr(model, "input_length"):
         # Extract from checkpoint config, falling back to canonical defaults
         input_length = model_config.get("input_length", ENFORMER_DEFAULT_INPUT_LENGTH)
         bin_size = model_config.get("bin_size", ENFORMER_DEFAULT_BIN_SIZE)
         output_bins = model_config.get("output_bins", ENFORMER_DEFAULT_OUTPUT_BINS)
-        model.input_length = input_length
-        model.bin_size = bin_size
-        model.output_bins = output_bins
+        model.input_length = input_length  # type: ignore[misc]
+        model.bin_size = bin_size  # type: ignore[misc]
+        model.output_bins = output_bins  # type: ignore[misc]
         logger.info(
             f"  Set model specs from checkpoint (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})"
         )
@@ -629,12 +649,12 @@ def load_enformer_from_lightning_checkpoint(
                 if enformer_inner is not None:
                     enformer_inner.use_checkpointing = orig_ckpt
 
-        model.forward_onehot = types.MethodType(_forward_onehot, model)
+        model.forward_onehot = types.MethodType(_forward_onehot, model)  # type: ignore[method-assign]
         logger.info("  Patched forward_onehot onto HeadAdapterWrapper")
 
     # Patch num_tracks so attribution methods can resolve target indices.
     if not hasattr(model, "num_tracks") and hasattr(model, "target_names"):
-        model.num_tracks = len(model.target_names)
+        model.num_tracks = len(model.target_names)  # type: ignore[misc]
         logger.info(f"  Patched num_tracks={model.num_tracks} onto HeadAdapterWrapper")
 
     return model
