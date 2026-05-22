@@ -1,6 +1,7 @@
 """Customized colored logger with optional GPU/RAM reporting."""
 
 import logging
+import os
 import socket
 
 import coloredlogs
@@ -54,6 +55,9 @@ class SystemStatsFilter(logging.Filter):
 def setup_logger(name: str = "python_pkg", level: str = "INFO", show_stats: bool = False) -> logging.Logger:
     """Set up a colored logger with optional system stats.
 
+    In distributed (multi-GPU) training, only rank 0 logs at the requested level.
+    Non-zero ranks are set to WARNING to avoid duplicate log lines.
+
     Args:
         name: Logger name.
         level: Log level (``DEBUG``, ``INFO``, ``WARNING``, ``ERROR``, ``CRITICAL``).
@@ -67,6 +71,11 @@ def setup_logger(name: str = "python_pkg", level: str = "INFO", show_stats: bool
     # Avoid duplicate handlers
     if logger.handlers:
         return logger
+
+    # In DDP, suppress INFO logs from non-rank-0 processes
+    local_rank = os.environ.get("LOCAL_RANK")
+    if local_rank is not None and int(local_rank) != 0:
+        level = "WARNING"
 
     # Format: [date] [hostname] [logger name] [log type] [message]
     if show_stats:
