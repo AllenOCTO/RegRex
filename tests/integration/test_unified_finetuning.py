@@ -148,14 +148,14 @@ class TestAdapterRegistry:
         assert isinstance(adapter, GenericHeadAdapter)
         assert adapter.num_tracks == 20
 
-    def test_unknown_adapter_type_fallback(self):
-        """Test that unknown adapter type falls back to generic."""
+    def test_unknown_adapter_type_raises(self):
+        """Test that unknown adapter type raises ValueError."""
         model = MockModel(num_tracks=10)
 
-        adapter = get_adapter_for_model(
-            model=model, model_type="unknown_type", num_tracks=20, head_attr_name="classifier"
-        )
-        assert isinstance(adapter, GenericHeadAdapter)
+        with pytest.raises(ValueError, match="Unknown adapter type"):
+            get_adapter_for_model(
+                model=model, model_type="unknown_type", num_tracks=20, head_attr_name="classifier"
+            )
 
     def test_adapter_is_base_model_instance(self):
         """Adapters are proper BaseModel instances and expose the full BaseModel API."""
@@ -525,4 +525,4 @@ class TestMultiSpeciesFinetuningGuard:
             return_value=model,
         ):
             with pytest.raises(NotImplementedError, match="multi-species"):
-                module._build_finetuning_model(finetuning_config, dict_target_names, {})
+                module._build_finetuning_model(finetuning_config, dict_target_names)
