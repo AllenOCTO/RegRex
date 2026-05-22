@@ -201,6 +201,60 @@ class DilatedCNN(BaseModel):
     def output_bins(self) -> int:
         return self._output_length
 
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Named groups for selective freezing during finetuning.
+
+        Returns:
+            Dict mapping group names to module path patterns for DilatedCNN:
+            - "backbone": Early convolutional stack (``first_conv``, ``dil_layers``)
+            - "conv_blocks": Individual dilated convolutional blocks (``dil_layers``)
+            - "head": Output head layers (``output_linear``)
+        """
+        return {
+            "backbone": ["first_conv", "dil_layers"],
+            "conv_blocks": ["dil_layers"],
+            "head": ["output_linear"],
+        }
+
+    # ------------------------------------------------------------------
+    # Pretrained loading
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def from_pretrained(
+        cls,
+        repo_id: str,
+        filename: str = "model.ckpt",
+        map_location: str | None = None,
+    ) -> "DilatedCNN":
+        """
+        Load a pretrained DilatedCNN from HuggingFace Hub.
+
+        Downloads the Lightning checkpoint (``filename``) from the given Hub
+        repository and returns the extracted :class:`DilatedCNN` model.
+
+        Args:
+            repo_id: HuggingFace repository ID (e.g. ``"your-org/dilated-cnn-human"``).
+            filename: Checkpoint filename inside the repository (default: ``"model.ckpt"``).
+            map_location: Device to load the checkpoint onto (e.g. ``"cpu"``, ``"cuda:0"``).
+                          If ``None``, loads to the same device as when saved.
+
+        Returns:
+            DilatedCNN model with loaded weights, in eval mode.
+
+        Example:
+            >>> model = DilatedCNN.from_pretrained("your-org/dilated-cnn-human")
+            >>> model.eval()
+        """
+        from huggingface_hub import hf_hub_download
+
+        logger.info(f"Downloading DilatedCNN checkpoint from HuggingFace Hub: {repo_id}/{filename}")
+        local_path = hf_hub_download(repo_id=repo_id, filename=filename)
+        logger.info(f"Downloaded to: {local_path}")
+        return load_dilated_cnn_from_lightning_checkpoint(local_path, map_location=map_location)
+
     # ------------------------------------------------------------------
     # Forward
     # ------------------------------------------------------------------
@@ -339,9 +393,9 @@ def load_dilated_cnn_from_lightning_checkpoint(
     logger.info("Loaded DilatedCNN from Lightning checkpoint")
     logger.info(f"  Model type: {type(model).__name__}")
     if hasattr(model, "target_names"):
-        logger.info(f"  Tracks: {len(model.target_names)}")
+        logger.info(f"  Tracks: {len(cast(list, model.target_names))}")
 
-    return model
+    return cast("DilatedCNN", model)
 
 
 def create_dilated_cnn(

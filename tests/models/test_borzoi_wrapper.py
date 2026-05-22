@@ -652,3 +652,82 @@ class TestModelDimParameter:
 
         call_kwargs = mock_borzoi_from_hparams.call_args[1]
         assert call_kwargs["bins_to_return"] == 16, "bins_to_return should match output_bins"
+
+
+class TestPredictOnDesign:
+    """Test inherited BaseModel.predict_on_design for BorzoiWrapper.
+
+    Regression tests for a bug where output_bins mismatch caused silent NaN
+    when the model returns fewer bins than output_bins indicates (e.g.,
+    pretrained Borzoi crops to 6144 center bins out of 16384).
+    """
+
+    def test_short_design_no_nan(self, mock_borzoi_from_hparams):
+        """Short design (<< input_length) should not produce NaN."""
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        wrapper.eval()
+
+        # 32bp design in a 128bp model
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 32)), num_classes=4).float().permute(0, 2, 1)
+
+        with torch.no_grad():
+            y = wrapper.predict_on_design(x, reduce="mean", species="human")
+
+        assert y.shape == (1, 4)
+        assert not torch.isnan(y).any(), "predict_on_design produced NaN for short sequence"
+
+    def test_output_bins_mismatch_raises(self, mock_borzoi_from_hparams):
+        """When output_bins property doesn't match actual output, raise ValueError.
+
+        Regression test: pretrained Borzoi may report output_bins=16384 while
+        actually returning 6144 bins.  The old code silently computed wrong bin
+        indices causing NaN for short sequences.  Now we fail loudly.
+        """
+        # Mock returns 8 bins, but we claim 16 — simulates the mismatch
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=16)
+        wrapper.eval()
+
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 32)), num_classes=4).float().permute(0, 2, 1)
+
+        with pytest.raises(ValueError, match="output_bins property"):
+            with torch.no_grad():
+                wrapper.predict_on_design(x, reduce="mean", species="human")
+
+    def test_design_too_large_for_output_window(self, mock_borzoi_from_hparams):
+        """Design longer than the model's output window should raise ValueError."""
+        # Mock returns 8 bins → output window is 8 * 32 = 256 bp.
+        # A 128bp input_length with 8 output bins → design = 128bp = 4 bins.
+        # That fits. But if we force output to 2 bins, a 128bp design = 4 bins > 2.
+        mock_model = Mock()
+        mock_model.use_checkpointing = False
+
+        # Return only 2 bins
+        def mock_forward_small(seq, head="human"):
+            return torch.zeros(seq.shape[0], 4, 2)
+
+        mock_model.side_effect = mock_forward_small
+        mock_borzoi_from_hparams.return_value = mock_model
+
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=2)
+        wrapper.eval()
+
+        # 96bp → 3 bins at 32bp/bin, but output only has 2 bins
+        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 96)), num_classes=4).float().permute(0, 2, 1)
+
+        with pytest.raises(ValueError, match="exceeds model output"):
+            with torch.no_grad():
+                wrapper.predict_on_design(x, reduce="mean", species="human")
+
+
+class TestFreezingStructure:
+    """Validate that freezing_structure paths match actual submodule names."""
+
+    @pytest.mark.slow
+    def test_freezing_structure_names_are_valid(self):
+        wrapper = BorzoiWrapper.from_pretrained()
+        named = dict(wrapper.named_modules())
+        for group, patterns in wrapper.freezing_structure.items():
+            for pattern in patterns:
+                assert any(name == pattern or name.startswith(pattern + ".") for name in named), (
+                    f"freezing_structure group '{group}' pattern '{pattern}' matches no submodule"
+                )

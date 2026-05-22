@@ -45,11 +45,11 @@ repos:
 
   - repo: local
     hooks:
-      - id: sync-copilot-instructions
-        name: Sync copilot instructions from AGENTS.md
-        entry: bash -c 'printf "<!-- AUTO-GENERATED FROM AGENTS.md -- do not edit directly -->\n\n" > .github/copilot-instructions.md && cat AGENTS.md >> .github/copilot-instructions.md'
+      - id: sync-agents-to-claude
+        name: Ensure CLAUDE.md imports AGENTS.md
+        entry: bash -c 'head -1 CLAUDE.md | grep -q "^@AGENTS.md$" || { echo "CLAUDE.md must start with @AGENTS.md"; exit 1; }'
         language: system
-        files: ^AGENTS\.md$
+        files: ^(AGENTS\.md|CLAUDE\.md)$
         stages: [pre-commit]
   - repo: https://github.com/srstevenson/nb-clean
     rev: 4.0.1
