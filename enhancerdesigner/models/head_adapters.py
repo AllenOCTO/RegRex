@@ -332,9 +332,9 @@ class BorzoiAdapter(BaseAdapter):
         # If BorzoiWrapper returns a dict (multi-species), extract our species
         if isinstance(output, dict):
             if self.species not in output:
-                raise ValueError(
-                    f"Species '{self.species}' not found in model outputs. Available: {list(output.keys())}"
-                )
+                msg = f"Species '{self.species}' not found in model outputs. Available: {list(output.keys())}"
+                logger.error(msg)
+                raise ValueError(msg)
             return output[self.species]
 
         # Single-species output
