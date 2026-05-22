@@ -117,7 +117,7 @@ class BaseLightningModule(L.LightningModule):
 
         # Finetuning mode: load pretrained model, apply adapter, apply freezing
         if finetuning_config is not None:
-            self.model: BaseModel = self._build_finetuning_model(finetuning_config, target_names, model_config)
+            self.model: BaseModel = self._build_finetuning_model(finetuning_config, target_names)
         else:
             # Training from scratch: build model via Hydra instantiate
             # The model_config must contain _target_ pointing to the factory.
@@ -160,7 +160,6 @@ class BaseLightningModule(L.LightningModule):
         self,
         finetuning_config: dict,
         target_names: list[str] | dict[str, list[str]],
-        model_config: dict,
     ) -> BaseModel:
         """
         Build model for finetuning mode.
@@ -173,7 +172,6 @@ class BaseLightningModule(L.LightningModule):
                 - adapter: config for adapter (model_type, num_tracks, etc.)
                 - freezing: config for freezing (freeze_groups or unfreeze_groups)
             target_names: Target names for the new head
-            model_config: Model config (used as fallback for overrides)
 
         Returns:
             Model ready for finetuning (with adapter and freezing applied)
