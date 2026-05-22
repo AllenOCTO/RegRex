@@ -716,11 +716,9 @@ def get_adapter_for_model(
     }
 
     if model_type not in adapters:
-        logger.warning(
-            f"Unknown adapter type '{model_type}'. Available types: {list(adapters.keys())}. "
-            f"Using 'generic' adapter as fallback."
-        )
-        model_type = "generic"
+        msg = f"Unknown adapter type '{model_type}'. Available types: {list(adapters.keys())}."
+        logger.error(msg)
+        raise ValueError(msg)
 
     adapter_class = adapters[model_type]
     return adapter_class(model, num_tracks, **adapter_kwargs)
