@@ -63,11 +63,12 @@ def _resolve_module_paths(
 
     for group_name in group_names:
         if group_name not in freezing_structure:
-            logger.warning(
+            msg = (
                 f"Group '{group_name}' not found in model's freezing_structure. "
                 f"Available groups: {list(freezing_structure.keys())}"
             )
-            continue
+            logger.error(msg)
+            raise ValueError(msg)
 
         patterns = freezing_structure[group_name]
         if isinstance(patterns, str):
