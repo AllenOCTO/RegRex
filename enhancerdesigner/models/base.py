@@ -167,6 +167,41 @@ class BaseModel(ABC, nn.Module):
         """Architecture geometry spec for data container construction."""
         return ModelSpec(input_length=self.input_length, bin_size=self.bin_size)
 
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Named groups of modules for selective freezing during finetuning.
+
+        Returns a dict mapping group names to lists of module path patterns.
+        Patterns can be exact attribute paths (e.g., "conv_tower.blocks")
+        or regex patterns matching module names.
+
+        This is optional; models without freezing_structure defined will
+        require explicit freezing_structure to be passed to freezing utilities.
+
+        Example for a CNN model::
+
+            {
+                "backbone": ["conv_tower"],
+                "conv_blocks": ["conv_tower.conv_blocks"],
+                "head": ["final_conv", "classifier"],
+            }
+
+        Example for Enformer::
+
+            {
+                "backbone": ["model"],
+                "conv_tower": ["model.conv_tower"],
+                "transformer": ["model.transformer"],
+                "head": ["model._heads"],
+            }
+
+        Returns:
+            Dict mapping group names to module path patterns.
+            Default implementation returns empty dict (no groups defined).
+        """
+        return {}
+
     def list_layers(self) -> list[str]:
         """Return the names of all submodules that can be hooked.
 

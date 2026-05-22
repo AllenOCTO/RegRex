@@ -76,6 +76,7 @@ Output directory pattern depends on the entry point:
 | Pretrained Enformer | `model=enformer_pretrained` | 196,608 bp | 896 bins × 5,313 tracks |
 | Borzoi | `model=borzoi` | 524,288 bp | 16,384 bins × N tracks |
 | Pretrained Borzoi | `model=borzoi_pretrained` | 524,288 bp | 16,384 bins × 7,611 (human) / 2,609 (mouse) tracks |
+| AlphaGenome | `model=alphagenome` | 1,048,576 bp | 8,192 bins × 5,930 (human) / 1,128 (mouse) tracks |
 
 ## First runs by task
 

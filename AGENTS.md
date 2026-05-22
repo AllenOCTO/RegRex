@@ -69,7 +69,9 @@ tutorials/          # jupyter notebooks showcasing how to use the codebase, they
 uv run pytest                              # run tests, they should pass before pushing any code
 uv run python enhancerdesigner/train.py    # run training, defaults to conf/config_train.yaml
 uv run python enhancerdesigner/generate.py # run evaluation, defaults to conf/config_generate.yaml
-uv run python enhancerdesigner/finetune.py # run fine-tuning, defaults to conf/config_finetune.yaml
+uv run python enhancerdesigner/train.py --config-name config_finetune     # run fine-tuning (Enformer)
+uv run python enhancerdesigner/train.py --config-name config_finetune_borzoi  # run fine-tuning (Borzoi)
+uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenome  # run fine-tuning (AlphaGenome)
 uv run python enhancerdesigner/interpret.py # run interpretation methods, defaults to conf/config_interpret.yaml
 # Hydra overrides can be appended to any command above, e.g.:
 #   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5

@@ -1,5 +1,8 @@
 """Callback that logs a per-cell-type correlation heatmap to W&B."""
 
+import matplotlib
+
+matplotlib.use("Agg")  # headless backend — must be set before importing pyplot
 import lightning as L
 import matplotlib.pyplot as plt
 import numpy as np
