@@ -408,7 +408,7 @@ class TestLoadModelFromCheckpoint:
         assert result is fake_model
 
     def test_huggingface_source_delegates_to_pretrained_loader(self):
-        """source='huggingface' should call load_model_from_pretrained."""
+        """source='huggingface' should call load_model_from_pretrained with model_type."""
         from enhancerdesigner.models.checkpoint_utils import load_model_from_checkpoint
 
         fake_model = MagicMock()
@@ -419,9 +419,12 @@ class TestLoadModelFromCheckpoint:
             result = load_model_from_checkpoint(
                 model_name="EleutherAI/enformer-official-rough",
                 source="huggingface",
+                model_type="enformer",
             )
 
-        mock_loader.assert_called_once_with("EleutherAI/enformer-official-rough", source="huggingface")
+        mock_loader.assert_called_once_with(
+            "EleutherAI/enformer-official-rough", source="huggingface", model_type="enformer"
+        )
         assert result is fake_model
 
     def test_lightning_source_without_checkpoint_path_raises(self):
@@ -444,6 +447,67 @@ class TestLoadModelFromCheckpoint:
 
         with pytest.raises(ValueError, match="Unknown source"):
             load_model_from_checkpoint(source="s3")
+
+
+class TestLoadModelFromPretrainedHuggingface:
+    """Tests for source='huggingface' in load_model_from_pretrained."""
+
+    def test_enformer_model_type_loads_enformer(self):
+        """model_type='enformer' should call EnformerWrapper.from_pretrained."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+
+        fake_model = MagicMock()
+        with patch(
+            "enhancerdesigner.models.enformer.EnformerWrapper.from_pretrained",
+            return_value=fake_model,
+        ) as mock_loader:
+            result = load_model_from_pretrained(
+                "EleutherAI/enformer-official-rough",
+                source="huggingface",
+                model_type="enformer",
+            )
+
+        mock_loader.assert_called_once_with("EleutherAI/enformer-official-rough")
+        assert result is fake_model
+
+    def test_borzoi_model_type_loads_borzoi(self):
+        """model_type='borzoi' should call BorzoiWrapper.from_pretrained."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+
+        fake_model = MagicMock()
+        with patch(
+            "enhancerdesigner.models.borzoi.BorzoiWrapper.from_pretrained",
+            return_value=fake_model,
+        ) as mock_loader:
+            result = load_model_from_pretrained(
+                "johahi/borzoi-replicate-0",
+                source="huggingface",
+                model_type="borzoi",
+            )
+
+        mock_loader.assert_called_once_with("johahi/borzoi-replicate-0")
+        assert result is fake_model
+
+    def test_missing_model_type_raises(self):
+        """source='huggingface' without model_type should raise ValueError."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+
+        with pytest.raises(ValueError, match="model_type"):
+            load_model_from_pretrained(
+                "some-org/some-model",
+                source="huggingface",
+            )
+
+    def test_unknown_model_type_raises(self):
+        """source='huggingface' with unsupported model_type should raise ValueError."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+
+        with pytest.raises(ValueError, match="Unknown model_type"):
+            load_model_from_pretrained(
+                "some-org/some-model",
+                source="huggingface",
+                model_type="cnn",
+            )
 
 
 class TestLoadModelFromPretrainedHuggingfaceCheckpoint:

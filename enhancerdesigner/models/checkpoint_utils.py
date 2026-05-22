@@ -127,6 +127,7 @@ def load_model_from_lightning_checkpoint(
 def load_model_from_pretrained(
     model_name: str,
     source: str = "huggingface",
+    model_type: str | None = None,
     **model_kwargs: Any,
 ) -> BaseModel:
     """
@@ -135,7 +136,7 @@ def load_model_from_pretrained(
     Currently supports:
 
     - ``"huggingface"`` — HuggingFace model hub (Enformer, Borzoi).
-      Model type is inferred from ``model_name``.
+      Requires ``model_type`` to be one of ``"enformer"`` or ``"borzoi"``.
     - ``"huggingface_checkpoint"`` — Lightning ``.ckpt`` hosted on HuggingFace Hub.
       Requires ``filename`` and ``architecture`` kwargs (e.g. ``"dilated_cnn"``).
       The checkpoint is downloaded via :func:`huggingface_hub.hf_hub_download` and
@@ -148,6 +149,8 @@ def load_model_from_pretrained(
             ``"johahi/borzoi-replicate-0"``, ``"your-org/dilated-cnn-human"``).
         source: Source type — ``"huggingface"``, ``"huggingface_checkpoint"``,
             or ``"alphagenome"``.
+        model_type: Required for ``source="huggingface"``. Explicitly specifies the model
+            architecture: ``"enformer"`` or ``"borzoi"``.
         **model_kwargs: Additional kwargs passed to the underlying loader.
             For ``"huggingface_checkpoint"``: ``filename`` (str, default ``"model.ckpt"``)
             and ``architecture`` (str, e.g. ``"dilated_cnn"``).
@@ -159,12 +162,14 @@ def load_model_from_pretrained(
         >>> # Load Enformer
         >>> model = load_model_from_pretrained(
         ...     "EleutherAI/enformer-official-rough",
-        ...     source="huggingface"
+        ...     source="huggingface",
+        ...     model_type="enformer",
         ... )
         >>> # Load Borzoi
         >>> model = load_model_from_pretrained(
         ...     "johahi/borzoi-replicate-0",
-        ...     source="huggingface"
+        ...     source="huggingface",
+        ...     model_type="borzoi",
         ... )
         >>> # Load DilatedCNN checkpoint from HuggingFace
         >>> model = load_model_from_pretrained(
@@ -175,30 +180,27 @@ def load_model_from_pretrained(
         ... )
     """
     if source == "huggingface":
+        if model_type is None:
+            raise ValueError(
+                "model_type is required for source='huggingface'. Pass model_type='enformer' or model_type='borzoi'."
+            )
+
         logger.info(f"Loading pretrained model from HuggingFace: {model_name}")
 
-        # Detect model type from name
-        model_name_lower = model_name.lower()
-        if "borzoi" in model_name_lower:
+        if model_type == "borzoi":
             from enhancerdesigner.models.borzoi import BorzoiWrapper
 
-            logger.info("Detected Borzoi model")
+            logger.info("Loading Borzoi model")
             model = BorzoiWrapper.from_pretrained(model_name, **model_kwargs)
-        elif "enformer" in model_name_lower or "eleuther" in model_name_lower:
+        elif model_type == "enformer":
             from enhancerdesigner.models.enformer import EnformerWrapper
 
-            logger.info("Detected Enformer model")
+            logger.info("Loading Enformer model")
             model = EnformerWrapper.from_pretrained(model_name, **model_kwargs)
         else:
-            # Default to Enformer for backward compatibility
-            from enhancerdesigner.models.enformer import EnformerWrapper
-
-            logger.warning(
-                f"Could not detect model type from name '{model_name}'. "
-                f"Defaulting to Enformer. Specify 'borzoi' or 'enformer' in the model name "
-                f"or use source='huggingface_checkpoint' with architecture='dilated_cnn'."
+            raise ValueError(
+                f"Unknown model_type '{model_type}' for source='huggingface'. Supported types: ['enformer', 'borzoi']."
             )
-            model = EnformerWrapper.from_pretrained(model_name, **model_kwargs)
 
         logger.info(f"Successfully loaded {type(model).__name__} from HuggingFace")
         return model
@@ -265,6 +267,7 @@ def load_model_from_checkpoint(
     model_name: str | None = None,
     source: str = "lightning",
     map_location: str | None = None,
+    model_type: str | None = None,
     **kwargs: Any,
 ) -> BaseModel:
     """
@@ -279,6 +282,8 @@ def load_model_from_checkpoint(
             - "lightning": PyTorch Lightning checkpoint
             - "huggingface": HuggingFace model hub
         map_location: Device mapping for loading
+        model_type: Required for ``source="huggingface"``. Architecture type:
+            ``"enformer"`` or ``"borzoi"``.
         **kwargs: Additional arguments passed to specific loader
 
     Returns:
@@ -294,7 +299,8 @@ def load_model_from_checkpoint(
         >>> # Load from HuggingFace
         >>> model = load_model_from_checkpoint(
         ...     model_name="EleutherAI/enformer-official-rough",
-        ...     source="huggingface"
+        ...     source="huggingface",
+        ...     model_type="enformer",
         ... )
     """
     if source == "lightning":
@@ -304,6 +310,6 @@ def load_model_from_checkpoint(
     elif source == "huggingface":
         if model_name is None:
             raise ValueError("model_name required for source='huggingface'")
-        return load_model_from_pretrained(model_name, source="huggingface", **kwargs)
+        return load_model_from_pretrained(model_name, source="huggingface", model_type=model_type, **kwargs)
     else:
         raise ValueError(f"Unknown source '{source}'. Supported sources: ['lightning', 'huggingface']")
