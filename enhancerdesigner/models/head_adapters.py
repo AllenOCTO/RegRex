@@ -246,7 +246,6 @@ class BorzoiAdapter(BaseAdapter):
         model: BaseModel,
         num_tracks: int,
         species: str | None = None,
-        freeze_backbone: bool = True,
         **kwargs,
     ):
         """
@@ -257,7 +256,6 @@ class BorzoiAdapter(BaseAdapter):
             num_tracks: Number of output tracks for new head
             species: Species head to replace. If None, automatically selects:
                      - "human" if available, otherwise first available species
-            freeze_backbone: If True, freeze all parameters except the new head
             **kwargs: Additional kwargs (ignored, for compatibility with other adapters)
         """
         super().__init__(model, num_tracks)
@@ -313,11 +311,6 @@ class BorzoiAdapter(BaseAdapter):
 
         # Store reference to the model
         self.adapted_model = model
-
-        # Note: Freezing is handled by apply_freezing_config in the unified framework.
-        # The freeze_backbone parameter is kept for backward compatibility but not used here.
-        if freeze_backbone:
-            logger.debug(f"freeze_backbone={freeze_backbone} (freezing will be applied via config)")
 
         logger.info(
             f"Created BorzoiAdapter for species '{species}' with {num_tracks} output tracks (in_channels={in_channels})"
