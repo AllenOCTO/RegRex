@@ -8,6 +8,7 @@ sequence providers, generator classes, and configurable models.
 import hydra
 import torch
 import wandb
+from dotenv import load_dotenv
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from enhancerdesigner.utils.logger import setup_logger
@@ -18,6 +19,7 @@ logger = setup_logger(__name__, level="DEBUG")
 @hydra.main(version_base=None, config_path="../conf", config_name="config_generate")
 def main(cfg: DictConfig):
     """Main generation function with new modular architecture."""
+    load_dotenv()
 
     # Print configuration
     logger.info("Configuration:")

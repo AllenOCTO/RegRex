@@ -1,55 +1,36 @@
-"""Shared utilities for the interpretation module."""
+"""Shared utilities for the interpretation module.
+
+Per-sequence batching and one-hot/device handling now live on
+:class:`~enhancerdesigner.data.base.BaseSequenceData`.  This module
+keeps only helpers that operate on pre-built tensors (model output
+reductions, baseline construction, batched forward/backward over
+already-materialised tensors).
+"""
+
+from contextlib import contextmanager
 
 import torch
 
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
 
 logger = setup_logger(__name__)
 
 
-def prepare_onehot(
-    x: torch.Tensor,
-    model: BaseModel,
-) -> torch.Tensor:
-    """Convert integer-encoded sequences to one-hot and pad to model input length.
+@contextmanager
+def eval_mode(model: torch.nn.Module):
+    """Temporarily switch *model* to ``eval`` mode and restore on exit.
 
-    Parameters
-    ----------
-    x
-        Integer-encoded sequences ``(B, L)`` with values in ``{0..4, -1}``.
-    model
-        Model whose ``input_length`` and ``bin_size`` determine padding.
-
-    Returns
-    -------
-    One-hot tensor ``(B, input_length, 4)`` channels-last, with
-    ``requires_grad`` set to ``True``.
-
-    Raises
-    ------
-    ValueError
-        If sequence length exceeds model input length.
+    All interpretation methods need ``training=False`` (BatchNorm / Dropout
+    behaviour) but should not silently mutate caller state.
     """
-    if x.dim() != 2:
-        raise ValueError(f"Expected integer-encoded (B, L) input, got shape {x.shape}")
-
-    seq_len = x.shape[1]
-    onehot = indices_to_onehot(x)  # (B, L, 4)
-
-    if seq_len == model.input_length:
-        return onehot.float().requires_grad_(True)
-
-    if seq_len > model.input_length:
-        raise ValueError(f"Sequence length {seq_len} exceeds model input length {model.input_length}")
-
-    # Pad to model input length using the same logic as predict_on_design
-    from enhancerdesigner.utils.sequence_utils import calculate_padding, pad_sequence
-
-    _, left_pad, right_pad = calculate_padding(seq_len, model.input_length, model.bin_size, align_to_bins=True)
-    padded = pad_sequence(onehot, left_pad, right_pad, mode="N")  # (B, input_length, 4)
-    return padded.float().requires_grad_(True)
+    was_training = model.training
+    model.eval()
+    try:
+        yield
+    finally:
+        if was_training:
+            model.train()
 
 
 def reduce_output(
@@ -84,7 +65,9 @@ def reduce_output(
     elif reduce_bins == "mean":
         return out.mean(dim=-1)  # (B,)
     else:
-        raise ValueError(f"Unknown reduce_bins mode: {reduce_bins!r}")
+        msg = f"Unknown reduce_bins mode: {reduce_bins!r}"
+        logger.error(msg)
+        raise ValueError(msg)
 
 
 def make_baselines(
@@ -127,7 +110,9 @@ def make_baselines(
                 baselines[b, s] = x_onehot[b, perm]
         return baselines
 
-    raise ValueError(f"Unknown baseline_type {baseline_type!r}. Must be 'zeros' or 'random'.")
+    msg = f"Unknown baseline_type {baseline_type!r}. Must be 'zeros' or 'random'."
+    logger.error(msg)
+    raise ValueError(msg)
 
 
 def _batched_gradients(
@@ -144,8 +129,9 @@ def _batched_gradients(
     """
     all_grads = []
 
-    for start in range(0, inputs.shape[0], batch_size):
-        end = min(start + batch_size, inputs.shape[0])
+    n = inputs.shape[0]
+    for start in range(0, n, batch_size):
+        end = min(start + batch_size, n)
         chunk = inputs[start:end].detach().clone().requires_grad_(True)
         out = model.forward_onehot(chunk, species=species)
         scalar = reduce_output(out, tidx, reduce_bins)
@@ -153,29 +139,3 @@ def _batched_gradients(
         all_grads.append(grad.detach())
 
     return torch.cat(all_grads, dim=0)
-
-
-def _batched_forward(
-    inputs: torch.Tensor,
-    model: BaseModel,
-    target_indices: list[int | None],
-    species: str | None,
-    reduce_bins: str,
-    batch_size: int,
-) -> dict[int | None, torch.Tensor]:
-    """Run batched forward passes and return reduced predictions per target.
-
-    Returns a dict mapping each target index to a ``(N,)`` tensor of
-    reduced scalar predictions.
-    """
-    all_preds: dict[int | None, list[torch.Tensor]] = {tidx: [] for tidx in target_indices}
-
-    for start in range(0, inputs.shape[0], batch_size):
-        end = min(start + batch_size, inputs.shape[0])
-        chunk = inputs[start:end]
-        out = model.forward_onehot(chunk, species=species)
-        for tidx in target_indices:
-            pred = reduce_output(out, tidx, reduce_bins)
-            all_preds[tidx].append(pred.detach())
-
-    return {tidx: torch.cat(preds, dim=0) for tidx, preds in all_preds.items()}
