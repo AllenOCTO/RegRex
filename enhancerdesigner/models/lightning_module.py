@@ -525,7 +525,8 @@ class BaseLightningModule(L.LightningModule):
         if isinstance(self.optimizer_config, dict):
             self.optimizer_config["lr"] = self.learning_rate
 
-        optimizer = hydra.utils.instantiate(self.optimizer_config, params=self.parameters())
+        trainable_params = [p for p in self.parameters() if p.requires_grad]
+        optimizer = hydra.utils.instantiate(self.optimizer_config, params=trainable_params)
         scheduler = hydra.utils.instantiate(self.scheduler_config, optimizer=optimizer)
 
         if isinstance(scheduler, ReduceLROnPlateau):
