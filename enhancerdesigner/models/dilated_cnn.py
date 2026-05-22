@@ -7,8 +7,9 @@ The PyTorch equivalent is ``weight_decay`` in the optimizer.
 To match Keras exactly, set ``optimizer.weight_decay: 1e-5`` in ``conf/optimizer/*.yaml``.
 """
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import hydra
 import torch
@@ -243,7 +244,7 @@ class DilatedCNN(BaseModel):
     # Pretrained loading
     # ------------------------------------------------------------------
 
-    def load_state_dict(self, state_dict: dict[str, torch.Tensor], strict: bool = True, **kwargs) -> None:
+    def load_state_dict(self, state_dict: Mapping[str, Any], strict: bool = True, **kwargs) -> None:  # type: ignore[override]
         """Load state dict with backward compatibility for old checkpoints.
 
         Migrates ``output_linear.*`` keys to ``_heads.head.*`` so that
@@ -296,7 +297,7 @@ class DilatedCNN(BaseModel):
     # Forward
     # ------------------------------------------------------------------
 
-    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor | dict[str, torch.Tensor]:
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor | dict[str, torch.Tensor]:  # type: ignore[override]
         """
         Forward pass on one-hot input (design/generation path).
 
@@ -333,7 +334,7 @@ class DilatedCNN(BaseModel):
 
         return out
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor | dict[str, torch.Tensor]:
+    def forward(self, x: torch.Tensor) -> torch.Tensor | dict[str, torch.Tensor]:  # type: ignore[override]
         """
         Forward pass.
 

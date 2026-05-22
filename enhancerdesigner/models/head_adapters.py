@@ -568,9 +568,10 @@ class DilatedCNNAdapter(BaseAdapter):
             raise ValueError(msg)
 
         # Replace the single head with a new linear layer
-        old_head = model._heads["head"]  # type: ignore[attr-defined]
+        heads = cast(nn.ModuleDict, model._heads)
+        old_head = cast(nn.Linear, heads["head"])
         in_features = old_head.in_features
-        model._heads["head"] = nn.Linear(in_features, num_tracks)  # type: ignore[attr-defined]
+        heads["head"] = nn.Linear(in_features, num_tracks)
 
         logger.info(
             f"Created DilatedCNNAdapter: replaced _heads['head'] with Linear(in={in_features}, out={num_tracks})"

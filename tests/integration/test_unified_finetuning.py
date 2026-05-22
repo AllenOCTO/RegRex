@@ -378,7 +378,8 @@ class TestDilatedCNNAdapter:
                 self.first_conv = nn.Conv1d(4, 32, kernel_size=3, padding="same")
                 self.dil_layers = nn.ModuleList()
                 self.gap = nn.AdaptiveAvgPool1d(1)
-                self.output_linear = nn.Linear(32, num_tracks)
+                self._heads = nn.ModuleDict({"head": nn.Linear(32, num_tracks)})
+                self.is_single_head = True
 
             def forward(self, x: torch.Tensor) -> torch.Tensor:
                 from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
@@ -386,13 +387,13 @@ class TestDilatedCNNAdapter:
                 x = indices_to_onehot(x).transpose(1, 2)
                 x = self.first_conv(x)
                 x = self.gap(x).squeeze(-1)
-                return self.output_linear(x).unsqueeze(1)
+                return self._heads["head"](x).unsqueeze(1)
 
             def forward_onehot(self, x: torch.Tensor, species=None) -> torch.Tensor:
                 x = x.transpose(1, 2)
                 x = self.first_conv(x)
                 x = self.gap(x).squeeze(-1)
-                return self.output_linear(x).unsqueeze(1)
+                return self._heads["head"](x).unsqueeze(1)
 
             @property
             def target_names(self):
@@ -415,7 +416,7 @@ class TestDilatedCNNAdapter:
                 return {
                     "backbone": ["first_conv", "dil_layers"],
                     "conv_blocks": ["dil_layers"],
-                    "head": ["output_linear"],
+                    "head": ["_heads"],
                 }
 
         return FakeDilatedCNN()
@@ -428,7 +429,7 @@ class TestDilatedCNNAdapter:
         adapter = DilatedCNNAdapter(model, num_tracks=50)
 
         assert adapter.new_num_tracks == 50
-        assert model.output_linear.out_features == 50
+        assert model._heads["head"].out_features == 50
 
     def test_dilated_cnn_adapter_forward_shape(self):
         """DilatedCNNAdapter.forward should return (B, 1, num_tracks)."""

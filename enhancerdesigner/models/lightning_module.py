@@ -245,7 +245,7 @@ class BaseLightningModule(L.LightningModule):
         adapter_kwargs = {k: v for k, v in adapter_config.items() if k != "model_type"}
 
         adapted_model = get_adapter_for_model(
-            model=pretrained_model,
+            model=pretrained_model,  # type: ignore[arg-type]
             model_type=model_type,
             num_tracks=num_tracks,
             **adapter_kwargs,
