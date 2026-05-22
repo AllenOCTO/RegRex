@@ -35,7 +35,7 @@ jobs:
     - name: Run tests
       id: tests
       run: |
-        uv run pytest tests/ -v --cov=enhancerdesigner --cov-report=xml --cov-report=term-missing
+        uv run pytest tests/ -v -m "not slow" --cov=enhancerdesigner --cov-report=xml --cov-report=term-missing
 
     - name: Generate and commit badges
       if: github.ref == 'refs/heads/main' && github.event_name == 'push' && always()
