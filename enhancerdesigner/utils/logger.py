@@ -72,10 +72,16 @@ def setup_logger(name: str = "python_pkg", level: str = "INFO", show_stats: bool
     if logger.handlers:
         return logger
 
-    # In DDP, suppress INFO logs from non-rank-0 processes
+    # In DDP, suppress INFO/DEBUG logs from non-rank-0 processes
     local_rank = os.environ.get("LOCAL_RANK")
-    if local_rank is not None and int(local_rank) != 0:
-        level = "WARNING"
+    if local_rank is not None:
+        try:
+            if int(local_rank) != 0:
+                requested = getattr(logging, level.upper(), logging.INFO)
+                effective = max(requested, logging.WARNING)
+                level = logging.getLevelName(effective)
+        except ValueError:
+            pass
 
     # Format: [date] [hostname] [logger name] [log type] [message]
     if show_stats:
@@ -101,14 +107,16 @@ def setup_logger(name: str = "python_pkg", level: str = "INFO", show_stats: bool
     }
 
     # Install coloredlogs
+    effective_level = level.upper()
     coloredlogs.install(
-        level=level.upper(),
+        level=effective_level,
         logger=logger,
         fmt=fmt,
         field_styles=field_styles,
         level_styles=level_styles,
         datefmt="%Y-%m-%d %H:%M:%S",
     )
+    logger.setLevel(effective_level)
 
     # Add hostname to all log records
     class HostnameFilter(logging.Filter):
