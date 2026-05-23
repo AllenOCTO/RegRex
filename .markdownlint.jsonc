@@ -19,6 +19,10 @@
   // MD041/first-line-heading/first-line-h1 : First line in a file should be a top-level heading : https://github.com/DavidAnson/markdownlint/blob/v0.40.0/doc/md041.md
   "MD041": false,
 
+  // MD024/no-duplicate-heading : Multiple headings with the same content : https://github.com/DavidAnson/markdownlint/blob/v0.40.0/doc/md024.md
+  // allow duplicate headings that are not siblings (e.g. "Features" under different version sections in CHANGELOG.md)
+  "MD024": { "siblings_only": true },
+
   // MD046/code-block-style : Code block style : https://github.com/DavidAnson/markdownlint/blob/v0.40.0/doc/md046.md
   // allow good amonitions and other admonition-like blocks that use indentedated fenced code blocks
   "MD046": false
