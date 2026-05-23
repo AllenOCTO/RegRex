@@ -2,7 +2,6 @@
 
 ## [0.2.0](https://github.com/AllenOCTO/enhancer-designer/compare/enhancerdesigner-v0.1.1...enhancerdesigner-v0.2.0) (2026-05-22)
 
-
 ### ⚠ BREAKING CHANGES
 
 * Add Base and Sequence/GenomicData classes for simplified data handling for analysis/inference ([#118](https://github.com/AllenOCTO/enhancer-designer/issues/118))
@@ -15,7 +14,6 @@
 * **hub:** add HuggingFace Hub integration for private model access and pushing ([#142](https://github.com/AllenOCTO/enhancer-designer/issues/142)) ([b53207b](https://github.com/AllenOCTO/enhancer-designer/commit/b53207b0c931f831acd0de3ac7b397482a6c42df))
 * stable checkpoint directory, auto-resume, and W&B run continuity ([#141](https://github.com/AllenOCTO/enhancer-designer/issues/141)) ([5b12afc](https://github.com/AllenOCTO/enhancer-designer/commit/5b12afccb6e0919e11261e5991c81af923e78c6f))
 
-
 ### Bug Fixes
 
 * **logger:** suppress duplicate logs from non-rank-0 processes in multi-GPU training ([#156](https://github.com/AllenOCTO/enhancer-designer/issues/156)) ([e5d8820](https://github.com/AllenOCTO/enhancer-designer/commit/e5d882010956193de3d069dccf0749e8f164a60d))
@@ -23,16 +21,13 @@
 * pretrained borzoi output bins ([#120](https://github.com/AllenOCTO/enhancer-designer/issues/120)) ([7450483](https://github.com/AllenOCTO/enhancer-designer/commit/7450483908a401f4c3fd7877c730ed669c8af7cc))
 * ship package data with wheel and fix borzoi target name parsing ([#119](https://github.com/AllenOCTO/enhancer-designer/issues/119)) ([d4f73bf](https://github.com/AllenOCTO/enhancer-designer/commit/d4f73bf9fe275b0c586b282bab770edd9bb9f982))
 
-
 ### Documentation
 
 * set up structured agent instruction files ([#153](https://github.com/AllenOCTO/enhancer-designer/issues/153)) ([489f7e9](https://github.com/AllenOCTO/enhancer-designer/commit/489f7e97dfce9b40aadf12692bccb9fc7240aecc))
 
-
 ### Code Refactoring
 
 * clean up config directory ([#145](https://github.com/AllenOCTO/enhancer-designer/issues/145)) ([28edd98](https://github.com/AllenOCTO/enhancer-designer/commit/28edd98d834958d1ff3bcdc24007c52aca8e7790))
-
 
 ### Miscellaneous
 
