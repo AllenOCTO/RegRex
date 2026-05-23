@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.2.0](https://github.com/AllenOCTO/enhancer-designer/compare/enhancerdesigner-v0.1.1...enhancerdesigner-v0.2.0) (2026-05-22)
+
+### ⚠ BREAKING CHANGES
+
+* Add Base and Sequence/GenomicData classes for simplified data handling for analysis/inference ([#118](https://github.com/AllenOCTO/enhancer-designer/issues/118))
+
+### Features
+
+* Add Base and Sequence/GenomicData classes for simplified data handling for analysis/inference ([#118](https://github.com/AllenOCTO/enhancer-designer/issues/118)) ([6e91f70](https://github.com/AllenOCTO/enhancer-designer/commit/6e91f708a07590ca029bfa8c14dee70b1dc1ccbd))
+* add parallel execution to pytest suite ([#128](https://github.com/AllenOCTO/enhancer-designer/issues/128)) ([1a99d60](https://github.com/AllenOCTO/enhancer-designer/commit/1a99d60b1bd6355e9407dbbbd8162f8cfff9b9d8))
+* add range-based input_mask and FASTA output parser ([#116](https://github.com/AllenOCTO/enhancer-designer/issues/116)) ([e6e2875](https://github.com/AllenOCTO/enhancer-designer/commit/e6e28751e9e0278f264768368e6400e551d4a772))
+* **hub:** add HuggingFace Hub integration for private model access and pushing ([#142](https://github.com/AllenOCTO/enhancer-designer/issues/142)) ([b53207b](https://github.com/AllenOCTO/enhancer-designer/commit/b53207b0c931f831acd0de3ac7b397482a6c42df))
+* stable checkpoint directory, auto-resume, and W&B run continuity ([#141](https://github.com/AllenOCTO/enhancer-designer/issues/141)) ([5b12afc](https://github.com/AllenOCTO/enhancer-designer/commit/5b12afccb6e0919e11261e5991c81af923e78c6f))
+
+### Bug Fixes
+
+* **logger:** suppress duplicate logs from non-rank-0 processes in multi-GPU training ([#156](https://github.com/AllenOCTO/enhancer-designer/issues/156)) ([e5d8820](https://github.com/AllenOCTO/enhancer-designer/commit/e5d882010956193de3d069dccf0749e8f164a60d))
+* pin lightning away from compromised versions 2.6.2 and 2.6.3 ([#131](https://github.com/AllenOCTO/enhancer-designer/issues/131)) ([e805b5a](https://github.com/AllenOCTO/enhancer-designer/commit/e805b5a16115ad6cc6f94423967d3e8ab5d14411))
+* pretrained borzoi output bins ([#120](https://github.com/AllenOCTO/enhancer-designer/issues/120)) ([7450483](https://github.com/AllenOCTO/enhancer-designer/commit/7450483908a401f4c3fd7877c730ed669c8af7cc))
+* ship package data with wheel and fix borzoi target name parsing ([#119](https://github.com/AllenOCTO/enhancer-designer/issues/119)) ([d4f73bf](https://github.com/AllenOCTO/enhancer-designer/commit/d4f73bf9fe275b0c586b282bab770edd9bb9f982))
+
+### Documentation
+
+* set up structured agent instruction files ([#153](https://github.com/AllenOCTO/enhancer-designer/issues/153)) ([489f7e9](https://github.com/AllenOCTO/enhancer-designer/commit/489f7e97dfce9b40aadf12692bccb9fc7240aecc))
+
+### Code Refactoring
+
+* clean up config directory ([#145](https://github.com/AllenOCTO/enhancer-designer/issues/145)) ([28edd98](https://github.com/AllenOCTO/enhancer-designer/commit/28edd98d834958d1ff3bcdc24007c52aca8e7790))
+
+### Miscellaneous
+
+* merge dev into main ([#166](https://github.com/AllenOCTO/enhancer-designer/issues/166)) ([abc4801](https://github.com/AllenOCTO/enhancer-designer/commit/abc4801b9836043a7e698f6f3503dd3d405ae40b))
+
 ## [0.1.1](https://github.com/AllenOCTO/enhancer-designer/compare/enhancerdesigner-v0.1.0...enhancerdesigner-v0.1.1) (2026-03-26)
 
 ### Features

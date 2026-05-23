@@ -131,7 +131,6 @@ tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 ## How to run
 
 ```bash
-
 # Environment setup
 uv sync                                    # install all dependencies
 uv sync --group dev                        # include dev tools
@@ -149,10 +148,8 @@ uv run ruff format .                       # format only
 
 # Training and inference
 uv run python enhancerdesigner/train.py    # defaults to conf/config_train.yaml
-uv run python enhancerdesigner/train.py --config-name config_finetune     # run fine-tuning (Enformer)
-uv run python enhancerdesigner/train.py --config-name config_finetune_borzoi  # run fine-tuning (Borzoi)
-uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenome  # run fine-tuning (AlphaGenome)
 uv run python enhancerdesigner/generate.py # defaults to conf/config_generate.yaml
+uv run python enhancerdesigner/finetune.py # defaults to conf/config_finetune.yaml
 uv run python enhancerdesigner/inference.py # defaults to conf/config_inference.yaml
 
 # Hydra overrides:

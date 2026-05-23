@@ -53,7 +53,7 @@ uv run python enhancerdesigner/train.py \
 ```bash
 uv run python enhancerdesigner/train.py \
     model=alphagenome \
-    data=single_species_alphagenome \
+    data=single_species_tables \
     data.zarr_root=/path/to/alphagenome_data.zarr \
     data.split_config.tables_dir=/path/to/alphagenome_tables \
     trainer.max_epochs=5 \

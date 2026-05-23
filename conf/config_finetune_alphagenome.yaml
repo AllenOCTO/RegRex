@@ -1,5 +1,5 @@
 defaults:
-  - data: single_species_alphagenome
+  - data: single_species_tables
   - metrics: enformer
   - logger: wandb
   - trainer: default
@@ -16,6 +16,9 @@ defaults:
   - _self_
 
 seed: 2301
+data: # override the batch_size from the default in single_species_tables.yaml
+  batch_size: 2  # AlphaGenome has larger inputs; reduce vs. the default of 8
+
 learning_rate: 1e-4
 
 matmul_precision:

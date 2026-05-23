@@ -246,7 +246,6 @@ class BorzoiAdapter(BaseAdapter):
         model: BaseModel,
         num_tracks: int,
         species: str | None = None,
-        freeze_backbone: bool = True,
         **kwargs,
     ):
         """
@@ -257,7 +256,6 @@ class BorzoiAdapter(BaseAdapter):
             num_tracks: Number of output tracks for new head
             species: Species head to replace. If None, automatically selects:
                      - "human" if available, otherwise first available species
-            freeze_backbone: If True, freeze all parameters except the new head
             **kwargs: Additional kwargs (ignored, for compatibility with other adapters)
         """
         super().__init__(model, num_tracks)
@@ -314,11 +312,6 @@ class BorzoiAdapter(BaseAdapter):
         # Store reference to the model
         self.adapted_model = model
 
-        # Note: Freezing is handled by apply_freezing_config in the unified framework.
-        # The freeze_backbone parameter is kept for backward compatibility but not used here.
-        if freeze_backbone:
-            logger.debug(f"freeze_backbone={freeze_backbone} (freezing will be applied via config)")
-
         logger.info(
             f"Created BorzoiAdapter for species '{species}' with {num_tracks} output tracks (in_channels={in_channels})"
         )
@@ -339,9 +332,9 @@ class BorzoiAdapter(BaseAdapter):
         # If BorzoiWrapper returns a dict (multi-species), extract our species
         if isinstance(output, dict):
             if self.species not in output:
-                raise ValueError(
-                    f"Species '{self.species}' not found in model outputs. Available: {list(output.keys())}"
-                )
+                msg = f"Species '{self.species}' not found in model outputs. Available: {list(output.keys())}"
+                logger.error(msg)
+                raise ValueError(msg)
             return output[self.species]
 
         # Single-species output
@@ -744,11 +737,9 @@ def get_adapter_for_model(
     }
 
     if model_type not in adapters:
-        logger.warning(
-            f"Unknown adapter type '{model_type}'. Available types: {list(adapters.keys())}. "
-            f"Using 'generic' adapter as fallback."
-        )
-        model_type = "generic"
+        msg = f"Unknown adapter type '{model_type}'. Available types: {list(adapters.keys())}."
+        logger.error(msg)
+        raise ValueError(msg)
 
     adapter_class = adapters[model_type]
     return adapter_class(model, num_tracks, **adapter_kwargs)
