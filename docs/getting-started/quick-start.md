@@ -37,13 +37,28 @@ Switch entire config sections using group overrides:
 uv run python enhancerdesigner/train.py model=dilated_cnn
 
 # Switch dataset
-uv run python enhancerdesigner/train.py data=multi_species
+uv run python enhancerdesigner/train.py data=single_species_toy
 
 # Switch scheduler
 uv run python enhancerdesigner/train.py scheduler=linear_warmup_linear_decay
 ```
 
 Available configs are in subdirectories of `conf/` (e.g., `conf/model/`, `conf/data/`, `conf/scheduler/`).
+
+### Using your own config directory
+
+The `conf/` directory in this repo contains only example and generic configs.
+For your experiments, maintain your own config directory and point Hydra to it:
+
+```bash
+uv run python enhancerdesigner/train.py \
+    hydra.searchpath=[file:///path/to/my/configs] \
+    data=my_dataset \
+    model=my_model \
+    name=my_experiment
+```
+
+This allows you to version-control experiment configs separately from the codebase.
 
 ### Run directories
 
@@ -61,6 +76,7 @@ Output directory pattern depends on the entry point:
 | Pretrained Enformer | `model=enformer_pretrained` | 196,608 bp | 896 bins × 5,313 tracks |
 | Borzoi | `model=borzoi` | 524,288 bp | 16,384 bins × N tracks |
 | Pretrained Borzoi | `model=borzoi_pretrained` | 524,288 bp | 16,384 bins × 7,611 (human) / 2,609 (mouse) tracks |
+| AlphaGenome | `model=alphagenome` | 1,048,576 bp | 8,192 bins × 5,930 (human) / 1,128 (mouse) tracks |
 
 ## First runs by task
 
@@ -96,15 +112,18 @@ uv run python enhancerdesigner/generate.py \
 
 ### 4) Generation (multi-model)
 
+Multi-model generation uses multiple oracle models simultaneously.
+An included example uses two DilatedCNN models from HuggingFace Hub:
+
 ```bash
 uv run python enhancerdesigner/generate.py \
-    generator=ledidi_brain_multi-model \
-    data=generate/fasta \
-    data.file_path=/path/to/sequence.fa \
+    generator=ledidi_multi_model_example \
+    loss@generator.ledidi_params.input_loss=l1 \
+    loss@generator.ledidi_params.output_loss=poisson \
     name=quick_multi_model_generation
 ```
 
-In multi-model generation, model definitions are embedded under `generator.models`, so the top-level `model=...` override is not used.
+See the [generation guide](../guides/generation.md#multi-model) for how to create your own multi-model configs.
 
 ## Next steps
 

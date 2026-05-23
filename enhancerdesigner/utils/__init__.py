@@ -1,3 +1,4 @@
+from .generation_output_utils import parse_design_fasta, parse_design_header
 from .logger import setup_logger
 from .sequence_encoding import (
     create_random_one_hot_torch,
@@ -17,6 +18,8 @@ __all__ = [
     "setup_logger",
     "get_git_info",
     "log_version_info",
+    "parse_design_header",
+    "parse_design_fasta",
     "seq_to_indices",
     "indices_to_seq",
     "to_one_hot",

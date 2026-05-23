@@ -1,5 +1,5 @@
 _target_: enhancerdesigner.data.lightning_datamodule.EnformerDataModule
-zarr_root: /data/aland/L1_and_L2_5_scalar.zarr
+zarr_root: ??
 mode: single-species
 species: Homo_sapiens
 split_config:

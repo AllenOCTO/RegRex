@@ -2,6 +2,12 @@
 
 Learn how to prepare your genomic data for training Enformer models.
 
+!!! note "Looking for inference-time data handling?"
+    This page covers building **Zarr datasets used during training**. If you
+    want to feed DNA strings or genomic coordinates into a *trained* model
+    (inference, interpretation, generation), see the
+    [Sequence Containers guide](../sequence-containers.md) instead.
+
 ## Overview
 
 Data preparation converts raw genomic files (FASTA, BED, BigWig) into ML-ready Zarr datasets that can be efficiently loaded during training.

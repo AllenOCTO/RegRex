@@ -1,7 +1,7 @@
 """Unified model zoo for loading pretrained and fine-tuned models.
 
 Provides a single entry point (:func:`load_model`) to fetch any registered
-model by name.  The registry lives in ``conf/model_zoo.yaml``; checkpoints
+model by name.  The registry lives in ``enhancerdesigner/models/model_zoo.yaml``; checkpoints
 hosted on S3 are downloaded and cached locally on first use.
 
 There are two model-loading paths in this codebase:
@@ -26,6 +26,7 @@ The train/finetune/inference entrypoints use a separate Hydra-based loading
 path (``hydra.utils.instantiate(cfg.model)`` with configs under ``conf/model/``).
 """
 
+from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from typing import cast
 
@@ -37,7 +38,7 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "enhancerdesigner" / "model_zoo"
-REGISTRY_PATH = Path(__file__).parent.parent.parent / "conf" / "model_zoo.yaml"
+REGISTRY_PATH = Path(str(files("enhancerdesigner.models") / "model_zoo.yaml"))
 
 
 # ---------------------------------------------------------------------------

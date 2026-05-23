@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import pandas as pd
 import torch
 import torch.nn as nn
 from enformer_pytorch import Enformer
@@ -24,47 +25,46 @@ ENFORMER_DEFAULT_OUTPUT_BINS: int = 896
 ENFORMER_DEFAULT_DIM: int = 1536
 
 
-def load_pretrained_target_names(filepath: str | Path) -> list[str]:
-    """
-    Load target names from tab-separated file.
+def load_pretrained_target_names(
+    filepath: str | Path,
+    columns: list[str] | None = None,
+) -> list[str]:
+    """Load target names from a tab-separated targets file.
 
-    Args:
-        filepath: Path to targets file (e.g., targets_human.txt)
+    Each target name is built by joining the requested *columns* with ``"__"``
+    after replacing spaces and colons with underscores.
 
-    Returns:
-        List of target descriptions
+    Parameters
+    ----------
+    filepath
+        Path to a TSV targets file (e.g. ``targets_human.txt``).
+    columns
+        Column names to combine into the target name.  Defaults to
+        ``["description", "identifier"]``.
+
+    Returns
+    -------
+    list[str]
+        One target name per row.
     """
+    if columns is None:
+        columns = ["description", "identifier"]
+
     filepath = Path(filepath)
+    df = pd.read_csv(filepath, sep="\t")
 
-    with open(filepath) as f:
-        lines = f.readlines()
+    missing = [c for c in columns if c not in df.columns]
+    if missing:
+        msg = f"Required column(s) {missing} not found in targets file: {filepath}"
+        logger.error(msg)
+        raise ValueError(msg)
 
-    # Parse header to find description column
-    header = lines[0].strip().split("\t")
+    for col in columns:
+        df[col] = df[col].astype(str).str.replace(" ", "_").str.replace(":", "_")
 
-    # we need both columns cause description is NOT unique
-    cols = ["description", "identifier"]
-    for col in cols:
-        if col not in header:
-            msg = f"Required column '{col}' not found in targets file: {filepath}"
-            logger.error(msg)
-            raise ValueError(msg)
-
-    desc_idx = [header.index(col) for col in cols]
-
-    # Extract descriptions
-    descriptions = []
-    for line in lines[1:]:
-        fields = line.strip().split("\t")
-        if len(fields) > max(desc_idx):
-            track_id = fields[desc_idx[1]]
-            desc = fields[desc_idx[0]]
-            # replace spaces with underscores in desc to avoid issues with logging and file naming
-            desc = desc.replace(" ", "_")
-            descriptions.append(desc + "__" + track_id)
-
-    logger.debug(f"Loaded {len(descriptions)} target names from {filepath}")
-    return descriptions
+    target_names = df[columns].agg("__".join, axis=1).tolist()
+    logger.debug(f"Loaded {len(target_names)} target names from {filepath}")
+    return target_names
 
 
 class EnformerWrapper(BaseModel):
@@ -186,6 +186,25 @@ class EnformerWrapper(BaseModel):
     def output_bins(self) -> int:
         """Number of output bins (temporal dimension)."""
         return self._output_bins
+
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Named groups for selective freezing during finetuning.
+
+        Returns:
+            Dict mapping group names to module path patterns for Enformer:
+            - "backbone": Full Enformer model
+            - "conv_tower": Convolutional tower
+            - "transformer": Transformer layers
+            - "head": Output head layers
+        """
+        return {
+            "backbone": ["model"],
+            "conv_tower": ["model.conv_tower"],
+            "transformer": ["model.transformer"],
+            "head": ["model._heads"],
+        }
 
     @property
     def receptive_field(self) -> int:
@@ -351,8 +370,9 @@ class EnformerWrapper(BaseModel):
 
         # Determine targets directory
         if targets_dir is None:
-            # Assume it's in the repository structure: repo_root/data/
-            targets_dir = Path(__file__).parent.parent.parent / "data" / "enformer_targets"
+            from importlib.resources import files
+
+            targets_dir = Path(str(files("enhancerdesigner.data") / "enformer_targets"))
         else:
             targets_dir = Path(targets_dir)
 
@@ -590,22 +610,51 @@ def load_enformer_from_lightning_checkpoint(
     # HeadAdapterWrapper (third-party) that doesn't carry target_names or
     # model spec attributes, but the Lightning module stores them.
     if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
-        model.target_names = lightning_module.target_names
-        logger.info(f"  Propagated target_names ({len(model.target_names)} tracks) to model")
+        propagated_names: list[str] | dict[str, list[str]] = lightning_module.target_names  # type: ignore[assignment]
+        model.target_names = propagated_names  # type: ignore[misc]
+        logger.info(f"  Propagated target_names ({len(propagated_names)} tracks) to model")
 
     if not hasattr(model, "input_length"):
         # Extract from checkpoint config, falling back to canonical defaults
         input_length = model_config.get("input_length", ENFORMER_DEFAULT_INPUT_LENGTH)
         bin_size = model_config.get("bin_size", ENFORMER_DEFAULT_BIN_SIZE)
         output_bins = model_config.get("output_bins", ENFORMER_DEFAULT_OUTPUT_BINS)
-        model.input_length = input_length
-        model.bin_size = bin_size
-        model.output_bins = output_bins
+        model.input_length = input_length  # type: ignore[misc]
+        model.bin_size = bin_size  # type: ignore[misc]
+        model.output_bins = output_bins  # type: ignore[misc]
         logger.info(
             f"  Set model specs from checkpoint (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})"
         )
 
     logger.info("Successfully loaded model from Lightning checkpoint")
     logger.info(f"  Model type: {type(model).__name__}")
+
+    # HeadAdapterWrapper (third-party) doesn't implement BaseModel.forward_onehot.
+    # Patch it in so the interpretation/inference pipeline can call it uniformly.
+    # this should be removed once finetuning is refactored to use the BaseModel
+    if not hasattr(model, "forward_onehot"):
+        import types
+
+        def _forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:  # noqa: ARG001
+            # Disable gradient checkpointing during inference — checkpoint_sequential
+            # bypasses the transformer Sequential's own forward(), which prevents
+            # forward hooks (used for embedding extraction) from firing.
+            enformer_inner = getattr(self, "enformer", None)
+            orig_ckpt = getattr(enformer_inner, "use_checkpointing", False)
+            if enformer_inner is not None:
+                enformer_inner.use_checkpointing = False
+            try:
+                return self.forward(x)
+            finally:
+                if enformer_inner is not None:
+                    enformer_inner.use_checkpointing = orig_ckpt
+
+        model.forward_onehot = types.MethodType(_forward_onehot, model)  # type: ignore[method-assign]
+        logger.info("  Patched forward_onehot onto HeadAdapterWrapper")
+
+    # Patch num_tracks so attribution methods can resolve target indices.
+    if not hasattr(model, "num_tracks") and hasattr(model, "target_names"):
+        model.num_tracks = len(model.target_names)  # type: ignore[misc]
+        logger.info(f"  Patched num_tracks={model.num_tracks} onto HeadAdapterWrapper")
 
     return model

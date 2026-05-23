@@ -1,6 +1,6 @@
 defaults:
   - data: single_species
-  - model: enformer_finetune
+  - metrics: enformer  # Use config-driven metrics (same as training)
   - logger: wandb
   - trainer: default
   - loss: poisson
@@ -24,10 +24,42 @@ matmul_precision:
   precision: medium
 
 mode: ${data.mode}
-name: finetune_${mode}
+name: ???
+
+# Finetuning configuration
+# This section configures the three-step finetuning process:
+# 1. Load pretrained model
+# 2. Apply adapter (replace output head)
+# 3. Apply freezing (selective parameter freezing)
+finetuning:
+  # 1. Pretrained model loading
+  pretrained_model:
+    _target_: enhancerdesigner.models.checkpoint_utils.load_model_from_pretrained
+    model_name: EleutherAI/enformer-official-rough
+    source: huggingface
+    use_tf_gamma: true
+
+  # 2. Adapter configuration
+  adapter:
+    model_type: enformer  # Use EnformerAdapter (wraps HeadAdapterWrapper)
+    post_transformer_embed: false  # Use embeddings after final pointwise block
+    # For Borzoi: species is auto-selected (prefers "human", then first available)
+    # num_tracks is inferred from data.target_names
+
+  # 3. Freezing configuration
+  freezing:
+    unfreeze_groups: [head]  # Keep only the new head trainable, freeze everything else
+    # For more control, use freeze_groups instead:
+    #   - Enformer:    freeze_groups: [backbone, conv_tower]
+    #   - Borzoi:      freeze_groups: [conv_tower, transformer]
+    #   - AlphaGenome: freeze_groups: [encoder, transformer]   (see config_finetune_alphagenome.yaml)
+    #   - DilatedCNN:  freeze_groups: [backbone]               (see config_finetune_dilated_cnn.yaml)
+
+# Model config (unused in finetuning, kept for compatibility)
+model_config: {}
 
 hydra:
   job:
     chdir: false
   run:
-    dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${species_str:${data.species}}/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    dir: hydraruns/${name}

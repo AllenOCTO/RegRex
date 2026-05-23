@@ -30,13 +30,12 @@ import anndata as ad
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import pysam
 import torch
 from scipy.stats import pearsonr
 
+from enhancerdesigner.data import GenomicData
 from enhancerdesigner.models import load_model
 from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import seq_to_indices
 
 logger = setup_logger("dilated_cnn_inference")
 
@@ -92,46 +91,27 @@ selected.head()
 
 # %% [markdown]
 # ## Fetch sequences from genome
+#
+# Build a :class:`GenomicData` container that fetches each region from
+# the FASTA, centres it within the model's input window, and exposes a
+# memory-bounded one-hot iterator for inference.
 
 # %%
-genome = pysam.FastaFile(GENOME_FASTA)
+selected = selected.assign(
+    Coordinates=selected["chr"].astype(str)
+    + ":"
+    + selected["start"].astype(int).astype(str)
+    + "-"
+    + selected["end"].astype(int).astype(str),
+)
 
-
-def fetch_and_encode(
-    regions_df: pd.DataFrame,
-    fasta: pysam.FastaFile,
-    seq_len: int = SEQ_LEN,
-) -> torch.Tensor:
-    """Fetch genomic sequences for regions and integer-encode them.
-
-    Parameters
-    ----------
-    regions_df
-        DataFrame with 'chr', 'start', 'end' columns.
-    fasta
-        Open pysam.FastaFile handle.
-    seq_len
-        Expected sequence length (asserted per region).
-
-    Returns
-    -------
-    torch.Tensor
-        Integer-encoded sequences, shape ``(N, seq_len)``, dtype ``int64``.
-    """
-    encoded = []
-    for _, row in regions_df.iterrows():
-        seq = fasta.fetch(row["chr"], int(row["start"]), int(row["end"]))
-        assert len(seq) == seq_len, (
-            f"Region {row['chr']}:{row['start']}-{row['end']} "
-            f"has length {len(seq)}, expected {seq_len}"
-        )
-        idx = seq_to_indices(seq.upper())
-        encoded.append(torch.from_numpy(idx.astype(np.int64)))
-    return torch.stack(encoded)
-
-
-x = fetch_and_encode(selected, genome)
-logger.info(f"Encoded tensor: {x.shape}")
+genomic_data = GenomicData.from_model(
+    selected,
+    genome_path=GENOME_FASTA,
+    model=model,
+    coord_column="Coordinates",
+)
+logger.info(f"Encoded {len(genomic_data)} regions to length {genomic_data.target_length}")
 
 # %% [markdown]
 # ## Run batched inference
@@ -140,9 +120,9 @@ logger.info(f"Encoded tensor: {x.shape}")
 all_preds = []
 
 with torch.no_grad():
-    for i in range(0, len(x), BATCH_SIZE):
-        batch = x[i : i + BATCH_SIZE].to(DEVICE)
-        preds = model(batch).cpu().numpy()
+    for _start, _end, batch in genomic_data.iter_onehot_batches(BATCH_SIZE, desc="Inference"):
+        # ``batch`` is already on the model's device, padded to seq_len, dtype float32.
+        preds = model.forward_onehot(batch).cpu().numpy()
         all_preds.append(preds)
 
 predictions = np.concatenate(all_preds, axis=0)  # (N_REGIONS, 1, NUM_CLASSES)
@@ -229,6 +209,3 @@ ax.set_title("Predicted accessibility (first 50 regions)")
 plt.colorbar(im, ax=ax, label="Predicted value")
 plt.tight_layout()
 plt.show()
-
-# %%
-genome.close()
