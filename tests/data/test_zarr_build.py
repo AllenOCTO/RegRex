@@ -493,6 +493,34 @@ class TestWriteSpeciesIntegration:
         np.testing.assert_array_equal(target[0, :, 0], np.ones(10, dtype=np.float32))
         np.testing.assert_array_equal(target[1, :, 0], np.full(10, 2.0, dtype=np.float32))
 
+    def test_data_integrity_with_chunk_size_larger_than_batch(self, temp_dir, test_files):
+        """Data should be correct when chunk_size > processing batch size."""
+        fasta_path, bed_path, bw_path = test_files
+
+        zarr_path = temp_dir / "test.zarr"
+        tables_dir = temp_dir / "tables"
+        root = zarr.open_group(str(zarr_path), mode="w")
+
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"Astrocyte": str(bw_path)},
+            L=1000,
+            bin_size=100,
+            B=1,
+            chunk_size=8,
+            tables_dir=tables_dir,
+            agg_name="mean",
+            store_seq_onehot=False,
+        )
+
+        target = root["test"]["target"][:]
+        assert target.shape == (2, 10, 1)
+        np.testing.assert_array_equal(target[0, :, 0], np.ones(10, dtype=np.float32))
+        np.testing.assert_array_equal(target[1, :, 0], np.full(10, 2.0, dtype=np.float32))
+
 
 class TestBuildFromCfgChunkSize:
     """Tests for chunk_size config behavior in build_from_cfg."""
@@ -524,3 +552,75 @@ class TestBuildFromCfgChunkSize:
         build_from_cfg(cfg)
         assert captured_kwargs["B"] == 64
         assert captured_kwargs["chunk_size"] == 8
+
+    def test_build_from_cfg_default_chunk_size_applied_to_arrays(self, temp_dir):
+        """Missing chunk_size should produce zarr arrays chunked with default first dim."""
+        fasta_path = temp_dir / "test.fa"
+        with open(fasta_path, "w") as f:
+            f.write(">chr1\n")
+            f.write("ACGT" * 50000 + "\n")
+        fa = Fasta(str(fasta_path))
+        fa.close()
+
+        bed_path = temp_dir / "test.bed"
+        with open(bed_path, "w") as f:
+            f.write("chr1\t0\t1000\n")
+            f.write("chr1\t5000\t6000\n")
+
+        bw_path = temp_dir / "test.bw"
+        bw = pyBigWig.open(str(bw_path), "w")
+        bw.addHeader([("chr1", 200000)])
+        bw.addEntries(["chr1", "chr1"], [0, 5000], ends=[1000, 6000], values=[1.0, 2.0])
+        bw.close()
+
+        zarr_path = temp_dir / "dataset.zarr"
+        cfg = {
+            "out_zarr": str(zarr_path),
+            "sequence_length": 1000,
+            "bin_size": 100,
+            "batch_size": 64,
+            "species": {
+                "test_species": {
+                    "fasta": str(fasta_path),
+                    "bed": str(bed_path),
+                    "chrom_mapping": None,
+                    "bigwigs": {"Astrocyte": str(bw_path)},
+                }
+            },
+        }
+
+        build_from_cfg(cfg)
+
+        group = zarr.open_group(str(zarr_path), mode="r")["test_species"]
+        assert group["seq"].chunks[0] == 8
+        assert group["target"].chunks[0] == 8
+        assert group["id"].chunks[0] == 8
+
+    def test_build_from_cfg_respects_explicit_chunk_size(self, monkeypatch, temp_dir):
+        """Provided chunk_size in config should be forwarded to write_species."""
+        captured_kwargs = {}
+
+        def fake_write_species(**kwargs):
+            captured_kwargs.update(kwargs)
+
+        monkeypatch.setattr(zarr_build_module, "write_species", fake_write_species)
+
+        cfg = {
+            "out_zarr": str(temp_dir / "dataset.zarr"),
+            "sequence_length": 1000,
+            "bin_size": 100,
+            "batch_size": 64,
+            "chunk_size": 16,
+            "species": {
+                "test_species": {
+                    "fasta": str(temp_dir / "test.fa"),
+                    "bed": str(temp_dir / "test.bed"),
+                    "chrom_mapping": None,
+                    "bigwigs": {"Astrocyte": str(temp_dir / "test.bw")},
+                }
+            },
+        }
+
+        build_from_cfg(cfg)
+        assert captured_kwargs["B"] == 64
+        assert captured_kwargs["chunk_size"] == 16

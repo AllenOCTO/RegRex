@@ -360,7 +360,7 @@ def write_species(
         raise ValueError(msg)
 
     T = L // bin_size
-    chunk_size = B if chunk_size is None else chunk_size
+    chunk_size = 8 if chunk_size is None else chunk_size
 
     for _, row in windows.iterrows():
         chrom, start, end = str(row["chrom"]), int(row["start"]), int(row["end"])
