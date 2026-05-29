@@ -14,8 +14,10 @@ import pytest
 import zarr
 from pyfaidx import Fasta
 
+from enhancerdesigner.data import zarr_build as zarr_build_module
 from enhancerdesigner.data.zarr_build import (
     bigwig_bins_strict,
+    build_from_cfg,
     load_chromosome_mapping,
     read_bigwig_for_windows,
     seq_to_indices,
@@ -434,3 +436,91 @@ class TestWriteSpeciesIntegration:
         # One-hot shape: (N, L, 4)
         assert test_group["seq"].shape == (2, 1000, 4)
         assert test_group["seq"].dtype == np.float32
+
+    def test_chunk_size_decoupled_from_batch_size(self, temp_dir, test_files):
+        """Chunk shape should use chunk_size, not processing batch size."""
+        fasta_path, bed_path, bw_path = test_files
+
+        zarr_path = temp_dir / "test.zarr"
+        tables_dir = temp_dir / "tables"
+        root = zarr.open_group(str(zarr_path), mode="w")
+
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"Astrocyte": str(bw_path)},
+            L=1000,
+            bin_size=100,
+            B=64,
+            chunk_size=8,
+            tables_dir=tables_dir,
+            agg_name="mean",
+            store_seq_onehot=False,
+        )
+
+        test_group = root["test"]
+        assert test_group["seq"].chunks[0] == 8
+        assert test_group["target"].chunks[0] == 8
+        assert test_group["id"].chunks[0] == 8
+
+    def test_data_integrity_with_decoupled_batch_and_chunk(self, temp_dir, test_files):
+        """Data should still be written correctly when B != chunk_size."""
+        fasta_path, bed_path, bw_path = test_files
+
+        zarr_path = temp_dir / "test.zarr"
+        tables_dir = temp_dir / "tables"
+        root = zarr.open_group(str(zarr_path), mode="w")
+
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"Astrocyte": str(bw_path)},
+            L=1000,
+            bin_size=100,
+            B=64,
+            chunk_size=8,
+            tables_dir=tables_dir,
+            agg_name="mean",
+            store_seq_onehot=False,
+        )
+
+        target = root["test"]["target"][:]
+        assert target.shape == (2, 10, 1)
+        np.testing.assert_array_equal(target[0, :, 0], np.ones(10, dtype=np.float32))
+        np.testing.assert_array_equal(target[1, :, 0], np.full(10, 2.0, dtype=np.float32))
+
+
+class TestBuildFromCfgChunkSize:
+    """Tests for chunk_size config behavior in build_from_cfg."""
+
+    def test_build_from_cfg_defaults_chunk_size(self, monkeypatch, temp_dir):
+        """Missing chunk_size should fall back to default value."""
+        captured_kwargs = {}
+
+        def fake_write_species(**kwargs):
+            captured_kwargs.update(kwargs)
+
+        monkeypatch.setattr(zarr_build_module, "write_species", fake_write_species)
+
+        cfg = {
+            "out_zarr": str(temp_dir / "dataset.zarr"),
+            "sequence_length": 1000,
+            "bin_size": 100,
+            "batch_size": 64,
+            "species": {
+                "test_species": {
+                    "fasta": str(temp_dir / "test.fa"),
+                    "bed": str(temp_dir / "test.bed"),
+                    "chrom_mapping": None,
+                    "bigwigs": {"Astrocyte": str(temp_dir / "test.bw")},
+                }
+            },
+        }
+
+        build_from_cfg(cfg)
+        assert captured_kwargs["B"] == 64
+        assert captured_kwargs["chunk_size"] == 8
