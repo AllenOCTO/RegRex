@@ -8,8 +8,8 @@ including multi-motif testing and position-specific analysis.
 from pathlib import Path
 
 import matplotlib.pyplot as plt
-import torch
 
+from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.interpretation.tangermeme import marginalize
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
@@ -19,7 +19,7 @@ logger = setup_logger(__name__)
 
 def run_marginalization_analysis(
     model: BaseModel,
-    sequences: torch.Tensor,
+    seq_data: BaseSequenceData,
     motifs: list[str],
     device: str = "cuda",
     batch_size: int = 32,
@@ -37,9 +37,9 @@ def run_marginalization_analysis(
     ----------
     model
         Model to analyze (must be a BaseModel).
-    sequences
-        Input sequences, shape (batch, 4, length) or (batch, length, 4).
-        If channels_last, will be transposed automatically.
+    seq_data
+        Encoded sequences as a :class:`~enhancerdesigner.data.base.BaseSequenceData`
+        instance. Converted to channels-first one-hot internally.
     motifs
         List of motif sequences to test (e.g., ["GATAA", "CACGTG"]).
     device
@@ -70,7 +70,7 @@ def run_marginalization_analysis(
     >>> from enhancerdesigner.interpretation import run_marginalization_analysis
     >>> results = run_marginalization_analysis(
     ...     model=my_model,
-    ...     sequences=X,
+    ...     seq_data=my_seq_data,
     ...     motifs=["GATAA", "CACGTG", "CANNTG"],
     ...     device="cuda"
     ... )
@@ -80,9 +80,8 @@ def run_marginalization_analysis(
     logger.info("Running Motif Marginalization Analysis")
     logger.info("=" * 60)
 
-    # Ensure channels_first format (batch, 4, length)
-    if sequences.shape[1] != 4:
-        sequences = sequences.permute(0, 2, 1)
+    # Convert to channels-first one-hot (batch, 4, length) for tangermeme
+    sequences = seq_data.one_hot.permute(0, 2, 1).float().to(device)
 
     seq_length = sequences.shape[2]
     results = {}
