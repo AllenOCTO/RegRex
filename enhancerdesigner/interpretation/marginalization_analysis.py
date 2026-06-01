@@ -8,6 +8,7 @@ including multi-motif testing and position-specific analysis.
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import torch
 
 from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.interpretation.tangermeme import marginalize
@@ -80,8 +81,23 @@ def run_marginalization_analysis(
     logger.info("Running Motif Marginalization Analysis")
     logger.info("=" * 60)
 
-    # Convert to channels-first one-hot (batch, 4, length) for tangermeme
+    # Convert to channels-first one-hot (batch, 4, length) for tangermeme.
+    # Our convention encodes padding as [0.25, 0.25, 0.25, 0.25] and N as
+    # [0, 0, 0, 0].  tangermeme's substitute() requires strictly one-hot
+    # with no unknown characters (every position must sum to exactly 1).
+    # Replace padding/N positions with uniformly random one-hot bases so the
+    # input is valid; the random background does not affect the marginalization
+    # delta (y_after - y_before) because both forward passes see the same
+    # background.
     sequences = seq_data.one_hot.permute(0, 2, 1).float().to(device)
+    sequences = sequences.round()  # padding [0.25]*4 → [0]*4
+    unknown_mask = sequences.sum(dim=1, keepdim=True) == 0  # (B, 1, L)
+    if unknown_mask.any():
+        B, _, L = sequences.shape
+        rand_idx = torch.randint(0, 4, (B, L), device=device)
+        rand_ohe = torch.zeros(B, 4, L, device=device, dtype=sequences.dtype)
+        rand_ohe.scatter_(1, rand_idx.unsqueeze(1), 1.0)
+        sequences = torch.where(unknown_mask.expand_as(sequences), rand_ohe, sequences)
 
     seq_length = sequences.shape[2]
     results = {}
