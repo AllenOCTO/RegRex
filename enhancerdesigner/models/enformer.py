@@ -195,6 +195,25 @@ class EnformerWrapper(BaseModel):
         return self._output_bins
 
     @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Named groups for selective freezing during finetuning.
+
+        Returns:
+            Dict mapping group names to module path patterns for Enformer:
+            - "backbone": Full Enformer model
+            - "conv_tower": Convolutional tower
+            - "transformer": Transformer layers
+            - "head": Output head layers
+        """
+        return {
+            "backbone": ["model"],
+            "conv_tower": ["model.conv_tower"],
+            "transformer": ["model.transformer"],
+            "head": ["model._heads"],
+        }
+
+    @property
     def receptive_field(self) -> int:
         """
         Receptive field size in base pairs.
@@ -327,6 +346,7 @@ class EnformerWrapper(BaseModel):
         input_length: int = ENFORMER_DEFAULT_INPUT_LENGTH,
         bin_size: int = ENFORMER_DEFAULT_BIN_SIZE,
         output_bins: int = ENFORMER_DEFAULT_OUTPUT_BINS,
+        token: str | None = None,
     ) -> "EnformerWrapper":
         """
         Load pretrained Enformer model with target names from HuggingFace.
@@ -352,7 +372,7 @@ class EnformerWrapper(BaseModel):
 
         # Load pretrained Enformer
         logger.info(f"Loading pretrained Enformer model: {model_name}")
-        enformer_model = enformer_from_pretrained(model_name, use_tf_gamma=use_tf_gamma)
+        enformer_model = enformer_from_pretrained(model_name, use_tf_gamma=use_tf_gamma, token=token)
         enformer_model.eval()
 
         # Determine targets directory
@@ -716,30 +736,56 @@ def load_enformer_from_lightning_checkpoint(
     model = lightning_module.model
     model.eval()
 
-    # Wrap HeadAdapterWrapper for BaseModel compatibility
-    if is_finetuned:
-        logger.info("  Wrapping HeadAdapterWrapper for BaseModel compatibility")
-        wrapper = HeadAdapterWrapperCompat(model)
-        wrapper.input_length = input_length
-        wrapper.bin_size = bin_size
-        wrapper.output_bins = output_bins
-        if hasattr(lightning_module, "target_names"):
-            wrapper.target_names = lightning_module.target_names
-            logger.info(f"  Set target_names ({len(wrapper.target_names)} tracks) on wrapper")
-        model = wrapper
-    else:
-        # For non-finetuned models, propagate metadata if missing
-        if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
-            model.target_names = lightning_module.target_names
-            logger.info(f"  Propagated target_names ({len(model.target_names)} tracks) to model")
+    # Propagate metadata from the Lightning module to the model when missing.
+    # This is needed for finetuned models where the inner model is a
+    # HeadAdapterWrapper (third-party) that doesn't carry target_names or
+    # model spec attributes, but the Lightning module stores them.
+    if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
+        propagated_names: list[str] | dict[str, list[str]] = lightning_module.target_names  # type: ignore[assignment]
+        model.target_names = propagated_names  # type: ignore[misc]
+        logger.info(f"  Propagated target_names ({len(propagated_names)} tracks) to model")
 
     if not hasattr(model, "input_length"):
-        model.input_length = input_length
-        model.bin_size = bin_size
-        model.output_bins = output_bins
-        logger.info(f"  Set model specs (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})")
+        # Extract from checkpoint config, falling back to canonical defaults
+        input_length = model_config.get("input_length", ENFORMER_DEFAULT_INPUT_LENGTH)
+        bin_size = model_config.get("bin_size", ENFORMER_DEFAULT_BIN_SIZE)
+        output_bins = model_config.get("output_bins", ENFORMER_DEFAULT_OUTPUT_BINS)
+        model.input_length = input_length  # type: ignore[misc]
+        model.bin_size = bin_size  # type: ignore[misc]
+        model.output_bins = output_bins  # type: ignore[misc]
+        logger.info(
+            f"  Set model specs from checkpoint (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})"
+        )
 
     logger.info("Successfully loaded model from Lightning checkpoint")
     logger.info(f"  Model type: {type(model).__name__}")
+
+    # HeadAdapterWrapper (third-party) doesn't implement BaseModel.forward_onehot.
+    # Patch it in so the interpretation/inference pipeline can call it uniformly.
+    # this should be removed once finetuning is refactored to use the BaseModel
+    if not hasattr(model, "forward_onehot"):
+        import types
+
+        def _forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:  # noqa: ARG001
+            # Disable gradient checkpointing during inference — checkpoint_sequential
+            # bypasses the transformer Sequential's own forward(), which prevents
+            # forward hooks (used for embedding extraction) from firing.
+            enformer_inner = getattr(self, "enformer", None)
+            orig_ckpt = getattr(enformer_inner, "use_checkpointing", False)
+            if enformer_inner is not None:
+                enformer_inner.use_checkpointing = False
+            try:
+                return self.forward(x)
+            finally:
+                if enformer_inner is not None:
+                    enformer_inner.use_checkpointing = orig_ckpt
+
+        model.forward_onehot = types.MethodType(_forward_onehot, model)  # type: ignore[method-assign]
+        logger.info("  Patched forward_onehot onto HeadAdapterWrapper")
+
+    # Patch num_tracks so attribution methods can resolve target indices.
+    if not hasattr(model, "num_tracks") and hasattr(model, "target_names"):
+        model.num_tracks = len(model.target_names)  # type: ignore[misc]
+        logger.info(f"  Patched num_tracks={model.num_tracks} onto HeadAdapterWrapper")
 
     return model

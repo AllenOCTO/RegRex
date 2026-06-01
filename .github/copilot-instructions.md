@@ -1,87 +1,156 @@
-<!-- AUTO-GENERATED FROM AGENTS.md -- do not edit directly -->
+# Copilot conventions for Enhancer Designer
 
-# Project context: Enhancer Designer
+This file supplements `AGENTS.md` (which Copilot also reads). Do not duplicate content
+from AGENTS.md here — focus on conventions that directly affect code suggestions and review.
 
-## What this is
+## Tensor shape contracts
 
-Modular codebase for training, evaluating, and running inference on sequence-to-function models (e.g., predicting regulatory activity from DNA sequence). Supports generative modeling of regulatory sequences (enhancer design) and training new generation models. Designed for experimentation: swap components (encoders, losses, data loaders) without rewriting the pipeline.
+Every tensor-manipulating function must document expected dimensions:
 
-Scientific goals include:
+- `B` = batch, `L` = sequence length, `C` = channels/tracks
+- Model input: `(B, L)` integer-encoded or `(B, L, 4)` one-hot
+- Model output: always `(B, output_bins, num_tracks)` — never transpose
+- Assert shapes on non-trivial operations; do not silently broadcast or reshape
 
-* Documenting cis-regulatory elements specific to different cell types and conditions
-* Designing synthetic enhancers that have cell type specific activity
-* General framework for interpreting s2f models, focusing on sequence features that drive predictions
-* Multiple model architectures: CNNs, transformer-based models (Enformer, Borzoi, etc.), and generative models (Ledidi, Diffusion, etc.)
+## Sequence encoding — do not hardcode
 
-## Key technical goals
-
-* Modularity: components (models, data, training loops, evaluation) are interchangeable.
-* Reproducibility: every experiment must be fully reproducible from config.
-* Benchmarking: easy comparison of different model architectures and training strategies.
-
-## Stack
-
-* PyTorch + PyTorch Lightning
-* Hydra for config management
-* W&B for experiment tracking
-* pytest for testing
-* uv for environment management
-* ruff + pylint for linting
-* MkDocs for documentation
-
-## Directory structure
-
-```console
-enhancerdesigner/
-  models/           # Model architectures (Enformer)
-  data/             # Data loading, preprocessing, sequence providers
-  training/         # Callbacks, schedulers, metrics, batch utilities
-  interpretation/   # Feature attribution methods, in silico mutagenesis, etc.
-  generating/       # Sequence generation and optimization code (Ledidi, etc.)
-  utils/            # Logger, sequence encoding, versioning
-conf/               # Experiment configs (YAML, Hydra)
-tests/              # Mirrors enhancerdesigner/ structure
-scripts/            # Utility scripts (zarr config generation, checkpoint inspection, etc.) to be cleaned up in the future
-data/               # Helper target files, enformer target metadata
-docs/               # MkDocs documentation site, currently a work in progress
-beaker/             # Beaker deployment configs and Docker image, to be moved to a separate repo in the future
-tutorials/          # jupyter notebooks showcasing how to use the codebase, they jupyter notebooks are created from
-                    # accompanying python scripts to allow for easier tracking of changes and version control.
+```python
+# ALWAYS import from the canonical module:
+from enhancerdesigner.utils.sequence_encoding import (
+    NUC_TO_IDX,       # {"A": 0, "C": 1, "G": 2, "T": 3, "N": 4}
+    N_INDEX,          # 4
+    PADDING_INDEX,    # -1
+    NUM_BASES,        # 4
+    indices_to_onehot,  # canonical one-hot conversion — never reimplement
+)
 ```
 
-## Conventions specific to this project
+Never write `0, 1, 2, 3` for nucleotide indices in code. Use `NUC_TO_IDX["A"]` etc.
 
-* Sequences are usually stored as integer-encoded tensors of shape (batch_size, sequence_length) with dtype torch.int32 or torch.int64. One-hot encoding is applied on the fly. The convention for using the encoding, Ns and padding is defined in `enhancerdesigner.utils.sequence_encoding` and should be followed across the codebase.
-* Model-specific input/output shapes (sequence length, bin count, number of tracks) are defined in each model's config and documented in its class docstring. Do not hardcode these values outside of configs.
-* All models must implement a common interface defined in `enhancerdesigner.models.base.BaseModel`.
-* Configs are the single source of truth for experiment parameters. No magic numbers in code.
-* Tutorials are written as percent-formatted python scripts that are converted to Jupyter notebooks. Code changes should be made in python scripts. Jupyter notebooks are for demonstration and should not be edited directly.
-* W&B metric keys use double underscores to separate groups: `train__loss`, `eval__corr__{track_name}`.
-* Use the project logger (`enhancerdesigner.utils.logger.setup_logger`), never `print`.
-* Every function addition or modification must include unit tests and documentation - both docstrings and, if relevant, updates to the docs site.
+## Logging — never print
 
-## Gotchas
+```python
+from enhancerdesigner.utils.logger import setup_logger
+logger = setup_logger(__name__)
+```
 
-* Whenever handling of models in training or finetuning changes, we need to carefully think whether checkpoints are still compatible. We should version checkpoints and include model architecture info in the checkpoint metadata. It is acceptable to make breaking changes, especially when fixing bugs, but we should make a note of it in the release notes and update the checkpoint version accordingly.
-* Do not treat tests coverage failure as failures when running partial tests. If you are working on a specific module, run tests for that module only and ignore coverage failures for the rest of the codebase.
+- `logger.info()` for progress and config
+- `logger.warning()` for recoverable issues
+- `logger.debug()` for temporary diagnostics (remove before merge)
+- Never use `print()` — it bypasses structured logging
+- Always call `logger.error()` before raising — includes source location in logs
 
-## How to run
+## W&B metric key format
+
+Use double underscores to separate groups: `train__loss`, `eval__corr__{track_name}`.
+Never use single underscores or dots as group separators.
+
+## Config is the single source of truth
+
+- No magic numbers in code. All hyperparameters come from Hydra config or named constants.
+- Model shapes (input_length, bin_size, output_bins, num_tracks) are in model config.
+- Do not hardcode these values in Python files.
+
+## Common mistakes to avoid
+
+1. **Reimplementing one-hot encoding** — use `indices_to_onehot()` exclusively
+2. **Detaching in `forward_onehot()` path** — this path must preserve gradients for design
+3. **Using `print()` instead of logger** — always use `setup_logger(__name__)`
+4. **Broad `except Exception`** — never swallow errors; re-raise or handle specifically
+5. **Hardcoding sequence encoding values** — always use constants from `sequence_encoding`
+6. **Missing tests** — every new function or bug fix requires tests
+7. **Editing `.ipynb` files** — tutorials are percent-format `.py` scripts; notebooks are generated
+8. **Silent reshaping** — explain why a reshape is correct; assert shape invariants
+9. **Comments restating the code** — comments explain *why*, not *what*; remove noise
+10. **Raising without `logger.error()`** — always log before raising for readable tracebacks
+
+## Test patterns
+
+- Keep tests short and focused — test behavior, not implementation
+- Use `torch.testing.assert_close()` for tensor comparisons
+- Use synthetic data; avoid excessive mocking
+- Mark slow tests: `@pytest.mark.slow`
+- Mark integration tests: `@pytest.mark.integration`
+
+## BaseModel interface requirements
+
+All models must implement:
+
+- `forward(x)` — integer input `(B, L)`, training path
+- `forward_onehot(x)` — one-hot input `(B, L, 4)`, differentiable design path
+- Properties: `target_names`, `input_length`, `bin_size`, `output_bins`
+
+## Error handling
+
+- Always call `logger.error(msg)` before raising — it includes source location in logs
+- Raise with context: expected vs actual values
+- No silent fallbacks or degradation without documentation
+- Validate at system boundaries (data loading, config parsing), not deep in logic
+
+<!-- content below this line is not read by Copilot code review -->
+
+```python
+logger.error("Expected shape (B, %d, %d), got %s", expected_bins, expected_tracks, tensor.shape)
+raise ValueError(f"Expected shape (B, {expected_bins}, {expected_tracks}), got {tensor.shape}")
+```
+
+## Hydra configuration patterns
+
+Configs compose from subdirectories in `conf/`:
+
+```yaml
+# conf/config_train.yaml
+defaults:
+  - model: enformer
+  - data: single_species
+  - loss: poisson
+  - optimizer: adam
+  - scheduler: linear_warmup_cosine
+  - trainer: default
+  - callbacks: default
+```
+
+Override on command line:
 
 ```bash
 uv run pytest                              # run tests, they should pass before pushing any code
 uv run python enhancerdesigner/train.py    # run training, defaults to conf/config_train.yaml
+uv run python enhancerdesigner/train.py model=dilated_cnn data=single_species_toy trainer.max_epochs=5
 uv run python enhancerdesigner/generate.py # run evaluation, defaults to conf/config_generate.yaml
-uv run python enhancerdesigner/finetune.py # run fine-tuning, defaults to conf/config_finetune.yaml
+uv run python enhancerdesigner/train.py --config-name config_finetune     # run fine-tuning (Enformer)
+uv run python enhancerdesigner/train.py --config-name config_finetune_borzoi  # run fine-tuning (Borzoi)
+uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenome  # run fine-tuning (AlphaGenome)
 uv run python enhancerdesigner/inference.py # run inference tasks (embeddings, contributions, seqlets, genomic_region), defaults to conf/config_inference.yaml
-uv run python scripts/interpret_model.py   # run comprehensive interpretation analysis with marginalization, defaults to conf/config_interpret.yaml
 # Hydra overrides can be appended to any command above, e.g.:
 #   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
 #   uv run python enhancerdesigner/inference.py tasks=[contributions,seqlets] contributions.backend=tangermeme
 ```
 
-## Documentation policy
+## Model zoo usage
 
-* New users should be able to execute code and run inference in minutes.
-* Focus on clear, concise explanations. No filler text.
-* Do not write summaries in language, focus on visualizations.
-* Only create new markdown files if necessary, otherwise add to existing files.
+```python
+from enhancerdesigner.models import load_model, list_models
+model = load_model("enformer-pretrained")  # downloads and caches checkpoint
+```
+
+Models are registered in `enhancerdesigner/models/model_zoo.yaml`.
+
+## Pre-commit hooks
+
+The repo enforces via pre-commit:
+
+- ruff check + format
+- trailing whitespace, end-of-file-fixer
+- YAML validation (with unsafe tags for Hydra)
+- Large file check (2000KB limit)
+- uv.lock currency
+- Markdown linting
+- Notebook cleaning (nb-clean)
+
+Run all: `uv run pre-commit run --all-files`
+
+## Documentation authoring
+
+- Tutorials: edit the `.py` file (percent format), not the `.ipynb`
+- API docs: add `:::` directive to `docs/api/*.md` for new public modules
+- Build locally: `ENABLE_GIT_COMMITTERS=false uv run mkdocs serve`
