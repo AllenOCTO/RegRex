@@ -903,8 +903,7 @@ def run_seqlets(
 
 def run_marginalization(
     model: BaseModel,
-    sequences: torch.Tensor,
-    meta: pd.DataFrame,
+    seq_data: BaseSequenceData,
     cfg: DictConfig,
     device: str,
     output_dir: Path,
@@ -918,10 +917,9 @@ def run_marginalization(
     ----------
     model
         Model implementing :class:`~enhancerdesigner.models.base.BaseModel`.
-    sequences
-        Integer-encoded sequences ``(N, L)``.
-    meta
-        Metadata DataFrame aligned with *sequences*.
+    seq_data
+        :class:`~enhancerdesigner.data.base.BaseSequenceData` carrying the encoded
+        sequences.
     cfg
         Full inference config.
     device
@@ -930,7 +928,6 @@ def run_marginalization(
         Directory for saved outputs.
     """
     from enhancerdesigner.interpretation import run_marginalization_analysis
-    from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
 
     marg_cfg = cfg.marginalization
     motifs = marg_cfg.get("motifs", [])
@@ -939,10 +936,7 @@ def run_marginalization(
         logger.warning("No motifs specified for marginalization analysis. Skipping.")
         return
 
-    logger.info(f"Running marginalization analysis on {len(sequences)} sequences with {len(motifs)} motifs")
-
-    # Convert sequences to one-hot (batch, length, 4) then permute to (batch, 4, length)
-    sequences_onehot = indices_to_onehot(sequences).permute(0, 2, 1).float().to(device)
+    logger.info(f"Running marginalization analysis on {len(seq_data)} sequences with {len(motifs)} motifs")
 
     # Get species for multi-species models
     species = cfg.get("species", "human")
@@ -950,7 +944,7 @@ def run_marginalization(
     # Run analysis
     results = run_marginalization_analysis(
         model=model,
-        sequences=sequences_onehot,
+        seq_data=seq_data,
         motifs=motifs,
         device=device,
         batch_size=marg_cfg.get("batch_size", 32),
@@ -1820,6 +1814,13 @@ def run_genomic_region(
             sequence_str = str(fasta[chrom][start:end]).upper()
             from enhancerdesigner.utils.sequence_encoding import seq_to_indices
 
+            if len(sequence_str) != model.input_length:
+                msg = (
+                    f"Region {chrom}:{start}-{end} is {len(sequence_str)} bp but model expects "
+                    f"{model.input_length} bp. Adjust start/end so end-start == {model.input_length}."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
             seq_tensor = torch.from_numpy(seq_to_indices(sequence_str)).long().unsqueeze(0).to(device)
         else:
             seq_tensor = sequences[i : i + 1].to(device)
@@ -1959,6 +1960,17 @@ def main(cfg: DictConfig) -> None:
     model.eval()
     logger.info(f"Model: {type(model).__name__}, input_length={model.input_length}")
 
+    # Validate species for multi-species models.
+    # target_names is a dict when the model has per-species output heads.
+    if isinstance(model.target_names, dict) and cfg.get("species") is None:
+        available = list(model.target_names.keys())
+        msg = (
+            f"Model has multiple species heads {available} but 'species' is not set. "
+            f"Add species={available[0]!r} (or another species) to your command."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
     # Load and encode sequences into a SequenceData container that
     # carries the per-sequence metadata alongside the encoded tensor.
     # Skip TSV loading when:
@@ -2003,9 +2015,7 @@ def main(cfg: DictConfig) -> None:
         elif task == "seqlets":
             run_seqlets(model, seq_data, cfg, output_dir)
         elif task == "marginalization":
-            run_marginalization(
-                model, seq_data.integer_encoded, seq_data.metadata_df or pd.DataFrame(), cfg, device, output_dir
-            )
+            run_marginalization(model, seq_data, cfg, device, output_dir)
         elif task == "genomic_region":
             run_genomic_region(model, seq_data, cfg, output_dir)
         elif task == "variant_effects":
