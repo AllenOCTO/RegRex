@@ -56,7 +56,8 @@ def marginalize(
     Args:
         model: PyTorch model (can be Lightning module)
         X: Input sequences, shape (batch, 4, length)
-        motif: Either a string (e.g., "CTCAGTGATG") or one-hot encoded motif
+        motif: Either a string (e.g., "CTCAGTGATG") or one-hot encoded motif.
+            String motifs must contain only ACGT characters (no ambiguous bases like N, R, Y, etc.).
         start: Start position for substitution (None = substitute at center)
         batch_size: Batch size for processing
         device: Device to use ('cuda' or 'cpu')
@@ -68,6 +69,9 @@ def marginalize(
             y_after: Predictions after motif substitution
             Both have shape (batch, n_positions, ...) where n_positions is the
             number of positions tested
+
+    Raises:
+        ValueError: If motif string contains ambiguous bases (N, R, Y, etc.)
 
     Examples:
         >>> from enhancerdesigner.interpretation import marginalize
@@ -84,6 +88,15 @@ def marginalize(
         >>> # Test motif at specific position
         >>> y_before, y_after = marginalize(model, X, "GATAA", start=1000)
     """
+    # Validate motif if it's a string
+    if isinstance(motif, str):
+        invalid_chars = set(motif.upper()) - {"A", "C", "G", "T"}
+        if invalid_chars:
+            raise ValueError(
+                f"Motif '{motif}' contains ambiguous or invalid bases: {invalid_chars}. "
+                "Only ACGT are supported. Ambiguous bases (N, R, Y, etc.) are not allowed."
+            )
+
     # Wrap model for multi-species compatibility
     wrapped_model = SingleSpeciesWrapper(model, species=species)
     wrapped_model = wrapped_model.to(device)

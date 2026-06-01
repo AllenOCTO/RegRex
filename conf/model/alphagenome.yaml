@@ -1,0 +1,26 @@
+# Create a fresh AlphaGenome model (not pretrained)
+_target_: enhancerdesigner.models.alphagenome.create_alphagenome
+
+# target_names / species_list: null means injected at runtime from the data module.
+target_names: null
+species_list: null
+
+# Model input/output specifications
+# The published pretrained model is trained on 1,048,576 bp (2^20) windows.
+# Use alphagenome_small.yaml or set input_length: 131072 for variant-scoring / tiling.
+input_length: 1048576  # Input sequence length in base pairs (canonical: 1 Mbp)
+bin_size: 128          # Base pairs per output bin (matches primary_resolution)
+output_bins: 8192      # 1048576 // 128 = 8192 bins at 128 bp resolution
+
+# AlphaGenome-specific settings
+# Organism: 0 = human, 1 = mouse
+organism_index: 0
+# Modality output returned from forward(): atac | dnase | rna_seq | procap | cage | chip_tf | chip_histone
+primary_modality: atac
+# Resolution in bp returned from forward(): 1 | 128
+primary_resolution: 128
+# Number of organisms the model supports
+num_organisms: 2
+
+# Enable gradient checkpointing to reduce GPU memory usage
+gradient_checkpointing: false

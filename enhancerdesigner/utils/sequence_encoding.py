@@ -82,18 +82,32 @@ def indices_to_seq(indices: np.ndarray) -> str:
     Convert indices back to DNA sequence string.
 
     Args:
-        indices: Integer array where A=0, C=1, G=2, T=3, N=4
+        indices: Integer array where A=0, C=1, G=2, T=3, N=4, padding=-1
 
     Returns:
-        str: DNA sequence string
+        str: DNA sequence string. ``N`` positions become ``'N'`` and
+        padding positions (:data:`PADDING_INDEX`) become ``'.'`` so that
+        the original encoding can be round-tripped without information
+        loss. Any other out-of-range values become ``'N'``.
 
     Examples:
         >>> indices_to_seq(np.array([0, 1, 2, 3]))
         'ACGT'
+        >>> indices_to_seq(np.array([0, 4, -1]))
+        'AN.'
     """
-    # Handle negative indices (padding) as 'N'
-    indices = np.clip(indices, 0, 4)
-    return "".join(IDX_TO_NUC[i] for i in indices)
+    chars: list[str] = []
+    for i in indices:
+        i_int = int(i)
+        if i_int == PADDING_INDEX:
+            chars.append(".")
+        elif 0 <= i_int < len(IDX_TO_NUC):
+            chars.append(IDX_TO_NUC[i_int])
+        else:
+            # Unknown / out-of-range values fall back to 'N' (no info)
+            # rather than silently mapping to 'A'.
+            chars.append("N")
+    return "".join(chars)
 
 
 def to_one_hot(idx: np.ndarray) -> np.ndarray:
@@ -321,7 +335,9 @@ def create_random_one_hot_torch(
         one_hot = F.one_hot(indices, num_classes=NUM_BASES).float()
         return one_hot.transpose(0, 1)  # (L, 4) -> (4, L)
     else:
-        raise ValueError(f"Unsupported shape: {shape}")
+        msg = f"Unsupported shape: {shape}"
+        logger.error(msg)
+        raise ValueError(msg)
 
 
 def reverse_complement(seq: torch.Tensor) -> torch.Tensor:

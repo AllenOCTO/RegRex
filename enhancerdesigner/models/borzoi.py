@@ -171,6 +171,25 @@ class BorzoiWrapper(BaseModel):
         return self._output_bins
 
     @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Named groups for selective freezing during finetuning.
+
+        Returns:
+            Dict mapping group names to module path patterns for Borzoi:
+            - "backbone": Full Borzoi model
+            - "conv_tower": Early convolutional layers (``model.conv_dna``, ``model.res_tower``)
+            - "transformer": Transformer layers (``model.transformer``)
+            - "head": Output head layers (``model._heads``)
+        """
+        return {
+            "backbone": ["model"],
+            "conv_tower": ["model.conv_dna", "model.res_tower"],
+            "transformer": ["model.transformer"],
+            "head": ["model._heads"],
+        }
+
+    @property
     def receptive_field(self) -> int:
         """
         Receptive field size in base pairs.
@@ -306,6 +325,8 @@ class BorzoiWrapper(BaseModel):
         input_length: int = BORZOI_DEFAULT_INPUT_LENGTH,
         bin_size: int = BORZOI_DEFAULT_BIN_SIZE,
         output_bins: int = BORZOI_DEFAULT_OUTPUT_BINS,
+        token: str | None = None,
+        **kwargs,
     ):
         """
         Load pretrained Borzoi model with target names from HuggingFace.
@@ -317,6 +338,7 @@ class BorzoiWrapper(BaseModel):
             input_length: Input sequence length in base pairs
             bin_size: Base pairs per output bin
             output_bins: Number of output bins
+            **kwargs: Additional kwargs (ignored, for compatibility)
 
         Returns:
             BorzoiWrapper instance with loaded pretrained weights
@@ -326,9 +348,12 @@ class BorzoiWrapper(BaseModel):
             >>> wrapper.target_names['human']  # List of human target names
             >>> wrapper.target_names['mouse']  # List of mouse target names
         """
+        # Warn about unused kwargs (e.g., use_tf_gamma from Enformer configs)
+        if kwargs:
+            logger.debug(f"Ignoring unused kwargs for Borzoi: {list(kwargs.keys())}")
         # Load pretrained Borzoi
         logger.info(f"Loading pretrained Borzoi model: {model_name}")
-        borzoi_model = Borzoi.from_pretrained(model_name)
+        borzoi_model = Borzoi.from_pretrained(model_name, token=token)
         borzoi_model.eval()
 
         # Determine targets directory
@@ -528,10 +553,9 @@ def load_borzoi_from_lightning_checkpoint(
 
     # Propagate metadata from the Lightning module to the model when missing.
     if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
-        model.target_names = lightning_module.target_names
-        target_count = (
-            len(lightning_module.target_names) if isinstance(lightning_module.target_names, (list, dict)) else "unknown"
-        )
+        propagated_names: list[str] | dict[str, list[str]] = lightning_module.target_names  # type: ignore[assignment]
+        model.target_names = propagated_names  # type: ignore[misc]
+        target_count = len(propagated_names)
         logger.info(f"  Propagated target_names ({target_count} tracks) to model")
 
     if not hasattr(model, "input_length"):
@@ -539,9 +563,9 @@ def load_borzoi_from_lightning_checkpoint(
         input_length = model_config.get("input_length", BORZOI_DEFAULT_INPUT_LENGTH)
         bin_size = model_config.get("bin_size", BORZOI_DEFAULT_BIN_SIZE)
         output_bins = model_config.get("output_bins", BORZOI_DEFAULT_OUTPUT_BINS)
-        model.input_length = input_length
-        model.bin_size = bin_size
-        model.output_bins = output_bins
+        model.input_length = input_length  # type: ignore[misc]
+        model.bin_size = bin_size  # type: ignore[misc]
+        model.output_bins = output_bins  # type: ignore[misc]
         logger.info(
             f"  Set model specs from checkpoint (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})"
         )

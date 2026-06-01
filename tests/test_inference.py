@@ -6,10 +6,10 @@ import pandas as pd
 import pytest
 import torch
 
+from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.inference import (
     _normalise_chrom,
     _parse_risk_allele,
-    encode_and_pad,
     load_sequences_from_tabular,
     run_contributions,
     run_embeddings,
@@ -150,17 +150,18 @@ class TestLoadSequencesFromTabular:
 
 
 # ---------------------------------------------------------------------------
-# encode_and_pad
+# SequenceData.from_model (encoding + padding via class-based API)
 # ---------------------------------------------------------------------------
 
 
-class TestEncodeAndPad:
-    def test_pads_short_sequences(self):
+class TestSequenceDataFromModel:
+    def test_pads_short_sequences(self, conv_model):
         seqs = ["ACGT"]  # length 4
-        tensor = encode_and_pad(seqs, target_length=10)
-        assert tensor.shape == (1, 10)
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        tensor = seq_data.integer_encoded
+        assert tensor.shape == (1, SEQ_LEN)
         # Middle positions should be 0,1,2,3 (ACGT)
-        pad_left = (10 - 4) // 2  # 3
+        pad_left = (SEQ_LEN - 4) // 2
         assert tensor[0, pad_left].item() == 0  # A
         assert tensor[0, pad_left + 1].item() == 1  # C
         assert tensor[0, pad_left + 2].item() == 2  # G
@@ -169,34 +170,37 @@ class TestEncodeAndPad:
         assert tensor[0, 0].item() == PADDING_INDEX
         assert tensor[0, -1].item() == PADDING_INDEX
 
-    def test_crops_long_sequences(self):
-        # Sequence of length 20, target 10 → centre-crop
-        seqs = ["ACGT" * 5]  # length 20
-        tensor = encode_and_pad(seqs, target_length=10)
-        assert tensor.shape == (1, 10)
+    def test_crops_long_sequences(self, conv_model):
+        # Sequence longer than input_length → centre-crop
+        seqs = ["ACGT" * (SEQ_LEN // 2)]  # length SEQ_LEN * 2
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        tensor = seq_data.integer_encoded
+        assert tensor.shape == (1, SEQ_LEN)
         # No padding should be present
         assert (tensor != PADDING_INDEX).all()
 
-    def test_exact_length(self):
-        seqs = ["ACGTACGT"]  # length 8
-        tensor = encode_and_pad(seqs, target_length=8)
-        assert tensor.shape == (1, 8)
+    def test_exact_length(self, conv_model):
+        seqs = ["ACGT" * (SEQ_LEN // 4)]  # length SEQ_LEN
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        tensor = seq_data.integer_encoded
+        assert tensor.shape == (1, SEQ_LEN)
         assert (tensor != PADDING_INDEX).all()
 
-    def test_multiple_sequences(self):
+    def test_multiple_sequences(self, conv_model):
         seqs = ["ACGT", "TTTT", "GGCC"]
-        tensor = encode_and_pad(seqs, target_length=10)
-        assert tensor.shape == (3, 10)
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        assert seq_data.integer_encoded.shape == (3, SEQ_LEN)
 
-    def test_handles_n_bases(self):
+    def test_handles_n_bases(self, conv_model):
         seqs = ["ACNGT"]  # N=4
-        tensor = encode_and_pad(seqs, target_length=8)
-        pad_left = (8 - 5) // 2  # 1
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        tensor = seq_data.integer_encoded
+        pad_left = (SEQ_LEN - 5) // 2
         assert tensor[0, pad_left + 2].item() == 4  # N
 
-    def test_output_dtype(self):
-        tensor = encode_and_pad(["ACGT"], target_length=10)
-        assert tensor.dtype == torch.int64
+    def test_output_dtype(self, conv_model):
+        seq_data = SequenceData.from_model(["ACGT"], model=conv_model)
+        assert seq_data.integer_encoded.dtype == torch.int64
 
 
 # ---------------------------------------------------------------------------
@@ -209,8 +213,8 @@ class TestRunEmbeddings:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)] * 5
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs, "label": ["a", "b", "c", "d", "e"]})
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -230,7 +234,7 @@ class TestRunEmbeddings:
             }
         )
 
-        emb = run_embeddings(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        emb = run_embeddings(conv_model, seq_data, cfg, tmp_path)
         assert emb.shape[0] == 5
         assert emb.ndim == 2
         assert (tmp_path / "embeddings.pt").exists()
@@ -241,8 +245,8 @@ class TestRunEmbeddings:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)] * 3
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -264,7 +268,7 @@ class TestRunEmbeddings:
 
         # ConvScalarModel ignores species, so this just checks the
         # value flows through without error.
-        emb = run_embeddings(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        emb = run_embeddings(conv_model, seq_data, cfg, tmp_path)
         assert emb.shape[0] == 3
 
     def test_embeddings_with_species_column(self, tmp_path: Path):
@@ -278,8 +282,8 @@ class TestRunEmbeddings:
         model.eval()
 
         seqs = ["ACGT" * (SEQ_LEN // 4)] * 4
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs, "species": ["human", "human", "mouse", "mouse"]})
+        seq_data = SequenceData.from_model(seqs, model=model, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -299,7 +303,7 @@ class TestRunEmbeddings:
             }
         )
 
-        emb = run_embeddings(model, sequences, meta, cfg, "cpu", tmp_path)
+        emb = run_embeddings(model, seq_data, cfg, tmp_path)
         assert emb.shape[0] == 4
 
 
@@ -313,8 +317,8 @@ class TestRunContributions:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)] * 3
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs, "label": ["a", "b", "c"]})
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -334,7 +338,7 @@ class TestRunContributions:
             }
         )
 
-        run_contributions(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        run_contributions(conv_model, seq_data, cfg, tmp_path)
         assert (tmp_path / "contributions_0.png").exists()
         assert (tmp_path / "contributions_1.png").exists()
         # Only asked for 2
@@ -345,8 +349,8 @@ class TestRunContributions:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)]
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -366,7 +370,7 @@ class TestRunContributions:
             }
         )
 
-        run_contributions(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        run_contributions(conv_model, seq_data, cfg, tmp_path)
         assert (tmp_path / "contributions_0.png").exists()
         assert not (tmp_path / "contributions_1.png").exists()
 
@@ -375,8 +379,8 @@ class TestRunContributions:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)] * 2
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -398,7 +402,7 @@ class TestRunContributions:
             }
         )
 
-        run_contributions(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        run_contributions(conv_model, seq_data, cfg, tmp_path)
         assert (tmp_path / "contributions_0.png").exists()
         assert (tmp_path / "contributions_1.png").exists()
 
@@ -407,8 +411,8 @@ class TestRunContributions:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)]
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -429,7 +433,7 @@ class TestRunContributions:
             }
         )
 
-        run_contributions(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        run_contributions(conv_model, seq_data, cfg, tmp_path)
         assert (tmp_path / "contributions_0.png").exists()
 
 
@@ -444,8 +448,8 @@ class TestRunSeqlets:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)]
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -468,7 +472,7 @@ class TestRunSeqlets:
             }
         )
 
-        run_seqlets(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        run_seqlets(conv_model, seq_data, cfg, tmp_path)
         assert (tmp_path / "seqlets.csv").exists()
 
     def test_seqlets_with_visualization(self, conv_model, tmp_path: Path):
@@ -476,8 +480,8 @@ class TestRunSeqlets:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)]
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -500,7 +504,7 @@ class TestRunSeqlets:
             }
         )
 
-        run_seqlets(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        run_seqlets(conv_model, seq_data, cfg, tmp_path)
         assert (tmp_path / "seqlets.csv").exists()
         # Visualization files depend on seqlets being found
         # (may or may not exist depending on attributions)
@@ -510,8 +514,8 @@ class TestRunSeqlets:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)]
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -534,7 +538,7 @@ class TestRunSeqlets:
             }
         )
 
-        run_seqlets(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        run_seqlets(conv_model, seq_data, cfg, tmp_path)
         df = pd.read_csv(tmp_path / "seqlets.csv")
         assert "target_idx" in df.columns
         assert "target_name" in df.columns
@@ -548,8 +552,8 @@ class TestRunSeqlets:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)]
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -572,7 +576,7 @@ class TestRunSeqlets:
             }
         )
 
-        run_seqlets(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        run_seqlets(conv_model, seq_data, cfg, tmp_path)
         pngs = list(tmp_path.glob("seqlet_*.png"))
         for png in pngs:
             assert "track_2" in png.name, f"Expected 'track_2' in filename: {png.name}"
@@ -589,7 +593,6 @@ class TestRunGenomicRegion:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)]
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame(
             {
                 "sequence": seqs,
@@ -598,6 +601,7 @@ class TestRunGenomicRegion:
                 "end": [1000 + SEQ_LEN],
             }
         )
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -651,7 +655,7 @@ class TestRunGenomicRegion:
 
         # This will call plot_genomic_region internally
         # We're just testing that it doesn't crash
-        run_genomic_region(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        run_genomic_region(conv_model, seq_data, cfg, tmp_path)
         # Check that the output file was created
         assert (tmp_path / "genomic_region_plot.png").exists()
 
@@ -660,7 +664,6 @@ class TestRunGenomicRegion:
         from omegaconf import OmegaConf
 
         seqs = ["ACGT" * (SEQ_LEN // 4)]
-        sequences = encode_and_pad(seqs, SEQ_LEN)
         meta = pd.DataFrame(
             {
                 "sequence": seqs,
@@ -669,6 +672,7 @@ class TestRunGenomicRegion:
                 "end": [1000 + SEQ_LEN],
             }
         )
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
 
         cfg = OmegaConf.create(
             {
@@ -720,7 +724,7 @@ class TestRunGenomicRegion:
             }
         )
 
-        run_genomic_region(conv_model, sequences, meta, cfg, "cpu", tmp_path)
+        run_genomic_region(conv_model, seq_data, cfg, tmp_path)
         # Function should complete without raising exceptions
         assert (tmp_path / "genomic_region_plot.png").exists()
 
@@ -851,24 +855,24 @@ class TestRunVariantEffects:
 
     def test_basic_output_file_created(self, conv_model, tmp_path, fasta_path, gwas_tsv):
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
-        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
         assert (tmp_path / "variant_effects.tsv").exists()
 
     def test_histogram_is_created(self, conv_model, tmp_path, fasta_path, gwas_tsv):
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
-        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
         pngs = list(tmp_path.glob("variant_effects_histogram_*.png"))
         assert len(pngs) >= 1
 
     def test_top_hit_plot_is_created(self, conv_model, tmp_path, fasta_path, gwas_tsv):
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
-        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
         pngs = list(tmp_path.glob("variant_effects_top1_*.png"))
         assert len(pngs) >= 1
 
     def test_output_has_delta_column(self, conv_model, tmp_path, fasta_path, gwas_tsv):
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
-        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
         df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
         assert "delta_track_0" in df.columns
         assert len(df) == 1
@@ -876,7 +880,7 @@ class TestRunVariantEffects:
     def test_ref_base_and_alt_allele_columns(self, conv_model, tmp_path, fasta_path, gwas_tsv):
         """Output must contain ref_base and alt_allele columns derived from the FASTA."""
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
-        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
         df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
         assert "ref_base" in df.columns
         assert "alt_allele" in df.columns
@@ -890,7 +894,7 @@ class TestRunVariantEffects:
         gwas_path = tmp_path / "gwas_identity.tsv"
         _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-T"]}).to_csv(gwas_path, sep="\t", index=False)
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
-        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
         df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
         assert abs(df["delta_track_0"].iloc[0]) < 1e-6
 
@@ -899,7 +903,7 @@ class TestRunVariantEffects:
         gwas_path = tmp_path / "gwas_indel.tsv"
         _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-ACG"]}).to_csv(gwas_path, sep="\t", index=False)
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
-        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
         assert not (tmp_path / "variant_effects.tsv").exists()
 
     def test_skips_ambiguous_allele(self, conv_model, tmp_path, fasta_path):
@@ -907,7 +911,7 @@ class TestRunVariantEffects:
         gwas_path = tmp_path / "gwas_ambig.tsv"
         _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-?"]}).to_csv(gwas_path, sep="\t", index=False)
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
-        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
         assert not (tmp_path / "variant_effects.tsv").exists()
 
     def test_chr_prefix_normalisation(self, conv_model, tmp_path, fasta_path):
@@ -916,14 +920,14 @@ class TestRunVariantEffects:
         # Default fixture already uses '1' as CHR_ID, FASTA has 'chr1'
         _make_gwas_df().to_csv(gwas_path, sep="\t", index=False)
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
-        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
         df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
         assert len(df) == 1
 
     def test_multiple_target_indices(self, conv_model, tmp_path, fasta_path, gwas_tsv):
         """Requesting multiple target tracks produces one delta column per track."""
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv, **{"variant_effects.target_idx": [0, 1]})
-        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
         df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
         assert "delta_track_0" in df.columns
         assert "delta_track_1" in df.columns
@@ -931,7 +935,7 @@ class TestRunVariantEffects:
     def test_passthrough_of_gwas_columns(self, conv_model, tmp_path, fasta_path, gwas_tsv):
         """All original GWAS columns plus target_idx and target_name must be present in the output."""
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
-        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
         df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
         for col in ["CHR_ID", "CHR_POS", "SNPS", "DISEASE/TRAIT", "target_idx", "target_name"]:
             assert col in df.columns
@@ -953,7 +957,7 @@ class TestRunVariantEffects:
         )
         df.to_csv(gwas_path, sep="\t", index=False)
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_path, **{"variant_effects.max_variants": 3})
-        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
         out_df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
         assert len(out_df) <= 3
 
@@ -963,7 +967,7 @@ class TestRunVariantEffects:
         pd.DataFrame({"CHR_ID": ["1"], "CHR_POS": [100]}).to_csv(gwas_path, sep="\t", index=False)
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
         with pytest.raises(ValueError, match="STRONGEST SNP-RISK ALLELE"):
-            run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+            run_variant_effects(conv_model, cfg, tmp_path)
 
     def test_prioritization_files_created_multi_track(self, conv_model, tmp_path, fasta_path):
         """When multiple tracks are specified, prioritization files should be created."""
@@ -991,7 +995,7 @@ class TestRunVariantEffects:
                 "variant_effects.per_celltype_selection.save_plots": False,
             },
         )
-        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
 
         # Check main output exists
         assert (tmp_path / "variant_effects.tsv").exists()
@@ -1028,7 +1032,7 @@ class TestRunVariantEffects:
                 "variant_effects.per_celltype_selection.enabled": True,
             },
         )
-        run_variant_effects(conv_model, torch.empty(0), pd.DataFrame(), cfg, "cpu", tmp_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
 
         # Main file should exist
         assert (tmp_path / "variant_effects.tsv").exists()

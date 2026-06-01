@@ -141,7 +141,9 @@ def bigwig_bins_intervals(
       (max, min, coverage) can be added if needed in the future.
     """
     if agg_name not in ("mean", "sum"):
-        raise ValueError(f"Unsupported agg_name '{agg_name}'. Only 'mean' and 'sum' are currently supported.")
+        msg = f"Unsupported agg_name '{agg_name}'. Only 'mean' and 'sum' are currently supported."
+        logger.error(msg)
+        raise ValueError(msg)
 
     # Validate contig present, with chr<->nochr fallback
     chroms = bw.chroms()
@@ -150,7 +152,9 @@ def bigwig_bins_intervals(
         if alt in chroms:
             chrom = alt
         elif require_chrom:
-            raise ValueError(f"bigWig missing contig '{chrom}' (and alt '{alt}')")
+            msg = f"bigWig missing contig '{chrom}' (and alt '{alt}')"
+            logger.error(msg)
+            raise ValueError(msg)
         else:
             logger.warning(
                 f"bigWig missing contig '{chrom}' (and alt '{alt}') - returning zeros for {T} bins. "
@@ -160,14 +164,18 @@ def bigwig_bins_intervals(
 
     chrom_len = chroms[chrom]
     if not (0 <= start < end <= chrom_len):
-        raise ValueError(
+        msg = (
             f"Invalid interval for {chrom}: start={start}, end={end}, chromLen={chrom_len} "
             "(must satisfy 0 <= start < end <= chromLen)"
         )
+        logger.error(msg)
+        raise ValueError(msg)
 
     L = end - start
     if L % T != 0:
-        raise ValueError(f"Window length {L} not divisible by T={T}")
+        msg = f"Window length {L} not divisible by T={T}"
+        logger.error(msg)
+        raise ValueError(msg)
     bin_size = L // T
 
     # Fast path: if no intervals at all, return zeros
@@ -316,6 +324,7 @@ def write_species(
     bin_size: int,  # size of each bin
     B: int,  # batch size
     tables_dir: Path,
+    chunk_size: int | None = None,
     agg_name: Literal["mean", "sum"] = "mean",
     store_seq_onehot: bool = False,
     n_workers: int = 1,
@@ -351,6 +360,7 @@ def write_species(
         raise ValueError(msg)
 
     T = L // bin_size
+    chunk_size = 8 if chunk_size is None else chunk_size
 
     for _, row in windows.iterrows():
         chrom, start, end = str(row["chrom"]), int(row["start"]), int(row["end"])
@@ -407,7 +417,10 @@ def write_species(
     right_pads = windows_df["right_pad"].values
 
     N, F = len(windows_df), len(bigwigs)
-    logger.debug(f"[{name}] N={N} windows, L={L}, T={T}, F={F}, batch={B}, workers={n_workers}, agg={agg_name}")
+    logger.debug(
+        f"[{name}] N={N} windows, L={L}, T={T}, F={F}, batch={B}, chunk_size={chunk_size}, "
+        f"workers={n_workers}, agg={agg_name}"
+    )
 
     celltype_names = list(bigwigs.keys())  # Preserves dict order (Python 3.7+)
     logger.debug(f"[{name}] Cell types (n={F}): {', '.join(celltype_names)}")
@@ -417,7 +430,7 @@ def write_species(
     comp = Blosc(cname="zstd", clevel=5, shuffle=2)
 
     seq_shape: tuple[int, ...] = (N, L, 4) if store_seq_onehot else (N, L)
-    seq_chunks: tuple[int, ...] = (B, L, 4) if store_seq_onehot else (B, L)
+    seq_chunks: tuple[int, ...] = (chunk_size, L, 4) if store_seq_onehot else (chunk_size, L)
     seq_dtype = "float32" if store_seq_onehot else "int8"  # signed 8-bit for indices to allow -1 padding
 
     # Remove existing datasets if present
@@ -439,7 +452,9 @@ def write_species(
         logger.warning(f"[{name}] Increasing max_len_id to {max_len_id} to accommodate longest ID")
 
     seq_arr = g.create_array("seq", shape=seq_shape, chunks=seq_chunks, dtype=seq_dtype, compressor=comp)
-    tgt_arr = g.create_array("target", shape=(N, T, F), chunks=(B, T, min(512, F)), dtype="float32", compressor=comp)
+    tgt_arr = g.create_array(
+        "target", shape=(N, T, F), chunks=(chunk_size, T, min(512, F)), dtype="float32", compressor=comp
+    )
 
     tgt_arr.attrs["celltype_names"] = celltype_names
     tgt_arr.attrs["n_celltypes"] = F
@@ -566,7 +581,7 @@ def write_species(
     id_arr = g.create_array(
         "id",
         shape=(N,),
-        chunks=(B,),
+        chunks=(chunk_size,),
         dtype=f"U{max_len_id}",
         compressor=comp,
     )
@@ -626,7 +641,7 @@ def write_species(
         sim_arr = g.create_array(
             "similarity",
             shape=(N, n_other),
-            chunks=(B, n_other),
+            chunks=(chunk_size, n_other),
             dtype="float32",
             compressor=comp,
         )
@@ -646,9 +661,12 @@ def build_from_cfg(cfg: dict):
     L = int(cfg["sequence_length"])  # TODO: add validation
     bin_size = int(cfg["bin_size"])  # TODO: add validation
     B = int(cfg.get("batch_size", 64))
+    chunk_size = int(cfg.get("chunk_size", 8))
     agg_name = str(cfg.get("aggregation_method", "mean"))  # type: ignore
     if agg_name not in ["mean", "sum"]:
-        raise ValueError(f"Invalid aggregation_method: {agg_name}. Only 'mean' and 'sum' are currently supported.")
+        msg = f"Invalid aggregation_method: {agg_name}. Only 'mean' and 'sum' are currently supported."
+        logger.error(msg)
+        raise ValueError(msg)
     store_seq_onehot = bool(cfg.get("store_seq_onehot", False))
     n_workers = int(cfg.get("n_workers", 1))
 
@@ -672,6 +690,7 @@ def build_from_cfg(cfg: dict):
             L=L,
             bin_size=bin_size,
             B=B,
+            chunk_size=chunk_size,
             tables_dir=tables_dir,
             agg_name=agg_name,  # type: ignore
             store_seq_onehot=store_seq_onehot,

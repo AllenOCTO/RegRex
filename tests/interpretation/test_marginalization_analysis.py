@@ -78,7 +78,7 @@ class TestMarginalizationAnalysis:
 
     def test_multiple_motifs(self, simple_model, test_sequences):
         """Test marginalization with multiple motifs."""
-        motifs = ["GATAA", "CACGTG", "CANNTG"]
+        motifs = ["GATAA", "CACGTG", "CAGCTG"]
 
         results = run_marginalization_analysis(
             model=simple_model, sequences=test_sequences, motifs=motifs, device="cpu"
@@ -188,7 +188,7 @@ class TestMarginalizationAnalysis:
         results = run_marginalization_analysis(
             model=simple_model,
             sequences=test_sequences,
-            motifs=["GATAA", "CACGTG", "CANNTG", "TATA", "CAAT"],
+            motifs=["GATAA", "CACGTG", "CAGCTG", "TATA", "CAAT"],
             device="cpu",
         )
 
@@ -206,3 +206,21 @@ class TestMarginalizationAnalysis:
         results = run_marginalization_analysis(model=simple_model, sequences=test_sequences, motifs=[], device="cpu")
 
         assert len(results) == 0
+
+    def test_ambiguous_motif_validation(self, simple_model, test_sequences):
+        """Test that motifs with ambiguous bases are rejected with a clear error."""
+        with pytest.raises(ValueError, match="ambiguous or invalid bases"):
+            run_marginalization_analysis(
+                model=simple_model,
+                sequences=test_sequences,
+                motifs=["CANNTG"],  # Contains N's
+                device="cpu",
+            )
+
+        with pytest.raises(ValueError, match="ambiguous or invalid bases"):
+            run_marginalization_analysis(
+                model=simple_model,
+                sequences=test_sequences,
+                motifs=["GATAA", "CACGTG", "RCGY"],  # RCGY contains ambiguous bases
+                device="cpu",
+            )
