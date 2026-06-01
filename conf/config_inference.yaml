@@ -9,9 +9,9 @@ device: auto  # auto | cuda | cpu
 
 # Species head for multi-species models (e.g. human, mouse).
 # Used when data.species_column is not set.  Leave null for single-species models.
-species: null
+species: human
 
-# Tasks to run (list of: embeddings, contributions, seqlets, genomic_region)
+# Task to run — exactly one per invocation (embeddings | contributions | seqlets | saturation_mutagenesis | genomic_region | variant_effects | marginalization)
 tasks:
   - embeddings
 
@@ -149,7 +149,8 @@ genomic_region:
 # allele column in the format rsID-ALLELE).  A reference genome FASTA is
 # required to fetch the sequence context around each variant.
 variant_effects:
-  gwas_file: ???                         # path to GWAS Catalog TSV (required)
+  vcf_file: null                         # path to VCF/BCF/GVCF (optional; set vcf_file OR gwas_file)
+  gwas_file: null                        # path to GWAS Catalog TSV (optional; set vcf_file OR gwas_file)
   fasta_file: /home/aland/genome/hg38.fa # reference genome FASTA
   target_idx: null                       # track index (int), list of ints, or null for all tracks
   batch_size: 8                          # variants per forward-pass batch (increase for faster processing, decrease if OOM)
@@ -203,6 +204,26 @@ variant_effects:
     # Additional filters
     min_effect_size: 0.01                # absolute minimum |delta| regardless of method
     save_plots: true                     # create distribution plots showing thresholds
+
+# --- Saturation mutagenesis (ISM) ---
+# Evaluates every possible single-nucleotide substitution at every position.
+# Uses tangermeme.saturation_mutagenesis under the hood.
+saturation_mutagenesis:
+  target_idx: 0              # track index to score (int)
+  n_sequences: 5             # number of sequences to run ISM on
+  batch_size: 8              # sequences per forward-pass batch (tangermeme batch_size)
+  save_npy: true             # save raw ISM delta arrays as .npy files
+  save_logo: true            # save sequence logo PNGs coloured by ISM score
+  plot_region: null          # [start_bp, end_bp] to zoom logo (null = uses start/end window)
+  # tangermeme saturation_mutagenesis parameters
+  # Restrict ISM to a sub-window of the sequence (saves significant compute on long inputs).
+  # start/end follow tangermeme conventions: end=-1 means last base included.
+  # Default: 10 bp centred in the sequence. Set both to null to run the full length.
+  start: null                # first position to perturb (null = auto-centre 50 bp window)
+  end: null                  # last position to perturb, inclusive (null = auto-centre 50 bp window)
+  hypothetical: true        # return attributions for all 4 bases at each position (required for informative logos)
+  verbose: true             # show tangermeme progress bar
+  devices: null             # null = auto (all available GPUs), or list e.g. [cuda:0, cuda:1]
 
 save_embeddings: true  # save embeddings tensor (.pt) and metadata TSV
 

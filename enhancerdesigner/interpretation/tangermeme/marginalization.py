@@ -88,13 +88,15 @@ def marginalize(
         >>> # Test motif at specific position
         >>> y_before, y_after = marginalize(model, X, "GATAA", start=1000)
     """
-    # Validate motif if it's a string
+    # Validate motif if it's a string.
+    # N is allowed — tangermeme encodes it as all-zeros (wildcard/ignored position).
+    # Other non-ACGT characters are warned about but passed through so tangermeme
+    # can handle them (unknown characters also become all-zeros).
     if isinstance(motif, str):
-        invalid_chars = set(motif.upper()) - {"A", "C", "G", "T"}
+        invalid_chars = set(motif.upper()) - {"A", "C", "G", "T", "N"}
         if invalid_chars:
-            raise ValueError(
-                f"Motif '{motif}' contains ambiguous or invalid bases: {invalid_chars}. "
-                "Only ACGT are supported. Ambiguous bases (N, R, Y, etc.) are not allowed."
+            logger.warning(
+                "Motif '%s' contains non-ACGTN characters %s; they will be treated as wildcards.", motif, invalid_chars
             )
 
     # Wrap model for multi-species compatibility

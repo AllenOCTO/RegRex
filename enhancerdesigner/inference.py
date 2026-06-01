@@ -1223,68 +1223,6 @@ def _plot_track_distribution(
     plt.close(fig)
 
 
-def _validate_variant_row(
-    row: pd.Series,
-    chr_col: str,
-    pos_col: str,
-    allele_col: str,
-    fasta_keys: set[str],
-) -> tuple[bool, str | None, int | None, str | None, str | None]:
-    """Validate a variant row before processing.
-
-    Performs quick validation without expensive FASTA lookups.
-
-    Parameters
-    ----------
-    row
-        Variant row from DataFrame.
-    chr_col, pos_col, allele_col
-        Column names for chromosome, position, and allele.
-    fasta_keys
-        Set of valid chromosome names in FASTA.
-
-    Returns
-    -------
-    is_valid : bool
-        Whether the variant passes validation.
-    chrom : str | None
-        Normalized chromosome name, or None if invalid.
-    pos : int | None
-        Position (1-based), or None if invalid.
-    alt_allele : str | None
-        Parsed allele, or None if invalid.
-    skip_reason : str | None
-        Reason for skipping (None if valid).
-    """
-    # Validate chromosome
-    chrom_raw = str(row[chr_col]).strip()
-    if chrom_raw in ("nan", "NaN", ""):
-        return False, None, None, None, "Missing chromosome"
-
-    chrom = _normalise_chrom(chrom_raw, fasta_keys)
-    if chrom is None:
-        return False, None, None, None, f"Chromosome {chrom_raw!r} not in FASTA"
-
-    # Validate position
-    try:
-        pos = int(row[pos_col])
-        if pos <= 0:
-            return False, chrom, None, None, f"Invalid position {pos}"
-    except (ValueError, TypeError):
-        return False, chrom, None, None, f"Could not parse position {row[pos_col]!r}"
-
-    # Validate allele
-    alt_allele = _parse_risk_allele(str(row[allele_col]))
-    if alt_allele is None:
-        return False, chrom, pos, None, f"Could not parse allele {row[allele_col]!r}"
-
-    # Check for SNP (not indel)
-    if len(alt_allele) != 1:
-        return False, chrom, pos, alt_allele, f"Indel not supported (allele={alt_allele!r})"
-
-    return True, chrom, pos, alt_allele, None
-
-
 # ---------------------------------------------------------------------------
 # Variant effects task
 # ---------------------------------------------------------------------------
@@ -1295,13 +1233,15 @@ def run_variant_effects(
     cfg: DictConfig,
     output_dir: Path,
 ) -> None:
-    """Compute predicted effect of SNPs from a GWAS Catalog TSV on model output.
+    """Compute predicted effect of SNPs on model output.
 
-    For each variant, a reference genome window of ``model.input_length`` bp is
-    centred on the variant position.  The wild-type (WT) and alternative (ALT)
-    sequences are run through the model and the delta (ALT − WT) is reported per
-    requested target track.  Only SNPs are supported; indels are skipped with a
-    warning.
+    Accepts VCF/BCF/GVCF (set ``variant_effects.vcf_file``) or GWAS
+    Catalog TSV (set ``variant_effects.gwas_file``).  For each variant a
+    reference-genome window of ``model.input_length`` bp is centred on the
+    variant position.  WT and ALT sequences are run through the model and
+    the per-bin delta (ALT − WT) is summed and reported per requested
+    target track.  Only biallelic SNPs are supported; indels and symbolic
+    alleles are skipped.
 
     Parameters
     ----------
@@ -1314,160 +1254,83 @@ def run_variant_effects(
     """
     from pyfaidx import Fasta
 
+    from enhancerdesigner.data.variant_data import VariantData
     from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
 
     ve_cfg = cfg.variant_effects
 
-    # --- Load GWAS Catalog TSV ---
-    sep = ve_cfg.get("separator", "\t")
-    df = pd.read_csv(ve_cfg.gwas_file, sep=sep)
-    max_variants = ve_cfg.get("max_variants")
-    if max_variants is not None:
-        df = df.head(int(max_variants))
-    logger.info(f"Loaded {len(df)} variants from {ve_cfg.gwas_file}")
-
-    # Column names — default to GWAS Catalog headers
-    chr_col = ve_cfg.get("chr_col", "CHR_ID")
-    pos_col = ve_cfg.get("pos_col", "CHR_POS")
-    allele_col = ve_cfg.get("allele_col", "STRONGEST SNP-RISK ALLELE")
-    for col in [chr_col, pos_col, allele_col]:
-        if col not in df.columns:
-            raise ValueError(f"Required column {col!r} not found in GWAS file. Available columns: {list(df.columns)}")
-
-    # --- Deduplicate variants by (chromosome, position, allele) ---
-    # Multiple GWAS studies can report the same variant; keep first occurrence
-    n_before_dedup = len(df)
-    df = df.drop_duplicates(subset=[chr_col, pos_col, allele_col], keep="first").reset_index(drop=True)
-    n_duplicates = n_before_dedup - len(df)
-    if n_duplicates > 0:
-        logger.info(f"Removed {n_duplicates} duplicate variants; {len(df)} unique variants remain")
-    else:
-        logger.info(f"No duplicates found; all {len(df)} variants are unique")
-
-    # --- Target indices ---
+    # --- Resolve target indices / names (model-dependent, format-independent) ---
     target_idx_cfg = ve_cfg.get("target_idx", None)
-
-    # Handle None (use all targets), int (single target), or list (multiple targets)
     if target_idx_cfg is None:
-        # Use all available targets
-        target_indices = None  # Placeholder; will be set after getting target_names
+        target_indices = None
     elif isinstance(target_idx_cfg, int):
         target_indices = [target_idx_cfg]
     else:
         target_indices = list(target_idx_cfg)
 
-    # Handle both single-species (list) and multi-species (dict) target names
     species = cfg.get("species")
     if isinstance(model.target_names, dict):
-        # Multi-species model (e.g., pre-trained Enformer)
         if species is None:
-            species = "human"  # Default to human for pre-trained models
+            species = "human"
             logger.info(f"No species specified; defaulting to '{species}' for multi-species model")
         if species not in model.target_names:
             available = list(model.target_names.keys())
+            logger.error("Species %r not in model target_names. Available: %s", species, available)
             raise ValueError(f"Species '{species}' not in model target_names. Available: {available}")
         all_target_names = model.target_names[species]
     else:
-        # Single-species model (e.g., fine-tuned checkpoint)
         all_target_names = model.target_names
 
-    # If target_indices is None, use all available targets
     if target_indices is None:
         target_indices = list(range(len(all_target_names)))
         logger.info(f"target_idx not specified; using all {len(target_indices)} available targets")
 
-    # Select target names
     target_names = [all_target_names[i] for i in target_indices]
 
-    # --- Open FASTA ---
-    fasta = Fasta(ve_cfg.fasta_file)
-    fasta_keys = set(fasta.keys())
+    # --- Load variants via VariantData ---
+    vcf_file = ve_cfg.get("vcf_file", None)
+    gwas_file = ve_cfg.get("gwas_file", None)
+    max_variants = ve_cfg.get("max_variants")
+
+    if vcf_file is not None:
+        variant_data = VariantData.from_vcf(
+            vcf_path=vcf_file,
+            fasta_path=ve_cfg.fasta_file,
+            input_length=model.input_length,
+            max_variants=max_variants,
+        )
+    elif gwas_file is not None:
+        variant_data = VariantData.from_tsv(
+            tsv_path=gwas_file,
+            fasta_path=ve_cfg.fasta_file,
+            input_length=model.input_length,
+            sep=ve_cfg.get("separator", "\t"),
+            chr_col=ve_cfg.get("chr_col", "CHR_ID"),
+            pos_col=ve_cfg.get("pos_col", "CHR_POS"),
+            allele_col=ve_cfg.get("allele_col", "STRONGEST SNP-RISK ALLELE"),
+            max_variants=max_variants,
+        )
+    else:
+        logger.error("variant_effects requires either 'vcf_file' or 'gwas_file'")
+        raise ValueError("variant_effects requires either 'vcf_file' or 'gwas_file' to be set")
+
+    if len(variant_data) == 0:
+        logger.warning("No valid variants to process")
+        return
+
     input_length = model.input_length
     batch_size = ve_cfg.get("batch_size", 32)
     device = str(next(model.parameters()).device)
-
     model.eval()
 
-    # --- Pre-validate all variants to avoid expensive GPU work on invalid data ---
-    logger.info("Pre-validating variants...")
-    valid_mask = []
-    validation_data = []  # Store (chrom, pos, alt_allele) for valid variants
-
-    for _, row in tqdm(df.iterrows(), total=len(df), desc="Validating variants", leave=False):
-        is_valid, chrom, pos, alt_allele, skip_reason = _validate_variant_row(
-            row, chr_col, pos_col, allele_col, fasta_keys
-        )
-        valid_mask.append(is_valid)
-        if is_valid:
-            validation_data.append((chrom, pos, alt_allele))
-
-    # Filter to valid variants
-    df = df[valid_mask].reset_index(drop=True)
-    skipped = (~pd.Series(valid_mask)).sum()
-
-    if len(df) == 0:
-        logger.warning(f"All {skipped} variants were invalid, no processing to do")
-        return
-
-    logger.info(f"Pre-validation complete: {len(df)} valid variants, {skipped} skipped")
-
-    # Define encoding function (used during pre-fetch)
-    def _encode(seq_str: str) -> torch.Tensor:
-        arr = seq_to_indices(seq_str).astype(np.int64)
-        t = torch.from_numpy(arr)
-        length = len(t)
-        if length < input_length:
-            pad = input_length - length
-            t = torch.cat([t, torch.full((pad,), PADDING_INDEX, dtype=t.dtype)])
-        elif length > input_length:
-            t = t[:input_length]
-        return t
-
-    # --- Pre-fetch and encode all sequences (I/O + CPU encoding upfront) ---
-    logger.info("Pre-fetching and encoding sequences from FASTA...")
-    sequence_data: list[
-        tuple[torch.Tensor, torch.Tensor, str, str]
-    ] = []  # (wt_tensor, alt_tensor, ref_base, alt_allele)
-
-    for idx, _ in tqdm(df.iterrows(), total=len(df), desc="Fetching & encoding", unit="var", leave=False):
-        chrom, pos, alt_allele = validation_data[idx]
-
-        pos_0 = pos - 1
-        chrom_len = len(fasta[chrom])
-        half = input_length // 2
-        window_start = max(0, pos_0 - half)
-        window_end = window_start + input_length
-        if window_end > chrom_len:
-            window_end = chrom_len
-            window_start = max(0, window_end - input_length)
-        window_start = int(window_start)
-        window_end = int(window_end)
-
-        wt_str = str(fasta[chrom][window_start:window_end]).upper()
-        var_in_window = pos_0 - window_start
-        ref_base = wt_str[var_in_window]
-        alt_str = wt_str[:var_in_window] + alt_allele + wt_str[var_in_window + 1 :]
-
-        # Encode during pre-fetch phase
-        wt_tensor = _encode(wt_str)
-        alt_tensor = _encode(alt_str)
-
-        sequence_data.append((wt_tensor, alt_tensor, ref_base, alt_allele))
-
-    logger.info(f"All sequences pre-encoded, starting GPU processing with batch_size={batch_size}")
-
+    # --- GPU inference ---
     results: list[dict] = []
+    pbar = tqdm(total=len(variant_data), desc="GPU processing", unit="var")
 
-    # Batch accumulators
-    wt_batch: list[torch.Tensor] = []
-    alt_batch: list[torch.Tensor] = []
-    row_batch: list[dict] = []
-
-    def _flush() -> None:
-        n = len(wt_batch)
-        if n == 0:
-            return
-        all_seqs = torch.stack(wt_batch + alt_batch).to(device)  # (2n, L)
+    for wt_batch_t, alt_batch_t, meta_batch in variant_data.iter_batches(batch_size):
+        n = len(wt_batch_t)
+        # Stack WT and ALT so one forward pass handles both halves
+        all_seqs = torch.cat([wt_batch_t, alt_batch_t], dim=0).to(device)  # (2n, L)
         with torch.no_grad():
             out = model(all_seqs)
             if isinstance(out, dict):
@@ -1476,41 +1339,19 @@ def run_variant_effects(
         wt_out = out_summed[:n]
         alt_out = out_summed[n:]
         delta = (alt_out - wt_out).cpu().numpy()  # (n, tracks)
-        for row_dict, delta_row in zip(row_batch, delta, strict=True):
+
+        for row_dict, delta_row in zip(meta_batch.to_dict("records"), delta, strict=True):
             record = dict(row_dict)
             record["target_idx"] = target_indices[0] if len(target_indices) == 1 else str(target_indices)
             record["target_name"] = target_names[0] if len(target_names) == 1 else ",".join(target_names)
             for ti, tname in zip(target_indices, target_names, strict=True):
                 record[f"delta_{tname}"] = float(delta_row[ti])
             results.append(record)
-        wt_batch.clear()
-        alt_batch.clear()
-        row_batch.clear()
 
-    # Process pre-encoded sequences on GPU
-    pbar = tqdm(total=len(df), desc="GPU processing", unit="var")
-
-    for idx, row in df.iterrows():
-        wt_tensor, alt_tensor, ref_base, alt_allele = sequence_data[idx]
-
-        wt_batch.append(wt_tensor)
-        alt_batch.append(alt_tensor)
-        row_batch.append({**{k: row[k] for k in df.columns}, "ref_base": ref_base, "alt_allele": alt_allele})
-
-        if len(wt_batch) >= batch_size:
-            batch_len = len(wt_batch)
-            _flush()
-            pbar.update(batch_len)
-
-    # Flush remaining items
-    if len(wt_batch) > 0:
-        batch_len = len(wt_batch)
-        _flush()
-        pbar.update(batch_len)
+        pbar.update(n)
 
     pbar.close()
-
-    logger.info(f"Processed {len(results)} variants ({skipped} skipped during validation)")
+    logger.info(f"Processed {len(results)} variants")
 
     if not results:
         logger.warning("No variants were successfully processed")
@@ -1521,15 +1362,14 @@ def run_variant_effects(
     result_df.to_csv(output_file, sep="\t", index=False)
     logger.info(f"Saved variant effects to {output_file}")
 
-    # Save targets metadata file for downstream analysis (rank_variants, celltype_analysis)
-    # Save alongside the output file so downstream scripts can find it
+    # Save targets metadata for downstream analysis
     targets_metadata_file = output_file.parent / "targets.txt"
     targets_df = pd.DataFrame(
         {
             "index": range(len(target_names)),
             "genome": "hg38",
             "identifier": target_names,
-            "description": target_names,  # For single-species models, description = target name
+            "description": target_names,
         }
     )
     targets_df.to_csv(targets_metadata_file, sep="\t", index=False)
@@ -1537,7 +1377,6 @@ def run_variant_effects(
 
     # --- Multi-track prioritization (only when multiple tracks are analyzed) ---
     if len(target_names) > 1:
-        # Per-variant ranking analysis
         pvr_cfg = ve_cfg.get("per_variant_ranking", {})
         if pvr_cfg.get("enabled", True):
             logger.info("Computing per-variant rankings across tracks...")
@@ -1546,7 +1385,6 @@ def run_variant_effects(
             rankings_df.to_csv(rankings_file, sep="\t", index=False)
             logger.info(f"Saved variant rankings to {rankings_file}")
 
-        # Per-cell-type selection analysis
         pcs_cfg = ve_cfg.get("per_celltype_selection", {})
         if pcs_cfg.get("enabled", True):
             logger.info("Selecting top variants per track...")
@@ -1557,13 +1395,11 @@ def run_variant_effects(
                 filtered_df, threshold = _select_top_variants_for_track(result_df, track, pcs_cfg)
 
                 if len(filtered_df) > 0:
-                    # Save filtered variants (sanitize track name for filename)
                     safe_track_name = sanitize_track_name(track)
                     track_file = pcs_output_dir / f"{safe_track_name}_top_variants.tsv"
                     filtered_df.to_csv(track_file, sep="\t", index=False)
                     logger.info(f"  {track}: {len(filtered_df)} variants selected (threshold={threshold:.4f})")
 
-                    # Optional: plot distribution with threshold
                     if pcs_cfg.get("save_plots", True):
                         plot_path = pcs_output_dir / f"{safe_track_name}_distribution.png"
                         _plot_track_distribution(result_df, track, threshold, plot_path)
@@ -1582,6 +1418,19 @@ def run_variant_effects(
         load_ccres_from_bed,
         plot_variant_effect,
     )
+
+    # Re-open FASTA for top-hit sequence visualization
+    fasta = Fasta(ve_cfg.fasta_file)
+
+    def _encode(seq_str: str) -> torch.Tensor:
+        arr = seq_to_indices(seq_str).astype(np.int64)
+        t = torch.from_numpy(arr)
+        n = len(t)
+        if n < input_length:
+            t = torch.cat([t, torch.full((input_length - n,), PADDING_INDEX, dtype=t.dtype)])
+        elif n > input_length:
+            t = t[:input_length]
+        return t
 
     plot_top_n = ve_cfg.get("plot_top_n", 10)
     mapped_gene_col = ve_cfg.get("mapped_gene_col", "MAPPED_GENE")
@@ -1613,12 +1462,10 @@ def run_variant_effects(
         logger.info(f"Generating top-{plot_top_n} hit plots for {tname}")
 
         for rank, (_, hit) in enumerate(top_rows.iterrows(), start=1):
-            chrom_raw = str(hit[chr_col]).strip()
-            chrom = _normalise_chrom(chrom_raw, fasta_keys)
-            if chrom is None:
-                continue
+            # "chrom" and "pos" are normalized and stored by VariantData factory methods
+            chrom = str(hit["chrom"])
             try:
-                pos = int(hit[pos_col])
+                pos = int(hit["pos"])
             except (ValueError, TypeError):
                 continue
             alt_allele = str(hit["alt_allele"])
@@ -1739,6 +1586,204 @@ def run_variant_effects(
 
 
 # ---------------------------------------------------------------------------
+# Saturation mutagenesis task
+# ---------------------------------------------------------------------------
+
+
+def run_saturation_mutagenesis(
+    model: BaseModel,
+    seq_data: BaseSequenceData,
+    cfg: DictConfig,
+    output_dir: Path,
+) -> None:
+    """Run in-silico saturation mutagenesis (ISM) via tangermeme.
+
+    For each sequence, every possible single-nucleotide substitution is
+    evaluated and the per-position importance score is derived as the
+    Euclidean distance between the substitution prediction and the
+    reference prediction, then mean-subtracted so the observed base reads
+    as a deviation from background.
+
+    Results per sequence are saved as:
+
+    * ``saturation_mutagenesis_{i}.npy`` — raw ISM tensor, shape
+      ``(L, 4)`` (positions × nucleotides), storing the summed-output
+      delta for each substitution.
+    * ``saturation_mutagenesis_{i}.png`` — sequence logo coloured by
+      ISM score.
+
+    Parameters
+    ----------
+    model
+        Model implementing :class:`~enhancerdesigner.models.base.BaseModel`.
+    seq_data
+        Encoded sequences and optional metadata.
+    cfg
+        Full inference config.
+    output_dir
+        Directory for saved outputs.
+    """
+    from tangermeme.plot import plot_logo
+    from tangermeme.saturation_mutagenesis import saturation_mutagenesis
+
+    from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+
+    ism_cfg = cfg.saturation_mutagenesis
+    target_idx = ism_cfg.get("target_idx", 0)
+    n = min(ism_cfg.get("n_sequences", len(seq_data)), len(seq_data))
+    batch_size = ism_cfg.get("batch_size", 8)
+    hypothetical = ism_cfg.get("hypothetical", True)
+    verbose = ism_cfg.get("verbose", True)
+    device = str(seq_data.device)
+    species = cfg.get("species", None)
+
+    # Resolve target name for axis labels
+    target_names = getattr(model, "target_names", None)
+    if target_names is not None:
+        if isinstance(target_names, dict):
+            sp = species or "human"
+            target_name = (
+                target_names.get(sp, [str(target_idx)])[target_idx] if isinstance(target_idx, int) else str(target_idx)
+            )
+        elif isinstance(target_names, (list, tuple)) and isinstance(target_idx, int) and target_idx < len(target_names):
+            target_name = target_names[target_idx]
+        else:
+            target_name = str(target_idx)
+    else:
+        target_name = str(target_idx)
+
+    sequences = seq_data.integer_encoded[:n].to(device)
+    # tangermeme expects channels-first one-hot: (N, 4, L)
+    onehot = indices_to_onehot(sequences).permute(0, 2, 1).to(device)  # (N, 4, L)
+
+    seq_len = onehot.shape[2]
+    # Resolve start/end for the ISM window.  Default: 50 bp centred in the sequence.
+    # tangermeme positive end is non-inclusive (Python slice semantics); end=-1 maps to
+    # seq_len so the last nucleotide is included.
+    cfg_start = ism_cfg.get("start", None)
+    cfg_end = ism_cfg.get("end", None)
+    if cfg_start is None and cfg_end is None:
+        centre = seq_len // 2
+        ism_start = max(0, centre - 5)
+        ism_end = min(seq_len, centre + 5)  # non-inclusive
+    else:
+        ism_start = int(cfg_start) if cfg_start is not None else 0
+        ism_end = int(cfg_end) if cfg_end is not None else -1
+
+    logger.info(
+        "Running saturation mutagenesis on %d sequences (target %s: %s)",
+        n,
+        target_idx,
+        target_name,
+    )
+
+    # Wrap model so tangermeme can call it with channels-first one-hot input
+    # and get a scalar per sequence (summed over bins for the target track).
+    class _ISMWrapper(torch.nn.Module):
+        def __init__(self, inner: BaseModel, ti: int, sp: str | None) -> None:
+            super().__init__()
+            self.inner = inner
+            self.ti = ti
+            self.sp = sp
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            # x: (B, 4, L) channels-first from tangermeme
+            x_cl = x.permute(0, 2, 1)  # → (B, L, 4) channels-last for forward_onehot
+            out = self.inner.forward_onehot(x_cl, self.sp)
+            if isinstance(out, dict):
+                out = out[self.sp]
+            # Sum over bins → (B, tracks), then select target
+            return out.sum(dim=1)[:, self.ti : self.ti + 1]  # (B, 1)
+
+    wrapped = _ISMWrapper(model, target_idx, species).to(device)
+    wrapped.eval()
+
+    # Determine which devices to use.  If multiple CUDA devices are available
+    # (or explicitly listed via config), sequences are distributed across them
+    # in parallel via threads — PyTorch releases the GIL during CUDA ops so
+    # threads genuinely overlap.
+    import copy
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    cfg_devices = ism_cfg.get("devices", None)
+    if cfg_devices is not None:
+        ism_devices = list(cfg_devices)
+    elif device.startswith("cuda") and torch.cuda.device_count() > 1:
+        ism_devices = [f"cuda:{i}" for i in range(torch.cuda.device_count())]
+    else:
+        ism_devices = [device]
+
+    if len(ism_devices) > 1:
+        logger.info("Multi-GPU ISM: distributing %d sequences across %s", n, ism_devices)
+
+    # One model copy per device (created once, reused across sequences).
+    wrapped_per_device = {d: copy.deepcopy(wrapped).to(d).eval() for d in ism_devices}
+
+    save_npy = ism_cfg.get("save_npy", True)
+    save_logo = ism_cfg.get("save_logo", True)
+    plot_region = ism_cfg.get("plot_region", None)  # [start_bp, end_bp] within the window, or null
+
+    import numpy as np
+
+    def _ism_single(seq_idx: int, dev: str) -> tuple[int, torch.Tensor]:
+        """Run ISM for one sequence on a specific device, return (idx, attr cpu)."""
+        seq_oh = onehot[seq_idx : seq_idx + 1].to(dev)
+        with torch.no_grad():
+            a = saturation_mutagenesis(
+                wrapped_per_device[dev],
+                seq_oh,
+                start=ism_start,
+                end=ism_end,
+                batch_size=batch_size,
+                hypothetical=hypothetical,
+                verbose=False,  # always suppressed; our own tqdm below tracks progress
+                device=dev,
+            )  # (1, 4, L_window)
+        return seq_idx, a.cpu()[0]  # (4, L_window)
+
+    results: dict[int, torch.Tensor] = {}
+    with ThreadPoolExecutor(max_workers=len(ism_devices)) as pool:
+        # Round-robin device assignment so sequences spread evenly.
+        futures = {pool.submit(_ism_single, i, ism_devices[i % len(ism_devices)]): i for i in range(n)}
+        with tqdm(total=n, desc="ISM sequences", disable=not verbose) as pbar:
+            for fut in as_completed(futures):
+                seq_idx, attr_i = fut.result()
+                results[seq_idx] = attr_i
+                pbar.update(1)
+
+    for i in range(n):
+        attr_i = results[i]  # (4, L_window)
+
+        if save_npy:
+            npy_path = output_dir / f"saturation_mutagenesis_{i}.npy"
+            # Save as (L_window, 4) — positions × bases
+            np.save(str(npy_path), attr_i.numpy().T)
+            logger.info("Saved ISM scores for sequence %d to %s", i, npy_path)
+
+        if save_logo:
+            png_path = output_dir / f"saturation_mutagenesis_{i}.png"
+
+            # plot_region is relative to the ISM window
+            if plot_region is not None:
+                start_bp, end_bp = int(plot_region[0]), int(plot_region[1])
+                logo_slice = attr_i[:, start_bp:end_bp]
+            else:
+                logo_slice = attr_i
+
+            fig, ax = plt.subplots(figsize=(max(10, logo_slice.shape[1] // 50), 3))
+            plot_logo(logo_slice, ax=ax)  # expects (4, L)
+            ax.set_title(f"ISM — sequence {i} — {target_name}", fontsize=11)
+            ax.set_xlabel("Position (bp)")
+            ax.set_ylabel("ISM score")
+            fig.tight_layout()
+            fig.savefig(png_path, dpi=150, bbox_inches="tight")
+            plt.close(fig)
+            logger.info("Saved ISM logo for sequence %d to %s", i, png_path)
+
+    logger.info("Saturation mutagenesis complete (%d sequences)", n)
+
+
+# ---------------------------------------------------------------------------
 # Genomic region visualization task
 # ---------------------------------------------------------------------------
 
@@ -1781,21 +1826,37 @@ def run_genomic_region(
 
     sequences = seq_data.integer_encoded
     meta = seq_data.metadata_df if seq_data.metadata_df is not None else pd.DataFrame()
-    device = str(seq_data.device)
+    device = str(next(model.parameters()).device)
 
     region_cfg = cfg.genomic_region
     fasta_only = region_cfg.get("fasta_file") is not None and len(sequences) == 0
-    n = region_cfg.get("n_regions", 1) if fasta_only else min(region_cfg.get("n_regions", 1), len(sequences))
+
+    # When fasta_only and no metadata was loaded into seq_data, try loading a
+    # coordinate-only TSV directly (e.g. bcell_region.tsv with chrom/start/end).
+    if fasta_only and meta.empty and cfg.data.get("file_path") not in (None, "???"):
+        meta = pd.read_csv(cfg.data.file_path, sep=cfg.data.separator)
+        if cfg.data.max_sequences is not None:
+            meta = meta.head(cfg.data.max_sequences)
+        logger.info("Loaded %d region coordinate(s) from %s", len(meta), cfg.data.file_path)
+
+    n = (
+        min(region_cfg.get("n_regions", 1), len(meta))
+        if fasta_only and not meta.empty
+        else region_cfg.get("n_regions", 1)
+        if fasta_only
+        else min(region_cfg.get("n_regions", 1), len(sequences))
+    )
 
     logger.info(f"Running genomic region visualization for {n} regions")
 
     for i in range(n):
-        row = meta.iloc[i] if not fasta_only and i < len(meta) else {}
+        # Use metadata rows for coordinates even in fasta_only mode.
+        row_avail = i < len(meta)
+        row = meta.iloc[i] if row_avail else {}
 
         # Get genomic coordinates from metadata row, falling back to config values.
         # Explicit None checks are needed because OmegaConf returns None (not the default)
         # when a key exists in the config with a null value.
-        row_avail = not fasta_only and i < len(meta)
         chrom = (row.get(region_cfg.chromosome_column) if row_avail else None) or region_cfg.get("chromosome")
         start_raw = row.get(region_cfg.start_column) if row_avail else None
         if start_raw is None:
@@ -1810,17 +1871,25 @@ def run_genomic_region(
 
         # Load sequence from FASTA if provided
         if region_cfg.get("fasta_file"):
-            fasta = Fasta(region_cfg.fasta_file)
-            sequence_str = str(fasta[chrom][start:end]).upper()
             from enhancerdesigner.utils.sequence_encoding import seq_to_indices
 
-            if len(sequence_str) != model.input_length:
-                msg = (
-                    f"Region {chrom}:{start}-{end} is {len(sequence_str)} bp but model expects "
-                    f"{model.input_length} bp. Adjust start/end so end-start == {model.input_length}."
+            # Auto-centre the provided region to model.input_length when sizes differ.
+            region_len = end - start
+            if region_len != model.input_length:
+                centre = (start + end) // 2
+                start = centre - model.input_length // 2
+                end = start + model.input_length
+                logger.info(
+                    "Region resized from %d bp to %d bp (model input_length); centred window: %s:%d-%d",
+                    region_len,
+                    model.input_length,
+                    chrom,
+                    start,
+                    end,
                 )
-                logger.error(msg)
-                raise ValueError(msg)
+
+            fasta = Fasta(region_cfg.fasta_file)
+            sequence_str = str(fasta[chrom][start:end]).upper()
             seq_tensor = torch.from_numpy(seq_to_indices(sequence_str)).long().unsqueeze(0).to(device)
         else:
             seq_tensor = sequences[i : i + 1].to(device)
@@ -1971,23 +2040,34 @@ def main(cfg: DictConfig) -> None:
         logger.error(msg)
         raise ValueError(msg)
 
+    # Enforce exactly one task per run.
+    if len(cfg.tasks) != 1:
+        msg = f"Exactly one task must be specified, got {list(cfg.tasks)}. Run separate invocations for each task."
+        logger.error(msg)
+        raise ValueError(msg)
+
     # Load and encode sequences into a SequenceData container that
     # carries the per-sequence metadata alongside the encoded tensor.
-    # Skip TSV loading when:
-    #  - only genomic_region is requested and a fasta_file is provided (sequences
-    #    are fetched directly from the genome inside run_genomic_region), or
-    #  - only variant_effects is requested (the task reads its own data from
-    #    variant_effects.gwas_file + fasta_file).
+    # Skip sequence encoding for tasks that source their own sequences,
+    # but still load TSV metadata (coordinates, labels) when a file is provided.
+    #  - genomic_region: sequences come from FASTA; TSV provides chrom/start/end
+    #  - variant_effects: reads its own GWAS/VCF file; no TSV needed
     _task_set = set(cfg.tasks)
-    _fasta_only = (
-        _task_set == {"genomic_region"} and cfg.genomic_region.get("fasta_file") is not None
-    ) or _task_set == {"variant_effects"}
-    if _fasta_only:
+    _variant_only = _task_set == {"variant_effects"}
+    _genomic_region_fasta = _task_set == {"genomic_region"} and cfg.genomic_region.get("fasta_file") is not None
+    if _variant_only:
         seq_data = SequenceData.from_integer_encoded(
             torch.empty(0, model.input_length, dtype=torch.long),
             input_length=model.input_length,
         )
-        logger.info("Skipping TSV loading: genomic_region task with fasta_file")
+    elif _genomic_region_fasta:
+        # Sequences will be fetched from FASTA inside run_genomic_region.
+        # Metadata (chrom/start/end) is loaded there directly from cfg.data when needed.
+        seq_data = SequenceData.from_integer_encoded(
+            torch.empty(0, model.input_length, dtype=torch.long),
+            input_length=model.input_length,
+        )
+        logger.info("Skipping sequence encoding: genomic_region will fetch sequences from FASTA")
     elif cfg.data.get("source") == "synthetic":
         sequences, meta = load_sequences_from_synthetic(cfg.data, model.input_length)
         seq_data = SequenceData.from_integer_encoded(sequences, input_length=model.input_length, metadata_df=meta)
@@ -2014,6 +2094,8 @@ def main(cfg: DictConfig) -> None:
             run_contributions(model, seq_data, cfg, output_dir)
         elif task == "seqlets":
             run_seqlets(model, seq_data, cfg, output_dir)
+        elif task == "saturation_mutagenesis":
+            run_saturation_mutagenesis(model, seq_data, cfg, output_dir)
         elif task == "marginalization":
             run_marginalization(model, seq_data, cfg, device, output_dir)
         elif task == "genomic_region":

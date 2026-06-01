@@ -14,6 +14,7 @@ from enhancerdesigner.inference import (
     run_contributions,
     run_embeddings,
     run_genomic_region,
+    run_saturation_mutagenesis,
     run_seqlets,
     run_variant_effects,
 )
@@ -728,6 +729,269 @@ class TestRunGenomicRegion:
         # Function should complete without raising exceptions
         assert (tmp_path / "genomic_region_plot.png").exists()
 
+    def test_genomic_region_auto_centres_oversized_region(self, conv_model, tmp_path: Path):
+        """Regression: a TSV region larger than input_length should be auto-centred, not error."""
+        from omegaconf import OmegaConf
+
+        # Build a minimal FASTA (256 bp on chr1); pyfaidx indexes on first access.
+        fasta_seq = "ACGT" * 64
+        fasta_path = tmp_path / "test.fa"
+        fasta_path.write_text(f">chr1\n{fasta_seq}\n")
+
+        # Region is SEQ_LEN + 64 bp — larger than model.input_length (SEQ_LEN).
+        seq_data = SequenceData.from_integer_encoded(
+            torch.empty(0, SEQ_LEN, dtype=torch.long),
+            input_length=SEQ_LEN,
+        )
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "model": {"bin_size": 1},
+                "data": {
+                    "file_path": None,
+                    "separator": "\t",
+                    "max_sequences": None,
+                },
+                "genomic_region": {
+                    "n_regions": 1,
+                    "target_idx": 0,
+                    "compute_attributions": False,
+                    "n_shuffles": 2,
+                    "random_state": 42,
+                    "chromosome_column": "chromosome",
+                    "start_column": "start",
+                    "end_column": "end",
+                    "chromosome": "chr1",
+                    "start": 0,
+                    "end": SEQ_LEN + 64,  # oversized by 64
+                    "fasta_file": str(fasta_path),
+                    "bigwig_file": None,
+                    "gtf_file": None,
+                    "enhancer_file": None,
+                    "phylop_file": None,
+                },
+                "analysis": {
+                    "visualization": {
+                        "output_file": "genomic_region_plot.png",
+                        "dpi": 100,
+                        "figsize_width": 10,
+                        "figsize_per_track": 1.5,
+                        "show_target": True,
+                        "show_prediction": True,
+                        "show_attribution": False,
+                        "show_genes": False,
+                        "show_phylop": False,
+                        "show_enhancers": False,
+                        "gene_track": {"show_gene_names": True, "font_size": 8, "max_gene_name_length": 20},
+                        "attribution_track": {"plot_type": "line", "color": "purple"},
+                    }
+                },
+            }
+        )
+
+        # Should not raise — region is auto-centred to SEQ_LEN.
+        run_genomic_region(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "genomic_region_plot.png").exists()
+
+    def test_genomic_region_coordinate_tsv_no_sequence_column(self, conv_model, tmp_path: Path):
+        """Regression: coordinate-only TSV (no sequence column) should be loadable for genomic_region."""
+        import pandas as pd
+        from omegaconf import OmegaConf
+
+        # Build a minimal FASTA.
+        fasta_seq = "ACGT" * (SEQ_LEN // 4) * 4  # enough bp for one region
+        fasta_path = tmp_path / "test.fa"
+        fasta_path.write_text(f">chr1\n{fasta_seq}\n")
+
+        # Coordinate-only TSV — no sequence column (like bcell_region.tsv).
+        coord_tsv = tmp_path / "coords.tsv"
+        pd.DataFrame({"chrom": ["chr1"], "start": [0], "end": [SEQ_LEN], "label": ["test"]}).to_csv(
+            coord_tsv, sep="\t", index=False
+        )
+
+        seq_data = SequenceData.from_integer_encoded(
+            torch.empty(0, SEQ_LEN, dtype=torch.long),
+            input_length=SEQ_LEN,
+        )
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "model": {"bin_size": 1},
+                "data": {
+                    "file_path": str(coord_tsv),
+                    "separator": "\t",
+                    "max_sequences": None,
+                },
+                "genomic_region": {
+                    "n_regions": 1,
+                    "target_idx": 0,
+                    "compute_attributions": False,
+                    "n_shuffles": 2,
+                    "random_state": 42,
+                    "chromosome_column": "chrom",
+                    "start_column": "start",
+                    "end_column": "end",
+                    "chromosome": None,
+                    "start": None,
+                    "end": None,
+                    "fasta_file": str(fasta_path),
+                    "bigwig_file": None,
+                    "gtf_file": None,
+                    "enhancer_file": None,
+                    "phylop_file": None,
+                },
+                "analysis": {
+                    "visualization": {
+                        "output_file": "genomic_region_plot.png",
+                        "dpi": 100,
+                        "figsize_width": 10,
+                        "figsize_per_track": 1.5,
+                        "show_target": True,
+                        "show_prediction": True,
+                        "show_attribution": False,
+                        "show_genes": False,
+                        "show_phylop": False,
+                        "show_enhancers": False,
+                        "gene_track": {"show_gene_names": True, "font_size": 8, "max_gene_name_length": 20},
+                        "attribution_track": {"plot_type": "line", "color": "purple"},
+                    }
+                },
+            }
+        )
+
+        # run_genomic_region should load coordinates from the TSV and complete without error.
+        run_genomic_region(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "genomic_region_plot.png").exists()
+
+
+# ---------------------------------------------------------------------------
+# run_saturation_mutagenesis
+# ---------------------------------------------------------------------------
+
+
+class TestRunSaturationMutagenesis:
+    def _make_cfg(self, **overrides):
+        from omegaconf import OmegaConf
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "saturation_mutagenesis": {
+                    "target_idx": 0,
+                    "n_sequences": 2,
+                    "batch_size": 2,
+                    "save_npy": True,
+                    "save_logo": True,
+                    "plot_region": None,
+                    "start": None,
+                    "end": None,
+                    "hypothetical": False,
+                    "verbose": False,
+                },
+            }
+        )
+        for k, v in overrides.items():
+            OmegaConf.update(cfg, k, v)
+        return cfg
+
+    def test_npy_files_created(self, conv_model, tmp_path):
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 3
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg()
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "saturation_mutagenesis_0.npy").exists()
+        assert (tmp_path / "saturation_mutagenesis_1.npy").exists()
+        # n_sequences=2, so sequence 2 should not be written
+        assert not (tmp_path / "saturation_mutagenesis_2.npy").exists()
+
+    def test_logo_files_created(self, conv_model, tmp_path):
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 2
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg()
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "saturation_mutagenesis_0.png").exists()
+        assert (tmp_path / "saturation_mutagenesis_1.png").exists()
+
+    def test_npy_shape_default_window(self, conv_model, tmp_path):
+        """Default (start=end=None) produces a 50 bp centred window."""
+        import numpy as np
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg(**{"saturation_mutagenesis.n_sequences": 1})
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        arr = np.load(tmp_path / "saturation_mutagenesis_0.npy")
+        expected_window = min(10, SEQ_LEN)
+        assert arr.shape == (expected_window, 4)
+
+    def test_npy_shape_full_sequence(self, conv_model, tmp_path):
+        """Explicit start=0 end=SEQ_LEN covers the full sequence."""
+        import numpy as np
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg(
+            **{
+                "saturation_mutagenesis.n_sequences": 1,
+                "saturation_mutagenesis.start": 0,
+                "saturation_mutagenesis.end": SEQ_LEN,
+            }
+        )
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        arr = np.load(tmp_path / "saturation_mutagenesis_0.npy")
+        assert arr.shape == (SEQ_LEN, 4)
+
+    def test_save_npy_false_skips_npy(self, conv_model, tmp_path):
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg(**{"saturation_mutagenesis.n_sequences": 1, "saturation_mutagenesis.save_npy": False})
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        assert not (tmp_path / "saturation_mutagenesis_0.npy").exists()
+        assert (tmp_path / "saturation_mutagenesis_0.png").exists()
+
+    def test_save_logo_false_skips_png(self, conv_model, tmp_path):
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg(**{"saturation_mutagenesis.n_sequences": 1, "saturation_mutagenesis.save_logo": False})
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "saturation_mutagenesis_0.npy").exists()
+        assert not (tmp_path / "saturation_mutagenesis_0.png").exists()
+
+    def test_npy_values_are_finite(self, conv_model, tmp_path):
+        """Saved .npy must contain finite values (no NaN/Inf)."""
+        import numpy as np
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg(**{"saturation_mutagenesis.n_sequences": 1})
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        arr = np.load(tmp_path / "saturation_mutagenesis_0.npy")
+        assert np.isfinite(arr).all(), "ISM scores contain NaN or Inf"
+
+    def test_n_sequences_cap(self, conv_model, tmp_path):
+        """n_sequences caps even when seq_data has more sequences."""
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 5
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg(**{"saturation_mutagenesis.n_sequences": 2})
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "saturation_mutagenesis_1.npy").exists()
+        assert not (tmp_path / "saturation_mutagenesis_2.npy").exists()
+
+    def test_plot_region_subsets_logo(self, conv_model, tmp_path):
+        """plot_region should not crash and still produce a PNG."""
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg(
+            **{
+                "saturation_mutagenesis.n_sequences": 1,
+                "saturation_mutagenesis.plot_region": [0, SEQ_LEN // 2],
+            }
+        )
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "saturation_mutagenesis_0.png").exists()
+
 
 # ---------------------------------------------------------------------------
 # _parse_risk_allele / _normalise_chrom unit tests
@@ -1243,3 +1507,66 @@ class TestSelectTopVariantsForTrack:
         assert "threshold_used" in result.columns
         assert "delta_percentile" in result.columns
         assert result["abs_delta"].iloc[0] >= result["abs_delta"].iloc[1]  # Sorted descending
+
+
+# ---------------------------------------------------------------------------
+# run_marginalization_analysis — regression tests
+# ---------------------------------------------------------------------------
+
+
+class TestRunMarginalizationAnalysis:
+    """Regression tests for the marginalization task."""
+
+    def _make_seq_data(self, seq_len: int, padding_frac: float = 0.0) -> SequenceData:
+        """Build a SequenceData where a fraction of each sequence is padding."""
+        from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
+
+        seqs = ["ACGT" * (seq_len // 4) + "A" * (seq_len % 4)]
+        seq_data = SequenceData(seqs, input_length=seq_len)
+
+        if padding_frac > 0:
+            n_pad = int(seq_len * padding_frac)
+            seq_data._integer_encoded[:, -n_pad:] = PADDING_INDEX  # type: ignore[attr-defined]
+
+        return seq_data
+
+    def test_padded_sequences_do_not_raise(self, tmp_path: Path):
+        """Regression: padded sequences must not cause OHE validation error in tangermeme."""
+        from enhancerdesigner.interpretation.marginalization_analysis import run_marginalization_analysis
+        from tests.interpretation.conftest import ConvScalarModel
+
+        model = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS)
+        model.eval()
+
+        # Half of each sequence is padding — almost all positions are 0.25 in one-hot.
+        seq_data = self._make_seq_data(SEQ_LEN, padding_frac=0.5)
+
+        results = run_marginalization_analysis(
+            model=model,
+            seq_data=seq_data,
+            motifs=["GATAA"],
+            device="cpu",
+            batch_size=2,
+            output_dir=tmp_path,
+        )
+        assert "GATAA" in results
+
+    def test_iupac_n_motif_does_not_raise(self, tmp_path: Path):
+        """Regression: motifs containing N (IUPAC wildcard) should be accepted, not error."""
+        from enhancerdesigner.interpretation.marginalization_analysis import run_marginalization_analysis
+        from tests.interpretation.conftest import ConvScalarModel
+
+        model = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS)
+        model.eval()
+
+        seq_data = self._make_seq_data(SEQ_LEN)
+
+        results = run_marginalization_analysis(
+            model=model,
+            seq_data=seq_data,
+            motifs=["CANNTG"],
+            device="cpu",
+            batch_size=2,
+            output_dir=tmp_path,
+        )
+        assert "CANNTG" in results
