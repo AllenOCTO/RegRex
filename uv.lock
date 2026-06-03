@@ -1265,6 +1265,7 @@ dependencies = [
     { name = "lightning" },
     { name = "logomaker" },
     { name = "memelite" },
+    { name = "moods-python" },
     { name = "numcodecs" },
     { name = "numpy" },
     { name = "pandas" },
@@ -1349,6 +1350,7 @@ requires-dist = [
     { name = "lightning", specifier = ">=2.5.5,!=2.6.2,!=2.6.3" },
     { name = "logomaker", specifier = ">=0.8.7" },
     { name = "memelite", git = "https://github.com/jmschrei/memesuite-lite.git" },
+    { name = "moods-python", specifier = ">=1.9.4.1" },
     { name = "numcodecs", specifier = ">=0.16.3" },
     { name = "numpy", specifier = ">=2.3.2" },
     { name = "pandas", specifier = ">=2.3.2" },
@@ -3329,6 +3331,12 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/84/44/f4d18446eacb20ea11e82f133ea8f86e2bf2891785b67d9da8d0ab0ef525/ml_dtypes-0.5.4-cp314-cp314t-win_amd64.whl", hash = "sha256:4381fe2f2452a2d7589689693d3162e876b3ddb0a832cde7a414f8e1adf7eab1", size = 236612, upload-time = "2025-11-17T22:32:22.579Z" },
     { url = "https://files.pythonhosted.org/packages/ad/3f/3d42e9a78fe5edf792a83c074b13b9b770092a4fbf3462872f4303135f09/ml_dtypes-0.5.4-cp314-cp314t-win_arm64.whl", hash = "sha256:11942cbf2cf92157db91e5022633c0d9474d4dfd813a909383bd23ce828a4b7d", size = 168825, upload-time = "2025-11-17T22:32:23.766Z" },
 ]
+
+[[package]]
+name = "moods-python"
+version = "1.9.4.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f7/34/c623e9b57e3e3f1edf030201603d8110bf9969921790d950836176be4749/MOODS-python-1.9.4.1.tar.gz", hash = "sha256:b3b5e080cb0cd13c0fd175d0ee0d453fde3e42794fa7ac39a4f6db1ac5ddb4cc", size = 250899, upload-time = "2019-05-15T14:13:40.135Z" }
 
 [[package]]
 name = "mpmath"
