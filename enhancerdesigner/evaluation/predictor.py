@@ -8,6 +8,7 @@ ensure identical center-cropping and masking behavior.
 from dataclasses import dataclass
 from pathlib import Path
 
+import lightning as L
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
@@ -57,7 +58,7 @@ def _collapse_to_scalar(
     return masked.sum(axis=1) / count
 
 
-def _get_eval_dataloader(datamodule: object, split: str) -> DataLoader:
+def _get_eval_dataloader(datamodule: L.LightningDataModule, split: str) -> DataLoader:
     """Get a dataloader for the given split, forcing eval-safe settings.
 
     Forces ``shuffle=False, drop_last=False`` to avoid silently dropping samples.
@@ -103,7 +104,7 @@ def _cache_path(cache_dir: Path, entry_name: str, split: str) -> Path:
 
 def predict_and_cache(
     model: BaseModel,
-    datamodule: object,
+    datamodule: L.LightningDataModule,
     entry_name: str,
     splits: list[str],
     device: torch.device,
@@ -163,19 +164,21 @@ def predict_and_cache(
             for batch in loader:
                 if species_list is not None:
                     # Multi-species path
-                    _, outputs, targets, masks = process_multi_batch(batch, model, dummy_loss, device, species_list)
+                    _, sp_outputs, sp_targets, sp_masks = process_multi_batch(
+                        batch, model, dummy_loss, device, species_list
+                    )
                     # Concatenate species outputs for now (stage 1 = same-species eval)
                     for sp in species_list:
-                        if sp in outputs:
-                            all_preds.append(outputs[sp].cpu().float().numpy())
-                            all_targets.append(targets[sp].cpu().float().numpy())
-                            all_masks.append(masks[sp].cpu().float().numpy())
+                        if sp in sp_outputs:
+                            all_preds.append(sp_outputs[sp].cpu().float().numpy())
+                            all_targets.append(sp_targets[sp].cpu().float().numpy())
+                            all_masks.append(sp_masks[sp].cpu().float().numpy())
                 else:
                     # Single-species path
-                    _, output, target, mask = process_single_batch(batch, model, dummy_loss, device)
-                    all_preds.append(output.cpu().float().numpy())
-                    all_targets.append(target.cpu().float().numpy())
-                    all_masks.append(mask.cpu().float().numpy())
+                    _, batch_output, batch_target, batch_mask = process_single_batch(batch, model, dummy_loss, device)
+                    all_preds.append(batch_output.cpu().float().numpy())
+                    all_targets.append(batch_target.cpu().float().numpy())
+                    all_masks.append(batch_mask.cpu().float().numpy())
 
         preds = np.concatenate(all_preds, axis=0)
         targets = np.concatenate(all_targets, axis=0)

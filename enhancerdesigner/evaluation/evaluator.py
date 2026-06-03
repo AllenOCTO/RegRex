@@ -5,6 +5,7 @@ computes metrics, and produces a tidy results DataFrame.
 """
 
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -55,7 +56,7 @@ def _resolve_data_config(dataset_name: str, seed: int) -> DictConfig:
     parent = OmegaConf.create({"seed": seed})
     cfg = OmegaConf.merge(parent, {"data": cfg})
     resolved = OmegaConf.to_container(cfg.data, resolve=True)
-    return OmegaConf.create(resolved)
+    return cast(DictConfig, OmegaConf.create(resolved))
 
 
 def _compute_metrics_for_bundle(
@@ -92,9 +93,11 @@ def _compute_metrics_for_bundle(
             value_np = value.cpu().numpy()
 
         elif spec.engine == "numpy":
-            value_np = compute_numpy_metric(spec, bundle.preds_collapsed, bundle.targets_collapsed)
-            if isinstance(value_np, (int, float)):
-                value_np = np.array([value_np])
+            metric_result = compute_numpy_metric(spec, bundle.preds_collapsed, bundle.targets_collapsed)
+            if isinstance(metric_result, (int, float)):
+                value_np = np.array([metric_result])
+            else:
+                value_np = metric_result
         else:
             logger.warning("Unknown engine '%s' for metric '%s'", spec.engine, metric_name)
             continue
