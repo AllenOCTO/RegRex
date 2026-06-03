@@ -27,7 +27,9 @@ class FakeLayer:
         self.name = name
         self._weights = weights or []
         self._config = config or {}
-        self.__class__.__name__ = cls_name or "FakeLayer"
+        if cls_name is not None:
+            # Make type(layer).__name__ match Keras for this instance only.
+            self.__class__ = type(cls_name, (FakeLayer,), {})
 
     def get_weights(self):
         return self._weights
