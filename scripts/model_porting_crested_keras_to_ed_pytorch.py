@@ -41,6 +41,7 @@ import torch
 
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
+from enhancerdesigner.utils.sequence_encoding import NUM_BASES
 
 logger = setup_logger(__name__)
 
@@ -137,7 +138,10 @@ def _bn_config(keras_bn: Any) -> dict[str, Any]:
     cfg = keras_bn.get_config()
     return {
         "_target_": "torch.nn.BatchNorm1d",
-        "momentum": float(cfg["momentum"]),
+        # according to copilot:
+        # Keras BN: moving = m*moving + (1-m)*batch
+        # PyTorch BN: running = (1-m)*running + m*batch  => invert
+        "momentum": 1.0 - float(cfg["momentum"]),
         "eps": float(cfg["epsilon"]),
     }
 
@@ -225,7 +229,12 @@ def _transfer_dilated_cnn_weights(keras_model: Any, pt_model: BaseModel) -> None
     # Output head: Keras Dense kernel [in, out] -> PyTorch Linear weight [out, in]
     k_dense = layers["dense_out"].get_weights()
     pt_model.output_linear.weight.data = torch.tensor(k_dense[0]).T
-    pt_model.output_linear.bias.data = torch.tensor(k_dense[1])
+    if pt_model.output_linear.bias is not None:
+        if len(k_dense) < 2:
+            msg = "PyTorch output_linear has a bias but the Keras Dense layer has no bias weights"
+            logger.error(msg)
+            raise ValueError(msg)
+        pt_model.output_linear.bias.data = torch.tensor(k_dense[1])
 
 
 @register_porter("dilated_cnn", detector=_is_dilated_cnn)
@@ -292,7 +301,7 @@ def validate(keras_model: Any, ported: PortedModel, rel_tol: float) -> None:
     seq_len = model.input_length
 
     # Valid one-hot DNA (not random floats) to avoid argmax ambiguity
-    x_np = np.eye(4)[np.random.randint(0, 4, size=(2, seq_len))].astype(np.float32)  # [2, L, 4]
+    x_np = np.eye(NUM_BASES, dtype=np.float32)[np.random.randint(0, NUM_BASES, size=(2, seq_len))]  # [2, L, 4]
 
     keras_model.trainable = False
     keras_out = keras_model.predict(x_np, verbose=0)  # [2, num_classes]
@@ -419,7 +428,7 @@ def main() -> None:
     verify_transfer(keras_model, ported)
     validate(keras_model, ported, rel_tol=args.rel_tol)
 
-    out_path = args.output or Path(str(args.keras_model).replace(".keras", "_pytorch.ckpt"))
+    out_path = args.output or args.keras_model.with_name(f"{args.keras_model.stem}_pytorch.ckpt")
     checkpoint = build_lightning_checkpoint(
         ported, target_names, mode=args.mode, species=args.species, learning_rate=args.learning_rate
     )
