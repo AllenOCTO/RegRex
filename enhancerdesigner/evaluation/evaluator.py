@@ -110,7 +110,7 @@ def _compute_metrics_for_bundle(
                 "mean": float(np.nanmean(value_np)),
                 "median": float(np.nanmedian(value_np)),
                 "std": float(np.nanstd(value_np)),
-                "n_values": len(value_np),
+                "n_tracks": int(bundle.preds.shape[2]),
                 "per_target_values": value_np if spec.is_per_target else None,
             }
         )
@@ -161,7 +161,12 @@ def run_evaluation(
         # Instantiate datamodule
         data_cfg = _resolve_data_config(entry.dataset, seed)
         datamodule = instantiate(data_cfg)
-        datamodule.setup(stage="test")
+        # setup(stage=None) creates all splits; stage="test" only creates test dataset
+        needs_train_val = any(s in ("train", "val") for s in entry.splits)
+        if needs_train_val:
+            datamodule.setup(stage=None)
+        else:
+            datamodule.setup(stage="test")
 
         # Run predictions
         bundles = predict_and_cache(
@@ -189,7 +194,7 @@ def run_evaluation(
                         "mean": result["mean"],
                         "median": result["median"],
                         "std": result["std"],
-                        "n_tracks": result["n_values"],
+                        "n_tracks": result["n_tracks"],
                     }
                 )
 

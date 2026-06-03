@@ -36,7 +36,7 @@ class EvalEntry:
         metrics: Which metrics to compute (keys into :data:`METRIC_REGISTRY`).
         eval_species: Species whose data to score (for multi-species datasets).
         model_species: Head to route predictions through (multi-species models).
-            Defaults to ``eval_species`` if not specified.
+            Reserved for stage 2+ (multi-head routing); currently unused.
     """
 
     name: str

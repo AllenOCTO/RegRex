@@ -286,7 +286,7 @@ def compute_torchmetrics_metric(
     Returns:
         Computed metric value (scalar or ``[C]``).
     """
-    metric = spec.torchmetrics_class(**spec.kwargs)
+    metric = spec.torchmetrics_class(**spec.kwargs).to(preds.device)
     batch_size = 64
     n_samples = preds.shape[0]
 

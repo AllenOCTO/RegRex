@@ -83,6 +83,12 @@ def _get_eval_dataloader(datamodule: L.LightningDataModule, split: str) -> DataL
         logger.error("Unknown split '%s'. Expected one of: train, val, test", split)
         raise ValueError(f"Unknown split '{split}'. Expected one of: train, val, test")
 
+    if loader is None:
+        logger.error("Datamodule returned None for split '%s' — was setup() called with the right stage?", split)
+        raise RuntimeError(
+            f"Datamodule returned None for split '{split}'. Ensure setup() is called with the correct stage."
+        )
+
     # Override settings for deterministic evaluation
     # DataLoader doesn't allow direct mutation, so we recreate it
     new_loader = DataLoader(
@@ -93,6 +99,8 @@ def _get_eval_dataloader(datamodule: L.LightningDataModule, split: str) -> DataL
         num_workers=loader.num_workers,
         pin_memory=loader.pin_memory,
         collate_fn=loader.collate_fn,
+        persistent_workers=loader.persistent_workers,
+        prefetch_factor=loader.prefetch_factor,
     )
     return new_loader
 
@@ -133,8 +141,9 @@ def predict_and_cache(
     cache_dir.mkdir(parents=True, exist_ok=True)
     results: dict[str, PredBundle] = {}
 
-    # Dummy loss for process_*_batch (we discard the loss value)
-    dummy_loss = torch.nn.Identity()
+    # Dummy loss for process_*_batch — we discard the loss value.
+    # Cannot use nn.Identity() because loss_fn is called as loss_fn(preds, targets).
+    dummy_loss = torch.nn.MSELoss()
 
     for split in splits:
         cache_file = _cache_path(cache_dir, entry_name, split)
