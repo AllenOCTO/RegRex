@@ -1,0 +1,194 @@
+"""Evaluation orchestrator.
+
+Iterates over manifest entries, loads models and data, runs predictions,
+computes metrics, and produces a tidy results DataFrame.
+"""
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+from hydra.utils import instantiate
+from omegaconf import DictConfig
+
+from enhancerdesigner.evaluation.manifest import EvalManifest
+from enhancerdesigner.evaluation.metrics_registry import (
+    METRIC_REGISTRY,
+    compute_numpy_metric,
+    compute_torchmetrics_metric,
+)
+from enhancerdesigner.evaluation.predictor import PredBundle, predict_and_cache
+from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+
+def _resolve_data_config(dataset_name: str, seed: int) -> DictConfig:
+    """Compose a data config from conf/data/{dataset_name}.yaml via Hydra.
+
+    Args:
+        dataset_name: Name matching a YAML file under ``conf/data/``.
+        seed: Random seed to interpolate into the config.
+
+    Returns:
+        Resolved Hydra DictConfig for the data module.
+    """
+    from hydra import compose, initialize_config_dir
+
+    from enhancerdesigner.evaluation._config_helpers import get_config_dir
+
+    config_dir = get_config_dir()
+
+    with initialize_config_dir(config_dir=str(config_dir), version_base=None):
+        cfg = compose(
+            config_name="config_evaluate",
+            overrides=[f"data={dataset_name}", f"seed={seed}"],
+        )
+    return cfg.data
+
+
+def _compute_metrics_for_bundle(
+    bundle: PredBundle,
+    metric_names: list[str],
+    device: torch.device,
+) -> list[dict]:
+    """Compute requested metrics on a prediction bundle.
+
+    Args:
+        bundle: Prediction results for one split.
+        metric_names: List of metric keys from :data:`METRIC_REGISTRY`.
+        device: Device for torchmetrics computation.
+
+    Returns:
+        List of result dicts, one per metric, with keys:
+        ``metric``, ``mean``, ``median``, ``std``, ``n_values``, ``per_target_values``.
+    """
+    results = []
+
+    for metric_name in metric_names:
+        if metric_name not in METRIC_REGISTRY:
+            logger.warning("Unknown metric '%s', skipping", metric_name)
+            continue
+
+        spec = METRIC_REGISTRY[metric_name]
+
+        if spec.engine == "torchmetrics":
+            preds_t = torch.from_numpy(bundle.preds).to(device)
+            targets_t = torch.from_numpy(bundle.targets).to(device)
+            mask_t = torch.from_numpy(bundle.mask).to(device)
+
+            value = compute_torchmetrics_metric(spec, preds_t, targets_t, mask_t)
+            value_np = value.cpu().numpy()
+
+        elif spec.engine == "numpy":
+            value_np = compute_numpy_metric(spec, bundle.preds_collapsed, bundle.targets_collapsed)
+            if isinstance(value_np, (int, float)):
+                value_np = np.array([value_np])
+        else:
+            logger.warning("Unknown engine '%s' for metric '%s'", spec.engine, metric_name)
+            continue
+
+        value_np = np.atleast_1d(value_np.astype(np.float64))
+
+        results.append(
+            {
+                "metric": metric_name,
+                "mean": float(np.nanmean(value_np)),
+                "median": float(np.nanmedian(value_np)),
+                "std": float(np.nanstd(value_np)),
+                "n_values": len(value_np),
+                "per_target_values": value_np if spec.is_per_target else None,
+            }
+        )
+
+    return results
+
+
+def run_evaluation(
+    manifest: EvalManifest,
+    cfg: DictConfig,
+) -> pd.DataFrame:
+    """Run evaluation for all manifest entries.
+
+    For each entry × split: loads model, instantiates datamodule, runs prediction
+    (with caching), computes metrics, and collects results into a tidy DataFrame.
+
+    Args:
+        manifest: Parsed evaluation manifest.
+        cfg: Top-level Hydra config with keys: ``seed``, ``device``,
+            ``cache_dir``, ``output_dir``.
+
+    Returns:
+        Tidy DataFrame with columns: ``model``, ``dataset``, ``split``,
+        ``metric``, ``mean``, ``median``, ``std``, ``n_tracks``.
+    """
+    device = torch.device(cfg.get("device", "cpu"))
+    seed = cfg.get("seed", 42)
+    cache_dir = Path(cfg.get("cache_dir", "cache/eval"))
+    use_cache = cfg.get("use_cache", True)
+
+    torch.manual_seed(seed)
+
+    all_rows: list[dict] = []
+
+    for entry in manifest.entries:
+        logger.info("=" * 60)
+        logger.info("Evaluating: %s", entry.name)
+        logger.info("  Checkpoint: %s", entry.checkpoint)
+        logger.info("  Dataset: %s", entry.dataset)
+        logger.info("  Splits: %s", entry.splits)
+        logger.info("  Metrics: %s", entry.metrics)
+
+        # Load model
+        model = load_model_from_lightning_checkpoint(entry.checkpoint, map_location=str(device))
+        model = model.to(device)
+        model.eval()
+
+        # Instantiate datamodule
+        data_cfg = _resolve_data_config(entry.dataset, seed)
+        datamodule = instantiate(data_cfg)
+        datamodule.setup(stage="test")
+
+        # Run predictions
+        bundles = predict_and_cache(
+            model=model,
+            datamodule=datamodule,
+            entry_name=entry.name,
+            splits=entry.splits,
+            device=device,
+            cache_dir=cache_dir,
+            species_list=entry.eval_species,
+            use_cache=use_cache,
+        )
+
+        # Compute metrics per split
+        for split, bundle in bundles.items():
+            metric_results = _compute_metrics_for_bundle(bundle, entry.metrics, device)
+
+            for result in metric_results:
+                all_rows.append(
+                    {
+                        "model": entry.name,
+                        "dataset": entry.dataset,
+                        "split": split,
+                        "metric": result["metric"],
+                        "mean": result["mean"],
+                        "median": result["median"],
+                        "std": result["std"],
+                        "n_tracks": result["n_values"],
+                    }
+                )
+
+        # Free GPU memory between entries
+        del model
+        torch.cuda.empty_cache() if device.type == "cuda" else None
+
+    if not all_rows:
+        logger.warning("No evaluation results produced")
+        return pd.DataFrame()
+
+    results_df = pd.DataFrame(all_rows)
+    logger.info("Evaluation complete: %d result rows", len(results_df))
+    return results_df
