@@ -10,8 +10,9 @@ import numpy as np
 import pandas as pd
 import torch
 from hydra.utils import instantiate
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
+from enhancerdesigner.evaluation._config_helpers import get_config_dir
 from enhancerdesigner.evaluation.manifest import EvalManifest
 from enhancerdesigner.evaluation.metrics_registry import (
     METRIC_REGISTRY,
@@ -26,27 +27,35 @@ logger = setup_logger(__name__)
 
 
 def _resolve_data_config(dataset_name: str, seed: int) -> DictConfig:
-    """Compose a data config from conf/data/{dataset_name}.yaml via Hydra.
+    """Load a data config from conf/data/{dataset_name}.yaml.
+
+    Loads the YAML directly via OmegaConf (avoids GlobalHydra conflicts when
+    called inside a ``@hydra.main()`` process) and resolves the ``${seed}``
+    interpolation.
 
     Args:
         dataset_name: Name matching a YAML file under ``conf/data/``.
         seed: Random seed to interpolate into the config.
 
     Returns:
-        Resolved Hydra DictConfig for the data module.
+        Resolved DictConfig for the data module.
+
+    Raises:
+        FileNotFoundError: If the data config file does not exist.
     """
-    from hydra import compose, initialize_config_dir
-
-    from enhancerdesigner.evaluation._config_helpers import get_config_dir
-
     config_dir = get_config_dir()
+    data_config_path = config_dir / "data" / f"{dataset_name}.yaml"
 
-    with initialize_config_dir(config_dir=str(config_dir), version_base=None):
-        cfg = compose(
-            config_name="config_evaluate",
-            overrides=[f"data={dataset_name}", f"seed={seed}"],
-        )
-    return cfg.data
+    if not data_config_path.exists():
+        logger.error("Data config not found: %s", data_config_path)
+        raise FileNotFoundError(f"Data config not found: {data_config_path}")
+
+    cfg = OmegaConf.load(data_config_path)
+    # Resolve ${seed} interpolation by providing it as a parent context
+    parent = OmegaConf.create({"seed": seed})
+    cfg = OmegaConf.merge(parent, {"data": cfg})
+    resolved = OmegaConf.to_container(cfg.data, resolve=True)
+    return OmegaConf.create(resolved)
 
 
 def _compute_metrics_for_bundle(
