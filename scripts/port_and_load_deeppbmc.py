@@ -19,6 +19,7 @@ import model_porting_crested_keras_to_ed_pytorch as porting  # noqa: E402
 
 from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint  # noqa: E402
 from enhancerdesigner.utils.logger import setup_logger  # noqa: E402
+from enhancerdesigner.utils.sequence_encoding import NUM_BASES  # noqa: E402
 
 logger = setup_logger(__name__)
 
@@ -41,7 +42,7 @@ def main() -> None:
 
     # 4. Load it back with Enhancer Designer and run a forward pass.
     model = load_model_from_lightning_checkpoint(ckpt_path, map_location="cpu").eval()
-    seq = torch.randint(0, 4, (1, model.input_length))  # integer-encoded DNA (B, L)
+    seq = torch.randint(0, NUM_BASES, (1, model.input_length))  # integer-encoded DNA (B, L)
     with torch.no_grad():
         out = model(seq)
     logger.info(
