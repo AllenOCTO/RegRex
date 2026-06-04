@@ -32,27 +32,27 @@ Best for:
 # Compute contributions with gradient-based methods (fast, works for any model)
 uv run python enhancerdesigner/inference.py \
   data.file_path=sequences.tsv \
-  tasks=[contributions] \
+  task=contributions \
   contributions.backend=gradient \
   contributions.method=saliency_map
 
 # Or use tangermeme backend (more robust for Enformer, requires more compute)
 uv run python enhancerdesigner/inference.py \
   data.file_path=sequences.tsv \
-  tasks=[contributions] \
+  task=contributions \
   contributions.backend=tangermeme \
   contributions.n_shuffles=20
 
 # Discover sequence patterns
 uv run python enhancerdesigner/inference.py \
   data.file_path=sequences.tsv \
-  tasks=[seqlets] \
+  task=seqlets \
   seqlets.motifs_file=data/motifs.meme
 
 # Visualize genomic regions with annotations (requires chromosome, start, end columns)
 uv run python enhancerdesigner/inference.py \
   data.file_path=regions.tsv \
-  tasks=[genomic_region] \
+  task=genomic_region \
   genomic_region.gtf_file=genes.gtf \
   genomic_region.bigwig_file=experiment.bw
 ```
@@ -93,7 +93,7 @@ uv run python scripts/interpret_model.py \
 | Seqlets discovery | ✓ | ✓ |
 | Motif marginalization | ✗ | ✓ |
 | Genomic region viz | ✓ | ✓ (more options) |
-| Multi-target batching | Single task per run | Multiple targets in one run |
+| Multi-target batching | One task per run | Multiple targets in one run |
 | Best for | Quick analysis, exploration | Research workflows, batch processing |
 
 **Attribution method comparison:**
@@ -165,23 +165,31 @@ Sequences → DeepLiftShap → Attributions → Seqlet discovery → JASPAR matc
 ### Quick Command Reference
 
 ```bash
-# Multiple tasks in one run
+# Run tasks in separate invocations — one task per run
 uv run python enhancerdesigner/inference.py \
   data.file_path=sequences.tsv \
-  tasks=[embeddings,contributions,seqlets]
+  task=embeddings
+
+uv run python enhancerdesigner/inference.py \
+  data.file_path=sequences.tsv \
+  task=contributions
+
+uv run python enhancerdesigner/inference.py \
+  data.file_path=sequences.tsv \
+  task=seqlets
 
 # Use synthetic data for testing
 uv run python enhancerdesigner/inference.py \
   data=inference/synthetic \
   data.n_sequences=10 \
-  tasks=[contributions]
+  task=contributions
 
 # Load from zarr genome dataset
 uv run python enhancerdesigner/inference.py \
   data=inference/zarr \
   data.zarr_root=/path/to/dataset.zarr \
   data.test_chroms=[chr1,chr3] \
-  tasks=[embeddings]
+  task=embeddings
 ```
 
 ### Output Structure
@@ -973,7 +981,7 @@ TTGGTTGGTTGGTTGGTTGGTTGG...
 # Gradient-based contributions (fast, model-agnostic)
 uv run python enhancerdesigner/inference.py \
   data.file_path=sequences.tsv \
-  tasks=[contributions] \
+  task=contributions \
   contributions.backend=gradient \
   contributions.method=saliency_map \
   contributions.target_idx=0 \
@@ -982,7 +990,7 @@ uv run python enhancerdesigner/inference.py \
 # Tangermeme-based contributions (robust, Enformer-optimized)
 uv run python enhancerdesigner/inference.py \
   data.file_path=sequences.tsv \
-  tasks=[contributions] \
+  task=contributions \
   contributions.backend=tangermeme \
   contributions.target_idx=0 \
   contributions.n_shuffles=20 \
@@ -994,7 +1002,7 @@ uv run python enhancerdesigner/inference.py \
 ```bash
 uv run python enhancerdesigner/inference.py \
   data.file_path=sequences.tsv \
-  tasks=[seqlets] \
+  task=seqlets \
   seqlets.target_idx=0 \
   seqlets.n_shuffles=20 \
   seqlets.motifs_file=data/jaspar_motifs.meme \
@@ -1007,7 +1015,7 @@ uv run python enhancerdesigner/inference.py \
 # Requires TSV with columns: sequence, chromosome, start, end
 uv run python enhancerdesigner/inference.py \
   data.file_path=genomic_regions.tsv \
-  tasks=[genomic_region] \
+  task=genomic_region \
   genomic_region.target_idx=0 \
   genomic_region.fasta_file=genome.fa \
   genomic_region.bigwig_file=experiment.bw \
@@ -1025,7 +1033,7 @@ All parameters can be set in YAML config files. See `conf/config_inference.yaml`
 - `inference.py` supports both gradient and tangermeme backends for contributions
 - Automatically handles data loading from TSV/CSV files
 - Saves outputs to organized directories with Hydra
-- Multiple tasks can be run in sequence: `tasks=[contributions,seqlets,genomic_region]`
+- Each task requires a separate invocation: run `task=contributions`, then `task=seqlets`, then `task=genomic_region`
 
 ## Additional Resources
 

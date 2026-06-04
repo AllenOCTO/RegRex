@@ -24,7 +24,7 @@ uv sync
 |---|---|
 | Train | `uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5 name=quick_train` |
 | Fine-tune | `uv run python enhancerdesigner/finetune.py data=your_data trainer.max_epochs=10 name=finetuned` |
-| Inference | `uv run python enhancerdesigner/inference.py model=enformer_pretrained data.file_path=seqs.tsv tasks=[embeddings] name=infer` |
+| Inference | `uv run python enhancerdesigner/inference.py model=enformer_pretrained data.file_path=seqs.tsv task=embeddings name=infer` |
 | Generate | `uv run python enhancerdesigner/generate.py generator=ledidi_example model=enformer_pretrained loss@generator.ledidi_params.output_loss=poisson name=gen` |
 
 All commands accept [Hydra overrides](https://hydra.cc/docs/advanced/override_grammar/basic/). Configs live in `conf/`.

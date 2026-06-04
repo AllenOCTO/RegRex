@@ -123,7 +123,7 @@ uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenom
 uv run python enhancerdesigner/inference.py # run inference tasks (embeddings, contributions, seqlets, genomic_region), defaults to conf/config_inference.yaml
 # Hydra overrides can be appended to any command above, e.g.:
 #   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
-#   uv run python enhancerdesigner/inference.py tasks=[contributions,seqlets] contributions.backend=tangermeme
+#   uv run python enhancerdesigner/inference.py task=contributions contributions.backend=tangermeme
 ```
 
 ## Model zoo usage

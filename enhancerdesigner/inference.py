@@ -14,7 +14,7 @@ Usage examples::
         data.file_path=my_enhancers.tsv \\
         data.sequence_column=enhancer_sequence \\
         data.metadata_columns=[class,primary_tcp] \\
-        tasks=[embeddings] \\
+        task=embeddings \\
         embeddings.layer=model.transformer \\
         embeddings.umap.color_by=[class,primary_tcp]
 
@@ -23,7 +23,7 @@ Usage examples::
         model=enformer_pretrained \\
         data.file_path=my_enhancers.tsv \\
         data.sequence_column=enhancer_sequence \\
-        tasks=[contributions] \\
+        task=contributions \\
         contributions.n_sequences=10 contributions.method=saliency_map
 """
 
@@ -2040,21 +2040,15 @@ def main(cfg: DictConfig) -> None:
         logger.error(msg)
         raise ValueError(msg)
 
-    # Enforce exactly one task per run.
-    if len(cfg.tasks) != 1:
-        msg = f"Exactly one task must be specified, got {list(cfg.tasks)}. Run separate invocations for each task."
-        logger.error(msg)
-        raise ValueError(msg)
-
     # Load and encode sequences into a SequenceData container that
     # carries the per-sequence metadata alongside the encoded tensor.
     # Skip sequence encoding for tasks that source their own sequences,
     # but still load TSV metadata (coordinates, labels) when a file is provided.
     #  - genomic_region: sequences come from FASTA; TSV provides chrom/start/end
     #  - variant_effects: reads its own GWAS/VCF file; no TSV needed
-    _task_set = set(cfg.tasks)
-    _variant_only = _task_set == {"variant_effects"}
-    _genomic_region_fasta = _task_set == {"genomic_region"} and cfg.genomic_region.get("fasta_file") is not None
+    _task = cfg.task
+    _variant_only = _task == "variant_effects"
+    _genomic_region_fasta = _task == "genomic_region" and cfg.genomic_region.get("fasta_file") is not None
     if _variant_only:
         seq_data = SequenceData.from_integer_encoded(
             torch.empty(0, model.input_length, dtype=torch.long),
@@ -2085,25 +2079,27 @@ def main(cfg: DictConfig) -> None:
         )
         logger.info(f"Encoded {len(seq_data)} sequences, shape {seq_data.integer_encoded.shape}")
 
-    # Run tasks
-    for task in cfg.tasks:
-        logger.info(f"Running task: {task}")
-        if task == "embeddings":
-            run_embeddings(model, seq_data, cfg, output_dir)
-        elif task == "contributions":
-            run_contributions(model, seq_data, cfg, output_dir)
-        elif task == "seqlets":
-            run_seqlets(model, seq_data, cfg, output_dir)
-        elif task == "saturation_mutagenesis":
-            run_saturation_mutagenesis(model, seq_data, cfg, output_dir)
-        elif task == "marginalization":
-            run_marginalization(model, seq_data, cfg, device, output_dir)
-        elif task == "genomic_region":
-            run_genomic_region(model, seq_data, cfg, output_dir)
-        elif task == "variant_effects":
-            run_variant_effects(model, cfg, output_dir)
-        else:
-            logger.warning(f"Unknown task: {task!r}, skipping")
+    # Run task
+    task = cfg.task
+    logger.info(f"Running task: {task}")
+    if task == "embeddings":
+        run_embeddings(model, seq_data, cfg, output_dir)
+    elif task == "contributions":
+        run_contributions(model, seq_data, cfg, output_dir)
+    elif task == "seqlets":
+        run_seqlets(model, seq_data, cfg, output_dir)
+    elif task == "saturation_mutagenesis":
+        run_saturation_mutagenesis(model, seq_data, cfg, output_dir)
+    elif task == "marginalization":
+        run_marginalization(model, seq_data, cfg, device, output_dir)
+    elif task == "genomic_region":
+        run_genomic_region(model, seq_data, cfg, output_dir)
+    elif task == "variant_effects":
+        run_variant_effects(model, cfg, output_dir)
+    else:
+        msg = f"Unknown task: {task!r}. Valid tasks: embeddings, contributions, seqlets, saturation_mutagenesis, marginalization, genomic_region, variant_effects"
+        logger.error(msg)
+        raise ValueError(msg)
 
     logger.info("Inference complete.")
 

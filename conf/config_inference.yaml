@@ -11,9 +11,8 @@ device: auto  # auto | cuda | cpu
 # Used when data.species_column is not set.  Leave null for single-species models.
 species: human
 
-# Task to run — exactly one per invocation (embeddings | contributions | seqlets | saturation_mutagenesis | genomic_region | variant_effects | marginalization)
-tasks:
-  - embeddings
+# Task to run — one per invocation (embeddings | contributions | seqlets | saturation_mutagenesis | genomic_region | variant_effects | marginalization)
+task: embeddings
 
 # --- Embedding extraction ---
 embeddings:

@@ -6,7 +6,7 @@
 # Usage:
 #   uv run python enhancerdesigner/inference.py \
 #     data=inference/synthetic \
-#     tasks=[marginalization,contributions]
+#     task=marginalization
 
 data:
   source: synthetic
