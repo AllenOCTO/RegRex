@@ -6,7 +6,7 @@
         model=enformer_pretrained \
         data.file_path=/path/to/sequences.tsv \
         data.sequence_column=sequence \
-        tasks=[embeddings] \
+        task=embeddings \
         name=inference_run
     ```
 
@@ -43,7 +43,7 @@ runs easier to reproduce. Outputs are written to `hydraruns/<name>/<date>/<time>
 uv run python enhancerdesigner/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    tasks=[embeddings]
+    task=embeddings
 ```
 
 ### Contribution scores
@@ -52,7 +52,7 @@ uv run python enhancerdesigner/inference.py \
 uv run python enhancerdesigner/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    tasks=[contributions] \
+    task=contributions \
     contributions.method=saliency_map \
     contributions.n_sequences=10
 ```
@@ -63,7 +63,7 @@ uv run python enhancerdesigner/inference.py \
 uv run python enhancerdesigner/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    tasks=[seqlets] \
+    task=seqlets \
     seqlets.n_sequences=5
 ```
 
@@ -76,13 +76,13 @@ By default runs on a 10 bp centred window. Use `start`/`end` to target a specifi
 uv run python enhancerdesigner/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    tasks=[saturation_mutagenesis]
+    task=saturation_mutagenesis
 
 # Specific 200 bp region of interest
 uv run python enhancerdesigner/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    tasks=[saturation_mutagenesis] \
+    task=saturation_mutagenesis \
     saturation_mutagenesis.start=98304 \
     saturation_mutagenesis.end=98504 \
     saturation_mutagenesis.batch_size=64
@@ -100,14 +100,14 @@ Pin specific devices with `saturation_mutagenesis.devices=[cuda:0,cuda:1]`.
 # From a GWAS Catalog TSV
 uv run python enhancerdesigner/inference.py \
     model=enformer_pretrained \
-    tasks=[variant_effects] \
+    task=variant_effects \
     variant_effects.gwas_file=/path/to/gwas.tsv \
     variant_effects.fasta_file=/path/to/hg38.fa
 
 # From a VCF/BCF
 uv run python enhancerdesigner/inference.py \
     model=enformer_pretrained \
-    tasks=[variant_effects] \
+    task=variant_effects \
     variant_effects.vcf_file=/path/to/variants.vcf \
     variant_effects.fasta_file=/path/to/hg38.fa
 ```
@@ -118,7 +118,7 @@ uv run python enhancerdesigner/inference.py \
 uv run python enhancerdesigner/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/regions.tsv \
-    tasks=[genomic_region]
+    task=genomic_region
 ```
 
 ### Motif marginalization
@@ -127,7 +127,7 @@ uv run python enhancerdesigner/inference.py \
 uv run python enhancerdesigner/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    tasks=[marginalization]
+    task=marginalization
 ```
 
 ## Python API workflow

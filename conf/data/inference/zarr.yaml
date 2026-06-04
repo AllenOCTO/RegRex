@@ -5,7 +5,7 @@
 # Example:
 #   data=inference/zarr \
 #   data.zarr_root=/data/aland/L1_and_L2_5.zarr \
-#   tasks=[seqlets] seqlets.n_sequences=50
+#   task=seqlets seqlets.n_sequences=50
 
 zarr_root: ???                     # Required: path to .zarr dataset root
 split: test                        # Which split to load: train | val | test
