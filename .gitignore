@@ -1,24 +1,8 @@
 *.png
-tmp_data/
-ra_analysis_results/
 prediction_visualizations/
 interpretability_plots/
-immune_tracks*.txt
-extract_immune_tracks*.sh
 run_inference_tests*.sh
-analyze_ra_variants.sh
-bcell_region.tsv
-RA_ANALYSIS_README.md
 test_seqs.tsv
-
-# RA-specific scripts (project-specific, not part of core)
-scripts/celltype_analysis.py
-scripts/phase4_interpret.py
-scripts/phase5_visualize.py
-scripts/plot_phase1_summary.py
-scripts/plot_phase2_summary.py
-scripts/rank_variants.py
-scripts/ra_utils.py
 
 # vscode settings
 .vscode/
