@@ -6,6 +6,7 @@ including multi-motif testing and position-specific analysis.
 """
 
 from pathlib import Path
+from typing import Any
 
 import matplotlib.pyplot as plt
 import torch
@@ -114,7 +115,7 @@ def run_marginalization_analysis(
         sequences = torch.where(unknown_mask.expand_as(sequences), rand_ohe, sequences)
 
     seq_length = sequences.shape[2]
-    results = {}
+    results: dict[str, Any] = {}
 
     # Test each motif at the center of the sequence
     logger.info(f"\nTesting {len(motifs)} motifs at sequence center...")

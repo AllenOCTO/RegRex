@@ -7,6 +7,7 @@ genomic data files (GTF, TSV, BigWig).
 
 import gzip
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pyBigWig
@@ -34,7 +35,7 @@ def load_genes_from_gtf(gtf_file: str, chrom: str, start: int, end: int) -> list
         >>> genes[0]['gene_name']
         'GENE1'
     """
-    genes = {}
+    genes: dict[str, Any] = {}
 
     # Determine if file is gzipped
     open_func = gzip.open if gtf_file.endswith(".gz") else open

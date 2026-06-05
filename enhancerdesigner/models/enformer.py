@@ -562,10 +562,10 @@ class HeadAdapterWrapperCompat(BaseModel):
         self.model = head_adapter
 
         # Model specs (set by load_enformer_from_lightning_checkpoint)
-        self._input_length = None
-        self._bin_size = None
-        self._output_bins = None
-        self._target_names = []
+        self._input_length: int | None = None
+        self._bin_size: int | None = None
+        self._output_bins: int | None = None
+        self._target_names: list[str] = []
 
         # Disable gradient checkpointing for interpretability (gradient-based attribution)
         if disable_checkpointing:
@@ -632,7 +632,7 @@ class HeadAdapterWrapperCompat(BaseModel):
         self._target_names = value
 
     @property
-    def input_length(self) -> int:
+    def input_length(self) -> int | None:
         """Input sequence length in base pairs."""
         return self._input_length
 
@@ -641,7 +641,7 @@ class HeadAdapterWrapperCompat(BaseModel):
         self._input_length = value
 
     @property
-    def bin_size(self) -> int:
+    def bin_size(self) -> int | None:
         """Number of base pairs per output bin."""
         return self._bin_size
 
@@ -650,7 +650,7 @@ class HeadAdapterWrapperCompat(BaseModel):
         self._bin_size = value
 
     @property
-    def output_bins(self) -> int:
+    def output_bins(self) -> int | None:
         """Number of output bins (temporal dimension)."""
         return self._output_bins
 

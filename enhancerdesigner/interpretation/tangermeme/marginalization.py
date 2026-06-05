@@ -22,6 +22,8 @@ class SingleSpeciesWrapper(torch.nn.Module):
     from registering hooks on its internal layers.
     """
 
+    model: torch.nn.Module  # stored via object.__setattr__ to bypass nn.Module registration
+
     def __init__(self, model, species: str = "human"):
         super().__init__()
         # Store model as non-module attribute to prevent hook registration on child layers
