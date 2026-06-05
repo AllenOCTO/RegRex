@@ -173,12 +173,12 @@ class TestMarginalizationAnalysis:
         assert len(results) == 0
 
     def test_ambiguous_motif_validation(self, simple_model, test_seq_data):
-        """Test that motifs with ambiguous bases are rejected with a clear error."""
+        """Test that motifs with ambiguous IUPAC bases other than N are rejected."""
         with pytest.raises(ValueError, match="ambiguous or invalid bases"):
             run_marginalization_analysis(
                 model=simple_model,
                 seq_data=test_seq_data,
-                motifs=["CANNTG"],  # Contains N's
+                motifs=["CARGTG"],  # R is ambiguous (A or G)
                 device="cpu",
             )
 
@@ -186,6 +186,6 @@ class TestMarginalizationAnalysis:
             run_marginalization_analysis(
                 model=simple_model,
                 seq_data=test_seq_data,
-                motifs=["GATAA", "CACGTG", "RCGY"],  # RCGY contains ambiguous bases
+                motifs=["GATAA", "CACGTG", "RCGY"],  # R and Y are ambiguous bases
                 device="cpu",
             )
