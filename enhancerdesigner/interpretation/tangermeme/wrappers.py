@@ -5,6 +5,9 @@ Handles different model architectures and tensor format conversions
 for compatibility with tangermeme tools.
 """
 
+from collections.abc import Iterable
+from typing import Any, cast
+
 import torch
 import torch.nn as nn
 from omegaconf import DictConfig
@@ -47,7 +50,7 @@ class EnformerWrapper(nn.Module):
 
             # Also disable checkpointing in transformer blocks if they exist
             if hasattr(enformer, "_trunk") and hasattr(enformer._trunk, "_transformer"):
-                for _i, block in enumerate(enformer._trunk._transformer):
+                for _i, block in enumerate(cast(Iterable[Any], enformer._trunk._transformer)):
                     if hasattr(block, "use_checkpointing"):
                         block.use_checkpointing = False
 

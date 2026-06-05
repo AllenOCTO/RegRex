@@ -326,7 +326,7 @@ def plot_genomic_region(
         exon_height = 1.0
         display_width = display_end - display_start
         arrow_width = display_width * 0.01  # Arrow size proportional to displayed region
-        y_positions = {}  # Track y position for each gene to avoid overlaps
+        y_positions: dict[str, tuple[int, int, float]] = {}  # Track y position for each gene to avoid overlaps
 
         # Add margin for gene name labels to prevent overlap (10% of displayed region width on each side)
         label_margin = display_width * 0.10

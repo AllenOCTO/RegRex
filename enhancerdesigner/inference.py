@@ -28,6 +28,7 @@ Usage examples::
 """
 
 from pathlib import Path
+from typing import Any
 
 import hydra
 import matplotlib
@@ -244,7 +245,7 @@ def load_sequences_from_synthetic(cfg_data: DictConfig, target_length: int) -> t
     sequences = torch.stack(sequences_list)
 
     # Build metadata
-    meta_dict = {"sequence_index": list(range(n_sequences))}
+    meta_dict: dict[str, Any] = {"sequence_index": list(range(n_sequences))}
     if motifs:
         meta_dict["motifs"] = [",".join(motifs.keys())] * n_sequences
     meta = pd.DataFrame(meta_dict)
@@ -505,7 +506,7 @@ def run_contributions(
     device = str(seq_data.device)
 
     # Storage for aggregate analysis
-    all_attributions = {} if aggregate else None
+    all_attributions: dict[str, Any] | None = {} if aggregate else None
 
     for target_idx in tqdm(target_indices, desc="Processing targets", disable=len(target_indices) == 1):
         target_str = str(target_idx) if target_idx is not None else "all"
@@ -1041,7 +1042,7 @@ def _compute_variant_rankings(
     include_binary_flags = cfg.get("include_binary_flags", True)
 
     # Build all new columns in a dict to avoid DataFrame fragmentation
-    new_columns = {}
+    new_columns: dict[str, Any] = {}
 
     for track in track_names:
         delta_col = f"delta_{track}"
@@ -1445,7 +1446,7 @@ def run_variant_effects(
 
         # 1. Distribution histogram
         fig, ax = plt.subplots(figsize=(7, 4))
-        deltas = result_df[delta_col].dropna().values
+        deltas = result_df[delta_col].dropna().to_numpy()
         ax.hist(deltas, bins=60, color="steelblue", edgecolor="none", alpha=0.85)
         ax.axvline(0, color="black", linewidth=1.0, linestyle="--")
         ax.set_xlabel(f"Δ prediction ({tname})", fontsize=12)
@@ -1852,7 +1853,7 @@ def run_genomic_region(
     for i in range(n):
         # Use metadata rows for coordinates even in fasta_only mode.
         row_avail = i < len(meta)
-        row = meta.iloc[i] if row_avail else {}
+        row: pd.Series | dict = meta.iloc[i] if row_avail else {}
 
         # Get genomic coordinates from metadata row, falling back to config values.
         # Explicit None checks are needed because OmegaConf returns None (not the default)
@@ -1923,7 +1924,7 @@ def run_genomic_region(
             from omegaconf import OmegaConf
 
             viz_override = OmegaConf.create({"visualization": {"show_target": False}})
-            cfg = OmegaConf.merge(cfg, {"genomic_region": viz_override})
+            cfg = OmegaConf.merge(cfg, {"genomic_region": viz_override})  # type: ignore[assignment]
 
         # Compute attributions if enabled
         attributions = None

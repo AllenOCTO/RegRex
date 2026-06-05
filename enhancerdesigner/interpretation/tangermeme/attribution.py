@@ -22,6 +22,8 @@ class _BinAggregatedModel(torch.nn.Module):
     dict outputs.
     """
 
+    _model: torch.nn.Module  # stored via object.__setattr__ to bypass nn.Module registration
+
     def __init__(self, model, species: str = "human"):
         super().__init__()
         # Store model as non-module attribute to prevent hook registration on child layers
