@@ -23,7 +23,7 @@ from enhancerdesigner.training.metrics import (
     MaskedMeanAbsoluteError,
     MaskedMeanSquaredError,
     PearsonCorrAcrossBatchPerTarget,
-    PearsonCorrPerSamplePerTarget,
+    PearsonCorrPerSequencePerTarget,
     ZeroPenaltyMetric,
 )
 from enhancerdesigner.utils.logger import setup_logger
@@ -60,7 +60,7 @@ class MetricSpec:
 
 
 def _spearman_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
-    """Spearman rank correlation per target across samples.
+    """Spearman rank correlation per target across sequences.
 
     Args:
         preds: ``(N, C)`` predictions.
@@ -80,7 +80,7 @@ def _spearman_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
 
 
 def _r2_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
-    """R² (coefficient of determination) per target across samples.
+    """R² (coefficient of determination) per target across sequences.
 
     Args:
         preds: ``(N, C)`` predictions.
@@ -111,9 +111,9 @@ def _log_mse_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
 
 
 def _pearson_per_locus(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
-    """Per-locus (per-sample) Pearson correlation across targets.
+    """Per-locus (per-sequence) Pearson correlation across targets.
 
-    Correlates across the C dimension for each sample, then returns per-sample values.
+    Correlates across the C dimension for each sequence, then returns per-sequence values.
 
     Args:
         preds: ``(N, C)`` predictions.
@@ -150,13 +150,13 @@ def _pearson_qn_centered_per_target(preds: np.ndarray, targets: np.ndarray) -> n
     """
     from scipy.stats import norm, rankdata
 
-    n_samples, n_targets = preds.shape
+    n_seqs, n_targets = preds.shape
     correlations = np.zeros(n_targets)
 
     for c in range(n_targets):
         # Rank-transform to quantiles
-        pred_ranks = rankdata(preds[:, c]) / (n_samples + 1)
-        target_ranks = rankdata(targets[:, c]) / (n_samples + 1)
+        pred_ranks = rankdata(preds[:, c]) / (n_seqs + 1)
+        target_ranks = rankdata(targets[:, c]) / (n_seqs + 1)
 
         # Map to normal quantiles
         pred_qn = norm.ppf(pred_ranks)
@@ -179,12 +179,12 @@ def _pearson_qn_centered_per_target(preds: np.ndarray, targets: np.ndarray) -> n
 
 METRIC_REGISTRY: dict[str, MetricSpec] = {
     # --- TorchMetrics-based (training-compatible) ---
-    "pearson_per_track": MetricSpec(
+    "pearson_per_target": MetricSpec(
         engine="torchmetrics",
         input_view="per_bin_masked",
         higher_is_better=True,
         is_per_target=True,
-        torchmetrics_class=PearsonCorrPerSamplePerTarget,
+        torchmetrics_class=PearsonCorrPerSequencePerTarget,
     ),
     "pearson_across_batch": MetricSpec(
         engine="torchmetrics",
@@ -229,7 +229,7 @@ METRIC_REGISTRY: dict[str, MetricSpec] = {
         torchmetrics_class=ZeroPenaltyMetric,
     ),
     # --- NumPy-based (collapsed scalar view) ---
-    "spearman_per_track": MetricSpec(
+    "spearman_per_target": MetricSpec(
         engine="numpy",
         input_view="collapsed_scalar",
         higher_is_better=True,

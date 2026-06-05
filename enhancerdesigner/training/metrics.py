@@ -3,20 +3,20 @@ Metrics tracking for training.
 
 Two families of Pearson correlation metrics are provided:
 
-* **Per-sample, per-target** (``PearsonCorrPerSamplePerTarget``): correlates across the
-  bin / sequence dimension (L) for each (sample, target) pair.  Suitable for multi-bin
+* **Per-sequence, per-target** (``PearsonCorrPerSequencePerTarget``): correlates across the
+  bin / sequence dimension (L) for each (sequence, target) pair.  Suitable for multi-bin
   models such as Enformer where the profile *shape* is informative.
 
 * **Across-batch, per-target** (``PearsonCorrAcrossBatchPerTarget``): accumulates scalar
-  predictions over the epoch and correlates across samples for each target.  Suitable for
-  GAP / scalar-output models such as DilatedCNN where each sample produces a single value
+  predictions over the epoch and correlates across sequences for each target.  Suitable for
+  GAP / scalar-output models such as DilatedCNN where each sequence produces a single value
   per target.
 
 Use in config
 -------------
 ``train_metrics`` — scalar-returning metrics for trend monitoring during training:
 
-    - ``PearsonCorrPerSamplePerTarget`` (Enformer) — per-target [C], correlates over L (bins)
+    - ``PearsonCorrPerSequencePerTarget`` (Enformer) — per-target [C], correlates over L (bins)
     - ``PearsonCorrMeanAcrossBatchPerTarget`` (DilatedCNN) — scalar
 
 ``val_metrics`` — full epoch-level metrics:
@@ -24,7 +24,7 @@ Use in config
     - ``MaskedMeanAbsoluteError``
     - ``MaskedMeanSquaredError``
     - ``MaskedCosineSimilarity``
-    - ``PearsonCorrPerSamplePerTarget``       (Enformer)
+    - ``PearsonCorrPerSequencePerTarget``       (Enformer)
     - ``PearsonCorrAcrossBatchPerTarget``    (DilatedCNN)
 
 All custom metrics share the same ``update(preds, target, mask=None)`` signature
@@ -40,11 +40,11 @@ def pearson_correlation_across_batch(
     pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor = None
 ) -> torch.Tensor:
     """
-    Compute Pearson correlation across samples (batch dimension) for each celltype.
+    Compute Pearson correlation across sequences (batch dimension) for each target.
 
-    Use this for scalar outputs (L=1) where correlation per-sample is undefined.
-    Computes correlation between predicted and actual values across all samples
-    in the batch for each celltype separately.
+    Use this for scalar outputs (L=1) where correlation per-sequence is undefined.
+    Computes correlation between predicted and actual values across all sequences
+    in the batch for each target separately.
 
     Args:
         pred: Predictions tensor [B, L, C]
@@ -52,7 +52,7 @@ def pearson_correlation_across_batch(
         mask: Optional mask [B, L, C]
 
     Returns:
-        correlations: [C] correlation for each celltype across the batch
+        correlations: [C] correlation for each target across the batch
     """
     # Flatten batch and length dimensions: [B*L, C]
     pred_flat = pred.reshape(-1, pred.shape[-1])  # [B*L, C]
@@ -63,7 +63,7 @@ def pearson_correlation_across_batch(
     else:
         mask_flat = None
 
-    # Compute correlation for each celltype across all samples
+    # Compute correlation for each target across all sequences
     correlations = []
     for c in range(pred_flat.shape[-1]):
         pred_c = pred_flat[:, c]
@@ -74,7 +74,7 @@ def pearson_correlation_across_batch(
             pred_c = pred_c[mask_c]
             target_c = target_c[mask_c]
 
-        # Need at least 2 samples for correlation
+        # Need at least 2 sequences for correlation
         if len(pred_c) < 2:
             correlations.append(torch.tensor(0.0, device=pred.device))
             continue
@@ -102,13 +102,13 @@ def pearson_correlation_across_batch(
     return torch.nan_to_num(correlations_tensor, nan=0.0)  # [C]
 
 
-def pearson_correlation_per_sample_per_celltype(
+def pearson_correlation_per_sequence_per_target(
     pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor = None
 ) -> torch.Tensor:
     """
-    Compute Pearson correlation for each (sample, cell_type) pair using vectorized operations.
+    Compute Pearson correlation for each (sequence, target) pair using vectorized operations.
 
-    Use this for multi-bin outputs where you want correlation across bins for each sample.
+    Use this for multi-bin outputs where you want correlation across bins for each sequence.
     For scalar outputs (L=1), use pearson_correlation_across_batch instead.
 
     Args:
@@ -117,7 +117,7 @@ def pearson_correlation_per_sample_per_celltype(
         mask: Optional mask [B, L, C]
 
     Returns:
-        correlations: [B, C] correlation for each (sample, celltype) pair
+        correlations: [B, C] correlation for each (sequence, target) pair
     """
     # Handle masked case
     if mask is not None:
@@ -165,8 +165,8 @@ class PearsonCorrMeanPerTarget(torchmetrics.Metric):
     """Fast mean Pearson correlation for training monitoring.
 
     Computes Pearson r over the bin/sequence dimension (L) for each
-    (sample, target) pair using :func:`pearson_correlation_per_sample_per_celltype`,
-    then averages over samples and targets to produce a scalar.
+    (sequence, target) pair using :func:`pearson_correlation_per_sequence_per_target`,
+    then averages over sequences and targets to produce a scalar.
 
     Suitable for multi-bin models (Enformer) in training steps where a noisy
     trend indicator is sufficient.
@@ -193,7 +193,7 @@ class PearsonCorrMeanPerTarget(torchmetrics.Metric):
             target: ``[B, L, C]`` targets.
             mask: Optional ``[B, L, C]`` validity mask.
         """
-        corr = pearson_correlation_per_sample_per_celltype(preds, target, mask)  # [B, C]
+        corr = pearson_correlation_per_sequence_per_target(preds, target, mask)  # [B, C]
         self.corr_sum += corr.mean()
         self.count += 1
 
@@ -202,10 +202,10 @@ class PearsonCorrMeanPerTarget(torchmetrics.Metric):
         return self.corr_sum / self.count.clamp(min=1)
 
 
-class PearsonCorrPerSamplePerTarget(torchmetrics.Metric):
-    """Per-sample, per-target Pearson correlation accumulated over an epoch.
+class PearsonCorrPerSequencePerTarget(torchmetrics.Metric):
+    """Per-sequence, per-target Pearson correlation accumulated over an epoch.
 
-    Correlates over the bin/sequence dimension (L) for each (sample, target)
+    Correlates over the bin/sequence dimension (L) for each (sequence, target)
     pair, producing ``[B, C]`` per batch.  Accumulates across batches and
     returns ``[C]`` mean correlation per target at :meth:`compute` time.
 
@@ -231,7 +231,7 @@ class PearsonCorrPerSamplePerTarget(torchmetrics.Metric):
             target: ``[B, L, C]`` targets.
             mask: Optional ``[B, L, C]`` validity mask.
         """
-        corr = pearson_correlation_per_sample_per_celltype(preds, target, mask)  # [B, C]
+        corr = pearson_correlation_per_sequence_per_target(preds, target, mask)  # [B, C]
         self.corrs.append(corr)
 
     def compute(self) -> torch.Tensor:
@@ -250,13 +250,13 @@ class PearsonCorrPerSamplePerTarget(torchmetrics.Metric):
 
 
 class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
-    """Pearson correlation across samples per target, accumulated over an epoch.
+    """Pearson correlation across sequences per target, accumulated over an epoch.
 
     Accumulates scalar predictions and targets across batches, then computes
-    Pearson r across the sample dimension (N) for each target.
+    Pearson r across the sequence dimension (N) for each target.
 
-    Use for scalar-output models (DilatedCNN with GAP): each sample produces a
-    single value per target and correlation is measured across samples.
+    Use for scalar-output models (DilatedCNN with GAP): each sequence produces a
+    single value per target and correlation is measured across sequences.
     """
 
     higher_is_better: bool = True
@@ -302,7 +302,7 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
         return torch.cat(state, dim=0)
 
     def compute(self) -> torch.Tensor:
-        """Return ``[C]`` Pearson r per target across all accumulated samples."""
+        """Return ``[C]`` Pearson r per target across all accumulated sequences."""
         all_preds = self._cat_state(self.preds_list)
         all_targets = self._cat_state(self.targets_list)
         if all_preds is None or all_targets is None:
@@ -482,7 +482,7 @@ class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
     """Concordance correlation coefficient (CCC) per target, accumulated over an epoch.
 
     Accumulates scalar predictions and targets across batches and computes CCC
-    across the sample dimension for each target:
+    across the sequence dimension for each target:
 
     .. math::
         \\text{CCC}_c = \\frac{2 \\cdot \\text{cov}(\\hat{y}_c, y_c)}
@@ -531,7 +531,7 @@ class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
         return torch.cat(state, dim=0)
 
     def compute(self) -> torch.Tensor:
-        """Return ``[C]`` CCC per target across all accumulated samples."""
+        """Return ``[C]`` CCC per target across all accumulated sequences."""
         all_preds = self._cat_state(self.preds_list)
         all_targets = self._cat_state(self.targets_list)
         if all_preds is None or all_targets is None:
@@ -556,7 +556,7 @@ class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
 class ZeroPenaltyMetric(torchmetrics.Metric):
     """Measures mean prediction value for near-zero targets (lower is better).
 
-    For each sample-target pair where ``target < zero_threshold``, accumulates
+    For each sequence-target pair where ``target < zero_threshold``, accumulates
     the corresponding prediction value.  The mean at epoch end measures how
     much spurious activity the model predicts for "silent" regions.  A
     well-behaved model should have a low score here.

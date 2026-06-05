@@ -74,7 +74,7 @@ These use the exact same classes as training, ensuring identical computation:
 
 | Key | Class | View | Per-target |
 |-----|-------|------|-----------|
-| `pearson_per_track` | `PearsonCorrPerSamplePerTarget` | per_bin_masked | Yes |
+| `pearson_per_track` | `PearsonCorrPerSequencePerTarget` | per_bin_masked | Yes |
 | `pearson_across_batch` | `PearsonCorrAcrossBatchPerTarget` | per_bin_masked | Yes |
 | `mae` | `MaskedMeanAbsoluteError` | per_bin_masked | No |
 | `mse` | `MaskedMeanSquaredError` | per_bin_masked | No |

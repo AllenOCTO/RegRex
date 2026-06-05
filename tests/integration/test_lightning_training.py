@@ -17,10 +17,10 @@ from enhancerdesigner.models.lightning_module import BaseLightningModule
 LEARNING_RATE = 1e-4
 
 # Minimal metrics configs
-_ENFORMER_TRAIN_METRICS = [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"}]
+_ENFORMER_TRAIN_METRICS = [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget"}]
 _ENFORMER_VAL_METRICS = [
     {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
-    {"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"},
+    {"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget"},
 ]
 
 

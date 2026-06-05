@@ -14,10 +14,10 @@ from enhancerdesigner.training.metrics import (
     PearsonCorrAcrossBatchPerTarget,
     PearsonCorrMeanAcrossBatchPerTarget,
     PearsonCorrMeanPerTarget,
-    PearsonCorrPerSamplePerTarget,
+    PearsonCorrPerSequencePerTarget,
     ZeroPenaltyMetric,
     pearson_correlation_across_batch,
-    pearson_correlation_per_sample_per_celltype,
+    pearson_correlation_per_sequence_per_target,
 )
 
 
@@ -28,7 +28,7 @@ class TestPearsonCorrelationPerSamplePerCelltype:
         pred = torch.randn(B, L, C)
         target = pred + torch.randn(B, L, C) * 0.1  # Highly correlated
 
-        corrs = pearson_correlation_per_sample_per_celltype(pred, target, mask=None)
+        corrs = pearson_correlation_per_sequence_per_target(pred, target, mask=None)
 
         # Check shape
         assert corrs.shape == (B, C)
@@ -54,7 +54,7 @@ class TestPearsonCorrelationPerSamplePerCelltype:
         mask[0, 5:, 0] = 0  # Mask out last 5 positions for sample 0, celltype 0
         mask[1, :3, 1] = 0  # Mask out first 3 positions for sample 1, celltype 1
 
-        corrs = pearson_correlation_per_sample_per_celltype(pred, target, mask)
+        corrs = pearson_correlation_per_sequence_per_target(pred, target, mask)
 
         # Verify against scipy with masking
         for b in range(B):
@@ -88,7 +88,7 @@ class TestPearsonCorrelationPerSamplePerCelltype:
         pred[0, :, 2] = torch.tensor([1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
         target[0, :, 2] = torch.tensor([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
 
-        corrs = pearson_correlation_per_sample_per_celltype(pred, target, mask=None)
+        corrs = pearson_correlation_per_sequence_per_target(pred, target, mask=None)
 
         assert pytest.approx(corrs[0, 0].item(), abs=1e-6) == 1.0
         assert pytest.approx(corrs[0, 1].item(), abs=1e-6) == -1.0
@@ -103,7 +103,7 @@ class TestPearsonCorrelationPerSamplePerCelltype:
         # Make celltype 2 highly correlated for all samples
         target[:, :, 2] = pred[:, :, 2] + torch.randn(B, L) * 0.01
 
-        corrs = pearson_correlation_per_sample_per_celltype(pred, target)
+        corrs = pearson_correlation_per_sequence_per_target(pred, target)
 
         # Celltype 2 should have higher correlation
         for b in range(B):
@@ -152,11 +152,11 @@ class TestPearsonCorrMeanPerTarget:
         assert PearsonCorrMeanPerTarget.is_per_target is False
 
 
-class TestPearsonCorrPerSamplePerTarget:
-    """PearsonCorrPerSamplePerTarget — per-target val metric for multi-bin models."""
+class TestPearsonCorrPerSequencePerTarget:
+    """PearsonCorrPerSequencePerTarget — per-target val metric for multi-bin models."""
 
     def test_output_shape(self):
-        metric = PearsonCorrPerSamplePerTarget()
+        metric = PearsonCorrPerSequencePerTarget()
         B, L, C = 4, 20, 6
         pred = torch.randn(B, L, C)
         target = pred + torch.randn(B, L, C) * 0.05
@@ -166,7 +166,7 @@ class TestPearsonCorrPerSamplePerTarget:
 
     def test_high_correlation_detected(self):
         torch.manual_seed(1)
-        metric = PearsonCorrPerSamplePerTarget()
+        metric = PearsonCorrPerSequencePerTarget()
         B, L, C = 8, 30, 4
         pred = torch.randn(B, L, C)
         target = pred + torch.randn(B, L, C) * 0.01
@@ -183,20 +183,20 @@ class TestPearsonCorrPerSamplePerTarget:
         pred2 = torch.randn(B, L, C)
         target2 = pred2 + torch.randn(B, L, C) * 0.2
 
-        metric = PearsonCorrPerSamplePerTarget()
+        metric = PearsonCorrPerSequencePerTarget()
         metric.update(pred1, target1)
         metric.update(pred2, target2)
         accumulated = metric.compute()
 
         # Manual: concat and compute
-        corr1 = pearson_correlation_per_sample_per_celltype(pred1, target1)  # [B, C]
-        corr2 = pearson_correlation_per_sample_per_celltype(pred2, target2)  # [B, C]
+        corr1 = pearson_correlation_per_sequence_per_target(pred1, target1)  # [B, C]
+        corr2 = pearson_correlation_per_sequence_per_target(pred2, target2)  # [B, C]
         expected = torch.cat([corr1, corr2], dim=0).mean(dim=0)  # [C]
         assert torch.allclose(accumulated, expected, atol=1e-5)
 
     def test_is_per_target_attribute(self):
-        assert PearsonCorrPerSamplePerTarget.is_per_target is True
-        assert PearsonCorrPerSamplePerTarget.log_key == "corr"
+        assert PearsonCorrPerSequencePerTarget.is_per_target is True
+        assert PearsonCorrPerSequencePerTarget.log_key == "corr"
 
 
 class TestPearsonCorrAcrossBatchPerTarget:
@@ -484,18 +484,18 @@ class TestPearsonCorrelationAcrossBatch:
 # ---------------------------------------------------------------------------
 
 
-class TestPearsonCorrPerSamplePerTargetDDP:
-    """PearsonCorrPerSamplePerTarget — DDP and empty-state edge cases."""
+class TestPearsonCorrPerSequencePerTargetDDP:
+    """PearsonCorrPerSequencePerTarget — DDP and empty-state edge cases."""
 
     def test_compute_empty_state_returns_scalar_zero(self):
         """compute() on a freshly-created metric should not crash."""
-        metric = PearsonCorrPerSamplePerTarget()
+        metric = PearsonCorrPerSequencePerTarget()
         result = metric.compute()
         assert result.item() == 0.0
 
     def test_compute_handles_tensor_state(self):
         """After DDP sync, self.corrs may be a Tensor instead of a list."""
-        metric = PearsonCorrPerSamplePerTarget()
+        metric = PearsonCorrPerSequencePerTarget()
         # Simulate two batches
         B, L, C = 4, 10, 3
         pred = torch.randn(B, L, C)

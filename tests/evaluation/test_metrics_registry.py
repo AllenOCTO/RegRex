@@ -22,7 +22,7 @@ from enhancerdesigner.training.metrics import (
     MaskedCosineSimilarity,
     MaskedMeanAbsoluteError,
     MaskedMeanSquaredError,
-    PearsonCorrPerSamplePerTarget,
+    PearsonCorrPerSequencePerTarget,
 )
 
 
@@ -51,7 +51,7 @@ class TestRegistryConsistency:
         registry_result = compute_torchmetrics_metric(spec, preds, targets, mask)
 
         # Via training class directly
-        metric = PearsonCorrPerSamplePerTarget()
+        metric = PearsonCorrPerSequencePerTarget()
         metric.update(preds, targets, mask)
         training_result = metric.compute()
 
