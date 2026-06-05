@@ -288,10 +288,10 @@ def compute_torchmetrics_metric(
     """
     metric = spec.torchmetrics_class(**spec.kwargs).to(preds.device)
     batch_size = 64
-    n_samples = preds.shape[0]
+    n_seqs = preds.shape[0]
 
-    for start in range(0, n_samples, batch_size):
-        end = min(start + batch_size, n_samples)
+    for start in range(0, n_seqs, batch_size):
+        end = min(start + batch_size, n_seqs)
         batch_mask = mask[start:end] if mask is not None else None
         metric.update(preds[start:end], targets[start:end], batch_mask)
 
