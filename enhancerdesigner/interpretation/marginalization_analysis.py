@@ -81,6 +81,20 @@ def run_marginalization_analysis(
     logger.info("Running Motif Marginalization Analysis")
     logger.info("=" * 60)
 
+    # Validate motifs contain only recognised bases before any processing.
+    # N is allowed — tangermeme encodes it as all-zeros (wildcard position).
+    # Other non-ACGTN characters (R, Y, S, W, K, M, B, D, H, V, …) are not
+    # supported and will produce incorrect substitutions.
+    valid_bases = frozenset("ACGTN")
+    for motif in motifs:
+        invalid = set(motif.upper()) - valid_bases
+        if invalid:
+            logger.error("Motif %r contains ambiguous or invalid bases: %s", motif, sorted(invalid))
+            raise ValueError(
+                f"Motif {motif!r} contains ambiguous or invalid bases: {sorted(invalid)}. "
+                "Only A, C, G, T, and N (wildcard) are allowed."
+            )
+
     # Convert to channels-first one-hot (batch, 4, length) for tangermeme.
     # Our convention encodes padding as [0.25, 0.25, 0.25, 0.25] and N as
     # [0, 0, 0, 0].  tangermeme's substitute() requires strictly one-hot
