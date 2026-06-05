@@ -377,10 +377,7 @@ def write_species(
                 actual_chrom = alt
 
         if chrom_len is None:
-            logger.warning(
-                f"[{name}] Skipping window {chrom}:{start}-{end} "
-                f"- chromosome not in FASTA"
-            )
+            logger.warning(f"[{name}] Skipping window {chrom}:{start}-{end} - chromosome not in FASTA")
             filtered_count += 1
             continue
 

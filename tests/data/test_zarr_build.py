@@ -650,9 +650,7 @@ class TestChromosomeMappingInZarr:
         bw_path = temp_dir / "test.bw"
         bw = pyBigWig.open(str(bw_path), "w")
         bw.addHeader([("NC_000001.1", 200000)])
-        bw.addEntries(
-            ["NC_000001.1", "NC_000001.1"], [0, 5000], ends=[1000, 6000], values=[1.0, 2.0]
-        )
+        bw.addEntries(["NC_000001.1", "NC_000001.1"], [0, 5000], ends=[1000, 6000], values=[1.0, 2.0])
         bw.close()
 
         # Mapping: original accession -> UCSC name
