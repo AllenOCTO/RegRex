@@ -727,6 +727,19 @@ def load_enformer_from_lightning_checkpoint(
         if "_target_" not in model_config:
             model_config["_target_"] = "enhancerdesigner.models.enformer.create_enformer"
             hyper_parameters["model_config"] = model_config
+        # Checkpoints saved before the torchmetrics refactor (ea5670a, 2026-03-16)
+        # do not store train_metrics_config / val_metrics_config.  Inject the
+        # canonical PearsonCorr metric so the module reconstructs without error.
+        _default_metric = [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"}]
+        if "train_metrics_config" not in hyper_parameters or "val_metrics_config" not in hyper_parameters:
+            logger.warning(
+                "Checkpoint predates the torchmetrics refactor (ea5670a, 2026-03-16) and does not "
+                "store train_metrics_config / val_metrics_config. Injecting PearsonCorrPerSamplePerTarget "
+                "as the default metric. Re-save the checkpoint to silence this warning. "
+                "This compatibility will be removed in a future release."
+            )
+        hyper_parameters.setdefault("train_metrics_config", _default_metric)
+        hyper_parameters.setdefault("val_metrics_config", _default_metric)
         lightning_module = BaseLightningModule(**hyper_parameters)
 
     # Load the state dict
