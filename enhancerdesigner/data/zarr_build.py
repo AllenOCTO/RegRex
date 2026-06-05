@@ -365,16 +365,13 @@ def write_species(
     for _, row in windows.iterrows():
         chrom, start, end = str(row["chrom"]), int(row["start"]), int(row["end"])
 
-        # Translate chromosome name if mapping provided
-        translated_chrom = translate_chromosome_name(chrom, chrom_mapping or {})
-
-        # Get chromosome length (try translated name and chr/nochr variants)
+        # Get chromosome length (try direct name and chr/nochr variants)
         chrom_len = None
-        actual_chrom = translated_chrom
-        if translated_chrom in chrom_lengths:
-            chrom_len = chrom_lengths[translated_chrom]
+        actual_chrom = chrom
+        if chrom in chrom_lengths:
+            chrom_len = chrom_lengths[chrom]
         else:
-            alt = translated_chrom[3:] if translated_chrom.startswith("chr") else f"chr{translated_chrom}"
+            alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
             if alt in chrom_lengths:
                 chrom_len = chrom_lengths[alt]
                 actual_chrom = alt
@@ -382,7 +379,7 @@ def write_species(
         if chrom_len is None:
             logger.warning(
                 f"[{name}] Skipping window {chrom}:{start}-{end} "
-                f"(translated to {translated_chrom}) - chromosome not in FASTA"
+                f"- chromosome not in FASTA"
             )
             filtered_count += 1
             continue
@@ -443,7 +440,9 @@ def write_species(
     if "id" in g:
         del g["id"]
 
-    id_list = [f"{c}_{s}_{e}" for c, s, e in zip(chroms, starts, ends, strict=False)]
+    # Apply chromosome name mapping for stored IDs (e.g., NCBI accessions → UCSC names)
+    id_chroms = [translate_chromosome_name(c, chrom_mapping or {}) for c in chroms]
+    id_list = [f"{c}_{s}_{e}" for c, s, e in zip(id_chroms, starts, ends, strict=False)]
     max_len_id = 100
     # check if max_len_id is sufficient
     actual_max_len_id = max(len(id_str) for id_str in id_list)
@@ -565,10 +564,10 @@ def write_species(
     tables_dir.mkdir(parents=True, exist_ok=True)
     coords = pd.DataFrame(
         {
-            "chrom": chroms,
+            "chrom": id_chroms,
             "start": starts,
             "end": ends,
-            "id": [f"{c}_{s}_{e}" for c, s, e in zip(chroms, starts, ends, strict=False)],
+            "id": id_list,
             "left_pad": left_pads,
             "right_pad": right_pads,
         }
