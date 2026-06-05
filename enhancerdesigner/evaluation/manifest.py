@@ -17,7 +17,7 @@ logger = setup_logger(__name__)
 
 # Default metrics applied when an entry does not specify any.
 DEFAULT_METRICS: list[str] = [
-    "pearson_per_track",
+    "pearson_per_target",
     "mae",
     "mse",
     "cosine",

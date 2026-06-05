@@ -41,13 +41,13 @@ class TestRegistryConsistency:
         mask[:, -4:, :] = 0.0
         return preds, targets, mask
 
-    def test_pearson_per_track_matches_training(
+    def test_pearson_per_target_matches_training(
         self, synthetic_data: tuple[torch.Tensor, torch.Tensor, torch.Tensor]
     ) -> None:
         preds, targets, mask = synthetic_data
 
         # Via registry
-        spec = METRIC_REGISTRY["pearson_per_track"]
+        spec = METRIC_REGISTRY["pearson_per_target"]
         registry_result = compute_torchmetrics_metric(spec, preds, targets, mask)
 
         # Via training class directly
@@ -152,7 +152,7 @@ class TestNumpyMetrics:
 
     def test_compute_numpy_metric_interface(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
         preds, targets = collapsed_data
-        spec = METRIC_REGISTRY["spearman_per_track"]
+        spec = METRIC_REGISTRY["spearman_per_target"]
         result = compute_numpy_metric(spec, preds, targets)
         assert isinstance(result, np.ndarray)
         assert result.shape == (5,)

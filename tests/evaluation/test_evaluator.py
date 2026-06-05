@@ -41,7 +41,7 @@ class TestComputeMetricsForBundle:
         )
 
     def test_torchmetrics_produces_results(self, bundle: PredBundle) -> None:
-        results = _compute_metrics_for_bundle(bundle, ["pearson_per_track", "mae", "mse"], torch.device("cpu"))
+        results = _compute_metrics_for_bundle(bundle, ["pearson_per_target", "mae", "mse"], torch.device("cpu"))
         assert len(results) == 3
         for r in results:
             assert "metric" in r
@@ -49,7 +49,7 @@ class TestComputeMetricsForBundle:
             assert np.isfinite(r["mean"])
 
     def test_numpy_metrics_produce_results(self, bundle: PredBundle) -> None:
-        results = _compute_metrics_for_bundle(bundle, ["spearman_per_track", "r2"], torch.device("cpu"))
+        results = _compute_metrics_for_bundle(bundle, ["spearman_per_target", "r2"], torch.device("cpu"))
         assert len(results) == 2
         for r in results:
             assert np.isfinite(r["mean"])
@@ -60,7 +60,7 @@ class TestComputeMetricsForBundle:
         assert results[0]["metric"] == "mae"
 
     def test_per_target_values_included(self, bundle: PredBundle) -> None:
-        results = _compute_metrics_for_bundle(bundle, ["pearson_per_track"], torch.device("cpu"))
+        results = _compute_metrics_for_bundle(bundle, ["pearson_per_target"], torch.device("cpu"))
         assert results[0]["per_target_values"] is not None
         assert len(results[0]["per_target_values"]) == 4  # C=4
 
