@@ -59,7 +59,8 @@ def marginalize(
         model: PyTorch model (can be Lightning module)
         X: Input sequences, shape (batch, 4, length)
         motif: Either a string (e.g., "CTCAGTGATG") or one-hot encoded motif.
-            String motifs must contain only ACGT characters (no ambiguous bases like N, R, Y, etc.).
+            String motifs typically use A/C/G/T; "N" is allowed and treated as a wildcard.
+            Other non-ACGTN characters are passed through but will be treated as wildcards by tangermeme.
         start: Start position for substitution (None = substitute at center)
         batch_size: Batch size for processing
         device: Device to use ('cuda' or 'cpu')
@@ -73,7 +74,8 @@ def marginalize(
             number of positions tested
 
     Raises:
-        ValueError: If motif string contains ambiguous bases (N, R, Y, etc.)
+        ValueError: If motif string contains ambiguous bases other than N (e.g. R, Y, W, S).
+            N is allowed and treated as a wildcard (all-zeros in one-hot encoding).
 
     Examples:
         >>> from enhancerdesigner.interpretation import marginalize
@@ -92,14 +94,13 @@ def marginalize(
     """
     # Validate motif if it's a string.
     # N is allowed — tangermeme encodes it as all-zeros (wildcard/ignored position).
-    # Other non-ACGT characters are warned about but passed through so tangermeme
-    # can handle them (unknown characters also become all-zeros).
+    # Other ambiguous IUPAC characters (R, Y, W, S, etc.) are rejected because their
+    # encoding is undefined here and passing them silently produces incorrect results.
     if isinstance(motif, str):
         invalid_chars = set(motif.upper()) - {"A", "C", "G", "T", "N"}
         if invalid_chars:
-            logger.warning(
-                "Motif '%s' contains non-ACGTN characters %s; they will be treated as wildcards.", motif, invalid_chars
-            )
+            logger.error("Motif '%s' contains ambiguous bases %s; only A/C/G/T/N are accepted.", motif, invalid_chars)
+            raise ValueError(f"Motif '{motif}' contains ambiguous bases {invalid_chars}; only A/C/G/T/N are accepted.")
 
     # Wrap model for multi-species compatibility
     wrapped_model = SingleSpeciesWrapper(model, species=species)

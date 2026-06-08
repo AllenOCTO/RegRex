@@ -108,11 +108,10 @@ def run_marginalization_analysis(
     sequences = sequences.round()  # padding [0.25]*4 → [0]*4
     unknown_mask = sequences.sum(dim=1, keepdim=True) == 0  # (B, 1, L)
     if unknown_mask.any():
-        B, _, L = sequences.shape
-        rand_idx = torch.randint(0, 4, (B, L), device=device)
-        rand_ohe = torch.zeros(B, 4, L, device=device, dtype=sequences.dtype)
-        rand_ohe.scatter_(1, rand_idx.unsqueeze(1), 1.0)
-        sequences = torch.where(unknown_mask.expand_as(sequences), rand_ohe, sequences)
+        # Set unknown positions to 'A' (index 0) for deterministic, reproducible output.
+        sequences = sequences.clone()
+        sequences = torch.where(unknown_mask.expand_as(sequences), torch.zeros_like(sequences), sequences)
+        sequences[:, 0:1, :] = torch.where(unknown_mask, torch.ones_like(sequences[:, 0:1, :]), sequences[:, 0:1, :])
 
     seq_length = sequences.shape[2]
     results: dict[str, Any] = {}
