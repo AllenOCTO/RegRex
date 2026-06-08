@@ -145,3 +145,14 @@ class TestCreateTrackPlot:
 
         # Clean up
         plt.close(fig)
+
+    def test_empty_celltype_names_raises(self):
+        """Regression: empty celltype_names must raise ValueError, not divide-by-zero."""
+        import pytest
+
+        n_bins = 50
+        output = np.random.rand(n_bins, 0)
+        target = np.random.rand(n_bins, 0)
+
+        with pytest.raises(ValueError, match="celltype_names must not be empty"):
+            create_track_plot(output, target, [])

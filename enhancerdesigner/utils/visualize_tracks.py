@@ -6,6 +6,10 @@ matplotlib.use("Agg")  # headless backend — must be set before importing pyplo
 import matplotlib.pyplot as plt
 import numpy as np
 
+from enhancerdesigner.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
 
 def create_track_plot(
     output: np.ndarray, target: np.ndarray, celltype_names: list, sample_idx: int = 0, title_prefix: str = ""
@@ -25,6 +29,10 @@ def create_track_plot(
     """
     n_bins = output.shape[0]
     n_celltypes = len(celltype_names)
+
+    if n_celltypes == 0:
+        logger.error("celltype_names is empty; cannot create track plot with zero cell types")
+        raise ValueError("celltype_names must not be empty")
 
     # Grid layout: adaptive columns based on number of cell types (max 8 per row)
     max_cols = 8
