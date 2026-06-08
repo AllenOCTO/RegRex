@@ -20,9 +20,10 @@ def sample_sequences():
     X = torch.zeros(2, 100, 4)
 
     # Sequence 1: Create a GATA-like pattern at position 10-20
-    # GATA = G(0,2), A(1,0), T(2,3), A(3,0)
+    from enhancerdesigner.utils.sequence_encoding import NUC_TO_IDX
+
     positions = [10, 11, 12, 13]
-    nucleotides = [2, 0, 3, 0]  # G, A, T, A
+    nucleotides = [NUC_TO_IDX["G"], NUC_TO_IDX["A"], NUC_TO_IDX["T"], NUC_TO_IDX["A"]]
     for pos, nuc in zip(positions, nucleotides, strict=True):
         X[0, pos, nuc] = 1.0
 
