@@ -6,19 +6,19 @@
 # Usage:
 #   uv run python enhancerdesigner/inference.py --config-name=example_marginalization
 
-# Use synthetic data with embedded motifs
-data: inference/synthetic
+defaults:
+  - data: inference/synthetic
+  - model: enformer_pretrained
+  - override hydra/job_logging: custom
+  - _self_
 
 # Override default motif positions for the model input length
-data.motifs:
-  GATAA: [50000, 98000, 146000]      # GATA motifs at left, center, right
-  CACGTG: [60000, 108000, 136000]    # E-box motifs
-  CANNTG: [70000, 118000, 126000]    # Generic E-box
-
-data.n_sequences: 5
-
-# Use a pretrained model
-model: enformer_pretrained
+data:
+  motifs:
+    GATAA: [50000, 98000, 146000]      # GATA motifs at left, center, right
+    CACGTG: [60000, 108000, 136000]    # E-box motifs
+    CANNTG: [70000, 118000, 126000]    # Generic E-box
+  n_sequences: 5
 
 # Run marginalization analysis (one task per invocation)
 task: marginalization
