@@ -187,7 +187,7 @@ def analyze_seqlets(
             seqlets = seqlets.copy()
             seqlets["motif_idx"] = motif_idxs.squeeze(1).numpy()
             seqlets["motif_name"] = best_names
-    except Exception as e:
+    except (FileNotFoundError, OSError, ValueError) as e:
         logger.warning(f"Motif annotation failed: {e} — continuing without motif annotation.")
 
     return seqlets, motif_idxs, motif_pvalues
