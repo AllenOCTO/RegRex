@@ -99,14 +99,14 @@ class TestBatchGeneration:
 
         # Convert back to sequences and check motif
         for i in range(4):
-            # Check that position 100-105 has high probability for GATAA
-            # In one-hot: A=[1,0,0,0], C=[0,1,0,0], G=[0,0,1,0], T=[0,0,0,1]
-            # GATAA = G(2), A(0), T(3), A(0), A(0)
-            assert batch[i, 2, 100].item() == 1  # G
-            assert batch[i, 0, 101].item() == 1  # A
-            assert batch[i, 3, 102].item() == 1  # T
-            assert batch[i, 0, 103].item() == 1  # A
-            assert batch[i, 0, 104].item() == 1  # A
+        for i in range(4):
+            from enhancerdesigner.utils.sequence_encoding import NUC_TO_IDX
+
+            assert batch[i, NUC_TO_IDX["G"], 100].item() == 1  # G
+            assert batch[i, NUC_TO_IDX["A"], 101].item() == 1  # A
+            assert batch[i, NUC_TO_IDX["T"], 102].item() == 1  # T
+            assert batch[i, NUC_TO_IDX["A"], 103].item() == 1  # A
+            assert batch[i, NUC_TO_IDX["A"], 104].item() == 1  # A
 
 
 class TestLoadSyntheticSequences:
