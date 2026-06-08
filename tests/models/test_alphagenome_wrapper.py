@@ -9,6 +9,7 @@ Test coverage:
 - Primary modality / resolution selection
 - from_pretrained() class method
 - freezing_structure property
+- load_alphagenome_pretrained() factory function
 """
 
 from unittest.mock import MagicMock, patch
@@ -28,6 +29,7 @@ from enhancerdesigner.models.alphagenome import (
     ALPHAGENOME_VARIANT_SCORING_INPUT_LENGTH,
     AlphaGenomeWrapper,
     create_alphagenome,
+    load_alphagenome_pretrained,
 )
 from enhancerdesigner.models.base import BaseModel
 
@@ -416,3 +418,123 @@ class TestFromPretrainedHuggingFace:
                 output_bins=_TEST_BINS,
             )
             mock_dl.assert_not_called()
+
+
+class TestLoadAlphagenomePretrained:
+    """Tests for load_alphagenome_pretrained factory function."""
+
+    @pytest.fixture
+    def fake_weights(self, tmp_path):
+        p = tmp_path / "model_all_folds.safetensors"
+        p.touch()
+        return p
+
+    def test_returns_wrapper(self, fake_weights, mock_alphagenome_cls):
+        wrapper = load_alphagenome_pretrained(
+            weights_path=str(fake_weights),
+            primary_modality="atac",
+            input_length=_TEST_INPUT,
+        )
+        assert isinstance(wrapper, AlphaGenomeWrapper)
+
+    def test_output_bins_derived_from_input_length(self, fake_weights, mock_alphagenome_cls):
+        wrapper = load_alphagenome_pretrained(
+            weights_path=str(fake_weights),
+            input_length=_TEST_INPUT,
+            primary_resolution=128,
+        )
+        assert wrapper.output_bins == _TEST_INPUT // 128
+        assert wrapper.bin_size == 128
+
+    def test_primary_modality_set(self, fake_weights, mock_alphagenome_cls):
+        wrapper = load_alphagenome_pretrained(
+            weights_path=str(fake_weights),
+            primary_modality="dnase",
+            input_length=_TEST_INPUT,
+        )
+        assert wrapper.primary_modality == "dnase"
+
+    def test_organism_index_set(self, fake_weights, mock_alphagenome_cls):
+        wrapper = load_alphagenome_pretrained(
+            weights_path=str(fake_weights),
+            organism_index=ALPHAGENOME_ORGANISM_MOUSE,
+            input_length=_TEST_INPUT,
+        )
+        assert wrapper.organism_index == ALPHAGENOME_ORGANISM_MOUSE
+
+    def test_target_names_populated_from_parquet(self, fake_weights, mock_alphagenome_cls, tmp_path):
+        """target_names are read from a track_metadata parquet and filtered by modality."""
+        import pandas as pd
+
+        meta = pd.DataFrame(
+            {
+                "output_type": ["atac", "atac", "dnase"],
+                "track_index": [0, 1, 0],
+                "track_name": ["atac_track_0", "atac_track_1", "dnase_track_0"],
+            }
+        )
+        parquet_path = tmp_path / "track_metadata_human.parquet"
+        meta.to_parquet(str(parquet_path))
+
+        wrapper = load_alphagenome_pretrained(
+            weights_path=str(fake_weights),
+            primary_modality="atac",
+            input_length=_TEST_INPUT,
+            track_metadata_path=str(parquet_path),
+        )
+        assert wrapper.target_names == ["atac_track_0", "atac_track_1"]
+
+    def test_target_names_sorted_by_track_index(self, fake_weights, mock_alphagenome_cls, tmp_path):
+        """Tracks are sorted by track_index, not by DataFrame row order."""
+        import pandas as pd
+
+        meta = pd.DataFrame(
+            {
+                "output_type": ["atac", "atac"],
+                "track_index": [1, 0],
+                "track_name": ["track_second", "track_first"],
+            }
+        )
+        parquet_path = tmp_path / "track_metadata_human.parquet"
+        meta.to_parquet(str(parquet_path))
+
+        wrapper = load_alphagenome_pretrained(
+            weights_path=str(fake_weights),
+            primary_modality="atac",
+            input_length=_TEST_INPUT,
+            track_metadata_path=str(parquet_path),
+        )
+        assert wrapper.target_names == ["track_first", "track_second"]
+
+    def test_target_names_empty_when_parquet_missing(self, fake_weights, mock_alphagenome_cls):
+        """When track_metadata_path is None and auto-discovery fails, target_names is []."""
+        with patch("importlib.resources.files", side_effect=Exception("not found")):
+            wrapper = load_alphagenome_pretrained(
+                weights_path=str(fake_weights),
+                primary_modality="atac",
+                input_length=_TEST_INPUT,
+                track_metadata_path=None,
+            )
+        assert wrapper.target_names == []
+
+    def test_target_names_empty_when_parquet_unreadable(self, fake_weights, mock_alphagenome_cls, tmp_path):
+        """A corrupt / unreadable parquet falls back gracefully to empty target_names."""
+        bad_path = tmp_path / "bad.parquet"
+        bad_path.write_text("not a parquet file")
+
+        wrapper = load_alphagenome_pretrained(
+            weights_path=str(fake_weights),
+            primary_modality="atac",
+            input_length=_TEST_INPUT,
+            track_metadata_path=str(bad_path),
+        )
+        assert wrapper.target_names == []
+
+    def test_ignores_extra_kwargs(self, fake_weights, mock_alphagenome_cls):
+        """Extra kwargs from Hydra should be silently ignored."""
+        wrapper = load_alphagenome_pretrained(
+            weights_path=str(fake_weights),
+            input_length=_TEST_INPUT,
+            some_hydra_injected_kwarg="ignored",
+        )
+        assert isinstance(wrapper, AlphaGenomeWrapper)
