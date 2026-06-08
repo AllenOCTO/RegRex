@@ -23,10 +23,10 @@ annotations:
   fasta_file: /home/aland/genome/hg38.fa
 
   # Gene annotations
-  gtf_file: /home/aland/genome/hg38.ncbiRefSeq.gtf.gz
+  gtf_file: null
 
   # Conservation scores
-  phylop_file: /home/aland/phylop/241-mammalian-2020v2.bigWig
+  phylop_file: null
   phastcons_file: null  # Optional, add path when available
 
   # Regulatory elements
