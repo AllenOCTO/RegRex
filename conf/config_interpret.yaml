@@ -8,8 +8,7 @@ defaults:
 
 # Checkpoint to analyze (override via CLI with checkpoint="path/to/checkpoint.ckpt")
 # For paths with special characters, use quotes: checkpoint="/path/with=equals.ckpt"
-checkpoint: /home/aland/borzoi/enhancer-designer/hydraruns/finetune_single-species/human/2026-03-17/20-49-07/checkpoints/last.ckpt
-
+checkpoint: ???
 # Device settings
 device: cuda
 seed: 42
