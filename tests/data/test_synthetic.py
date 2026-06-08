@@ -99,7 +99,6 @@ class TestBatchGeneration:
 
         # Convert back to sequences and check motif
         for i in range(4):
-        for i in range(4):
             from enhancerdesigner.utils.sequence_encoding import NUC_TO_IDX
 
             assert batch[i, NUC_TO_IDX["G"], 100].item() == 1  # G
