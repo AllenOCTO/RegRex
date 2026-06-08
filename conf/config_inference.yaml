@@ -108,11 +108,12 @@ genomic_region:
   start: null
   end: null
   # Annotation files (all optional)
-  fasta_file: /home/aland/genome/hg38.fa
-  bigwig_file: /data/aland/L1_overall/CD8__T__cell__All_Coverage.bw
+  # Annotation files (all optional)
+  fasta_file: null
+  bigwig_file: null
   cell_type_name: null
-  gtf_file: /home/aland/genome/hg38.ncbiRefSeq.gtf.gz
-  enhancer_file: /home/aland/ActivePromoterEnhancerLinks_hg38.tsv
+  gtf_file: null
+  enhancer_file: null
   phylop_file: /data/aland/phylop/241-mammalian-2020v2.bigWig
   ccre_file: /home/aland/enhancer-designer/tmp_data/GRCh38-cCREs.bed
   ccre_file_immune: /home/aland/enhancer-designer/tmp_data/GRCh38-cCREs.immune_BT.bed
