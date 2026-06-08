@@ -21,7 +21,6 @@ from enhancerdesigner.models.enformer import (
     ENFORMER_DEFAULT_BIN_SIZE,
     ENFORMER_DEFAULT_INPUT_LENGTH,
     ENFORMER_DEFAULT_OUTPUT_BINS,
-    HeadAdapterWrapperCompat,
 )
 
 
@@ -95,8 +94,8 @@ class TestCheckpointMetadataPropagation:
             ):
                 model = load_enformer_from_lightning_checkpoint("fake/path.ckpt")
 
-        assert isinstance(model, HeadAdapterWrapperCompat), (
-            "Finetuned model should be wrapped in HeadAdapterWrapperCompat"
+        assert isinstance(model, FakeHeadAdapterWrapper), (
+            "Finetuned checkpoint should return the raw HeadAdapterWrapper"
         )
         assert model.target_names == target_names
 
@@ -137,8 +136,8 @@ class TestCheckpointMetadataPropagation:
             ):
                 model = load_enformer_from_lightning_checkpoint("fake/path.ckpt")
 
-        assert isinstance(model, HeadAdapterWrapperCompat), (
-            "Finetuned model should be wrapped in HeadAdapterWrapperCompat"
+        assert isinstance(model, FakeHeadAdapterWrapper), (
+            "Finetuned checkpoint should return the raw HeadAdapterWrapper"
         )
         assert model.input_length == ENFORMER_DEFAULT_INPUT_LENGTH
         assert model.bin_size == ENFORMER_DEFAULT_BIN_SIZE
