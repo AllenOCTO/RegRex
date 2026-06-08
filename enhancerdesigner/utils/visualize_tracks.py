@@ -70,22 +70,25 @@ def create_track_plot(
         # Target
         ax_target = axes[row_target, col]
         target_data = target[:, idx]
+        pred_data = output[:, idx]
         x = np.arange(len(target_data))
+
+        # Shared y-axis range so target and prediction rows are directly comparable
+        y_max = max(np.max(target_data), np.max(pred_data)) * 1.1
 
         ax_target.fill_between(x, 0, target_data, color="royalblue", linewidth=0, alpha=0.8)
         ax_target.set_title(f"{celltype_display} (Target)", fontsize=10, pad=5)
         ax_target.set_xlim(0, n_bins)
-        ax_target.set_ylim(0, np.max(target_data) * 1.1)
+        ax_target.set_ylim(0, y_max)
         style_axis(ax_target)
 
         # Prediction
         ax_pred = axes[row_pred, col]
-        pred_data = output[:, idx]
 
         ax_pred.fill_between(x, 0, pred_data, color="darkorange", linewidth=0, alpha=0.8)
         ax_pred.set_title("Prediction", fontsize=10, pad=5)
         ax_pred.set_xlim(0, n_bins)
-        ax_pred.set_ylim(0, np.max(pred_data) * 1.1)
+        ax_pred.set_ylim(0, y_max)
         style_axis(ax_pred)
 
     # Hide unused subplots if n_celltypes is not a multiple of n_cols

@@ -146,6 +146,21 @@ class TestCreateTrackPlot:
         # Clean up
         plt.close(fig)
 
+    def test_shared_y_axis_range(self):
+        """Regression: target and prediction rows must share the same y-axis range."""
+        n_bins = 50
+        # Prediction values far exceed target values to expose the bug
+        target = np.full((n_bins, 1), 1.0)
+        output = np.full((n_bins, 1), 10.0)
+        celltype_names = ["Cell_0"]
+
+        fig = create_track_plot(output, target, celltype_names)
+        axes = fig.get_axes()
+        # axes[0] = target row, axes[1] = prediction row
+        assert axes[0].get_ylim() == axes[1].get_ylim()
+
+        plt.close(fig)
+
     def test_empty_celltype_names_raises(self):
         """Regression: empty celltype_names must raise ValueError, not divide-by-zero."""
         import pytest
