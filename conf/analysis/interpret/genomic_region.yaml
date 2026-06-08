@@ -14,13 +14,13 @@ region:
 
 # Target data settings
 target_data:
-  bigwig_file: /data/aland/L1_overall/CD8__T__cell__All_Coverage.bw  # Path to target bigwig file (REQUIRED, set via CLI)
+  bigwig_file: null  # Path to target bigwig file (REQUIRED, set via CLI)
   # Example: analysis.target_data.bigwig_file="/path/to/target.bw"
 
 # Annotation files
 annotations:
   # Reference genome
-  fasta_file: /home/aland/genome/hg38.fa
+  fasta_file: null  # Path to reference genome FASTA file (REQUIRED, set via CLI)
 
   # Gene annotations
   gtf_file: null
@@ -30,7 +30,7 @@ annotations:
   phastcons_file: null  # Optional, add path when available
 
   # Regulatory elements
-  enhancer_bed_file: /home/aland/ActivePromoterEnhancerLinks_hg38.tsv  # Promoter-enhancer links
+  enhancer_bed_file: null  # Promoter-enhancer links
 
 # Attribution settings for this region
 attribution:
