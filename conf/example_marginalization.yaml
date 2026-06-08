@@ -20,11 +20,8 @@ data.n_sequences: 5
 # Use a pretrained model
 model: enformer_pretrained
 
-# Run marginalization analysis
-tasks:
-  - marginalization
-  - contributions  # Can combine tasks
-
+# Run marginalization analysis (one task per invocation)
+task: marginalization
 # Marginalization configuration
 marginalization:
   motifs:
