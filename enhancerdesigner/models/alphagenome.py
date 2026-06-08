@@ -467,3 +467,93 @@ def create_alphagenome(
         wrapper.target_names = target_names_list
 
     return wrapper
+
+
+def load_alphagenome_pretrained(
+    weights_path: str | Path,
+    primary_modality: str = "atac",
+    input_length: int = 131_072,
+    primary_resolution: int = ALPHAGENOME_DEFAULT_BIN_SIZE,
+    organism_index: int = ALPHAGENOME_ORGANISM_HUMAN,
+    track_metadata_path: str | Path | None = None,
+    **kwargs,
+) -> AlphaGenomeWrapper:
+    """Load pretrained AlphaGenome weights and populate ``target_names`` from track metadata.
+
+    This is the Hydra ``_target_`` for ``conf/model/alphagenome_pretrained_*.yaml``.
+    Unlike :meth:`AlphaGenomeWrapper.from_pretrained`, which leaves ``target_names``
+    empty, this factory reads the ``alphagenome_pytorch`` track-metadata parquet
+    and sets ``target_names`` to the list of track names for *primary_modality*.
+    This allows the ``variant_effects`` inference task to correctly label output
+    columns and honour ``target_idx`` filtering.
+
+    ``input_length`` defaults to 131,072 bp (2^17) rather than the canonical
+    1,048,576 bp pretraining window, which is more practical for variant scoring
+    on a GPU with limited memory.
+
+    Args:
+        weights_path: Path to a local ``.safetensors`` or ``.pt`` weights file.
+        primary_modality: AlphaGenome output modality (``"atac"``, ``"dnase"``,
+            ``"chip_histone"``, ``"chip_tf"``, ``"cage"``, ``"rna_seq"``).
+        input_length: Sequence window size in bp fed to the model.
+        primary_resolution: Output bin size in bp (128 by default).
+        organism_index: 0 = human, 1 = mouse.
+        track_metadata_path: Optional explicit path to the
+            ``track_metadata_human.parquet`` file shipped with
+            ``alphagenome_pytorch``.  When ``None`` the file is located
+            automatically via ``importlib.resources``.
+        **kwargs: Ignored (Hydra compatibility).
+
+    Returns:
+        :class:`AlphaGenomeWrapper` with ``target_names`` populated for the
+        requested modality.
+    """
+    import importlib.resources as ilr
+
+    import pandas as pd
+
+    # --- Load weights ---
+    bin_size = primary_resolution
+    output_bins = input_length // bin_size
+    wrapper = AlphaGenomeWrapper.from_pretrained(
+        weights_path=weights_path,
+        primary_modality=primary_modality,
+        primary_resolution=primary_resolution,
+        input_length=input_length,
+        bin_size=bin_size,
+        output_bins=output_bins,
+        organism_index=organism_index,
+    )
+
+    # --- Populate target_names from alphagenome_pytorch track metadata ---
+    if track_metadata_path is None:
+        try:
+            pkg_files = ilr.files("alphagenome_pytorch")
+            track_metadata_path = Path(str(pkg_files.joinpath("data/track_metadata_human.parquet")))
+        except Exception:
+            track_metadata_path = None
+
+    if track_metadata_path is not None:
+        try:
+            meta = pd.read_parquet(str(track_metadata_path))
+            modality_meta = (
+                meta[meta["output_type"] == primary_modality].sort_values("track_index").reset_index(drop=True)
+            )
+            wrapper.target_names = modality_meta["track_name"].tolist()
+            logger.info(
+                f"Loaded {len(wrapper.target_names)} target names for "
+                f"modality='{primary_modality}' from {track_metadata_path}"
+            )
+        except Exception as exc:
+            logger.warning(
+                f"Could not load AlphaGenome track metadata from "
+                f"{track_metadata_path}: {exc}. target_names will be empty."
+            )
+    else:
+        logger.warning(
+            "alphagenome_pytorch track metadata not found; "
+            "target_names will be empty. Install alphagenome_pytorch or "
+            "pass track_metadata_path explicitly."
+        )
+
+    return wrapper
