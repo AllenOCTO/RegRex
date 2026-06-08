@@ -94,10 +94,8 @@ if __name__ == "__main__":
     # Configuration
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    # pre-trained
-    checkpoint_path = (
-        "/home/aland/borzoi/enhancer-designer/hydraruns/single-species/human/2026-03-17/16-13-22/checkpoints/last.ckpt"
-    )
+    # Checkpoint path (edit as needed)
+    checkpoint_path = "/home/aland/borzoi/enhancer-designer/hydraruns/finetune_single-species/human/2026-03-17/20-49-07/checkpoints/last.ckpt"
     # fine tuned
     checkpoint_path = "/home/aland/borzoi/enhancer-designer/hydraruns/finetune_single-species/human/2026-03-17/20-49-07/checkpoints/last.ckpt"
 
