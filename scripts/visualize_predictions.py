@@ -8,8 +8,11 @@ from pyfaidx import Fasta
 
 from enhancerdesigner.data.zarr_build import bigwig_bins_intervals
 from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
+from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import seq_to_one_hot_torch
 from enhancerdesigner.utils.visualize_tracks import create_track_plot
+
+logger = setup_logger(__name__)
 
 
 def get_targets(
@@ -48,7 +51,7 @@ def get_targets(
         bw_path = bigwig_dir / bw_filename
 
         if not bw_path.exists():
-            print(f"Warning: BigWig file not found: {bw_path}")
+            logger.warning("BigWig file not found: %s", bw_path)
             continue
 
         # Open BigWig and extract binned values
@@ -98,8 +101,8 @@ if __name__ == "__main__":
     # fine tuned
     checkpoint_path = "/home/aland/borzoi/enhancer-designer/hydraruns/finetune_single-species/human/2026-03-17/20-49-07/checkpoints/last.ckpt"
 
-    print(f"Loading model from checkpoint: {checkpoint_path}")
-    print(f"Device: {device}")
+    logger.info("Loading model from checkpoint: %s", checkpoint_path)
+    logger.info("Device: %s", device)
 
     # Load checkpoint manually to fix hyperparameter conflicts
     checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
@@ -135,11 +138,11 @@ if __name__ == "__main__":
     # Calculate the output length in bp (central region that model predicts)
     output_length_bp = model_output_bins * model_bin_size
 
-    print(f"Model bin size: {model_bin_size}")
-    print(f"Model output bins: {model_output_bins}")
-    print(f"Input length: {seq_length} bp")
-    print(f"Output length: {output_length_bp} bp (central region)")
-    print(f"Cropped edges: {(seq_length - output_length_bp) // 2} bp on each side")
+    logger.info("Model bin size: %d", model_bin_size)
+    logger.info("Model output bins: %d", model_output_bins)
+    logger.info("Input length: %d bp", seq_length)
+    logger.info("Output length: %d bp (central region)", output_length_bp)
+    logger.info("Cropped edges: %d bp on each side", (seq_length - output_length_bp) // 2)
 
     # Get target names from model
     model_target_names = None
@@ -151,7 +154,7 @@ if __name__ == "__main__":
         model_target_names = hparams["target_names"]
 
     if model_target_names:
-        print(f"Model has {len(model_target_names)} target tracks")
+        logger.info("Model has %d target tracks", len(model_target_names))
 
     # Define genomic regions to visualize
     regions = [
@@ -180,7 +183,7 @@ if __name__ == "__main__":
     # Create output directory
     output_dir = Path("prediction_visualizations")
     output_dir.mkdir(exist_ok=True)
-    print(f"\nOutput directory: {output_dir.absolute()}")
+    logger.info("Output directory: %s", output_dir.absolute())
 
     fasta_file = "/home/aland/genome/hg38.fa"
 
@@ -191,9 +194,7 @@ if __name__ == "__main__":
         center = (region["start"] + region["end"]) // 2
         start_coordinate = center - seq_length // 2
 
-        print(f"\n{'=' * 80}")
-        print(f"Processing region: {name}")
-        print(f"{'=' * 80}")
+        logger.info("Processing region: %s", name)
 
         sequence = get_sequence(fasta_file, chrom, start_coordinate, seq_length)
 
@@ -203,14 +204,14 @@ if __name__ == "__main__":
         X = X.unsqueeze(0)  # Add batch dimension: (1, length, 4)
         X = X.to(device)
 
-        print(f"Input shape: {X.shape}")
+        logger.info("Input shape: %s", X.shape)
         assert X.shape == (1, seq_length, 4), f"Expected input shape (1, {seq_length}, 4), got {X.shape}"
 
         # Get model predictions
         with torch.no_grad():
             output = model(X).cpu().numpy()[0]  # Shape: (n_bins, n_celltypes)
 
-        print(f"Output shape: {output.shape}")
+        logger.info("Output shape: %s", output.shape)
 
         # Verify output shape matches expected bins
         actual_bins = output.shape[0]
@@ -230,11 +231,21 @@ if __name__ == "__main__":
         target_start = start_coordinate + edge_crop_bp
         target_end = target_start + output_length_bp
 
-        print("\nExtracting targets from central region:")
-        print(f"  Full input:    {chrom}:{start_coordinate}-{start_coordinate + seq_length} ({seq_length} bp)")
-        print(f"  Central region: {chrom}:{target_start}-{target_end} ({output_length_bp} bp)")
-        print(f"  Edge crop:     {edge_crop_bp} bp removed from each side")
-        print(f"  Output bins:   {model_output_bins} bins × {model_bin_size} bp/bin = {output_length_bp} bp\n")
+        logger.info(
+            "Extracting targets from central region — full input: %s:%d-%d (%d bp), "
+            "central: %s:%d-%d (%d bp), edge crop: %d bp, output bins: %d × %d bp/bin",
+            chrom,
+            start_coordinate,
+            start_coordinate + seq_length,
+            seq_length,
+            chrom,
+            target_start,
+            target_end,
+            output_length_bp,
+            edge_crop_bp,
+            model_output_bins,
+            model_bin_size,
+        )
 
         # get targets for the same region (central region only, matching model output)
         bigwig_directory = "/data/aland/L1_overall/"
@@ -249,7 +260,7 @@ if __name__ == "__main__":
             bin_size=model_bin_size,
         )
 
-        print(f"Target shape: {target.shape}")
+        logger.info("Target shape: %s", target.shape)
 
         # ============================================================================
         # VERIFY: Ensure model output and BigWig targets have matching dimensions
@@ -260,7 +271,7 @@ if __name__ == "__main__":
             f"This indicates the BigWig extraction region doesn't match the model's output region."
         )
 
-        print(f"✓ Shapes match: {target.shape[0]} bins extracted from BigWig files")
+        logger.info("Shapes match: %d bins extracted from BigWig files", target.shape[0])
 
         # Filter output to match the cell types we're visualizing
         if model_target_names and len(model_target_names) == output.shape[1]:
@@ -270,18 +281,18 @@ if __name__ == "__main__":
                 if ct in model_target_names:
                     cell_type_indices.append(model_target_names.index(ct))
                 else:
-                    print(f"WARNING: Cell type '{ct}' not found in model target names")
+                    logger.warning("Cell type '%s' not found in model target names", ct)
 
             if cell_type_indices:
                 # Filter output to only include the cell types we have targets for
                 output = output[:, cell_type_indices]
-                print(f"Filtered output shape: {output.shape}")
+                logger.info("Filtered output shape: %s", output.shape)
             else:
-                print("WARNING: No matching cell types found, using first N tracks")
+                logger.warning("No matching cell types found, using first %d tracks", len(cell_types_to_viz))
                 output = output[:, : len(cell_types_to_viz)]
         else:
             # If we can't match by name, just use the first N columns
-            print(f"Using first {len(cell_types_to_viz)} tracks from model output")
+            logger.info("Using first %d tracks from model output", len(cell_types_to_viz))
             output = output[:, : len(cell_types_to_viz)]
 
         # Final shape assertions
@@ -290,12 +301,11 @@ if __name__ == "__main__":
             f"After filtering cell types, dimensions should match exactly (bins × cell_types)."
         )
 
-        print(f"✓ Final shapes match after filtering: {output.shape} (predictions) == {target.shape} (targets)\n")
+        logger.info("Final shapes match after filtering: %s (predictions) == %s (targets)", output.shape, target.shape)
 
         celltype_names = cell_types_to_viz
 
-        print(f"Available tracks: {celltype_names}")
-        print(f"Creating track plot for {len(celltype_names)} cell types...")
+        logger.info("Creating track plot for %d cell types: %s", len(celltype_names), celltype_names)
 
         # Create title with gene name and coordinates
         title = f"{name} - {chrom}:{target_start:,}-{target_end:,}"
@@ -313,8 +323,6 @@ if __name__ == "__main__":
         output_filename = f"{name.replace(' ', '_').lower()}_predictions.png"
         output_path = output_dir / output_filename
         fig.savefig(output_path, dpi=150, bbox_inches="tight")
-        print(f"✓ Saved visualization to: {output_path}")
+        logger.info("Saved visualization to: %s", output_path)
 
-    print(f"\n{'=' * 80}")
-    print(f"All visualizations saved to: {output_dir.absolute()}")
-    print(f"{'=' * 80}")
+    logger.info("All visualizations saved to: %s", output_dir.absolute())
