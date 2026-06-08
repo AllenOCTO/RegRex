@@ -150,7 +150,7 @@ genomic_region:
 variant_effects:
   vcf_file: null                         # path to VCF/BCF/GVCF (optional; set vcf_file OR gwas_file)
   gwas_file: null                        # path to GWAS Catalog TSV (optional; set vcf_file OR gwas_file)
-  fasta_file: /home/aland/genome/hg38.fa # reference genome FASTA
+  fasta_file: ???                        # reference genome FASTA (required)
   target_idx: null                       # track index (int), list of ints, or null for all tracks
   batch_size: 8                          # variants per forward-pass batch (increase for faster processing, decrease if OOM)
   max_variants: null                     # cap number of variants (null = all)
