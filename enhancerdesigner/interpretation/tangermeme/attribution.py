@@ -107,7 +107,7 @@ def deep_lift_shap(
     X = X_bin
 
     # Clear cache before attribution to maximize available memory
-    if device == "cuda":
+    if str(device).startswith("cuda"):
         torch.cuda.empty_cache()
         mem_allocated = torch.cuda.memory_allocated() / 1e9
         mem_reserved = torch.cuda.memory_reserved() / 1e9
