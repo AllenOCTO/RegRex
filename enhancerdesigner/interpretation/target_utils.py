@@ -262,7 +262,7 @@ def search_targets(
     return matches
 
 
-def print_target_summary(targets: list[int], species: str = "human", max_display: int = 20):
+def print_target_summary(targets: list[int], species: str = "human", max_display: int = 20) -> None:
     """
     Print a summary of selected targets.
 
