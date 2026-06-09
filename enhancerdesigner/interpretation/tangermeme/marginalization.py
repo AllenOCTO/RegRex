@@ -102,10 +102,13 @@ def marginalize(
             logger.error("Motif '%s' contains ambiguous bases %s; only A/C/G/T/N are accepted.", motif, invalid_chars)
             raise ValueError(f"Motif '{motif}' contains ambiguous bases {invalid_chars}; only A/C/G/T/N are accepted.")
 
+    # Move the model to device before wrapping — SingleSpeciesWrapper bypasses
+    # nn.Module parameter registration, so .to(device) on the wrapper is a no-op.
+    model = model.to(device)
+    model.eval()
+
     # Wrap model for multi-species compatibility
     wrapped_model = SingleSpeciesWrapper(model, species=species)
-    wrapped_model = wrapped_model.to(device)
-    wrapped_model.eval()
 
     # Move input to device
     X = X.to(device)
