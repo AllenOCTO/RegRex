@@ -74,8 +74,7 @@ def create_track_plot(
         x = np.arange(len(target_data))
 
         # Shared y-axis range so target and prediction rows are directly comparable
-        y_max = max(np.max(target_data), np.max(pred_data)) * 1.1
-
+        y_max = max(1e-6, max(np.max(target_data), np.max(pred_data)) * 1.1)
         ax_target.fill_between(x, 0, target_data, color="royalblue", linewidth=0, alpha=0.8)
         ax_target.set_title(f"{celltype_display} (Target)", fontsize=10, pad=5)
         ax_target.set_xlim(0, n_bins)
