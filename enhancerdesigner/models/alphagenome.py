@@ -530,7 +530,8 @@ def load_alphagenome_pretrained(
         try:
             pkg_files = ilr.files("alphagenome_pytorch")
             track_metadata_path = Path(str(pkg_files.joinpath("data/track_metadata_human.parquet")))
-        except Exception:
+        except (ModuleNotFoundError, FileNotFoundError, AttributeError, TypeError) as exc:
+            logger.warning("Could not locate alphagenome_pytorch track metadata: %s", exc)
             track_metadata_path = None
 
     if track_metadata_path is not None:
