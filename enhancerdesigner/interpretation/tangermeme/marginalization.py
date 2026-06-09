@@ -35,6 +35,7 @@ class SingleSpeciesWrapper(torch.nn.Module):
         if isinstance(output, dict):
             if self.species not in output:
                 available = list(output.keys())
+                logger.error("Species %r not in output. Available: %s", self.species, available)
                 raise ValueError(f"Species '{self.species}' not in output. Available: {available}")
             return output[self.species]
         return output
