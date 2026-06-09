@@ -43,7 +43,9 @@ def load_target_metadata(species: str = "human") -> pd.DataFrame:
         raise ValueError(f"Species must be 'human' or 'mouse', got '{species}'")
 
     # Look for targets file in standard locations
-    targets_file = Path(__file__).parent.parent.parent / "data" / "enformer_targets" / f"targets_{species}.txt"
+    from importlib.resources import files
+
+    targets_file = Path(str(files("enhancerdesigner.data") / "enformer_targets" / f"targets_{species}.txt"))
 
     if not targets_file.exists():
         raise FileNotFoundError(
