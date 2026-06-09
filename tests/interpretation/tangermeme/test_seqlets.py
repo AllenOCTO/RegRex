@@ -33,9 +33,10 @@ def sample_sequences():
             X[0, i, i % 4] = 1.0
 
     # Sequence 2: Create a different pattern
-    for i in range(100):
-        X[1, i, (i + 1) % 4] = 1.0
+    from enhancerdesigner.utils.sequence_encoding import NUM_BASES
 
+    for i in range(100):
+        X[1, i, (i + 1) % NUM_BASES] = 1.0
     return X
 
 
