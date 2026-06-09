@@ -40,11 +40,14 @@ def model():
 @pytest.fixture
 def sequences():
     """Create test sequences."""
+    """Create test sequences."""
     # Create 2 sequences of length 100
-    X = torch.zeros(2, 4, 100)
+    from enhancerdesigner.utils.sequence_encoding import NUM_BASES
+
+    X = torch.zeros(2, NUM_BASES, 100)
     for i in range(100):
-        X[0, i % 4, i] = 1
-        X[1, (i + 1) % 4, i] = 1
+        X[0, i % NUM_BASES, i] = 1
+        X[1, (i + 1) % NUM_BASES, i] = 1
     return X
 
 
