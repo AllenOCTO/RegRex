@@ -54,8 +54,9 @@ def resolve_ckpt_path(cfg: DictConfig) -> str | None:
 
     # Check custom dirpath from ModelCheckpoint callback config
     ckpt_dirpath = OmegaConf.select(cfg, "callbacks.model_checkpoint.dirpath", default=None)
-    if ckpt_dirpath is not None and str(ckpt_dirpath).strip():
-        custom_last_ckpt = Path(str(ckpt_dirpath).strip()).expanduser() / "last.ckpt"
+    stripped_ckpt_dirpath = str(ckpt_dirpath).strip() if ckpt_dirpath is not None else ""
+    if stripped_ckpt_dirpath:
+        custom_last_ckpt = Path(stripped_ckpt_dirpath).expanduser() / "last.ckpt"
         if custom_last_ckpt.exists():
             resolved = str(custom_last_ckpt.resolve())
             logger.info(f"Auto-resuming from checkpoint dirpath: {resolved}")

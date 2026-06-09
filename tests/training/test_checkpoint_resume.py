@@ -115,7 +115,8 @@ def test_custom_dirpath_no_last_ckpt_falls_through(run_dir, tmp_path):
     assert result == str(hydra_last.resolve())
 
 
-def test_custom_dirpath_ignores_blank_value(run_dir):
+@pytest.mark.parametrize("blank_dirpath", ["", "   ", "\n\t"])
+def test_custom_dirpath_ignores_blank_value(run_dir, blank_dirpath):
     """Blank custom dirpath is ignored to avoid resolving from current directory."""
     ckpt_dir = run_dir / "checkpoints"
     ckpt_dir.mkdir()
@@ -125,7 +126,7 @@ def test_custom_dirpath_ignores_blank_value(run_dir):
     cfg = OmegaConf.create(
         {
             "resume_from_checkpoint": None,
-            "callbacks": {"model_checkpoint": {"dirpath": "   "}},
+            "callbacks": {"model_checkpoint": {"dirpath": blank_dirpath}},
         }
     )
     result = resolve_ckpt_path(cfg)
