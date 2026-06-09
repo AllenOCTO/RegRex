@@ -56,14 +56,13 @@ def generate_synthetic_sequence(
     >>> seq[100:105]
     'GATAA'
     """
-    if random_seed is not None:
-        random.seed(random_seed)
+    rng = random.Random(random_seed) if random_seed is not None else random
 
     nucleotides = ["A", "C", "G", "T"]
 
     # Generate background sequence
     if background == "random":
-        sequence_list = [random.choice(nucleotides) for _ in range(length)]
+        sequence_list = [rng.choice(nucleotides) for _ in range(length)]
     elif background == "uniform":
         # Repeat ACGT pattern
         pattern = "ACGT"
