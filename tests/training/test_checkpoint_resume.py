@@ -115,6 +115,43 @@ def test_custom_dirpath_no_last_ckpt_falls_through(run_dir, tmp_path):
     assert result == str(hydra_last.resolve())
 
 
+def test_custom_dirpath_ignores_blank_value(run_dir):
+    """Blank custom dirpath is ignored to avoid resolving from current directory."""
+    ckpt_dir = run_dir / "checkpoints"
+    ckpt_dir.mkdir()
+    hydra_last = ckpt_dir / "last.ckpt"
+    hydra_last.touch()
+
+    cfg = OmegaConf.create(
+        {
+            "resume_from_checkpoint": None,
+            "callbacks": {"model_checkpoint": {"dirpath": "   "}},
+        }
+    )
+    result = resolve_ckpt_path(cfg)
+    assert result == str(hydra_last.resolve())
+
+
+def test_custom_dirpath_expands_user_home(run_dir, tmp_path, monkeypatch):
+    """Tilde custom dirpath is expanded before looking for last.ckpt."""
+    home_dir = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home_dir))
+
+    custom_dir = home_dir / "custom_checkpoints"
+    custom_dir.mkdir(parents=True)
+    last_ckpt = custom_dir / "last.ckpt"
+    last_ckpt.touch()
+
+    cfg = OmegaConf.create(
+        {
+            "resume_from_checkpoint": None,
+            "callbacks": {"model_checkpoint": {"dirpath": "~/custom_checkpoints"}},
+        }
+    )
+    result = resolve_ckpt_path(cfg)
+    assert result == str(last_ckpt.resolve())
+
+
 # ---------------------------------------------------------------------------
 # W&B run ID persistence
 # ---------------------------------------------------------------------------
