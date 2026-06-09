@@ -114,9 +114,9 @@ genomic_region:
   cell_type_name: null
   gtf_file: null
   enhancer_file: null
-  phylop_file: /data/aland/phylop/241-mammalian-2020v2.bigWig
-  ccre_file: /home/aland/enhancer-designer/tmp_data/GRCh38-cCREs.bed
-  ccre_file_immune: /home/aland/enhancer-designer/tmp_data/GRCh38-cCREs.immune_BT.bed
+  phylop_file: null
+  ccre_file: null
+  ccre_file_immune: null
   # Visualization settings
   visualization:
     output_file: genomic_region_plot.png
