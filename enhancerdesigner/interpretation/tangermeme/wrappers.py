@@ -74,7 +74,7 @@ class EnformerWrapper(nn.Module):
         return self.model(x)
 
 
-def load_model_from_checkpoint(checkpoint_path: str, model_config: DictConfig, device: str = "cpu"):
+def load_model_from_checkpoint(checkpoint_path: str, model_config: DictConfig, device: str = "cpu") -> nn.Module:
     """
     Load a model from checkpoint and wrap it for interpretability.
 

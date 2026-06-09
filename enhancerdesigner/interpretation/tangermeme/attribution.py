@@ -45,7 +45,7 @@ logger = setup_logger(__name__)
 
 
 def deep_lift_shap(
-    model,
+    model: torch.nn.Module,
     X: torch.Tensor,
     target: int | None = None,
     n_shuffles: int = 20,

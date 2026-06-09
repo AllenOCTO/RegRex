@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 import pandas as pd
+import torch
 from omegaconf import DictConfig
 
 from enhancerdesigner.utils.logger import setup_logger
@@ -61,7 +62,7 @@ def load_target_metadata(species: str = "human") -> pd.DataFrame:
 
 def resolve_targets(
     targets_cfg: DictConfig,
-    model=None,
+    model: torch.nn.Module | None = None,
     species: str = "human",
     metadata: pd.DataFrame | None = None,
 ) -> list[int]:
@@ -161,11 +162,12 @@ def resolve_targets(
         num_targets = None
         if model is not None:
             if hasattr(model, "num_tracks"):
-                num_targets = model.num_tracks
+                num_targets = int(model.num_tracks)  # type: ignore[arg-type]
             elif hasattr(model, "output_heads"):
                 # For EnformerWrapper
-                if len(model.output_heads) == 1:
-                    num_targets = next(iter(model.output_heads.values()))
+                output_heads: dict[str, int] = model.output_heads  # type: ignore[assignment]
+                if len(output_heads) == 1:
+                    num_targets = next(iter(output_heads.values()))
 
         # Fall back to metadata
         if num_targets is None:

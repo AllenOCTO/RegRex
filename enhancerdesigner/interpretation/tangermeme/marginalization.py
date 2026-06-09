@@ -42,7 +42,7 @@ class SingleSpeciesWrapper(torch.nn.Module):
 
 
 def marginalize(
-    model,
+    model: torch.nn.Module,
     X: torch.Tensor,
     motif: str | torch.Tensor,
     start: int | None = None,

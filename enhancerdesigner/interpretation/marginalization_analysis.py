@@ -60,12 +60,10 @@ def run_marginalization_analysis(
 
     Returns
     -------
-    Dictionary mapping motif sequences to result dicts containing:
-    - "mean_effect": Mean effect across all positions/sequences
-    - "max_effect": Maximum absolute effect
-    - "predictions_before": Predictions before motif insertion
-    - "predictions_after": Predictions after motif insertion
-    - "position_effects": Optional dict of effects at specific positions
+    dict[str, dict[str, Any]]
+        Results keyed by motif sequence. Each inner dict contains keys
+        mean_effect, max_effect, predictions_before, predictions_after,
+        and optionally position_effects.
 
     Examples
     --------
@@ -76,7 +74,8 @@ def run_marginalization_analysis(
     ...     motifs=["GATAA", "CACGTG", "CANNTG"],
     ...     device="cuda"
     ... )
-    >>> print(f"GATA effect: {results['GATAA']['mean_effect']:.6f}")
+    >>> gata = results["GATAA"]
+    >>> print(f"GATA effect: {gata['mean_effect']:.6f}")
     """
     logger.info("=" * 60)
     logger.info("Running Motif Marginalization Analysis")
