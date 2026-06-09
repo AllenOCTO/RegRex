@@ -83,9 +83,9 @@ def _annotate_seqlets_numpy(X_seq, seqlets, motifs, max_seqlets=500):
 
 
 def analyze_seqlets(
-    X_seq,
-    X_attr,
-    motifs_file,
+    X_seq: torch.Tensor | np.ndarray,
+    X_attr: torch.Tensor | np.ndarray,
+    motifs_file: str | None,
     method: str = "recursive",
     additional_flanks: int = 0,
     threshold: float = 0.01,

@@ -74,7 +74,7 @@ def load_ccres_from_bed(bed_file: str, chrom: str, start: int, end: int) -> list
     return ccres
 
 
-def style_track_axis(ax, show_grid=True):
+def style_track_axis(ax: plt.Axes, show_grid: bool = True) -> None:
     """Apply consistent styling to track axis.
 
     Args:
