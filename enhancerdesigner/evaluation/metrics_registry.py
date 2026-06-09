@@ -11,6 +11,8 @@ from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
+# Metric function signature:
+# scores: (N, T), target_idx: (N,), topk: top-k cutoff parameter.
 MetricFn = Callable[[torch.Tensor, torch.Tensor, int], dict[str, float]]
 
 
@@ -49,10 +51,9 @@ def _normalized_target_ranks(scores: torch.Tensor, target_idx: torch.Tensor) -> 
     return 1.0 - (rank - 1.0) / float(scores.shape[1] - 1)
 
 
-def validated_enhancer_top1_accuracy(
-    scores: torch.Tensor, target_idx: torch.Tensor, _topk: int = 5
-) -> dict[str, float]:
+def validated_enhancer_top1_accuracy(scores: torch.Tensor, target_idx: torch.Tensor, topk: int = 5) -> dict[str, float]:
     """Top-1 accuracy over rows of a ``(N, T)`` score matrix."""
+    _ = topk
     scores, target_idx = _validate_inputs(scores, target_idx)
     pred_idx = scores.argmax(dim=1)
     return {"validated_enhancer_top1_accuracy": float((pred_idx == target_idx).float().mean().item())}
@@ -67,8 +68,9 @@ def validated_enhancer_topk_accuracy(scores: torch.Tensor, target_idx: torch.Ten
     return {"validated_enhancer_topk_accuracy": float(match.float().mean().item())}
 
 
-def validated_enhancer_target_rank(scores: torch.Tensor, target_idx: torch.Tensor, _topk: int = 5) -> dict[str, float]:
+def validated_enhancer_target_rank(scores: torch.Tensor, target_idx: torch.Tensor, topk: int = 5) -> dict[str, float]:
     """Mean/median normalized target rank (1.0 best, 0.0 worst)."""
+    _ = topk
     scores, target_idx = _validate_inputs(scores, target_idx)
     normalized = _normalized_target_ranks(scores, target_idx)
     return {
@@ -78,9 +80,10 @@ def validated_enhancer_target_rank(scores: torch.Tensor, target_idx: torch.Tenso
 
 
 def validated_enhancer_specificity_ratio(
-    scores: torch.Tensor, target_idx: torch.Tensor, _topk: int = 5
+    scores: torch.Tensor, target_idx: torch.Tensor, topk: int = 5
 ) -> dict[str, float]:
     """Mean target/non-target ratio with denominator clamping for stability."""
+    _ = topk
     scores, target_idx = _validate_inputs(scores, target_idx)
     n_rows, n_tracks = scores.shape
     target_scores = scores[torch.arange(n_rows), target_idx]

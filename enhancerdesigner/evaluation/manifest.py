@@ -113,9 +113,10 @@ def load_validated_enhancer_entry(
     entry_cfg: Mapping[str, object] | DictConfig, model: BaseModel
 ) -> ValidatedEnhancerEntry:
     """Create and validate a :class:`ValidatedEnhancerEntry` from config."""
-    raw = (
-        dict(OmegaConf.to_container(entry_cfg, resolve=True)) if isinstance(entry_cfg, DictConfig) else dict(entry_cfg)
-    )
+    if isinstance(entry_cfg, DictConfig):
+        raw = dict(OmegaConf.to_container(entry_cfg, resolve=True))
+    else:
+        raw = dict(entry_cfg)
     metrics = [
         "validated_enhancer_top1_accuracy",
         "validated_enhancer_topk_accuracy",
@@ -131,7 +132,7 @@ def load_validated_enhancer_entry(
         enhancer_id_column=str(raw["enhancer_id_column"]),
         target_column=str(raw["target_column"]),
         target_to_track=dict(raw.get("target_to_track", {})),
-        species_filter=list(raw["species_filter"]) if raw.get("species_filter") is not None else None,
+        species_filter=list(raw.get("species_filter", [])) if raw.get("species_filter") is not None else None,
         species=str(raw["species"]) if raw.get("species") is not None else None,
         batch_size=int(raw.get("batch_size", 16)),
         topk=int(raw.get("topk", 5)),

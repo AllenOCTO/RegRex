@@ -30,8 +30,9 @@ class _PresetScoreModel(BaseModel):
         self._cursor = 0
         self._dummy = torch.nn.Parameter(torch.zeros(1), requires_grad=False)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:  # pragma: no cover
-        return x
+    def forward(self, x: torch.Tensor) -> torch.Tensor:  # pragma: no cover - only forward_onehot is used in this eval mode
+        batch_size = x.shape[0]
+        return torch.zeros(batch_size, self._output_bins, len(self._target_names))
 
     def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
         batch_size = x.shape[0]
@@ -214,4 +215,8 @@ class TestValidatedEnhancerMetrics:
         assert topk["validated_enhancer_topk_accuracy"] == pytest.approx(1.0 / 3.0)
         assert rank["validated_enhancer_target_rank_mean"] == pytest.approx(1.0 / 3.0)
         assert rank["validated_enhancer_target_rank_median"] == pytest.approx(0.0)
-        assert spec["validated_enhancer_specificity_ratio"] == pytest.approx((18.0 + 0.2 + (0.3 / 0.45)) / 3.0)
+        expected_ratio_row_1 = 0.9 / ((0.1 + 0.0) / 2.0)
+        expected_ratio_row_2 = 0.1 / ((0.2 + 0.8) / 2.0)
+        expected_ratio_row_3 = 0.3 / ((0.4 + 0.5) / 2.0)
+        expected_mean_ratio = (expected_ratio_row_1 + expected_ratio_row_2 + expected_ratio_row_3) / 3.0
+        assert spec["validated_enhancer_specificity_ratio"] == pytest.approx(expected_mean_ratio)

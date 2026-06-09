@@ -61,7 +61,8 @@ def run_validated_enhancer_eval(
     skipped_rows: list[dict[str, object]] = []
 
     sequence_series = table[entry.sequence_column]
-    missing_sequence_mask = sequence_series.isna() | (sequence_series.astype(str).str.strip() == "")
+    empty_sequence_mask = sequence_series.fillna("").astype(str).str.strip() == ""
+    missing_sequence_mask = sequence_series.isna() | empty_sequence_mask
     if int(missing_sequence_mask.sum()) > 0:
         logger.info(
             "Dropping %d rows with missing sequence in column '%s'",
