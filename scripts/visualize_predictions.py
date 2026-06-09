@@ -1,3 +1,4 @@
+import argparse
 from pathlib import Path
 
 import numpy as np
@@ -91,13 +92,17 @@ if __name__ == "__main__":
     This means we must extract BigWig targets from the CENTRAL region only,
     not the full input region. The coordinates are adjusted accordingly.
     """
+    parser = argparse.ArgumentParser(description="Visualize model predictions vs BigWig targets")
+    parser.add_argument("--checkpoint", required=True, help="Path to Lightning .ckpt checkpoint file")
+    parser.add_argument("--fasta", required=True, help="Path to reference genome FASTA file (e.g. hg38.fa)")
+    parser.add_argument("--bigwig-dir", required=True, help="Directory containing BigWig files")
+    args = parser.parse_args()
+
     # Configuration
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-    # Checkpoint path (edit as needed)
-    checkpoint_path = "/home/aland/borzoi/enhancer-designer/hydraruns/finetune_single-species/human/2026-03-17/20-49-07/checkpoints/last.ckpt"
-    # fine tuned
-    checkpoint_path = "/home/aland/borzoi/enhancer-designer/hydraruns/finetune_single-species/human/2026-03-17/20-49-07/checkpoints/last.ckpt"
+    checkpoint_path = args.checkpoint
+    fasta_file = args.fasta
+    bigwig_directory = args.bigwig_dir
 
     logger.info("Loading model from checkpoint: %s", checkpoint_path)
     logger.info("Device: %s", device)
@@ -183,8 +188,6 @@ if __name__ == "__main__":
     output_dir.mkdir(exist_ok=True)
     logger.info("Output directory: %s", output_dir.absolute())
 
-    fasta_file = "/home/aland/genome/hg38.fa"
-
     # Process each region
     for region in regions:
         name = region["name"]
@@ -246,7 +249,6 @@ if __name__ == "__main__":
         )
 
         # get targets for the same region (central region only, matching model output)
-        bigwig_directory = "/data/aland/L1_overall/"
         cell_types_to_viz = ["B_cell", "CD8_T_cell"]  # , "Myeloid_cell", "NK_cell"]
 
         target = get_targets(
