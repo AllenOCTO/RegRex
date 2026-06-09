@@ -1,0 +1,180 @@
+"""Tests for the metrics registry.
+
+Key invariant: torchmetrics-based metrics computed via the registry must produce
+the same values as the training metric classes on identical input. This guards
+against issue #1 (metric-granularity divergence).
+"""
+
+import numpy as np
+import pytest
+import torch
+
+from enhancerdesigner.evaluation.metrics_registry import (
+    METRIC_REGISTRY,
+    _pearson_per_locus,
+    _pearson_qn_centered_per_target,
+    _r2_per_target,
+    _spearman_per_target,
+    compute_numpy_metric,
+    compute_torchmetrics_metric,
+)
+from enhancerdesigner.training.metrics import (
+    MaskedCosineSimilarity,
+    MaskedMeanAbsoluteError,
+    MaskedMeanSquaredError,
+    PearsonCorrPerSequencePerTarget,
+)
+
+
+class TestRegistryConsistency:
+    """Assert registry metrics match training metrics on identical input."""
+
+    @pytest.fixture()
+    def synthetic_data(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Synthetic (B, L, C) data for metric testing."""
+        torch.manual_seed(123)
+        B, L, C = 8, 32, 5
+        preds = torch.randn(B, L, C)
+        targets = preds + torch.randn(B, L, C) * 0.3
+        mask = torch.ones(B, L, C)
+        # Mask out some bins
+        mask[:, -4:, :] = 0.0
+        return preds, targets, mask
+
+    def test_pearson_per_target_matches_training(
+        self, synthetic_data: tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+    ) -> None:
+        preds, targets, mask = synthetic_data
+
+        # Via registry
+        spec = METRIC_REGISTRY["pearson_per_target"]
+        registry_result = compute_torchmetrics_metric(spec, preds, targets, mask)
+
+        # Via training class directly
+        metric = PearsonCorrPerSequencePerTarget()
+        metric.update(preds, targets, mask)
+        training_result = metric.compute()
+
+        torch.testing.assert_close(registry_result, training_result)
+
+    def test_mae_matches_training(self, synthetic_data: tuple[torch.Tensor, torch.Tensor, torch.Tensor]) -> None:
+        preds, targets, mask = synthetic_data
+
+        spec = METRIC_REGISTRY["mae"]
+        registry_result = compute_torchmetrics_metric(spec, preds, targets, mask)
+
+        metric = MaskedMeanAbsoluteError()
+        metric.update(preds, targets, mask)
+        training_result = metric.compute()
+
+        torch.testing.assert_close(registry_result, training_result)
+
+    def test_mse_matches_training(self, synthetic_data: tuple[torch.Tensor, torch.Tensor, torch.Tensor]) -> None:
+        preds, targets, mask = synthetic_data
+
+        spec = METRIC_REGISTRY["mse"]
+        registry_result = compute_torchmetrics_metric(spec, preds, targets, mask)
+
+        metric = MaskedMeanSquaredError()
+        metric.update(preds, targets, mask)
+        training_result = metric.compute()
+
+        torch.testing.assert_close(registry_result, training_result)
+
+    def test_cosine_matches_training(self, synthetic_data: tuple[torch.Tensor, torch.Tensor, torch.Tensor]) -> None:
+        preds, targets, mask = synthetic_data
+
+        spec = METRIC_REGISTRY["cosine"]
+        registry_result = compute_torchmetrics_metric(spec, preds, targets, mask)
+
+        metric = MaskedCosineSimilarity()
+        metric.update(preds, targets, mask)
+        training_result = metric.compute()
+
+        torch.testing.assert_close(registry_result, training_result)
+
+
+class TestNumpyMetrics:
+    """Test NumPy-based metrics produce valid, finite results."""
+
+    @pytest.fixture()
+    def collapsed_data(self) -> tuple[np.ndarray, np.ndarray]:
+        """Synthetic (N, C) collapsed data."""
+        rng = np.random.default_rng(42)
+        N, C = 100, 5
+        targets = rng.standard_normal((N, C))
+        preds = targets + rng.standard_normal((N, C)) * 0.3
+        return preds, targets
+
+    def test_spearman_range(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
+        preds, targets = collapsed_data
+        result = _spearman_per_target(preds, targets)
+        assert result.shape == (5,)
+        assert np.all(np.isfinite(result))
+        assert np.all(result >= -1.0) and np.all(result <= 1.0)
+
+    def test_r2_finite(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
+        preds, targets = collapsed_data
+        result = _r2_per_target(preds, targets)
+        assert result.shape == (5,)
+        assert np.all(np.isfinite(result))
+
+    def test_r2_perfect_prediction(self) -> None:
+        data = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
+        result = _r2_per_target(data, data)
+        np.testing.assert_allclose(result, [1.0, 1.0])
+
+    def test_log_mse_non_negative(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
+        preds, targets = collapsed_data
+        # log_mse requires non-negative inputs
+        preds_pos = np.abs(preds)
+        targets_pos = np.abs(targets)
+        from enhancerdesigner.evaluation.metrics_registry import _log_mse_per_target
+
+        result = _log_mse_per_target(preds_pos, targets_pos)
+        assert result.shape == (5,)
+        assert np.all(result >= 0.0)
+        assert np.all(np.isfinite(result))
+
+    def test_pearson_per_locus(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
+        preds, targets = collapsed_data
+        result = _pearson_per_locus(preds, targets)
+        assert result.shape == (100,)
+        assert np.all(np.isfinite(result))
+        assert np.all(result >= -1.0) and np.all(result <= 1.0)
+
+    def test_qn_centered_range(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
+        preds, targets = collapsed_data
+        result = _pearson_qn_centered_per_target(preds, targets)
+        assert result.shape == (5,)
+        assert np.all(np.isfinite(result))
+        assert np.all(result >= -1.0) and np.all(result <= 1.0)
+
+    def test_compute_numpy_metric_interface(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
+        preds, targets = collapsed_data
+        spec = METRIC_REGISTRY["spearman_per_target"]
+        result = compute_numpy_metric(spec, preds, targets)
+        assert isinstance(result, np.ndarray)
+        assert result.shape == (5,)
+
+
+class TestRegistryCompleteness:
+    """Test that the registry is well-formed."""
+
+    def test_all_specs_have_required_fields(self) -> None:
+        for name, spec in METRIC_REGISTRY.items():
+            assert spec.engine in ("torchmetrics", "numpy"), f"{name}: invalid engine"
+            assert spec.input_view in ("per_bin_masked", "collapsed_scalar"), f"{name}: invalid input_view"
+            assert isinstance(spec.higher_is_better, bool), f"{name}: higher_is_better not bool"
+            assert isinstance(spec.is_per_target, bool), f"{name}: is_per_target not bool"
+
+    def test_torchmetrics_specs_have_class(self) -> None:
+        for name, spec in METRIC_REGISTRY.items():
+            if spec.engine == "torchmetrics":
+                assert spec.torchmetrics_class is not None, f"{name}: missing torchmetrics_class"
+
+    def test_numpy_specs_have_fn(self) -> None:
+        for name, spec in METRIC_REGISTRY.items():
+            if spec.engine == "numpy":
+                assert spec.numpy_fn is not None, f"{name}: missing numpy_fn"
+                assert callable(spec.numpy_fn), f"{name}: numpy_fn not callable"
