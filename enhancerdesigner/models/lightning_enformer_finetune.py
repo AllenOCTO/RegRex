@@ -30,7 +30,7 @@ from enhancerdesigner.models.enformer import EnformerWrapper
 from enhancerdesigner.training.batch_utils import process_finetune_batch
 from enhancerdesigner.training.metrics import (
     pearson_correlation_across_batch,
-    pearson_correlation_per_sample_per_celltype,
+    pearson_correlation_per_sequence_per_target,
 )
 from enhancerdesigner.utils.logger import setup_logger
 
@@ -172,7 +172,7 @@ class EnformerFinetuningModule(L.LightningModule):
                 self.log(f"train__corr__{celltype_name}", corr[i], prog_bar=False, sync_dist=False)
         else:
             # Correlation per sample: [B, C]
-            corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
+            corr = pearson_correlation_per_sequence_per_target(output, target, mask)
             for i, celltype_name in enumerate(self.target_names):
                 self.log(f"train__corr__{celltype_name}", corr[:, i].mean(), prog_bar=False, sync_dist=True)
 
@@ -214,7 +214,7 @@ class EnformerFinetuningModule(L.LightningModule):
                 )
         else:
             # Correlation per sample: [B, C]
-            corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
+            corr = pearson_correlation_per_sequence_per_target(output, target, mask)
             for i, celltype_name in enumerate(self.target_names):
                 self.log(
                     f"val__corr__{celltype_name}",

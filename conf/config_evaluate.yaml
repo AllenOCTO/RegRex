@@ -1,0 +1,22 @@
+defaults:
+  - eval: example
+  - data: single_species_toy
+  - override hydra/job_logging: custom
+  - _self_
+
+seed: 42
+device: cpu
+output_dir: eval_output
+cache_dir: cache/eval
+use_cache: true
+
+wandb:
+  enabled: false
+  project: enhancer-designer-eval
+  run_name: null
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: hydraruns/eval
