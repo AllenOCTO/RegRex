@@ -6,7 +6,6 @@ Wraps tangermeme's attribution methods for use with enhancer-designer models.
 
 import torch
 from tangermeme.deep_lift_shap import deep_lift_shap as _tangermeme_deep_lift_shap
-from tqdm import tqdm
 
 from enhancerdesigner.utils.logger import setup_logger
 
@@ -122,24 +121,18 @@ def deep_lift_shap(
     # but Enformer returns (batch, n_bins, n_targets). The wrapper sums over bins first.
     wrapped_model = _BinAggregatedModel(model, species=species)
 
-    # Process sequences one-by-one so tqdm can show per-sequence progress.
-    # Each sequence takes meaningful wall time due to n_shuffles references.
-    results = []
-    for i in tqdm(range(X.shape[0]), desc="DeepLIFT/SHAP", unit="seq"):
-        attr_i = _tangermeme_deep_lift_shap(
-            model=wrapped_model,
-            X=X[i : i + 1],
-            args=None,
-            target=target,
-            hypothetical=False,
-            n_shuffles=n_shuffles,
-            batch_size=batch_size,
-            random_state=random_state,
-            device=device,
-        )
-        results.append(attr_i)
-
-    attributions = torch.cat(results, dim=0)
+    attributions = _tangermeme_deep_lift_shap(
+        model=wrapped_model,
+        X=X,
+        args=None,
+        target=target,
+        hypothetical=False,
+        n_shuffles=n_shuffles,
+        batch_size=batch_size,
+        random_state=random_state,
+        device=device,
+        verbose=True,
+    )
 
     logger.info(f"Computed attributions with shape: {attributions.shape}")
 
