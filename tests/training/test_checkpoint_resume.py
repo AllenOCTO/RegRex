@@ -137,6 +137,7 @@ def test_custom_dirpath_expands_user_home(run_dir, tmp_path, monkeypatch):
     """Tilde custom dirpath is expanded before looking for last.ckpt."""
     home_dir = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home_dir))
+    monkeypatch.setenv("USERPROFILE", str(home_dir))
 
     custom_dir = home_dir / "custom_checkpoints"
     custom_dir.mkdir(parents=True)
