@@ -23,6 +23,9 @@
 # 2. Fetch enhancer sequences from a genome FASTA using coordinates from a CSV
 # 3. Extract layer embeddings and visualise them with UMAP
 # 4. Compute gradient-based contribution scores and plot them per sequence
+# 5. Compute DeepLIFT/SHAP attributions as a more accurate alternative
+# 6. Discover seqlets (enriched motif instances) using the built-in method
+# 7. Test motif effects via marginalization analysis
 
 # %% [markdown]
 # ## Setup
@@ -38,8 +41,13 @@ from umap import UMAP
 
 from enhancerdesigner.data import GenomicData
 from enhancerdesigner.interpretation import (
+    analyze_seqlets,
     contribution_scores,
+    deep_lift_shap,
     extract_layer_embeddings,
+    marginalize,
+    resolve_targets,
+    search_targets,
 )
 from enhancerdesigner.models.enformer import EnformerWrapper
 from enhancerdesigner.utils.logger import setup_logger
@@ -381,3 +389,129 @@ for idx in sorted(adata.obs.example_idx.unique()):
     row = contrib_meta.iloc[idx]
     fig.suptitle(f"{row['Enhancer ID']}  |  {row['Coordinates']}  |  {row['Primary TCP']}  ({species_name})", fontsize=8)
     plt.show()
+
+# %% [markdown]
+# ## DeepLIFT/SHAP attribution
+#
+# `deep_lift_shap` compares model predictions against dinucleotide-shuffled
+# background sequences and is generally more accurate than plain saliency for
+# highlighting functionally important nucleotides.  It requires the model's
+# gradient checkpointing to be disabled — `load_model_from_checkpoint` from
+# `enhancerdesigner.interpretation` handles this automatically for Enformer
+# checkpoints.
+#
+# Here we run it on the same first few sequences used for saliency above.
+# The output shape is `(N, 4, length)` — same as the saliency scores, so
+# `plot_contribution_scores` accepts it directly.
+
+# %%
+# Prepare channels-first one-hot input as required by deep_lift_shap: (N, 4, L)
+onehot_cf = contrib_data.prepare_onehot().transpose(1, 2)  # (N, 4, L)
+onehot_cf = onehot_cf.to(DEVICE)
+
+# Pick a single human DNASE K562 track to explain — search by keyword
+k562_tracks = search_targets("DNASE:K562", species="human")
+logger.info(f"K562 DNase tracks: {k562_tracks[['index', 'description']].head()}")
+target_idx = int(k562_tracks["index"].iloc[0])
+
+dlshap_scores = deep_lift_shap(
+    model,
+    onehot_cf,
+    target=target_idx,
+    n_shuffles=20,
+    batch_size=1,
+    random_state=42,
+    device=DEVICE,
+    species="human",
+)
+# dlshap_scores: (N, 4, L) → transpose to (N, L, 4) for plotting
+dlshap_scores_lc = dlshap_scores.cpu().transpose(1, 2).numpy()
+
+for i in range(N_CONTRIB_SEQUENCES):
+    row = contrib_meta.iloc[i]
+    crop_start, crop_end = crops[i]
+    fig = plot_contribution_scores(
+        dlshap_scores_lc[i, crop_start:crop_end],
+        seq_int_np[i, crop_start:crop_end],
+        style="logo",
+        title=f"DeepLIFT/SHAP | {row['Enhancer ID']}  |  {row['Primary TCP']}",
+    )
+    plt.show()
+
+# %% [markdown]
+# ## Seqlet discovery with the built-in method
+#
+# `analyze_seqlets` wraps tangermeme's seqlet-finding algorithms and annotates
+# hits against a MEME motif database in one call.  It returns a DataFrame of
+# seqlets and a list of matched motif names — a lighter-weight alternative to
+# the full tf-mindi workflow when you only need basic motif annotations.
+
+# %%
+MOTIF_DB = "../data/test_motifs.meme"  # replace with a full JASPAR .meme file for production
+
+# deep_lift_shap scores in channels-last format (N, L, 4) for analyze_seqlets
+# X_seq should also be channels-last one-hot (N, L, 4)
+onehot_cl = contrib_data.prepare_onehot()  # (N, L, 4)
+
+seqlets_df, motif_names = analyze_seqlets(
+    X_seq=onehot_cl[:N_CONTRIB_SEQUENCES],
+    X_attr=torch.tensor(dlshap_scores_lc[:N_CONTRIB_SEQUENCES]).transpose(1, 2),  # (N, L, 4) → (N, L, 4) as tensor
+    motifs_file=MOTIF_DB,
+    method="recursive",
+    threshold=0.01,
+)
+
+logger.info(f"Found {len(seqlets_df)} seqlets")
+if len(seqlets_df) > 0:
+    seqlets_df["motif"] = motif_names
+    print(seqlets_df[["example_idx", "start", "end", "attribution", "motif"]].head(20))
+
+# %% [markdown]
+# ## Motif marginalization
+#
+# `marginalize` substitutes a motif into every position in the input sequences
+# and measures the resulting change in predictions.  This reveals where a
+# motif has the most impact and whether it activates or suppresses a track.
+#
+# The function returns `(y_before, y_after)` — both tensors of shape
+# `(batch, n_positions, output_bins, num_tracks)` from which you can compute
+# the effect size however you like.
+
+# %%
+TEST_MOTIF = "CACGTG"  # E-box / MYC binding site
+target_indices = resolve_targets(
+    {"mode": "list", "indices": [target_idx]},
+    species="human",
+)
+
+y_before, y_after = marginalize(
+    model,
+    onehot_cf[:N_CONTRIB_SEQUENCES],
+    motif=TEST_MOTIF,
+    batch_size=1,
+    device=DEVICE,
+    species="human",
+)
+
+# Summarise effect: mean prediction change across positions and output bins
+effect = (y_after - y_before).mean(dim=(1, 2))  # (batch, num_tracks)
+k562_effect = effect[:, target_idx].cpu()
+
+logger.info(f"Mean prediction change for {TEST_MOTIF} on K562 track:")
+for i in range(N_CONTRIB_SEQUENCES):
+    row = contrib_meta.iloc[i]
+    logger.info(f"  {row['Enhancer ID']}: {k562_effect[i]:.4f}")
+
+# %%
+fig, ax = plt.subplots(figsize=(6, 3))
+ax.bar(range(N_CONTRIB_SEQUENCES), k562_effect.numpy())
+ax.set_xticks(range(N_CONTRIB_SEQUENCES))
+ax.set_xticklabels(
+    [contrib_meta.iloc[i]["Enhancer ID"] for i in range(N_CONTRIB_SEQUENCES)],
+    rotation=30,
+    ha="right",
+)
+ax.set_ylabel(f"Predicted effect of {TEST_MOTIF}")
+ax.set_title(f"Marginalization: {TEST_MOTIF} → K562 DNase track")
+plt.tight_layout()
+plt.show()
