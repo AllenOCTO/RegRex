@@ -1,0 +1,9 @@
+defaults:
+  - eval: validated_enhancers_motor_cortex
+  - _self_
+
+device: cpu
+output_dir: ${hydra:runtime.output_dir}
+
+manifest:
+  entries: ${eval.manifest.entries}

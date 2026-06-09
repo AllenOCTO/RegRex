@@ -1,0 +1,48 @@
+# Validated-enhancer evaluation manifest (user-driven mapping).
+# Contract:
+# - Every unique value in target_column must appear in target_to_track (missing key => error).
+# - Every non-null target_to_track value must be an exact model track name (unknown value => error).
+# - null means skip rows with this label.
+# Assumption: enhancer_table contains an `enhancer_sequence` column with tested DNA inserts.
+manifest:
+  entries:
+    - entry_type: validated_enhancer_eval
+      model: <model-name-from-model_zoo.yaml>
+      enhancer_table: data/enhancers/motor_cortex_enhancers.csv
+      sequence_column: enhancer_sequence
+      enhancer_id_column: Enhancer ID
+      target_column: Primary TCP
+      batch_size: 16
+      topk: 5
+      target_to_track:
+        Astro: null
+        Endo: null
+        GABAergic: null
+        L2-3_IT: null
+        L4_IT: null
+        L5-6_NP: null
+        L5_ET: null
+        L5_IT: null
+        L6_CT: null
+        L6_IT: null
+        L6_IT_Car3: null
+        L6b: null
+        Lamp5: null
+        Lamp5_Lhx6: null
+        Micro_PVM: null
+        Neuron: null
+        OPC: null
+        Oligo: null
+        Pax6: null
+        Pvalb: null
+        Pvalb_ChC: null
+        Sncg: null
+        Sst: null
+        Sst_Chodl: null
+        VLMC: null
+        Vip: null
+      metrics:
+        - validated_enhancer_top1_accuracy
+        - validated_enhancer_topk_accuracy
+        - validated_enhancer_target_rank
+        - validated_enhancer_specificity_ratio
