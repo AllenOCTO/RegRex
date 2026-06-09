@@ -150,8 +150,7 @@ uv run ruff format .                       # format only
 uv run python enhancerdesigner/train.py    # defaults to conf/config_train.yaml
 uv run python enhancerdesigner/generate.py # defaults to conf/config_generate.yaml
 uv run python enhancerdesigner/finetune.py # defaults to conf/config_finetune.yaml
-uv run python enhancerdesigner/inference.py # defaults to conf/config_inference.yaml
-uv run python scripts/interpret_model.py   # run comprehensive interpretation analysis with marginalization, defaults to conf/config_interpret.yaml
+uv run python enhancerdesigner/inference.py task=contributions # interpretability tasks; see conf/config_inference.yaml
 
 # Hydra overrides:
 #   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
