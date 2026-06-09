@@ -85,10 +85,12 @@ def test_auto_resume_from_custom_dirpath(run_dir, tmp_path):
     last_ckpt = custom_dir / "last.ckpt"
     last_ckpt.touch()
 
-    cfg = OmegaConf.create({
-        "resume_from_checkpoint": None,
-        "callbacks": {"model_checkpoint": {"dirpath": str(custom_dir)}},
-    })
+    cfg = OmegaConf.create(
+        {
+            "resume_from_checkpoint": None,
+            "callbacks": {"model_checkpoint": {"dirpath": str(custom_dir)}},
+        }
+    )
     result = resolve_ckpt_path(cfg)
     assert result == str(last_ckpt.resolve())
 
@@ -103,10 +105,12 @@ def test_custom_dirpath_no_last_ckpt_falls_through(run_dir, tmp_path):
     hydra_last = ckpt_dir / "last.ckpt"
     hydra_last.touch()
 
-    cfg = OmegaConf.create({
-        "resume_from_checkpoint": None,
-        "callbacks": {"model_checkpoint": {"dirpath": str(custom_dir)}},
-    })
+    cfg = OmegaConf.create(
+        {
+            "resume_from_checkpoint": None,
+            "callbacks": {"model_checkpoint": {"dirpath": str(custom_dir)}},
+        }
+    )
     result = resolve_ckpt_path(cfg)
     assert result == str(hydra_last.resolve())
 
