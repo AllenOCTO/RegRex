@@ -28,10 +28,11 @@ def sample_sequences():
         X[0, pos, nuc] = 1.0
 
     # Fill rest with random nucleotides
+    from enhancerdesigner.utils.sequence_encoding import NUM_BASES
+
     for i in range(100):
         if i not in positions:
-            X[0, i, i % 4] = 1.0
-
+            X[0, i, i % NUM_BASES] = 1.0
     # Sequence 2: Create a different pattern
     from enhancerdesigner.utils.sequence_encoding import NUM_BASES
 
