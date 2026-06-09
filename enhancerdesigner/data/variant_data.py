@@ -321,6 +321,8 @@ class VariantData:
                             "pos": pos_1based,
                             "ref": ref_base,
                             "alt": alt.upper(),
+                            "ref_base": ref_base,
+                            "alt_allele": alt.upper(),
                             "variant_id": record.id or f"{chrom}:{pos_1based}:{ref}>{alt}",
                         }
                     )
