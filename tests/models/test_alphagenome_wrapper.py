@@ -508,7 +508,7 @@ class TestLoadAlphagenomePretrained:
 
     def test_target_names_empty_when_parquet_missing(self, fake_weights, mock_alphagenome_cls):
         """When track_metadata_path is None and auto-discovery fails, target_names is []."""
-        with patch("importlib.resources.files", side_effect=Exception("not found")):
+        with patch("importlib.resources.files", side_effect=ModuleNotFoundError("alphagenome_pytorch")):
             wrapper = load_alphagenome_pretrained(
                 weights_path=str(fake_weights),
                 primary_modality="atac",
