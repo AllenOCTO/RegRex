@@ -7,7 +7,8 @@
 manifest:
   entries:
     - entry_type: validated_enhancer_eval
-      model: <model-name-from-model_zoo.yaml>
+      # Replace with the model name from conf/model_zoo.yaml, e.g. "enformer-pretrained"
+      model: ""
       enhancer_table: data/enhancers/motor_cortex_enhancers.csv
       sequence_column: enhancer_sequence
       enhancer_id_column: Enhancer ID

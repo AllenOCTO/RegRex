@@ -21,7 +21,7 @@ uv run python -m enhancerdesigner.evaluation.cli dump-target-stub \
 1. Run evaluation:
 
 ```bash
-uv run python -m enhancerdesigner.evaluation.evaluate +eval=validated_enhancers_motor_cortex
+uv run python enhancerdesigner/evaluate.py eval=validated_enhancers_motor_cortex
 ```
 
 ## Outputs
