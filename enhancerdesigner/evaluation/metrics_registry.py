@@ -314,3 +314,150 @@ def compute_numpy_metric(
         Metric result — ``(C,)`` array or scalar float.
     """
     return spec.numpy_fn(preds, targets)
+
+
+# ---------------------------------------------------------------------------
+# Validated-enhancer metrics — operate on (N, T) score matrix + target_idx
+# ---------------------------------------------------------------------------
+
+
+def _validate_score_inputs(scores: torch.Tensor, target_idx: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    if scores.ndim != 2:
+        msg = f"Expected scores to have shape (N, T), got {tuple(scores.shape)}"
+        logger.error(msg)
+        raise ValueError(msg)
+    if target_idx.ndim != 1:
+        msg = f"Expected target_idx to have shape (N,), got {tuple(target_idx.shape)}"
+        logger.error(msg)
+        raise ValueError(msg)
+    if scores.shape[0] != target_idx.shape[0]:
+        msg = f"scores and target_idx must have same N dimension, got {scores.shape[0]} and {target_idx.shape[0]}"
+        logger.error(msg)
+        raise ValueError(msg)
+    return scores.float(), target_idx.long()
+
+
+def _normalized_target_ranks(scores: torch.Tensor, target_idx: torch.Tensor) -> torch.Tensor:
+    target_scores = scores[torch.arange(scores.shape[0]), target_idx]
+    better_counts = (scores > target_scores.unsqueeze(1)).sum(dim=1).float()
+    rank = better_counts + 1.0
+    if scores.shape[1] == 1:
+        return torch.ones_like(rank)
+    return 1.0 - (rank - 1.0) / float(scores.shape[1] - 1)
+
+
+def validated_enhancer_top1_accuracy(
+    scores: torch.Tensor, target_idx: torch.Tensor, _topk: int = 5
+) -> dict[str, float]:
+    """Top-1 accuracy over rows of a ``(N, T)`` score matrix.
+
+    Args:
+        scores: ``(N, T)`` predicted scores.
+        target_idx: ``(N,)`` target track indices.
+        _topk: Unused; present for uniform signature.
+
+    Returns:
+        Dict with key ``validated_enhancer_top1_accuracy``.
+    """
+    scores, target_idx = _validate_score_inputs(scores, target_idx)
+    pred_idx = scores.argmax(dim=1)
+    return {"validated_enhancer_top1_accuracy": float((pred_idx == target_idx).float().mean().item())}
+
+
+def validated_enhancer_topk_accuracy(
+    scores: torch.Tensor, target_idx: torch.Tensor, topk: int = 5
+) -> dict[str, float]:
+    """Top-k accuracy over rows of a ``(N, T)`` score matrix.
+
+    Args:
+        scores: ``(N, T)`` predicted scores.
+        target_idx: ``(N,)`` target track indices.
+        topk: Number of top predictions to consider.
+
+    Returns:
+        Dict with key ``validated_enhancer_topk_accuracy``.
+    """
+    scores, target_idx = _validate_score_inputs(scores, target_idx)
+    k = max(1, min(int(topk), scores.shape[1]))
+    topk_idx = torch.topk(scores, k=k, dim=1).indices
+    match = (topk_idx == target_idx.unsqueeze(1)).any(dim=1)
+    return {"validated_enhancer_topk_accuracy": float(match.float().mean().item())}
+
+
+def validated_enhancer_target_rank(
+    scores: torch.Tensor, target_idx: torch.Tensor, _topk: int = 5
+) -> dict[str, float]:
+    """Mean/median normalized target rank (1.0 = best, 0.0 = worst).
+
+    Args:
+        scores: ``(N, T)`` predicted scores.
+        target_idx: ``(N,)`` target track indices.
+        _topk: Unused; present for uniform signature.
+
+    Returns:
+        Dict with keys ``validated_enhancer_target_rank_mean`` and
+        ``validated_enhancer_target_rank_median``.
+    """
+    scores, target_idx = _validate_score_inputs(scores, target_idx)
+    normalized = _normalized_target_ranks(scores, target_idx)
+    return {
+        "validated_enhancer_target_rank_mean": float(normalized.mean().item()),
+        "validated_enhancer_target_rank_median": float(normalized.median().item()),
+    }
+
+
+def validated_enhancer_specificity_ratio(
+    scores: torch.Tensor, target_idx: torch.Tensor, _topk: int = 5
+) -> dict[str, float]:
+    """Mean target / non-target score ratio with denominator clamping.
+
+    Args:
+        scores: ``(N, T)`` predicted scores.
+        target_idx: ``(N,)`` target track indices.
+        _topk: Unused; present for uniform signature.
+
+    Returns:
+        Dict with key ``validated_enhancer_specificity_ratio``.
+    """
+    scores, target_idx = _validate_score_inputs(scores, target_idx)
+    n_rows, n_tracks = scores.shape
+    target_scores = scores[torch.arange(n_rows), target_idx]
+    if n_tracks == 1:
+        ratio = torch.ones_like(target_scores)
+    else:
+        off_target = scores.sum(dim=1) - target_scores
+        denom = off_target / float(n_tracks - 1)
+        denom = torch.clamp(denom, min=1e-6)
+        ratio = target_scores / denom
+    return {"validated_enhancer_specificity_ratio": float(ratio.mean().item())}
+
+
+_VALIDATED_ENHANCER_METRIC_FNS: dict = {
+    "validated_enhancer_top1_accuracy": validated_enhancer_top1_accuracy,
+    "validated_enhancer_topk_accuracy": validated_enhancer_topk_accuracy,
+    "validated_enhancer_target_rank": validated_enhancer_target_rank,
+    "validated_enhancer_specificity_ratio": validated_enhancer_specificity_ratio,
+}
+
+
+def compute_metric(metric_name: str, scores: torch.Tensor, target_idx: torch.Tensor, topk: int = 5) -> dict[str, float]:
+    """Compute a validated-enhancer metric by name.
+
+    Args:
+        metric_name: One of the ``validated_enhancer_*`` metric names.
+        scores: ``(N, T)`` predicted score matrix.
+        target_idx: ``(N,)`` target track index per row.
+        topk: ``k`` for top-k accuracy.
+
+    Returns:
+        Dict mapping metric key(s) to float values.
+
+    Raises:
+        ValueError: If ``metric_name`` is not a known validated-enhancer metric.
+    """
+    if metric_name not in _VALIDATED_ENHANCER_METRIC_FNS:
+        available = sorted(_VALIDATED_ENHANCER_METRIC_FNS)
+        msg = f"Unknown validated-enhancer metric '{metric_name}'. Available: {available}"
+        logger.error(msg)
+        raise ValueError(msg)
+    return _VALIDATED_ENHANCER_METRIC_FNS[metric_name](scores, target_idx, topk)
