@@ -57,7 +57,7 @@ def _fetch_enhancer_sequence(genome: Fasta, coord_str: str) -> str | None:
 
     try:
         seq = str(genome[chrom][start:end].seq).upper()
-    except Exception as exc:
+    except (KeyError, ValueError, IndexError) as exc:
         logger.warning("Failed to fetch sequence at '%s': %s — skipping row", coord_str, exc)
         return None
 
@@ -81,15 +81,22 @@ def _parse_fasta_arg(values: list[str]) -> dict[str, str]:
         ValueError: If bare paths are mixed with keyed ``species=path`` entries.
     """
     result: dict[str, str] = {}
+    mode: str | None = None  # "default" for bare paths, "keyed" for species=path entries
     for val in values:
         if "=" in val:
-            species, path = val.split("=", 1)
-            result[species.strip()] = path.strip()
-        else:
-            if result:
+            if mode == "default":
                 msg = "Cannot mix a bare --fasta path with 'species=path' entries."
                 logger.error(msg)
                 raise ValueError(msg)
+            mode = "keyed"
+            species, path = val.split("=", 1)
+            result[species.strip()] = path.strip()
+        else:
+            if mode == "keyed":
+                msg = "Cannot mix a bare --fasta path with 'species=path' entries."
+                logger.error(msg)
+                raise ValueError(msg)
+            mode = "default"
             result["_default"] = val
     return result
 

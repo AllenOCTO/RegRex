@@ -137,12 +137,12 @@ class TestSpeciesFilter:
 
 @pytest.fixture()
 def hg38_fasta(tmp_path: Path) -> Path:
-    return _write_fasta(tmp_path, "hg38", {"chr1": "ACGTACGTACGTACGTACGT"})  # 20 bp
+    return _write_fasta(tmp_path, "hg38", {"chr1": "ACGTACGTACGTACGTACGT"})
 
 
 @pytest.fixture()
 def mm10_fasta(tmp_path: Path) -> Path:
-    return _write_fasta(tmp_path, "mm10", {"chr2": "TTTTGGGGCCCCAAAAGGGG"})  # 20 bp
+    return _write_fasta(tmp_path, "mm10", {"chr2": "TTTTGGGGCCCCAAAAGGGG"})
 
 
 class TestFastaSequenceDerivation:
@@ -162,7 +162,6 @@ class TestFastaSequenceDerivation:
 
         assert out_df is not None
         assert "enhancer_sequence" in out_df.columns
-        # chr1:0-10 of "ACGTACGTACGTACGTACGT" is "ACGTACGTAC"
         assert out_df["enhancer_sequence"].iloc[0] == "ACGTACGTAC"
 
     def test_multi_species_fasta(self, tmp_path: Path, hg38_fasta: Path, mm10_fasta: Path) -> None:
@@ -283,3 +282,7 @@ class TestParseFastaArg:
     def test_mixing_bare_and_keyed_raises(self) -> None:
         with pytest.raises(ValueError, match="Cannot mix"):
             _parse_fasta_arg(["/bare/path.fa", "hg38=/keyed.fa"])
+
+    def test_mixing_keyed_then_bare_raises(self) -> None:
+        with pytest.raises(ValueError, match="Cannot mix"):
+            _parse_fasta_arg(["hg38=/keyed.fa", "/bare/path.fa"])
