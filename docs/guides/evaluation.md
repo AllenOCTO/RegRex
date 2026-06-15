@@ -47,8 +47,8 @@ entries:
     dataset: single_species           # references conf/data/single_species.yaml
     splits: [test]
     metrics:
-      - pearson_per_track
-      - spearman_per_track
+      - pearson_per_target
+      - spearman_per_target
       - mae
       - mse
       - cosine
@@ -62,7 +62,7 @@ entries:
 | Field | Default | Description |
 |-------|---------|-------------|
 | `splits` | `[test]` | Which data splits to evaluate |
-| `metrics` | `[pearson_per_track, mae, mse, cosine]` | Metrics to compute |
+| `metrics` | `[pearson_per_target, mae, mse, cosine]` | Metrics to compute |
 | `eval_species` | `null` | Species to evaluate (multi-species datasets) |
 | `model_species` | `null` | Head to route predictions (multi-species models) |
 
@@ -74,7 +74,7 @@ These use the exact same classes as training, ensuring identical computation:
 
 | Key | Class | View | Per-target |
 |-----|-------|------|-----------|
-| `pearson_per_track` | `PearsonCorrPerSequencePerTarget` | per_bin_masked | Yes |
+| `pearson_per_target` | `PearsonCorrPerSequencePerTarget` | per_bin_masked | Yes |
 | `pearson_across_batch` | `PearsonCorrAcrossBatchPerTarget` | per_bin_masked | Yes |
 | `mae` | `MaskedMeanAbsoluteError` | per_bin_masked | No |
 | `mse` | `MaskedMeanSquaredError` | per_bin_masked | No |
@@ -88,7 +88,7 @@ Computed on bin-collapsed `(N, C)` arrays:
 
 | Key | Description | Per-target |
 |-----|-------------|-----------|
-| `spearman_per_track` | Spearman rank correlation per target | Yes |
+| `spearman_per_target` | Spearman rank correlation per target | Yes |
 | `r2` | Coefficient of determination per target | Yes |
 | `log_mse` | MSE in log1p space per target | Yes |
 | `pearson_per_locus` | Per-sample Pearson across targets | No |
@@ -140,7 +140,7 @@ entries:
     checkpoint: checkpoints/enformer_human.ckpt
     dataset: single_species
     splits: [test, val]
-    metrics: [pearson_per_track, spearman_per_track, mae, r2]
+    metrics: [pearson_per_target, spearman_per_target, mae, r2]
 
   - name: dcnn_human
     checkpoint: checkpoints/dcnn_human.ckpt
