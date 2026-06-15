@@ -14,8 +14,10 @@ import pytest
 import zarr
 from pyfaidx import Fasta
 
+from enhancerdesigner.data import zarr_build as zarr_build_module
 from enhancerdesigner.data.zarr_build import (
     bigwig_bins_strict,
+    build_from_cfg,
     load_chromosome_mapping,
     read_bigwig_for_windows,
     seq_to_indices,
@@ -434,3 +436,326 @@ class TestWriteSpeciesIntegration:
         # One-hot shape: (N, L, 4)
         assert test_group["seq"].shape == (2, 1000, 4)
         assert test_group["seq"].dtype == np.float32
+
+    def test_chunk_size_decoupled_from_batch_size(self, temp_dir, test_files):
+        """Chunk shape should use chunk_size, not processing batch size."""
+        fasta_path, bed_path, bw_path = test_files
+
+        zarr_path = temp_dir / "test.zarr"
+        tables_dir = temp_dir / "tables"
+        root = zarr.open_group(str(zarr_path), mode="w")
+
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"Astrocyte": str(bw_path)},
+            L=1000,
+            bin_size=100,
+            B=64,
+            chunk_size=8,
+            tables_dir=tables_dir,
+            agg_name="mean",
+            store_seq_onehot=False,
+        )
+
+        test_group = root["test"]
+        assert test_group["seq"].chunks[0] == 8
+        assert test_group["target"].chunks[0] == 8
+        assert test_group["id"].chunks[0] == 8
+
+    def test_data_integrity_with_decoupled_batch_and_chunk(self, temp_dir, test_files):
+        """Data should still be written correctly when B != chunk_size."""
+        fasta_path, bed_path, bw_path = test_files
+
+        zarr_path = temp_dir / "test.zarr"
+        tables_dir = temp_dir / "tables"
+        root = zarr.open_group(str(zarr_path), mode="w")
+
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"Astrocyte": str(bw_path)},
+            L=1000,
+            bin_size=100,
+            B=64,
+            chunk_size=8,
+            tables_dir=tables_dir,
+            agg_name="mean",
+            store_seq_onehot=False,
+        )
+
+        target = root["test"]["target"][:]
+        assert target.shape == (2, 10, 1)
+        np.testing.assert_array_equal(target[0, :, 0], np.ones(10, dtype=np.float32))
+        np.testing.assert_array_equal(target[1, :, 0], np.full(10, 2.0, dtype=np.float32))
+
+    def test_data_integrity_with_chunk_size_larger_than_batch(self, temp_dir, test_files):
+        """Data should be correct when chunk_size > processing batch size."""
+        fasta_path, bed_path, bw_path = test_files
+
+        zarr_path = temp_dir / "test.zarr"
+        tables_dir = temp_dir / "tables"
+        root = zarr.open_group(str(zarr_path), mode="w")
+
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"Astrocyte": str(bw_path)},
+            L=1000,
+            bin_size=100,
+            B=1,
+            chunk_size=8,
+            tables_dir=tables_dir,
+            agg_name="mean",
+            store_seq_onehot=False,
+        )
+
+        target = root["test"]["target"][:]
+        assert target.shape == (2, 10, 1)
+        np.testing.assert_array_equal(target[0, :, 0], np.ones(10, dtype=np.float32))
+        np.testing.assert_array_equal(target[1, :, 0], np.full(10, 2.0, dtype=np.float32))
+
+
+class TestBuildFromCfgChunkSize:
+    """Tests for chunk_size config behavior in build_from_cfg."""
+
+    def test_build_from_cfg_defaults_chunk_size(self, monkeypatch, temp_dir):
+        """Missing chunk_size should fall back to default value."""
+        captured_kwargs = {}
+
+        def fake_write_species(**kwargs):
+            captured_kwargs.update(kwargs)
+
+        monkeypatch.setattr(zarr_build_module, "write_species", fake_write_species)
+
+        cfg = {
+            "out_zarr": str(temp_dir / "dataset.zarr"),
+            "sequence_length": 1000,
+            "bin_size": 100,
+            "batch_size": 64,
+            "species": {
+                "test_species": {
+                    "fasta": str(temp_dir / "test.fa"),
+                    "bed": str(temp_dir / "test.bed"),
+                    "chrom_mapping": None,
+                    "bigwigs": {"Astrocyte": str(temp_dir / "test.bw")},
+                }
+            },
+        }
+
+        build_from_cfg(cfg)
+        assert captured_kwargs["B"] == 64
+        assert captured_kwargs["chunk_size"] == 8
+
+    def test_build_from_cfg_default_chunk_size_applied_to_arrays(self, temp_dir):
+        """Missing chunk_size should produce zarr arrays chunked with default first dim."""
+        fasta_path = temp_dir / "test.fa"
+        with open(fasta_path, "w") as f:
+            f.write(">chr1\n")
+            f.write("ACGT" * 50000 + "\n")
+        fa = Fasta(str(fasta_path))
+        fa.close()
+
+        bed_path = temp_dir / "test.bed"
+        with open(bed_path, "w") as f:
+            f.write("chr1\t0\t1000\n")
+            f.write("chr1\t5000\t6000\n")
+
+        bw_path = temp_dir / "test.bw"
+        bw = pyBigWig.open(str(bw_path), "w")
+        bw.addHeader([("chr1", 200000)])
+        bw.addEntries(["chr1", "chr1"], [0, 5000], ends=[1000, 6000], values=[1.0, 2.0])
+        bw.close()
+
+        zarr_path = temp_dir / "dataset.zarr"
+        cfg = {
+            "out_zarr": str(zarr_path),
+            "sequence_length": 1000,
+            "bin_size": 100,
+            "batch_size": 64,
+            "species": {
+                "test_species": {
+                    "fasta": str(fasta_path),
+                    "bed": str(bed_path),
+                    "chrom_mapping": None,
+                    "bigwigs": {"Astrocyte": str(bw_path)},
+                }
+            },
+        }
+
+        build_from_cfg(cfg)
+
+        group = zarr.open_group(str(zarr_path), mode="r")["test_species"]
+        assert group["seq"].chunks[0] == 8
+        assert group["target"].chunks[0] == 8
+        assert group["id"].chunks[0] == 8
+
+    def test_build_from_cfg_respects_explicit_chunk_size(self, monkeypatch, temp_dir):
+        """Provided chunk_size in config should be forwarded to write_species."""
+        captured_kwargs = {}
+
+        def fake_write_species(**kwargs):
+            captured_kwargs.update(kwargs)
+
+        monkeypatch.setattr(zarr_build_module, "write_species", fake_write_species)
+
+        cfg = {
+            "out_zarr": str(temp_dir / "dataset.zarr"),
+            "sequence_length": 1000,
+            "bin_size": 100,
+            "batch_size": 64,
+            "chunk_size": 16,
+            "species": {
+                "test_species": {
+                    "fasta": str(temp_dir / "test.fa"),
+                    "bed": str(temp_dir / "test.bed"),
+                    "chrom_mapping": None,
+                    "bigwigs": {"Astrocyte": str(temp_dir / "test.bw")},
+                }
+            },
+        }
+
+        build_from_cfg(cfg)
+        assert captured_kwargs["B"] == 64
+        assert captured_kwargs["chunk_size"] == 16
+
+
+class TestChromosomeMappingInZarr:
+    """Tests that chromosome mapping is applied only to stored IDs/coords, not to FASTA/bigwig lookup."""
+
+    @pytest.fixture
+    def test_files_with_mapping(self, temp_dir):
+        """Create test files where FASTA/bigwig use original names and mapping translates them."""
+        # FASTA uses accession-style names (the "original" names)
+        fasta_path = temp_dir / "test.fa"
+        with open(fasta_path, "w") as f:
+            f.write(">NC_000001.1\n")
+            f.write("ACGT" * 50000 + "\n")
+        fa = Fasta(str(fasta_path))
+        fa.close()
+
+        # BED also uses the original names
+        bed_path = temp_dir / "test.bed"
+        with open(bed_path, "w") as f:
+            f.write("NC_000001.1\t0\t1000\n")
+            f.write("NC_000001.1\t5000\t6000\n")
+
+        # BigWig uses the original names
+        bw_path = temp_dir / "test.bw"
+        bw = pyBigWig.open(str(bw_path), "w")
+        bw.addHeader([("NC_000001.1", 200000)])
+        bw.addEntries(["NC_000001.1", "NC_000001.1"], [0, 5000], ends=[1000, 6000], values=[1.0, 2.0])
+        bw.close()
+
+        # Mapping: original accession -> UCSC name
+        chrom_mapping = {"NC_000001.1": "chr1"}
+
+        return fasta_path, bed_path, bw_path, chrom_mapping
+
+    def test_mapping_applied_to_stored_ids(self, temp_dir, test_files_with_mapping):
+        """Stored IDs in zarr should use mapped chromosome names."""
+        fasta_path, bed_path, bw_path, chrom_mapping = test_files_with_mapping
+
+        zarr_path = temp_dir / "test.zarr"
+        tables_dir = temp_dir / "tables"
+        root = zarr.open_group(str(zarr_path), mode="w")
+
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"Astrocyte": str(bw_path)},
+            L=1000,
+            bin_size=100,
+            B=2,
+            tables_dir=tables_dir,
+            chrom_mapping=chrom_mapping,
+        )
+
+        # IDs should use mapped name "chr1", not original "NC_000001.1"
+        id_arr = root["test"]["id"][:]
+        assert all("chr1" in str(id_val) for id_val in id_arr)
+        assert not any("NC_000001.1" in str(id_val) for id_val in id_arr)
+
+    def test_mapping_applied_to_coords_parquet(self, temp_dir, test_files_with_mapping):
+        """Coordinates parquet should use mapped chromosome names."""
+        fasta_path, bed_path, bw_path, chrom_mapping = test_files_with_mapping
+
+        zarr_path = temp_dir / "test.zarr"
+        tables_dir = temp_dir / "tables"
+        root = zarr.open_group(str(zarr_path), mode="w")
+
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"Astrocyte": str(bw_path)},
+            L=1000,
+            bin_size=100,
+            B=2,
+            tables_dir=tables_dir,
+            chrom_mapping=chrom_mapping,
+        )
+
+        coords = pd.read_parquet(tables_dir / "test_coords.parquet")
+        assert all(coords["chrom"] == "chr1")
+
+    def test_data_correct_with_mapping(self, temp_dir, test_files_with_mapping):
+        """Sequence and target data should be correctly read using original names."""
+        fasta_path, bed_path, bw_path, chrom_mapping = test_files_with_mapping
+
+        zarr_path = temp_dir / "test.zarr"
+        tables_dir = temp_dir / "tables"
+        root = zarr.open_group(str(zarr_path), mode="w")
+
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"Astrocyte": str(bw_path)},
+            L=1000,
+            bin_size=100,
+            B=2,
+            tables_dir=tables_dir,
+            chrom_mapping=chrom_mapping,
+        )
+
+        # Data should be read correctly despite mapping
+        target = root["test"]["target"][:]
+        assert target.shape == (2, 10, 1)
+        np.testing.assert_array_equal(target[0, :, 0], np.ones(10, dtype=np.float32))
+        np.testing.assert_array_equal(target[1, :, 0], np.full(10, 2.0, dtype=np.float32))
+
+    def test_no_mapping_uses_original_names_in_ids(self, temp_dir, test_files_with_mapping):
+        """Without mapping, stored IDs should use original chromosome names."""
+        fasta_path, bed_path, bw_path, _ = test_files_with_mapping
+
+        zarr_path = temp_dir / "test.zarr"
+        tables_dir = temp_dir / "tables"
+        root = zarr.open_group(str(zarr_path), mode="w")
+
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"Astrocyte": str(bw_path)},
+            L=1000,
+            bin_size=100,
+            B=2,
+            tables_dir=tables_dir,
+            chrom_mapping=None,
+        )
+
+        # Without mapping, IDs should use the original accession names
+        id_arr = root["test"]["id"][:]
+        assert all("NC_000001.1" in str(id_val) for id_val in id_arr)
