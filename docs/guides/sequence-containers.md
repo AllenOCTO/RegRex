@@ -249,4 +249,4 @@ uv run jupyter notebook tutorials/dilated_cnn_inference.ipynb
   `SequenceData`, `GenomicData`, sequence providers, and the Zarr stack.
 - [Inference guide](inference.md) — model loading and prediction loops.
 - [Data Preparation overview](data-preparation/overview.md) — building Zarr
-  datasets used by `EnformerDataModule` for training.
+  datasets used by `ZarrDataModule` for training.
