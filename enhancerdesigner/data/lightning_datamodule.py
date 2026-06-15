@@ -2,6 +2,7 @@
 LightningDataModule for single-species and multi-species sequence-to-function training.
 """
 
+import warnings
 from pathlib import Path
 from typing import Literal
 
@@ -20,7 +21,7 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-class EnformerDataModule(L.LightningDataModule):
+class ZarrDataModule(L.LightningDataModule):
     """
     DataModule for both single-species and multi-species training.
     """
@@ -246,3 +247,16 @@ class EnformerDataModule(L.LightningDataModule):
             msg = f"Unknown mode: {self.mode}"
             logger.error(msg)
             raise ValueError(msg)
+
+
+class EnformerDataModule(ZarrDataModule):
+    """Deprecated alias for :class:`ZarrDataModule`."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        warnings.warn(
+            "EnformerDataModule is deprecated and will be removed in a future release. "
+            "Use ZarrDataModule instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        super().__init__(*args, **kwargs)
