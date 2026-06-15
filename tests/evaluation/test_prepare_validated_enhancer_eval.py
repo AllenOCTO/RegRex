@@ -39,8 +39,8 @@ def _write_fasta(tmp_path: Path, name: str, sequences: dict[str, str]) -> Path:
 # ---------------------------------------------------------------------------
 
 
-class TestTargetStubMode:
-    def test_stub_sorted_alphabetically(self, tmp_path: Path) -> None:
+class TestManifestMode:
+    def test_manifest_labels_sorted_alphabetically(self, tmp_path: Path) -> None:
         csv = _write_csv(
             tmp_path,
             [
@@ -49,23 +49,58 @@ class TestTargetStubMode:
                 {"Enhancer ID": "e3", "Primary TCP": "Lamp5", "Species": "mm10"},
             ],
         )
-        stub, table = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP")
+        manifest, table = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP")
 
         assert table is None
-        assert stub.startswith("target_to_track:")
-        # Labels should be alphabetically sorted
-        indented_lines = [line for line in stub.splitlines() if line.startswith("  ")]
-        # Labels already in format "  LABEL: null"
-        assert indented_lines == ["  Lamp5: null", "  Pvalb: null", "  Sst: null"]
+        assert "manifest:" in manifest
+        assert "entry_type: validated_enhancer_eval" in manifest
+        assert "target_to_track:" in manifest
+        # Labels should be alphabetically sorted in manifest
+        track_lines = [
+            line.strip() for line in manifest.splitlines()
+            if line.strip().endswith(": null") and "target_to_track" not in line
+        ]
+        assert track_lines == ["Lamp5: null", "Pvalb: null", "Sst: null"]
 
-    def test_stub_null_values(self, tmp_path: Path) -> None:
+    def test_manifest_file_written_alongside_csv(self, tmp_path: Path) -> None:
+        csv = _write_csv(
+            tmp_path,
+            [{"Primary TCP": "Sst"}, {"Primary TCP": "Pvalb"}],
+        )
+        manifest, _ = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP")
+
+        yaml_path = tmp_path / "enhancers.manifest.yaml"
+        assert yaml_path.exists()
+        content = yaml_path.read_text()
+        assert content.strip() == manifest.strip()
+
+    def test_manifest_file_custom_path(self, tmp_path: Path) -> None:
+        csv = _write_csv(tmp_path, [{"Primary TCP": "L5_ET"}])
+        out_yaml = tmp_path / "custom" / "mapping.yaml"
+        manifest, _ = prepare_validated_enhancer_eval(
+            csv_path=csv, target_column="Primary TCP", output_yaml=out_yaml
+        )
+
+        assert out_yaml.exists()
+        assert out_yaml.read_text().strip() == manifest.strip()
+
+    def test_manifest_contains_full_structure(self, tmp_path: Path) -> None:
         csv = _write_csv(tmp_path, [{"Primary TCP": "L5_ET"}, {"Primary TCP": "L6_IT"}])
-        stub, _ = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP")
+        manifest, _ = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP")
 
-        assert "  L5_ET: null" in stub
-        assert "  L6_IT: null" in stub
+        assert "manifest:" in manifest
+        assert "entries:" in manifest
+        assert "entry_type: validated_enhancer_eval" in manifest
+        assert "enhancer_table:" in manifest
+        assert "target_column: Primary TCP" in manifest
+        assert "batch_size: 16" in manifest
+        assert "topk: 5" in manifest
+        assert "metrics:" in manifest
+        assert "validated_enhancer_top1_accuracy" in manifest
+        assert "L5_ET: null" in manifest
+        assert "L6_IT: null" in manifest
 
-    def test_stub_ignores_na_labels(self, tmp_path: Path) -> None:
+    def test_manifest_ignores_na_labels(self, tmp_path: Path) -> None:
         csv = _write_csv(
             tmp_path,
             [
@@ -73,12 +108,12 @@ class TestTargetStubMode:
                 {"Primary TCP": None, "Species": "mm10"},
             ],
         )
-        stub, _ = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP")
+        manifest, _ = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP")
 
-        assert "  Sst: null" in stub
-        assert "nan" not in stub
+        assert "Sst: null" in manifest
+        assert "nan" not in manifest
 
-    def test_stub_deduplicates_labels(self, tmp_path: Path) -> None:
+    def test_manifest_deduplicates_labels(self, tmp_path: Path) -> None:
         csv = _write_csv(
             tmp_path,
             [
@@ -87,9 +122,9 @@ class TestTargetStubMode:
                 {"Primary TCP": "Pvalb"},
             ],
         )
-        stub, _ = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP")
+        manifest, _ = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP")
 
-        assert stub.count("Sst") == 1
+        assert manifest.count("Sst: null") == 1
 
 
 # ---------------------------------------------------------------------------
@@ -106,28 +141,29 @@ class TestSpeciesFilter:
                 {"Enhancer ID": "e2", "Primary TCP": "L6_IT", "Species": "mm10"},
             ],
         )
-        stub, _ = prepare_validated_enhancer_eval(
+        manifest, _ = prepare_validated_enhancer_eval(
             csv_path=csv,
             target_column="Primary TCP",
             species_filter=["hg38"],
         )
 
-        assert "L5_ET" in stub
-        assert "L6_IT" not in stub
+        assert "L5_ET" in manifest
+        assert "L6_IT" not in manifest
 
-    def test_filter_no_match_returns_empty_stub(self, tmp_path: Path) -> None:
+    def test_filter_no_match_returns_empty_target_to_track(self, tmp_path: Path) -> None:
         csv = _write_csv(
             tmp_path,
             [{"Primary TCP": "L5_ET", "Species": "hg38"}],
         )
-        stub, _ = prepare_validated_enhancer_eval(
+        manifest, _ = prepare_validated_enhancer_eval(
             csv_path=csv,
             target_column="Primary TCP",
             species_filter=["mm10"],
         )
 
-        # No labels remain, stub has only the header
-        assert stub.strip() == "target_to_track:"
+        # No labels remain — target_to_track has no entries below it
+        assert "target_to_track:" in manifest
+        assert "L5_ET" not in manifest
 
 
 # ---------------------------------------------------------------------------
@@ -215,12 +251,12 @@ class TestFastaSequenceDerivation:
         expected = tmp_path / "enhancers.with_seq.parquet"
         assert expected.exists()
 
-    def test_stub_also_printed_in_derived_table_mode(self, tmp_path: Path, hg38_fasta: Path) -> None:
+    def test_manifest_also_produced_in_derived_table_mode(self, tmp_path: Path, hg38_fasta: Path) -> None:
         csv = _write_csv(
             tmp_path,
             [{"Enhancer ID": "e1", "Species": "hg38", "Coordinates": "chr1:0-4", "Primary TCP": "L5_ET"}],
         )
-        stub, out_df = prepare_validated_enhancer_eval(
+        manifest, out_df = prepare_validated_enhancer_eval(
             csv_path=csv,
             target_column="Primary TCP",
             fasta_map={"hg38": hg38_fasta},
@@ -228,8 +264,9 @@ class TestFastaSequenceDerivation:
         )
 
         assert out_df is not None
-        assert "target_to_track:" in stub
-        assert "L5_ET" in stub
+        assert "manifest:" in manifest
+        assert "target_to_track:" in manifest
+        assert "L5_ET" in manifest
 
     def test_missing_species_in_fasta_map_raises(self, tmp_path: Path, hg38_fasta: Path) -> None:
         csv = _write_csv(

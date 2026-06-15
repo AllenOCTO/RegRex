@@ -9,25 +9,66 @@ import pandas as pd
 from pyfaidx import Fasta
 
 from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_utils import parse_region
+from enhancerdesigner.utils.sequence_encoding import indices_to_seq
+from enhancerdesigner.utils.sequence_utils import fetch_sequence, parse_region
 
 logger = setup_logger(__name__)
 
 
-def _build_target_stub(df: pd.DataFrame, target_column: str) -> str:
-    """Build the ``target_to_track:`` YAML stub from the label set.
+def _build_manifest_yaml(
+    df: pd.DataFrame,
+    target_column: str,
+    enhancer_table: str,
+    sequence_column: str = "enhancer_sequence",
+    enhancer_id_column: str = "Enhancer ID",
+    species_filter: list[str] | None = None,
+    batch_size: int = 16,
+    topk: int = 5,
+) -> str:
+    """Build a full evaluation manifest YAML for validated-enhancer evaluation.
 
     Args:
         df: Enhancer table (already filtered if needed).
         target_column: Column that holds the target cell-type labels.
+        enhancer_table: Path string to the enhancer table file (for the manifest).
+        sequence_column: Column name containing DNA sequences.
+        enhancer_id_column: Column name for unique enhancer identifiers.
+        species_filter: Species filter list to include in the manifest.
+        batch_size: Batch size for inference.
+        topk: k for top-k accuracy metric.
 
     Returns:
-        Multi-line YAML string with labels sorted alphabetically and ``null`` values.
+        Multi-line YAML string for a complete evaluation manifest.
     """
     labels = sorted(df[target_column].dropna().astype(str).unique().tolist())
-    lines = ["target_to_track:"]
+
+    lines = [
+        "# Validated-enhancer evaluation manifest.",
+        "# Fill in `model` with a name from conf/model_zoo.yaml.",
+        "# Map target_to_track values to model track names (null = skip).",
+        "manifest:",
+        "  entries:",
+        "    - entry_type: validated_enhancer_eval",
+        '      model: ""',
+        f"      enhancer_table: {enhancer_table}",
+        f"      sequence_column: {sequence_column}",
+        f"      enhancer_id_column: {enhancer_id_column}",
+        f"      target_column: {target_column}",
+        f"      batch_size: {batch_size}",
+        f"      topk: {topk}",
+    ]
+    if species_filter is not None:
+        lines.append("      species_filter:")
+        for sp in species_filter:
+            lines.append(f"        - {sp}")
+    lines.append("      target_to_track:")
     for label in labels:
-        lines.append(f"  {label}: null")
+        lines.append(f"        {label}: null")
+    lines.append("      metrics:")
+    lines.append("        - validated_enhancer_top1_accuracy")
+    lines.append("        - validated_enhancer_topk_accuracy")
+    lines.append("        - validated_enhancer_target_rank")
+    lines.append("        - validated_enhancer_specificity_ratio")
     return "\n".join(lines)
 
 
@@ -56,12 +97,12 @@ def _fetch_enhancer_sequence(genome: Fasta, coord_str: str) -> str | None:
         return None
 
     try:
-        seq = str(genome[chrom][start:end].seq).upper()
+        encoded = fetch_sequence(genome, chrom, start, end)
     except (KeyError, ValueError, IndexError) as exc:
         logger.warning("Failed to fetch sequence at '%s': %s — skipping row", coord_str, exc)
         return None
 
-    return seq
+    return indices_to_seq(encoded)
 
 
 def _parse_fasta_arg(values: list[str]) -> dict[str, str]:
@@ -109,14 +150,18 @@ def prepare_validated_enhancer_eval(
     coord_column: str = "Coordinates",
     species_column: str = "Species",
     sequence_column: str = "enhancer_sequence",
+    enhancer_id_column: str = "Enhancer ID",
     output_table: Path | None = None,
+    output_yaml: Path | None = None,
     input_length: int | None = None,
+    batch_size: int = 16,
+    topk: int = 5,
 ) -> tuple[str, pd.DataFrame | None]:
-    """Prepare manifest inputs for validated-enhancer evaluation.
+    """Prepare a full evaluation manifest for validated-enhancer evaluation.
 
-    Emits the ``target_to_track:`` YAML stub and, when FASTA paths are
-    provided, derives enhancer sequences from genomic coordinates and
-    writes the extended table to disk.
+    Writes a complete manifest YAML file (compatible with ``evaluate.py``)
+    and, when FASTA paths are provided, derives enhancer sequences from
+    genomic coordinates and writes the extended table to disk.
 
     The fetched sequences cover exactly the bp range given by each row's
     ``coord_column`` — no centering or padding.  The validated-enhancer
@@ -130,21 +175,27 @@ def prepare_validated_enhancer_eval(
             value is in this list are retained.
         fasta_map: Species→FASTA-path mapping.  Use ``{"_default": path}``
             for single-species tables.  When ``None`` or empty, only the
-            YAML stub is produced.
+            manifest YAML is produced.
         coord_column: Column name containing genomic coordinates
             (``chr:start-end`` format).
         species_column: Column name for the genome assembly per row.
         sequence_column: Column name to write fetched sequences into.
+        enhancer_id_column: Column name for unique enhancer identifiers.
         output_table: Destination path for the extended table.  Suffix
             determines format: ``.parquet`` (default) or ``.csv``.
             If ``None``, defaults to ``<csv_stem>.with_seq.parquet``
             alongside the input file.
+        output_yaml: Destination path for the manifest YAML file.  If
+            ``None``, defaults to ``<csv_stem>.manifest.yaml``
+            alongside the input file.
         input_length: If provided, log a warning for any enhancer wider
             than this value (they will be cropped downstream).
+        batch_size: Batch size for inference (written into the manifest).
+        topk: k for top-k accuracy metric (written into the manifest).
 
     Returns:
-        Tuple of ``(yaml_stub, table)`` where ``yaml_stub`` is the
-        ``target_to_track:`` YAML block (ready to paste into a manifest)
+        Tuple of ``(manifest_yaml, table)`` where ``manifest_yaml`` is the
+        full manifest YAML string (ready to use with ``evaluate.py``)
         and ``table`` is the extended DataFrame (with ``sequence_column``
         populated) when ``fasta_map`` was given, else ``None``.
 
@@ -158,10 +209,38 @@ def prepare_validated_enhancer_eval(
         df = df[df[species_column].isin(species_filter)].copy()
         logger.info("Species filter retained %d / %d rows", len(df), before)
 
-    yaml_stub = _build_target_stub(df, target_column)
+    # Determine the enhancer_table path for the manifest
+    # Use the output_table if FASTA derivation will happen, otherwise the original CSV
+    csv_path_resolved = Path(csv_path)
+    if fasta_map:
+        if output_table is None:
+            table_path_for_manifest = str(csv_path_resolved.with_name(csv_path_resolved.stem + ".with_seq.parquet"))
+        else:
+            table_path_for_manifest = str(output_table)
+    else:
+        table_path_for_manifest = str(csv_path_resolved)
+
+    manifest_yaml = _build_manifest_yaml(
+        df=df,
+        target_column=target_column,
+        enhancer_table=table_path_for_manifest,
+        sequence_column=sequence_column,
+        enhancer_id_column=enhancer_id_column,
+        species_filter=species_filter,
+        batch_size=batch_size,
+        topk=topk,
+    )
+
+    # Save manifest YAML to file
+    if output_yaml is None:
+        output_yaml = csv_path_resolved.with_name(csv_path_resolved.stem + ".manifest.yaml")
+    output_yaml = Path(output_yaml)
+    output_yaml.parent.mkdir(parents=True, exist_ok=True)
+    output_yaml.write_text(manifest_yaml + "\n")
+    logger.info("Wrote evaluation manifest to %s", output_yaml)
 
     if not fasta_map:
-        return yaml_stub, None
+        return manifest_yaml, None
 
     # Open all FASTA handles
     genomes: dict[str, Fasta] = {}
@@ -232,7 +311,7 @@ def prepare_validated_enhancer_eval(
 
     logger.info("Wrote extended table with sequences to %s", output_table)
 
-    return yaml_stub, out_df
+    return manifest_yaml, out_df
 
 
 def main() -> None:
@@ -240,8 +319,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         prog="python -m enhancerdesigner.evaluation.prepare_validated_enhancer_eval",
         description=(
-            "Prepare manifest inputs for validated-enhancer evaluation.\n\n"
-            "By default, prints a target_to_track: YAML stub to stdout.  "
+            "Prepare a full evaluation manifest for validated-enhancer evaluation.\n\n"
+            "Writes a manifest YAML file compatible with evaluate.py.  "
             "When --fasta is supplied, also derives enhancer sequences from "
             "genomic coordinates and writes an extended table to --output-table."
         ),
@@ -284,10 +363,28 @@ def main() -> None:
         help="Column name to write fetched sequences into (default: enhancer_sequence).",
     )
     parser.add_argument(
+        "--enhancer-id-column",
+        type=str,
+        default="Enhancer ID",
+        help="Column name for unique enhancer identifiers (default: 'Enhancer ID').",
+    )
+    parser.add_argument(
         "--input-length",
         type=int,
         default=None,
         help="Model input length in bp. Used to warn when an enhancer is wider than the model window.",
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=16,
+        help="Batch size for inference (written into the manifest, default: 16).",
+    )
+    parser.add_argument(
+        "--topk",
+        type=int,
+        default=5,
+        help="k for top-k accuracy metric (written into the manifest, default: 5).",
     )
     parser.add_argument(
         "--output-table",
@@ -300,13 +397,22 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--output-yaml",
+        type=Path,
+        default=None,
+        help=(
+            "Destination for the evaluation manifest YAML file. "
+            "Defaults to <csv_stem>.manifest.yaml alongside the input CSV."
+        ),
+    )
+    parser.add_argument(
         "--emit",
-        choices=["target-stub", "derived-table"],
+        choices=["manifest", "derived-table"],
         default=None,
         help=(
             "Output mode. "
-            "'target-stub' (default when no --fasta): print YAML stub only. "
-            "'derived-table' (default when --fasta is given): fetch sequences, write table, and print stub."
+            "'manifest' (default when no --fasta): generate manifest only. "
+            "'derived-table' (default when --fasta is given): fetch sequences, write table, and generate manifest."
         ),
     )
 
@@ -319,12 +425,12 @@ def main() -> None:
     # Resolve emit mode: default to derived-table when FASTA is provided
     emit = args.emit
     if emit is None:
-        emit = "derived-table" if fasta_map else "target-stub"
+        emit = "derived-table" if fasta_map else "manifest"
 
     if emit == "derived-table" and not fasta_map:
         parser.error("--emit derived-table requires at least one --fasta argument.")
 
-    yaml_stub, _ = prepare_validated_enhancer_eval(
+    manifest_yaml, _ = prepare_validated_enhancer_eval(
         csv_path=args.csv,
         target_column=args.target_column,
         species_filter=args.species_filter,
@@ -332,11 +438,15 @@ def main() -> None:
         coord_column=args.coord_column,
         species_column=args.species_column,
         sequence_column=args.sequence_column,
+        enhancer_id_column=args.enhancer_id_column,
         output_table=args.output_table,
+        output_yaml=args.output_yaml,
         input_length=args.input_length,
+        batch_size=args.batch_size,
+        topk=args.topk,
     )
 
-    print(yaml_stub)
+    print(manifest_yaml)
 
 
 if __name__ == "__main__":
