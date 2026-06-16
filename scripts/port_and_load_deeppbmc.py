@@ -13,9 +13,9 @@ from pathlib import Path
 import crested
 import torch
 
-# Reuse the porting helpers from the sibling script.
+# Reuse the porting helpers from the model_porting module.
 sys.path.insert(0, str(Path(__file__).parent))
-import model_porting_crested_keras_to_ed_pytorch as porting  # noqa: E402
+from model_porting import crested as porting  # noqa: E402
 
 from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint  # noqa: E402
 from enhancerdesigner.utils.logger import setup_logger  # noqa: E402

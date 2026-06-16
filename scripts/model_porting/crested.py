@@ -1,11 +1,5 @@
 """Port a CRESTED Keras model to an Enhancer Designer PyTorch Lightning checkpoint.
 
-This script is modular over:
-
-* **model weights** — ``--keras-model`` (any CRESTED ``.keras`` file)
-* **target names** — ``--target-names`` (a text file, one track name per line)
-* **architecture** — inferred from the Keras model's layers (override with ``--architecture``)
-
 Both the architecture *and* its hyperparameters (filter counts, kernel sizes,
 layer counts, BatchNorm eps/momentum, dropout rate) are *derived by introspecting
 the loaded Keras model*, so no architecture YAML is required. Per-architecture
@@ -17,18 +11,11 @@ Activation choices (e.g. GELU/ReLU/Softplus for ``dilated_cnn``) follow the
 CRESTED zoo defaults for the architecture — any mismatch is caught loudly by the
 output-equivalence check in ``validate``.
 
-Usage:
-    uv run python scripts/model_porting_crested_keras_to_ed_pytorch.py \\
-        --keras-model /path/to/model.keras \\
-        --target-names /path/to/target_names.txt
-
-    # List supported architectures:
-    uv run python scripts/model_porting_crested_keras_to_ed_pytorch.py --list-architectures
+See ``scripts/port_and_load_deeppbmc.py`` for an end-to-end usage example.
 """
 
 from __future__ import annotations
 
-import argparse
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -359,82 +346,4 @@ def build_lightning_checkpoint(
     return {"hyper_parameters": hyper_parameters, "state_dict": state_dict}
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Port a CRESTED Keras model to an Enhancer Designer Lightning checkpoint",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=__doc__,
-    )
-    parser.add_argument("--keras-model", type=Path, help="Path to the CRESTED .keras model file")
-    parser.add_argument(
-        "--target-names",
-        type=Path,
-        help="Path to a text file with one target (track) name per line",
-    )
-    parser.add_argument(
-        "--architecture",
-        default=None,
-        help="CRESTED zoo architecture name (default: inferred from the Keras model's layers)",
-    )
-    parser.add_argument(
-        "--output",
-        type=Path,
-        default=None,
-        help="Output .ckpt path (default: <keras-model> with .keras replaced by _pytorch.ckpt)",
-    )
-    parser.add_argument("--mode", default="single-species", help="Lightning mode hyper-parameter")
-    parser.add_argument("--species", default="human", help="Species hyper-parameter")
-    parser.add_argument("--learning-rate", type=float, default=1e-4, help="Placeholder LR for the checkpoint")
-    parser.add_argument(
-        "--rel-tol",
-        type=float,
-        default=1e-2,
-        help="Max allowed relative output diff in validation (default: 1e-2)",
-    )
-    parser.add_argument(
-        "--list-architectures",
-        action="store_true",
-        help="List supported CRESTED zoo architectures and exit",
-    )
-    return parser.parse_args()
 
-
-def main() -> None:
-    args = parse_args()
-
-    if args.list_architectures:
-        logger.info(f"Supported architectures: {', '.join(sorted(_ZOO_PORTERS))}")
-        return
-
-    if args.keras_model is None or args.target_names is None:
-        msg = "--keras-model and --target-names are required (unless --list-architectures)"
-        logger.error(msg)
-        raise SystemExit(msg)
-
-    target_names = load_target_names(args.target_names)
-
-    keras_model = load_keras_model(args.keras_model)
-    num_classes = int(keras_model.output_shape[-1])
-    logger.info(f"Loaded Keras model with {num_classes} output classes")
-
-    if len(target_names) != num_classes:
-        msg = f"Target name count ({len(target_names)}) != Keras output classes ({num_classes})"
-        logger.error(msg)
-        raise ValueError(msg)
-
-    architecture = args.architecture or infer_architecture(keras_model)
-    logger.info(f"Using architecture: {architecture}")
-    ported = get_porter(architecture)(keras_model, target_names)
-    verify_transfer(keras_model, ported)
-    validate(keras_model, ported, rel_tol=args.rel_tol)
-
-    out_path = args.output or args.keras_model.with_name(f"{args.keras_model.stem}_pytorch.ckpt")
-    checkpoint = build_lightning_checkpoint(
-        ported, target_names, mode=args.mode, species=args.species, learning_rate=args.learning_rate
-    )
-    torch.save(checkpoint, str(out_path))
-    logger.info(f"Saved Lightning checkpoint to {out_path}")
-
-
-if __name__ == "__main__":
-    main()
