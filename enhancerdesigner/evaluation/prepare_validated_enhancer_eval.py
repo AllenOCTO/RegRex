@@ -45,7 +45,10 @@ def _build_manifest_yaml(
     lines = [
         "# Validated-enhancer evaluation manifest.",
         "# Fill in `model` with a name from conf/model_zoo.yaml.",
-        "# Map target_to_track values to model track names (null = skip).",
+        "# Map target_to_track values to model track names. Each value may be:",
+        "#   - a single track name string (one-to-one mapping)",
+        "#   - a list of track names (one label collapses across multiple model tracks)",
+        "#   - null or [] to skip rows with that label",
         "manifest:",
         "  entries:",
         "    - entry_type: validated_enhancer_eval",

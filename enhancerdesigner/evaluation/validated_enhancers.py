@@ -12,6 +12,8 @@ from omegaconf import DictConfig
 from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.evaluation.manifest import ValidatedEnhancerEntry, load_table
 from enhancerdesigner.evaluation.metrics_registry import compute_metric
+from enhancerdesigner.evaluation.plots import plot_validated_enhancer_results
+from enhancerdesigner.evaluation.reporter import write_table
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 
@@ -78,9 +80,10 @@ def run_validated_enhancer_eval(
             )
     table = table[~missing_sequence_mask].copy()
 
-    unmapped_mask = table[entry.target_column].map(entry.target_to_track).isna()
+    skip_labels = {label for label, tracks in entry.target_to_track.items() if not tracks}
+    unmapped_mask = table[entry.target_column].astype(str).isin(skip_labels)
     if int(unmapped_mask.sum()) > 0:
-        logger.info("Dropping %d rows whose target label maps to null", int(unmapped_mask.sum()))
+        logger.info("Dropping %d rows whose target label maps to no tracks", int(unmapped_mask.sum()))
         for _, row in table[unmapped_mask].iterrows():
             skipped_rows.append(
                 {
@@ -98,8 +101,8 @@ def run_validated_enhancer_eval(
 
     track_names = _resolve_track_names(model=model, species=entry.species)
     track_to_idx = {name: idx for idx, name in enumerate(track_names)}
-    label_to_track_idx = {
-        label: track_to_idx[track_name] for label, track_name in entry.target_to_track.items() if track_name is not None
+    label_to_track_indices: dict[str, list[int]] = {
+        label: [track_to_idx[name] for name in tracks] for label, tracks in entry.target_to_track.items() if tracks
     }
 
     sequences = table[entry.sequence_column].astype(str).tolist()
@@ -128,47 +131,56 @@ def run_validated_enhancer_eval(
             batch_scores.append(output.mean(dim=1).cpu())
 
     scores = torch.cat(batch_scores, dim=0)
-    target_idx = torch.tensor(
-        [label_to_track_idx[str(label)] for label in table[entry.target_column]], dtype=torch.long
-    )
+    n_rows, n_tracks = scores.shape
+    target_mask = torch.zeros((n_rows, n_tracks), dtype=torch.bool)
+    for row_idx, label in enumerate(table[entry.target_column].astype(str).tolist()):
+        for col_idx in label_to_track_indices[label]:
+            target_mask[row_idx, col_idx] = True
 
     summary: dict[str, float] = {}
     for metric_name in entry.metrics:
-        summary.update(compute_metric(metric_name=metric_name, scores=scores, target_idx=target_idx, topk=entry.topk))
+        summary.update(compute_metric(metric_name=metric_name, scores=scores, target_mask=target_mask, topk=entry.topk))
 
     pred_top1 = scores.argmax(dim=1)
-    target_scores = scores[torch.arange(scores.shape[0]), target_idx]
+    masked_for_target = scores.masked_fill(~target_mask, float("-inf"))
+    target_scores = masked_for_target.max(dim=1).values
     better_count = (scores > target_scores.unsqueeze(1)).sum(dim=1)
     target_rank = better_count + 1
-    if scores.shape[1] == 1:
-        target_rank_normalized = torch.ones(scores.shape[0], dtype=torch.float32)
-        specificity_ratio = torch.ones(scores.shape[0], dtype=torch.float32)
+    if n_tracks == 1:
+        target_rank_normalized = torch.ones(n_rows, dtype=torch.float32)
+        specificity_ratio = torch.ones(n_rows, dtype=torch.float32)
+        top1_top2_gap = torch.zeros(n_rows, dtype=torch.float32)
     else:
-        target_rank_normalized = 1.0 - (target_rank.float() - 1.0) / float(scores.shape[1] - 1)
-        non_target_mean = (scores.sum(dim=1) - target_scores) / float(scores.shape[1] - 1)
+        target_rank_normalized = 1.0 - (target_rank.float() - 1.0) / float(n_tracks - 1)
+        non_target_count = (~target_mask).sum(dim=1).float().clamp(min=1.0)
+        non_target_mean = scores.masked_fill(target_mask, 0.0).sum(dim=1) / non_target_count
         non_target_mean = torch.clamp(non_target_mean, min=1e-6)
         specificity_ratio = target_scores / non_target_mean
+        top2_values = torch.topk(scores, k=2, dim=1).values
+        top1_top2_gap = top2_values[:, 0] - top2_values[:, 1]
 
     model_name = entry.model
     output_dir = _resolve_output_dir(cfg=cfg)
+    target_tracks_per_row = [list(label_to_track_indices[label]) for label in table[entry.target_column].astype(str)]
     per_row_df = pd.DataFrame(
         {
             "model": model_name,
             "enhancer_id": table[entry.enhancer_id_column].tolist(),
             "target_label": table[entry.target_column].astype(str).tolist(),
-            "target_track": [entry.target_to_track[str(label)] for label in table[entry.target_column]],
-            "target_idx": target_idx.tolist(),
+            "target_tracks": [[track_names[idx] for idx in indices] for indices in target_tracks_per_row],
+            "target_track_indices": target_tracks_per_row,
             "predicted_top1_track": [track_names[idx] for idx in pred_top1.tolist()],
-            "target_score": target_scores.tolist(),
+            "best_target_score": target_scores.tolist(),
             "target_rank": target_rank.tolist(),
             "target_rank_normalized": target_rank_normalized.tolist(),
             "specificity_ratio": specificity_ratio.tolist(),
+            "top1_top2_gap": top1_top2_gap.tolist(),
         }
     )
-    per_row_df.to_parquet(output_dir / "validated_enhancers__per_row.parquet", index=False)
+    write_table(per_row_df, output_dir, "validated_enhancers__per_row")
 
     skipped_df = pd.DataFrame(skipped_rows, columns=["enhancer_id", "target_label", "drop_reason"])
-    skipped_df.to_parquet(output_dir / "validated_enhancers__skipped.parquet", index=False)
+    write_table(skipped_df, output_dir, "validated_enhancers__skipped")
 
     summary_df = pd.DataFrame(
         [
@@ -181,7 +193,9 @@ def run_validated_enhancer_eval(
             for metric_name, metric_value in summary.items()
         ]
     )
-    summary_df.to_parquet(output_dir / "validated_enhancers__summary.parquet", index=False)
+    write_table(summary_df, output_dir, "validated_enhancers__summary")
+
+    plot_validated_enhancer_results(per_row=per_row_df, output_dir=output_dir / "plots")
 
     return ValidatedEnhancerResult(
         summary_table=summary_df,

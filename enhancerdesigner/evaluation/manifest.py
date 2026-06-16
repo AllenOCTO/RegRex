@@ -67,7 +67,7 @@ class EvalManifest:
     entries: list[EvalEntry]
 
     @classmethod
-    def from_config(cls, cfg: DictConfig | dict[str, Any]) -> "EvalManifest":
+    def from_config(cls, cfg: DictConfig | dict[str, Any]) -> EvalManifest:
         """Build a manifest from a Hydra config subtree.
 
         Expects ``cfg.entries`` to be a list of dicts, each mapping to
@@ -152,8 +152,9 @@ class ValidatedEnhancerEntry:
         sequence_column: Column containing tested DNA sequences.
         enhancer_id_column: Column containing unique enhancer identifiers.
         target_column: Column containing cell-type / target labels.
-        target_to_track: Mapping from target label to model track name (or ``None``
-            to explicitly skip rows with that label).
+        target_to_track: Mapping from target label to a model track name, a list
+            of track names (multi-track target), or ``None``/empty list to
+            explicitly skip rows with that label.
         species_filter: Optional list of species to keep (requires a ``Species`` column).
         species: Species key for multi-species models (passed to ``forward_onehot``).
         batch_size: Batch size for inference.
@@ -167,7 +168,7 @@ class ValidatedEnhancerEntry:
     sequence_column: str = "enhancer_sequence"
     enhancer_id_column: str = "Enhancer ID"
     target_column: str = "Primary TCP"
-    target_to_track: dict[str, str | None] = field(default_factory=dict)
+    target_to_track: dict[str, list[str]] = field(default_factory=dict)
     species_filter: list[str] | None = None
     species: str | None = None
     batch_size: int = 16
@@ -200,6 +201,28 @@ def _resolve_track_names_for_entry(model: BaseModel, species: str | None) -> lis
             raise ValueError(msg)
         return target_names[species]
     return target_names
+
+
+def _normalize_track_value(label: str, value: object) -> list[str]:
+    """Coerce a ``target_to_track`` value to a list of track names.
+
+    ``None`` and empty list both indicate "skip rows with this label".
+    A bare string is wrapped into a single-element list.
+    """
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, (list, tuple, ListConfig)):
+        tracks = [str(track) for track in value]
+        if any(not track for track in tracks):
+            msg = f"target_to_track['{label}'] contains an empty track name"
+            logger.error(msg)
+            raise ValueError(msg)
+        return tracks
+    msg = f"target_to_track['{label}'] must be null, a string, or a list of strings; got {type(value).__name__}"
+    logger.error(msg)
+    raise ValueError(msg)
 
 
 def validate_validated_enhancer_entry(entry: ValidatedEnhancerEntry, model: BaseModel) -> None:
@@ -236,7 +259,7 @@ def validate_validated_enhancer_entry(entry: ValidatedEnhancerEntry, model: Base
         raise ValueError(msg)
 
     known_tracks = set(_resolve_track_names_for_entry(model=model, species=entry.species))
-    mapped_tracks = {track_name for track_name in entry.target_to_track.values() if track_name is not None}
+    mapped_tracks = {track for tracks in entry.target_to_track.values() for track in tracks}
     unknown_tracks = sorted(mapped_tracks - known_tracks)
     if unknown_tracks:
         msg = f"target_to_track contains track names not in model.target_names: {unknown_tracks}"
@@ -267,7 +290,12 @@ def load_validated_enhancer_entry(
         "validated_enhancer_topk_accuracy",
         "validated_enhancer_target_rank",
         "validated_enhancer_specificity_ratio",
+        "validated_enhancer_top1_top2_gap",
     ]
+    raw_mapping = raw.get("target_to_track", {}) or {}
+    target_to_track = {
+        str(label): _normalize_track_value(label=str(label), value=value) for label, value in raw_mapping.items()
+    }
     entry = ValidatedEnhancerEntry(
         entry_type=str(raw.get("entry_type", "validated_enhancer_eval")),
         model=str(raw["model"]),
@@ -276,7 +304,7 @@ def load_validated_enhancer_entry(
         sequence_column=str(raw["sequence_column"]),
         enhancer_id_column=str(raw["enhancer_id_column"]),
         target_column=str(raw["target_column"]),
-        target_to_track=dict(raw.get("target_to_track", {})),
+        target_to_track=target_to_track,
         species_filter=list(raw["species_filter"]) if raw.get("species_filter") is not None else None,
         species=str(raw["species"]) if raw.get("species") is not None else None,
         batch_size=int(raw.get("batch_size", 16)),

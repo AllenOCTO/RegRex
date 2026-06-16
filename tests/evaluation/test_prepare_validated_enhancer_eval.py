@@ -57,7 +57,8 @@ class TestManifestMode:
         assert "target_to_track:" in manifest
         # Labels should be alphabetically sorted in manifest
         track_lines = [
-            line.strip() for line in manifest.splitlines()
+            line.strip()
+            for line in manifest.splitlines()
             if line.strip().endswith(": null") and "target_to_track" not in line
         ]
         assert track_lines == ["Lamp5: null", "Pvalb: null", "Sst: null"]
@@ -77,9 +78,7 @@ class TestManifestMode:
     def test_manifest_file_custom_path(self, tmp_path: Path) -> None:
         csv = _write_csv(tmp_path, [{"Primary TCP": "L5_ET"}])
         out_yaml = tmp_path / "custom" / "mapping.yaml"
-        manifest, _ = prepare_validated_enhancer_eval(
-            csv_path=csv, target_column="Primary TCP", output_yaml=out_yaml
-        )
+        manifest, _ = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP", output_yaml=out_yaml)
 
         assert out_yaml.exists()
         assert out_yaml.read_text().strip() == manifest.strip()

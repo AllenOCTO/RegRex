@@ -30,11 +30,59 @@ from enhancerdesigner.evaluation.manifest import EvalManifest, load_validated_en
 from enhancerdesigner.evaluation.reporter import log_to_wandb, write_summary
 from enhancerdesigner.evaluation.validated_enhancers import run_validated_enhancer_eval
 from enhancerdesigner.models import load_model
+from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
 load_dotenv()
+
+
+def _load_eval_model(model_ref: str, device: str | None) -> BaseModel:
+    """Load a model for evaluation from either the model zoo or a local checkpoint.
+
+    The ``model`` field of an eval manifest entry may be:
+
+    - A registered model-zoo name (e.g. ``"BG-human-enformer"``) — looked up
+      via :func:`enhancerdesigner.models.load_model`.
+    - A HuggingFace repo ID (contains ``/`` but no path separators that point
+      to a real local file) — also handled by :func:`load_model`.
+    - A local Lightning checkpoint path (``.ckpt``) — architecture is
+      auto-detected from ``hyper_parameters.model_config._target_`` and the
+      matching ``load_<arch>_from_lightning_checkpoint`` loader is used.
+
+    Args:
+        model_ref: Model-zoo name, HuggingFace repo ID, or local checkpoint path.
+        device: Device to map the loaded weights to.
+
+    Returns:
+        Loaded :class:`BaseModel` in eval mode.
+    """
+    candidate = Path(model_ref).expanduser()
+    if candidate.is_file():
+        import torch
+
+        from enhancerdesigner.hub.model_card import _get_architecture
+        from enhancerdesigner.models.model_zoo import _load_from_checkpoint
+
+        logger.info("Loading local checkpoint '%s'", candidate)
+        checkpoint = torch.load(candidate, map_location="cpu", weights_only=False)
+        architecture = _get_architecture(checkpoint.get("hyper_parameters", {}))
+        if architecture is None:
+            msg = (
+                f"Cannot determine architecture from checkpoint '{candidate}'. "
+                "hyper_parameters.model_config._target_ not found."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        logger.info("Detected architecture: %s", architecture)
+        model = _load_from_checkpoint(architecture=architecture, checkpoint_path=candidate, device=device)
+        model.eval()
+        if device is not None:
+            model.to(device)
+        return model
+
+    return load_model(model_ref, device=device)
 
 
 def _is_validated_enhancer_eval(cfg: DictConfig) -> bool:
@@ -92,9 +140,9 @@ def _run_validated_enhancer_mode(cfg: DictConfig) -> None:
     """Run validated-enhancer evaluation for each entry in the manifest."""
     entries_cfg = cfg.eval.manifest.entries
     for entry_cfg in entries_cfg:
-        model_name = str(entry_cfg.model)
-        logger.info("Loading model '%s'", model_name)
-        model = load_model(model_name, device=cfg.get("device", "cpu"))
+        model_ref = str(entry_cfg.model)
+        logger.info("Loading model '%s'", model_ref)
+        model = _load_eval_model(model_ref, device=cfg.get("device", "cpu"))
         entry = load_validated_enhancer_entry(entry_cfg=entry_cfg, model=model)
         run_validated_enhancer_eval(entry=entry, model=model, cfg=cfg)
 

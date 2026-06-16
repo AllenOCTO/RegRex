@@ -1,0 +1,48 @@
+# Validated-enhancer evaluation manifest.
+# Fill in `model` with a name from conf/model_zoo.yaml.
+# Map target_to_track values to model track names. Each value may be:
+#   - a single track name string (one-to-one mapping)
+#   - a list of track names (one label collapses across multiple model tracks)
+#   - null or [] to skip rows with that label
+manifest:
+  entries:
+    - entry_type: validated_enhancer_eval
+      model: "/data/nelson/DNASeq-model/model-zoo/M1/deepbiccn2_pytorch.ckpt"
+      enhancer_table: data/enhancers/motor_cortex_enhancers.with_seq.parquet
+      sequence_column: enhancer_sequence
+      enhancer_id_column: Enhancer ID
+      target_column: Primary TCP
+      batch_size: 16
+      topk: 5
+      target_to_track:
+        Astro: Astro
+        Endo: Endo
+        GABAergic: null
+        L2-3_IT: L2_3IT
+        L4_IT: null
+        L5-6_NP: L5_6NP
+        L5_ET: L5ET
+        L5_IT: L5IT
+        L6_CT: L6CT
+        L6_IT: L6IT
+        L6_IT_Car3: null
+        L6b: L6b
+        Lamp5: Lamp5
+        Lamp5_Lhx6: null
+        Micro_PVM: Micro_PVM
+        Neuron: null
+        OPC: OPC
+        Oligo: Oligo
+        Pax6: null
+        Pvalb: Pvalb
+        Pvalb_ChC: null
+        Sncg: Sncg
+        Sst: Sst
+        Sst_Chodl: SstChodl
+        VLMC: VLMC
+        Vip: Vip
+      metrics:
+        - validated_enhancer_top1_accuracy
+        - validated_enhancer_topk_accuracy
+        - validated_enhancer_target_rank
+        - validated_enhancer_specificity_ratio
