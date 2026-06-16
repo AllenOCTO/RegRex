@@ -344,6 +344,3 @@ def build_lightning_checkpoint(
     # Lightning stores model weights under the "model." prefix
     state_dict = {f"model.{k}": v for k, v in ported.model.state_dict().items()}
     return {"hyper_parameters": hyper_parameters, "state_dict": state_dict}
-
-
-

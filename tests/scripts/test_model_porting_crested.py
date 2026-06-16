@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 import torch
 
-_SCRIPT = Path(__file__).parents[2] / "scripts" / "model_porting"/ "crested.py"
+_SCRIPT = Path(__file__).parents[2] / "scripts" / "model_porting" / "crested.py"
 _spec = importlib.util.spec_from_file_location("crested_porting", _SCRIPT)
 porting = importlib.util.module_from_spec(_spec)
 sys.modules["crested_porting"] = porting  # needed so @dataclass can resolve the module
