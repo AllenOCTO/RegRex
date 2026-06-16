@@ -5,6 +5,7 @@ import torch
 
 from enhancerdesigner.hub.model_card import (
     _extract_hyperparameters,
+    _format_metric_value,
     _get_architecture,
     generate_model_card,
 )
@@ -186,3 +187,49 @@ class TestGenerateModelCard:
         card = generate_model_card(checkpoint_path, "org/my-model", metrics=metrics)
         assert "## Metrics" not in card
         assert "<details>" in card
+
+    def test_tags_rendered_as_yaml_list_items(self, checkpoint_path):
+        # Template renders tags as a YAML list (one item per line with leading dash),
+        # not as an inline Python list like ["pytorch", "lightning"].
+        card = generate_model_card(checkpoint_path, "org/my-model")
+        assert "- pytorch" in card
+        assert "- lightning" in card
+        assert "- enhancer-designer" in card
+        # Should NOT contain the old inline-list format
+        assert "tags: [" not in card
+
+    def test_metrics_are_sorted_alphabetically(self, checkpoint_path):
+        # Template uses dictsort, so aggregate metrics appear in key-sorted order.
+        metrics = {"val/loss": 0.2, "train/loss_epoch": 0.1, "epoch": 5}
+        card = generate_model_card(checkpoint_path, "org/my-model", metrics=metrics)
+        epoch_pos = card.index("| epoch |")
+        train_pos = card.index("| train/loss_epoch |")
+        val_pos = card.index("| val/loss |")
+        assert epoch_pos < train_pos < val_pos
+
+    def test_no_description_omits_description_block(self, checkpoint_path):
+        card = generate_model_card(checkpoint_path, "org/my-model", description=None)
+        # Only the header line should follow the frontmatter; no extra paragraph.
+        assert "None" not in card
+
+
+class TestFormatMetricValue:
+    """Tests for _format_metric_value()."""
+
+    def test_float_formatted_to_four_decimal_places(self):
+        assert _format_metric_value(0.123456789) == "0.1235"
+
+    def test_float_zero(self):
+        assert _format_metric_value(0.0) == "0.0000"
+
+    def test_float_negative(self):
+        assert _format_metric_value(-0.5) == "-0.5000"
+
+    def test_integer_returned_as_string(self):
+        assert _format_metric_value(42) == "42"
+
+    def test_integer_zero(self):
+        assert _format_metric_value(0) == "0"
+
+    def test_integer_large(self):
+        assert _format_metric_value(100000) == "100000"
