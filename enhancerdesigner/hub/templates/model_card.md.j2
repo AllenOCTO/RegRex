@@ -14,8 +14,10 @@ tags:
 
 ## Model Details
 
-{% if architecture %}- **Architecture:** {{ architecture }}
-{% endif %}- **Species:** {{ species }}
+{% if architecture %}
+- **Architecture:** {{ architecture }}
+{% endif %}
+- **Species:** {{ species }}
 - **Number of tracks:** {{ target_names | length }}
 - **Framework:** PyTorch Lightning
 - **Checkpoint format:** Lightning .ckpt
