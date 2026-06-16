@@ -95,14 +95,14 @@ print(card)
 # checkpoint if present. Pass `metrics=` explicitly to override.
 
 # %%
-# url = push_to_hub(
-#     CHECKPOINT_PATH,
-#     repo_id=REPO_ID,
-#     private=True,
-#     description="Sequence-to-function model trained on human brain enhancers.",
-#     tags=["brain", "enhancer", "human"],  # alphanumeric only; avoid [, {, &, *, !, leading #
-# )
-# logger.info(f"Model available at: {url}")
+url = push_to_hub(
+    CHECKPOINT_PATH,
+    repo_id=REPO_ID,
+    private=True,
+    description="Sequence-to-function model trained on human brain enhancers.",
+    tags=["brain", "enhancer", "human"],  # alphanumeric only; avoid [, {, &, *, !, leading #
+)
+logger.info(f"Model available at: {url}")
 
 # %% [markdown]
 # ## Push with explicit metrics
@@ -111,21 +111,21 @@ print(card)
 # directly. Keys follow the `train__loss` / `eval__corr__{track}` convention.
 
 # %%
-# metrics = {
-#     "eval__pearson_mean": 0.72,
-#     "eval__pearson_median": 0.68,
-#     "train__loss": 0.034,
-# }
-#
-# url = push_to_hub(
-#     CHECKPOINT_PATH,
-#     repo_id=REPO_ID,
-#     private=True,
-#     description="Sequence-to-function model trained on human brain enhancers.",
-#     tags=["brain", "enhancer", "human"],
-#     metrics=metrics,
-# )
-# logger.info(f"Model available at: {url}")
+metrics = {
+    "eval__pearson_mean": 0.72,
+    "eval__pearson_median": 0.68,
+    "train__loss": 0.034,
+}
+
+url = push_to_hub(
+    CHECKPOINT_PATH,
+    repo_id=REPO_ID,
+    private=True,
+    description="Sequence-to-function model trained on human brain enhancers.",
+    tags=["brain", "enhancer", "human"],
+    metrics=metrics,
+)
+logger.info(f"Model available at: {url}")
 
 # %% [markdown]
 # ## Loading the model back
@@ -133,7 +133,7 @@ print(card)
 # Once pushed, anyone with access can load the model in one line:
 
 # %%
-# from enhancerdesigner.models import load_model
-#
-# model = load_model(REPO_ID)
-# logger.info(f"Loaded model with {len(model.target_names)} tracks, input_length={model.input_length}")
+from enhancerdesigner.models import load_model
+
+model = load_model(REPO_ID)
+logger.info(f"Loaded model with {len(model.target_names)} tracks, input_length={model.input_length}")
