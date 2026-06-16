@@ -4,11 +4,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment, PackageLoader
 
 logger = logging.getLogger(__name__)
-
-_TEMPLATES_DIR = Path(__file__).parent / "templates"
 
 
 def _format_metric_value(value: float | int) -> str:
@@ -85,7 +83,7 @@ def generate_model_card(
         aggregate_metrics, per_track_metrics = classify_metrics(metrics)
 
     env = Environment(
-        loader=FileSystemLoader(_TEMPLATES_DIR),
+        loader=PackageLoader("enhancerdesigner.hub", "templates"),
         trim_blocks=True,
         lstrip_blocks=True,
         keep_trailing_newline=True,
