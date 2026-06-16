@@ -75,8 +75,8 @@ def generate_model_card(
     if architecture:
         all_tags.append(architecture)
 
-    aggregate_metrics: dict[str, float] = {}
-    per_track_metrics: dict[str, float] = {}
+    aggregate_metrics: dict[str, float | int] = {}
+    per_track_metrics: dict[str, float | int] = {}
     if metrics:
         from enhancerdesigner.hub.metrics import classify_metrics
 
