@@ -14,6 +14,7 @@ matplotlib.use("Agg")  # headless backend — must be set before importing pyplo
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from sklearn.metrics import auc, roc_curve
 
 from enhancerdesigner.utils.logger import setup_logger
 
@@ -21,7 +22,7 @@ logger = setup_logger(__name__)
 
 
 def _ordered_labels(per_row: pd.DataFrame) -> list[str]:
-    return sorted(per_row["target_label"].unique().tolist())
+    return sorted(per_row["target_label"].dropna().unique().tolist())
 
 
 def _annotate_hits(per_row: pd.DataFrame) -> pd.DataFrame:
@@ -30,91 +31,58 @@ def _annotate_hits(per_row: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def plot_top1_accuracy(per_row: pd.DataFrame, out: Path) -> None:
-    """Per cell type top-1 accuracy bar plot with overall mean line and per-class n labels."""
-    labels = _ordered_labels(per_row)
-    grouped = per_row.groupby("target_label")
-    acc = [grouped.get_group(label)["hit"].mean() for label in labels]
-    counts = [len(grouped.get_group(label)) for label in labels]
-
-    fig, ax = plt.subplots(figsize=(max(6, 0.4 * len(labels) + 2), 4))
-    bars = ax.bar(labels, acc, color="steelblue")
-    overall = per_row["hit"].mean()
-    ax.axhline(overall, color="black", linestyle="--", linewidth=0.8, label=f"overall = {overall:.2f}")
-    for bar, n in zip(bars, counts, strict=True):
-        ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.01, f"n={n}", ha="center", fontsize=8)
-    ax.set_ylim(0, 1.05)
-    ax.set_ylabel("Top-1 accuracy")
-    ax.set_title("Per cell type top-1 accuracy")
-    ax.tick_params(axis="x", rotation=45)
-    ax.legend(loc="upper right", fontsize=8)
-    fig.tight_layout()
-    fig.savefig(out, dpi=150)
-    plt.close(fig)
-
-
-def plot_gap(per_row: pd.DataFrame, out: Path) -> None:
-    """Per cell type confidence gap (top1 - top2): mean bar + min-gap marker."""
-    labels = _ordered_labels(per_row)
-    grouped = per_row.groupby("target_label")["top1_top2_gap"]
-    mean_gap = [grouped.get_group(label).mean() for label in labels]
-    min_gap = [grouped.get_group(label).min() for label in labels]
-
-    fig, ax = plt.subplots(figsize=(max(6, 0.4 * len(labels) + 2), 4))
-    x = np.arange(len(labels))
-    ax.bar(x, mean_gap, color="darkorange", label="mean gap")
-    ax.scatter(x, min_gap, color="black", marker="v", s=30, zorder=3, label="min gap")
-    ax.set_xticks(x)
-    ax.set_xticklabels(labels, rotation=45, ha="right")
-    ax.set_ylabel("Top1 - Top2 score gap")
-    ax.set_title("Per cell type prediction confidence (gap to runner-up)")
-    ax.legend(fontsize=8)
-    fig.tight_layout()
-    fig.savefig(out, dpi=150)
-    plt.close(fig)
-
-
-def plot_normalized_rank(per_row: pd.DataFrame, out: Path) -> None:
-    """Per cell type mean normalized target rank with std error bars."""
-    labels = _ordered_labels(per_row)
-    grouped = per_row.groupby("target_label")["target_rank_normalized"]
-    mean_rank = np.array([grouped.get_group(label).mean() for label in labels])
-    std_rank = np.array([grouped.get_group(label).std(ddof=0) for label in labels])
-
-    fig, ax = plt.subplots(figsize=(max(6, 0.4 * len(labels) + 2), 4))
-    ax.bar(labels, mean_rank, yerr=std_rank, color="seagreen", capsize=3)
-    ax.set_ylim(0, 1.05)
-    ax.set_ylabel("Normalized target rank  (1 = best)")
-    ax.set_title("Per cell type target-track ranking quality")
-    ax.tick_params(axis="x", rotation=45)
-    fig.tight_layout()
-    fig.savefig(out, dpi=150)
-    plt.close(fig)
+def _both_classes(y: np.ndarray) -> bool:
+    return y.size > 0 and y.min() == 0 and y.max() == 1
 
 
 def plot_confusion(per_row: pd.DataFrame, out: Path) -> None:
-    """Row-normalized confusion heatmap: target label vs predicted top-1 track."""
-    targets = sorted(per_row["target_label"].unique().tolist())
-    preds = sorted(per_row["predicted_top1_track"].unique().tolist())
-    matrix = pd.crosstab(per_row["target_label"], per_row["predicted_top1_track"]).reindex(
-        index=targets, columns=preds, fill_value=0
-    )
-    row_sums = matrix.sum(axis=1).replace(0, 1)
-    normalized = matrix.div(row_sums, axis=0)
+    """Row-normalized confusion heatmap: target label vs predicted target label.
 
-    fig, ax = plt.subplots(figsize=(max(6, 0.4 * len(preds) + 2), max(4, 0.4 * len(targets) + 2)))
-    im = ax.imshow(normalized.values, cmap="Blues", vmin=0, vmax=1, aspect="auto")
-    ax.set_xticks(np.arange(len(preds)))
-    ax.set_xticklabels(preds, rotation=45, ha="right")
-    ax.set_yticks(np.arange(len(targets)))
-    ax.set_yticklabels(targets)
-    ax.set_xlabel("Predicted top-1 track")
+    Both axes use the set of target labels in sorted order. The predicted top-1
+    track is mapped to its target label via ``predicted_top1_target_label``
+    (populated in :mod:`enhancerdesigner.evaluation.validated_enhancers`); a
+    track outside the target_to_track mapping falls back to the track name.
+    """
+    predicted_col = (
+        "predicted_top1_target_label"
+        if "predicted_top1_target_label" in per_row.columns
+        else "predicted_top1_track"
+    )
+    labels = sorted(
+        set(per_row["target_label"].dropna().unique())
+        | set(per_row[predicted_col].dropna().unique())
+    )
+    matrix = pd.crosstab(per_row["target_label"], per_row[predicted_col]).reindex(
+        index=labels, columns=labels, fill_value=0
+    )
+    row_sums = matrix.sum(axis=1)
+    col_sums = matrix.sum(axis=0)
+    normalized = matrix.div(row_sums.replace(0, 1), axis=0)
+
+    data = normalized.values.astype(float)
+    mask = np.zeros_like(data, dtype=bool)
+    mask[(row_sums == 0).to_numpy(), :] = True
+    mask[:, (col_sums == 0).to_numpy()] = True
+    masked = np.ma.array(data, mask=mask)
+
+    cmap = plt.get_cmap("Blues").copy()
+    cmap.set_bad(color="lightgrey")
+
+    fig, ax = plt.subplots(figsize=(max(6, 0.4 * len(labels) + 2), max(4, 0.4 * len(labels) + 2)))
+    im = ax.imshow(masked, cmap=cmap, vmin=0, vmax=1, aspect="auto")
+    ax.set_xticks(np.arange(len(labels)))
+    ax.set_xticklabels(labels, rotation=45, ha="right")
+    ax.set_yticks(np.arange(len(labels)))
+    ax.set_yticklabels(labels)
+    ax.set_xlabel("Predicted cell type")
     ax.set_ylabel("Target cell type")
-    ax.set_title("Confusion (row-normalized): target label → predicted track")
+    ax.set_title("Confusion (row-normalized): target → predicted cell type")
     fig.colorbar(im, ax=ax, fraction=0.04, pad=0.02, label="row fraction")
-    for i in range(len(targets)):
-        for j in range(len(preds)):
-            value = normalized.values[i, j]
+    for i in range(len(labels)):
+        for j in range(len(labels)):
+            if mask[i, j]:
+                continue
+            value = data[i, j]
             if value > 0.05:
                 ax.text(
                     j,
@@ -125,35 +93,142 @@ def plot_confusion(per_row: pd.DataFrame, out: Path) -> None:
                     color="white" if value > 0.5 else "black",
                     fontsize=7,
                 )
+    for k in range(len(labels)):
+        ax.add_patch(
+            plt.Rectangle((k - 0.5, k - 0.5), 1, 1, fill=False, edgecolor="black", linewidth=1.2)
+        )
+    ax.set_xlim(-0.5, len(labels) - 0.5)
+    ax.set_ylim(len(labels) - 0.5, -0.5)
     fig.tight_layout()
     fig.savefig(out, dpi=150)
     plt.close(fig)
 
 
-def plot_gap_vs_correctness(per_row: pd.DataFrame, out: Path) -> None:
-    """Boxplot of confidence gap split by hit / miss."""
-    fig, ax = plt.subplots(figsize=(5, 4))
-    data = [
-        per_row.loc[per_row["hit"], "top1_top2_gap"].values,
-        per_row.loc[~per_row["hit"], "top1_top2_gap"].values,
-    ]
-    ax.boxplot(
-        data, tick_labels=[f"hit (n={len(data[0])})", f"miss (n={len(data[1])})"], showfliers=False
-    )
-    ax.set_ylabel("Top1 - Top2 score gap")
-    ax.set_title("Prediction confidence vs correctness")
+def plot_roc_overall(per_row_full: pd.DataFrame, out: Path) -> None:
+    """Overall ROC of best_target_score vs is_positive."""
+    scores = per_row_full["best_target_score"].to_numpy(dtype=float)
+    is_pos = per_row_full["is_positive"].to_numpy(dtype=bool).astype(int)
+    if not _both_classes(is_pos):
+        logger.warning("Skipping roc_overall: only one class present in is_positive")
+        return
+    fpr, tpr, _ = roc_curve(is_pos, scores)
+    roc_auc = auc(fpr, tpr)
+
+    fig, ax = plt.subplots(figsize=(5, 5))
+    ax.plot(fpr, tpr, color="purple", linewidth=2.0, label=f"AUC = {roc_auc:.3f}")
+    ax.plot([0, 1], [0, 1], color="gray", linestyle="--", linewidth=0.8)
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1.001)
+    ax.set_xlabel("False positive rate")
+    ax.set_ylabel("True positive rate")
+    n_pos = int(is_pos.sum())
+    n_neg = int(len(is_pos) - n_pos)
+    ax.set_title(f"Overall ROC (n+={n_pos}, n-={n_neg})")
+    ax.legend(loc="lower right")
+    ax.set_aspect("equal")
+    fig.tight_layout()
+    fig.savefig(out, dpi=150)
+    plt.close(fig)
+
+
+def plot_roc_per_celltype(per_row_full: pd.DataFrame, out: Path) -> None:
+    """Per cell type ROC curves of best_target_score vs is_positive, with overall."""
+    labels = _ordered_labels(per_row_full)
+    scores = per_row_full["best_target_score"].to_numpy(dtype=float)
+    is_pos = per_row_full["is_positive"].to_numpy(dtype=bool).astype(int)
+    target_label = per_row_full["target_label"].to_numpy(dtype=object)
+
+    cmap = plt.get_cmap("tab20")
+    fig, ax = plt.subplots(figsize=(7, 7))
+    plotted = 0
+    for i, label in enumerate(labels):
+        mask = target_label == label
+        y = is_pos[mask]
+        s = scores[mask]
+        if not _both_classes(y):
+            continue
+        fpr, tpr, _ = roc_curve(y, s)
+        roc_auc = auc(fpr, tpr)
+        ax.plot(
+            fpr, tpr, color=cmap(i % 20), linewidth=1.2, alpha=0.85,
+            label=f"{label} (AUC={roc_auc:.2f}, n={int(mask.sum())})",
+        )
+        plotted += 1
+
+    if _both_classes(is_pos):
+        fpr, tpr, _ = roc_curve(is_pos, scores)
+        roc_auc = auc(fpr, tpr)
+        ax.plot(fpr, tpr, color="black", linewidth=2.2,
+                label=f"overall (AUC={roc_auc:.2f}, n={len(is_pos)})")
+
+    ax.plot([0, 1], [0, 1], color="gray", linestyle="--", linewidth=0.8)
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1.001)
+    ax.set_xlabel("False positive rate")
+    ax.set_ylabel("True positive rate")
+    ax.set_title(f"ROC per cell type (best_target_score vs is_positive)\n{plotted} cell types with both classes")
+    ax.legend(loc="lower right", fontsize=7, ncol=2)
+    ax.set_aspect("equal")
+    fig.tight_layout()
+    fig.savefig(out, dpi=150)
+    plt.close(fig)
+
+
+def plot_min_gap_per_celltype(per_row_positives: pd.DataFrame, out: Path) -> None:
+    """Violin plot of top1-top2 score gap per cell type (positives only).
+
+    The gap is the margin by which the predicted top track exceeds the runner-up.
+    Restricted to true-positive enhancers so the values reflect prediction
+    confidence on correctly-targetable inputs.
+    """
+    labels = _ordered_labels(per_row_positives)
+    grouped = per_row_positives.groupby("target_label")["top1_top2_gap"]
+    data: list[np.ndarray] = []
+    kept_labels: list[str] = []
+    counts: list[int] = []
+    for label in labels:
+        values = grouped.get_group(label).to_numpy(dtype=float) if label in grouped.groups else np.empty(0)
+        if values.size == 0:
+            continue
+        data.append(values)
+        kept_labels.append(label)
+        counts.append(int(values.size))
+
+    if not data:
+        logger.warning("Skipping min_gap_per_celltype: no positive rows")
+        return
+
+    fig, ax = plt.subplots(figsize=(max(6, 0.5 * len(kept_labels) + 2), 4.5))
+    positions = np.arange(len(kept_labels)) + 1
+    parts = ax.violinplot(data, positions=positions, showmeans=False, showmedians=True, showextrema=True)
+    for body in parts["bodies"]:
+        body.set_facecolor("darkorange")
+        body.set_edgecolor("black")
+        body.set_alpha(0.6)
+    rng = np.random.default_rng(0)
+    for pos, values in zip(positions, data, strict=True):
+        jitter = rng.uniform(-0.15, 0.15, size=values.size)
+        ax.scatter(pos + jitter, values, color="black", s=8, alpha=0.5, zorder=3, linewidths=0)
+    ax.set_xticks(positions)
+    ax.set_xticklabels([f"{label}\n(n={n})" for label, n in zip(kept_labels, counts, strict=True)],
+                       rotation=45, ha="right")
+    ax.axhline(0, color="gray", linestyle=":", linewidth=0.6)
+    ax.set_ylabel("min-gap")
+    ax.set_title("Per cell type prediction-confidence gap (positives only)")
     fig.tight_layout()
     fig.savefig(out, dpi=150)
     plt.close(fig)
 
 
 def plot_validated_enhancer_results(per_row: pd.DataFrame, output_dir: Path) -> list[Path]:
-    """Generate the standard set of validated-enhancer plots from a per-row table.
+    """Generate validated-enhancer plots: confusion, ROC overall/per-cell-type, and min-gap violin.
+
+    The confusion and min-gap plots are restricted to true-positive rows when
+    ``is_positive`` is available. ROC plots use the full per-row table because
+    AUROC requires both classes.
 
     Args:
-        per_row: DataFrame produced by ``run_validated_enhancer_eval`` (per-row results).
-            Must contain columns ``target_label``, ``predicted_top1_track``, ``target_tracks``,
-            ``top1_top2_gap``, ``target_rank_normalized``.
+        per_row: DataFrame produced by ``run_validated_enhancer_eval``.
         output_dir: Directory where PNGs are written; created if missing.
 
     Returns:
@@ -165,18 +240,34 @@ def plot_validated_enhancer_results(per_row: pd.DataFrame, output_dir: Path) -> 
         logger.warning("Skipping validated-enhancer plots: per-row table is empty")
         return []
 
-    df = _annotate_hits(per_row)
-    paths = {
-        "per_celltype_top1_accuracy.png": plot_top1_accuracy,
-        "per_celltype_gap.png": plot_gap,
-        "per_celltype_normalized_rank.png": plot_normalized_rank,
-        "confusion_target_vs_predicted.png": plot_confusion,
-        "gap_vs_correctness.png": plot_gap_vs_correctness,
-    }
+    has_class_labels = "is_positive" in per_row.columns and "enhancer_class" in per_row.columns
+    full = _annotate_hits(per_row)
+    positives = full[full["is_positive"]] if has_class_labels else full
+
     written: list[Path] = []
-    for name, fn in paths.items():
-        out_path = output_dir / name
-        fn(df, out_path)
-        written.append(out_path)
+
+    if not positives.empty:
+        confusion_path = output_dir / "confusion_target_vs_predicted.png"
+        plot_confusion(positives, confusion_path)
+        written.append(confusion_path)
+
+        min_gap_path = output_dir / "min_gap_per_celltype.png"
+        plot_min_gap_per_celltype(positives, min_gap_path)
+        if min_gap_path.exists():
+            written.append(min_gap_path)
+    else:
+        logger.warning("No positive rows available; skipping confusion and min-gap plots")
+
+    if has_class_labels:
+        roc_overall_path = output_dir / "roc_overall.png"
+        plot_roc_overall(full, roc_overall_path)
+        if roc_overall_path.exists():
+            written.append(roc_overall_path)
+
+        roc_per_celltype_path = output_dir / "roc_per_celltype.png"
+        plot_roc_per_celltype(full, roc_per_celltype_path)
+        if roc_per_celltype_path.exists():
+            written.append(roc_per_celltype_path)
+
     logger.info("Wrote %d validated-enhancer plots to %s", len(written), output_dir)
     return written

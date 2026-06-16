@@ -12,10 +12,6 @@ from enhancerdesigner.evaluation.prepare_validated_enhancer_eval import (
     prepare_validated_enhancer_eval,
 )
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 
 def _write_csv(tmp_path: Path, rows: list[dict]) -> Path:
     path = tmp_path / "enhancers.csv"
@@ -23,39 +19,59 @@ def _write_csv(tmp_path: Path, rows: list[dict]) -> Path:
     return path
 
 
-def _write_fasta(tmp_path: Path, name: str, sequences: dict[str, str]) -> Path:
-    """Write a minimal FASTA file and return its path."""
+def _make_fasta(tmp_path: Path, name: str = "genome") -> Path:
+    """Touch a placeholder FASTA file (path only; contents not parsed here)."""
     path = tmp_path / f"{name}.fa"
-    lines: list[str] = []
-    for chrom, seq in sequences.items():
-        lines.append(f">{chrom}")
-        lines.append(seq)
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text(">chr1\nACGT\n")
     return path
 
 
-# ---------------------------------------------------------------------------
-# Stub-only mode
-# ---------------------------------------------------------------------------
+@pytest.fixture()
+def fasta(tmp_path: Path) -> Path:
+    return _make_fasta(tmp_path, "hg38")
 
 
-class TestManifestMode:
-    def test_manifest_labels_sorted_alphabetically(self, tmp_path: Path) -> None:
+@pytest.fixture(autouse=True)
+def _isolate_default_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Redirect the default manifest output into ``tmp_path`` so unit tests do
+    not write into the real ``conf/eval/`` directory.
+
+    Tests that explicitly verify the default location (or pass ``output_yaml``
+    themselves) are unaffected because the wrapper only kicks in when
+    ``output_yaml`` is ``None``.
+    """
+    import importlib
+
+    mod = importlib.import_module("enhancerdesigner.evaluation.prepare_validated_enhancer_eval")
+
+    original = mod.prepare_validated_enhancer_eval
+
+    def wrapper(*args, output_yaml=None, **kwargs):
+        if output_yaml is None:
+            output_yaml = tmp_path / "default.manifest.yaml"
+        return original(*args, output_yaml=output_yaml, **kwargs)
+
+    import tests.evaluation.test_prepare_validated_enhancer_eval as test_mod
+
+    monkeypatch.setattr(test_mod, "prepare_validated_enhancer_eval", wrapper)
+
+
+class TestManifestGeneration:
+    def test_labels_sorted_alphabetically(self, tmp_path: Path, fasta: Path) -> None:
         csv = _write_csv(
             tmp_path,
             [
-                {"Enhancer ID": "e1", "Primary TCP": "Sst", "Species": "hg38"},
-                {"Enhancer ID": "e2", "Primary TCP": "Pvalb", "Species": "hg38"},
-                {"Enhancer ID": "e3", "Primary TCP": "Lamp5", "Species": "mm10"},
+                {"Enhancer ID": "e1", "Primary TCP": "Sst"},
+                {"Enhancer ID": "e2", "Primary TCP": "Pvalb"},
+                {"Enhancer ID": "e3", "Primary TCP": "Lamp5"},
             ],
         )
-        manifest, table = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP")
+        manifest = prepare_validated_enhancer_eval(
+            csv_path=csv,
+            target_column="Primary TCP",
+            fasta_map={"_default": fasta},
+        )
 
-        assert table is None
-        assert "manifest:" in manifest
-        assert "entry_type: validated_enhancer_eval" in manifest
-        assert "target_to_track:" in manifest
-        # Labels should be alphabetically sorted in manifest
         track_lines = [
             line.strip()
             for line in manifest.splitlines()
@@ -63,76 +79,109 @@ class TestManifestMode:
         ]
         assert track_lines == ["Lamp5: null", "Pvalb: null", "Sst: null"]
 
-    def test_manifest_file_written_alongside_csv(self, tmp_path: Path) -> None:
-        csv = _write_csv(
-            tmp_path,
-            [{"Primary TCP": "Sst"}, {"Primary TCP": "Pvalb"}],
+    def test_default_output_path_is_conf_eval(self, tmp_path: Path, fasta: Path) -> None:
+        import importlib
+
+        ppe_module = importlib.import_module("enhancerdesigner.evaluation.prepare_validated_enhancer_eval")
+
+        csv = _write_csv(tmp_path, [{"Primary TCP": "Sst"}])
+        manifest = ppe_module.prepare_validated_enhancer_eval(
+            csv_path=csv,
+            target_column="Primary TCP",
+            fasta_map={"_default": fasta},
         )
-        manifest, _ = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP")
 
-        yaml_path = tmp_path / "enhancers.manifest.yaml"
-        assert yaml_path.exists()
-        content = yaml_path.read_text()
-        assert content.strip() == manifest.strip()
+        repo_root = Path(__file__).resolve().parents[2]
+        yaml_path = repo_root / "conf" / "eval" / "enhancers.manifest.yaml"
+        try:
+            assert yaml_path.exists()
+            assert yaml_path.read_text().strip() == manifest.strip()
+        finally:
+            yaml_path.unlink(missing_ok=True)
 
-    def test_manifest_file_custom_path(self, tmp_path: Path) -> None:
+    def test_custom_output_path(self, tmp_path: Path, fasta: Path) -> None:
         csv = _write_csv(tmp_path, [{"Primary TCP": "L5_ET"}])
         out_yaml = tmp_path / "custom" / "mapping.yaml"
-        manifest, _ = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP", output_yaml=out_yaml)
+        manifest = prepare_validated_enhancer_eval(
+            csv_path=csv,
+            target_column="Primary TCP",
+            fasta_map={"_default": fasta},
+            output_yaml=out_yaml,
+        )
 
         assert out_yaml.exists()
         assert out_yaml.read_text().strip() == manifest.strip()
 
-    def test_manifest_contains_full_structure(self, tmp_path: Path) -> None:
+    def test_manifest_contains_full_structure(self, tmp_path: Path, fasta: Path) -> None:
         csv = _write_csv(tmp_path, [{"Primary TCP": "L5_ET"}, {"Primary TCP": "L6_IT"}])
-        manifest, _ = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP")
+        manifest = prepare_validated_enhancer_eval(
+            csv_path=csv,
+            target_column="Primary TCP",
+            fasta_map={"_default": fasta},
+        )
 
         assert "manifest:" in manifest
         assert "entries:" in manifest
         assert "entry_type: validated_enhancer_eval" in manifest
-        assert "enhancer_table:" in manifest
+        assert f"enhancer_table: {csv}" in manifest
+        assert "coord_column: Coordinates" in manifest
+        assert "species_column: Species" in manifest
         assert "target_column: Primary TCP" in manifest
-        assert "batch_size: 16" in manifest
-        assert "topk: 5" in manifest
-        assert "metrics:" in manifest
-        assert "validated_enhancer_top1_accuracy" in manifest
+        assert "fasta:" in manifest
+        assert f"_default: {fasta}" in manifest
         assert "L5_ET: null" in manifest
         assert "L6_IT: null" in manifest
+        assert "validated_enhancer_top1_accuracy" in manifest
 
-    def test_manifest_ignores_na_labels(self, tmp_path: Path) -> None:
+    def test_multi_assembly_fasta(self, tmp_path: Path) -> None:
+        hg38 = _make_fasta(tmp_path, "hg38")
+        mm10 = _make_fasta(tmp_path, "mm10")
         csv = _write_csv(
             tmp_path,
             [
-                {"Primary TCP": "Sst", "Species": "hg38"},
-                {"Primary TCP": None, "Species": "mm10"},
+                {"Enhancer ID": "e1", "Primary TCP": "Sst", "Species": "hg38"},
+                {"Enhancer ID": "e2", "Primary TCP": "Pvalb", "Species": "mm10"},
             ],
         )
-        manifest, _ = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP")
+        manifest = prepare_validated_enhancer_eval(
+            csv_path=csv,
+            target_column="Primary TCP",
+            fasta_map={"hg38": hg38, "mm10": mm10},
+        )
+
+        assert f"hg38: {hg38}" in manifest
+        assert f"mm10: {mm10}" in manifest
+
+    def test_ignores_na_labels(self, tmp_path: Path, fasta: Path) -> None:
+        csv = _write_csv(
+            tmp_path,
+            [{"Primary TCP": "Sst"}, {"Primary TCP": None}],
+        )
+        manifest = prepare_validated_enhancer_eval(
+            csv_path=csv,
+            target_column="Primary TCP",
+            fasta_map={"_default": fasta},
+        )
 
         assert "Sst: null" in manifest
         assert "nan" not in manifest
 
-    def test_manifest_deduplicates_labels(self, tmp_path: Path) -> None:
+    def test_deduplicates_labels(self, tmp_path: Path, fasta: Path) -> None:
         csv = _write_csv(
             tmp_path,
-            [
-                {"Primary TCP": "Sst"},
-                {"Primary TCP": "Sst"},
-                {"Primary TCP": "Pvalb"},
-            ],
+            [{"Primary TCP": "Sst"}, {"Primary TCP": "Sst"}, {"Primary TCP": "Pvalb"}],
         )
-        manifest, _ = prepare_validated_enhancer_eval(csv_path=csv, target_column="Primary TCP")
+        manifest = prepare_validated_enhancer_eval(
+            csv_path=csv,
+            target_column="Primary TCP",
+            fasta_map={"_default": fasta},
+        )
 
         assert manifest.count("Sst: null") == 1
 
 
-# ---------------------------------------------------------------------------
-# Species filter
-# ---------------------------------------------------------------------------
-
-
 class TestSpeciesFilter:
-    def test_filter_restricts_labels(self, tmp_path: Path) -> None:
+    def test_filter_restricts_labels(self, tmp_path: Path, fasta: Path) -> None:
         csv = _write_csv(
             tmp_path,
             [
@@ -140,170 +189,80 @@ class TestSpeciesFilter:
                 {"Enhancer ID": "e2", "Primary TCP": "L6_IT", "Species": "mm10"},
             ],
         )
-        manifest, _ = prepare_validated_enhancer_eval(
+        manifest = prepare_validated_enhancer_eval(
             csv_path=csv,
             target_column="Primary TCP",
+            fasta_map={"_default": fasta},
             species_filter=["hg38"],
         )
 
         assert "L5_ET" in manifest
         assert "L6_IT" not in manifest
+        assert "species_filter:" in manifest
+        assert "- hg38" in manifest
 
-    def test_filter_no_match_returns_empty_target_to_track(self, tmp_path: Path) -> None:
+    def test_filter_no_match_returns_empty_target_to_track(self, tmp_path: Path, fasta: Path) -> None:
         csv = _write_csv(
             tmp_path,
             [{"Primary TCP": "L5_ET", "Species": "hg38"}],
         )
-        manifest, _ = prepare_validated_enhancer_eval(
+        manifest = prepare_validated_enhancer_eval(
             csv_path=csv,
             target_column="Primary TCP",
+            fasta_map={"_default": fasta},
             species_filter=["mm10"],
         )
 
-        # No labels remain — target_to_track has no entries below it
         assert "target_to_track:" in manifest
         assert "L5_ET" not in manifest
 
 
-# ---------------------------------------------------------------------------
-# FASTA-based sequence derivation
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture()
-def hg38_fasta(tmp_path: Path) -> Path:
-    return _write_fasta(tmp_path, "hg38", {"chr1": "ACGTACGTACGTACGTACGT"})
-
-
-@pytest.fixture()
-def mm10_fasta(tmp_path: Path) -> Path:
-    return _write_fasta(tmp_path, "mm10", {"chr2": "TTTTGGGGCCCCAAAAGGGG"})
-
-
-class TestFastaSequenceDerivation:
-    def test_sequences_fetched_correctly(self, tmp_path: Path, hg38_fasta: Path) -> None:
-        csv = _write_csv(
-            tmp_path,
-            [
-                {"Enhancer ID": "e1", "Species": "hg38", "Coordinates": "chr1:0-10", "Primary TCP": "L5_ET"},
-            ],
-        )
-        stub, out_df = prepare_validated_enhancer_eval(
-            csv_path=csv,
-            target_column="Primary TCP",
-            fasta_map={"hg38": hg38_fasta},
-            output_table=tmp_path / "out.parquet",
-        )
-
-        assert out_df is not None
-        assert "enhancer_sequence" in out_df.columns
-        assert out_df["enhancer_sequence"].iloc[0] == "ACGTACGTAC"
-
-    def test_multi_species_fasta(self, tmp_path: Path, hg38_fasta: Path, mm10_fasta: Path) -> None:
-        csv = _write_csv(
-            tmp_path,
-            [
-                {"Enhancer ID": "e1", "Species": "hg38", "Coordinates": "chr1:0-4", "Primary TCP": "L5_ET"},
-                {"Enhancer ID": "e2", "Species": "mm10", "Coordinates": "chr2:0-4", "Primary TCP": "L6_IT"},
-            ],
-        )
-        _, out_df = prepare_validated_enhancer_eval(
-            csv_path=csv,
-            target_column="Primary TCP",
-            fasta_map={"hg38": hg38_fasta, "mm10": mm10_fasta},
-            output_table=tmp_path / "out.parquet",
-        )
-
-        assert out_df is not None
-        seqs = out_df.set_index("Enhancer ID")["enhancer_sequence"]
-        assert seqs["e1"] == "ACGT"
-        assert seqs["e2"] == "TTTT"
-
-    def test_output_table_written_to_disk(self, tmp_path: Path, hg38_fasta: Path) -> None:
-        csv = _write_csv(
-            tmp_path,
-            [{"Enhancer ID": "e1", "Species": "hg38", "Coordinates": "chr1:0-4", "Primary TCP": "L5_ET"}],
-        )
-        out_path = tmp_path / "result.parquet"
-        prepare_validated_enhancer_eval(
-            csv_path=csv,
-            target_column="Primary TCP",
-            fasta_map={"hg38": hg38_fasta},
-            output_table=out_path,
-        )
-
-        assert out_path.exists()
-        loaded = pd.read_parquet(out_path)
-        assert "enhancer_sequence" in loaded.columns
-
-    def test_default_output_path_alongside_csv(self, tmp_path: Path, hg38_fasta: Path) -> None:
-        csv = _write_csv(
-            tmp_path,
-            [{"Enhancer ID": "e1", "Species": "hg38", "Coordinates": "chr1:0-4", "Primary TCP": "L5_ET"}],
-        )
-        prepare_validated_enhancer_eval(
-            csv_path=csv,
-            target_column="Primary TCP",
-            fasta_map={"hg38": hg38_fasta},
-        )
-
-        expected = tmp_path / "enhancers.with_seq.parquet"
-        assert expected.exists()
-
-    def test_manifest_also_produced_in_derived_table_mode(self, tmp_path: Path, hg38_fasta: Path) -> None:
-        csv = _write_csv(
-            tmp_path,
-            [{"Enhancer ID": "e1", "Species": "hg38", "Coordinates": "chr1:0-4", "Primary TCP": "L5_ET"}],
-        )
-        manifest, out_df = prepare_validated_enhancer_eval(
-            csv_path=csv,
-            target_column="Primary TCP",
-            fasta_map={"hg38": hg38_fasta},
-            output_table=tmp_path / "out.parquet",
-        )
-
-        assert out_df is not None
-        assert "manifest:" in manifest
-        assert "target_to_track:" in manifest
-        assert "L5_ET" in manifest
-
-    def test_missing_species_in_fasta_map_raises(self, tmp_path: Path, hg38_fasta: Path) -> None:
-        csv = _write_csv(
-            tmp_path,
-            [
-                {"Enhancer ID": "e1", "Species": "hg38", "Coordinates": "chr1:0-4", "Primary TCP": "L5_ET"},
-                {"Enhancer ID": "e2", "Species": "mm10", "Coordinates": "chr2:0-4", "Primary TCP": "L6_IT"},
-            ],
-        )
-        with pytest.raises(ValueError, match="mm10"):
+class TestFastaMapValidation:
+    def test_empty_fasta_map_raises(self, tmp_path: Path) -> None:
+        csv = _write_csv(tmp_path, [{"Primary TCP": "Sst"}])
+        with pytest.raises(ValueError, match="fasta_map"):
             prepare_validated_enhancer_eval(
                 csv_path=csv,
                 target_column="Primary TCP",
-                fasta_map={"hg38": hg38_fasta},
-                output_table=tmp_path / "out.parquet",
+                fasta_map={},
+                output_yaml=tmp_path / "out.yaml",
             )
 
-    def test_csv_output_format(self, tmp_path: Path, hg38_fasta: Path) -> None:
+
+class TestSequenceColumn:
+    def test_sequence_column_written_into_manifest(self, tmp_path: Path) -> None:
         csv = _write_csv(
             tmp_path,
-            [{"Enhancer ID": "e1", "Species": "hg38", "Coordinates": "chr1:0-4", "Primary TCP": "L5_ET"}],
+            [{"Enhancer ID": "e1", "Primary TCP": "Sst", "Sequence": "ACGT"}],
         )
-        out_path = tmp_path / "result.csv"
-        prepare_validated_enhancer_eval(
+        manifest = prepare_validated_enhancer_eval(
             csv_path=csv,
             target_column="Primary TCP",
-            fasta_map={"hg38": hg38_fasta},
-            output_table=out_path,
+            sequence_column="Sequence",
+            output_yaml=tmp_path / "out.yaml",
         )
 
-        assert out_path.exists()
-        loaded = pd.read_csv(out_path)
-        assert "enhancer_sequence" in loaded.columns
+        assert "sequence_column: Sequence" in manifest
+        assert "fasta:" not in manifest
 
+    def test_sequence_column_missing_in_csv_raises(self, tmp_path: Path) -> None:
+        csv = _write_csv(tmp_path, [{"Primary TCP": "Sst"}])
+        with pytest.raises(ValueError, match="sequence_column 'Sequence' not found"):
+            prepare_validated_enhancer_eval(
+                csv_path=csv,
+                target_column="Primary TCP",
+                sequence_column="Sequence",
+                output_yaml=tmp_path / "out.yaml",
+            )
 
-# ---------------------------------------------------------------------------
-# _parse_fasta_arg helper
-# ---------------------------------------------------------------------------
+    def test_neither_fasta_nor_sequence_column_raises(self, tmp_path: Path) -> None:
+        csv = _write_csv(tmp_path, [{"Primary TCP": "Sst"}])
+        with pytest.raises(ValueError, match="either"):
+            prepare_validated_enhancer_eval(
+                csv_path=csv,
+                target_column="Primary TCP",
+                output_yaml=tmp_path / "out.yaml",
+            )
 
 
 class TestParseFastaArg:

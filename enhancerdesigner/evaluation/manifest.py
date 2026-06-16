@@ -144,12 +144,27 @@ class EvalManifest:
 class ValidatedEnhancerEntry:
     """Manifest entry for validated natural enhancer evaluation.
 
+    Sequences come from one of two sources:
+
+    1. If ``sequence_column`` is set and present in the table, the column is
+       read directly. Each sequence must equal ``model.input_length`` in
+       length; rows that do not match are reported in the skipped table.
+    2. Otherwise sequences are fetched from genome FASTA(s) using coordinates
+       in the enhancer table.
+
     Args:
         entry_type: Must be ``"validated_enhancer_eval"``.
         model: Model name from the model zoo.
         metrics: Metric names to compute.
         enhancer_table: Path to a ``.csv`` or ``.parquet`` file with enhancer data.
-        sequence_column: Column containing tested DNA sequences.
+        sequence_column: Optional column containing pre-extracted DNA sequence
+            strings. When set, ``fasta`` is not required.
+        fasta: Mapping from species/assembly name to FASTA path. Use the
+            single key ``"_default"`` for single-assembly tables
+            (``species_column`` is ignored in that case).
+        coord_column: Column containing ``chr:start-end`` coordinates.
+        species_column: Column naming the assembly per row (used when
+            ``fasta`` contains multiple assemblies).
         enhancer_id_column: Column containing unique enhancer identifiers.
         target_column: Column containing cell-type / target labels.
         target_to_track: Mapping from target label to a model track name, a list
@@ -159,13 +174,25 @@ class ValidatedEnhancerEntry:
         species: Species key for multi-species models (passed to ``forward_onehot``).
         batch_size: Batch size for inference.
         topk: ``k`` for top-k accuracy metric.
+        class_column: Optional column containing experimental hit-class labels
+            (e.g., ``On_Target_strong`` / ``Off_Target_weak`` / ``No_Labeling_none``).
+            When set, rows whose value starts with any prefix in
+            ``positive_class_prefixes`` are treated as true positives for AUROC;
+            ranking/accuracy plots restrict to those rows.
+        positive_class_prefixes: Prefixes that identify positive (true target hit)
+            rows in ``class_column``. A row is positive iff its class value starts
+            with any of these prefixes. Defaults to ``["On_Target"]``. May be
+            specified in YAML as a single string or a list.
     """
 
     entry_type: str
     model: str
+    fasta: dict[str, str] = field(default_factory=dict)
+    sequence_column: str | None = None
     metrics: list[str] = field(default_factory=list)
     enhancer_table: Path = field(default_factory=lambda: Path(""))
-    sequence_column: str = "enhancer_sequence"
+    coord_column: str = "Coordinates"
+    species_column: str = "Species"
     enhancer_id_column: str = "Enhancer ID"
     target_column: str = "Primary TCP"
     target_to_track: dict[str, list[str]] = field(default_factory=dict)
@@ -173,6 +200,8 @@ class ValidatedEnhancerEntry:
     species: str | None = None
     batch_size: int = 16
     topk: int = 5
+    class_column: str | None = None
+    positive_class_prefixes: list[str] = field(default_factory=lambda: ["On_Target"])
 
 
 def load_table(table_path: Path) -> pd.DataFrame:
@@ -229,19 +258,47 @@ def validate_validated_enhancer_entry(entry: ValidatedEnhancerEntry, model: Base
     """Validate table/mapping consistency for a validated-enhancer entry."""
     table = load_table(entry.enhancer_table)
 
-    required_columns = [entry.sequence_column, entry.enhancer_id_column, entry.target_column]
+    required_columns = [entry.enhancer_id_column, entry.target_column]
+    if entry.sequence_column is None:
+        required_columns.append(entry.coord_column)
+    else:
+        required_columns.append(entry.sequence_column)
     missing_columns = [column for column in required_columns if column not in table.columns]
     if missing_columns:
         msg = f"Missing required columns in enhancer_table {entry.enhancer_table}: {missing_columns}"
         logger.error(msg)
         raise ValueError(msg)
 
-    if entry.species_filter is not None:
-        if "Species" not in table.columns:
-            msg = "species_filter is set but enhancer_table has no 'Species' column."
+    if entry.sequence_column is None:
+        if not entry.fasta:
+            msg = (
+                "validated_enhancer_eval entry must declare either 'sequence_column' "
+                "or at least one fasta path under 'fasta'."
+            )
             logger.error(msg)
             raise ValueError(msg)
-        table = table[table["Species"].isin(entry.species_filter)].copy()
+
+        missing_fastas = [path for path in entry.fasta.values() if not Path(path).exists()]
+        if missing_fastas:
+            msg = f"FASTA paths declared in entry.fasta do not exist: {missing_fastas}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        multi_assembly = not (len(entry.fasta) == 1 and "_default" in entry.fasta)
+        if multi_assembly and entry.species_column not in table.columns:
+            msg = (
+                f"fasta has multiple assemblies but species_column '{entry.species_column}' "
+                f"is missing from {entry.enhancer_table}"
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+    if entry.species_filter is not None:
+        if entry.species_column not in table.columns:
+            msg = f"species_filter is set but enhancer_table has no '{entry.species_column}' column."
+            logger.error(msg)
+            raise ValueError(msg)
+        table = table[table[entry.species_column].isin(entry.species_filter)].copy()
 
     unique_targets = set(table[entry.target_column].dropna().astype(str).unique().tolist())
     mapping_keys = set(entry.target_to_track.keys())
@@ -265,6 +322,39 @@ def validate_validated_enhancer_entry(entry: ValidatedEnhancerEntry, model: Base
         msg = f"target_to_track contains track names not in model.target_names: {unknown_tracks}"
         logger.error(msg)
         raise ValueError(msg)
+
+    if entry.class_column is not None and entry.class_column not in table.columns:
+        msg = f"class_column '{entry.class_column}' not found in enhancer_table {entry.enhancer_table}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+
+def _normalize_positive_class_prefixes(raw: Mapping[str, object]) -> list[str]:
+    """Accept either a single string or a list for ``positive_class_prefixes``.
+
+    Also accepts the legacy singular key ``positive_class_prefix`` (string) for
+    backwards compatibility with older manifest files.
+    """
+    if "positive_class_prefixes" in raw:
+        value = raw["positive_class_prefixes"]
+    elif "positive_class_prefix" in raw:
+        value = raw["positive_class_prefix"]
+    else:
+        return ["On_Target"]
+    if value is None:
+        return ["On_Target"]
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, (list, tuple, ListConfig)):
+        prefixes = [str(item) for item in value]
+        if not prefixes or any(not p for p in prefixes):
+            msg = f"positive_class_prefixes must be a non-empty list of non-empty strings; got {list(value)!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+        return prefixes
+    msg = f"positive_class_prefixes must be a string or list of strings; got {type(value).__name__}"
+    logger.error(msg)
+    raise ValueError(msg)
 
 
 def load_validated_enhancer_entry(
@@ -296,12 +386,21 @@ def load_validated_enhancer_entry(
     target_to_track = {
         str(label): _normalize_track_value(label=str(label), value=value) for label, value in raw_mapping.items()
     }
+    raw_fasta = raw.get("fasta", {}) or {}
+    if not isinstance(raw_fasta, dict):
+        msg = f"'fasta' must be a mapping of assembly to path; got {type(raw_fasta).__name__}"
+        logger.error(msg)
+        raise ValueError(msg)
+    fasta = {str(key): str(value) for key, value in raw_fasta.items()}
     entry = ValidatedEnhancerEntry(
         entry_type=str(raw.get("entry_type", "validated_enhancer_eval")),
         model=str(raw["model"]),
+        fasta=fasta,
+        sequence_column=str(raw["sequence_column"]) if raw.get("sequence_column") is not None else None,
         metrics=list(raw.get("metrics", metrics)),
         enhancer_table=Path(str(raw["enhancer_table"])),
-        sequence_column=str(raw["sequence_column"]),
+        coord_column=str(raw.get("coord_column", "Coordinates")),
+        species_column=str(raw.get("species_column", "Species")),
         enhancer_id_column=str(raw["enhancer_id_column"]),
         target_column=str(raw["target_column"]),
         target_to_track=target_to_track,
@@ -309,6 +408,8 @@ def load_validated_enhancer_entry(
         species=str(raw["species"]) if raw.get("species") is not None else None,
         batch_size=int(raw.get("batch_size", 16)),
         topk=int(raw.get("topk", 5)),
+        class_column=str(raw["class_column"]) if raw.get("class_column") is not None else None,
+        positive_class_prefixes=_normalize_positive_class_prefixes(raw),
     )
     validate_validated_enhancer_entry(entry=entry, model=model)
     return entry

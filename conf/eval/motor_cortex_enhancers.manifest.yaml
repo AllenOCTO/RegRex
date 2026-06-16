@@ -1,5 +1,6 @@
 # Validated-enhancer evaluation manifest.
-# Fill in `model` with a name from conf/model_zoo.yaml.
+# Fill in `model` with a name from conf/model_zoo.yaml or a checkpoint path.
+# Sequences are fetched from `fasta` using the `coord_column` of `enhancer_table`.
 # Map target_to_track values to model track names. Each value may be:
 #   - a single track name string (one-to-one mapping)
 #   - a list of track names (one label collapses across multiple model tracks)
@@ -8,12 +9,20 @@ manifest:
   entries:
     - entry_type: validated_enhancer_eval
       model: "/data/nelson/DNASeq-model/model-zoo/M1/deepbiccn2_pytorch.ckpt"
-      enhancer_table: data/enhancers/motor_cortex_enhancers.with_seq.parquet
-      sequence_column: enhancer_sequence
+      enhancer_table: data/enhancers/motor_cortex_enhancers.csv
+      coord_column: Coordinates
+      species_column: Species
       enhancer_id_column: Enhancer ID
       target_column: Primary TCP
       batch_size: 16
       topk: 5
+      fasta:
+        hg38: /data/nelson/genomes/human/genome.fa
+        mm10: /data/nelson/genomes/mouse/genome.fa
+      class_column: Class
+      positive_class_prefixes:
+        - On_Target
+        - Mixed_Target
       target_to_track:
         Astro: Astro
         Endo: Endo

@@ -1,20 +1,25 @@
-# Validated-enhancer evaluation manifest (user-driven mapping).
-# Contract:
-# - Every unique value in target_column must appear in target_to_track (missing key => error).
-# - Every non-null target_to_track value must be an exact model track name (unknown value => error).
-# - null means skip rows with this label.
-# Assumption: enhancer_table contains an `enhancer_sequence` column with tested DNA inserts.
+# Validated-enhancer evaluation manifest.
+# Fill in `model` with a name from conf/model_zoo.yaml or a checkpoint path.
+# Sequences come from `sequence_column` when set, otherwise are fetched
+# from `fasta` using the `coord_column` of `enhancer_table`.
+# Map target_to_track values to model track names. Each value may be:
+#   - a single track name string (one-to-one mapping)
+#   - a list of track names (one label collapses across multiple model tracks)
+#   - null or [] to skip rows with that label
 manifest:
   entries:
     - entry_type: validated_enhancer_eval
-      # Replace with the model name from conf/model_zoo.yaml, e.g. "enformer-pretrained"
       model: ""
       enhancer_table: data/enhancers/motor_cortex_enhancers.csv
-      sequence_column: enhancer_sequence
+      coord_column: Coordinates
+      species_column: Species
       enhancer_id_column: Enhancer ID
       target_column: Primary TCP
       batch_size: 16
       topk: 5
+      fasta:
+        hg38: /data/nelson/genomes/human/genome.fa
+        mm10: /data/nelson/genomes/mouse/genome.fa
       target_to_track:
         Astro: null
         Endo: null
