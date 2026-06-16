@@ -254,8 +254,7 @@ class EnformerDataModule(ZarrDataModule):
 
     def __init__(self, *args, **kwargs) -> None:
         warnings.warn(
-            "EnformerDataModule is deprecated and will be removed in a future release. "
-            "Use ZarrDataModule instead.",
+            "EnformerDataModule is deprecated and will be removed in a future release. Use ZarrDataModule instead.",
             DeprecationWarning,
             stacklevel=2,
         )
