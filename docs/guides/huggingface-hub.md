@@ -57,7 +57,7 @@ url = push_to_hub(
     repo_id="AllenInstitute/my-new-model",
     private=True,
     description="Dilated CNN trained on human brain enhancers",
-    tags=["brain", "enhancer"],
+    tags=["brain", "enhancer"],  # use alphanumeric strings; avoid [, {, &, *, !, leading #
 )
 ```
 
@@ -101,3 +101,7 @@ metadata including:
 - Species
 - Number and names of target tracks
 - Usage example
+
+The card is rendered from the Jinja2 template at
+`enhancerdesigner/hub/templates/model_card.md.j2`. To customise the format,
+edit that template directly.
