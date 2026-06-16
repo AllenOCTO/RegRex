@@ -33,6 +33,7 @@ dependencies = [
     "pyyaml>=6.0.2",
     "ruamel-yaml>=0.18.16",
     "s3fs>=2025.10.0",
+    "scikit-learn>=1.6.0",
     "tangermeme>=0.4.0",
     "tfmindi>=1.2.0",
     "torch>=2.8.0",

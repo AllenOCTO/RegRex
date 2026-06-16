@@ -124,6 +124,15 @@ class TestNumpyMetrics:
         result = _r2_per_target(data, data)
         np.testing.assert_allclose(result, [1.0, 1.0])
 
+    def test_r2_matches_sklearn(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
+        """Results should match sklearn r2_score."""
+        from sklearn.metrics import r2_score
+
+        preds, targets = collapsed_data
+        result = _r2_per_target(preds, targets)
+        expected = r2_score(targets, preds, multioutput="raw_values")
+        np.testing.assert_allclose(result, expected)
+
     def test_log_mse_non_negative(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
         preds, targets = collapsed_data
         # log_mse requires non-negative inputs
