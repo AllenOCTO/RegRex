@@ -1812,6 +1812,7 @@ def run_genomic_region(
     output_dir
         Directory for saved outputs.
     """
+    from omegaconf import OmegaConf
     from pyfaidx import Fasta
 
     from enhancerdesigner.interpretation import (
@@ -1899,17 +1900,35 @@ def run_genomic_region(
         logger.info("Running model prediction...")
         species = region_cfg.get("species", "human")
         with torch.no_grad():
-            predictions = model(seq_tensor)
-            if isinstance(predictions, dict):
-                predictions = predictions[species]
-            predictions = predictions.cpu().numpy()[0]  # (n_bins, n_targets)
+            predictions_t = model(seq_tensor)
+            if isinstance(predictions_t, dict):
+                predictions_t = predictions_t[species]
+
+            # ChromBPNet outputs raw profile logits; convert to predicted
+            # accessibility (softmax over positions × exp(log-counts)) so the
+            # visualization y-axis is on a biologically meaningful scale.
+            from enhancerdesigner.models.chrombpnet import ChromBPNetModel
+
+            if isinstance(model, ChromBPNetModel):
+                onehot_for_counts = indices_to_onehot(seq_tensor).to(device)  # (B, L, 4)
+                log_counts = model.forward_counts(onehot_for_counts)  # (B, num_tasks)
+                pred_counts = torch.exp(log_counts)  # (B, num_tasks)
+                # Softmax over the output-position dim (dim=1) then scale by counts
+                profile_probs = torch.softmax(predictions_t, dim=1)  # (B, output_bins, num_tasks)
+                predictions_t = profile_probs * pred_counts.unsqueeze(1)  # (B, output_bins, num_tasks)
+
+            predictions = predictions_t.cpu().numpy()[0]  # (n_bins, n_targets)
 
         target_idx = region_cfg.get("target_idx", 0)
         pred_for_target = predictions[:, target_idx]
 
-        # Bin geometry (needed for both BigWig loading and PhyloP)
-        model_bin_size = cfg.model.get("bin_size", 128)
-        n_input_bins = (end - start) // model_bin_size
+        # Bin geometry (needed for both BigWig loading and PhyloP).
+        # Use the model's own bin_size property — the config default of 128 is
+        # wrong for base-resolution models such as ChromBPNet (bin_size=1).
+        model_bin_size = model.bin_size
+        # Propagate to cfg so that plot_genomic_region uses the correct value.
+        cfg = OmegaConf.merge(cfg, {"model": {"bin_size": model_bin_size}})  # type: ignore[assignment]
+        n_input_bins = (end - start) // max(model_bin_size, 1)
 
         # Load target data from BigWig
         bigwig_file = region_cfg.get("bigwig_file")
@@ -1921,8 +1940,6 @@ def run_genomic_region(
             targets_full = np.zeros(n_input_bins)
             cell_type = region_cfg.get("cell_type_name") or None
             # No target data — suppress the target track so it doesn't render as a flat zero line
-            from omegaconf import OmegaConf
-
             viz_override = OmegaConf.create({"visualization": {"show_target": False}})
             cfg = OmegaConf.merge(cfg, {"genomic_region": viz_override})  # type: ignore[assignment]
 

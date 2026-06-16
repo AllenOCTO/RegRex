@@ -287,3 +287,201 @@ from enhancerdesigner.models import list_models
 for name, desc in list_models().items():
     if "chrombpnet" in name:
         print(f"{name:45s}  {desc[:60]}...")
+
+# %% [markdown]
+# ## 10. Genomic region visualization
+#
+# The `plot_genomic_region` utility overlays model predictions, attribution
+# scores, and optional annotations (genes, BigWig tracks, cCREs) into a
+# single multi-panel figure — the same visualization used by the
+# `inference.py genomic_region` task.
+#
+# Below we show how to call it programmatically for a ChromBPNet model.
+#
+# **Key difference from Enformer/Borzoi:** ChromBPNet outputs base-resolution
+# *profile logits* (1 bp per bin, 1000 output positions for 2114 bp input).
+# We convert them to *predicted accessibility counts* (softmax × exp(counts))
+# before plotting so the y-axis has a biologically meaningful scale.
+#
+# ### Inputs
+#
+# | Variable | Description |
+# |---|---|
+# | `FASTA_PATH` | Reference genome FASTA (hg38) — supply your own path |
+# | `REGION` | Genomic region string `"chr:start-end"` exactly 2114 bp |
+# | `BIGWIG_PATH` | Experimental ATAC-seq BigWig (optional) |
+# | `GTF_PATH` | Gene annotation GTF (optional) |
+
+# %%
+import numpy as np
+from omegaconf import OmegaConf
+from pathlib import Path
+
+from enhancerdesigner.interpretation import deep_lift_shap, plot_genomic_region
+from enhancerdesigner.utils.sequence_encoding import indices_to_onehot, seq_to_indices
+
+# ------------------------------------------------------------------
+# Configuration — adjust these paths for your environment
+# ------------------------------------------------------------------
+FASTA_PATH  = "/path/to/hg38.fa"   # reference genome (required for real regions)
+BIGWIG_PATH = None                  # experimental ATAC-seq BigWig (optional)
+GTF_PATH    = None                  # gene annotation GTF (optional)
+
+# A 2114 bp region (= model input_length). Any hg38 region works.
+REGION      = "chr1:1000000-1002114"
+TARGET_IDX  = 0    # track index (only one track for single-cell-type models)
+OUTPUT_DIR  = Path("genomic_region_output")
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+model.to(DEVICE)
+
+# ------------------------------------------------------------------
+# 1. Fetch and encode the sequence
+# ------------------------------------------------------------------
+from enhancerdesigner.utils.sequence_utils import parse_region
+
+chrom, region_start, region_end = parse_region(REGION)
+
+# Auto-centre to model.input_length if the supplied region differs in size
+region_len = region_end - region_start
+if region_len != model.input_length:
+    centre = (region_start + region_end) // 2
+    region_start = centre - model.input_length // 2
+    region_end   = region_start + model.input_length
+    logger.info(
+        "Region resized to %d bp (model input_length); new window: %s:%d-%d",
+        model.input_length, chrom, region_start, region_end,
+    )
+
+if FASTA_PATH != "/path/to/hg38.fa":
+    from pyfaidx import Fasta
+
+    fasta   = Fasta(FASTA_PATH)
+    seq_str = str(fasta[chrom][region_start:region_end]).upper()
+    seq_int = seq_to_indices(seq_str)
+else:
+    # No FASTA supplied: use a random synthetic sequence for demonstration
+    from enhancerdesigner.data import generate_synthetic_sequence
+
+    seq_str = generate_synthetic_sequence(model.input_length)
+    seq_int = seq_to_indices(seq_str)
+    logger.info("Using synthetic sequence (FASTA_PATH not set)")
+
+seq_tensor = torch.tensor(seq_int, dtype=torch.long).unsqueeze(0).to(DEVICE)  # (1, L)
+
+# ------------------------------------------------------------------
+# 2. Predict accessibility (profile logits → softmax × exp(counts))
+# ------------------------------------------------------------------
+with torch.no_grad():
+    profile_logits, log_counts = model.forward_full(
+        indices_to_onehot(seq_tensor).to(DEVICE)  # (1, L, 4)
+    )
+
+pred_counts   = torch.exp(log_counts)                           # (1, num_tasks)
+profile_probs = torch.softmax(profile_logits, dim=1)            # (1, 1000, 1) softmax over positions
+predictions_t = profile_probs * pred_counts.unsqueeze(1)        # (1, 1000, 1)
+pred_for_target = predictions_t[0, :, TARGET_IDX].cpu().numpy() # (1000,)
+
+logger.info("Predicted total counts : %.2f", pred_counts[0, TARGET_IDX].item())
+logger.info("Profile shape          : %s", pred_for_target.shape)
+
+# ------------------------------------------------------------------
+# 3. Attribution scores (DeepLIFT/SHAP over full 2114 bp input)
+# ------------------------------------------------------------------
+onehot_cf = indices_to_onehot(seq_tensor).permute(0, 2, 1).to(DEVICE)  # (1, 4, L) channels-first
+
+attr_tensor = deep_lift_shap(
+    model=model,
+    X=onehot_cf,
+    target=TARGET_IDX,
+    n_shuffles=10,
+    batch_size=1,
+    random_state=42,
+    device=DEVICE,
+)
+attributions = attr_tensor[0].abs().sum(dim=0).cpu().numpy()  # (L,) aggregated over nucleotides
+logger.info("Attribution shape: %s", attributions.shape)
+
+# ------------------------------------------------------------------
+# 4. Optional: load experimental BigWig and gene annotations
+# ------------------------------------------------------------------
+from enhancerdesigner.interpretation import extract_bigwig_values, load_genes_from_gtf
+
+model_bin_size = model.bin_size  # 1 for ChromBPNet (base resolution)
+n_input_bins   = region_end - region_start  # 2114 positions at 1 bp each
+
+if BIGWIG_PATH is not None:
+    targets_full = extract_bigwig_values(
+        BIGWIG_PATH, chrom, region_start, region_end, n_input_bins, model_bin_size
+    )
+    show_target = True
+else:
+    targets_full = np.zeros(n_input_bins)
+    show_target  = False
+
+genes = []
+if GTF_PATH is not None:
+    genes = load_genes_from_gtf(GTF_PATH, chrom, region_start, region_end)
+
+# ------------------------------------------------------------------
+# 5. Build a minimal Hydra-style config and call plot_genomic_region
+# ------------------------------------------------------------------
+viz_cfg = OmegaConf.create({
+    "model": {"bin_size": model_bin_size},
+    "genomic_region": {
+        "visualization": {
+            "output_file":        "chrombpnet_genomic_region.png",
+            "dpi":                150,
+            "figsize_width":      12,
+            "figsize_per_track":  2.0,
+            "show_target":        show_target,
+            "show_prediction":    True,
+            "show_attribution":   True,
+            "show_genes":         len(genes) > 0,
+            "show_enhancers":     False,
+            "show_phylop":        False,
+            "show_ccres":         False,
+            "show_flanking_grey": True,
+            "show_input_region":  True,
+            "gene_track":         {"show_gene_names": True, "font_size": 10, "max_gene_name_length": 20},
+            "attribution_track":  {"plot_type": "line", "color": "purple"},
+        }
+    },
+})
+
+plot_genomic_region(
+    chrom=chrom,
+    start=region_start,
+    end=region_end,
+    predictions=pred_for_target,
+    targets_full=targets_full,
+    attributions=attributions,
+    genes=genes,
+    phylop_scores=None,
+    cfg=viz_cfg,
+    output_dir=OUTPUT_DIR,
+    cell_type=model.target_names[TARGET_IDX],
+    enhancers=[],
+    ccre_tracks=[],
+)
+logger.info("Plot saved to %s/chrombpnet_genomic_region.png", OUTPUT_DIR)
+
+# %% [markdown]
+# ### Using the inference CLI
+#
+# The same visualization can be run from the command line with the pretrained
+# model config (requires a reference genome FASTA and the model h5 downloaded):
+#
+# ```bash
+# uv run python enhancerdesigner/inference.py \
+#     model=chrombpnet_pretrained \
+#     task=genomic_region \
+#     genomic_region.fasta_file=/path/to/hg38.fa \
+#     genomic_region.chromosome=chr1 \
+#     genomic_region.start=1000000 \
+#     genomic_region.end=1002114 \
+#     genomic_region.compute_attributions=true \
+#     genomic_region.bigwig_file=/path/to/H1ESC_ATAC.bw
+# ```
+#
+# Override the fold with `model.model_name=chrombpnet-H1ESC-ATAC-fold2`.

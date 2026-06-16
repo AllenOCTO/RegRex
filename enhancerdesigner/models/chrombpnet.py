@@ -175,18 +175,24 @@ class ChromBPNetModel(BaseModel):
     # ------------------------------------------------------------------
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Forward pass on integer-encoded input.
+        """Forward pass on integer-encoded or one-hot input.
 
         Parameters
         ----------
         x
-            Integer-encoded sequence of shape ``(B, L)``, values in ``{0..4}``.
+            Integer-encoded ``(B, L)`` with values in ``{0..4}``, or
+            channels-last one-hot ``(B, L, 4)``, or channels-first one-hot
+            ``(B, 4, L)`` (the format tangermeme attribution passes in).
 
         Returns
         -------
         Profile logits of shape ``(B, output_length, num_tasks)``.
         """
-        x = indices_to_onehot(x)  # (B, L) -> (B, L, 4)
+        if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
+            x = indices_to_onehot(x)  # (B, L) -> (B, L, 4)
+        elif x.dim() == 3 and x.shape[1] == 4 and x.shape[2] != 4:
+            # Channels-first one-hot from tangermeme (B, 4, L) -> (B, L, 4)
+            x = x.permute(0, 2, 1)
         assert x.dim() == 3 and x.size(1) == self._input_length, (
             f"Expected shape (B, {self._input_length}, 4), got {x.shape}"
         )
@@ -301,8 +307,37 @@ class ChromBPNetModel(BaseModel):
         return profile, counts
 
     # ------------------------------------------------------------------
-    # Loading from Keras h5
+    # Loading from model zoo or Keras h5
     # ------------------------------------------------------------------
+
+    @classmethod
+    def from_pretrained(
+        cls,
+        model_name: str = "chrombpnet-H1ESC-ATAC-fold0",
+        **kwargs,  # noqa: ARG003 — ignored; accepted for Hydra API parity (bin_size, input_length, …)
+    ) -> "ChromBPNetModel":
+        """Load a pretrained ChromBPNet model from the model zoo.
+
+        Downloads and caches the model on first call; subsequent calls use
+        the local cache.  See the Synapse download tutorial for setup
+        instructions.
+
+        Args:
+            model_name: Model zoo entry name, e.g. ``"chrombpnet-H1ESC-ATAC-fold0"``.
+            **kwargs: Ignored; accepted for Hydra API parity (``bin_size``,
+                ``input_length``, ``output_bins``, …).
+
+        Returns:
+            :class:`ChromBPNetModel` loaded from the cached h5 file, in eval mode.
+
+        Example:
+            >>> model = ChromBPNetModel.from_pretrained("chrombpnet-H1ESC-ATAC-fold0")
+            >>> model.input_length
+            2114
+        """
+        from enhancerdesigner.models.model_zoo import load_model
+
+        return load_model(model_name)
 
     @classmethod
     def from_keras_h5(

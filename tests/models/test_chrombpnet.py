@@ -185,6 +185,15 @@ class TestForwardShapes:
         out = default_model.forward(x)
         assert out.shape == (B, 1000, 1)
 
+    def test_forward_channels_first_onehot(self, minimal_model):
+        """forward() must accept (B, 4, L) channels-first one-hot from tangermeme."""
+        kwargs = _minimal_kwargs()
+        B, L = 2, kwargs["input_length"]
+        x = torch.zeros(B, 4, L)
+        x[:, 0, :] = 1.0  # all-A one-hot
+        out = minimal_model.forward(x)
+        assert out.shape == (B, kwargs["output_length"], 1)
+
 
 # ---------------------------------------------------------------------------
 # Gradient flow (design path)
@@ -396,3 +405,52 @@ class TestFromKerasH5:
 
             with pytest.raises(ValueError, match="wo_bias_bpnet_1st_conv"):
                 ChromBPNetModel.from_keras_h5(h5_path, ["ATAC"], nobias=True)
+
+
+# ---------------------------------------------------------------------------
+# from_pretrained
+# ---------------------------------------------------------------------------
+
+
+class TestFromPretrained:
+    def test_from_pretrained_delegates_to_model_zoo(self, monkeypatch):
+        """from_pretrained should call load_model with the given model_name."""
+        mock_model = MagicMock(spec=ChromBPNetModel)
+        mock_load = MagicMock(return_value=mock_model)
+        monkeypatch.setattr("enhancerdesigner.models.model_zoo.load_model", mock_load)
+        # Patch the import inside from_pretrained
+        import enhancerdesigner.models.chrombpnet as cbpnet_module
+
+        monkeypatch.setattr(
+            cbpnet_module,
+            "ChromBPNetModel",
+            type(
+                "ChromBPNetModel",
+                (ChromBPNetModel,),
+                {
+                    "from_pretrained": classmethod(
+                        lambda cls, model_name="chrombpnet-H1ESC-ATAC-fold0", **kwargs: mock_load(model_name)
+                    )
+                },
+            ),
+        )
+
+        result = ChromBPNetModel.from_pretrained.__func__(ChromBPNetModel, "chrombpnet-H1ESC-ATAC-fold0")
+        # The important thing is that load_model was called with the right name
+        mock_load.assert_called_once_with("chrombpnet-H1ESC-ATAC-fold0")
+        assert result is mock_model
+
+    def test_from_pretrained_extra_kwargs_ignored(self, monkeypatch):
+        """Hydra API-parity kwargs (bin_size, input_length, …) are silently ignored."""
+        mock_model = MagicMock(spec=ChromBPNetModel)
+        mock_load = MagicMock(return_value=mock_model)
+
+        with patch("enhancerdesigner.models.model_zoo.load_model", mock_load):
+            result = ChromBPNetModel.from_pretrained(
+                "chrombpnet-H1ESC-ATAC-fold0",
+                bin_size=1,
+                input_length=2114,
+                output_bins=1000,
+            )
+        mock_load.assert_called_once_with("chrombpnet-H1ESC-ATAC-fold0")
+        assert result is mock_model
