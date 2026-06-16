@@ -89,8 +89,8 @@ def generate_model_card(
         trim_blocks=True,
         lstrip_blocks=True,
         keep_trailing_newline=True,
-        # autoescape is intentionally disabled: the output is Markdown, not HTML,
-        # and enabling it would escape the <details>/<summary> tags used in the card.
+        # autoescape is intentionally disabled: the output is Markdown, not HTML.
+        # HTML escaping would corrupt values containing <, >, or & characters.
         autoescape=False,
     )
     env.filters["format_metric_value"] = _format_metric_value
