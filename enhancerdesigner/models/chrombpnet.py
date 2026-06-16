@@ -421,6 +421,10 @@ class ChromBPNetModel(BaseModel):
 
         _load_conv1d_weights(model.first_conv, weights[first_conv_key])
         for i, conv in enumerate(model.dil_convs):
+            # nn.ModuleList is non-generic in PyTorch stubs
+            # so we can't statically verify conv is Conv1d, but we know it is by construction
+            # this assert is for mypy's sake to allow type narrowing in _load_conv1d_weights
+            assert isinstance(conv, nn.Conv1d)
             _load_conv1d_weights(conv, weights[f"{prefix}_{i + 1}conv"])
         _load_conv1d_weights(model.profile_conv, weights[prof_conv_layer])
         _load_linear_weights(model.count_dense, weights[count_dense_layer])
