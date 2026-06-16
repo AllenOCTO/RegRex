@@ -270,13 +270,13 @@ class TestDefaultRegistryIntegrity:
 
     def test_architectures_are_valid(self, registry):
         for name, entry in registry.items():
-            assert entry["architecture"] in ("enformer", "borzoi", "dilated_cnn"), (
+            assert entry["architecture"] in ("enformer", "borzoi", "dilated_cnn", "chrombpnet"), (
                 f"{name} has unknown architecture: {entry['architecture']}"
             )
 
     def test_sources_are_valid(self, registry):
         for name, entry in registry.items():
-            assert entry["source"] in ("huggingface", "s3"), f"{name} has unknown source: {entry['source']}"
+            assert entry["source"] in ("huggingface", "s3", "synapse"), f"{name} has unknown source: {entry['source']}"
 
     def test_s3_entries_have_s3_path(self, registry):
         for name, entry in registry.items():
