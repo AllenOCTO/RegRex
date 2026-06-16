@@ -57,7 +57,7 @@ url = push_to_hub(
     repo_id="AllenInstitute/my-new-model",
     private=True,
     description="Dilated CNN trained on human brain enhancers",
-    tags=["brain", "enhancer"],
+    tags=["brain", "enhancer"],  # use alphanumeric strings; avoid [, {, &, *, !, leading #
 )
 ```
 

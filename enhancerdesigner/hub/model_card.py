@@ -52,7 +52,10 @@ def generate_model_card(
     description : str or None
         Optional model description to include in the card.
     tags : list of str or None
-        Additional tags for the model card metadata.
+        Additional tags for the model card metadata. Values are emitted as
+        bare YAML scalars, so avoid characters that break YAML block sequences:
+        ``[``, ``{``, ``&``, ``*``, ``!``, and leading ``#``. Alphanumeric
+        strings and ``language:en``-style colon tags are safe.
     metrics : dict of str to float or None
         Training/validation metrics to include in the card.
 
