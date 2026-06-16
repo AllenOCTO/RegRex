@@ -337,7 +337,11 @@ class ChromBPNetModel(BaseModel):
         """
         from enhancerdesigner.models.model_zoo import load_model
 
-        return load_model(model_name)
+        model = load_model(model_name)
+        if not isinstance(model, ChromBPNetModel):
+            logger.error("Expected ChromBPNetModel for %r, got %s", model_name, type(model).__name__)
+            raise TypeError(f"Expected ChromBPNetModel for {model_name!r}, got {type(model).__name__}")
+        return model
 
     @classmethod
     def from_keras_h5(
