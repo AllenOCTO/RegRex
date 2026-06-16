@@ -302,6 +302,7 @@ When adding dependencies, add them to the appropriate group in `pyproject.toml`:
 | `[dependency-groups.docs]` | Documentation build tools |
 | `[dependency-groups.flash-attn]` | Flash attention (special install) |
 | `[dependency-groups.crested]` | CREsted + TensorFlow |
+| `[dependency-groups.synapse]` | synapseclient + h5py for ChromBPNet models |
 
 Heavy dependencies (GPU-specific builds, optional frameworks) should go in separate groups to keep the core install fast.
 

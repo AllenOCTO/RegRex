@@ -1,0 +1,16 @@
+# ChromBPNet BPNet architecture (sequence model, without bias correction).
+#
+# Matches the default ENCODE / GSE267154 H1ESC ATAC ChromBPNet model params.
+# For loading from a pretrained Keras h5, see chrombpnet_pretrained.yaml.
+_target_: enhancerdesigner.models.chrombpnet.create_chrombpnet
+
+# target_names: null means injected at runtime from the data module.
+# For pretrained/inference configs, set explicitly.
+target_names: null
+
+filters: 512
+n_dil_layers: 8
+input_length: 2114
+output_length: 1000
+first_conv_kernel_size: 21
+profile_kernel_size: 75

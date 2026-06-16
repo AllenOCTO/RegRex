@@ -84,6 +84,7 @@ dev = [
     "nvitop>=1.6.2",
     "nbformat>=5.10.4",
     "pytest-xdist>=3.8.0",
+    "jupytext>=1.19.2",
 ]
 notebooks = [
     "ipykernel>=6.30.1",
@@ -108,6 +109,10 @@ docs = [
 crested = [
     "crested>=1.6.1",
     "tensorflow[and-cuda]>=2.20.0",
+]
+synapse = [
+    "synapseclient>=4.0.0",
+    "h5py>=3.12.1",
 ]
 
 [tool.pytest.ini_options]

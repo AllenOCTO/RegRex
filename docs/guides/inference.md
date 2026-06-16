@@ -285,4 +285,41 @@ uv run jupytext --to notebook tutorials/dilated_cnn_inference.py
 uv run jupyter notebook tutorials/dilated_cnn_inference.ipynb
 ```
 
+## Tutorial: ChromBPNet pretrained ENCODE models
+
+`tutorials/chrombpnet_pretrained.py` demonstrates how to download and run pretrained
+ChromBPNet models from [Synapse (syn59449898)](https://www.synapse.org/Synapse:syn59449898). It covers:
+
+1. Installing the `synapse` optional dependency group
+2. Authenticating with Synapse and downloading a model
+3. Loading a Keras `.h5` nobias model into `ChromBPNetModel`
+4. Profile + count inference on synthetic sequences
+5. Gradient-based saliency maps via `forward_onehot()`
+6. Using `load_model("chrombpnet-K562-ATAC")` from the model zoo
+
+```bash
+uv sync --group synapse --group notebooks
+synapse login                                   # one-time authentication
+uv run python scripts/download_chrombpnet_models.py --cell-types K562-ATAC --verify
+uv run jupytext --to notebook tutorials/chrombpnet_pretrained.py
+uv run jupyter notebook tutorials/chrombpnet_pretrained.ipynb
+```
+
+### Compatibility tests
+
+Integration tests in `tests/integration/test_chrombpnet_synapse.py` verify that
+every ENCODE + GSE267154 model loads correctly and produces valid outputs. They are
+excluded from the normal test run and must be triggered explicitly:
+
+```bash
+uv sync --group synapse
+synapse login                   # one-time, stores credentials in ~/.synapseConfig
+
+# Run all 71 compatibility tests (downloads models on first run, then cached)
+uv run --group synapse pytest tests/integration/test_chrombpnet_synapse.py -m integration -v
+
+# Run tests for a single model
+uv run --group synapse pytest tests/integration/test_chrombpnet_synapse.py -m integration -k "K562-ATAC" -v
+```
+
 See `enhancerdesigner.models.base.BaseModel` in the [API reference](../api/models.md) for full interface documentation.

@@ -38,6 +38,7 @@ Dependencies are organized into groups so you only install what you need:
 | `notebooks` | `uv sync --group notebooks` | Jupyter, ipykernel, jupytext |
 | `docs` | `uv sync --group docs` | MkDocs, mkdocstrings |
 | `crested` | `uv sync --group crested` | CREsted + TensorFlow |
+| `synapse` | `uv sync --group synapse` | synapseclient + h5py for ChromBPNet models |
 
 Install multiple groups at once:
 
@@ -47,6 +48,9 @@ uv sync --group dev --group notebooks
 
 !!! note "No need for `crested` group"
     The `crested` group is used for porting CREsted models to enhancer-designer. It requires TensorFlow and is not needed for training or inference with the built-in PyTorch models, so most users can skip it.
+
+!!! note "Downloading ChromBPNet models from Synapse"
+    The `synapse` group adds `synapseclient` and `h5py`, which are required to download pretrained ChromBPNet models from [Synapse (syn59449898)](https://www.synapse.org/Synapse:syn59449898). See the `chrombpnet_pretrained` tutorial for a step-by-step guide.
 
 You can install all but crested with:
 

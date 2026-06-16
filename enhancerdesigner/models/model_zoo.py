@@ -163,6 +163,13 @@ def load_model(
         )
         model = _load_from_checkpoint(architecture, local_path, device)
 
+    elif source == "synapse":
+        local_path = _download_from_synapse(
+            path,
+            cache_dir=Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR,
+        )
+        model = _load_chrombpnet_from_h5(local_path, name)
+
     else:
         msg = f"Unsupported source '{source}' for model '{name}' in registry."
         logger.error(msg)
@@ -329,6 +336,125 @@ def _load_from_checkpoint(
     msg = f"Checkpoint loading not supported for architecture '{architecture}'"
     logger.error(msg)
     raise ValueError(msg)
+
+
+def _load_chrombpnet_from_h5(h5_path: Path, model_name: str) -> BaseModel:
+    """Load a ChromBPNet model from a Keras h5 file.
+
+    Derives target_names from the registry model name (e.g. 'chrombpnet-K562-ATAC'
+    → ['K562-ATAC']).
+    """
+    from enhancerdesigner.models.chrombpnet import ChromBPNetModel
+
+    # Derive a single target name from the registry key (strip architecture prefix)
+    target_name = model_name.removeprefix("chrombpnet-")
+    target_names = [target_name]
+    return ChromBPNetModel.from_keras_h5(h5_path, target_names, nobias=True)
+
+
+def _download_from_synapse(synapse_path: str, cache_dir: Path) -> Path:
+    """Download a file from Synapse and return the local path to the h5 file.
+
+    The *synapse_path* format used in the registry is::
+
+        ``<entity_id>:<path_inside_archive>``
+
+    for archive-based models (tar.gz), e.g.::
+
+        ``syn63862585:fold_0/model.chrombpnet_nobias.fold_0.GSE267154.h5``
+
+    The archive is downloaded once and cached under
+    *cache_dir/synapse/<entity_id>/<filename>*.  The requested h5 member is
+    extracted to *cache_dir/synapse/<entity_id>/<archive_path>* on the first
+    call; subsequent calls return the already-extracted file immediately.
+
+    Args:
+        synapse_path: Registry path in the form ``syn<ID>:<archive_member>``.
+        cache_dir: Local directory for caching downloaded files.
+
+    Returns:
+        Path to the locally cached h5 file.
+
+    Raises:
+        ImportError: If ``synapseclient`` is not installed.
+        ValueError: If the Synapse path format is invalid.
+    """
+    try:
+        import synapseclient
+    except ImportError as e:
+        msg = (
+            "synapseclient is required to download ChromBPNet models from Synapse. "
+            "Install with: uv sync --group synapse\n"
+            "Then authenticate: synapse login"
+        )
+        logger.error(msg)
+        raise ImportError(msg) from e
+
+    if ":" not in synapse_path:
+        msg = (
+            f"Invalid synapse_path '{synapse_path}': expected format "
+            "'<entity_id>:<path_inside_archive>', e.g. "
+            "'syn63862585:fold_0/model.chrombpnet_nobias.fold_0.GSE267154.h5'"
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+    entity_id, archive_member = synapse_path.split(":", 1)
+    if not entity_id.startswith("syn"):
+        msg = f"Invalid Synapse entity ID '{entity_id}': must start with 'syn'"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    h5_cache_path = cache_dir / "synapse" / entity_id / archive_member
+    if h5_cache_path.exists():
+        logger.info("Using cached file: %s", h5_cache_path)
+        return h5_cache_path
+
+    # Download the archive
+    archive_cache_dir = cache_dir / "synapse" / entity_id
+    archive_cache_dir.mkdir(parents=True, exist_ok=True)
+
+    logger.info("Authenticating with Synapse...")
+    syn = synapseclient.Synapse()
+    syn.login(silent=True)
+
+    # Check whether the archive is already cached to avoid re-downloading
+    existing = list(archive_cache_dir.glob("*.tar.gz")) + list(archive_cache_dir.glob("*.zip"))
+    if existing:
+        archive_path = existing[0]
+        logger.info("Using cached archive: %s", archive_path)
+    else:
+        logger.info("Downloading Synapse entity %s to %s ...", entity_id, archive_cache_dir)
+        entity = syn.get(entity_id, downloadLocation=str(archive_cache_dir))
+        archive_path = Path(entity.path)
+        logger.info("Downloaded: %s (%.1f MB)", archive_path.name, archive_path.stat().st_size / 1e6)
+
+    # Extract only the requested member from the archive
+    import tarfile
+
+    if not tarfile.is_tarfile(archive_path):
+        msg = f"Downloaded file is not a tar archive: {archive_path}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    # Normalise the member path — tar members may have leading "./"
+    candidates = [archive_member, f"./{archive_member}"]
+
+    with tarfile.open(archive_path, "r:gz") as tf:
+        member_names = tf.getnames()
+        matched = next((m for m in member_names if m in candidates or m.lstrip("./") == archive_member), None)
+        if matched is None:
+            logger.error("Available members: %s", member_names[:20])
+            msg = f"Member '{archive_member}' not found in {archive_path.name}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        member = tf.getmember(matched)
+        member.name = archive_member  # strip leading "./" so extract path is predictable
+        tf.extract(member, path=str(archive_cache_dir))
+
+    logger.info("Extracted to: %s", h5_cache_path)
+    return h5_cache_path
 
 
 def _download_from_s3(

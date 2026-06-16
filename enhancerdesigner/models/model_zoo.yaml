@@ -61,3 +61,46 @@ borzoi-pretrained-3:
   architecture: borzoi
   source: huggingface
   path: "johahi/borzoi-replicate-3"
+
+# ChromBPNet pretrained models — GSE267154 H1ESC ATAC-seq (5 folds)
+#
+# Source: Synapse syn59449898 (https://www.synapse.org/Synapse:syn59449898)
+# Archive: models.GSE267154.tar.gz (entity syn63862585, ~723 MB)
+#          downloaded once and cached; individual h5 files extracted on demand.
+#
+# The ENCODE cell-type models (GM12878, K562, HEPG2, IMR90, H1ESC DNase) are
+# packaged in large zip archives (8–64 GB) inside the same Synapse project and
+# are not yet supported for automatic download. Use from_keras_h5() directly
+# after manually downloading and extracting the appropriate zip.
+#
+# path format: "<synapse_entity_id>:<path_inside_archive>"
+
+chrombpnet-H1ESC-ATAC-fold0:
+  description: "ChromBPNet nobias model fold 0 trained on H1ESC ATAC-seq (GSE267154). Base-resolution accessibility profile prediction. Synapse syn63862585."
+  architecture: chrombpnet
+  source: synapse
+  path: "syn63862585:fold_0/model.chrombpnet_nobias.fold_0.GSE267154.h5"
+
+chrombpnet-H1ESC-ATAC-fold1:
+  description: "ChromBPNet nobias model fold 1 trained on H1ESC ATAC-seq (GSE267154). Base-resolution accessibility profile prediction. Synapse syn63862585."
+  architecture: chrombpnet
+  source: synapse
+  path: "syn63862585:fold_1/model.chrombpnet_nobias.fold_1.GSE267154.h5"
+
+chrombpnet-H1ESC-ATAC-fold2:
+  description: "ChromBPNet nobias model fold 2 trained on H1ESC ATAC-seq (GSE267154). Base-resolution accessibility profile prediction. Synapse syn63862585."
+  architecture: chrombpnet
+  source: synapse
+  path: "syn63862585:fold_2/model.chrombpnet_nobias.fold_2.GSE267154.h5"
+
+chrombpnet-H1ESC-ATAC-fold3:
+  description: "ChromBPNet nobias model fold 3 trained on H1ESC ATAC-seq (GSE267154). Base-resolution accessibility profile prediction. Synapse syn63862585."
+  architecture: chrombpnet
+  source: synapse
+  path: "syn63862585:fold_3/model.chrombpnet_nobias.fold_3.GSE267154.h5"
+
+chrombpnet-H1ESC-ATAC-fold4:
+  description: "ChromBPNet nobias model fold 4 trained on H1ESC ATAC-seq (GSE267154). Base-resolution accessibility profile prediction. Synapse syn63862585."
+  architecture: chrombpnet
+  source: synapse
+  path: "syn63862585:fold_4/model.chrombpnet_nobias.fold_4.GSE267154.h5"
