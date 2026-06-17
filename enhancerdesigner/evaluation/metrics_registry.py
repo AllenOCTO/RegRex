@@ -89,10 +89,9 @@ def _r2_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
     Returns:
         ``(C,)`` R² values.
     """
-    ss_res = np.sum((targets - preds) ** 2, axis=0)
-    ss_tot = np.sum((targets - targets.mean(axis=0, keepdims=True)) ** 2, axis=0)
-    r2 = np.where(ss_tot > 1e-8, 1.0 - ss_res / ss_tot, 0.0)
-    return r2
+    from sklearn.metrics import r2_score
+
+    return r2_score(targets, preds, multioutput="raw_values")
 
 
 def _log_mse_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
