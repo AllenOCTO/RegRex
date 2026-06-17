@@ -58,6 +58,7 @@ def main(cfg: DictConfig) -> None:
 
     manifest = _build_manifest(cfg)
     result = run_evaluation(manifest, cfg)
+    assert result is None or isinstance(result, EvaluationResults)
     _report_results(result, cfg)
 
     logger.info("Evaluation complete. Results in: %s", cfg.get("output_dir", "eval_output"))
