@@ -124,6 +124,10 @@ class EnformerDataModule(L.LightningDataModule):
                 logger.error(msg)
                 raise ValueError(msg)
 
+            if self.val_dataset is not None and len(self.val_dataset) == 0:
+                logger.info("Validation split is empty; skipping validation.")
+                self.val_dataset = None
+
         if stage == "test" or stage is None:
             if self.mode == "single-species":
                 self.test_dataset = SingleSpecieDataset(
@@ -145,6 +149,10 @@ class EnformerDataModule(L.LightningDataModule):
                 msg = f"Unknown mode: {self.mode}"
                 logger.error(msg)
                 raise ValueError(msg)
+
+            if self.test_dataset is not None and len(self.test_dataset) == 0:
+                logger.info("Test split is empty; skipping test.")
+                self.test_dataset = None
 
     def train_dataloader(self) -> DataLoader:
         """Create train dataloader.
@@ -181,12 +189,15 @@ class EnformerDataModule(L.LightningDataModule):
             logger.error(msg)
             raise ValueError(msg)
 
-    def val_dataloader(self) -> DataLoader:
+    def val_dataloader(self) -> DataLoader | None:
         """Create validation dataloader.
 
         Returns:
-            Configured ``DataLoader`` for the validation split.
+            Configured ``DataLoader`` for the validation split, or ``None`` if no val dataset.
         """
+        if self.val_dataset is None:
+            return None
+
         if self.mode == "single-species":
             return DataLoader(
                 self.val_dataset,
