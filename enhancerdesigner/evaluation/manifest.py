@@ -37,6 +37,12 @@ DEFAULT_METRICS: list[str] = [
     "cosine",
 ]
 
+# Entry-type discriminators. Each manifest entry declares one under
+# ``entry_type``; absence defaults to Stage 1, so legacy stage-1 manifests
+# (which never set the field) keep loading unchanged.
+STAGE1_ENTRY_TYPE = "stage1"
+VALIDATED_ENHANCER_ENTRY_TYPE = "validated_enhancer_eval"
+
 
 def _require_entry_fields(raw: Mapping[str, object], required: tuple[str, ...], index: int) -> None:
     """Raise a consistent error if any ``required`` field is absent or null in ``raw``."""
@@ -64,12 +70,23 @@ def _expand_entries(manifest: Mapping[str, object]) -> list[dict]:
     """Expand a ``manifest`` mapping into one config dict per entry.
 
     All fields other than ``entries`` are treated as shared parameters and merged
-    into every entry; entry-specific values win on conflict. An entry whose
-    ``model`` is a list expands into one config per element, which is useful when
-    several checkpoints share the rest of their configuration.
+    into every entry; entry-specific values win on conflict. Expansion looks at
+    the *merged* ``model``, so a list of models works at either level:
+
+    - On an entry, it fans that entry out across the listed models.
+    - At the shared ``manifest`` level, it fans **every** entry across the
+      models, which is the idiom for benchmarking one model set across several
+      eval methods (e.g. a Stage 1 entry and a validated-enhancer entry). An
+      entry that sets its own ``model`` overrides the shared list for itself.
+
+    A validated-enhancer entry may instead set ``model_groups`` (see
+    :func:`_expand_model_groups`) to pair groups of models with the
+    ``target_to_track`` mapping they share, which is the idiom for scoring
+    architectures with different track vocabularies on the same table.
 
     Raises:
-        ValueError: If any item under ``entries`` is not a mapping.
+        ValueError: If any item under ``entries`` is not a mapping, or an entry
+            sets both ``model`` and ``model_groups``.
     """
     raw = dict(manifest)
     entries = raw.pop("entries", []) or []
@@ -85,12 +102,74 @@ def _expand_entries(manifest: Mapping[str, object]) -> list[dict]:
             logger.error(msg)
             raise ValueError(msg)
         item_dict = dict(item)
-        model_field = item_dict.get("model")
+        if item_dict.get("model") is not None and item_dict.get("model_groups") is not None:
+            msg = f"Entry {index}: set either 'model' or 'model_groups', not both."
+            logger.error(msg)
+            raise ValueError(msg)
+        merged = {**shared, **item_dict}
+        if merged.get("model_groups") is not None:
+            resolved.extend(_expand_model_groups(merged, index))
+            continue
+        model_field = merged.get("model")
         if isinstance(model_field, list):
             for model in model_field:
-                resolved.append({**shared, **item_dict, "model": model})
+                resolved.append({**merged, "model": model})
         else:
-            resolved.append({**shared, **item_dict})
+            resolved.append(merged)
+    return resolved
+
+
+def _expand_model_groups(merged: Mapping[str, object], index: int) -> list[dict]:
+    """Expand a ``model_groups`` validated-enhancer entry into one config per model.
+
+    Each group pairs a non-empty ``models`` list (models that share a track
+    vocabulary) with the ``target_to_track`` mapping to use for them. Every model
+    expands into its own config carrying that group's mapping, so downstream
+    parsing and per-model validation are unchanged. The entry's own ``model`` (if
+    inherited from a shared field) is dropped in favour of the group models.
+
+    Args:
+        merged: Entry config with shared fields already merged in.
+        index: Position of the entry, used in error messages.
+
+    Returns:
+        One config dict per model across all groups.
+
+    Raises:
+        ValueError: If the entry is not a validated-enhancer entry, ``model_groups``
+            is not a non-empty list, or any group lacks ``models`` /
+            ``target_to_track``.
+    """
+    if _entry_type_of(merged) != VALIDATED_ENHANCER_ENTRY_TYPE:
+        msg = f"Entry {index}: 'model_groups' is only valid for '{VALIDATED_ENHANCER_ENTRY_TYPE}' entries."
+        logger.error(msg)
+        raise ValueError(msg)
+    groups = merged["model_groups"]
+    if not isinstance(groups, list) or not groups:
+        msg = f"Entry {index}: 'model_groups' must be a non-empty list of groups."
+        logger.error(msg)
+        raise ValueError(msg)
+    base = {key: value for key, value in merged.items() if key not in ("model", "model_groups", "target_to_track")}
+    resolved: list[dict] = []
+    for group_index, group in enumerate(groups):
+        if not isinstance(group, Mapping):
+            msg = f"Entry {index} model_groups[{group_index}] must be a mapping with 'models' and 'target_to_track'."
+            logger.error(msg)
+            raise ValueError(msg)
+        models = group.get("models")
+        if isinstance(models, str):
+            models = [models]
+        if not isinstance(models, list) or not models:
+            msg = f"Entry {index} model_groups[{group_index}]: 'models' must be a non-empty list."
+            logger.error(msg)
+            raise ValueError(msg)
+        mapping = group.get("target_to_track")
+        if mapping is None:
+            msg = f"Entry {index} model_groups[{group_index}]: 'target_to_track' is required."
+            logger.error(msg)
+            raise ValueError(msg)
+        for model in models:
+            resolved.append({**base, "model": model, "target_to_track": mapping})
     return resolved
 
 
@@ -254,6 +333,15 @@ class ValidatedEnhancerEntry:
             rows in ``class_column``. A row is positive iff its class value starts
             with any of these prefixes. Defaults to ``["On_Target"]``. May be
             specified in YAML as a single string or a list.
+        restrict_to_shared_targets: When ``True``, evaluate every model in the
+            manifest only on the cell-type labels shared by all of them (the
+            intersection of labels each model can predict). Both the scored rows
+            and the ranking candidate set are restricted to the shared labels, so
+            top-1 / rank / specificity are comparable across models with different
+            track vocabularies. A label is "supported" by a model when at least
+            one of its mapped tracks is in ``model.target_names``; with this flag
+            set, mapped tracks absent from a model are dropped (logged) instead of
+            raising. Set once at the shared ``manifest`` level.
     """
 
     entry_type: str
@@ -274,6 +362,7 @@ class ValidatedEnhancerEntry:
     topk: int = 5
     class_column: str | None = None
     positive_class_prefixes: list[str] = field(default_factory=lambda: ["On_Target"])
+    restrict_to_shared_targets: bool = False
 
 
 def load_table(table_path: Path) -> pd.DataFrame:
@@ -391,9 +480,18 @@ def validate_validated_enhancer_entry(entry: ValidatedEnhancerEntry, model: Base
     mapped_tracks = {track for tracks in entry.target_to_track.values() for track in tracks}
     unknown_tracks = sorted(mapped_tracks - known_tracks)
     if unknown_tracks:
-        msg = f"target_to_track contains track names not in model.target_names: {unknown_tracks}"
-        logger.error(msg)
-        raise ValueError(msg)
+        if entry.restrict_to_shared_targets:
+            # With shared-target restriction the intersection drops labels whose
+            # tracks this model lacks, so a missing track is expected, not fatal.
+            logger.warning(
+                "Model '%s' is missing mapped tracks %s; their labels will be excluded from the shared set.",
+                entry.name,
+                unknown_tracks,
+            )
+        else:
+            msg = f"target_to_track contains track names not in model.target_names: {unknown_tracks}"
+            logger.error(msg)
+            raise ValueError(msg)
 
     if entry.class_column is not None and entry.class_column not in table.columns:
         msg = f"class_column '{entry.class_column}' not found in enhancer_table {entry.enhancer_table}"
@@ -507,6 +605,7 @@ def _build_validated_enhancer_entry(
         topk=int(str(raw.get("topk", 5))),
         class_column=str(raw["class_column"]) if raw.get("class_column") is not None else None,
         positive_class_prefixes=_normalize_positive_class_prefixes(raw),
+        restrict_to_shared_targets=bool(raw.get("restrict_to_shared_targets", False)),
     )
     return entry
 
@@ -568,3 +667,98 @@ class ValidatedEnhancerManifest:
         entries = [_build_validated_enhancer_entry(raw, index) for index, raw in enumerate(entry_cfgs)]
         logger.info("Loaded validated-enhancer manifest with %d entries", len(entries))
         return cls(entries=entries)
+
+
+# ---------------------------------------------------------------------------
+# Unified manifest: mix Stage 1 and validated-enhancer entries in one config
+# ---------------------------------------------------------------------------
+
+
+def _entry_type_of(raw: Mapping[str, object]) -> str:
+    """Return an entry's declared ``entry_type``, defaulting to Stage 1."""
+    value = raw.get("entry_type")
+    return str(value) if value is not None else STAGE1_ENTRY_TYPE
+
+
+def build_entry(raw: Mapping[str, object], index: int) -> EvalEntry | ValidatedEnhancerEntry:
+    """Dispatch one expanded entry config to its dataclass by ``entry_type``.
+
+    Args:
+        raw: Expanded entry config (shared fields already merged in).
+        index: Position of the entry, used in error messages.
+
+    Returns:
+        An :class:`EvalEntry` (Stage 1) or :class:`ValidatedEnhancerEntry`.
+
+    Raises:
+        ValueError: If ``entry_type`` is set to an unrecognized value.
+    """
+    entry_type = _entry_type_of(raw)
+    if entry_type == VALIDATED_ENHANCER_ENTRY_TYPE:
+        return _build_validated_enhancer_entry(raw, index)
+    if entry_type == STAGE1_ENTRY_TYPE:
+        return _build_eval_entry(raw, index)
+    msg = (
+        f"Entry {index} has unknown entry_type '{entry_type}'. "
+        f"Expected '{STAGE1_ENTRY_TYPE}' or '{VALIDATED_ENHANCER_ENTRY_TYPE}'."
+    )
+    logger.error(msg)
+    raise ValueError(msg)
+
+
+@dataclass
+class EvaluationManifest:
+    """Heterogeneous manifest mixing Stage 1 and validated-enhancer entries.
+
+    Each entry is dispatched to its dataclass by ``entry_type`` (defaulting to
+    ``stage1`` when absent), so a single config can request both evaluation
+    modes at once. The evaluator partitions entries by type via
+    :attr:`stage1_entries` / :attr:`validated_enhancer_entries` and runs each
+    pipeline.
+
+    Args:
+        entries: Parsed entries, preserving manifest order.
+    """
+
+    entries: list[EvalEntry | ValidatedEnhancerEntry]
+
+    @classmethod
+    def from_config(cls, cfg: DictConfig | Mapping[str, Any]) -> EvaluationManifest:
+        """Build a unified manifest from an eval config subtree.
+
+        Expects ``cfg.manifest`` to hold optional shared fields plus an
+        ``entries`` list; each entry is merged with the shared fields and
+        dispatched on its ``entry_type``.
+
+        Args:
+            cfg: Eval config subtree (Hydra ``DictConfig`` or plain mapping).
+
+        Returns:
+            Parsed :class:`EvaluationManifest`.
+
+        Raises:
+            ValueError: If the config has no entries or any entry is malformed.
+        """
+        manifest = _to_plain_mapping(cfg.get("manifest", {}) or {})
+        entry_cfgs = _expand_entries(manifest)
+        if not entry_cfgs:
+            logger.error("Manifest config contains no entries")
+            raise ValueError("Manifest config must contain at least one entry under 'manifest.entries'")
+        entries = [build_entry(raw, index) for index, raw in enumerate(entry_cfgs)]
+        n_stage1 = sum(isinstance(entry, EvalEntry) for entry in entries)
+        logger.info(
+            "Loaded evaluation manifest: %d stage-1 + %d validated-enhancer entries",
+            n_stage1,
+            len(entries) - n_stage1,
+        )
+        return cls(entries=entries)
+
+    @property
+    def stage1_entries(self) -> list[EvalEntry]:
+        """Stage 1 entries, in manifest order."""
+        return [entry for entry in self.entries if isinstance(entry, EvalEntry)]
+
+    @property
+    def validated_enhancer_entries(self) -> list[ValidatedEnhancerEntry]:
+        """Validated-enhancer entries, in manifest order."""
+        return [entry for entry in self.entries if isinstance(entry, ValidatedEnhancerEntry)]

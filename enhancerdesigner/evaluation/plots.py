@@ -105,6 +105,9 @@ def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "mo
     overall curve is drawn. Models (or the full table) with only one class
     present are skipped.
     """
+    # Deferred import avoids a module cycle (validated_enhancers imports this module).
+    from enhancerdesigner.evaluation.validated_enhancers import model_output_subdir
+
     if "is_positive" not in per_row_full.columns:
         logger.warning("Skipping roc_overall: 'is_positive' column missing")
         return
@@ -130,7 +133,7 @@ def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "mo
                 tpr,
                 color=cmap(i % 10),
                 linewidth=1.8,
-                label=f"{name} (AUC={roc_auc:.3f}, n={len(is_pos)})",
+                label=f"{model_output_subdir(name)} (AUC={roc_auc:.3f}, n={len(is_pos)})",
             )
             plotted += 1
         if plotted == 0:

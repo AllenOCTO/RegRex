@@ -9,7 +9,11 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from enhancerdesigner.evaluation.manifest import ValidatedEnhancerManifest, load_validated_enhancer_entry
+from enhancerdesigner.evaluation.manifest import (
+    ValidatedEnhancerEntry,
+    ValidatedEnhancerManifest,
+    load_validated_enhancer_entry,
+)
 from enhancerdesigner.evaluation.metrics_registry import (
     validated_enhancer_specificity_ratio,
     validated_enhancer_target_rank,
@@ -17,7 +21,13 @@ from enhancerdesigner.evaluation.metrics_registry import (
     validated_enhancer_top1_top2_gap,
     validated_enhancer_topk_accuracy,
 )
-from enhancerdesigner.evaluation.validated_enhancers import model_output_subdir, run_validated_enhancer_eval
+from enhancerdesigner.evaluation.validated_enhancers import (
+    _ScoredEntry,
+    finalize_validated_enhancer_entry,
+    model_output_subdir,
+    run_validated_enhancer_eval,
+    supported_labels,
+)
 from enhancerdesigner.models.base import BaseModel
 
 
@@ -620,3 +630,103 @@ class TestValidatedEnhancerMetrics:
         gap = validated_enhancer_top1_top2_gap(scores, target_mask)
         assert gap["validated_enhancer_top1_top2_gap_mean"] == pytest.approx((0.8 + 0.1 + 0.5) / 3.0)
         assert gap["validated_enhancer_top1_top2_gap_min"] == pytest.approx(0.1)
+
+
+def _shared_entry(mapping: dict[str, list[str]]) -> ValidatedEnhancerEntry:
+    return ValidatedEnhancerEntry(
+        entry_type="validated_enhancer_eval",
+        model="m",
+        name="m",
+        enhancer_id_column="Enhancer ID",
+        target_column="Primary TCP",
+        target_to_track=mapping,
+        metrics=["validated_enhancer_top1_accuracy", "validated_enhancer_target_rank"],
+        batch_size=2,
+        topk=2,
+        restrict_to_shared_targets=True,
+    )
+
+
+class TestSharedTargetRestriction:
+    MAPPING = {"L0": ["track0"], "L1": ["track1"], "L2": ["track2"]}
+    TRACKS = ["track0", "track1", "track2"]
+
+    def test_supported_labels_from_track_names(self) -> None:
+        entry = _shared_entry(self.MAPPING)
+        assert supported_labels(entry, self.TRACKS) == {"L0", "L1", "L2"}
+        # A model lacking track2 cannot predict L2.
+        assert supported_labels(entry, ["track0", "track1"]) == {"L0", "L1"}
+
+    def _scored(self) -> _ScoredEntry:
+        table = pd.DataFrame(
+            {
+                "Enhancer ID": ["e1", "e2", "e3"],
+                "Primary TCP": ["L0", "L1", "L2"],
+            }
+        )
+        # e1's true label is L0, but the non-shared track2 has the highest score.
+        scores = torch.tensor([[0.5, 0.1, 0.9], [0.1, 0.8, 0.2], [0.1, 0.2, 0.9]])
+        return _ScoredEntry(
+            entry=_shared_entry(self.MAPPING), table=table, scores=scores, track_names=self.TRACKS, skipped_rows=[]
+        )
+
+    def test_unrestricted_ranks_over_all_tracks(self, tmp_path: Path) -> None:
+        result = finalize_validated_enhancer_entry(self._scored(), output_dir=tmp_path, shared_labels=None)
+        top1 = result.summary_table.set_index("metric").loc["validated_enhancer_top1_accuracy", "value"]
+        # e1 loses to track2, e2 hits, e3 hits -> 2/3.
+        assert top1 == pytest.approx(2 / 3)
+        assert len(result.per_row_table) == 3
+
+    def test_restriction_drops_rows_and_restricts_candidates(self, tmp_path: Path) -> None:
+        result = finalize_validated_enhancer_entry(self._scored(), output_dir=tmp_path, shared_labels={"L0", "L1"})
+        # L2 row dropped as non-shared; only L0/L1 remain.
+        assert set(result.per_row_table["target_label"]) == {"L0", "L1"}
+        dropped = result.skipped_table
+        assert list(dropped["drop_reason"]) == ["not_shared_target"]
+        assert list(dropped["target_label"]) == ["L2"]
+        # track2 is no longer a candidate, so e1 now ranks track0 top -> both hit.
+        top1 = result.summary_table.set_index("metric").loc["validated_enhancer_top1_accuracy", "value"]
+        assert top1 == pytest.approx(1.0)
+        assert "track2" not in set(result.per_row_table["predicted_top1_track"])
+
+    def test_predicted_label_resolves_to_most_specific_not_umbrella(self, tmp_path: Path) -> None:
+        # A predicted fine track that also belongs to an umbrella label must be
+        # reported under its fine label, not the umbrella (regression for the
+        # confusion matrix collapsing fine predictions into coarse terms).
+        entry = ValidatedEnhancerEntry(
+            entry_type="validated_enhancer_eval",
+            model="m",
+            name="m",
+            enhancer_id_column="Enhancer ID",
+            target_column="Primary TCP",
+            target_to_track={
+                "Lamp5": ["Lamp5"],
+                "Pvalb": ["Pvalb"],
+                "GABAergic": ["Lamp5", "Pvalb"],  # umbrella overlapping the fine labels
+            },
+            metrics=["validated_enhancer_top1_accuracy"],
+        )
+        table = pd.DataFrame({"Enhancer ID": ["e1"], "Primary TCP": ["Lamp5"]})
+        scores = torch.tensor([[0.9, 0.1, 0.0]])  # argmax -> Lamp5 track
+        scored = _ScoredEntry(
+            entry=entry, table=table, scores=scores, track_names=["Lamp5", "Pvalb", "Other"], skipped_rows=[]
+        )
+        result = finalize_validated_enhancer_entry(scored, output_dir=tmp_path, shared_labels=None)
+        assert result.per_row_table["predicted_top1_track"].iloc[0] == "Lamp5"
+        assert result.per_row_table["predicted_top1_target_label"].iloc[0] == "Lamp5"
+
+    def test_restriction_relaxes_unknown_track_validation(self, tmp_path) -> None:
+        fasta = _write_fasta(tmp_path)
+        table_path = _write_table(
+            tmp_path,
+            [{"Enhancer ID": "e1", "Primary TCP": "A"}, {"Enhancer ID": "e2", "Primary TCP": "B"}],
+        )
+        model = _PresetScoreModel(scores=torch.ones((2, 2)), target_names=["track_a", "track_b"])
+        cfg = _build_entry(table_path, {"A": "track_a", "B": "track_missing"}, fasta)
+
+        with pytest.raises(ValueError, match="not in model.target_names"):
+            load_validated_enhancer_entry(cfg, model=model)
+
+        cfg["restrict_to_shared_targets"] = True
+        entry = load_validated_enhancer_entry(cfg, model=model)
+        assert entry.restrict_to_shared_targets is True

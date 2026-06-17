@@ -3,20 +3,32 @@
 !!! tip "TL;DR"
 
     ```bash
-    # 1. Generate a manifest template at conf/eval/<csv_stem>.manifest.yaml
+    # 1. Scaffold a manifest comparing one or more models on a validated-enhancer
+    #    table. Repeat --model per checkpoint; they fan out across every entry.
+    #    restrict_to_shared_targets is written by default, so models with
+    #    different cell-type subsets are compared fairly (shared intersection),
+    #    and class_column/positive_class_prefixes are auto-seeded for AUROC.
     uv run python -m enhancerdesigner.evaluation.prepare_manifest \
-      --csv data/enhancers/motor_cortex_enhancers.csv \
-      --target-column "Primary TCP" \
-      --fasta hg38=/path/to/hg38.fa \
-      --fasta mm10=/path/to/mm10.fa
+      --model /data/zoo/V1_human_DCNN_2048.ckpt \
+      --model /data/zoo/V1_macaque_DCNN_2048.ckpt \
+      --model /data/zoo/V1_mouse_DCNN_2048.ckpt \
+      --validated csv=data/enhancers/motor_cortex_enhancers.csv target_column="Primary TCP" \
+          fasta=hg38=/path/to/hg38.fa fasta=mm10=/path/to/mm10.fa \
+      --output-yaml conf/eval/motor_cortex.manifest.yaml
 
-    # 2. Find real track names for your model
-    python -c "from enhancerdesigner.models import load_model; print(load_model('BG-human-dilatedCNN').target_names)"
+    # 2. Find the model's track names to fill target_to_track. For a local .ckpt
+    #    use the architecture loader (load_model() resolves registry/HF names only):
+    uv run python -c "from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint as L; print(L('/data/zoo/V1_human_DCNN_2048.ckpt', map_location='cpu').target_names)"
 
-    # 3. Fill `model` and `target_to_track` in the generated YAML
-    # 4. Run evaluation
-    uv run python enhancerdesigner/evaluate.py eval=motor_cortex_enhancers.manifest
+    # 3. Edit conf/eval/motor_cortex.manifest.yaml: replace each `null` in
+    #    target_to_track with the matching track name (or a list, or leave null to skip).
+    # 4. Run evaluation.
+    uv run python enhancerdesigner/evaluate.py eval=motor_cortex.manifest output_dir=eval_output
     ```
+
+    Single model? Pass one `--model`. Models with **different track names**
+    (not just different subsets)? Use `--model-group a,b --model-group c,d` so each
+    group gets its own mapping. See [Comparing multiple models](#comparing-multiple-models-on-the-same-table).
 
 This mode scores models on user-supplied validated natural enhancers with an explicit, user-managed label-to-track map.
 
@@ -54,7 +66,10 @@ Column roles in the manifest:
 - `class_column` (`Class`, optional) — experimental hit class. Rows whose
   value starts with any prefix in `positive_class_prefixes` count as
   positives for AUROC; the rest count as negatives. Rows with a missing class
-  are reported as `drop_reason="missing_class"`.
+  are reported as `drop_reason="missing_class"`. `prepare_manifest` seeds
+  `class_column: Class` + `positive_class_prefixes: [On_Target]` automatically
+  when the table has a `Class` column, so the per-row `is_positive` flag and
+  AUROC are computed by default (edit or delete them in the YAML to change).
 
 ## Workflow
 
@@ -86,9 +101,19 @@ to one assembly when the table mixes species.
 
 ### 2. Find real track names for your model
 
+For a registered model-zoo name or a HuggingFace id, use `load_model`:
+
 ```python
 from enhancerdesigner.models import load_model
 load_model("BG-human-dilatedCNN").target_names  # list, or {species: list}
+```
+
+`load_model` only resolves registry/HF names — for a **local `.ckpt`** use the
+architecture-specific loader instead (otherwise the path is misread as an HF id):
+
+```python
+from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
+load_dilated_cnn_from_lightning_checkpoint("/data/zoo/V1_human_DCNN_2048.ckpt", map_location="cpu").target_names
 ```
 
 ### 3. Fill the manifest
@@ -187,6 +212,144 @@ list as `model:` and the entry expands into one evaluation per checkpoint:
         - /data/checkpoints/finetune_seed2.ckpt
       target_to_track: { L5_ET: L5_ET, Pvalb: Pvalb, Vip: Vip }
 ```
+
+#### Mixing Stage 1 and validated-enhancer entries
+
+A single manifest can request **both** evaluation modes — there is no need to
+split them across files. Each entry carries its own `entry_type`; the evaluator
+dispatches per entry and writes whichever artifact sets the entries produce
+(Stage 1 → `summary.*`; validated-enhancer → `validated_enhancers__*` + plots).
+`entry_type` defaults to `stage1` when omitted, so existing Stage 1 manifests
+keep working unchanged.
+
+Because the model is the thing you usually vary, put it **once** at the shared
+`manifest` level. A shared `model` (string or list) is merged into every entry,
+and a list fans **every** entry out across the models — so the cross-product of
+{models} × {eval methods} runs from one compact config. An entry that sets its
+own `model` overrides the shared one for itself.
+
+```yaml
+manifest:
+  model:                                      # shared by every entry below
+    - BG-human-dilatedCNN
+    - /data/checkpoints/my_finetune.ckpt
+  entries:
+    - entry_type: stage1                      # model x dataset x split benchmarking
+      name: bench
+      dataset: single_species_toy
+      splits: [test]
+
+    - entry_type: validated_enhancer_eval     # rank metrics on validated enhancers
+      name: motor_cortex
+      enhancer_table: data/enhancers/motor_cortex_enhancers.csv
+      target_column: Primary TCP
+      sequence_column: enhancer_sequence
+      target_to_track: { L5_ET: L5_ET, Pvalb: Pvalb, Vip: Vip }
+```
+
+The example above expands to four evaluations: each of the two models against
+both the Stage 1 benchmark and the validated-enhancer table. (A shared
+`target_to_track` must be valid for every shared model — list multiple models
+this way when they share a track vocabulary; otherwise give each its own entry.)
+
+`prepare_manifest` scaffolds such a file in one call. Pass the model(s) once with
+`--model` (repeatable), then repeat `--stage1` / `--validated` (each a list of
+`key=value` tokens) once per eval method, and point `--output-yaml` at the
+destination:
+
+```bash
+uv run python -m enhancerdesigner.evaluation.prepare_manifest \
+  --model BG-human-dilatedCNN \
+  --model /data/checkpoints/my_finetune.ckpt \
+  --stage1 dataset=single_species_toy splits=test name=bench \
+  --validated csv=data/enhancers/motor_cortex_enhancers.csv \
+              target_column="Primary TCP" fasta=hg38=/path/to/hg38.fa name=motor_cortex \
+  --output-yaml conf/eval/combined.manifest.yaml
+```
+
+Validated-enhancer keys mirror the single-entry flags (`csv`, `target_column`,
+`fasta` as `[SPECIES=]PATH` repeatable, `sequence_column`, `species_filter`,
+`coord_column`, `species_column`, `enhancer_id_column`, `class_column`,
+`batch_size`, `topk`, `name`, and `model` to override the shared one); Stage 1
+keys are `dataset`, `splits`, `metrics`, `eval_species`, `name`, and `model`
+(comma-separated lists). Omit `--model` and a per-entry `model=` to get a `model:
+""` placeholder to fill in. Then fill the seeded `target_to_track` nulls and run
+as usual.
+
+#### Models with different track vocabularies (`model_groups`)
+
+A single shared mapping only works when every model shares the same track names.
+When you want to score architectures with **different** vocabularies on the same
+table (e.g. two Enformer variants vs. two dilated CNNs), give a validated entry
+`model_groups` instead of `model`: each group pairs the models that share a
+vocabulary with the `target_to_track` they use. Every model expands into its own
+evaluation carrying its group's mapping.
+
+```yaml
+manifest:
+  entries:
+    - entry_type: validated_enhancer_eval
+      enhancer_table: data/enhancers/motor_cortex_enhancers.csv
+      target_column: Primary TCP
+      sequence_column: enhancer_sequence
+      model_groups:
+        - models: [enformer_a, enformer_b]
+          target_to_track: { L5_ET: ENF_X, Pvalb: ENF_Y }
+        - models: [dilatedcnn_1, dilatedcnn_2]
+          target_to_track: { L5_ET: L5_ET, Pvalb: Pvalb }
+```
+
+`model_groups` is validated-enhancer only (Stage 1 has no mapping) and cannot be
+combined with `model` on the same entry. To scaffold it, pass each group with
+`--model-group` (comma-separated, repeatable); each `--validated` entry then gets
+a `model_groups` block with a seeded null mapping **per group** to fill in, and
+`--stage1` entries run across the flattened union of all grouped models:
+
+```bash
+uv run python -m enhancerdesigner.evaluation.prepare_manifest \
+  --model-group enformer_a,enformer_b \
+  --model-group dilatedcnn_1,dilatedcnn_2 \
+  --validated csv=data/enhancers/motor_cortex_enhancers.csv \
+              target_column="Primary TCP" fasta=hg38=/path/to/hg38.fa name=motor_cortex \
+  --stage1 dataset=single_species_toy splits=test name=bench \
+  --output-yaml conf/eval/grouped.manifest.yaml
+```
+
+#### Fair comparison across models with different cell types (`restrict_to_shared_targets`)
+
+When the models you compare predict **different** sets of cell types, ranking
+each enhancer's target against every model's full track set is unfair — a model
+with more cell types has more distractors, so its top-1 / rank / specificity look
+worse even on identical enhancers. Set `restrict_to_shared_targets: true` at the
+shared `manifest` level to put every model on the same footing: the evaluator
+intersects the cell types all models can predict (a label is "supported" when its
+mapped track is in that model's `target_names`) and restricts **both** the scored
+enhancers and the ranking candidate set to that shared set.
+
+```yaml
+manifest:
+  model: [V1_human_DCNN, V1_macaque_DCNN, V1_mouse_DCNN]  # different cell-type subsets
+  restrict_to_shared_targets: true
+  entries:
+    - entry_type: validated_enhancer_eval
+      enhancer_table: data/enhancers/motor_cortex_enhancers.csv
+      target_column: Primary TCP
+      fasta: { hg38: /path/to/hg38.fa }
+      target_to_track: { L2-3_IT: L2_3_IT, L5_ET: L5_ET, Pvalb: Pvalb, ... }
+```
+
+With the flag set, a mapped track that a given model lacks is **dropped (logged)
+rather than raising** — so you can write one mapping covering the union of cell
+types and let each model contribute only the ones it has. The run logs the shared
+set and what each model drops; rows outside the shared set appear in
+`validated_enhancers__skipped` with `drop_reason="not_shared_target"`.
+
+`prepare_manifest` writes `restrict_to_shared_targets: true` **by default**, since
+the common reason to build a multi-model manifest is to compare them fairly. Pass
+`--no-restrict-to-shared-targets` to omit it — then each model ranks against its
+full track set and every mapped track must exist in every model (validation is
+strict). The library default for a hand-written manifest that omits the field is
+`false`, so existing manifests are unaffected.
 
 #### Sequence source
 

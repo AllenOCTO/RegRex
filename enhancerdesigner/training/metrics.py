@@ -249,6 +249,13 @@ class PearsonCorrPerSequencePerTarget(torchmetrics.Metric):
         return all_corrs.mean(dim=0)  # [C]
 
 
+# Backwards-compatible alias: this metric was renamed from
+# ``PearsonCorrPerSamplePerTarget`` (#182). Keep the old name importable so
+# Lightning checkpoints trained before the rename still load — their saved
+# ``hyper_parameters`` reference the old dotted path via Hydra ``_target_``.
+PearsonCorrPerSamplePerTarget = PearsonCorrPerSequencePerTarget
+
+
 class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
     """Pearson correlation across sequences per target, accumulated over an epoch.
 

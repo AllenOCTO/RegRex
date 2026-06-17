@@ -186,9 +186,18 @@ def _build_label_to_track_indices(
     target_to_track: dict[str, list[str] | None],
     track_names: list[str],
 ) -> dict[str, list[int]]:
-    """Map each non-empty label in ``target_to_track`` to model track indices."""
+    """Map each non-empty label in ``target_to_track`` to model track indices.
+
+    Track names absent from ``track_names`` are skipped (a model may lack some
+    mapped tracks when ``restrict_to_shared_targets`` relaxes validation); a
+    label whose tracks are all absent maps to an empty list.
+    """
     track_to_idx = {name: idx for idx, name in enumerate(track_names)}
-    return {label: [track_to_idx[name] for name in tracks] for label, tracks in target_to_track.items() if tracks}
+    return {
+        label: [track_to_idx[name] for name in tracks if name in track_to_idx]
+        for label, tracks in target_to_track.items()
+        if tracks
+    }
 
 
 def _validate_forward_output(output: torch.Tensor) -> None:
@@ -378,8 +387,17 @@ def _build_per_row_table(
 ) -> pd.DataFrame:
     """Assemble the per-row results DataFrame, including class columns when configured."""
     target_tracks_per_row = [list(label_to_track_indices[label]) for label in table[entry.target_column].astype(str)]
+    # Resolve each model track to its most specific label (fewest tracks) so a
+    # predicted fine track is reported under its fine label rather than absorbed by
+    # an umbrella label that also lists it (e.g. a predicted Lamp5 track maps to
+    # "Lamp5", not "Neuron"). Ties break alphabetically for determinism.
+    track_to_labels: dict[str, list[str]] = {}
+    for label, indices in label_to_track_indices.items():
+        for idx in indices:
+            track_to_labels.setdefault(track_names[idx], []).append(label)
     track_name_to_label = {
-        track_names[idx]: label for label, indices in label_to_track_indices.items() for idx in indices
+        track: min(labels, key=lambda lbl: (len(label_to_track_indices[lbl]), lbl))
+        for track, labels in track_to_labels.items()
     }
     predicted_top1_track_names = [track_names[idx] for idx in per_row_metrics.pred_top1.tolist()]
     per_row_data: dict[str, object] = {
@@ -438,39 +456,40 @@ def _compute_auroc_summary(per_row_df: pd.DataFrame, summary: dict[str, float]) 
     )
 
 
-def run_validated_enhancer_eval(
-    entry: ValidatedEnhancerEntry,
-    model: BaseModel,
-    output_dir: Path,
-) -> ValidatedEnhancerResult:
-    """Run validated natural enhancer evaluation for one manifest entry.
+@dataclass
+class _ScoredEntry:
+    """Scored output for one validated-enhancer entry, before metric finalization.
 
-    Pipeline:
-      1. Pre-filter the enhancer table (``_filter_input_table``).
-      2. Resolve track names and the label→track-indices mapping.
-      3. Score sequences either from ``entry.sequence_column``
-         (``_score_from_sequence_column``) or by fetching from FASTA
-         (``_score_from_fasta``).
-      4. Compute summary metrics and per-row metrics
-         (``_compute_per_row_metrics``).
-      5. Build the per-row table (``_build_per_row_table``), compute AUROC
-         when a class column is available (``_compute_auroc_summary``), and
-         render per-model plots into
-         ``output_dir/plots/<model_slug>/``.
+    Carries everything needed to compute metrics without re-loading the model,
+    so the evaluator can score all entries, derive a cross-model shared-target
+    set, and then finalize each entry against it.
+    """
 
-    The summary, per-row, and skipped DataFrames all carry a ``model`` column
-    but are **not** written to disk here; the caller (the evaluation
-    orchestrator) is responsible for concatenating them across models and
-    writing the combined tables at the top level of ``output_dir``.
+    entry: ValidatedEnhancerEntry
+    table: pd.DataFrame
+    scores: torch.Tensor  # (n_rows, n_tracks)
+    track_names: list[str]
+    skipped_rows: list[dict[str, object]]
 
-    Args:
-        entry: Manifest entry describing the table, target mapping, and metrics.
-        model: Loaded ``BaseModel`` whose ``forward_onehot`` produces predictions.
-        output_dir: Root of the eval output; per-model plots are written under
-            ``output_dir/plots/<model_slug>/``.
 
-    Returns:
-        ``ValidatedEnhancerResult`` with the summary, per-row, and skipped tables.
+def supported_labels(entry: ValidatedEnhancerEntry, track_names: list[str]) -> set[str]:
+    """Return the target labels a model with ``track_names`` can predict.
+
+    A label is supported when at least one of its mapped tracks is in
+    ``track_names``; labels mapped to ``None``/``[]`` are unsupported.
+    """
+    names = set(track_names)
+    return {
+        label for label, tracks in entry.target_to_track.items() if tracks and any(track in names for track in tracks)
+    }
+
+
+def score_validated_enhancer_entry(entry: ValidatedEnhancerEntry, model: BaseModel) -> _ScoredEntry:
+    """Pre-filter the enhancer table and score every sequence (no metrics yet).
+
+    Split out from metric finalization so the evaluator can compute a shared
+    target set across models before ranking (see
+    :func:`finalize_validated_enhancer_entry`).
     """
     skipped_rows: list[dict[str, object]] = []
 
@@ -481,27 +500,79 @@ def run_validated_enhancer_eval(
         raise ValueError(msg)
 
     track_names = _resolve_track_names(model=model, species=entry.species)
+    table = table.reset_index(drop=True)
+    if entry.sequence_column is not None:
+        scores, table = _score_from_sequence_column(table=table, entry=entry, model=model, skipped=skipped_rows)
+    else:
+        scores, table = _score_from_fasta(table=table, entry=entry, model=model, skipped=skipped_rows)
+
+    return _ScoredEntry(entry=entry, table=table, scores=scores, track_names=track_names, skipped_rows=skipped_rows)
+
+
+def _restrict_to_shared(scored: _ScoredEntry, shared_labels: set[str]) -> tuple[pd.DataFrame, torch.Tensor, list[str]]:
+    """Restrict rows and the ranking candidate set to ``shared_labels``.
+
+    Drops rows whose target label is not shared (recorded as
+    ``not_shared_target``) and keeps only the score columns for the shared
+    labels' tracks, returning ``(table, scores, candidate_track_names)`` in the
+    restricted candidate-track space.
+    """
+    entry = scored.entry
+    keep = scored.table[entry.target_column].astype(str).isin(shared_labels).to_numpy()
+    dropped = scored.table[~keep]
+    if len(dropped) > 0:
+        logger.info("Restricting to shared targets: dropping %d rows outside the shared set", len(dropped))
+        _record_skip(
+            rows=dropped,
+            enhancer_id_column=entry.enhancer_id_column,
+            target_column=entry.target_column,
+            drop_reason="not_shared_target",
+            skipped=scored.skipped_rows,
+        )
+    table = scored.table[keep].reset_index(drop=True)
+    scores = scored.scores[keep]
+
+    name_to_idx = {name: idx for idx, name in enumerate(scored.track_names)}
+    candidate_names: list[str] = []
+    seen: set[str] = set()
+    for label in sorted(shared_labels):
+        for track in entry.target_to_track.get(label, []):
+            if track in name_to_idx and track not in seen:
+                seen.add(track)
+                candidate_names.append(track)
+    candidate_cols = [name_to_idx[name] for name in candidate_names]
+    return table, scores[:, candidate_cols], candidate_names
+
+
+def finalize_validated_enhancer_entry(
+    scored: _ScoredEntry,
+    output_dir: Path,
+    shared_labels: set[str] | None = None,
+) -> ValidatedEnhancerResult:
+    """Compute metrics, the per-row table, and plots from a scored entry.
+
+    When ``shared_labels`` is given, both the scored rows and the ranking
+    candidate set are restricted to those labels, so top-1 / rank / specificity
+    are comparable across models with different track vocabularies. When it is
+    ``None`` the model's full track set is used (default single-model behaviour).
+    """
+    entry = scored.entry
+    skipped_rows = scored.skipped_rows
+
+    if shared_labels is not None:
+        table, scores, track_names = _restrict_to_shared(scored, shared_labels)
+    else:
+        table, scores, track_names = scored.table, scored.scores, scored.track_names
+
+    if table.empty:
+        msg = "No rows remain after restricting to shared target labels."
+        logger.error(msg)
+        raise ValueError(msg)
+
     label_to_track_indices = _build_label_to_track_indices(
         target_to_track=entry.target_to_track,
         track_names=track_names,
     )
-
-    table = table.reset_index(drop=True)
-    if entry.sequence_column is not None:
-        scores, table = _score_from_sequence_column(
-            table=table,
-            entry=entry,
-            model=model,
-            skipped=skipped_rows,
-        )
-    else:
-        scores, table = _score_from_fasta(
-            table=table,
-            entry=entry,
-            model=model,
-            skipped=skipped_rows,
-        )
-
     n_tracks = scores.shape[1]
     target_mask = _build_target_mask(
         labels=table[entry.target_column].astype(str).tolist(),
@@ -553,3 +624,33 @@ def run_validated_enhancer_eval(
         per_row_table=per_row_df,
         skipped_table=skipped_df,
     )
+
+
+def run_validated_enhancer_eval(
+    entry: ValidatedEnhancerEntry,
+    model: BaseModel,
+    output_dir: Path,
+) -> ValidatedEnhancerResult:
+    """Run validated natural enhancer evaluation for one manifest entry.
+
+    Convenience wrapper that scores the entry
+    (:func:`score_validated_enhancer_entry`) and finalizes it
+    (:func:`finalize_validated_enhancer_entry`) against the model's full track
+    set. For cross-model shared-target restriction, the evaluator scores all
+    entries first and passes a ``shared_labels`` set to the finalizer.
+
+    The summary, per-row, and skipped DataFrames all carry a ``model`` column
+    but are **not** written to disk here; the caller concatenates them across
+    models and writes the combined tables at the top level of ``output_dir``.
+
+    Args:
+        entry: Manifest entry describing the table, target mapping, and metrics.
+        model: Loaded ``BaseModel`` whose ``forward_onehot`` produces predictions.
+        output_dir: Root of the eval output; per-model plots are written under
+            ``output_dir/plots/<model_slug>/``.
+
+    Returns:
+        ``ValidatedEnhancerResult`` with the summary, per-row, and skipped tables.
+    """
+    scored = score_validated_enhancer_entry(entry=entry, model=model)
+    return finalize_validated_enhancer_entry(scored=scored, output_dir=output_dir, shared_labels=None)
