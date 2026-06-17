@@ -1,4 +1,4 @@
-"""Tests for prepare_validated_enhancer_eval helper."""
+"""Tests for prepare_manifest helper."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from enhancerdesigner.evaluation.prepare_validated_enhancer_eval import (
+from enhancerdesigner.evaluation.prepare_manifest import (
     _parse_fasta_arg,
     prepare_validated_enhancer_eval,
 )
@@ -42,7 +42,7 @@ def _isolate_default_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     """
     import importlib
 
-    mod = importlib.import_module("enhancerdesigner.evaluation.prepare_validated_enhancer_eval")
+    mod = importlib.import_module("enhancerdesigner.evaluation.prepare_manifest")
 
     original = mod.prepare_validated_enhancer_eval
 
@@ -51,7 +51,7 @@ def _isolate_default_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
             output_yaml = tmp_path / "default.manifest.yaml"
         return original(*args, output_yaml=output_yaml, **kwargs)
 
-    import tests.evaluation.test_prepare_validated_enhancer_eval as test_mod
+    import tests.evaluation.test_prepare_manifest as test_mod
 
     monkeypatch.setattr(test_mod, "prepare_validated_enhancer_eval", wrapper)
 
@@ -82,7 +82,7 @@ class TestManifestGeneration:
     def test_default_output_path_is_conf_eval(self, tmp_path: Path, fasta: Path) -> None:
         import importlib
 
-        ppe_module = importlib.import_module("enhancerdesigner.evaluation.prepare_validated_enhancer_eval")
+        ppe_module = importlib.import_module("enhancerdesigner.evaluation.prepare_manifest")
 
         csv = _write_csv(tmp_path, [{"Primary TCP": "Sst"}])
         manifest = ppe_module.prepare_validated_enhancer_eval(

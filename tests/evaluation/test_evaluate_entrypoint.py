@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 import torch
 
-from enhancerdesigner.evaluate import _load_eval_model
+from enhancerdesigner.evaluation.evaluator import _load_eval_model
 from enhancerdesigner.models.base import BaseModel
 
 
@@ -41,7 +41,7 @@ class _DummyModel(BaseModel):
 
 
 def test_load_eval_model_dispatches_to_zoo_for_unknown_name() -> None:
-    with patch("enhancerdesigner.evaluate.load_model", return_value=_DummyModel()) as mock_load:
+    with patch("enhancerdesigner.evaluation.evaluator.load_model", return_value=_DummyModel()) as mock_load:
         model = _load_eval_model("BG-human-enformer", device="cpu")
     mock_load.assert_called_once_with("BG-human-enformer", device="cpu")
     assert isinstance(model, _DummyModel)

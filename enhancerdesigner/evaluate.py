@@ -21,16 +21,15 @@ Usage::
 from pathlib import Path
 
 import hydra
+import pandas as pd
 import torch
 from dotenv import load_dotenv
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 
 from enhancerdesigner.evaluation.evaluator import run_evaluation
-from enhancerdesigner.evaluation.manifest import EvalManifest, load_validated_enhancer_entry
-from enhancerdesigner.evaluation.reporter import log_to_wandb, write_summary
-from enhancerdesigner.evaluation.validated_enhancers import run_validated_enhancer_eval
-from enhancerdesigner.models import load_model
-from enhancerdesigner.models.base import BaseModel
+from enhancerdesigner.evaluation.manifest import EvalManifest, ValidatedEnhancerManifest
+from enhancerdesigner.evaluation.reporter import log_to_wandb, write_summary, write_validated_enhancer_summary
+from enhancerdesigner.evaluation.validated_enhancers import ValidatedEnhancerResult
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -38,113 +37,74 @@ logger = setup_logger(__name__)
 load_dotenv()
 
 
-def _load_eval_model(model_ref: str, device: str | None) -> BaseModel:
-    """Load a model for evaluation from either the model zoo or a local checkpoint.
-
-    The ``model`` field of an eval manifest entry may be:
-
-    - A registered model-zoo name (e.g. ``"BG-human-enformer"``) — looked up
-      via :func:`enhancerdesigner.models.load_model`.
-    - A HuggingFace repo ID (contains ``/`` but no path separators that point
-      to a real local file) — also handled by :func:`load_model`.
-    - A local Lightning checkpoint path (``.ckpt``) — architecture is
-      auto-detected from ``hyper_parameters.model_config._target_`` and the
-      matching ``load_<arch>_from_lightning_checkpoint`` loader is used.
-
-    Args:
-        model_ref: Model-zoo name, HuggingFace repo ID, or local checkpoint path.
-        device: Device to map the loaded weights to.
-
-    Returns:
-        Loaded :class:`BaseModel` in eval mode.
-    """
-    candidate = Path(model_ref).expanduser()
-    if candidate.is_file():
-        import torch
-
-        from enhancerdesigner.hub.model_card import _get_architecture
-        from enhancerdesigner.models.model_zoo import _load_from_checkpoint
-
-        logger.info("Loading local checkpoint '%s'", candidate)
-        checkpoint = torch.load(candidate, map_location="cpu", weights_only=False)
-        architecture = _get_architecture(checkpoint.get("hyper_parameters", {}))
-        if architecture is None:
-            msg = (
-                f"Cannot determine architecture from checkpoint '{candidate}'. "
-                "hyper_parameters.model_config._target_ not found."
-            )
-            logger.error(msg)
-            raise ValueError(msg)
-        logger.info("Detected architecture: %s", architecture)
-        model = _load_from_checkpoint(architecture=architecture, checkpoint_path=candidate, device=device)
-        model.eval()
-        if device is not None:
-            model.to(device)
-        return model
-
-    return load_model(model_ref, device=device)
-
-
 def _is_validated_enhancer_eval(cfg: DictConfig) -> bool:
     """Return True if the eval config describes validated-enhancer entries."""
     try:
-        entries = OmegaConf.to_container(cfg.eval.get("manifest", {}).get("entries", []), resolve=True)
-        return bool(entries) and all(
-            isinstance(e, dict) and e.get("entry_type") == "validated_enhancer_eval" for e in entries
-        )
+        manifest_cfg = cfg.eval.get("manifest", {})
+        return str(manifest_cfg.get("entry_type", "")) == "validated_enhancer_eval"
     except Exception:
         return False
 
 
+def _build_manifest(cfg: DictConfig) -> EvalManifest | ValidatedEnhancerManifest:
+    """Build the manifest matching the eval config's ``entry_type``."""
+    if _is_validated_enhancer_eval(cfg):
+        return ValidatedEnhancerManifest.from_config(cfg.eval)
+    return EvalManifest.from_config(cfg.eval)
+
+
 @hydra.main(config_path="../conf", config_name="config_evaluate", version_base=None)
 def main(cfg: DictConfig) -> None:
-    """Run evaluation from Hydra config."""
-    seed = cfg.get("seed", 42)
-    torch.manual_seed(seed)
+    """Run evaluation from Hydra config.
+
+    Reads the eval config into a manifest, runs it through the single
+    :func:`run_evaluation` entry point, then writes the artifacts appropriate
+    to the result type.
+    """
+    torch.manual_seed(cfg.get("seed", 42))
 
     logger.info("Starting evaluation")
     logger.info("  Device: %s", cfg.get("device", "cpu"))
     logger.info("  Output dir: %s", cfg.get("output_dir", "eval_output"))
 
-    if _is_validated_enhancer_eval(cfg):
-        _run_validated_enhancer_mode(cfg)
-    else:
-        _run_stage1_mode(cfg)
+    manifest = _build_manifest(cfg)
+    result = run_evaluation(manifest, cfg)
+    _report_results(result, cfg)
 
     logger.info("Evaluation complete. Results in: %s", cfg.get("output_dir", "eval_output"))
 
 
-def _run_stage1_mode(cfg: DictConfig) -> None:
-    """Run Stage 1 model × dataset × split evaluation."""
-    manifest = EvalManifest.from_config(cfg.eval)
-    results_df = run_evaluation(manifest, cfg)
+def _report_results(result: pd.DataFrame | ValidatedEnhancerResult | None, cfg: DictConfig) -> None:
+    """Write artifacts for whichever evaluation result ``run_evaluation`` returned.
 
-    if results_df.empty:
+    Validated-enhancer runs yield a :class:`ValidatedEnhancerResult` written as
+    combined tables (plus per-model and overall-ROC plots); Stage 1 runs yield a
+    tidy DataFrame written as a summary table and optionally logged to W&B.
+    """
+    if result is None:
         logger.warning("No results produced — check manifest and data availability")
         return
 
     output_dir = Path(cfg.get("output_dir", "eval_output"))
-    write_summary(results_df, output_dir)
-    logger.info("\n%s", results_df.to_string(index=False))
+
+    if isinstance(result, ValidatedEnhancerResult):
+        write_validated_enhancer_summary(result, output_dir)
+        return
+
+    if result.empty:
+        logger.warning("No results produced — check manifest and data availability")
+        return
+
+    write_summary(result, output_dir)
+    logger.info("\n%s", result.to_string(index=False))
 
     wandb_cfg = cfg.get("wandb", {})
     if wandb_cfg.get("enabled", False):
         log_to_wandb(
-            results_df,
+            result,
             project=wandb_cfg.get("project"),
             run_name=wandb_cfg.get("run_name"),
         )
-
-
-def _run_validated_enhancer_mode(cfg: DictConfig) -> None:
-    """Run validated-enhancer evaluation for each entry in the manifest."""
-    entries_cfg = cfg.eval.manifest.entries
-    for entry_cfg in entries_cfg:
-        model_ref = str(entry_cfg.model)
-        logger.info("Loading model '%s'", model_ref)
-        model = _load_eval_model(model_ref, device=cfg.get("device", "cpu"))
-        entry = load_validated_enhancer_entry(entry_cfg=entry_cfg, model=model)
-        run_validated_enhancer_eval(entry=entry, model=model, cfg=cfg)
 
 
 if __name__ == "__main__":

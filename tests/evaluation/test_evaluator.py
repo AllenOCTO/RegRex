@@ -85,15 +85,17 @@ class TestRunEvaluation:
         ckpt.touch()
         return EvalManifest.from_config(
             {
-                "entries": [
-                    {
-                        "name": "test_model",
-                        "checkpoint": str(ckpt),
-                        "dataset": "single_species_toy",
-                        "splits": ["test"],
-                        "metrics": ["mae", "mse"],
-                    }
-                ]
+                "manifest": {
+                    "entries": [
+                        {
+                            "name": "test_model",
+                            "model": str(ckpt),
+                            "dataset": "single_species_toy",
+                            "splits": ["test"],
+                            "metrics": ["mae", "mse"],
+                        }
+                    ]
+                }
             }
         )
 

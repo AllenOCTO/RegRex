@@ -4,10 +4,14 @@ Writes summary artifacts (parquet + CSV pair) and optionally logs to W&B.
 """
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
 from enhancerdesigner.utils.logger import setup_logger
+
+if TYPE_CHECKING:
+    from enhancerdesigner.evaluation.validated_enhancers import ValidatedEnhancerResult
 
 logger = setup_logger(__name__)
 
@@ -58,6 +62,34 @@ def write_summary(
         Path to the written parquet file.
     """
     return write_table(results_df, output_dir, "summary")
+
+
+def write_validated_enhancer_summary(
+    result: "ValidatedEnhancerResult",
+    output_dir: Path,
+) -> None:
+    """Write the combined validated-enhancer tables and an overall ROC plot.
+
+    Writes ``validated_enhancers__summary``, ``validated_enhancers__per_row``,
+    and ``validated_enhancers__skipped`` (parquet + CSV each). When the per-row
+    table spans more than one model, also renders an overlay ROC of all models
+    at ``plots/roc_overall.png`` for direct comparison.
+
+    Args:
+        result: Combined result from :func:`run_evaluation` for a
+            validated-enhancer manifest.
+        output_dir: Root directory for eval artifacts.
+    """
+    from enhancerdesigner.evaluation.plots import plot_roc_overall
+
+    write_table(result.summary_table, output_dir, "validated_enhancers__summary")
+    write_table(result.per_row_table, output_dir, "validated_enhancers__per_row")
+    write_table(result.skipped_table, output_dir, "validated_enhancers__skipped")
+
+    if result.per_row_table["model"].nunique() > 1:
+        plots_dir = output_dir / "plots"
+        plots_dir.mkdir(parents=True, exist_ok=True)
+        plot_roc_overall(result.per_row_table, plots_dir / "roc_overall.png")
 
 
 def log_to_wandb(

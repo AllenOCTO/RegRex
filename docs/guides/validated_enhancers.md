@@ -4,7 +4,7 @@
 
     ```bash
     # 1. Generate a manifest template at conf/eval/<csv_stem>.manifest.yaml
-    uv run python -m enhancerdesigner.evaluation.prepare_validated_enhancer_eval \
+    uv run python -m enhancerdesigner.evaluation.prepare_manifest \
       --csv data/enhancers/motor_cortex_enhancers.csv \
       --target-column "Primary TCP" \
       --fasta hg38=/path/to/hg38.fa \
@@ -68,14 +68,14 @@ You must supply either `--fasta` (one per assembly) or `--sequence-column`:
 
 ```bash
 # Fetch sequences from FASTA at evaluation time (recommended)
-uv run python -m enhancerdesigner.evaluation.prepare_validated_enhancer_eval \
+uv run python -m enhancerdesigner.evaluation.prepare_manifest \
   --csv data/enhancers/motor_cortex_enhancers.csv \
   --target-column "Primary TCP" \
   --fasta hg38=/path/to/hg38.fa \
   --fasta mm10=/path/to/mm10.fa
 
 # Or: read sequences directly from a column in the CSV
-uv run python -m enhancerdesigner.evaluation.prepare_validated_enhancer_eval \
+uv run python -m enhancerdesigner.evaluation.prepare_manifest \
   --csv data/enhancers/my_enhancers.csv \
   --target-column "Primary TCP" \
   --sequence-column enhancer_sequence
@@ -106,31 +106,86 @@ Every non-skip track must exist in `model.target_names`.
 ```yaml
 # conf/eval/motor_cortex_enhancers.manifest.yaml
 manifest:
+  entry_type: validated_enhancer_eval
+  enhancer_table: data/enhancers/motor_cortex_enhancers.csv
+  coord_column: Coordinates
+  species_column: Species
+  enhancer_id_column: Enhancer ID
+  target_column: Primary TCP
+  fasta:
+    hg38: /path/to/hg38.fa
+    mm10: /path/to/mm10.fa
+  # sequence_column: enhancer_sequence   # alternative to fasta
+  species_filter: [hg38]                  # optional row filter
+  # Optional: enable AUROC against an experimental hit-class column.
+  class_column: Class
+  positive_class_prefixes: [On_Target, Mixed_Target]
+  metrics:
+    - validated_enhancer_top1_accuracy
+    - validated_enhancer_topk_accuracy
+    - validated_enhancer_target_rank
+    - validated_enhancer_specificity_ratio
+
   entries:
-    - entry_type: validated_enhancer_eval
-      model: BG-human-dilatedCNN
-      enhancer_table: data/enhancers/motor_cortex_enhancers.csv
-      coord_column: Coordinates
-      species_column: Species
-      enhancer_id_column: Enhancer ID
-      target_column: Primary TCP
-      fasta:
-        hg38: /path/to/hg38.fa
-        mm10: /path/to/mm10.fa
-      # sequence_column: enhancer_sequence   # alternative to fasta
-      species_filter: [hg38]                  # optional row filter
+    - model: BG-human-dilatedCNN
       target_to_track:
         L5_ET: L5_ET_Adamts2
-        Pvalb: [Pvalb_Calb1, Pvalb_Other]    # multiple tracks per label
-        Vip:   null                           # skip
-      # Optional: enable AUROC against an experimental hit-class column.
-      class_column: Class
-      positive_class_prefixes: [On_Target, Mixed_Target]
-      metrics:
-        - validated_enhancer_top1_accuracy
-        - validated_enhancer_topk_accuracy
-        - validated_enhancer_target_rank
-        - validated_enhancer_specificity_ratio
+        Pvalb: [Pvalb_Calb1, Pvalb_Other]  # multiple tracks per label
+        Vip:   null                         # skip
+```
+
+#### Comparing multiple models on the same table
+
+Shared fields live directly under `manifest:`; the `entries:` list holds one
+entry per model. Each entry typically only needs `model` and a
+model-specific `target_to_track`, and may override any shared field; an
+optional `name` labels it (defaulting to `model`). Tables
+are combined across models (each row carries a ``model`` column), while
+plots are namespaced under ``plots/<model_slug>/`` and an extra overlay
+ROC at ``plots/roc_overall.png`` lets the models be compared on a single
+figure (see [Outputs](#outputs) below).
+
+```yaml
+# conf/eval/motor_cortex_enhancers.manifest.yaml
+manifest:
+  entry_type: validated_enhancer_eval
+  enhancer_table: data/enhancers/motor_cortex_enhancers.csv
+  coord_column: Coordinates
+  species_column: Species
+  enhancer_id_column: Enhancer ID
+  target_column: Primary TCP
+  fasta: { hg38: /path/to/hg38.fa, mm10: /path/to/mm10.fa }
+  class_column: Class
+  positive_class_prefixes: [On_Target, Mixed_Target]
+
+  entries:
+    - model: BG-human-dilatedCNN
+      target_to_track: { L5_ET: L5_ET_Adamts2, Pvalb: Pvalb_Calb1, Vip: Vip }
+
+    - model: BG-human-enformer
+      # Enformer's track names differ, so the mapping does too.
+      target_to_track: { L5_ET: ENFORMER_TRACK_X, Pvalb: ENFORMER_TRACK_Y, Vip: ENFORMER_TRACK_Z }
+
+    - model: /data/checkpoints/my_finetune.ckpt   # local Lightning checkpoint also works
+      target_to_track: { L5_ET: L5_ET, Pvalb: Pvalb, Vip: Vip }
+      batch_size: 4                               # per-entry override
+```
+
+Any shared field may be overridden inside a single `entries:` item (e.g.
+`batch_size` above). `target_to_track` is treated as a regular field: an
+entry that sets it replaces any shared mapping wholesale rather than
+merging key-by-key.
+
+When several checkpoints share the same `target_to_track` mapping, pass a
+list as `model:` and the entry expands into one evaluation per checkpoint:
+
+```yaml
+  entries:
+    - model:
+        - /data/checkpoints/finetune_seed0.ckpt
+        - /data/checkpoints/finetune_seed1.ckpt
+        - /data/checkpoints/finetune_seed2.ckpt
+      target_to_track: { L5_ET: L5_ET, Pvalb: Pvalb, Vip: Vip }
 ```
 
 #### Sequence source
@@ -167,19 +222,35 @@ uv run python enhancerdesigner/evaluate.py eval=motor_cortex_enhancers.manifest
 
 ## Outputs
 
-Results are written to `output_dir` in **both** parquet and CSV formats:
+A single set of tables lives at the top of ``output_dir`` (every row carries
+a ``model`` column so multi-model runs are easy to slice), while plots are
+namespaced per model under ``output_dir/plots/``. The ``<model_slug>`` is
+the entry's ``model`` value with non-alphanumeric characters replaced by
+``_``; for path-like references the basename is used and any ``.ckpt``
+suffix is stripped (e.g. ``BG-human-enformer`` stays as-is;
+``/data/checkpoints/my_finetune.ckpt`` becomes ``my_finetune``).
 
-- `validated_enhancers__per_row.{parquet,csv}` — per-enhancer scores, ranks,
-  predicted top-1 track and its target label (`predicted_top1_target_label`).
-- `validated_enhancers__summary.{parquet,csv}` — top-1 / top-k / rank /
-  specificity metrics (and AUROC when `class_column` is set).
-- `validated_enhancers__skipped.{parquet,csv}` — rows dropped, with
-  `drop_reason` in `{missing_coordinate, missing_sequence, length_mismatch,
-  unmapped_target, missing_class, fetch_failed}`.
-- `plots/` — `confusion_target_vs_predicted.png`, `min_gap_per_celltype.png`,
-  and `roc_overall.png` / `roc_per_celltype.png` when `class_column` is set.
+Tables (parquet **and** CSV):
 
-In the CSV outputs, list-valued columns (e.g. `target_tracks`) are joined with `;`.
+- ``validated_enhancers__per_row.{parquet,csv}`` — per-enhancer scores,
+  ranks, predicted top-1 track and its target label
+  (``predicted_top1_target_label``). The ``model`` column records the entry's
+  ``model`` value verbatim.
+- ``validated_enhancers__summary.{parquet,csv}`` — top-1 / top-k / rank /
+  specificity metrics (and AUROC when ``class_column`` is set).
+- ``validated_enhancers__skipped.{parquet,csv}`` — rows dropped, with
+  ``drop_reason`` in ``{missing_coordinate, missing_sequence,
+  length_mismatch, unmapped_target, missing_class, fetch_failed}``.
+
+Plots:
+
+- ``plots/<model_slug>/`` — per-model figures:
+  ``confusion_target_vs_predicted.png``, ``min_gap_per_celltype.png``, and
+  ``roc_overall.png`` / ``roc_per_celltype.png`` when ``class_column`` is set.
+- ``plots/roc_overall.png`` — only when more than one model was run; an
+  overlay of every model's overall ROC on the same axes.
+
+In the CSV outputs, list-valued columns (e.g. ``target_tracks``) are joined with ``;``.
 
 ## Strict contract
 

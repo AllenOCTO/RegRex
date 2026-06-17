@@ -14,13 +14,20 @@ from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 
 from enhancerdesigner.evaluation._config_helpers import get_config_dir
-from enhancerdesigner.evaluation.manifest import EvalManifest
+from enhancerdesigner.evaluation.manifest import (
+    EvalManifest,
+    ValidatedEnhancerManifest,
+    validate_validated_enhancer_entry,
+)
 from enhancerdesigner.evaluation.metrics_registry import (
     METRIC_REGISTRY,
     compute_numpy_metric,
     compute_torchmetrics_metric,
 )
 from enhancerdesigner.evaluation.predictor import PredBundle, predict_and_cache
+from enhancerdesigner.evaluation.validated_enhancers import ValidatedEnhancerResult, run_validated_enhancer_eval
+from enhancerdesigner.models import load_model
+from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
 from enhancerdesigner.utils.logger import setup_logger
 
@@ -119,16 +126,42 @@ def _compute_metrics_for_bundle(
 
 
 def run_evaluation(
+    manifest: EvalManifest | ValidatedEnhancerManifest,
+    cfg: DictConfig,
+) -> pd.DataFrame | ValidatedEnhancerResult | None:
+    """Single entry point for evaluation; dispatches on the manifest type.
+
+    - :class:`EvalManifest` → Stage 1 model × dataset × split benchmarking,
+      returning a tidy metrics :class:`~pandas.DataFrame`.
+    - :class:`ValidatedEnhancerManifest` → validated natural-enhancer
+      evaluation, returning a combined :class:`ValidatedEnhancerResult`, or
+      ``None`` if no entries produced output.
+
+    Args:
+        manifest: Parsed evaluation manifest of either supported type.
+        cfg: Top-level Hydra config (``seed``, ``device``, ``cache_dir``,
+            ``output_dir``).
+
+    Returns:
+        A tidy DataFrame (Stage 1) or a :class:`ValidatedEnhancerResult`
+        (validated-enhancer); ``None`` when the validated run is empty.
+    """
+    if isinstance(manifest, ValidatedEnhancerManifest):
+        return _run_validated_enhancer_evaluation(manifest, cfg)
+    return _run_stage1_evaluation(manifest, cfg)
+
+
+def _run_stage1_evaluation(
     manifest: EvalManifest,
     cfg: DictConfig,
 ) -> pd.DataFrame:
-    """Run evaluation for all manifest entries.
+    """Run Stage 1 evaluation for all manifest entries.
 
     For each entry × split: loads model, instantiates datamodule, runs prediction
     (with caching), computes metrics, and collects results into a tidy DataFrame.
 
     Args:
-        manifest: Parsed evaluation manifest.
+        manifest: Parsed Stage 1 evaluation manifest.
         cfg: Top-level Hydra config with keys: ``seed``, ``device``,
             ``cache_dir``, ``output_dir``.
 
@@ -148,13 +181,13 @@ def run_evaluation(
     for entry in manifest.entries:
         logger.info("=" * 60)
         logger.info("Evaluating: %s", entry.name)
-        logger.info("  Checkpoint: %s", entry.checkpoint)
+        logger.info("  Model: %s", entry.model)
         logger.info("  Dataset: %s", entry.dataset)
         logger.info("  Splits: %s", entry.splits)
         logger.info("  Metrics: %s", entry.metrics)
 
         # Load model
-        model = load_model_from_lightning_checkpoint(entry.checkpoint, map_location=str(device))
+        model = load_model_from_lightning_checkpoint(entry.model, map_location=str(device))
         model = model.to(device)
         model.eval()
 
@@ -209,3 +242,99 @@ def run_evaluation(
     results_df = pd.DataFrame(all_rows)
     logger.info("Evaluation complete: %d result rows", len(results_df))
     return results_df
+
+
+def _load_eval_model(model_ref: str, device: str | None) -> BaseModel:
+    """Load a model for evaluation from either the model zoo or a local checkpoint.
+
+    The ``model`` field of an eval manifest entry may be:
+
+    - A registered model-zoo name (e.g. ``"BG-human-enformer"``) — looked up
+      via :func:`enhancerdesigner.models.load_model`.
+    - A HuggingFace repo ID (contains ``/`` but no path separators that point
+      to a real local file) — also handled by :func:`load_model`.
+    - A local Lightning checkpoint path (``.ckpt``) — architecture is
+      auto-detected from ``hyper_parameters.model_config._target_`` and the
+      matching ``load_<arch>_from_lightning_checkpoint`` loader is used.
+
+    Args:
+        model_ref: Model-zoo name, HuggingFace repo ID, or local checkpoint path.
+        device: Device to map the loaded weights to.
+
+    Returns:
+        Loaded :class:`BaseModel` in eval mode.
+    """
+    candidate = Path(model_ref).expanduser()
+    if candidate.is_file():
+        from enhancerdesigner.hub.model_card import _get_architecture
+        from enhancerdesigner.models.model_zoo import _load_from_checkpoint
+
+        logger.info("Loading local checkpoint '%s'", candidate)
+        checkpoint = torch.load(candidate, map_location="cpu", weights_only=False)
+        architecture = _get_architecture(checkpoint.get("hyper_parameters", {}))
+        if architecture is None:
+            msg = (
+                f"Cannot determine architecture from checkpoint '{candidate}'. "
+                "hyper_parameters.model_config._target_ not found."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        logger.info("Detected architecture: %s", architecture)
+        model = _load_from_checkpoint(architecture=architecture, checkpoint_path=candidate, device=device)
+        model.eval()
+        if device is not None:
+            model.to(device)
+        return model
+
+    return load_model(model_ref, device=device)
+
+
+def _run_validated_enhancer_evaluation(
+    manifest: ValidatedEnhancerManifest,
+    cfg: DictConfig,
+) -> ValidatedEnhancerResult | None:
+    """Run validated natural enhancer evaluation for every entry in the manifest.
+
+    For each entry: loads the model, validates the entry against it, scores the
+    enhancer table, and renders per-model plots. The per-entry summary, per-row,
+    and skipped tables (each carrying a ``model`` column) are concatenated into a
+    single combined :class:`ValidatedEnhancerResult`.
+
+    Args:
+        manifest: Parsed validated-enhancer manifest.
+        cfg: Top-level Hydra config; uses ``device``, ``seed``, ``output_dir``.
+
+    Returns:
+        Combined result across all models, or ``None`` if no entries produced output.
+    """
+    device = cfg.get("device", "cpu")
+    output_dir = Path(cfg.get("output_dir", "eval_output"))
+    torch.manual_seed(cfg.get("seed", 42))
+
+    summary_frames: list[pd.DataFrame] = []
+    per_row_frames: list[pd.DataFrame] = []
+    skipped_frames: list[pd.DataFrame] = []
+
+    for entry in manifest.entries:
+        logger.info("=" * 60)
+        logger.info("Validated-enhancer evaluation: %s (model '%s')", entry.name, entry.model)
+        model = _load_eval_model(entry.model, device=device)
+        validate_validated_enhancer_entry(entry=entry, model=model)
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=output_dir)
+        summary_frames.append(result.summary_table)
+        per_row_frames.append(result.per_row_table)
+        skipped_frames.append(result.skipped_table)
+
+        del model
+        if torch.device(device).type == "cuda":
+            torch.cuda.empty_cache()
+
+    if not summary_frames:
+        logger.warning("No validated-enhancer results produced — check manifest and data availability")
+        return None
+
+    return ValidatedEnhancerResult(
+        summary_table=pd.concat(summary_frames, ignore_index=True),
+        per_row_table=pd.concat(per_row_frames, ignore_index=True),
+        skipped_table=pd.concat(skipped_frames, ignore_index=True),
+    )

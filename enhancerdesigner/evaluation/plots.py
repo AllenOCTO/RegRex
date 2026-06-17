@@ -44,14 +44,9 @@ def plot_confusion(per_row: pd.DataFrame, out: Path) -> None:
     track outside the target_to_track mapping falls back to the track name.
     """
     predicted_col = (
-        "predicted_top1_target_label"
-        if "predicted_top1_target_label" in per_row.columns
-        else "predicted_top1_track"
+        "predicted_top1_target_label" if "predicted_top1_target_label" in per_row.columns else "predicted_top1_track"
     )
-    labels = sorted(
-        set(per_row["target_label"].dropna().unique())
-        | set(per_row[predicted_col].dropna().unique())
-    )
+    labels = sorted(set(per_row["target_label"].dropna().unique()) | set(per_row[predicted_col].dropna().unique()))
     matrix = pd.crosstab(per_row["target_label"], per_row[predicted_col]).reindex(
         index=labels, columns=labels, fill_value=0
     )
@@ -94,40 +89,79 @@ def plot_confusion(per_row: pd.DataFrame, out: Path) -> None:
                     fontsize=7,
                 )
     for k in range(len(labels)):
-        ax.add_patch(
-            plt.Rectangle((k - 0.5, k - 0.5), 1, 1, fill=False, edgecolor="black", linewidth=1.2)
-        )
+        ax.add_patch(plt.Rectangle((k - 0.5, k - 0.5), 1, 1, fill=False, edgecolor="black", linewidth=1.2))
     ax.set_xlim(-0.5, len(labels) - 0.5)
     ax.set_ylim(len(labels) - 0.5, -0.5)
     fig.tight_layout()
-    fig.savefig(out, dpi=150)
+    fig.savefig(out, dpi=300)
     plt.close(fig)
 
 
-def plot_roc_overall(per_row_full: pd.DataFrame, out: Path) -> None:
-    """Overall ROC of best_target_score vs is_positive."""
-    scores = per_row_full["best_target_score"].to_numpy(dtype=float)
-    is_pos = per_row_full["is_positive"].to_numpy(dtype=bool).astype(int)
-    if not _both_classes(is_pos):
-        logger.warning("Skipping roc_overall: only one class present in is_positive")
-        return
-    fpr, tpr, _ = roc_curve(is_pos, scores)
-    roc_auc = auc(fpr, tpr)
+def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "model") -> None:
+    """Overall ROC of best_target_score vs is_positive.
 
-    fig, ax = plt.subplots(figsize=(5, 5))
-    ax.plot(fpr, tpr, color="purple", linewidth=2.0, label=f"AUC = {roc_auc:.3f}")
+    When ``model_col`` is present in ``per_row_full`` and contains more than
+    one distinct value, one curve is drawn per model; otherwise a single
+    overall curve is drawn. Models (or the full table) with only one class
+    present are skipped.
+    """
+    if "is_positive" not in per_row_full.columns:
+        logger.warning("Skipping roc_overall: 'is_positive' column missing")
+        return
+
+    has_models = model_col in per_row_full.columns and per_row_full[model_col].dropna().nunique() > 1
+
+    if has_models:
+        models = sorted(per_row_full[model_col].dropna().unique().tolist())
+        cmap = plt.get_cmap("tab10")
+        fig, ax = plt.subplots(figsize=(5.5, 5.5))
+        plotted = 0
+        for i, name in enumerate(models):
+            sub = per_row_full[per_row_full[model_col] == name]
+            scores = sub["best_target_score"].to_numpy(dtype=float)
+            is_pos = sub["is_positive"].to_numpy(dtype=bool).astype(int)
+            if not _both_classes(is_pos):
+                logger.warning("Skipping %s in roc_overall: only one class present", name)
+                continue
+            fpr, tpr, _ = roc_curve(is_pos, scores)
+            roc_auc = auc(fpr, tpr)
+            ax.plot(
+                fpr,
+                tpr,
+                color=cmap(i % 10),
+                linewidth=1.8,
+                label=f"{name} (AUC={roc_auc:.3f}, n={len(is_pos)})",
+            )
+            plotted += 1
+        if plotted == 0:
+            logger.warning("Skipping roc_overall: no model had both classes")
+            plt.close(fig)
+            return
+        title = f"Overall ROC by {model_col} ({plotted} {model_col}{'s' if plotted != 1 else ''})"
+    else:
+        scores = per_row_full["best_target_score"].to_numpy(dtype=float)
+        is_pos = per_row_full["is_positive"].to_numpy(dtype=bool).astype(int)
+        if not _both_classes(is_pos):
+            logger.warning("Skipping roc_overall: only one class present in is_positive")
+            return
+        fpr, tpr, _ = roc_curve(is_pos, scores)
+        roc_auc = auc(fpr, tpr)
+        fig, ax = plt.subplots(figsize=(5, 5))
+        ax.plot(fpr, tpr, color="purple", linewidth=2.0, label=f"AUC = {roc_auc:.3f}")
+        n_pos = int(is_pos.sum())
+        n_neg = int(len(is_pos) - n_pos)
+        title = f"Overall ROC (n+={n_pos}, n-={n_neg})"
+
     ax.plot([0, 1], [0, 1], color="gray", linestyle="--", linewidth=0.8)
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1.001)
     ax.set_xlabel("False positive rate")
     ax.set_ylabel("True positive rate")
-    n_pos = int(is_pos.sum())
-    n_neg = int(len(is_pos) - n_pos)
-    ax.set_title(f"Overall ROC (n+={n_pos}, n-={n_neg})")
-    ax.legend(loc="lower right")
+    ax.set_title(title)
+    ax.legend(loc="lower right", fontsize=8 if has_models else 10)
     ax.set_aspect("equal")
     fig.tight_layout()
-    fig.savefig(out, dpi=150)
+    fig.savefig(out, dpi=300)
     plt.close(fig)
 
 
@@ -150,7 +184,11 @@ def plot_roc_per_celltype(per_row_full: pd.DataFrame, out: Path) -> None:
         fpr, tpr, _ = roc_curve(y, s)
         roc_auc = auc(fpr, tpr)
         ax.plot(
-            fpr, tpr, color=cmap(i % 20), linewidth=1.2, alpha=0.85,
+            fpr,
+            tpr,
+            color=cmap(i % 20),
+            linewidth=1.2,
+            alpha=0.85,
             label=f"{label} (AUC={roc_auc:.2f}, n={int(mask.sum())})",
         )
         plotted += 1
@@ -158,8 +196,7 @@ def plot_roc_per_celltype(per_row_full: pd.DataFrame, out: Path) -> None:
     if _both_classes(is_pos):
         fpr, tpr, _ = roc_curve(is_pos, scores)
         roc_auc = auc(fpr, tpr)
-        ax.plot(fpr, tpr, color="black", linewidth=2.2,
-                label=f"overall (AUC={roc_auc:.2f}, n={len(is_pos)})")
+        ax.plot(fpr, tpr, color="black", linewidth=2.2, label=f"overall (AUC={roc_auc:.2f}, n={len(is_pos)})")
 
     ax.plot([0, 1], [0, 1], color="gray", linestyle="--", linewidth=0.8)
     ax.set_xlim(0, 1)
@@ -170,7 +207,7 @@ def plot_roc_per_celltype(per_row_full: pd.DataFrame, out: Path) -> None:
     ax.legend(loc="lower right", fontsize=7, ncol=2)
     ax.set_aspect("equal")
     fig.tight_layout()
-    fig.savefig(out, dpi=150)
+    fig.savefig(out, dpi=300)
     plt.close(fig)
 
 
@@ -201,7 +238,9 @@ def plot_min_gap_per_celltype(per_row_positives: pd.DataFrame, out: Path) -> Non
     fig, ax = plt.subplots(figsize=(max(6, 0.5 * len(kept_labels) + 2), 4.5))
     positions = np.arange(len(kept_labels)) + 1
     parts = ax.violinplot(data, positions=positions, showmeans=False, showmedians=True, showextrema=True)
-    for body in parts["bodies"]:
+    bodies = parts["bodies"]
+    assert isinstance(bodies, list)
+    for body in bodies:
         body.set_facecolor("darkorange")
         body.set_edgecolor("black")
         body.set_alpha(0.6)
@@ -210,13 +249,14 @@ def plot_min_gap_per_celltype(per_row_positives: pd.DataFrame, out: Path) -> Non
         jitter = rng.uniform(-0.15, 0.15, size=values.size)
         ax.scatter(pos + jitter, values, color="black", s=8, alpha=0.5, zorder=3, linewidths=0)
     ax.set_xticks(positions)
-    ax.set_xticklabels([f"{label}\n(n={n})" for label, n in zip(kept_labels, counts, strict=True)],
-                       rotation=45, ha="right")
+    ax.set_xticklabels(
+        [f"{label}\n(n={n})" for label, n in zip(kept_labels, counts, strict=True)], rotation=45, ha="right"
+    )
     ax.axhline(0, color="gray", linestyle=":", linewidth=0.6)
     ax.set_ylabel("min-gap")
     ax.set_title("Per cell type prediction-confidence gap (positives only)")
     fig.tight_layout()
-    fig.savefig(out, dpi=150)
+    fig.savefig(out, dpi=300)
     plt.close(fig)
 
 

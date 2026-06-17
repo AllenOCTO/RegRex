@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 import pytest
 import torch
 from omegaconf import OmegaConf
 
-from enhancerdesigner.evaluation.manifest import load_validated_enhancer_entry
+from enhancerdesigner.evaluation.manifest import ValidatedEnhancerManifest, load_validated_enhancer_entry
 from enhancerdesigner.evaluation.metrics_registry import (
     validated_enhancer_specificity_ratio,
     validated_enhancer_target_rank,
@@ -15,7 +17,7 @@ from enhancerdesigner.evaluation.metrics_registry import (
     validated_enhancer_top1_top2_gap,
     validated_enhancer_topk_accuracy,
 )
-from enhancerdesigner.evaluation.validated_enhancers import run_validated_enhancer_eval
+from enhancerdesigner.evaluation.validated_enhancers import model_output_subdir, run_validated_enhancer_eval
 from enhancerdesigner.models.base import BaseModel
 
 
@@ -141,9 +143,7 @@ class TestValidatedEnhancerEval:
             _build_entry(table_path, {"L0": "track0", "L1": "track1", "L2": "track2"}, fasta),
             model=model,
         )
-        result = run_validated_enhancer_eval(
-            entry=entry, model=model, cfg=OmegaConf.create({"output_dir": str(tmp_path)})
-        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
 
         top1 = result.summary_table[result.summary_table["metric"] == "validated_enhancer_top1_accuracy"]["value"].iloc[
             0
@@ -151,9 +151,20 @@ class TestValidatedEnhancerEval:
         assert top1 == pytest.approx(0.8)
         assert len(result.per_row_table) == 5
 
-        plots_dir = tmp_path / "plots"
+        plots_dir = tmp_path / "plots" / "dummy"
         expected = {"confusion_target_vs_predicted.png", "min_gap_per_celltype.png"}
         assert {p.name for p in plots_dir.iterdir()} == expected
+
+        # run_validated_enhancer_eval no longer writes per-model tables; the
+        # orchestrator concatenates and writes them at the top level.
+        assert not list(tmp_path.glob("**/validated_enhancers__per_row.*"))
+
+    def test_model_output_subdir_slugifies_path_like_names(self) -> None:
+        assert model_output_subdir("BG-human-enformer") == "BG-human-enformer"
+        assert model_output_subdir("/data/model-zoo/M1/foo.ckpt") == "foo"
+        assert model_output_subdir("relative/path/with spaces.ckpt") == "with_spaces"
+        assert model_output_subdir("/data/foo.pt") == "foo.pt"
+        assert model_output_subdir("") == "model"
 
     def test_manifest_validation_missing_and_extra_keys(self, tmp_path) -> None:
         fasta = _write_fasta(tmp_path)
@@ -226,9 +237,7 @@ class TestValidatedEnhancerEval:
             "metrics": ["validated_enhancer_top1_accuracy"],
         }
         entry = load_validated_enhancer_entry(entry_cfg, model=model)
-        result = run_validated_enhancer_eval(
-            entry=entry, model=model, cfg=OmegaConf.create({"output_dir": str(tmp_path)})
-        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
 
         top1 = result.summary_table[result.summary_table["metric"] == "validated_enhancer_top1_accuracy"]["value"].iloc[
             0
@@ -263,9 +272,7 @@ class TestValidatedEnhancerEval:
             "metrics": ["validated_enhancer_top1_accuracy"],
         }
         entry = load_validated_enhancer_entry(entry_cfg, model=model)
-        result = run_validated_enhancer_eval(
-            entry=entry, model=model, cfg=OmegaConf.create({"output_dir": str(tmp_path)})
-        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
 
         assert len(result.per_row_table) == 1
         assert result.skipped_table["drop_reason"].tolist() == ["length_mismatch"]
@@ -288,9 +295,7 @@ class TestValidatedEnhancerEval:
             _build_entry(table_path, {"A": "track_a", "B": "track_b", "SKIP": None}, fasta),
             model=model,
         )
-        result = run_validated_enhancer_eval(
-            entry=entry, model=model, cfg=OmegaConf.create({"output_dir": str(tmp_path)})
-        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
 
         assert len(result.per_row_table) == 2
         assert set(result.skipped_table["drop_reason"].tolist()) == {"missing_coordinate", "unmapped_target"}
@@ -310,9 +315,7 @@ class TestValidatedEnhancerEval:
         entry = load_validated_enhancer_entry(
             _build_entry(table_path, {"A": "track_a", "B": "track_b"}, fasta), model=model
         )
-        result = run_validated_enhancer_eval(
-            entry=entry, model=model, cfg=OmegaConf.create({"output_dir": str(tmp_path)})
-        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
 
         assert len(result.per_row_table) == 1
         assert result.skipped_table["drop_reason"].tolist() == ["fetch_failed"]
@@ -337,9 +340,7 @@ class TestValidatedEnhancerEval:
             _build_entry(table_path, {"Pvalb": ["pvalb_a", "pvalb_b"], "Vip": "vip"}, fasta),
             model=model,
         )
-        result = run_validated_enhancer_eval(
-            entry=entry, model=model, cfg=OmegaConf.create({"output_dir": str(tmp_path)})
-        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
 
         top1 = result.summary_table[result.summary_table["metric"] == "validated_enhancer_top1_accuracy"]["value"].iloc[
             0
@@ -368,9 +369,7 @@ class TestValidatedEnhancerEval:
             _build_entry(table_path, {"A": "track_a", "SKIP": []}, fasta),
             model=model,
         )
-        result = run_validated_enhancer_eval(
-            entry=entry, model=model, cfg=OmegaConf.create({"output_dir": str(tmp_path)})
-        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
 
         assert len(result.per_row_table) == 1
         assert result.skipped_table["drop_reason"].tolist() == ["unmapped_target"]
@@ -409,9 +408,7 @@ class TestValidatedEnhancerEval:
         entry_cfg = _build_entry(table_path, {"A": "track_a", "B": "track_b"}, fasta)
         entry_cfg["class_column"] = "Class"
         entry = load_validated_enhancer_entry(entry_cfg, model=model)
-        result = run_validated_enhancer_eval(
-            entry=entry, model=model, cfg=OmegaConf.create({"output_dir": str(tmp_path)})
-        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
 
         assert "missing_class" in result.skipped_table["drop_reason"].tolist()
         assert "is_positive" in result.per_row_table.columns
@@ -424,7 +421,7 @@ class TestValidatedEnhancerEval:
         assert len(auroc_row) == 1
         assert auroc_row["value"].iloc[0] == pytest.approx(1.0)
 
-        plots_dir = tmp_path / "plots"
+        plots_dir = tmp_path / "plots" / "dummy"
         plot_names = {p.name for p in plots_dir.iterdir()}
         assert plot_names == {
             "confusion_target_vs_predicted.png",
@@ -432,6 +429,129 @@ class TestValidatedEnhancerEval:
             "roc_overall.png",
             "roc_per_celltype.png",
         }
+
+
+class TestManifestSharedFieldsMerge:
+    def test_shared_fields_merge_into_each_model(self, tmp_path) -> None:
+        fasta = _write_fasta(tmp_path)
+        table_path = _write_table(tmp_path, [{"Enhancer ID": "e1", "Primary TCP": "A"}])
+        cfg = OmegaConf.create(
+            {
+                "eval": {
+                    "manifest": {
+                        "entry_type": "validated_enhancer_eval",
+                        "enhancer_table": table_path,
+                        "coord_column": "Coordinates",
+                        "enhancer_id_column": "Enhancer ID",
+                        "target_column": "Primary TCP",
+                        "fasta": {"_default": fasta},
+                        "batch_size": 8,
+                        "entries": [
+                            {"model": "model_a", "target_to_track": {"A": "track_a"}},
+                            {"model": "model_b", "target_to_track": {"A": "track_b"}, "batch_size": 4},
+                        ],
+                    }
+                }
+            }
+        )
+        entries = ValidatedEnhancerManifest.from_config(cfg.eval).entries
+        assert len(entries) == 2
+        assert entries[0].model == "model_a"
+        assert entries[0].enhancer_table == Path(table_path)
+        assert entries[0].batch_size == 8
+        assert entries[0].target_to_track == {"A": ["track_a"]}
+        assert entries[0].entry_type == "validated_enhancer_eval"
+        assert entries[1].model == "model_b"
+        assert entries[1].batch_size == 4
+        assert entries[1].target_to_track == {"A": ["track_b"]}
+
+    def test_missing_models_section_returns_empty_list(self) -> None:
+        cfg = OmegaConf.create(
+            {
+                "eval": {
+                    "manifest": {
+                        "entry_type": "validated_enhancer_eval",
+                    }
+                }
+            }
+        )
+        assert ValidatedEnhancerManifest.from_config(cfg.eval).entries == []
+
+    def test_model_list_expands_into_one_entry_per_checkpoint(self, tmp_path) -> None:
+        fasta = _write_fasta(tmp_path)
+        table_path = _write_table(tmp_path, [{"Enhancer ID": "e1", "Primary TCP": "A"}])
+        cfg = OmegaConf.create(
+            {
+                "eval": {
+                    "manifest": {
+                        "entry_type": "validated_enhancer_eval",
+                        "enhancer_table": table_path,
+                        "coord_column": "Coordinates",
+                        "enhancer_id_column": "Enhancer ID",
+                        "target_column": "Primary TCP",
+                        "fasta": {"_default": fasta},
+                        "entries": [
+                            {
+                                "model": ["model_a", "model_b"],
+                                "target_to_track": {"A": "shared_track"},
+                            },
+                            {"model": "model_c", "target_to_track": {"A": "track_c"}},
+                        ],
+                    }
+                }
+            }
+        )
+        entries = ValidatedEnhancerManifest.from_config(cfg.eval).entries
+        assert [e.model for e in entries] == ["model_a", "model_b", "model_c"]
+        assert entries[0].target_to_track == {"A": ["shared_track"]}
+        assert entries[1].target_to_track == {"A": ["shared_track"]}
+        assert entries[2].target_to_track == {"A": ["track_c"]}
+
+
+class TestPlotRocOverallMultiModel:
+    def test_writes_one_curve_per_model_with_both_classes(self, tmp_path) -> None:
+        from enhancerdesigner.evaluation.plots import plot_roc_overall
+
+        per_row = pd.DataFrame(
+            {
+                "model": ["m1"] * 4 + ["m2"] * 4,
+                "best_target_score": [0.9, 0.1, 0.8, 0.2, 0.6, 0.4, 0.7, 0.3],
+                "is_positive": [True, False, True, False, True, False, True, False],
+            }
+        )
+        out = tmp_path / "roc_overall.png"
+        plot_roc_overall(per_row, out)
+        assert out.exists()
+        assert out.stat().st_size > 0
+
+    def test_skips_when_no_model_has_both_classes(self, tmp_path) -> None:
+        from enhancerdesigner.evaluation.plots import plot_roc_overall
+
+        per_row = pd.DataFrame(
+            {
+                "model": ["m1", "m1", "m2", "m2"],
+                "best_target_score": [0.5, 0.6, 0.7, 0.8],
+                "is_positive": [True, True, False, False],
+            }
+        )
+        out = tmp_path / "roc_overall.png"
+        plot_roc_overall(per_row, out)
+        assert not out.exists()
+
+    def test_single_model_falls_back_to_overall_curve(self, tmp_path) -> None:
+        from enhancerdesigner.evaluation.plots import plot_roc_overall
+
+        per_row = pd.DataFrame(
+            {
+                "model": ["m1"] * 4,
+                "best_target_score": [0.9, 0.1, 0.8, 0.2],
+                "is_positive": [True, False, True, False],
+            }
+        )
+        out = tmp_path / "roc_overall.png"
+        plot_roc_overall(per_row, out)
+        assert out.exists()
+        assert out.stat().st_size > 0
 
 
 class TestValidatedEnhancerMetrics:

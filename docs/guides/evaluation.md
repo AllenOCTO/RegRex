@@ -37,25 +37,27 @@ wandb:
 
 ### Evaluation manifest
 
-A manifest (`conf/eval/*.yaml`) declares **what to evaluate** — one or more
-entries, each specifying a model checkpoint, dataset, splits, and metrics:
+A manifest (`conf/eval/*.yaml`) declares **what to evaluate** — a `manifest`
+mapping holding optional shared fields plus an `entries` list, each entry
+specifying a `model` (checkpoint path), dataset, splits, and metrics:
 
 ```yaml
-entries:
-  - name: my_model
-    checkpoint: /path/to/checkpoint.ckpt
-    dataset: single_species           # references conf/data/single_species.yaml
-    splits: [test]
-    metrics:
-      - pearson_per_track
-      - spearman_per_track
-      - mae
-      - mse
-      - cosine
-      - r2
+manifest:
+  entries:
+    - name: my_model                    # optional label (defaults to `model`)
+      model: /path/to/checkpoint.ckpt
+      dataset: single_species           # references conf/data/single_species.yaml
+      splits: [test]
+      metrics:
+        - pearson_per_track
+        - spearman_per_track
+        - mae
+        - mse
+        - cosine
+        - r2
 ```
 
-**Required fields:** `name`, `checkpoint`, `dataset`.
+**Required fields:** `model`, `dataset`. (`name` is optional, defaulting to `model`.)
 
 **Optional fields:**
 
@@ -135,18 +137,19 @@ The evaluation harness is structured as:
 
 ```yaml
 # conf/eval/comparison.yaml
-entries:
-  - name: enformer_human
-    checkpoint: checkpoints/enformer_human.ckpt
-    dataset: single_species
-    splits: [test, val]
-    metrics: [pearson_per_track, spearman_per_track, mae, r2]
+manifest:
+  entries:
+    - name: enformer_human
+      model: checkpoints/enformer_human.ckpt
+      dataset: single_species
+      splits: [test, val]
+      metrics: [pearson_per_track, spearman_per_track, mae, r2]
 
-  - name: dcnn_human
-    checkpoint: checkpoints/dcnn_human.ckpt
-    dataset: single_species_scalar
-    splits: [test]
-    metrics: [pearson_across_batch, ccc, zero_penalty]
+    - name: dcnn_human
+      model: checkpoints/dcnn_human.ckpt
+      dataset: single_species_scalar
+      splits: [test]
+      metrics: [pearson_across_batch, ccc, zero_penalty]
 ```
 
 ```bash

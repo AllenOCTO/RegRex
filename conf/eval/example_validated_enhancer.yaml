@@ -1,0 +1,40 @@
+# Validated-enhancer evaluation manifest.
+# Fields under `manifest:` are shared across every entry in `manifest.entries`.
+# Each entry only needs `model` and `target_to_track` (and may override any
+# shared field); an optional `name` labels it (defaults to `model`). Sequences
+# come from `sequence_column` when set, otherwise they are fetched from `fasta`
+# using the `coord_column` of `enhancer_table`.
+# Map target_to_track values to model track names. Each value may be:
+#   - a single track name string (one-to-one mapping)
+#   - a list of track names (one label collapses across multiple model tracks)
+#   - null or [] to skip rows with that label
+manifest:
+  entry_type: validated_enhancer_eval
+  enhancer_table: data/enhancers/motor_cortex_enhancers.csv
+  coord_column: Coordinates
+  species_column: Species
+  enhancer_id_column: Enhancer ID
+  target_column: Primary TCP
+  batch_size: 16
+  topk: 5
+  fasta:
+    hg38: ../human/genome.fa
+    mm10: ../mouse/genome.fa
+  metrics:
+    - validated_enhancer_top1_accuracy
+    - validated_enhancer_topk_accuracy
+    - validated_enhancer_target_rank
+    - validated_enhancer_specificity_ratio
+
+  entries:
+    - model: "your_model_checkpoint.ckpt"
+      target_to_track:
+        L2-3_IT: L23_IT
+        L4_IT: null
+        L5-6_NP: null
+        L5_ET: L5ET
+        L5_IT: L5IT
+        L6_CT: L6CT
+        L6_IT: null
+        L6_IT_Car3: null
+        L6b: null

@@ -1,11 +1,17 @@
 """Evaluation manifest — declares what to evaluate.
 
-An :class:`EvalManifest` is a list of :class:`EvalEntry` objects, each describing
-one model × dataset × split(s) evaluation job. Entries reference existing Hydra
-configs by name and are materialized at evaluation time.
+Both evaluation modes share the same config shape and vocabulary: a top-level
+``manifest`` mapping holding optional **shared fields** plus an ``entries`` list.
+Each entry names a ``model`` (the reference to load — a checkpoint path, model-zoo
+name, or HuggingFace id) and an optional ``name`` (identity label, defaulting to
+``model``). Shared fields are merged into every entry, so models that differ only
+in their checkpoint can be listed compactly.
 
-:class:`ValidatedEnhancerEntry` extends the manifest for validated natural enhancer
-evaluation, where the user supplies an explicit label-to-track mapping.
+- :class:`EvalManifest` / :class:`EvalEntry` — Stage 1 model × dataset × split
+  benchmarking.
+- :class:`ValidatedEnhancerManifest` / :class:`ValidatedEnhancerEntry` — validated
+  natural enhancer evaluation, where the user supplies an explicit
+  label-to-track mapping.
 """
 
 from __future__ import annotations
@@ -32,13 +38,69 @@ DEFAULT_METRICS: list[str] = [
 ]
 
 
+def _require_entry_fields(raw: Mapping[str, object], required: tuple[str, ...], index: int) -> None:
+    """Raise a consistent error if any ``required`` field is absent or null in ``raw``."""
+    missing = [key for key in required if raw.get(key) is None]
+    if missing:
+        msg = f"Entry {index} missing required fields: {missing}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+
+def _to_plain_mapping(cfg: DictConfig | Mapping[str, Any]) -> dict:
+    """Resolve a Hydra ``DictConfig`` (or plain mapping) to a plain ``dict``."""
+    if isinstance(cfg, DictConfig):
+        resolved = OmegaConf.to_container(cfg, resolve=True) or {}
+    else:
+        resolved = dict(cfg)
+    if not isinstance(resolved, Mapping):
+        msg = f"Expected a mapping; got {type(resolved).__name__}"
+        logger.error(msg)
+        raise ValueError(msg)
+    return dict(resolved)
+
+
+def _expand_entries(manifest: Mapping[str, object]) -> list[dict]:
+    """Expand a ``manifest`` mapping into one config dict per entry.
+
+    All fields other than ``entries`` are treated as shared parameters and merged
+    into every entry; entry-specific values win on conflict. An entry whose
+    ``model`` is a list expands into one config per element, which is useful when
+    several checkpoints share the rest of their configuration.
+
+    Raises:
+        ValueError: If any item under ``entries`` is not a mapping.
+    """
+    raw = dict(manifest)
+    entries = raw.pop("entries", []) or []
+    if not isinstance(entries, list):
+        msg = f"'entries' must be a list, got {type(entries).__name__}"
+        logger.error(msg)
+        raise ValueError(msg)
+    shared = raw
+    resolved: list[dict] = []
+    for index, item in enumerate(entries):
+        if not isinstance(item, Mapping):
+            msg = f"Entry {index} must be a dict, got {type(item).__name__}"
+            logger.error(msg)
+            raise ValueError(msg)
+        item_dict = dict(item)
+        model_field = item_dict.get("model")
+        if isinstance(model_field, list):
+            for model in model_field:
+                resolved.append({**shared, **item_dict, "model": model})
+        else:
+            resolved.append({**shared, **item_dict})
+    return resolved
+
+
 @dataclass
 class EvalEntry:
-    """A single evaluation job: one model checkpoint on one dataset/split(s).
+    """A single evaluation job: one model on one dataset/split(s).
 
     Args:
-        name: Human-readable identifier for this evaluation entry.
-        checkpoint: Path to a Lightning ``.ckpt`` file.
+        name: Identity label for this entry (defaults to ``model`` when omitted).
+        model: Model reference to load — a Lightning ``.ckpt`` path for Stage 1.
         dataset: Name of a ``conf/data/*`` config (resolved by Hydra compose).
         splits: Which data splits to evaluate on.
         metrics: Which metrics to compute (keys into :data:`METRIC_REGISTRY`).
@@ -48,7 +110,7 @@ class EvalEntry:
     """
 
     name: str
-    checkpoint: str
+    model: str
     dataset: str
     splits: list[str] = field(default_factory=lambda: ["test"])
     metrics: list[str] = field(default_factory=lambda: list(DEFAULT_METRICS))
@@ -68,71 +130,78 @@ class EvalManifest:
 
     @classmethod
     def from_config(cls, cfg: DictConfig | dict[str, Any]) -> EvalManifest:
-        """Build a manifest from a Hydra config subtree.
+        """Build a manifest from an eval config subtree.
 
-        Expects ``cfg.entries`` to be a list of dicts, each mapping to
-        :class:`EvalEntry` fields.
+        Expects ``cfg.manifest`` to hold optional shared fields plus an
+        ``entries`` list; each entry is merged with the shared fields and parsed
+        into an :class:`EvalEntry`.
 
         Args:
-            cfg: Hydra config (or plain dict) with an ``entries`` key.
+            cfg: Eval config (Hydra ``DictConfig`` or plain mapping).
 
         Returns:
             Parsed manifest.
 
         Raises:
-            ValueError: If config is missing required fields or malformed.
+            ValueError: If config is missing required fields, malformed, or empty.
         """
-        if isinstance(cfg, DictConfig):
-            raw_entries = OmegaConf.to_container(cfg.get("entries", []), resolve=True)
-        else:
-            raw_entries = cfg.get("entries", [])
-
-        if not raw_entries:
+        manifest = _to_plain_mapping(cfg.get("manifest", {}) or {})
+        entry_cfgs = _expand_entries(manifest)
+        if not entry_cfgs:
             logger.error("Manifest config contains no entries")
-            raise ValueError("Manifest config must contain at least one entry under 'entries'")
+            raise ValueError("Manifest config must contain at least one entry under 'manifest.entries'")
 
-        entries: list[EvalEntry] = []
-        for i, raw in enumerate(raw_entries):
-            if not isinstance(raw, dict):
-                logger.error("Entry %d is not a dict: %s", i, type(raw))
-                raise ValueError(f"Entry {i} must be a dict, got {type(raw)}")
-
-            missing = [k for k in ("name", "checkpoint", "dataset") if k not in raw]
-            if missing:
-                logger.error("Entry %d missing required fields: %s", i, missing)
-                raise ValueError(f"Entry {i} missing required fields: {missing}")
-
-            # Normalize list fields that might come as ListConfig
-            splits = raw.get("splits", ["test"])
-            if isinstance(splits, (ListConfig, list)):
-                splits = list(splits)
-
-            metrics = raw.get("metrics", list(DEFAULT_METRICS))
-            if isinstance(metrics, (ListConfig, list)):
-                metrics = list(metrics)
-
-            eval_species = raw.get("eval_species")
-            if isinstance(eval_species, (ListConfig, list)):
-                eval_species = list(eval_species)
-
-            entry = EvalEntry(
-                name=raw["name"],
-                checkpoint=raw["checkpoint"],
-                dataset=raw["dataset"],
-                splits=splits,
-                metrics=metrics,
-                eval_species=eval_species,
-                model_species=raw.get("model_species"),
-            )
-
-            # Validate checkpoint path exists
-            if not Path(entry.checkpoint).exists():
-                logger.warning("Checkpoint not found for entry '%s': %s", entry.name, entry.checkpoint)
-
-            entries.append(entry)
-
+        entries = [_build_eval_entry(raw, index) for index, raw in enumerate(entry_cfgs)]
         logger.info("Loaded manifest with %d entries", len(entries))
         return cls(entries=entries)
+
+
+def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
+    """Construct an :class:`EvalEntry` from an expanded entry config dict."""
+    _require_entry_fields(raw, ("model", "dataset"), index)
+
+    splits_raw = raw.get("splits", ["test"])
+    if not isinstance(splits_raw, (ListConfig, list)):
+        msg = f"Entry {index} 'splits' must be a list; got {type(splits_raw).__name__}"
+        logger.error(msg)
+        raise ValueError(msg)
+    splits = [str(s) for s in splits_raw]
+
+    metrics_raw = raw.get("metrics", list(DEFAULT_METRICS))
+    if not isinstance(metrics_raw, (ListConfig, list)):
+        msg = f"Entry {index} 'metrics' must be a list; got {type(metrics_raw).__name__}"
+        logger.error(msg)
+        raise ValueError(msg)
+    metrics = [str(m) for m in metrics_raw]
+
+    eval_species_raw = raw.get("eval_species")
+    if eval_species_raw is None:
+        eval_species: list[str] | None = None
+    elif isinstance(eval_species_raw, (ListConfig, list)):
+        eval_species = [str(s) for s in eval_species_raw]
+    else:
+        msg = f"Entry {index} 'eval_species' must be a list; got {type(eval_species_raw).__name__}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    model_species_raw = raw.get("model_species")
+    model_species = str(model_species_raw) if model_species_raw is not None else None
+
+    model = str(raw["model"])
+    entry = EvalEntry(
+        name=str(raw.get("name") or model),
+        model=model,
+        dataset=str(raw["dataset"]),
+        splits=splits,
+        metrics=metrics,
+        eval_species=eval_species,
+        model_species=model_species,
+    )
+
+    if not Path(entry.model).exists():
+        logger.warning("Checkpoint not found for entry '%s': %s", entry.name, entry.model)
+
+    return entry
 
 
 # ---------------------------------------------------------------------------
@@ -154,7 +223,9 @@ class ValidatedEnhancerEntry:
 
     Args:
         entry_type: Must be ``"validated_enhancer_eval"``.
-        model: Model name from the model zoo.
+        model: Model reference to load — a model-zoo name, HuggingFace id, or
+            local ``.ckpt`` path.
+        name: Identity label for this entry (defaults to ``model`` when omitted).
         metrics: Metric names to compute.
         enhancer_table: Path to a ``.csv`` or ``.parquet`` file with enhancer data.
         sequence_column: Optional column containing pre-extracted DNA sequence
@@ -187,6 +258,7 @@ class ValidatedEnhancerEntry:
 
     entry_type: str
     model: str
+    name: str = ""
     fasta: dict[str, str] = field(default_factory=dict)
     sequence_column: str | None = None
     metrics: list[str] = field(default_factory=list)
@@ -357,10 +429,96 @@ def _normalize_positive_class_prefixes(raw: Mapping[str, object]) -> list[str]:
     raise ValueError(msg)
 
 
+def _build_validated_enhancer_entry(
+    entry_cfg: Mapping[str, object] | DictConfig, index: int = 0
+) -> ValidatedEnhancerEntry:
+    """Construct a :class:`ValidatedEnhancerEntry` from config without model coupling.
+
+    Performs config-only parsing and normalization. Model-dependent checks
+    (track-name resolution, table/mapping consistency) are deferred to
+    :func:`validate_validated_enhancer_entry`, which runs at evaluation time
+    once a model is loaded.
+
+    Args:
+        entry_cfg: Raw config mapping (Hydra ``DictConfig`` or plain dict).
+        index: Position of this entry in the manifest, for error messages.
+
+    Returns:
+        Parsed :class:`ValidatedEnhancerEntry`.
+
+    Raises:
+        ValueError: If the config is malformed or missing required fields.
+    """
+    raw_container = OmegaConf.to_container(entry_cfg, resolve=True) if isinstance(entry_cfg, DictConfig) else entry_cfg
+    if not isinstance(raw_container, Mapping):
+        msg = f"Validated enhancer entry config must be a mapping; got {type(raw_container).__name__}"
+        logger.error(msg)
+        raise ValueError(msg)
+    raw: dict[str, object] = {str(k): v for k, v in raw_container.items()}
+    _require_entry_fields(raw, ("model", "enhancer_table", "enhancer_id_column", "target_column"), index)
+    metrics = [
+        "validated_enhancer_top1_accuracy",
+        "validated_enhancer_topk_accuracy",
+        "validated_enhancer_target_rank",
+        "validated_enhancer_specificity_ratio",
+        "validated_enhancer_top1_top2_gap",
+    ]
+    raw_mapping = raw.get("target_to_track", {}) or {}
+    if not isinstance(raw_mapping, Mapping):
+        msg = f"'target_to_track' must be a mapping; got {type(raw_mapping).__name__}"
+        logger.error(msg)
+        raise ValueError(msg)
+    target_to_track = {
+        str(label): _normalize_track_value(label=str(label), value=value) for label, value in raw_mapping.items()
+    }
+    raw_fasta = raw.get("fasta", {}) or {}
+    if not isinstance(raw_fasta, Mapping):
+        msg = f"'fasta' must be a mapping of assembly to path; got {type(raw_fasta).__name__}"
+        logger.error(msg)
+        raise ValueError(msg)
+    fasta = {str(key): str(value) for key, value in raw_fasta.items()}
+    species_filter_raw = raw.get("species_filter")
+    if species_filter_raw is not None and not isinstance(species_filter_raw, list):
+        msg = f"'species_filter' must be a list; got {type(species_filter_raw).__name__}"
+        logger.error(msg)
+        raise ValueError(msg)
+    raw_metrics = raw.get("metrics", metrics)
+    if not isinstance(raw_metrics, list):
+        msg = f"'metrics' must be a list; got {type(raw_metrics).__name__}"
+        logger.error(msg)
+        raise ValueError(msg)
+    model = str(raw["model"])
+    entry = ValidatedEnhancerEntry(
+        entry_type=str(raw.get("entry_type", "validated_enhancer_eval")),
+        model=model,
+        name=str(raw.get("name") or model),
+        fasta=fasta,
+        sequence_column=str(raw["sequence_column"]) if raw.get("sequence_column") is not None else None,
+        metrics=[str(m) for m in raw_metrics],
+        enhancer_table=Path(str(raw["enhancer_table"])),
+        coord_column=str(raw.get("coord_column", "Coordinates")),
+        species_column=str(raw.get("species_column", "Species")),
+        enhancer_id_column=str(raw["enhancer_id_column"]),
+        target_column=str(raw["target_column"]),
+        target_to_track=target_to_track,
+        species_filter=[str(s) for s in species_filter_raw] if species_filter_raw is not None else None,
+        species=str(raw["species"]) if raw.get("species") is not None else None,
+        batch_size=int(str(raw.get("batch_size", 16))),
+        topk=int(str(raw.get("topk", 5))),
+        class_column=str(raw["class_column"]) if raw.get("class_column") is not None else None,
+        positive_class_prefixes=_normalize_positive_class_prefixes(raw),
+    )
+    return entry
+
+
 def load_validated_enhancer_entry(
     entry_cfg: Mapping[str, object] | DictConfig, model: BaseModel
 ) -> ValidatedEnhancerEntry:
     """Create and validate a :class:`ValidatedEnhancerEntry` from config.
+
+    Convenience wrapper that builds the entry
+    (:func:`_build_validated_enhancer_entry`) and validates it against a
+    loaded model (:func:`validate_validated_enhancer_entry`).
 
     Args:
         entry_cfg: Raw config mapping (Hydra ``DictConfig`` or plain dict).
@@ -372,44 +530,41 @@ def load_validated_enhancer_entry(
     Raises:
         ValueError: If the config is invalid or mapping references unknown tracks.
     """
-    raw = (
-        dict(OmegaConf.to_container(entry_cfg, resolve=True)) if isinstance(entry_cfg, DictConfig) else dict(entry_cfg)
-    )
-    metrics = [
-        "validated_enhancer_top1_accuracy",
-        "validated_enhancer_topk_accuracy",
-        "validated_enhancer_target_rank",
-        "validated_enhancer_specificity_ratio",
-        "validated_enhancer_top1_top2_gap",
-    ]
-    raw_mapping = raw.get("target_to_track", {}) or {}
-    target_to_track = {
-        str(label): _normalize_track_value(label=str(label), value=value) for label, value in raw_mapping.items()
-    }
-    raw_fasta = raw.get("fasta", {}) or {}
-    if not isinstance(raw_fasta, dict):
-        msg = f"'fasta' must be a mapping of assembly to path; got {type(raw_fasta).__name__}"
-        logger.error(msg)
-        raise ValueError(msg)
-    fasta = {str(key): str(value) for key, value in raw_fasta.items()}
-    entry = ValidatedEnhancerEntry(
-        entry_type=str(raw.get("entry_type", "validated_enhancer_eval")),
-        model=str(raw["model"]),
-        fasta=fasta,
-        sequence_column=str(raw["sequence_column"]) if raw.get("sequence_column") is not None else None,
-        metrics=list(raw.get("metrics", metrics)),
-        enhancer_table=Path(str(raw["enhancer_table"])),
-        coord_column=str(raw.get("coord_column", "Coordinates")),
-        species_column=str(raw.get("species_column", "Species")),
-        enhancer_id_column=str(raw["enhancer_id_column"]),
-        target_column=str(raw["target_column"]),
-        target_to_track=target_to_track,
-        species_filter=list(raw["species_filter"]) if raw.get("species_filter") is not None else None,
-        species=str(raw["species"]) if raw.get("species") is not None else None,
-        batch_size=int(raw.get("batch_size", 16)),
-        topk=int(raw.get("topk", 5)),
-        class_column=str(raw["class_column"]) if raw.get("class_column") is not None else None,
-        positive_class_prefixes=_normalize_positive_class_prefixes(raw),
-    )
+    entry = _build_validated_enhancer_entry(entry_cfg)
     validate_validated_enhancer_entry(entry=entry, model=model)
     return entry
+
+
+@dataclass
+class ValidatedEnhancerManifest:
+    """Collection of validated-enhancer evaluation entries loaded from config.
+
+    Mirrors :class:`EvalManifest`: parsing is model-free, so entries are built
+    here and validated against a loaded model later by the evaluator.
+
+    Args:
+        entries: List of parsed :class:`ValidatedEnhancerEntry` objects.
+    """
+
+    entries: list[ValidatedEnhancerEntry]
+
+    @classmethod
+    def from_config(cls, cfg: DictConfig | Mapping[str, Any]) -> ValidatedEnhancerManifest:
+        """Build a manifest from an eval config subtree.
+
+        Expects ``cfg.manifest`` to hold shared fields plus an ``entries`` list;
+        each entry is merged with the shared fields and parsed. ``target_to_track``
+        is a regular field, so an entry that sets it replaces the shared mapping
+        wholesale.
+
+        Args:
+            cfg: Eval config subtree (Hydra ``DictConfig`` or plain mapping).
+
+        Returns:
+            Parsed :class:`ValidatedEnhancerManifest`.
+        """
+        manifest = _to_plain_mapping(cfg.get("manifest", {}) or {})
+        entry_cfgs = _expand_entries(manifest)
+        entries = [_build_validated_enhancer_entry(raw, index) for index, raw in enumerate(entry_cfgs)]
+        logger.info("Loaded validated-enhancer manifest with %d entries", len(entries))
+        return cls(entries=entries)

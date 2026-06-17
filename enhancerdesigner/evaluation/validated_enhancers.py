@@ -2,20 +2,19 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import torch
-from omegaconf import DictConfig
 from sklearn.metrics import roc_auc_score
 
 from enhancerdesigner.data.genomic_data import GenomicData
 from enhancerdesigner.evaluation.manifest import ValidatedEnhancerEntry, load_table
 from enhancerdesigner.evaluation.metrics_registry import compute_metric
 from enhancerdesigner.evaluation.plots import plot_validated_enhancer_results
-from enhancerdesigner.evaluation.reporter import write_table
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import indices_to_onehot, seq_to_indices
@@ -43,11 +42,21 @@ def _resolve_track_names(model: BaseModel, species: str | None) -> list[str]:
     return target_names
 
 
-def _resolve_output_dir(cfg: DictConfig) -> Path:
-    output_dir = cfg.get("output_dir")
-    path = Path(str(output_dir)) if output_dir is not None else Path.cwd()
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+def model_output_subdir(model_ref: str) -> str:
+    """Filesystem-safe subdirectory name for a model reference.
+
+    For path-like references (anything containing a ``/``) only the basename
+    is used and any ``.ckpt`` suffix is stripped, so
+    ``"/data/model-zoo/M1/foo.ckpt"`` becomes ``"foo"``. Registry names like
+    ``"BG-human-enformer"`` are kept as-is. Any remaining non-alphanumeric
+    characters are collapsed to ``_``.
+    """
+    if "/" in model_ref:
+        path = Path(model_ref)
+        name = path.stem if path.suffix == ".ckpt" else path.name
+    else:
+        name = model_ref
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_") or "model"
 
 
 def _safe_auroc(scores: np.ndarray, labels: np.ndarray) -> float:
@@ -57,191 +66,279 @@ def _safe_auroc(scores: np.ndarray, labels: np.ndarray) -> float:
     return float(roc_auc_score(labels, scores))
 
 
-def run_validated_enhancer_eval(
+def _record_skip(
+    rows: pd.DataFrame,
+    *,
+    enhancer_id_column: str,
+    target_column: str,
+    drop_reason: str,
+    skipped: list[dict[str, object]],
+) -> None:
+    """Append a ``drop_reason`` skip record for each row in ``rows``."""
+    for _, row in rows.iterrows():
+        skipped.append(
+            {
+                "enhancer_id": row[enhancer_id_column],
+                "target_label": row.get(target_column),
+                "drop_reason": drop_reason,
+            }
+        )
+
+
+def _drop_blank_rows(
+    table: pd.DataFrame,
+    column: str,
+    *,
+    noun: str,
+    drop_reason: str,
+    enhancer_id_column: str,
+    target_column: str,
+    skipped: list[dict[str, object]],
+) -> pd.DataFrame:
+    """Drop rows where ``column`` is null or whitespace-only, recording skips.
+
+    Logs ``"Dropping <N> rows with missing <noun> in column '<column>'"`` and
+    appends one skip record per dropped row with ``drop_reason``.
+    """
+    series = table[column]
+    mask = series.isna() | (series.astype(str).str.strip() == "")
+    n_dropped = int(mask.sum())
+    if n_dropped > 0:
+        logger.info("Dropping %d rows with missing %s in column '%s'", n_dropped, noun, column)
+        _record_skip(
+            rows=table[mask],
+            enhancer_id_column=enhancer_id_column,
+            target_column=target_column,
+            drop_reason=drop_reason,
+            skipped=skipped,
+        )
+    return table[~mask].copy()
+
+
+def _filter_input_table(
     entry: ValidatedEnhancerEntry,
-    model: BaseModel,
-    cfg: DictConfig,
-) -> ValidatedEnhancerResult:
-    """Run validated natural enhancer evaluation for one manifest entry."""
+    skipped: list[dict[str, object]],
+) -> pd.DataFrame:
+    """Load and pre-filter the enhancer table, recording dropped rows.
+
+    Applies, in order:
+      1. Optional species filter (``entry.species_filter``).
+      2. Missing-sequence filter when ``entry.sequence_column`` is set, else
+         a missing-coordinate filter on ``entry.coord_column``.
+      3. Unmapped-target-label filter (labels mapped to ``None``/``[]``).
+      4. Missing-class filter when ``entry.class_column`` is set.
+    """
     table = load_table(entry.enhancer_table)
 
     if entry.species_filter is not None:
         table = table[table[entry.species_column].isin(entry.species_filter)].copy()
 
-    skipped_rows: list[dict[str, object]] = []
-
     if entry.sequence_column is not None:
-        sequence_series = table[entry.sequence_column]
-        missing_seq_mask = sequence_series.isna() | (sequence_series.astype(str).str.strip() == "")
-        if int(missing_seq_mask.sum()) > 0:
-            logger.info(
-                "Dropping %d rows with missing sequence in column '%s'",
-                int(missing_seq_mask.sum()),
-                entry.sequence_column,
-            )
-            for _, row in table[missing_seq_mask].iterrows():
-                skipped_rows.append(
-                    {
-                        "enhancer_id": row[entry.enhancer_id_column],
-                        "target_label": row.get(entry.target_column),
-                        "drop_reason": "missing_sequence",
-                    }
-                )
-        table = table[~missing_seq_mask].copy()
-    else:
-        missing_coord_mask = table[entry.coord_column].isna() | (
-            table[entry.coord_column].astype(str).str.strip() == ""
+        table = _drop_blank_rows(
+            table,
+            entry.sequence_column,
+            noun="sequence",
+            drop_reason="missing_sequence",
+            enhancer_id_column=entry.enhancer_id_column,
+            target_column=entry.target_column,
+            skipped=skipped,
         )
-        if int(missing_coord_mask.sum()) > 0:
-            logger.info(
-                "Dropping %d rows with missing coordinate in column '%s'",
-                int(missing_coord_mask.sum()),
-                entry.coord_column,
-            )
-            for _, row in table[missing_coord_mask].iterrows():
-                skipped_rows.append(
-                    {
-                        "enhancer_id": row[entry.enhancer_id_column],
-                        "target_label": row.get(entry.target_column),
-                        "drop_reason": "missing_coordinate",
-                    }
-                )
-        table = table[~missing_coord_mask].copy()
+    else:
+        table = _drop_blank_rows(
+            table,
+            entry.coord_column,
+            noun="coordinate",
+            drop_reason="missing_coordinate",
+            enhancer_id_column=entry.enhancer_id_column,
+            target_column=entry.target_column,
+            skipped=skipped,
+        )
 
     skip_labels = {label for label, tracks in entry.target_to_track.items() if not tracks}
     unmapped_mask = table[entry.target_column].astype(str).isin(skip_labels)
-    if int(unmapped_mask.sum()) > 0:
-        logger.info("Dropping %d rows whose target label maps to no tracks", int(unmapped_mask.sum()))
-        for _, row in table[unmapped_mask].iterrows():
-            skipped_rows.append(
-                {
-                    "enhancer_id": row[entry.enhancer_id_column],
-                    "target_label": row.get(entry.target_column),
-                    "drop_reason": "unmapped_target",
-                }
-            )
+    n_unmapped = int(unmapped_mask.sum())
+    if n_unmapped > 0:
+        logger.info("Dropping %d rows whose target label maps to no tracks", n_unmapped)
+        _record_skip(
+            rows=table[unmapped_mask],
+            enhancer_id_column=entry.enhancer_id_column,
+            target_column=entry.target_column,
+            drop_reason="unmapped_target",
+            skipped=skipped,
+        )
     table = table[~unmapped_mask].copy()
 
     if entry.class_column is not None:
-        class_series = table[entry.class_column]
-        missing_class_mask = class_series.isna() | (class_series.astype(str).str.strip() == "")
-        if int(missing_class_mask.sum()) > 0:
-            logger.info("Dropping %d rows with missing class label", int(missing_class_mask.sum()))
-            for _, row in table[missing_class_mask].iterrows():
-                skipped_rows.append(
-                    {
-                        "enhancer_id": row[entry.enhancer_id_column],
-                        "target_label": row.get(entry.target_column),
-                        "drop_reason": "missing_class",
-                    }
-                )
-        table = table[~missing_class_mask].copy()
+        table = _drop_blank_rows(
+            table,
+            entry.class_column,
+            noun="class label",
+            drop_reason="missing_class",
+            enhancer_id_column=entry.enhancer_id_column,
+            target_column=entry.target_column,
+            skipped=skipped,
+        )
 
-    if table.empty:
-        msg = "No rows remain after filtering missing/unmapped validated enhancer rows."
+    return table
+
+
+def _build_label_to_track_indices(
+    target_to_track: dict[str, list[str] | None],
+    track_names: list[str],
+) -> dict[str, list[int]]:
+    """Map each non-empty label in ``target_to_track`` to model track indices."""
+    track_to_idx = {name: idx for idx, name in enumerate(track_names)}
+    return {label: [track_to_idx[name] for name in tracks] for label, tracks in target_to_track.items() if tracks}
+
+
+def _validate_forward_output(output: torch.Tensor) -> None:
+    """Raise ``ValueError`` if ``output`` is not a 3-D ``(B, output_bins, num_tracks)`` tensor."""
+    if output.ndim != 3:
+        msg = f"Expected forward_onehot output shape (B, output_bins, num_tracks), got {tuple(output.shape)}"
         logger.error(msg)
         raise ValueError(msg)
 
-    track_names = _resolve_track_names(model=model, species=entry.species)
-    track_to_idx = {name: idx for idx, name in enumerate(track_names)}
-    label_to_track_indices: dict[str, list[int]] = {
-        label: [track_to_idx[name] for name in tracks] for label, tracks in entry.target_to_track.items() if tracks
-    }
 
-    table = table.reset_index(drop=True)
+def _score_from_sequence_column(
+    table: pd.DataFrame,
+    entry: ValidatedEnhancerEntry,
+    model: BaseModel,
+    skipped: list[dict[str, object]],
+) -> tuple[torch.Tensor, pd.DataFrame]:
+    """Encode sequences from ``entry.sequence_column`` and run ``model.forward_onehot``.
 
+    Drops rows whose sequence length differs from ``model.input_length`` and
+    returns a score tensor of shape ``(n_kept, num_tracks)`` plus the
+    correspondingly filtered table.
+
+    Raises:
+        ValueError: If no rows survive the length check.
+    """
+    expected_length = model.input_length
+    sequences = table[entry.sequence_column].astype(str).tolist()
+    bad_positions = [i for i, seq in enumerate(sequences) if len(seq) != expected_length]
+    if bad_positions:
+        logger.warning(
+            "Dropping %d rows whose sequence length != model.input_length (%d)",
+            len(bad_positions),
+            expected_length,
+        )
+        _record_skip(
+            rows=table.iloc[bad_positions],
+            enhancer_id_column=entry.enhancer_id_column,
+            target_column=entry.target_column,
+            drop_reason="length_mismatch",
+            skipped=skipped,
+        )
+        keep_mask = np.ones(len(table), dtype=bool)
+        keep_mask[bad_positions] = False
+        table = table.iloc[keep_mask].reset_index(drop=True)
+        sequences = [seq for seq, keep in zip(sequences, keep_mask, strict=True) if keep]
+
+    if not sequences:
+        msg = "No sequences remain after length validation."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    indices = np.stack([seq_to_indices(seq) for seq in sequences], axis=0).astype(np.int64)
+    indices_tensor = torch.from_numpy(indices)
     batch_scores: list[torch.Tensor] = []
-    if entry.sequence_column is not None:
-        expected_length = model.input_length
-        sequences = table[entry.sequence_column].astype(str).tolist()
-        bad_length_positions = [i for i, seq in enumerate(sequences) if len(seq) != expected_length]
-        if bad_length_positions:
-            logger.warning(
-                "Dropping %d rows whose sequence length != model.input_length (%d)",
-                len(bad_length_positions),
-                expected_length,
-            )
-            for pos in bad_length_positions:
-                row = table.iloc[pos]
-                skipped_rows.append(
-                    {
-                        "enhancer_id": row[entry.enhancer_id_column],
-                        "target_label": row.get(entry.target_column),
-                        "drop_reason": "length_mismatch",
-                    }
-                )
-            keep_mask = np.ones(len(table), dtype=bool)
-            keep_mask[bad_length_positions] = False
-            table = table.iloc[keep_mask].reset_index(drop=True)
-            sequences = [seq for seq, keep in zip(sequences, keep_mask, strict=True) if keep]
+    with torch.no_grad():
+        for start in range(0, indices_tensor.shape[0], entry.batch_size):
+            batch_indices = indices_tensor[start : start + entry.batch_size]
+            batch_onehot = indices_to_onehot(batch_indices)
+            output = model.forward_onehot(batch_onehot, species=entry.species)
+            _validate_forward_output(output)
+            batch_scores.append(output.mean(dim=1).cpu())
 
-        if not sequences:
-            msg = "No sequences remain after length validation."
-            logger.error(msg)
-            raise ValueError(msg)
+    return torch.cat(batch_scores, dim=0), table
 
-        indices = np.stack([seq_to_indices(seq) for seq in sequences], axis=0).astype(np.int64)
-        indices_tensor = torch.from_numpy(indices)
-        with torch.no_grad():
-            for start in range(0, indices_tensor.shape[0], entry.batch_size):
-                batch_indices = indices_tensor[start : start + entry.batch_size]
-                batch_onehot = indices_to_onehot(batch_indices)
-                output = model.forward_onehot(batch_onehot, species=entry.species)
-                if output.ndim != 3:
-                    msg = f"Expected forward_onehot output shape (B, output_bins, num_tracks), got {tuple(output.shape)}"
-                    logger.error(msg)
-                    raise ValueError(msg)
-                batch_scores.append(output.mean(dim=1).cpu())
-    else:
-        multi_assembly = not (len(entry.fasta) == 1 and "_default" in entry.fasta)
-        assembly_column = entry.species_column if multi_assembly else None
-        genomic_data = GenomicData.from_model(
-            regions=table,
-            genome_path=dict(entry.fasta),
-            model=model,
-            coord_column=entry.coord_column,
-            assembly_column=assembly_column,
+
+def _score_from_fasta(
+    table: pd.DataFrame,
+    entry: ValidatedEnhancerEntry,
+    model: BaseModel,
+    skipped: list[dict[str, object]],
+) -> tuple[torch.Tensor, pd.DataFrame]:
+    """Fetch sequences from FASTA via ``GenomicData`` and run ``model.forward_onehot``.
+
+    Rows whose region cannot be fetched (bad coordinate, missing chromosome,
+    region wider than ``model.input_length``) are recorded as ``fetch_failed``
+    and removed from the returned table.
+    """
+    multi_assembly = not (len(entry.fasta) == 1 and "_default" in entry.fasta)
+    assembly_column = entry.species_column if multi_assembly else None
+    genomic_data = GenomicData.from_model(
+        regions=table,
+        genome_path=dict(entry.fasta),
+        model=model,
+        coord_column=entry.coord_column,
+        assembly_column=assembly_column,
+    )
+
+    fetched_positions = genomic_data.metadata_df.index.tolist()
+    dropped_positions = sorted(set(range(len(table))) - set(fetched_positions))
+    if dropped_positions:
+        logger.warning(
+            "GenomicData could not fetch %d rows (bad coordinates, missing chromosome, or region > input_length)",
+            len(dropped_positions),
+        )
+        _record_skip(
+            rows=table.iloc[dropped_positions],
+            enhancer_id_column=entry.enhancer_id_column,
+            target_column=entry.target_column,
+            drop_reason="fetch_failed",
+            skipped=skipped,
         )
 
-        fetched_positions = genomic_data.metadata_df.index.tolist()
-        dropped_positions = sorted(set(range(len(table))) - set(fetched_positions))
-        for pos in dropped_positions:
-            row = table.iloc[pos]
-            skipped_rows.append(
-                {
-                    "enhancer_id": row[entry.enhancer_id_column],
-                    "target_label": row.get(entry.target_column),
-                    "drop_reason": "fetch_failed",
-                }
-            )
-        if dropped_positions:
-            logger.warning(
-                "GenomicData could not fetch %d rows (bad coordinates, missing chromosome, or region > input_length)",
-                len(dropped_positions),
-            )
+    table = table.iloc[fetched_positions].reset_index(drop=True)
 
-        table = table.iloc[fetched_positions].reset_index(drop=True)
+    batch_scores: list[torch.Tensor] = []
+    with torch.no_grad():
+        for _start, _end, batch in genomic_data.iter_onehot_batches(batch_size=entry.batch_size):
+            output = model.forward_onehot(batch, species=entry.species)
+            _validate_forward_output(output)
+            batch_scores.append(output.mean(dim=1).cpu())
 
-        with torch.no_grad():
-            for _start, _end, batch in genomic_data.iter_onehot_batches(batch_size=entry.batch_size):
-                output = model.forward_onehot(batch, species=entry.species)
-                if output.ndim != 3:
-                    msg = f"Expected forward_onehot output shape (B, output_bins, num_tracks), got {tuple(output.shape)}"
-                    logger.error(msg)
-                    raise ValueError(msg)
-                batch_scores.append(output.mean(dim=1).cpu())
+    return torch.cat(batch_scores, dim=0), table
 
-    scores = torch.cat(batch_scores, dim=0)
-    n_rows, n_tracks = scores.shape
-    target_mask = torch.zeros((n_rows, n_tracks), dtype=torch.bool)
-    for row_idx, label in enumerate(table[entry.target_column].astype(str).tolist()):
+
+def _build_target_mask(
+    labels: list[str],
+    label_to_track_indices: dict[str, list[int]],
+    n_tracks: int,
+) -> torch.Tensor:
+    """Build a ``(n_rows, n_tracks)`` boolean mask: True at each row's target tracks."""
+    mask = torch.zeros((len(labels), n_tracks), dtype=torch.bool)
+    for row_idx, label in enumerate(labels):
         for col_idx in label_to_track_indices[label]:
-            target_mask[row_idx, col_idx] = True
+            mask[row_idx, col_idx] = True
+    return mask
 
-    summary: dict[str, float] = {}
-    for metric_name in entry.metrics:
-        summary.update(compute_metric(metric_name=metric_name, scores=scores, target_mask=target_mask, topk=entry.topk))
 
+@dataclass
+class _PerRowMetrics:
+    """Per-row tensors derived from ``scores`` and ``target_mask``.
+
+    All tensors are 1-D with shape ``(n_rows,)``.
+    """
+
+    pred_top1: torch.Tensor
+    target_scores: torch.Tensor
+    target_rank: torch.Tensor
+    target_rank_normalized: torch.Tensor
+    specificity_ratio: torch.Tensor
+    top1_top2_gap: torch.Tensor
+
+
+def _compute_per_row_metrics(scores: torch.Tensor, target_mask: torch.Tensor) -> _PerRowMetrics:
+    """Compute per-row argmax, target score, rank (raw + normalized), specificity, and top1-top2 gap.
+
+    For single-track models, ``target_rank_normalized`` and ``specificity_ratio``
+    collapse to 1.0 and ``top1_top2_gap`` to 0.0 since the comparison is
+    undefined.
+    """
+    n_rows, n_tracks = scores.shape
     pred_top1 = scores.argmax(dim=1)
     masked_for_target = scores.masked_fill(~target_mask, float("-inf"))
     target_scores = masked_for_target.max(dim=1).values
@@ -260,13 +357,31 @@ def run_validated_enhancer_eval(
         top2_values = torch.topk(scores, k=2, dim=1).values
         top1_top2_gap = top2_values[:, 0] - top2_values[:, 1]
 
-    model_name = entry.model
-    output_dir = _resolve_output_dir(cfg=cfg)
+    return _PerRowMetrics(
+        pred_top1=pred_top1,
+        target_scores=target_scores,
+        target_rank=target_rank,
+        target_rank_normalized=target_rank_normalized,
+        specificity_ratio=specificity_ratio,
+        top1_top2_gap=top1_top2_gap,
+    )
+
+
+def _build_per_row_table(
+    *,
+    table: pd.DataFrame,
+    entry: ValidatedEnhancerEntry,
+    model_name: str,
+    track_names: list[str],
+    label_to_track_indices: dict[str, list[int]],
+    per_row_metrics: _PerRowMetrics,
+) -> pd.DataFrame:
+    """Assemble the per-row results DataFrame, including class columns when configured."""
     target_tracks_per_row = [list(label_to_track_indices[label]) for label in table[entry.target_column].astype(str)]
     track_name_to_label = {
         track_names[idx]: label for label, indices in label_to_track_indices.items() for idx in indices
     }
-    predicted_top1_track_names = [track_names[idx] for idx in pred_top1.tolist()]
+    predicted_top1_track_names = [track_names[idx] for idx in per_row_metrics.pred_top1.tolist()]
     per_row_data: dict[str, object] = {
         "model": model_name,
         "enhancer_id": table[entry.enhancer_id_column].tolist(),
@@ -275,42 +390,149 @@ def run_validated_enhancer_eval(
         "target_track_indices": target_tracks_per_row,
         "predicted_top1_track": predicted_top1_track_names,
         "predicted_top1_target_label": [track_name_to_label.get(name, name) for name in predicted_top1_track_names],
-        "best_target_score": target_scores.tolist(),
-        "target_rank": target_rank.tolist(),
-        "target_rank_normalized": target_rank_normalized.tolist(),
-        "specificity_ratio": specificity_ratio.tolist(),
-        "top1_top2_gap": top1_top2_gap.tolist(),
+        "best_target_score": per_row_metrics.target_scores.tolist(),
+        "target_rank": per_row_metrics.target_rank.tolist(),
+        "target_rank_normalized": per_row_metrics.target_rank_normalized.tolist(),
+        "specificity_ratio": per_row_metrics.specificity_ratio.tolist(),
+        "top1_top2_gap": per_row_metrics.top1_top2_gap.tolist(),
     }
     if entry.class_column is not None:
         class_values = table[entry.class_column].astype(str).tolist()
         prefixes = tuple(entry.positive_class_prefixes)
-        is_positive = [value.startswith(prefixes) for value in class_values]
         per_row_data["enhancer_class"] = class_values
-        per_row_data["is_positive"] = is_positive
+        per_row_data["is_positive"] = [value.startswith(prefixes) for value in class_values]
+    return pd.DataFrame(per_row_data)
 
-    per_row_df = pd.DataFrame(per_row_data)
-    write_table(per_row_df, output_dir, "validated_enhancers__per_row")
 
-    if entry.class_column is not None:
-        labels_arr = np.asarray(per_row_data["is_positive"], dtype=bool)
-        scores_arr = np.asarray(per_row_data["best_target_score"], dtype=float)
-        summary["validated_enhancer_auroc"] = _safe_auroc(scores_arr, labels_arr)
-        per_class_aurocs: list[tuple[str, float, int, int]] = []
-        for label in sorted(set(per_row_data["target_label"])):
-            mask = np.array([row_label == label for row_label in per_row_data["target_label"]])
-            class_auroc = _safe_auroc(scores_arr[mask], labels_arr[mask])
-            per_class_aurocs.append((label, class_auroc, int(labels_arr[mask].sum()), int(mask.sum())))
-        valid = [auroc for _, auroc, _, _ in per_class_aurocs if not np.isnan(auroc)]
-        summary["validated_enhancer_auroc_per_celltype_mean"] = float(np.mean(valid)) if valid else float("nan")
-        logger.info(
-            "AUROC overall=%.3f; per-cell-type computed for %d/%d classes",
-            summary["validated_enhancer_auroc"],
-            len(valid),
-            len(per_class_aurocs),
+def _compute_auroc_summary(per_row_df: pd.DataFrame, summary: dict[str, float]) -> None:
+    """Append overall and per-cell-type AUROC entries to ``summary`` (mutates in place).
+
+    Requires ``per_row_df`` to contain ``is_positive``, ``best_target_score``,
+    and ``target_label`` columns. Single-class per-cell-type AUROCs are NaN
+    and excluded from the per-cell-type mean.
+    """
+    labels_arr = per_row_df["is_positive"].to_numpy(dtype=bool)
+    scores_arr = per_row_df["best_target_score"].to_numpy(dtype=float)
+    target_labels = per_row_df["target_label"].tolist()
+
+    summary["validated_enhancer_auroc"] = _safe_auroc(scores_arr, labels_arr)
+
+    per_class: list[tuple[str, float, int, int]] = []
+    for label in sorted(set(target_labels)):
+        mask = np.array([row_label == label for row_label in target_labels])
+        per_class.append(
+            (
+                label,
+                _safe_auroc(scores_arr[mask], labels_arr[mask]),
+                int(labels_arr[mask].sum()),
+                int(mask.sum()),
+            )
+        )
+    valid = [auroc for _, auroc, _, _ in per_class if not np.isnan(auroc)]
+    summary["validated_enhancer_auroc_per_celltype_mean"] = float(np.mean(valid)) if valid else float("nan")
+    logger.info(
+        "AUROC overall=%.3f; per-cell-type computed for %d/%d classes",
+        summary["validated_enhancer_auroc"],
+        len(valid),
+        len(per_class),
+    )
+
+
+def run_validated_enhancer_eval(
+    entry: ValidatedEnhancerEntry,
+    model: BaseModel,
+    output_dir: Path,
+) -> ValidatedEnhancerResult:
+    """Run validated natural enhancer evaluation for one manifest entry.
+
+    Pipeline:
+      1. Pre-filter the enhancer table (``_filter_input_table``).
+      2. Resolve track names and the label→track-indices mapping.
+      3. Score sequences either from ``entry.sequence_column``
+         (``_score_from_sequence_column``) or by fetching from FASTA
+         (``_score_from_fasta``).
+      4. Compute summary metrics and per-row metrics
+         (``_compute_per_row_metrics``).
+      5. Build the per-row table (``_build_per_row_table``), compute AUROC
+         when a class column is available (``_compute_auroc_summary``), and
+         render per-model plots into
+         ``output_dir/plots/<model_slug>/``.
+
+    The summary, per-row, and skipped DataFrames all carry a ``model`` column
+    but are **not** written to disk here; the caller (the evaluation
+    orchestrator) is responsible for concatenating them across models and
+    writing the combined tables at the top level of ``output_dir``.
+
+    Args:
+        entry: Manifest entry describing the table, target mapping, and metrics.
+        model: Loaded ``BaseModel`` whose ``forward_onehot`` produces predictions.
+        output_dir: Root of the eval output; per-model plots are written under
+            ``output_dir/plots/<model_slug>/``.
+
+    Returns:
+        ``ValidatedEnhancerResult`` with the summary, per-row, and skipped tables.
+    """
+    skipped_rows: list[dict[str, object]] = []
+
+    table = _filter_input_table(entry=entry, skipped=skipped_rows)
+    if table.empty:
+        msg = "No rows remain after filtering missing/unmapped validated enhancer rows."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    track_names = _resolve_track_names(model=model, species=entry.species)
+    label_to_track_indices = _build_label_to_track_indices(
+        target_to_track=entry.target_to_track,
+        track_names=track_names,
+    )
+
+    table = table.reset_index(drop=True)
+    if entry.sequence_column is not None:
+        scores, table = _score_from_sequence_column(
+            table=table,
+            entry=entry,
+            model=model,
+            skipped=skipped_rows,
+        )
+    else:
+        scores, table = _score_from_fasta(
+            table=table,
+            entry=entry,
+            model=model,
+            skipped=skipped_rows,
         )
 
+    n_tracks = scores.shape[1]
+    target_mask = _build_target_mask(
+        labels=table[entry.target_column].astype(str).tolist(),
+        label_to_track_indices=label_to_track_indices,
+        n_tracks=n_tracks,
+    )
+
+    summary: dict[str, float] = {}
+    for metric_name in entry.metrics:
+        summary.update(compute_metric(metric_name=metric_name, scores=scores, target_mask=target_mask, topk=entry.topk))
+
+    per_row_metrics = _compute_per_row_metrics(scores=scores, target_mask=target_mask)
+
+    model_name = entry.name
+    output_dir.mkdir(parents=True, exist_ok=True)
+    plots_dir = output_dir / "plots" / model_output_subdir(model_name)
+
+    per_row_df = _build_per_row_table(
+        table=table,
+        entry=entry,
+        model_name=model_name,
+        track_names=track_names,
+        label_to_track_indices=label_to_track_indices,
+        per_row_metrics=per_row_metrics,
+    )
+
+    if entry.class_column is not None:
+        _compute_auroc_summary(per_row_df=per_row_df, summary=summary)
+
     skipped_df = pd.DataFrame(skipped_rows, columns=["enhancer_id", "target_label", "drop_reason"])
-    write_table(skipped_df, output_dir, "validated_enhancers__skipped")
+    skipped_df.insert(0, "model", model_name)
 
     summary_df = pd.DataFrame(
         [
@@ -323,9 +545,8 @@ def run_validated_enhancer_eval(
             for metric_name, metric_value in summary.items()
         ]
     )
-    write_table(summary_df, output_dir, "validated_enhancers__summary")
 
-    plot_validated_enhancer_results(per_row=per_row_df, output_dir=output_dir / "plots")
+    plot_validated_enhancer_results(per_row=per_row_df, output_dir=plots_dir)
 
     return ValidatedEnhancerResult(
         summary_table=summary_df,

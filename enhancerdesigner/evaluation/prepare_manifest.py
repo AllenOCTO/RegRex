@@ -9,6 +9,7 @@ so no derived sequence table is written here.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from pathlib import Path
 
 import pandas as pd
@@ -36,43 +37,46 @@ def _build_manifest_yaml(
 
     lines = [
         "# Validated-enhancer evaluation manifest.",
-        "# Fill in `model` with a name from conf/model_zoo.yaml or a checkpoint path.",
-        "# Sequences come from `sequence_column` when set, otherwise are fetched",
-        "# from `fasta` using the `coord_column` of `enhancer_table`.",
+        "# Fields under `manifest:` are shared across every entry in `manifest.entries`.",
+        "# Each entry only needs `model` and `target_to_track` (and may override any",
+        "# shared field); an optional `name` labels it (defaults to `model`). Sequences",
+        "# come from `sequence_column` when set, otherwise they are fetched from `fasta`",
+        "# using the `coord_column` of `enhancer_table`.",
         "# Map target_to_track values to model track names. Each value may be:",
         "#   - a single track name string (one-to-one mapping)",
         "#   - a list of track names (one label collapses across multiple model tracks)",
         "#   - null or [] to skip rows with that label",
         "manifest:",
-        "  entries:",
-        "    - entry_type: validated_enhancer_eval",
-        '      model: ""',
-        f"      enhancer_table: {enhancer_table}",
-        f"      coord_column: {coord_column}",
-        f"      species_column: {species_column}",
-        f"      enhancer_id_column: {enhancer_id_column}",
-        f"      target_column: {target_column}",
-        f"      batch_size: {batch_size}",
-        f"      topk: {topk}",
+        "  entry_type: validated_enhancer_eval",
+        f"  enhancer_table: {enhancer_table}",
+        f"  coord_column: {coord_column}",
+        f"  species_column: {species_column}",
+        f"  enhancer_id_column: {enhancer_id_column}",
+        f"  target_column: {target_column}",
+        f"  batch_size: {batch_size}",
+        f"  topk: {topk}",
     ]
     if sequence_column is not None:
-        lines.append(f"      sequence_column: {sequence_column}")
+        lines.append(f"  sequence_column: {sequence_column}")
     if fasta_map:
-        lines.append("      fasta:")
+        lines.append("  fasta:")
         for assembly, path in fasta_map.items():
-            lines.append(f"        {assembly}: {path}")
+            lines.append(f"    {assembly}: {path}")
     if species_filter is not None:
-        lines.append("      species_filter:")
+        lines.append("  species_filter:")
         for sp in species_filter:
-            lines.append(f"        - {sp}")
+            lines.append(f"    - {sp}")
+    lines.append("  metrics:")
+    lines.append("    - validated_enhancer_top1_accuracy")
+    lines.append("    - validated_enhancer_topk_accuracy")
+    lines.append("    - validated_enhancer_target_rank")
+    lines.append("    - validated_enhancer_specificity_ratio")
+    lines.append("")
+    lines.append("  entries:")
+    lines.append('    - model: ""')
     lines.append("      target_to_track:")
     for label in labels:
         lines.append(f"        {label}: null")
-    lines.append("      metrics:")
-    lines.append("        - validated_enhancer_top1_accuracy")
-    lines.append("        - validated_enhancer_topk_accuracy")
-    lines.append("        - validated_enhancer_target_rank")
-    lines.append("        - validated_enhancer_specificity_ratio")
     return "\n".join(lines)
 
 
@@ -107,7 +111,7 @@ def _parse_fasta_arg(values: list[str]) -> dict[str, str]:
 def prepare_validated_enhancer_eval(
     csv_path: Path,
     target_column: str,
-    fasta_map: dict[str, str | Path] | None = None,
+    fasta_map: Mapping[str, str | Path] | None = None,
     sequence_column: str | None = None,
     species_filter: list[str] | None = None,
     coord_column: str = "Coordinates",
@@ -187,7 +191,7 @@ def prepare_validated_enhancer_eval(
 def main() -> None:
     """CLI entry point."""
     parser = argparse.ArgumentParser(
-        prog="python -m enhancerdesigner.evaluation.prepare_validated_enhancer_eval",
+        prog="python -m enhancerdesigner.evaluation.prepare_manifest",
         description=(
             "Generate a validated-enhancer evaluation manifest YAML. "
             "Sequences are fetched at evaluation time via GenomicData using "
