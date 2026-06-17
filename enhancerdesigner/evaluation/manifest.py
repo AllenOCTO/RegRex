@@ -295,8 +295,8 @@ class ValidatedEnhancerEntry:
     Sequences come from one of two sources:
 
     1. If ``sequence_column`` is set and present in the table, the column is
-       read directly. Each sequence must equal ``model.input_length`` in
-       length; rows that do not match are reported in the skipped table.
+       read directly and centre-cropped/padded to ``model.input_length``; rows
+       whose value is not valid DNA are reported in the skipped table.
     2. Otherwise sequences are fetched from genome FASTA(s) using coordinates
        in the enhancer table.
 

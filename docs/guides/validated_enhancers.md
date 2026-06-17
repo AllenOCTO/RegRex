@@ -359,10 +359,12 @@ strict). The library default for a hand-written manifest that omits the field is
   the model's `input_length`; rows whose region exceeds `input_length` or
   whose coordinates cannot be resolved are reported in
   `validated_enhancers__skipped` with `drop_reason="fetch_failed"`.
-- **`sequence_column`**: when set, sequences come straight from this column.
-  Each sequence must equal `model.input_length` in length; rows that do not
-  match are reported with `drop_reason="length_mismatch"`. `fasta` and
-  `coord_column` are not required in this mode.
+- **`sequence_column`**: when set, sequences come straight from this column and
+  are centre-cropped/padded to `model.input_length` via `SequenceData` (same
+  encoding path as inference), so length differences are handled rather than
+  dropped. Rows whose value is not valid DNA are reported with
+  `drop_reason="invalid_sequence"`. `fasta` and `coord_column` are not required
+  in this mode.
 
 With multi-track targets, metrics use the following semantics:
 
@@ -403,7 +405,8 @@ Tables (parquet **and** CSV):
   specificity metrics (and AUROC when ``class_column`` is set).
 - ``validated_enhancers__skipped.{parquet,csv}`` — rows dropped, with
   ``drop_reason`` in ``{missing_coordinate, missing_sequence,
-  length_mismatch, unmapped_target, missing_class, fetch_failed}``.
+  invalid_sequence, unmapped_target, missing_class, fetch_failed,
+  not_shared_target}``.
 
 Plots:
 

@@ -255,14 +255,49 @@ class TestValidatedEnhancerEval:
         assert top1 == pytest.approx(1.0)
         assert len(result.per_row_table) == 2
 
-    def test_sequence_column_length_mismatch_skipped(self, tmp_path) -> None:
-        """Rows whose sequence length != model.input_length are reported as skipped."""
+    def test_sequence_column_pads_or_crops_to_input_length(self, tmp_path) -> None:
+        """Sequences off model.input_length are centre-cropped/padded and scored, not dropped."""
         input_length = 8
         path = tmp_path / "validated.csv"
         pd.DataFrame(
             [
-                {"Enhancer ID": "e1", "Primary TCP": "A", "Sequence": "ACGT" * 2},
-                {"Enhancer ID": "e2", "Primary TCP": "A", "Sequence": "ACGT"},
+                {"Enhancer ID": "e1", "Primary TCP": "A", "Sequence": "ACGTACGT"},  # exact length
+                {"Enhancer ID": "e2", "Primary TCP": "A", "Sequence": "ACGT"},  # short -> padded
+                {"Enhancer ID": "e3", "Primary TCP": "A", "Sequence": "ACGTACGTACGT"},  # long -> cropped
+            ]
+        ).to_csv(path, index=False)
+
+        model = _PresetScoreModel(
+            scores=torch.tensor([[1.0, 0.0], [1.0, 0.0], [1.0, 0.0]]),
+            target_names=["track_a", "track_b"],
+            input_length=input_length,
+        )
+        entry_cfg = {
+            "entry_type": "validated_enhancer_eval",
+            "model": "dummy",
+            "enhancer_table": str(path),
+            "sequence_column": "Sequence",
+            "enhancer_id_column": "Enhancer ID",
+            "target_column": "Primary TCP",
+            "target_to_track": {"A": "track_a"},
+            "batch_size": 4,
+            "topk": 1,
+            "metrics": ["validated_enhancer_top1_accuracy"],
+        }
+        entry = load_validated_enhancer_entry(entry_cfg, model=model)
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+
+        assert len(result.per_row_table) == 3
+        assert result.skipped_table.empty
+
+    def test_sequence_column_invalid_dna_skipped(self, tmp_path) -> None:
+        """Rows whose sequence_column value is not valid DNA are recorded as skipped."""
+        input_length = 8
+        path = tmp_path / "validated.csv"
+        pd.DataFrame(
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "A", "Sequence": "ACGTACGT"},
+                {"Enhancer ID": "e2", "Primary TCP": "A", "Sequence": "ACGTZZZZ"},  # invalid bases
             ]
         ).to_csv(path, index=False)
 
@@ -285,7 +320,7 @@ class TestValidatedEnhancerEval:
         result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
 
         assert len(result.per_row_table) == 1
-        assert result.skipped_table["drop_reason"].tolist() == ["length_mismatch"]
+        assert result.skipped_table["drop_reason"].tolist() == ["invalid_sequence"]
 
     def test_skip_behavior_for_null_mapping_and_missing_coordinate(self, tmp_path) -> None:
         fasta = _write_fasta(tmp_path)

@@ -12,12 +12,13 @@ import torch
 from sklearn.metrics import roc_auc_score
 
 from enhancerdesigner.data.genomic_data import GenomicData
+from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.evaluation.manifest import ValidatedEnhancerEntry, load_table
 from enhancerdesigner.evaluation.metrics_registry import compute_metric
 from enhancerdesigner.evaluation.plots import plot_validated_enhancer_results
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import indices_to_onehot, seq_to_indices
+from enhancerdesigner.utils.sequence_encoding import validate_dna_sequence
 
 logger = setup_logger(__name__)
 
@@ -214,29 +215,32 @@ def _score_from_sequence_column(
     model: BaseModel,
     skipped: list[dict[str, object]],
 ) -> tuple[torch.Tensor, pd.DataFrame]:
-    """Encode sequences from ``entry.sequence_column`` and run ``model.forward_onehot``.
+    """Encode sequences from ``entry.sequence_column`` via :class:`SequenceData` and score.
 
-    Drops rows whose sequence length differs from ``model.input_length`` and
-    returns a score tensor of shape ``(n_kept, num_tracks)`` plus the
+    Sequences are centre-cropped/padded to ``model.input_length`` (consistent with
+    the FASTA path and the inference/interpretation code), so length differences no
+    longer drop rows. Rows whose value is not a valid DNA string are recorded as
+    ``invalid_sequence`` skips rather than aborting the run.
+
+    Returns a score tensor of shape ``(n_kept, num_tracks)`` plus the
     correspondingly filtered table.
 
     Raises:
-        ValueError: If no rows survive the length check.
+        ValueError: If no valid sequences remain.
     """
-    expected_length = model.input_length
     sequences = table[entry.sequence_column].astype(str).tolist()
-    bad_positions = [i for i, seq in enumerate(sequences) if len(seq) != expected_length]
+    bad_positions = [i for i, seq in enumerate(sequences) if not validate_dna_sequence(seq, allow_n=True)]
     if bad_positions:
         logger.warning(
-            "Dropping %d rows whose sequence length != model.input_length (%d)",
+            "Dropping %d rows with invalid DNA in sequence_column '%s'",
             len(bad_positions),
-            expected_length,
+            entry.sequence_column,
         )
         _record_skip(
             rows=table.iloc[bad_positions],
             enhancer_id_column=entry.enhancer_id_column,
             target_column=entry.target_column,
-            drop_reason="length_mismatch",
+            drop_reason="invalid_sequence",
             skipped=skipped,
         )
         keep_mask = np.ones(len(table), dtype=bool)
@@ -245,18 +249,15 @@ def _score_from_sequence_column(
         sequences = [seq for seq, keep in zip(sequences, keep_mask, strict=True) if keep]
 
     if not sequences:
-        msg = "No sequences remain after length validation."
+        msg = "No valid sequences remain in sequence_column."
         logger.error(msg)
         raise ValueError(msg)
 
-    indices = np.stack([seq_to_indices(seq) for seq in sequences], axis=0).astype(np.int64)
-    indices_tensor = torch.from_numpy(indices)
+    sequence_data = SequenceData.from_model(sequences, model=model)
     batch_scores: list[torch.Tensor] = []
     with torch.no_grad():
-        for start in range(0, indices_tensor.shape[0], entry.batch_size):
-            batch_indices = indices_tensor[start : start + entry.batch_size]
-            batch_onehot = indices_to_onehot(batch_indices)
-            output = model.forward_onehot(batch_onehot, species=entry.species)
+        for _start, _end, batch in sequence_data.iter_onehot_batches(batch_size=entry.batch_size):
+            output = model.forward_onehot(batch, species=entry.species)
             _validate_forward_output(output)
             batch_scores.append(output.mean(dim=1).cpu())
 
