@@ -1,0 +1,4 @@
+_target_: enhancerdesigner.losses.DecimaLoss
+# Weight for the Poisson (total expression) term.
+# The paper uses 1e-4 to focus the model on profile shape rather than magnitude.
+total_weight: 1e-4

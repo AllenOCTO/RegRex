@@ -152,8 +152,10 @@ def load_model(
     architecture = entry["architecture"]
     path = entry["path"]
 
+    filename = entry.get("filename", None)
+
     if source == "huggingface":
-        model = _load_from_huggingface(architecture, path, hf_token=hf_token)
+        model = _load_from_huggingface(architecture, path, hf_token=hf_token, filename=filename)
 
     elif source == "s3":
         local_path = _download_from_s3(
@@ -182,6 +184,7 @@ def _load_from_huggingface(
     model_name: str,
     *,
     hf_token: str | None = None,
+    filename: str | None = None,
 ) -> BaseModel:
     """Load a model from HuggingFace.
 
@@ -194,6 +197,9 @@ def _load_from_huggingface(
     hf_token
         HuggingFace token for private model access.
         Resolved via :func:`~enhancerdesigner.hub.auth.get_hf_token`.
+    filename
+        Specific checkpoint filename within the repository.
+        Used for models with multiple checkpoints (e.g. Decima replicates).
     """
     from enhancerdesigner.hub.auth import get_hf_token
 
@@ -208,6 +214,15 @@ def _load_from_huggingface(
         from enhancerdesigner.models.borzoi import BorzoiWrapper
 
         return BorzoiWrapper.from_pretrained(model_name, token=token)
+
+    elif architecture == "decima":
+        from enhancerdesigner.models.decima import DecimaWrapper
+
+        return DecimaWrapper.from_pretrained(
+            model_name,
+            token=token,
+            filename=filename if filename is not None else "rep0.ckpt",
+        )
 
     msg = f"HuggingFace loading not supported for architecture '{architecture}'"
     logger.error(msg)

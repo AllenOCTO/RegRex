@@ -1,0 +1,12 @@
+# Create a fresh Decima model (not pretrained)
+_target_: enhancerdesigner.models.decima.create_decima
+
+# target_names: null means injected at runtime from the data module.
+target_names: null
+
+# Model input/output specifications
+input_length: 524288  # Input sequence length in base pairs (same as Borzoi)
+n_tasks: 8856  # Number of pseudobulks (derived from target_names length at runtime if null)
+
+# Architecture option
+mask: true  # Whether to use a binary gene mask input channel (5th input channel)

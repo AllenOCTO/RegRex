@@ -116,7 +116,7 @@ class TestLoadModelHuggingFace:
 
         result = load_model("test-hf-model", registry_path=sample_registry)
 
-        mock_hf.assert_called_once_with("enformer", "EleutherAI/enformer-official-rough", hf_token=None)
+        mock_hf.assert_called_once_with("enformer", "EleutherAI/enformer-official-rough", hf_token=None, filename=None)
         assert result is mock_model
 
     @patch("enhancerdesigner.models.model_zoo._load_from_huggingface")
@@ -126,7 +126,9 @@ class TestLoadModelHuggingFace:
 
         load_model("test-hf-model", registry_path=sample_registry, hf_token="my-secret-token")
 
-        mock_hf.assert_called_once_with("enformer", "EleutherAI/enformer-official-rough", hf_token="my-secret-token")
+        mock_hf.assert_called_once_with(
+            "enformer", "EleutherAI/enformer-official-rough", hf_token="my-secret-token", filename=None
+        )
 
 
 class TestLoadModelS3:
@@ -270,7 +272,7 @@ class TestDefaultRegistryIntegrity:
 
     def test_architectures_are_valid(self, registry):
         for name, entry in registry.items():
-            assert entry["architecture"] in ("enformer", "borzoi", "dilated_cnn"), (
+            assert entry["architecture"] in ("enformer", "borzoi", "dilated_cnn", "decima"), (
                 f"{name} has unknown architecture: {entry['architecture']}"
             )
 

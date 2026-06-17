@@ -61,3 +61,31 @@ borzoi-pretrained-3:
   architecture: borzoi
   source: huggingface
   path: "johahi/borzoi-replicate-3"
+
+decima-rep0:
+  description: "Decima replicate 0: Borzoi fine-tuned to predict log(CPM+1) expression across 8,856 pseudobulks from genomic sequence + gene mask (https://www.biorxiv.org/content/10.1101/2024.10.09.617507v3)"
+  architecture: decima
+  source: huggingface
+  path: "Genentech/decima-model"
+  filename: "rep0.ckpt"
+
+decima-rep1:
+  description: "Decima replicate 1: Borzoi fine-tuned to predict log(CPM+1) expression across 8,856 pseudobulks from genomic sequence + gene mask (https://www.biorxiv.org/content/10.1101/2024.10.09.617507v3)"
+  architecture: decima
+  source: huggingface
+  path: "Genentech/decima-model"
+  filename: "rep1.ckpt"
+
+decima-rep2:
+  description: "Decima replicate 2: Borzoi fine-tuned to predict log(CPM+1) expression across 8,856 pseudobulks from genomic sequence + gene mask (https://www.biorxiv.org/content/10.1101/2024.10.09.617507v3)"
+  architecture: decima
+  source: huggingface
+  path: "Genentech/decima-model"
+  filename: "rep2.ckpt"
+
+decima-rep3:
+  description: "Decima replicate 3: Borzoi fine-tuned to predict log(CPM+1) expression across 8,856 pseudobulks from genomic sequence + gene mask (https://www.biorxiv.org/content/10.1101/2024.10.09.617507v3)"
+  architecture: decima
+  source: huggingface
+  path: "Genentech/decima-model"
+  filename: "rep3.ckpt"
