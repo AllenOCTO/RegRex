@@ -45,7 +45,7 @@ The eval expects a CSV (or parquet) with at least an ID, target label, and a
 sequence source (coordinates + assembly, or a pre-extracted sequence column).
 A `class_column` is optional and enables AUROC.
 
-Example — first rows of [data/enhancers/motor_cortex_enhancers.csv](../../data/enhancers/motor_cortex_enhancers.csv)
+Example — first rows of `data/enhancers/motor_cortex_enhancers.csv`
 (978 rows total: 741 mm10 + 237 hg38):
 
 | Enhancer ID | Species | Coordinates                | Primary TCP | Class              |
