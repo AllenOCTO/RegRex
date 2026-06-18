@@ -345,6 +345,28 @@ class TestValidatedEnhancerEval:
         assert len(result.per_row_table) == 2
         assert set(result.skipped_table["drop_reason"].tolist()) == {"missing_coordinate", "unmapped_target"}
 
+    def test_blank_target_label_recorded_as_skip(self, tmp_path) -> None:
+        fasta = _write_fasta(tmp_path)
+        table_path = _write_table(
+            tmp_path,
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "A"},
+                {"Enhancer ID": "e2", "Primary TCP": ""},
+                {"Enhancer ID": "e3", "Primary TCP": None},
+            ],
+        )
+        model = _PresetScoreModel(
+            scores=torch.tensor([[1.0, 0.0]]), target_names=["track_a", "track_b"], input_length=6
+        )
+        entry = load_validated_enhancer_entry(
+            _build_entry(table_path, {"A": "track_a"}, fasta),
+            model=model,
+        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+
+        assert result.per_row_table["enhancer_id"].tolist() == ["e1"]
+        assert result.skipped_table["drop_reason"].tolist() == ["missing_target", "missing_target"]
+
     def test_fetch_failure_recorded(self, tmp_path) -> None:
         fasta = _write_fasta(tmp_path, chrom_length=20)
         table_path = _write_table(
@@ -723,6 +745,33 @@ class TestSharedTargetRestriction:
         top1 = result.summary_table.set_index("metric").loc["validated_enhancer_top1_accuracy", "value"]
         assert top1 == pytest.approx(1.0)
         assert "track2" not in set(result.per_row_table["predicted_top1_track"])
+
+    def test_run_eval_honors_restrict_to_shared_targets(self, tmp_path: Path) -> None:
+        # restrict_to_shared_targets with a model missing track2: L2 is unsupported,
+        # so its row is dropped and track2 is excluded from the ranking candidates.
+        fasta = _write_fasta(tmp_path)
+        table_path = _write_table(
+            tmp_path,
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "L0"},
+                {"Enhancer ID": "e2", "Primary TCP": "L1"},
+                {"Enhancer ID": "e3", "Primary TCP": "L2"},
+            ],
+        )
+        model = _PresetScoreModel(
+            scores=torch.tensor([[0.5, 0.1], [0.1, 0.8], [0.2, 0.3]]),
+            target_names=["track0", "track1"],
+            input_length=6,
+        )
+        cfg = _build_entry(table_path, {"L0": "track0", "L1": "track1", "L2": "track2"}, fasta)
+        cfg["restrict_to_shared_targets"] = True
+        cfg["metrics"] = ["validated_enhancer_top1_accuracy"]
+        entry = load_validated_enhancer_entry(cfg, model=model)
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+
+        assert set(result.per_row_table["target_label"]) == {"L0", "L1"}
+        assert result.skipped_table["drop_reason"].tolist() == ["not_shared_target"]
+        assert result.skipped_table["target_label"].tolist() == ["L2"]
 
     def test_predicted_label_resolves_to_most_specific_not_umbrella(self, tmp_path: Path) -> None:
         # A predicted fine track that also belongs to an umbrella label must be

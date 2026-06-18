@@ -17,6 +17,7 @@ table is written here.
 from __future__ import annotations
 
 import argparse
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -739,7 +740,7 @@ def main() -> None:
 
     if args.validated or args.stage1:
         manifest_yaml = _run_combined_cli(args)
-        print(manifest_yaml)
+        sys.stdout.write(manifest_yaml + "\n")
         return
 
     if args.model or args.model_group:
@@ -762,7 +763,7 @@ def main() -> None:
         batch_size=args.batch_size,
         topk=args.topk,
     )
-    print(manifest_yaml)
+    sys.stdout.write(manifest_yaml + "\n")
 
 
 if __name__ == "__main__":

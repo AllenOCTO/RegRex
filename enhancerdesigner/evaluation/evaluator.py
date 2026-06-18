@@ -323,6 +323,11 @@ def _load_eval_model(model_ref: str, device: str | None) -> BaseModel:
             model.to(device)
         return model
 
+    if candidate.suffix == ".ckpt":
+        msg = f"Local checkpoint '{candidate}' does not exist."
+        logger.error(msg)
+        raise FileNotFoundError(msg)
+
     return load_model(model_ref, device=device)
 
 

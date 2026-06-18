@@ -13,7 +13,11 @@ from sklearn.metrics import roc_auc_score
 
 from enhancerdesigner.data.genomic_data import GenomicData
 from enhancerdesigner.data.sequence_data import SequenceData
-from enhancerdesigner.evaluation.manifest import ValidatedEnhancerEntry, load_table
+from enhancerdesigner.evaluation.manifest import (
+    ValidatedEnhancerEntry,
+    load_table,
+    validate_validated_enhancer_entry,
+)
 from enhancerdesigner.evaluation.metrics_registry import compute_metric
 from enhancerdesigner.evaluation.plots import plot_validated_enhancer_results
 from enhancerdesigner.models.base import BaseModel
@@ -124,15 +128,26 @@ def _filter_input_table(
 
     Applies, in order:
       1. Optional species filter (``entry.species_filter``).
-      2. Missing-sequence filter when ``entry.sequence_column`` is set, else
+      2. Missing-target filter on ``entry.target_column`` (null/blank labels).
+      3. Missing-sequence filter when ``entry.sequence_column`` is set, else
          a missing-coordinate filter on ``entry.coord_column``.
-      3. Unmapped-target-label filter (labels mapped to ``None``/``[]``).
-      4. Missing-class filter when ``entry.class_column`` is set.
+      4. Unmapped-target-label filter (labels mapped to ``None``/``[]``).
+      5. Missing-class filter when ``entry.class_column`` is set.
     """
     table = load_table(entry.enhancer_table)
 
     if entry.species_filter is not None:
         table = table[table[entry.species_column].isin(entry.species_filter)].copy()
+
+    table = _drop_blank_rows(
+        table,
+        entry.target_column,
+        noun="target label",
+        drop_reason="missing_target",
+        enhancer_id_column=entry.enhancer_id_column,
+        target_column=entry.target_column,
+        skipped=skipped,
+    )
 
     if entry.sequence_column is not None:
         table = _drop_blank_rows(
@@ -634,11 +649,15 @@ def run_validated_enhancer_eval(
 ) -> ValidatedEnhancerResult:
     """Run validated natural enhancer evaluation for one manifest entry.
 
-    Convenience wrapper that scores the entry
-    (:func:`score_validated_enhancer_entry`) and finalizes it
-    (:func:`finalize_validated_enhancer_entry`) against the model's full track
-    set. For cross-model shared-target restriction, the evaluator scores all
-    entries first and passes a ``shared_labels`` set to the finalizer.
+    Convenience wrapper that validates the entry against ``model``, scores it
+    (:func:`score_validated_enhancer_entry`), and finalizes it
+    (:func:`finalize_validated_enhancer_entry`). Validating up front surfaces
+    manifest/model mismatches as clear errors instead of later
+    ``KeyError``/mask failures. When ``entry.restrict_to_shared_targets`` is set,
+    the model's supported labels are used as the shared set so the single-model
+    path matches the evaluator's cross-model behaviour; otherwise the full track
+    set is used. (For multiple models the evaluator intersects supported labels
+    across models before finalizing.)
 
     The summary, per-row, and skipped DataFrames all carry a ``model`` column
     but are **not** written to disk here; the caller concatenates them across
@@ -653,5 +672,7 @@ def run_validated_enhancer_eval(
     Returns:
         ``ValidatedEnhancerResult`` with the summary, per-row, and skipped tables.
     """
+    validate_validated_enhancer_entry(entry=entry, model=model)
     scored = score_validated_enhancer_entry(entry=entry, model=model)
-    return finalize_validated_enhancer_entry(scored=scored, output_dir=output_dir, shared_labels=None)
+    shared_labels = supported_labels(entry, scored.track_names) if entry.restrict_to_shared_targets else None
+    return finalize_validated_enhancer_entry(scored=scored, output_dir=output_dir, shared_labels=shared_labels)
