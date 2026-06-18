@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 import torch
 
+from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.data.variant_data import VariantData
 
 # ---------------------------------------------------------------------------
@@ -359,3 +360,89 @@ class TestFromTsv:
         alt = vd.alt_sequences[0]
         diffs = (wt != alt).nonzero(as_tuple=True)[0]
         assert len(diffs) == 1
+
+
+# ---------------------------------------------------------------------------
+# BaseSequenceData interface
+# ---------------------------------------------------------------------------
+
+
+class TestBaseSequenceDataInterface:
+    def _make_vd(self, n: int = 3) -> VariantData:
+        wt = torch.zeros((n, INPUT_LENGTH), dtype=torch.int64)
+        alt = torch.ones((n, INPUT_LENGTH), dtype=torch.int64)
+        meta = pd.DataFrame({"chrom": ["chr1"] * n, "pos": list(range(n))})
+        return VariantData(wt, alt, meta)
+
+    def test_is_base_sequence_data(self):
+        assert isinstance(self._make_vd(), BaseSequenceData)
+
+    def test_integer_encoded_is_wt(self):
+        vd = self._make_vd(2)
+        torch.testing.assert_close(vd.integer_encoded, vd.wt_sequences)
+
+    def test_input_length_inferred_from_tensor(self):
+        vd = self._make_vd()
+        assert vd.input_length == INPUT_LENGTH
+        assert vd.target_length == INPUT_LENGTH
+
+    def test_one_hot_shape(self):
+        vd = self._make_vd(2)
+        assert vd.one_hot.shape == (2, INPUT_LENGTH, 4)
+
+    def test_original_lengths_counts_non_padding(self):
+        wt = torch.zeros((1, INPUT_LENGTH), dtype=torch.int64)
+        wt[0, -10:] = -1  # PADDING_INDEX
+        alt = wt.clone()
+        vd = VariantData(wt, alt, pd.DataFrame({"chrom": ["chr1"]}))
+        assert vd.original_lengths == [INPUT_LENGTH - 10]
+
+    def test_getitem_returns_variant_data(self):
+        vd = self._make_vd(4)
+        sub = vd[1:3]
+        assert isinstance(sub, VariantData)
+        assert len(sub) == 2
+        torch.testing.assert_close(sub.wt_sequences, vd.wt_sequences[1:3])
+        torch.testing.assert_close(sub.alt_sequences, vd.alt_sequences[1:3])
+        assert sub.metadata_df["pos"].tolist() == [1, 2]
+
+    def test_getitem_integer_index(self):
+        vd = self._make_vd(4)
+        sub = vd[0]
+        assert len(sub) == 1
+
+    def test_metadata_padding_keys(self):
+        vd = self._make_vd(1)
+        entry = vd.metadata()[0]
+        assert entry["target_length"] == INPUT_LENGTH
+        assert entry["left_pad"] == 0
+        assert entry["right_pad"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Reference / variant allele tracking in metadata
+# ---------------------------------------------------------------------------
+
+
+class TestAlleleMetadata:
+    def test_metadata_alleles_from_vcf(self, tmp_path, fasta_path):
+        vcf = tmp_path / "snp.vcf"
+        _write_vcf(vcf, ["chr1\t100\trs1\tT\tA\t.\tPASS\t."])
+        vd = VariantData.from_vcf(vcf, fasta_path, INPUT_LENGTH)
+        entry = vd.metadata()[0]
+        assert entry["ref"] == "T"
+        assert entry["alt"] == "A"
+
+    def test_metadata_alleles_from_tsv(self, gwas_tsv, fasta_path):
+        vd = VariantData.from_tsv(gwas_tsv, fasta_path, INPUT_LENGTH)
+        entry = vd.metadata()[0]
+        # ref_base read from FASTA (pos 100 -> "T"); alt_allele from GWAS rs1-A
+        assert entry["ref"] == "T"
+        assert entry["alt"] == "A"
+
+    def test_metadata_alleles_absent_when_no_columns(self):
+        wt = torch.zeros((1, INPUT_LENGTH), dtype=torch.int64)
+        vd = VariantData(wt, wt.clone(), pd.DataFrame({"chrom": ["chr1"]}))
+        entry = vd.metadata()[0]
+        assert "ref" not in entry
+        assert "alt" not in entry

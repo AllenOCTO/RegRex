@@ -15,6 +15,7 @@ import pandas as pd
 import torch
 from tqdm import tqdm
 
+from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
 
@@ -127,12 +128,20 @@ def _build_wt_alt_tensors(
 # ---------------------------------------------------------------------------
 
 
-class VariantData:
+class VariantData(BaseSequenceData):
     """Paired WT/ALT sequences for variant effect prediction.
 
     Holds integer-encoded WT and ALT sequence windows centred on each
     variant, along with a metadata DataFrame that carries variant
     coordinates and any passthrough columns from the source file.
+
+    As a :class:`~enhancerdesigner.data.base.BaseSequenceData`, the
+    **WT (reference)** windows are exposed through the shared interface
+    (:attr:`integer_encoded`, :attr:`one_hot`, :attr:`padding_mask`,
+    :meth:`prepare_onehot`, …), so a ``VariantData`` can be passed
+    anywhere a ``BaseSequenceData`` is expected and runs against the
+    reference allele.  The variant-specific :attr:`alt_sequences` and the
+    paired :meth:`iter_batches` iterator give access to the ALT windows.
 
     Do not instantiate directly; use the factory methods:
 
@@ -148,6 +157,14 @@ class VariantData:
     metadata_df
         DataFrame with ``N`` rows.  Must include at minimum ``chrom``,
         ``pos``, ``ref``, ``alt`` columns.
+    input_length
+        Target sequence length (``L``).  Defaults to the second
+        dimension of *wt_sequences* when ``None``.
+    bin_size
+        Bin size used for padding alignment.  Defaults to 1.
+    device
+        Device that one-hot batches are moved to in
+        :meth:`prepare_onehot` / :meth:`iter_onehot_batches`.
 
     Example
     -------
@@ -161,6 +178,9 @@ class VariantData:
         wt_sequences: torch.Tensor,
         alt_sequences: torch.Tensor,
         metadata_df: pd.DataFrame,
+        input_length: int | None = None,
+        bin_size: int = 1,
+        device: torch.device = torch.device("cpu"),
     ) -> None:
         if wt_sequences.shape != alt_sequences.shape:
             logger.error(
@@ -169,6 +189,11 @@ class VariantData:
                 alt_sequences.shape,
             )
             raise ValueError(f"wt_sequences shape {wt_sequences.shape} != alt_sequences shape {alt_sequences.shape}")
+
+        if input_length is None:
+            input_length = int(wt_sequences.shape[1])
+        self._validate_geometry(input_length, bin_size)
+
         if len(wt_sequences) != len(metadata_df):
             logger.error(
                 "wt_sequences has %d rows but metadata_df has %d rows",
@@ -176,17 +201,27 @@ class VariantData:
                 len(metadata_df),
             )
             raise ValueError(f"wt_sequences has {len(wt_sequences)} rows but metadata_df has {len(metadata_df)} rows")
-        self._wt = wt_sequences
+
+        # WT is the reference view exposed through BaseSequenceData.integer_encoded.
+        self._integer_encoded = wt_sequences
         self._alt = alt_sequences
-        self._metadata = metadata_df.reset_index(drop=True)
+        self._metadata_df = metadata_df.reset_index(drop=True)
+        self._input_length = int(input_length)
+        self._bin_size = int(bin_size)
+        self._model_device = device
 
     def __len__(self) -> int:
-        return len(self._wt)
+        return int(self._integer_encoded.shape[0])
+
+    @property
+    def integer_encoded(self) -> torch.Tensor:
+        """WT (reference) integer-encoded sequences, shape ``(N, L)``, dtype int64."""
+        return self._integer_encoded
 
     @property
     def wt_sequences(self) -> torch.Tensor:
-        """WT integer-encoded sequences, shape ``(N, L)``."""
-        return self._wt
+        """WT integer-encoded sequences, shape ``(N, L)`` (alias for :attr:`integer_encoded`)."""
+        return self._integer_encoded
 
     @property
     def alt_sequences(self) -> torch.Tensor:
@@ -196,7 +231,68 @@ class VariantData:
     @property
     def metadata_df(self) -> pd.DataFrame:
         """Variant metadata DataFrame with ``N`` rows."""
-        return self._metadata
+        return self._metadata_df
+
+    @property
+    def original_lengths(self) -> list[int]:
+        """Non-padding length (in bp) of each WT window."""
+        return (self._integer_encoded != PADDING_INDEX).sum(dim=1).tolist()
+
+    def metadata(self) -> list[dict]:
+        """Per-variant metadata dictionaries.
+
+        Each dict contains ``original_length``, ``target_length``,
+        ``left_pad``, ``right_pad`` (windows are right-padded with
+        :data:`~enhancerdesigner.utils.sequence_encoding.PADDING_INDEX`
+        near chromosome ends), plus every column from
+        :attr:`metadata_df` (``chrom``, ``pos``, ``ref_base``,
+        ``alt_allele``, …).
+
+        The reference and variant alleles are additionally surfaced under
+        the stable keys ``ref`` and ``alt`` (normalised from
+        ``ref_base`` / ``alt_allele``) so callers get a consistent allele
+        pair regardless of whether the source was a VCF or a GWAS TSV.
+        Columns whose names overlap with the reserved keys are skipped
+        (with a warning).
+        """
+        tl = self._input_length
+        reserved = {"original_length", "target_length", "left_pad", "right_pad", "name"}
+        orig_lengths = self.original_lengths
+        names = self.names
+        result: list[dict] = []
+        for i in range(len(self)):
+            orig = orig_lengths[i]
+            entry: dict = {
+                "original_length": orig,
+                "target_length": tl,
+                "left_pad": 0,
+                "right_pad": max(tl - orig, 0),
+            }
+            if names is not None:
+                entry["name"] = names[i]
+            self._merge_extra_metadata(entry, i, reserved)
+            # Normalise the reference/variant allele to stable keys: VCF
+            # stores ref/alt + ref_base/alt_allele, TSV only the latter.
+            ref = entry.get("ref_base", entry.get("ref"))
+            if ref is not None:
+                entry["ref"] = ref
+            alt = entry.get("alt_allele", entry.get("alt"))
+            if alt is not None:
+                entry["alt"] = alt
+            result.append(entry)
+        return result
+
+    def __getitem__(self, key: int | slice | list[int] | torch.Tensor) -> VariantData:
+        """Return a new ``VariantData`` containing the selected variants."""
+        indices = self._normalize_index(key)
+        return VariantData(
+            wt_sequences=self._integer_encoded[indices].clone(),
+            alt_sequences=self._alt[indices].clone(),
+            metadata_df=self._metadata_df.iloc[indices].copy(),
+            input_length=self._input_length,
+            bin_size=self._bin_size,
+            device=self._model_device,
+        )
 
     def iter_batches(self, batch_size: int) -> Iterator[tuple[torch.Tensor, torch.Tensor, pd.DataFrame]]:
         """Yield ``(wt_batch, alt_batch, meta_batch)`` for each mini-batch.
@@ -219,9 +315,9 @@ class VariantData:
         for start in range(0, n, batch_size):
             end = min(start + batch_size, n)
             yield (
-                self._wt[start:end],
+                self._integer_encoded[start:end],
                 self._alt[start:end],
-                self._metadata.iloc[start:end],
+                self._metadata_df.iloc[start:end],
             )
 
     # ------------------------------------------------------------------
@@ -339,12 +435,13 @@ class VariantData:
         if n_loaded == 0:
             logger.warning("No valid SNPs found in %s — returning empty VariantData", vcf_path)
             empty = torch.empty((0, input_length), dtype=torch.int64)
-            return cls(wt_sequences=empty, alt_sequences=empty, metadata_df=pd.DataFrame())
+            return cls(wt_sequences=empty, alt_sequences=empty, metadata_df=pd.DataFrame(), input_length=input_length)
 
         return cls(
             wt_sequences=torch.stack(wt_list),
             alt_sequences=torch.stack(alt_list),
             metadata_df=pd.DataFrame(meta_rows),
+            input_length=input_length,
         )
 
     # ------------------------------------------------------------------
@@ -478,10 +575,11 @@ class VariantData:
         if len(wt_list) == 0:
             logger.warning("No valid variants found in %s — returning empty VariantData", tsv_path)
             empty = torch.empty((0, input_length), dtype=torch.int64)
-            return cls(wt_sequences=empty, alt_sequences=empty, metadata_df=pd.DataFrame())
+            return cls(wt_sequences=empty, alt_sequences=empty, metadata_df=pd.DataFrame(), input_length=input_length)
 
         return cls(
             wt_sequences=torch.stack(wt_list),
             alt_sequences=torch.stack(alt_list),
             metadata_df=pd.DataFrame(meta_rows),
+            input_length=input_length,
         )
