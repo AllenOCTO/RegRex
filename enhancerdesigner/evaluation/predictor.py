@@ -84,6 +84,15 @@ def _get_eval_dataloader(datamodule: L.LightningDataModule, split: str) -> DataL
         raise ValueError(f"Unknown split '{split}'. Expected one of: train, val, test")
 
     if loader is None:
+        # Distinguish "split disabled by config" (dataset attribute exists and is None
+        # after setup, e.g. val_chroms=[]) from "setup() not called" (attribute missing).
+        dataset_attr = f"{split}_dataset"
+        if hasattr(datamodule, dataset_attr) and getattr(datamodule, dataset_attr) is None:
+            logger.error("Split '%s' is disabled by datamodule config (e.g. empty chrom list).", split)
+            raise RuntimeError(
+                f"Split '{split}' is disabled by datamodule config (e.g. empty chrom list); "
+                f"cannot run evaluation on a disabled split."
+            )
         logger.error("Datamodule returned None for split '%s' — was setup() called with the right stage?", split)
         raise RuntimeError(
             f"Datamodule returned None for split '{split}'. Ensure setup() is called with the correct stage."

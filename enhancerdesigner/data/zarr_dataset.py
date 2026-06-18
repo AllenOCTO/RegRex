@@ -189,6 +189,12 @@ class SingleSpecieDataset(Dataset):
             logger.error(msg)
             raise ValueError(msg)
 
+        # An explicit empty list means "no windows for this split" (e.g. train on all data,
+        # skip validation/test). This is distinct from a missing key, which is still an error.
+        if len(chr_list) == 0:
+            logger.info(f"[{self.species}] {self.split}: empty chromosome list, no windows assigned")
+            return []
+
         # Filter by chromosome
         indices = coords[coords["chrom"].isin(chr_list)].index.tolist()
 
