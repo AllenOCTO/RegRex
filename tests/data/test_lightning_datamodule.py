@@ -336,6 +336,41 @@ class TestSetup:
         with pytest.raises(ValueError, match="Unknown mode"):
             datamodule.setup(stage="train")
 
+    def test_empty_val_split_skips_validation(self, temp_paths, monkeypatch):
+        """Empty val_chroms makes val_dataset None and val_dataloader() return None."""
+
+        class EmptyAwareDataset(MockSingleSpecieDataset):
+            def __len__(self):
+                chrom_key = f"{self.split}_chroms"
+                if self.split_config.get(chrom_key) == []:
+                    return 0
+                return super().__len__()
+
+        monkeypatch.setattr(
+            "enhancerdesigner.data.lightning_datamodule.SingleSpecieDataset",
+            EmptyAwareDataset,
+        )
+
+        split_config_no_val = {
+            "method": "chromosome",
+            "train_chroms": ["chr1"],
+            "val_chroms": [],
+            "test_chroms": ["chr4"],
+        }
+        datamodule = EnformerDataModule(
+            zarr_root=temp_paths,
+            split_config=split_config_no_val,
+            mode="single-species",
+            species="Homo_sapiens",
+            batch_size=16,
+            num_workers=0,
+        )
+        datamodule.setup(stage="train")
+
+        assert datamodule.train_dataset is not None
+        assert datamodule.val_dataset is None
+        assert datamodule.val_dataloader() is None
+
 
 class TestDataLoaders:
     """Test dataloader creation."""
