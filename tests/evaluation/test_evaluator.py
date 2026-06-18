@@ -144,3 +144,31 @@ class TestRunEvaluation:
         assert len(result) == 2
         assert set(result["metric"]) == {"mae", "mse"}
         assert all(np.isfinite(result["mean"]))
+
+
+class TestGetEvalDataloader:
+    """Regression tests for `_get_eval_dataloader` error messages."""
+
+    def test_disabled_split_raises_with_clear_message(self) -> None:
+        """When the dataset attribute is None (split disabled by config), the error
+        should mention the config rather than suggesting setup() wasn't called."""
+        from enhancerdesigner.evaluation.predictor import _get_eval_dataloader
+
+        dm = MagicMock()
+        dm.val_dataset = None
+        dm.val_dataloader.return_value = None
+
+        with pytest.raises(RuntimeError, match="disabled by datamodule config"):
+            _get_eval_dataloader(dm, "val")
+
+    def test_setup_not_called_raises_setup_message(self) -> None:
+        """When the dataset attribute is missing entirely, the error should hint
+        at setup() not having been called."""
+        from enhancerdesigner.evaluation.predictor import _get_eval_dataloader
+
+        class StubDM:
+            def val_dataloader(self):  # noqa: D401
+                return None
+
+        with pytest.raises(RuntimeError, match="setup\\(\\) is called"):
+            _get_eval_dataloader(StubDM(), "val")

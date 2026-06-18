@@ -342,6 +342,40 @@ def test_reverse_complement_disabled_for_val_test(toy_zarr_data):
             assert sample["reverse_complemented"] is False, f"reverse_complemented should be False for {split} split"
 
 
+def test_empty_chrom_list_returns_empty_dataset(toy_zarr_data):
+    """Explicitly empty chromosome list yields a zero-length dataset (no error)."""
+    split_config = {
+        "method": "chromosome",
+        "train_chroms": ["chr1"],
+        "val_chroms": [],
+        "test_chroms": ["chr3"],
+    }
+    dataset = SingleSpecieDataset(
+        zarr_root=toy_zarr_data["zarr_root"],
+        split_config=split_config,
+        split="val",
+        species="human",
+    )
+    assert len(dataset) == 0
+
+
+def test_unknown_chrom_list_still_raises(toy_zarr_data):
+    """A non-empty chrom list that matches nothing is still an error (likely typo)."""
+    split_config = {
+        "method": "chromosome",
+        "train_chroms": ["chr1"],
+        "val_chroms": ["chr99"],
+        "test_chroms": ["chr3"],
+    }
+    with pytest.raises(ValueError, match="No windows found"):
+        SingleSpecieDataset(
+            zarr_root=toy_zarr_data["zarr_root"],
+            split_config=split_config,
+            split="val",
+            species="human",
+        )
+
+
 def test_single_specie_dataloader_no_shuffle(toy_zarr_data):
     """Test single-species dataloader without shuffling."""
     dataset = SingleSpecieDataset(
