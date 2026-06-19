@@ -377,7 +377,7 @@ def _load_borzoi_trunk(wrapper: "DecimaWrapper", source: str) -> None:
     else:
         state_dict = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     if isinstance(state_dict, dict) and "state_dict" in state_dict:
-        state_dict = state_dict["state_dict"]
+        state_dict = state_dict["state_dict"]  # type: ignore[assignment]
     # Strip Lightning module prefix if present
     state_dict = {k.removeprefix("model."): v for k, v in state_dict.items()}
 

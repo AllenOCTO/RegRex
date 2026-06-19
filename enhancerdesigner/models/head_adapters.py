@@ -652,7 +652,7 @@ class DecimaAdapter(BaseAdapter):
         Returns:
             Predictions ``(B, 1, num_tracks)``.
         """
-        return self.base_model.forward_onehot(x, **kwargs)
+        return self.base_model.forward_onehot(x, **kwargs)  # type: ignore[arg-type]
 
     @property
     def freezing_structure(self) -> dict[str, list[str]]:

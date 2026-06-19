@@ -60,7 +60,7 @@ class CorrelationHistogramCallback(L.Callback):
                 "Pearson r",
                 title="Per-pseudobulk Pearson correlations",
             )
-            log_data["val__corr_heatmap__per_pseudobulk"] = wandb.Histogram(values_pb, num_bins=self.n_bins)
+            log_data["val__corr_heatmap__per_pseudobulk"] = wandb.Histogram(values_pb.tolist(), num_bins=self.n_bins)
             plt.close(fig)
         else:
             logger.warning("CorrelationHistogramCallback: no per-pseudobulk correlations found in callback_metrics")
@@ -79,7 +79,7 @@ class CorrelationHistogramCallback(L.Callback):
                 "Pearson r",
                 title="Per-gene Pearson correlations",
             )
-            log_data["val__corr_heatmap__per_gene"] = wandb.Histogram(values_pg, num_bins=self.n_bins)
+            log_data["val__corr_heatmap__per_gene"] = wandb.Histogram(values_pg.tolist(), num_bins=self.n_bins)
             plt.close(fig)
         else:
             logger.warning("CorrelationHistogramCallback: PearsonCorrAcrossTargetsPerSequence not found in val_metrics")
