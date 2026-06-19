@@ -1,0 +1,21 @@
+# Enformer-backed Decima-style model.
+# Uses Enformer's trunk (stem → conv_tower → transformer → final_pointwise)
+# with a global avg pool + linear head for pseudobulk gene expression.
+#
+# Input window: 196,608 bp (Enformer canonical).  Requires a zarr built with
+# --window-size 196608; this is smaller than the standard Decima zarr (524,288 bp).
+_target_: enhancerdesigner.models.decima.create_enformer_decima
+
+# target_names: null means injected at runtime from the data module.
+target_names: null
+
+# n_tasks: null means derived from len(target_names) at runtime.
+n_tasks: null
+
+# Architecture options
+mask: true          # Whether to use a binary gene mask input channel (5th channel)
+input_length: 196608
+
+# Set to a HuggingFace repo ID to initialise the trunk from pretrained Enformer
+# weights (recommended).  Set to null to train from random initialisation.
+pretrained_enformer: null

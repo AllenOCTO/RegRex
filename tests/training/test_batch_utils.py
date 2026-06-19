@@ -418,6 +418,43 @@ class TestProcessMultiBatchCrossSpecies:
             process_multi_batch_cross_species()
 
 
+class TestProcessSingleBatchGeneMask:
+    """Test that process_single_batch correctly passes gene_mask to the model."""
+
+    def test_gene_mask_forwarded_to_model(self, poisson_loss, device):
+        """Model receives gene_mask kwarg when batch contains 'gene_mask'."""
+        received = {}
+
+        class MaskCapturingModel(torch.nn.Module):
+            bin_size = 1
+            output_bins = 4
+
+            def forward(self, seq, gene_mask=None):
+                received["gene_mask"] = gene_mask
+                B = seq.size(0)
+                return torch.rand(B, 4, 3).abs() + 1e-6
+
+        model = MaskCapturingModel()
+        gene_mask = torch.zeros(2, 196608)
+        gene_mask[:, 1000:2000] = 1.0
+        batch = {
+            "seq": torch.randint(0, 4, (2, 196608)),
+            "target": torch.rand(2, 4, 3).abs() + 1e-6,
+            "gene_mask": gene_mask,
+        }
+        process_single_batch(batch, model, poisson_loss, device)
+        assert received["gene_mask"] is not None
+        torch.testing.assert_close(received["gene_mask"], gene_mask)
+
+    def test_no_gene_mask_calls_model_without_it(self, single_model, poisson_loss, device):
+        """When no gene_mask in batch, model is called with seq only (old behaviour)."""
+        batch = create_batch()
+        assert "gene_mask" not in batch
+        # Should not raise even though MockModel.forward() takes only seq
+        loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
+        assert torch.isfinite(loss)
+
+
 class TestIntegration:
     """Test integration scenarios."""
 

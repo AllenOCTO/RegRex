@@ -232,10 +232,16 @@ def load_model_from_pretrained(
             from enhancerdesigner.models.borzoi import load_borzoi_from_lightning_checkpoint
 
             model = load_borzoi_from_lightning_checkpoint(local_path, map_location=map_location)
+        elif architecture == "decima":
+            from enhancerdesigner.models.decima import DecimaWrapper
+
+            # Pass the already-downloaded local_path as the filename so
+            # from_pretrained skips the HuggingFace download step.
+            model = DecimaWrapper.from_pretrained(model_name, filename=local_path)
         else:
             raise ValueError(
                 f"Unsupported architecture '{architecture}' for source='huggingface_checkpoint'. "
-                f"Supported architectures: ['dilated_cnn', 'enformer', 'borzoi']."
+                f"Supported architectures: ['dilated_cnn', 'enformer', 'borzoi', 'decima']."
             )
 
         logger.info(f"Successfully loaded {type(model).__name__} from HuggingFace checkpoint")

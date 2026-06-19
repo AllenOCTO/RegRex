@@ -1,0 +1,45 @@
+defaults:
+  - data: decima
+  - model: alphagenome_decima
+  - metrics: decima
+  - logger: wandb
+  - trainer: ddp
+  - loss: decima
+  - optimizer: adam
+  - scheduler: warmup
+  - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
+  - callbacks@callbacks.model_checkpoint: model_checkpoint
+  - callbacks@callbacks.early_stopping: early_stopping
+  - callbacks@callbacks.correlation_histogram: correlation_histogram
+  - override hydra/job_logging: custom
+  - _self_
+
+seed: 42
+learning_rate: 3e-5
+
+matmul_precision:
+  _target_: torch.set_float32_matmul_precision
+  precision: medium
+
+# Decima-style single-species mode (seq + gene_mask per sample).
+mode: single-species
+name: train_alphagenome_decima
+
+# NOTE: The default input_length (1,048,576 bp) is AlphaGenome's canonical training window
+# and captures more long-range regulatory context than the Decima zarr (524,288 bp).
+# To reuse the existing Decima zarr, override: model.input_length=524288 data.zarr_root=...
+# To use the canonical window, build a new zarr with --input-length 1048576.
+
+# Batch size is kept small for the 1 Mbp input window; effective batch size = 4
+# via gradient accumulation.
+data:
+  batch_size: 1
+
+trainer:
+  accumulate_grad_batches: 4
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: hydraruns/${name}

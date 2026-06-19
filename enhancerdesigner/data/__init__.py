@@ -10,9 +10,11 @@ from .sequences import (
     SequenceProvider,
     YamlSequenceProvider,
 )
+from .zarr_dataset import DecimaDataset
 
 __all__ = [
     "BaseSequenceData",
+    "DecimaDataset",
     "GenomicData",
     "SequenceData",
     "SequenceProvider",

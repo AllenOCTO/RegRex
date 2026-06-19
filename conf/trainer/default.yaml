@@ -5,6 +5,7 @@ devices: auto
 strategy: auto
 precision: 'bf16-mixed'
 gradient_clip_val: 0.2
+accumulate_grad_batches: 1
 log_every_n_steps: 10
 val_check_interval: 1.0  # run validation once per epoch; override with an integer for step-based validation
 default_root_dir: ${hydra:runtime.output_dir}

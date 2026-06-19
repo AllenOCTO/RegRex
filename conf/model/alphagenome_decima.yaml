@@ -1,0 +1,24 @@
+# AlphaGenome-backed Decima-style model.
+# Uses AlphaGenome's trunk (encoder → organism_embed → tower → decoder)
+# with a global avg pool over the 128 bp-resolution embeddings + linear head.
+#
+# Input window: 524,288 bp (matches the standard Decima zarr format).
+# AlphaGenome's canonical training window is 1,048,576 bp — use that for
+# maximum long-range capacity at the cost of needing a larger zarr.
+_target_: enhancerdesigner.models.decima.create_alphagenome_decima
+
+# target_names: null means injected at runtime from the data module.
+target_names: null
+
+# n_tasks: null means derived from len(target_names) at runtime.
+n_tasks: null
+
+# Architecture options
+mask: true          # Whether to use a binary gene mask input channel (5th channel)
+input_length: 1048576  # AlphaGenome canonical window; use 524288 to reuse the Decima zarr
+organism_index: 0   # 0 = human, 1 = mouse
+gradient_checkpointing: true  # Required for 1 Mbp inputs; trades compute for memory
+
+# Set to a HuggingFace repo ID to initialise the trunk from pretrained AlphaGenome
+# weights (recommended).  Set to null to train from random initialisation.
+pretrained_alphagenome: null

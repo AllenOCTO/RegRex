@@ -498,6 +498,190 @@ class TestDilatedCNNFromPretrained:
         assert result is fake_model
 
 
+class TestDecimaAdapter:
+    """Tests for DecimaAdapter."""
+
+    def _make_decima_mock(self, n_tasks: int = 20) -> BaseModel:
+        """Create a minimal mock that looks like a DecimaWrapper."""
+
+        class FakeDecimaWrapper(BaseModel):
+            def __init__(self):
+                super().__init__()
+                self._n_tasks = n_tasks
+                # Embedding stub that outputs 1,920 channels — matching the real
+                # Decima architecture that DecimaAdapter targets.
+                self.embedding = nn.Sequential(
+                    nn.Conv1d(5, 1920, kernel_size=3, padding="same"),
+                    nn.ReLU(),
+                    nn.AdaptiveAvgPool1d(1),
+                )
+                from grelu.model.heads import ConvHead
+
+                self.head = ConvHead(n_tasks=n_tasks, in_channels=1920, pool_func="avg")
+
+            def forward(self, x: torch.Tensor, gene_mask: torch.Tensor | None = None) -> torch.Tensor:
+                from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+
+                if x.dim() == 2:
+                    x = indices_to_onehot(x)
+                x = self._build_input(x, gene_mask)
+                x = self.embedding(x)  # (B, 64, 1)
+                x = self.head(x)  # (B, n_tasks, 1)
+                return x.transpose(1, 2)  # (B, 1, n_tasks)
+
+            def forward_onehot(self, x: torch.Tensor, species=None, **kwargs) -> torch.Tensor:
+                gene_mask = kwargs.get("gene_mask")
+                x = self._build_input(x, gene_mask)
+                x = self.embedding(x)
+                x = self.head(x)
+                return x.transpose(1, 2)
+
+            def _build_input(self, x: torch.Tensor, gene_mask: torch.Tensor | None) -> torch.Tensor:
+                x = x.transpose(1, 2)  # (B, L, 4) -> (B, 4, L)
+                if gene_mask is None:
+                    gene_mask = torch.zeros(x.shape[0], 1, x.shape[2], dtype=x.dtype, device=x.device)
+                else:
+                    gene_mask = gene_mask.unsqueeze(1).to(dtype=x.dtype)
+                return torch.cat([x, gene_mask], dim=1)  # (B, 5, L)
+
+            @property
+            def target_names(self):
+                return [f"pseudobulk_{i}" for i in range(self._n_tasks)]
+
+            @property
+            def input_length(self):
+                return 524_288
+
+            @property
+            def bin_size(self):
+                return 524_288
+
+            @property
+            def output_bins(self):
+                return 1
+
+            @property
+            def freezing_structure(self):
+                return {
+                    "backbone": ["embedding"],
+                    "conv_tower": ["embedding.conv_tower"],
+                    "transformer": ["embedding.transformer_tower"],
+                    "head": ["head"],
+                }
+
+        return FakeDecimaWrapper()
+
+    def test_decima_adapter_replaces_head(self):
+        """DecimaAdapter should replace model.head with a new ConvHead for num_tracks."""
+        from grelu.model.heads import ConvHead
+
+        from enhancerdesigner.models.head_adapters import DecimaAdapter
+
+        model = self._make_decima_mock(n_tasks=20)
+        adapter = DecimaAdapter(model, num_tracks=50)
+
+        assert adapter.new_num_tracks == 50
+        assert isinstance(model.head, ConvHead)
+
+    def test_decima_adapter_forward_shape(self):
+        """DecimaAdapter.forward should return (B, 1, num_tracks)."""
+        from enhancerdesigner.models.head_adapters import DecimaAdapter
+
+        model = self._make_decima_mock(n_tasks=20)
+        adapter = DecimaAdapter(model, num_tracks=30)
+
+        x = torch.randint(0, 4, (2, 100))
+        out = adapter(x)
+        assert out.shape == (2, 1, 30)
+
+    def test_decima_adapter_forward_with_gene_mask(self):
+        """DecimaAdapter.forward should accept and pass through gene_mask."""
+        from enhancerdesigner.models.head_adapters import DecimaAdapter
+
+        model = self._make_decima_mock(n_tasks=20)
+        adapter = DecimaAdapter(model, num_tracks=30)
+
+        x = torch.randint(0, 4, (2, 100))
+        gene_mask = torch.zeros(2, 100)
+        gene_mask[:, 30:70] = 1.0
+
+        out = adapter(x, gene_mask=gene_mask)
+        assert out.shape == (2, 1, 30)
+
+    def test_decima_adapter_forward_onehot_shape(self):
+        """DecimaAdapter.forward_onehot should return (B, 1, num_tracks) and preserve gradients."""
+        from enhancerdesigner.models.head_adapters import DecimaAdapter
+
+        model = self._make_decima_mock(n_tasks=20)
+        adapter = DecimaAdapter(model, num_tracks=30)
+
+        x = torch.zeros(2, 100, 4, requires_grad=True)
+        x.data[:, :, 0] = 1.0  # valid one-hot
+
+        out = adapter.forward_onehot(x)
+        assert out.shape == (2, 1, 30)
+        # Gradient must flow through forward_onehot (design path)
+        loss = out.sum()
+        loss.backward()
+        assert x.grad is not None
+
+    def test_decima_adapter_freezing_structure(self):
+        """DecimaAdapter.freezing_structure should prefix all paths with 'base_model.'."""
+        from enhancerdesigner.models.head_adapters import DecimaAdapter
+
+        model = self._make_decima_mock()
+        adapter = DecimaAdapter(model, num_tracks=20)
+
+        structure = adapter.freezing_structure
+        assert "backbone" in structure
+        assert "head" in structure
+        for paths in structure.values():
+            for p in paths:
+                assert p.startswith("base_model."), f"Expected 'base_model.' prefix, got '{p}'"
+
+    def test_decima_adapter_head_group_points_to_head(self):
+        """The 'head' group must point to base_model.head."""
+        from enhancerdesigner.models.head_adapters import DecimaAdapter
+
+        model = self._make_decima_mock()
+        adapter = DecimaAdapter(model, num_tracks=20)
+
+        assert "base_model.head" in adapter.freezing_structure["head"]
+
+    def test_decima_adapter_in_registry(self):
+        """get_adapter_for_model should return a DecimaAdapter for model_type='decima'."""
+        from enhancerdesigner.models.head_adapters import DecimaAdapter
+
+        model = self._make_decima_mock()
+        adapter = get_adapter_for_model(model=model, model_type="decima", num_tracks=40)
+
+        assert isinstance(adapter, DecimaAdapter)
+        assert adapter.num_tracks == 40
+
+    def test_decima_adapter_ignores_extra_kwargs(self):
+        """DecimaAdapter should silently ignore unrecognised kwargs."""
+        from enhancerdesigner.models.head_adapters import DecimaAdapter
+
+        model = self._make_decima_mock()
+        adapter = DecimaAdapter(model, num_tracks=10, post_transformer_embed=False)
+        assert adapter.num_tracks == 10
+
+    @pytest.mark.slow
+    def test_decima_adapter_freezing_structure_names_are_valid(self):
+        """All freezing_structure paths must match real named modules (requires download)."""
+        from enhancerdesigner.models.decima import DecimaWrapper
+        from enhancerdesigner.models.head_adapters import DecimaAdapter
+
+        wrapper = DecimaWrapper.from_pretrained("Genentech/decima-model")
+        adapter = DecimaAdapter(wrapper, num_tracks=10)
+        named = dict(adapter.named_modules())
+        for group, patterns in adapter.freezing_structure.items():
+            for pattern in patterns:
+                assert any(name == pattern or name.startswith(pattern + ".") for name in named), (
+                    f"freezing_structure group '{group}' pattern '{pattern}' matches no submodule"
+                )
+
+
 class TestMultiSpeciesFinetuningGuard:
     """Finetuning must reject multi-species target_names until adapters support dict outputs."""
 

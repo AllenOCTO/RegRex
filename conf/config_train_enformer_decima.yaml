@@ -1,0 +1,36 @@
+defaults:
+  - data: decima
+  - model: enformer_decima
+  - metrics: decima
+  - logger: wandb
+  - trainer: default
+  - loss: decima
+  - optimizer: adam
+  - scheduler: warmup
+  - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
+  - callbacks@callbacks.model_checkpoint: model_checkpoint
+  - callbacks@callbacks.early_stopping: early_stopping
+  - callbacks@callbacks.correlation_histogram: correlation_histogram
+  - override hydra/job_logging: custom
+  - _self_
+
+seed: 42
+learning_rate: 3e-5
+
+matmul_precision:
+  _target_: torch.set_float32_matmul_precision
+  precision: medium
+
+# Decima-style single-species mode (seq + gene_mask per sample).
+mode: single-species
+name: train_enformer_decima
+
+# NOTE: Enformer requires 196,608 bp input windows.  The standard Decima zarr
+# uses 524,288 bp windows — build a new zarr with --window-size 196608 to use
+# this model, or set model.input_length and data.window_size accordingly.
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: hydraruns/${name}

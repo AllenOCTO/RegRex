@@ -1,0 +1,25 @@
+# Data config for Decima gene-centric training.
+# Wraps DecimaDataModule, which reads from a zarr store built by
+# scripts/build_decima_zarr.py.
+#
+# Required overrides at runtime:
+#   data.zarr_root=/path/to/decima_dataset.zarr
+
+_target_: enhancerdesigner.data.lightning_datamodule.DecimaDataModule
+zarr_root: ???
+# species is read by train.py (cfg.data.species) to pass to BaseLightningModule.
+species: Homo_sapiens
+split_config:
+  method: chromosome
+  # These chromosomes mirror the Borzoi-based splits used in the Decima paper.
+  train_chroms: [chr2, chr3, chr4, chr5, chr6, chr7, chr11, chr12, chr13, chr14, chr15, chr16, chr17, chr18, chr19, chr20, chr21, chr22, chrX]
+  val_chroms: [chr8, chr10]
+  test_chroms: [chr1, chr9]
+batch_size: 4
+num_workers: 8
+pin_memory: true
+drop_last: true
+# augment_shift: extra context bases on each side stored in the zarr.
+# Must match the --augment-shift value used in build_decima_zarr.py.
+# Set to 5000 to replicate the Decima paper's ±5,000 bp window shift.
+augment_shift: 5000

@@ -1,0 +1,15 @@
+# Metrics for Decima.
+# Decima outputs shape (B, 1, n_pseudobulks) — a single "bin" per gene,
+# predicting log(CPM+1) across pseudobulks.  Pearson r is computed across
+# the batch dimension (genes) per pseudobulk, matching the scalar-output
+# convention used by DilatedCNN.
+
+train_metrics:
+  - _target_: enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget
+
+val_metrics:
+  - _target_: enhancerdesigner.training.metrics.MaskedMeanAbsoluteError
+  - _target_: enhancerdesigner.training.metrics.MaskedMeanSquaredError
+  - _target_: enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget
+  - _target_: enhancerdesigner.training.metrics.PearsonCorrAcrossTargetsPerSequence
+  - _target_: enhancerdesigner.training.metrics.ConcordanceCorrelationCoefficient

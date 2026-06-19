@@ -573,6 +573,104 @@ class DilatedCNNAdapter(BaseAdapter):
         return self._inner.freezing_structure
 
 
+class DecimaAdapter(BaseAdapter):
+    """
+    Adapter for Decima models.
+
+    Replaces the output ``ConvHead`` (global avg-pool + linear projection from
+    1,920 channels to ``n_tasks`` pseudobulks) with a new randomly-initialized
+    head for ``num_tracks`` output tracks, while preserving the pretrained
+    gReLU Borzoi trunk (``embedding``).
+
+    The gene-mask input channel is preserved: both :meth:`forward` and
+    :meth:`forward_onehot` accept an optional ``gene_mask`` keyword argument
+    and pass it through to the underlying :class:`DecimaWrapper`.
+
+    Example:
+        >>> from enhancerdesigner.models.decima import DecimaWrapper
+        >>> pretrained = DecimaWrapper.from_pretrained("Genentech/decima-model")
+        >>> adapter = DecimaAdapter(pretrained, num_tracks=100)
+        >>> # Now adapter implements BaseModel and can be used for finetuning
+    """
+
+    _DECIMA_HEAD_IN_CHANNELS: int = 1920
+
+    def __init__(self, model: BaseModel, num_tracks: int, **kwargs):
+        """
+        Initialize Decima adapter.
+
+        Args:
+            model: Pretrained :class:`~enhancerdesigner.models.decima.DecimaWrapper`.
+            num_tracks: Number of output tracks for the new head.
+            **kwargs: Additional kwargs (ignored, for interface compatibility).
+        """
+        super().__init__(model, num_tracks)
+
+        if kwargs:
+            logger.debug(f"Ignoring unused kwargs for DecimaAdapter: {list(kwargs.keys())}")
+
+        from grelu.model.heads import ConvHead
+
+        if not hasattr(model, "head"):
+            msg = f"DecimaAdapter expects a model with a .head attribute (DecimaWrapper), got {type(model)}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        model.head = ConvHead(
+            n_tasks=num_tracks,
+            in_channels=self._DECIMA_HEAD_IN_CHANNELS,
+            pool_func="avg",
+        )
+
+        logger.info(f"Created DecimaAdapter with {num_tracks} output tracks")
+
+    def forward(self, x: torch.Tensor, gene_mask: torch.Tensor | None = None) -> torch.Tensor:
+        """Forward pass with integer-encoded input.
+
+        Args:
+            x: Integer-encoded sequences ``(B, L)``.
+            gene_mask: Binary gene mask ``(B, L)`` — 1 at gene positions.
+
+        Returns:
+            Predictions ``(B, 1, num_tracks)``.
+        """
+        return self.base_model(x, gene_mask=gene_mask)
+
+    def forward_onehot(
+        self,
+        x: torch.Tensor,
+        species: str | None = None,
+        **kwargs: torch.Tensor | None,
+    ) -> torch.Tensor:
+        """Forward pass with one-hot encoded input.
+
+        Args:
+            x: One-hot encoded sequences ``(B, L, 4)``.
+            species: Ignored (Decima is single-species).
+            **kwargs: Accepts ``gene_mask`` — binary gene mask ``(B, L)``.
+
+        Returns:
+            Predictions ``(B, 1, num_tracks)``.
+        """
+        return self.base_model.forward_onehot(x, **kwargs)
+
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """Named module groups for selective freezing.
+
+        Prefixes the base model's groups with ``"base_model."``::
+
+            {
+                "backbone":    ["base_model.embedding"],
+                "conv_tower":  ["base_model.embedding.conv_tower"],
+                "transformer": ["base_model.embedding.transformer_tower"],
+                "head":        ["base_model.head"],
+            }
+        """
+        base_structure = self.base_model.freezing_structure
+        return {group: [f"base_model.{p}" for p in patterns] for group, patterns in base_structure.items()}
+
+
 class GenericHeadAdapter(BaseAdapter):
     """
     Generic adapter that replaces the final linear layer.
@@ -691,7 +789,10 @@ def get_adapter_for_model(
         model: Pretrained model implementing BaseModel interface
         model_type: Type of adapter to create:
             - "enformer": Use EnformerAdapter (wraps HeadAdapterWrapper)
-            - "alphagenome": Use AlphaGenomeAdapter (future)
+            - "borzoi": Use BorzoiAdapter
+            - "alphagenome": Use AlphaGenomeAdapter
+            - "dilated_cnn": Use DilatedCNNAdapter
+            - "decima": Use DecimaAdapter
             - "generic": Use GenericHeadAdapter (fallback)
         num_tracks: Number of output tracks for the new head
         **adapter_kwargs: Additional kwargs passed to adapter constructor
@@ -712,6 +813,7 @@ def get_adapter_for_model(
         "borzoi": BorzoiAdapter,
         "alphagenome": AlphaGenomeAdapter,
         "dilated_cnn": DilatedCNNAdapter,
+        "decima": DecimaAdapter,
         "generic": GenericHeadAdapter,
     }
 

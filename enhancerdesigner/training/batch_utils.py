@@ -113,7 +113,14 @@ def process_single_batch(
         seq = torch.where(seq > 4, -1, seq)  # replace anything above 4 with -1 (padding)
     target = batch["target"].to(device, non_blocking=True)  # B, bins, C
 
-    output = model(seq)  # B, bins, C
+    # Pass gene_mask to the model if the batch contains one (e.g. Decima).
+    # Models that don't use it (Enformer, Borzoi, DilatedCNN) accept **kwargs and ignore it.
+    gene_mask = batch.get("gene_mask")
+    if gene_mask is not None:
+        gene_mask = gene_mask.to(device, non_blocking=True)
+        output = model(seq, gene_mask=gene_mask)  # B, bins, C
+    else:
+        output = model(seq)  # B, bins, C
 
     # Debug logging
     logger.debug("Output shape after model forward: %s", output.shape)
@@ -142,11 +149,18 @@ def process_single_batch(
         bin_size,
     )
 
-    # Apply mask to exclude padded regions from loss
+    # Apply mask to exclude padded regions from loss.
+    # For single-bin models (output_bins=1, e.g. Decima) boolean indexing would
+    # collapse (B, 1, C) → (K,), destroying the batch/track structure that the
+    # profile loss needs.  Pass full tensors instead; Decima sequences have no
+    # padding so the mask is always all-True anyway.
     # .contiguous() is required: expand() produces a non-contiguous tensor and
     # boolean indexing on non-contiguous CUDA tensors causes illegal memory access under DDP
     mask = mask.bool().contiguous()
-    loss = loss_fn(output[mask], target[mask])
+    if output.size(1) == 1:
+        loss = loss_fn(output, target)
+    else:
+        loss = loss_fn(output[mask], target[mask])
     return loss, output, target, mask
 
 

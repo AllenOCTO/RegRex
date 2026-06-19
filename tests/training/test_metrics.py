@@ -12,6 +12,7 @@ from enhancerdesigner.training.metrics import (
     MaskedMeanAbsoluteError,
     MaskedMeanSquaredError,
     PearsonCorrAcrossBatchPerTarget,
+    PearsonCorrAcrossTargetsPerSequence,
     PearsonCorrMeanAcrossBatchPerTarget,
     PearsonCorrMeanPerTarget,
     PearsonCorrPerSequencePerTarget,
@@ -631,3 +632,66 @@ class TestZeroPenaltyMetric:
     def test_log_key(self):
         assert ZeroPenaltyMetric.log_key == "zero_penalty"
         assert ZeroPenaltyMetric.is_per_target is False
+
+
+class TestPearsonCorrAcrossTargetsPerSequence:
+    """PearsonCorrAcrossTargetsPerSequence — per-gene correlation metric."""
+
+    def test_scalar_output_per_gene(self):
+        """compute() returns a scalar (mean across genes)."""
+        torch.manual_seed(0)
+        N, C = 20, 644
+        metric = PearsonCorrAcrossTargetsPerSequence()
+        preds = torch.randn(N, 1, C)
+        targets = preds + torch.randn(N, 1, C) * 0.1
+        metric.update(preds, targets)
+        result = metric.compute()
+        assert result.ndim == 0  # scalar
+        assert 0.0 <= result.item() <= 1.0
+
+    def test_last_result_shape(self):
+        """last_result stores the full [N] per-gene vector after compute()."""
+        N, C = 30, 10
+        metric = PearsonCorrAcrossTargetsPerSequence()
+        metric.update(torch.randn(N, 1, C), torch.randn(N, 1, C))
+        metric.compute()
+        assert metric.last_result is not None
+        assert metric.last_result.shape == (N,)
+
+    def test_last_result_persists_after_reset(self):
+        """last_result survives reset() so callbacks can read it."""
+        N, C = 15, 8
+        metric = PearsonCorrAcrossTargetsPerSequence()
+        metric.update(torch.randn(N, 1, C), torch.randn(N, 1, C))
+        metric.compute()
+        metric.reset()
+        assert metric.last_result is not None
+        assert metric.last_result.shape == (N,)
+
+    def test_perfect_correlation(self):
+        """Identical preds and targets → correlation of 1.0 per gene."""
+        N, C = 5, 50
+        x = torch.randn(N, 1, C)
+        metric = PearsonCorrAcrossTargetsPerSequence()
+        metric.update(x, x)
+        result = metric.compute()
+        torch.testing.assert_close(result, torch.tensor(1.0))
+
+    def test_multi_batch_accumulation(self):
+        """Result is the same whether data is fed in one or multiple batches."""
+        torch.manual_seed(7)
+        all_preds = torch.randn(40, 1, 20)
+        all_targets = all_preds + torch.randn(40, 1, 20) * 0.2
+
+        metric_single = PearsonCorrAcrossTargetsPerSequence()
+        metric_single.update(all_preds, all_targets)
+
+        metric_batched = PearsonCorrAcrossTargetsPerSequence()
+        metric_batched.update(all_preds[:20], all_targets[:20])
+        metric_batched.update(all_preds[20:], all_targets[20:])
+
+        torch.testing.assert_close(metric_single.compute(), metric_batched.compute())
+
+    def test_log_key_and_flags(self):
+        assert PearsonCorrAcrossTargetsPerSequence.log_key == "corr_per_gene"
+        assert PearsonCorrAcrossTargetsPerSequence.is_per_target is False

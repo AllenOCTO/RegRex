@@ -553,6 +553,87 @@ class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
         return torch.nan_to_num(ccc, nan=0.0)  # [C]
 
 
+class PearsonCorrAcrossTargetsPerSequence(torchmetrics.Metric):
+    """Pearson correlation across pseudobulks per gene, accumulated over an epoch.
+
+    For Decima-style models: each gene produces a vector over pseudobulks ``[C]``.
+    Computes Pearson r across the pseudobulk dimension for each gene, then returns
+    the scalar mean.  The full ``[N]`` distribution is preserved in ``last_result``
+    for histogram callbacks that need the raw distribution.
+
+    Suitable for scalar-output models (Decima) where correlation *per gene* (across
+    tracks) is complementary to the per-pseudobulk metric.
+    """
+
+    higher_is_better: bool = True
+    full_state_update: bool = True
+    log_key: str = "corr_per_gene"
+    is_per_target: bool = False
+
+    preds_list: list[torch.Tensor]
+    targets_list: list[torch.Tensor]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.add_state("preds_list", default=[], dist_reduce_fx="cat")
+        self.add_state("targets_list", default=[], dist_reduce_fx="cat")
+        self.last_result: torch.Tensor | None = None
+
+    def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Accumulate one batch.
+
+        Args:
+            preds: ``[B, 1, C]`` or ``[B, C]`` predictions.
+            target: ``[B, 1, C]`` or ``[B, C]`` targets.
+            mask: Ignored (one scalar per gene per pseudobulk).
+        """
+        if preds.dim() == 3:
+            preds = preds.squeeze(1)  # [B, C]
+        if target.dim() == 3:
+            target = target.squeeze(1)  # [B, C]
+        self.preds_list.append(preds)
+        self.targets_list.append(target)
+
+    @staticmethod
+    def _cat_state(state: list[torch.Tensor] | torch.Tensor) -> torch.Tensor | None:
+        """Safely concatenate list-or-Tensor state after DDP sync."""
+        if isinstance(state, torch.Tensor):
+            return state if state.numel() > 0 else None
+        if len(state) == 0:
+            return None
+        return torch.cat(state, dim=0)
+
+    def compute(self) -> torch.Tensor:
+        """Return scalar mean Pearson r per gene.
+
+        The full ``[N]`` per-gene distribution is also stored in ``self.last_result``
+        for use by :class:`~enhancerdesigner.training.callbacks.CorrelationHistogramCallback`.
+        """
+        all_preds = self._cat_state(self.preds_list)  # [N, C]
+        all_targets = self._cat_state(self.targets_list)  # [N, C]
+
+        if all_preds is None or all_targets is None:
+            self.last_result = torch.zeros(1, device=self.device)
+            return torch.tensor(0.0, device=self.device)
+
+        # Correlate across pseudobulks (dim=1) for each gene (row).
+        pred_mean = all_preds.mean(dim=1, keepdim=True)  # [N, 1]
+        target_mean = all_targets.mean(dim=1, keepdim=True)  # [N, 1]
+        pred_c = all_preds - pred_mean  # [N, C]
+        target_c = all_targets - target_mean  # [N, C]
+
+        cov = (pred_c * target_c).sum(dim=1)  # [N]
+        pred_std = (pred_c**2).sum(dim=1).sqrt()  # [N]
+        target_std = (target_c**2).sum(dim=1).sqrt()  # [N]
+
+        denom = pred_std * target_std
+        corr = torch.where(denom > 1e-8, cov / denom, torch.zeros_like(cov))
+        corr = torch.nan_to_num(corr, nan=0.0)  # [N]
+
+        self.last_result = corr
+        return corr.mean()  # scalar
+
+
 class ZeroPenaltyMetric(torchmetrics.Metric):
     """Measures mean prediction value for near-zero targets (lower is better).
 

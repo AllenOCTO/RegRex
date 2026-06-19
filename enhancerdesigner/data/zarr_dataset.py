@@ -639,3 +639,148 @@ def collate_multispecies_random(batch_list):
         bundled_batch[species] = specie_batch
 
     return bundled_batch
+
+
+class DecimaDataset(Dataset):
+    """Gene-centric dataset for training Decima.
+
+    Each sample represents one gene: an integer-encoded sequence window with a
+    binary gene-body mask and a target vector of log(CPM+1) expression values
+    across pseudobulks.
+
+    Expected zarr layout (created by ``scripts/build_decima_zarr.py``)::
+
+        <zarr_root>/
+          seq/               int8  (N, input_length)   -- integer-encoded sequence
+          gene_mask/         int8  (N, input_length)   -- 1 inside gene body, 0 outside
+          target/            float32 (N, n_pseudobulks) -- log(CPM+1) per pseudobulk
+          gene_ids/          str   (N,)                 -- Ensembl gene IDs (optional)
+          .attrs:
+            pseudobulk_names: list[str]  -- ordered pseudobulk labels
+            input_length:     int
+
+    Args:
+        zarr_root: Path to zarr store created by ``build_decima_zarr.py``.
+        split: ``'train'``, ``'val'``, or ``'test'``.
+        split_config: Dict with keys:
+            - ``method``: ``'chromosome'``
+            - ``train_chroms``, ``val_chroms``, ``test_chroms``: lists of chromosome names
+            The chromosome assignment for each gene is read from a ``gene_coords.parquet``
+            file in ``zarr_root.parent / "tables"``.
+        augment_shift: Maximum random shift (bp) applied to training sequences.
+            Matches Decima's ±5,000 bp window-shift augmentation.  The zarr
+            sequences are stored with ``augment_shift`` extra context on each
+            side so the window can slide without fetching new data.
+    """
+
+    def __init__(
+        self,
+        zarr_root: str | Path,
+        split: str,
+        split_config: dict,
+        augment_shift: int = 0,
+    ) -> None:
+        self.zarr_root = Path(zarr_root)
+        self.split = split
+        self.augment_shift = augment_shift
+
+        self.zarr_group = zarr.open(str(self.zarr_root), mode="r")
+
+        self.sequences = self.zarr_group["seq"]
+        self.gene_masks = self.zarr_group["gene_mask"]
+        self.targets = self.zarr_group["target"]
+
+        if "pseudobulk_names" in self.zarr_group.attrs:
+            self.celltype_names: list[str] = list(self.zarr_group.attrs["pseudobulk_names"])
+        else:
+            n = self.targets.shape[1]
+            logger.warning("No pseudobulk_names in zarr attrs; using integer indices")
+            self.celltype_names = [f"pseudobulk_{i}" for i in range(n)]
+
+        self.indices = self._compute_split_indices(split_config)
+        logger.info("[DecimaDataset] %s: %d genes", split, len(self.indices))
+
+    def _compute_split_indices(self, split_config: dict) -> list[int]:
+        """Select zarr row indices for this split by gene chromosome.
+
+        Args:
+            split_config: Must contain ``method: chromosome`` and
+                ``{split}_chroms`` lists.  The gene coordinate table is read
+                from ``<zarr_root>.parent/tables/gene_coords.parquet`` which
+                must have columns ``chrom`` and a sequential 0-based integer
+                index corresponding to zarr row order.
+
+        Returns:
+            List of zarr row indices for this split.
+        """
+        method = split_config.get("method", "chromosome")
+        if method != "chromosome":
+            msg = f"DecimaDataset only supports method='chromosome', got '{method}'"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        tables_dir = split_config.get("tables_dir")
+        if tables_dir is not None:
+            coords_path = Path(tables_dir) / "gene_coords.parquet"
+        else:
+            coords_path = self.zarr_root.parent / "tables" / "gene_coords.parquet"
+
+        if not coords_path.exists():
+            msg = f"Gene coordinate table not found: {coords_path}"
+            logger.error(msg)
+            raise FileNotFoundError(msg)
+
+        coords = pd.read_parquet(coords_path)
+
+        chr_key = f"{self.split}_chroms"
+        chr_list = split_config.get(chr_key)
+        if chr_list is None:
+            msg = f"No '{chr_key}' in split_config for DecimaDataset"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        indices = coords[coords["chrom"].isin(chr_list)].index.tolist()
+        if not indices:
+            msg = (
+                f"No genes found for split='{self.split}' with chromosomes {chr_list}. "
+                f"Available: {sorted(coords['chrom'].unique())}"
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        return indices
+
+    def __len__(self) -> int:
+        return len(self.indices)
+
+    def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
+        zarr_idx = self.indices[idx]
+
+        seq = torch.from_numpy(self.sequences[zarr_idx].astype(np.int64))  # (L,)
+        gene_mask = torch.from_numpy(self.gene_masks[zarr_idx].astype(np.float32))  # (L,)
+        target = torch.from_numpy(self.targets[zarr_idx])  # (n_pseudobulks,)
+
+        # Crop the model input window from the extended sequence stored with
+        # augment_shift extra context on each side.  Train splits apply a
+        # random shift; val/test always use the centre (shift=0).
+        if self.augment_shift > 0:
+            shift = (
+                int(torch.randint(-self.augment_shift, self.augment_shift + 1, (1,)).item())
+                if self.split == "train"
+                else 0
+            )
+            start = self.augment_shift + shift
+            end = start + (seq.shape[0] - 2 * self.augment_shift)
+            seq = seq[start:end]
+            gene_mask = gene_mask[start:end]
+
+        # Target shape must be (1, n_pseudobulks) to match BaseModel output convention
+        # (B, output_bins=1, num_tracks=n_pseudobulks).
+        target = target.unsqueeze(0)  # (1, n_pseudobulks)
+
+        return {
+            "seq": seq,
+            "gene_mask": gene_mask,
+            "target": target,
+            "index": zarr_idx,
+        }
