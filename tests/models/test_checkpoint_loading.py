@@ -94,7 +94,9 @@ class TestCheckpointMetadataPropagation:
             ):
                 model = load_enformer_from_lightning_checkpoint("fake/path.ckpt")
 
-        assert hasattr(model, "target_names"), "target_names should be propagated to model"
+        assert isinstance(model, FakeHeadAdapterWrapper), (
+            "Finetuned checkpoint should return the raw HeadAdapterWrapper"
+        )
         assert model.target_names == target_names
 
     @patch("enhancerdesigner.models.enformer.torch.load")
@@ -134,6 +136,9 @@ class TestCheckpointMetadataPropagation:
             ):
                 model = load_enformer_from_lightning_checkpoint("fake/path.ckpt")
 
+        assert isinstance(model, FakeHeadAdapterWrapper), (
+            "Finetuned checkpoint should return the raw HeadAdapterWrapper"
+        )
         assert model.input_length == ENFORMER_DEFAULT_INPUT_LENGTH
         assert model.bin_size == ENFORMER_DEFAULT_BIN_SIZE
         assert model.output_bins == ENFORMER_DEFAULT_OUTPUT_BINS

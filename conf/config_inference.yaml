@@ -9,11 +9,10 @@ device: auto  # auto | cuda | cpu
 
 # Species head for multi-species models (e.g. human, mouse).
 # Used when data.species_column is not set.  Leave null for single-species models.
-species: null
+species: human
 
-# Tasks to run (list of: embeddings, contributions)
-tasks:
-  - embeddings
+# Task to run — one per invocation (embeddings | contributions | seqlets | saturation_mutagenesis | genomic_region | variant_effects | marginalization)
+task: embeddings
 
 # --- Embedding extraction ---
 embeddings:
@@ -27,11 +26,204 @@ embeddings:
 
 # --- Contribution scores ---
 contributions:
-  method: saliency_map      # saliency_map | integrated_grad | expected_integrated_grad | mutagenesis
+  backend: gradient          # gradient | tangermeme
+  method: saliency_map       # saliency_map | integrated_grad | expected_integrated_grad | mutagenesis (gradient only)
   target_idx: null           # track index to explain (null = all tracks summed)
+  # Multi-target analysis (only used when target_idx is a list or uses target resolution)
+  targets: null              # Can be: int, list of ints, "all", or search string (e.g., "DNASE:Keratinocyte")
+  species: human             # Species for target resolution (human | mouse)
+  multi_target:
+    save_individual: true    # Save individual attribution files per target
+    aggregate: false         # Compute aggregate statistics across targets
+    output_subdir: by_target # Subdirectory for individual target results
   style: logo                # logo | bar
   n_sequences: 5             # compute for the first N sequences
   batch_size: 4
+  # Tangermeme-specific options (used when backend=tangermeme)
+  n_shuffles: 10             # number of shuffles for deep_lift_shap
+  random_state: 42           # random seed for shuffles
+  # Additional visualizations (tangermeme backend only)
+  # Creates:
+  #   - contributions_*.png: Main contribution plot
+  #   - importance_track_*.png: Line plot showing importance across full sequence with top-5 peaks marked
+  #   - attribution_logo_zoomed_*.png: Auto-zoomed logo centered on most important region (±100bp)
+
+# --- Seqlet analysis ---
+seqlets:
+  target_idx: 0              # track index to analyze
+  n_sequences: 1             # number of sequences to analyze
+  n_shuffles: 10             # shuffles for deep_lift_shap
+  batch_size: 1
+  random_state: 42
+  motifs_file: null          # path to MEME file for motif annotation (optional)
+  visualize: true            # create seqlet visualizations
+  plot_top_n: 10             # number of top motifs/seqlets to visualize
+  # Seqlet calling method: recursive | tfmodisco
+  # recursive: fewer false positives, conservative boundaries, good for general use
+  # tfmodisco: longer seqlets with more flanking context, better for pattern discovery
+  method: recursive
+  # recursive-specific parameters
+  additional_flanks: 0       # extra bp added to each seqlet boundary
+  threshold: 0.01            # p-value threshold
+  min_seqlet_len: 4
+  max_seqlet_len: 25
+  # tfmodisco-specific parameters
+  window_size: 21            # attribution summing window (smaller = shorter seqlets)
+  flank: 10                  # extra bp of context around each seqlet core
+
+# --- Marginalization analysis ---
+# Tests the effect of motifs on model predictions by inserting them at various
+# positions and measuring prediction changes.
+marginalization:
+  motifs:                    # list of motif sequences to test
+    - GATAA                  # GATA motif
+    - CACGTG                 # E-box motif
+    - CANNTG                 # Generic E-box (N = any nucleotide)
+  batch_size: 32             # batch size for marginalization
+  # Optional: test motifs at different positions
+  position_testing:
+    enabled: false
+    motif_index: 0           # which motif from the list to use for position testing (0 = first)
+    positions:
+      - name: left_quarter
+        fraction: 0.25
+      - name: center
+        fraction: 0.5
+      - name: right_quarter
+        fraction: 0.75
+
+# --- Genomic region visualization ---
+genomic_region:
+  n_regions: 1               # number of regions to visualize
+  target_idx: 0              # track index to visualize
+  compute_attributions: true # whether to compute attribution scores
+  n_shuffles: 10             # shuffles for deep_lift_shap
+  random_state: 42
+  # Coordinate columns in metadata (if not provided, use defaults below)
+  chromosome_column: chrom
+  start_column: start
+  end_column: end
+  # Default values if columns not in metadata
+  chromosome: null
+  start: null
+  end: null
+  # Annotation files (all optional)
+  # Annotation files (all optional)
+  fasta_file: null
+  bigwig_file: null
+  cell_type_name: null
+  gtf_file: null
+  enhancer_file: null
+  phylop_file: null
+  ccre_file: null
+  ccre_file_immune: null
+  # Visualization settings
+  visualization:
+    output_file: genomic_region_plot.png
+    dpi: 150
+    figsize_width: 11.2
+    figsize_per_track: 2.25
+    show_target: true
+    show_prediction: true
+    show_attribution: true
+    show_genes: true
+    show_phylop: true
+    show_enhancers: true
+    show_ccres: true
+    show_input_region: true
+    show_flanking_grey: true
+    # Optional: specify custom plot region (subset of predicted region)
+    # If specified, these override show_flanking_grey and show_input_region
+    plot_start: null  # e.g., 116700000 (if null, uses show_flanking_grey logic)
+    plot_end: null    # e.g., 116800000 (if null, uses show_flanking_grey logic)
+    gene_track:
+      show_gene_names: true
+      font_size: 16
+      max_gene_name_length: 20
+    attribution_track:
+      plot_type: line
+      color: purple
+
+# --- Variant effects (SAD — SNP Activity Difference) ---
+# Input: GWAS Catalog TSV (or any TSV containing CHR_ID, CHR_POS, and a risk
+# allele column in the format rsID-ALLELE).  A reference genome FASTA is
+# required to fetch the sequence context around each variant.
+variant_effects:
+  vcf_file: null                         # path to VCF/BCF/GVCF (optional; set vcf_file OR gwas_file)
+  gwas_file: null                        # path to GWAS Catalog TSV (optional; set vcf_file OR gwas_file)
+  fasta_file: ???                        # reference genome FASTA (required)
+  target_idx: null                       # track index (int), list of ints, or null for all tracks
+  batch_size: 8                          # variants per forward-pass batch (increase for faster processing, decrease if OOM)
+  max_variants: null                     # cap number of variants (null = all)
+  output_file: variant_effects.tsv       # output filename (written to Hydra run dir)
+  plot_top_n: 10                         # number of top |Δ| variants to plot WT vs ALT
+  mapped_gene_col: MAPPED_GENE           # GWAS column used for gene labels in plots
+  separator: "\t"                        # separator for the GWAS file
+  # Column names — defaults match the GWAS Catalog download format
+  chr_col: CHR_ID
+  pos_col: CHR_POS
+  allele_col: "STRONGEST SNP-RISK ALLELE"
+  # Annotation files for top-hit plots (all optional — set to null to skip)
+  gtf_file: null                         # gene annotations (same as genomic_region.gtf_file)
+  phylop_file: null                      # PhyloP conservation BigWig
+  enhancer_file: null                    # enhancer TSV
+  ccre_file: null                        # cCRE BED (all)
+  ccre_file_immune: null                 # cCRE BED (immune B/T)
+  # Optional: specify custom plot region (subset of sequence window)
+  plot_start: null                       # e.g., 2301000 (if null, uses full sequence window)
+  plot_end: null                         # e.g., 2303000 (if null, uses full sequence window)
+  figsize_width: null                    # figure width in inches (if null, auto-scales based on plot region)
+
+  # --- Multi-track prioritization (only used when target_idx is a list) ---
+  # Per-variant analysis: rank each variant across all specified cell types/tracks
+  per_variant_ranking:
+    enabled: true                        # compute rankings and percentiles
+    output_file: variant_rankings.tsv    # separate file with ranking columns
+    include_percentiles: true            # add percentile_* columns
+    include_binary_flags: true           # add is_top_{k}_{track} boolean columns
+    flag_threshold_k: 100                # top-k threshold for binary flags
+
+  # Per-cell-type analysis: find important variants for each track
+  per_celltype_selection:
+    enabled: true                        # create filtered lists per track
+    output_dir: top_variants_by_track    # subdirectory for per-track files
+    method: adaptive_threshold           # top_k | fixed_threshold | adaptive_threshold | percentile
+
+    # Method-specific parameters
+    top_k: 100                           # used when method=top_k
+    fixed_threshold: 0.1                 # used when method=fixed_threshold (|delta| > threshold)
+    percentile: 95                       # used when method=percentile (top X%)
+
+    # Adaptive threshold configuration (used when method=adaptive_threshold)
+    adaptive_threshold:
+      method: mad                        # mad | iqr | zscore
+      n_mad: 2.0                         # median + n_mad * MAD (for method=mad)
+      n_iqr: 1.5                         # Q3 + n_iqr * IQR (for method=iqr)
+      n_std: 2.0                         # mean + n_std * std (for method=zscore)
+
+    # Additional filters
+    min_effect_size: 0.01                # absolute minimum |delta| regardless of method
+    save_plots: true                     # create distribution plots showing thresholds
+
+# --- Saturation mutagenesis (ISM) ---
+# Evaluates every possible single-nucleotide substitution at every position.
+# Uses tangermeme.saturation_mutagenesis under the hood.
+saturation_mutagenesis:
+  target_idx: 0              # track index to score (int)
+  n_sequences: 5             # number of sequences to run ISM on
+  batch_size: 8              # sequences per forward-pass batch (tangermeme batch_size)
+  save_npy: true             # save raw ISM delta arrays as .npy files
+  save_logo: true            # save sequence logo PNGs coloured by ISM score
+  plot_region: null          # [start_bp, end_bp] to zoom logo (null = uses start/end window)
+  # tangermeme saturation_mutagenesis parameters
+  # Restrict ISM to a sub-window of the sequence (saves significant compute on long inputs).
+  # start/end follow tangermeme conventions: end=-1 means last base included.
+  # Default: 10 bp centred in the sequence. Set both to null to run the full length.
+  start: null                # first position to perturb (null = auto-centre 50 bp window)
+  end: null                  # last position to perturb, inclusive (null = auto-centre 50 bp window)
+  hypothetical: true        # return attributions for all 4 bases at each position (required for informative logos)
+  verbose: true             # show tangermeme progress bar
+  devices: null             # null = auto (all available GPUs), or list e.g. [cuda:0, cuda:1]
 
 save_embeddings: true  # save embeddings tensor (.pt) and metadata TSV
 

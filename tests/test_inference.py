@@ -8,9 +8,15 @@ import torch
 
 from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.inference import (
+    _normalise_chrom,
+    _parse_risk_allele,
     load_sequences_from_tabular,
     run_contributions,
     run_embeddings,
+    run_genomic_region,
+    run_saturation_mutagenesis,
+    run_seqlets,
+    run_variant_effects,
 )
 from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
 
@@ -368,3 +374,1199 @@ class TestRunContributions:
         run_contributions(conv_model, seq_data, cfg, tmp_path)
         assert (tmp_path / "contributions_0.png").exists()
         assert not (tmp_path / "contributions_1.png").exists()
+
+    def test_contributions_tangermeme_backend(self, conv_model, tmp_path: Path):
+        """Test contributions with tangermeme backend (deep_lift_shap)."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 2
+        meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "contributions": {
+                    "backend": "tangermeme",
+                    "target_idx": 0,
+                    "style": "logo",
+                    "n_sequences": 2,
+                    "batch_size": 1,
+                    "n_shuffles": 2,  # Small for speed
+                    "random_state": 42,
+                },
+            }
+        )
+
+        run_contributions(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "contributions_0.png").exists()
+        assert (tmp_path / "contributions_1.png").exists()
+
+    def test_contributions_gradient_backend_explicit(self, conv_model, tmp_path: Path):
+        """Test contributions with explicitly set gradient backend."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "contributions": {
+                    "backend": "gradient",
+                    "method": "integrated_grad",
+                    "target_idx": 0,
+                    "style": "bar",
+                    "n_sequences": 1,
+                    "batch_size": 1,
+                },
+            }
+        )
+
+        run_contributions(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "contributions_0.png").exists()
+
+
+# ---------------------------------------------------------------------------
+# run_seqlets
+# ---------------------------------------------------------------------------
+
+
+class TestRunSeqlets:
+    def test_seqlets_basic(self, conv_model, tmp_path: Path):
+        """Test basic seqlets analysis without motif annotation."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "seqlets": {
+                    "target_idx": 0,
+                    "n_sequences": 1,
+                    "n_shuffles": 2,  # Small for speed
+                    "batch_size": 1,
+                    "random_state": 42,
+                    "motifs_file": None,
+                    "visualize": False,
+                    "plot_top_n": 5,
+                },
+            }
+        )
+
+        run_seqlets(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "seqlets.csv").exists()
+
+    def test_seqlets_with_visualization(self, conv_model, tmp_path: Path):
+        """Test seqlets with visualization enabled."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "seqlets": {
+                    "target_idx": 0,
+                    "n_sequences": 1,
+                    "n_shuffles": 2,
+                    "batch_size": 1,
+                    "random_state": 42,
+                    "motifs_file": None,
+                    "visualize": True,
+                    "plot_top_n": 2,
+                },
+            }
+        )
+
+        run_seqlets(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "seqlets.csv").exists()
+        # Visualization files depend on seqlets being found
+        # (may or may not exist depending on attributions)
+
+    def test_seqlets_csv_contains_target_info(self, conv_model, tmp_path: Path):
+        """seqlets.csv must have target_idx and target_name columns."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "seqlets": {
+                    "target_idx": 1,
+                    "n_sequences": 1,
+                    "n_shuffles": 2,
+                    "batch_size": 1,
+                    "random_state": 42,
+                    "motifs_file": None,
+                    "visualize": False,
+                    "plot_top_n": 5,
+                },
+            }
+        )
+
+        run_seqlets(conv_model, seq_data, cfg, tmp_path)
+        df = pd.read_csv(tmp_path / "seqlets.csv")
+        assert "target_idx" in df.columns
+        assert "target_name" in df.columns
+        if len(df) > 0:
+            assert (df["target_idx"] == 1).all()
+            # conv_model has target_names ["track_0", "track_1", "track_2"]
+            assert (df["target_name"] == "track_1").all()
+
+    def test_seqlets_png_contains_target_name(self, conv_model, tmp_path: Path):
+        """Seqlet PNG filenames must include the target name."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "seqlets": {
+                    "target_idx": 2,
+                    "n_sequences": 1,
+                    "n_shuffles": 2,
+                    "batch_size": 1,
+                    "random_state": 42,
+                    "motifs_file": None,
+                    "visualize": True,
+                    "plot_top_n": 2,
+                },
+            }
+        )
+
+        run_seqlets(conv_model, seq_data, cfg, tmp_path)
+        pngs = list(tmp_path.glob("seqlet_*.png"))
+        for png in pngs:
+            assert "track_2" in png.name, f"Expected 'track_2' in filename: {png.name}"
+
+
+# ---------------------------------------------------------------------------
+# run_genomic_region
+# ---------------------------------------------------------------------------
+
+
+class TestRunGenomicRegion:
+    def test_genomic_region_minimal(self, conv_model, tmp_path: Path):
+        """Test genomic region visualization with minimal config (no annotation files)."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        meta = pd.DataFrame(
+            {
+                "sequence": seqs,
+                "chromosome": ["chr1"],
+                "start": [1000],
+                "end": [1000 + SEQ_LEN],
+            }
+        )
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "model": {"bin_size": 1},
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "genomic_region": {
+                    "n_regions": 1,
+                    "target_idx": 0,
+                    "compute_attributions": False,  # Skip for speed
+                    "n_shuffles": 2,
+                    "random_state": 42,
+                    "chromosome_column": "chromosome",
+                    "start_column": "start",
+                    "end_column": "end",
+                    "fasta_file": None,
+                    "bigwig_file": None,
+                    "gtf_file": None,
+                    "enhancer_file": None,
+                    "phylop_file": None,
+                },
+                "analysis": {
+                    "visualization": {
+                        "output_file": "genomic_region_plot.png",
+                        "dpi": 100,
+                        "figsize_width": 10,
+                        "figsize_per_track": 1.5,
+                        "show_target": True,
+                        "show_prediction": True,
+                        "show_attribution": False,
+                        "show_genes": False,
+                        "show_phylop": False,
+                        "show_enhancers": False,
+                        "gene_track": {
+                            "show_gene_names": True,
+                            "font_size": 8,
+                            "max_gene_name_length": 20,
+                        },
+                        "attribution_track": {
+                            "plot_type": "line",
+                            "color": "purple",
+                        },
+                    }
+                },
+            }
+        )
+
+        # This will call plot_genomic_region internally
+        # We're just testing that it doesn't crash
+        run_genomic_region(conv_model, seq_data, cfg, tmp_path)
+        # Check that the output file was created
+        assert (tmp_path / "genomic_region_plot.png").exists()
+
+    def test_genomic_region_with_attributions(self, conv_model, tmp_path: Path):
+        """Test genomic region visualization with attribution computation."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        meta = pd.DataFrame(
+            {
+                "sequence": seqs,
+                "chromosome": ["chr1"],
+                "start": [1000],
+                "end": [1000 + SEQ_LEN],
+            }
+        )
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "model": {"bin_size": 1},
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "genomic_region": {
+                    "n_regions": 1,
+                    "target_idx": 0,
+                    "compute_attributions": True,
+                    "n_shuffles": 2,  # Small for speed
+                    "random_state": 42,
+                    "chromosome_column": "chromosome",
+                    "start_column": "start",
+                    "end_column": "end",
+                    "fasta_file": None,
+                    "bigwig_file": None,
+                    "gtf_file": None,
+                    "enhancer_file": None,
+                    "phylop_file": None,
+                },
+                "analysis": {
+                    "visualization": {
+                        "output_file": "genomic_region_plot.png",
+                        "dpi": 100,
+                        "figsize_width": 10,
+                        "figsize_per_track": 1.5,
+                        "show_target": True,
+                        "show_prediction": True,
+                        "show_attribution": True,
+                        "show_genes": False,
+                        "show_phylop": False,
+                        "show_enhancers": False,
+                        "gene_track": {
+                            "show_gene_names": True,
+                            "font_size": 8,
+                            "max_gene_name_length": 20,
+                        },
+                        "attribution_track": {
+                            "plot_type": "line",
+                            "color": "purple",
+                        },
+                    }
+                },
+            }
+        )
+
+        run_genomic_region(conv_model, seq_data, cfg, tmp_path)
+        # Function should complete without raising exceptions
+        assert (tmp_path / "genomic_region_plot.png").exists()
+
+    def test_genomic_region_auto_centres_oversized_region(self, conv_model, tmp_path: Path):
+        """Regression: a TSV region larger than input_length should be auto-centred, not error."""
+        from omegaconf import OmegaConf
+
+        # Build a minimal FASTA (256 bp on chr1); pyfaidx indexes on first access.
+        fasta_seq = "ACGT" * 64
+        fasta_path = tmp_path / "test.fa"
+        fasta_path.write_text(f">chr1\n{fasta_seq}\n")
+
+        # Region is SEQ_LEN + 64 bp — larger than model.input_length (SEQ_LEN).
+        seq_data = SequenceData.from_integer_encoded(
+            torch.empty(0, SEQ_LEN, dtype=torch.long),
+            input_length=SEQ_LEN,
+        )
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "model": {"bin_size": 1},
+                "data": {
+                    "file_path": None,
+                    "separator": "\t",
+                    "max_sequences": None,
+                },
+                "genomic_region": {
+                    "n_regions": 1,
+                    "target_idx": 0,
+                    "compute_attributions": False,
+                    "n_shuffles": 2,
+                    "random_state": 42,
+                    "chromosome_column": "chromosome",
+                    "start_column": "start",
+                    "end_column": "end",
+                    "chromosome": "chr1",
+                    "start": 0,
+                    "end": SEQ_LEN + 64,  # oversized by 64
+                    "fasta_file": str(fasta_path),
+                    "bigwig_file": None,
+                    "gtf_file": None,
+                    "enhancer_file": None,
+                    "phylop_file": None,
+                },
+                "analysis": {
+                    "visualization": {
+                        "output_file": "genomic_region_plot.png",
+                        "dpi": 100,
+                        "figsize_width": 10,
+                        "figsize_per_track": 1.5,
+                        "show_target": True,
+                        "show_prediction": True,
+                        "show_attribution": False,
+                        "show_genes": False,
+                        "show_phylop": False,
+                        "show_enhancers": False,
+                        "gene_track": {"show_gene_names": True, "font_size": 8, "max_gene_name_length": 20},
+                        "attribution_track": {"plot_type": "line", "color": "purple"},
+                    }
+                },
+            }
+        )
+
+        # Should not raise — region is auto-centred to SEQ_LEN.
+        run_genomic_region(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "genomic_region_plot.png").exists()
+
+    def test_genomic_region_coordinate_tsv_no_sequence_column(self, conv_model, tmp_path: Path):
+        """Regression: coordinate-only TSV (no sequence column) should be loadable for genomic_region."""
+        import pandas as pd
+        from omegaconf import OmegaConf
+
+        # Build a minimal FASTA.
+        fasta_seq = "ACGT" * (SEQ_LEN // 4) * 4  # enough bp for one region
+        fasta_path = tmp_path / "test.fa"
+        fasta_path.write_text(f">chr1\n{fasta_seq}\n")
+
+        # Coordinate-only TSV — no sequence column (like bcell_region.tsv).
+        coord_tsv = tmp_path / "coords.tsv"
+        pd.DataFrame({"chrom": ["chr1"], "start": [0], "end": [SEQ_LEN], "label": ["test"]}).to_csv(
+            coord_tsv, sep="\t", index=False
+        )
+
+        seq_data = SequenceData.from_integer_encoded(
+            torch.empty(0, SEQ_LEN, dtype=torch.long),
+            input_length=SEQ_LEN,
+        )
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "model": {"bin_size": 1},
+                "data": {
+                    "file_path": str(coord_tsv),
+                    "separator": "\t",
+                    "max_sequences": None,
+                },
+                "genomic_region": {
+                    "n_regions": 1,
+                    "target_idx": 0,
+                    "compute_attributions": False,
+                    "n_shuffles": 2,
+                    "random_state": 42,
+                    "chromosome_column": "chrom",
+                    "start_column": "start",
+                    "end_column": "end",
+                    "chromosome": None,
+                    "start": None,
+                    "end": None,
+                    "fasta_file": str(fasta_path),
+                    "bigwig_file": None,
+                    "gtf_file": None,
+                    "enhancer_file": None,
+                    "phylop_file": None,
+                },
+                "analysis": {
+                    "visualization": {
+                        "output_file": "genomic_region_plot.png",
+                        "dpi": 100,
+                        "figsize_width": 10,
+                        "figsize_per_track": 1.5,
+                        "show_target": True,
+                        "show_prediction": True,
+                        "show_attribution": False,
+                        "show_genes": False,
+                        "show_phylop": False,
+                        "show_enhancers": False,
+                        "gene_track": {"show_gene_names": True, "font_size": 8, "max_gene_name_length": 20},
+                        "attribution_track": {"plot_type": "line", "color": "purple"},
+                    }
+                },
+            }
+        )
+
+        # run_genomic_region should load coordinates from the TSV and complete without error.
+        run_genomic_region(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "genomic_region_plot.png").exists()
+
+
+# ---------------------------------------------------------------------------
+# run_saturation_mutagenesis
+# ---------------------------------------------------------------------------
+
+
+class TestRunSaturationMutagenesis:
+    def _make_cfg(self, **overrides):
+        from omegaconf import OmegaConf
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "saturation_mutagenesis": {
+                    "target_idx": 0,
+                    "n_sequences": 2,
+                    "batch_size": 2,
+                    "save_npy": True,
+                    "save_logo": True,
+                    "plot_region": None,
+                    "start": None,
+                    "end": None,
+                    "hypothetical": False,
+                    "verbose": False,
+                },
+            }
+        )
+        for k, v in overrides.items():
+            OmegaConf.update(cfg, k, v)
+        return cfg
+
+    def test_npy_files_created(self, conv_model, tmp_path):
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 3
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg()
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "saturation_mutagenesis_0.npy").exists()
+        assert (tmp_path / "saturation_mutagenesis_1.npy").exists()
+        # n_sequences=2, so sequence 2 should not be written
+        assert not (tmp_path / "saturation_mutagenesis_2.npy").exists()
+
+    def test_logo_files_created(self, conv_model, tmp_path):
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 2
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg()
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "saturation_mutagenesis_0.png").exists()
+        assert (tmp_path / "saturation_mutagenesis_1.png").exists()
+
+    def test_npy_shape_default_window(self, conv_model, tmp_path):
+        """Default (start=end=None) produces a 50 bp centred window."""
+        import numpy as np
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg(**{"saturation_mutagenesis.n_sequences": 1})
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        arr = np.load(tmp_path / "saturation_mutagenesis_0.npy")
+        expected_window = min(10, SEQ_LEN)
+        assert arr.shape == (expected_window, 4)
+
+    def test_npy_shape_full_sequence(self, conv_model, tmp_path):
+        """Explicit start=0 end=SEQ_LEN covers the full sequence."""
+        import numpy as np
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg(
+            **{
+                "saturation_mutagenesis.n_sequences": 1,
+                "saturation_mutagenesis.start": 0,
+                "saturation_mutagenesis.end": SEQ_LEN,
+            }
+        )
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        arr = np.load(tmp_path / "saturation_mutagenesis_0.npy")
+        assert arr.shape == (SEQ_LEN, 4)
+
+    def test_save_npy_false_skips_npy(self, conv_model, tmp_path):
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg(**{"saturation_mutagenesis.n_sequences": 1, "saturation_mutagenesis.save_npy": False})
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        assert not (tmp_path / "saturation_mutagenesis_0.npy").exists()
+        assert (tmp_path / "saturation_mutagenesis_0.png").exists()
+
+    def test_save_logo_false_skips_png(self, conv_model, tmp_path):
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg(**{"saturation_mutagenesis.n_sequences": 1, "saturation_mutagenesis.save_logo": False})
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "saturation_mutagenesis_0.npy").exists()
+        assert not (tmp_path / "saturation_mutagenesis_0.png").exists()
+
+    def test_npy_values_are_finite(self, conv_model, tmp_path):
+        """Saved .npy must contain finite values (no NaN/Inf)."""
+        import numpy as np
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg(**{"saturation_mutagenesis.n_sequences": 1})
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        arr = np.load(tmp_path / "saturation_mutagenesis_0.npy")
+        assert np.isfinite(arr).all(), "ISM scores contain NaN or Inf"
+
+    def test_n_sequences_cap(self, conv_model, tmp_path):
+        """n_sequences caps even when seq_data has more sequences."""
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 5
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg(**{"saturation_mutagenesis.n_sequences": 2})
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "saturation_mutagenesis_1.npy").exists()
+        assert not (tmp_path / "saturation_mutagenesis_2.npy").exists()
+
+    def test_plot_region_subsets_logo(self, conv_model, tmp_path):
+        """plot_region should not crash and still produce a PNG."""
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=conv_model)
+        cfg = self._make_cfg(
+            **{
+                "saturation_mutagenesis.n_sequences": 1,
+                "saturation_mutagenesis.plot_region": [0, SEQ_LEN // 2],
+            }
+        )
+        run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "saturation_mutagenesis_0.png").exists()
+
+
+# ---------------------------------------------------------------------------
+# _parse_risk_allele / _normalise_chrom unit tests
+# ---------------------------------------------------------------------------
+
+
+class TestParseRiskAllele:
+    def test_standard_snp(self):
+        assert _parse_risk_allele("rs805297-A") == "A"
+
+    def test_lowercase_allele_is_uppercased(self):
+        assert _parse_risk_allele("rs123-g") == "G"
+
+    def test_ambiguous_question_mark(self):
+        assert _parse_risk_allele("rs123-?") is None
+
+    def test_nr_value(self):
+        assert _parse_risk_allele("rs123-NR") is None
+
+    def test_non_acgt_characters(self):
+        assert _parse_risk_allele("rs123-X") is None
+
+    def test_missing_dash(self):
+        assert _parse_risk_allele("rs123") is None
+
+    def test_non_string(self):
+        assert _parse_risk_allele(None) is None
+
+    def test_multi_base_indel(self):
+        # Multi-base allele is valid to parse; caller decides whether to skip
+        assert _parse_risk_allele("rs123-ACG") == "ACG"
+
+
+class TestNormaliseChrom:
+    def test_exact_match(self):
+        assert _normalise_chrom("chr1", {"chr1", "chr2"}) == "chr1"
+
+    def test_adds_chr_prefix(self):
+        assert _normalise_chrom("1", {"chr1", "chr2"}) == "chr1"
+
+    def test_strips_chr_prefix(self):
+        assert _normalise_chrom("chr1", {"1", "2"}) == "1"
+
+    def test_no_match_returns_none(self):
+        assert _normalise_chrom("chrX", {"chr1"}) is None
+
+    def test_case_insensitive_prefix_strip(self):
+        # 'CHR1' should strip to '1' and hit '1' in the set
+        assert _normalise_chrom("CHR1", {"1"}) == "1"
+
+
+# ---------------------------------------------------------------------------
+# run_variant_effects
+# ---------------------------------------------------------------------------
+
+
+def _write_fasta(path: Path, seqs: dict) -> None:
+    """Write a minimal FASTA file (60-char wrapped lines)."""
+    with open(path, "w") as fh:
+        for name, seq in seqs.items():
+            fh.write(f">{name}\n")
+            for i in range(0, len(seq), 60):
+                fh.write(seq[i : i + 60] + "\n")
+
+
+def _make_gwas_df(**extra_rows) -> pd.DataFrame:
+    """Return a minimal GWAS Catalog-shaped DataFrame."""
+    base = {
+        "CHR_ID": ["1"],
+        "CHR_POS": [100],
+        "STRONGEST SNP-RISK ALLELE": ["rs1-C"],
+        "SNPS": ["rs1"],
+        "DISEASE/TRAIT": ["test_trait"],
+    }
+    base.update(extra_rows)
+    return pd.DataFrame(base)
+
+
+class TestRunVariantEffects:
+    """Tests for the variant_effects inference task."""
+
+    # Chromosome: 200 bp of repeating ACGT
+    CHROM_SEQ = "ACGT" * 50  # 200 bp; position 100 (1-based) → index 99, base = G
+
+    @pytest.fixture()
+    def fasta_path(self, tmp_path: Path) -> Path:
+        fa = tmp_path / "test.fa"
+        _write_fasta(fa, {"chr1": self.CHROM_SEQ})
+        return fa
+
+    @pytest.fixture()
+    def gwas_tsv(self, tmp_path: Path) -> Path:
+        df = _make_gwas_df()
+        path = tmp_path / "gwas.tsv"
+        df.to_csv(path, sep="\t", index=False)
+        return path
+
+    def _make_cfg(self, tmp_path, fasta_path, gwas_path, **overrides):
+        from omegaconf import OmegaConf
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "model": {"bin_size": 1},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "variant_effects": {
+                    "gwas_file": str(gwas_path),
+                    "fasta_file": str(fasta_path),
+                    "target_idx": 0,
+                    "batch_size": 8,
+                    "max_variants": None,
+                    "output_file": "variant_effects.tsv",
+                    "plot_top_n": 2,
+                    "mapped_gene_col": "MAPPED_GENE",
+                    "separator": "\t",
+                    "chr_col": "CHR_ID",
+                    "pos_col": "CHR_POS",
+                    "allele_col": "STRONGEST SNP-RISK ALLELE",
+                },
+            }
+        )
+        for k, v in overrides.items():
+            OmegaConf.update(cfg, k, v)
+        return cfg
+
+    def test_basic_output_file_created(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
+        run_variant_effects(conv_model, cfg, tmp_path)
+        assert (tmp_path / "variant_effects.tsv").exists()
+
+    def test_histogram_is_created(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
+        run_variant_effects(conv_model, cfg, tmp_path)
+        pngs = list(tmp_path.glob("variant_effects_histogram_*.png"))
+        assert len(pngs) >= 1
+
+    def test_top_hit_plot_is_created(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
+        run_variant_effects(conv_model, cfg, tmp_path)
+        pngs = list(tmp_path.glob("variant_effects_top1_*.png"))
+        assert len(pngs) >= 1
+
+    def test_output_has_delta_column(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
+        run_variant_effects(conv_model, cfg, tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        assert "delta_track_0" in df.columns
+        assert len(df) == 1
+
+    def test_ref_base_and_alt_allele_columns(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        """Output must contain ref_base and alt_allele columns derived from the FASTA."""
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
+        run_variant_effects(conv_model, cfg, tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        assert "ref_base" in df.columns
+        assert "alt_allele" in df.columns
+        assert df["alt_allele"].iloc[0] == "C"
+
+    def test_identity_mutation_gives_zero_delta(self, conv_model, tmp_path, fasta_path, tmp_path_factory):
+        """When the risk allele equals the reference base, delta must be 0."""
+
+        # Position 100 (1-based) in CHROM_SEQ = "ACGT" * 50 → index 99 → 99 % 4 = 3 → base T
+        # Use T as the risk allele → identity mutation → ALT == WT → delta == 0
+        gwas_path = tmp_path / "gwas_identity.tsv"
+        _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-T"]}).to_csv(gwas_path, sep="\t", index=False)
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        assert abs(df["delta_track_0"].iloc[0]) < 1e-6
+
+    def test_skips_indel_allele(self, conv_model, tmp_path, fasta_path):
+        """Multi-base alleles (indels) should be skipped; output file absent or empty."""
+        gwas_path = tmp_path / "gwas_indel.tsv"
+        _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-ACG"]}).to_csv(gwas_path, sep="\t", index=False)
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
+        assert not (tmp_path / "variant_effects.tsv").exists()
+
+    def test_skips_ambiguous_allele(self, conv_model, tmp_path, fasta_path):
+        """Alleles encoded as '?' must be skipped."""
+        gwas_path = tmp_path / "gwas_ambig.tsv"
+        _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-?"]}).to_csv(gwas_path, sep="\t", index=False)
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
+        assert not (tmp_path / "variant_effects.tsv").exists()
+
+    def test_chr_prefix_normalisation(self, conv_model, tmp_path, fasta_path):
+        """CHR_ID without 'chr' prefix should still match a FASTA key with prefix."""
+        gwas_path = tmp_path / "gwas_chr.tsv"
+        # Default fixture already uses '1' as CHR_ID, FASTA has 'chr1'
+        _make_gwas_df().to_csv(gwas_path, sep="\t", index=False)
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
+        run_variant_effects(conv_model, cfg, tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        assert len(df) == 1
+
+    def test_multiple_target_indices(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        """Requesting multiple target tracks produces one delta column per track."""
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv, **{"variant_effects.target_idx": [0, 1]})
+        run_variant_effects(conv_model, cfg, tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        assert "delta_track_0" in df.columns
+        assert "delta_track_1" in df.columns
+
+    def test_passthrough_of_gwas_columns(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        """All original GWAS columns plus target_idx and target_name must be present in the output."""
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
+        run_variant_effects(conv_model, cfg, tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        for col in ["CHR_ID", "CHR_POS", "SNPS", "DISEASE/TRAIT", "target_idx", "target_name"]:
+            assert col in df.columns
+        assert df["target_name"].iloc[0] == "track_0"
+        assert int(df["target_idx"].iloc[0]) == 0
+
+    def test_max_variants_cap(self, conv_model, tmp_path, fasta_path):
+        """max_variants should cap how many rows are processed."""
+        gwas_path = tmp_path / "gwas_multi.tsv"
+        # 5 variants at positions 20, 40, 60, 80, 100 — all SNPs
+        df = pd.DataFrame(
+            {
+                "CHR_ID": ["1"] * 5,
+                "CHR_POS": [20, 40, 60, 80, 100],
+                "STRONGEST SNP-RISK ALLELE": ["rs1-C", "rs2-A", "rs3-T", "rs4-G", "rs5-C"],
+                "SNPS": [f"rs{i}" for i in range(1, 6)],
+                "DISEASE/TRAIT": ["trait"] * 5,
+            }
+        )
+        df.to_csv(gwas_path, sep="\t", index=False)
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_path, **{"variant_effects.max_variants": 3})
+        run_variant_effects(conv_model, cfg, tmp_path)
+        out_df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        assert len(out_df) <= 3
+
+    def test_missing_required_column_raises(self, conv_model, tmp_path, fasta_path):
+        """A ValueError is raised when a required column is absent from the GWAS file."""
+        gwas_path = tmp_path / "gwas_bad.tsv"
+        pd.DataFrame({"CHR_ID": ["1"], "CHR_POS": [100]}).to_csv(gwas_path, sep="\t", index=False)
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
+        with pytest.raises(ValueError, match="STRONGEST SNP-RISK ALLELE"):
+            run_variant_effects(conv_model, cfg, tmp_path)
+
+    def test_prioritization_files_created_multi_track(self, conv_model, tmp_path, fasta_path):
+        """When multiple tracks are specified, prioritization files should be created."""
+        gwas_path = tmp_path / "gwas_multi.tsv"
+        df = pd.DataFrame(
+            {
+                "CHR_ID": ["1"] * 5,
+                "CHR_POS": [20, 40, 60, 80, 100],
+                "STRONGEST SNP-RISK ALLELE": ["rs1-C", "rs2-A", "rs3-T", "rs4-G", "rs5-C"],
+                "SNPS": [f"rs{i}" for i in range(1, 6)],
+                "DISEASE/TRAIT": ["trait"] * 5,
+            }
+        )
+        df.to_csv(gwas_path, sep="\t", index=False)
+        cfg = self._make_cfg(
+            tmp_path,
+            fasta_path,
+            gwas_path,
+            **{
+                "variant_effects.target_idx": [0, 1],
+                "variant_effects.per_variant_ranking.enabled": True,
+                "variant_effects.per_celltype_selection.enabled": True,
+                "variant_effects.per_celltype_selection.method": "top_k",
+                "variant_effects.per_celltype_selection.top_k": 3,
+                "variant_effects.per_celltype_selection.save_plots": False,
+            },
+        )
+        run_variant_effects(conv_model, cfg, tmp_path)
+
+        # Check main output exists
+        assert (tmp_path / "variant_effects.tsv").exists()
+
+        # Check ranking file exists
+        assert (tmp_path / "variant_rankings.tsv").exists()
+        rankings_df = pd.read_csv(tmp_path / "variant_rankings.tsv", sep="\t")
+        assert "rank_track_0" in rankings_df.columns
+        assert "rank_track_1" in rankings_df.columns
+        assert "percentile_track_0" in rankings_df.columns
+        assert "n_tracks_significant" in rankings_df.columns
+
+        # Check per-track files exist
+        track_dir = tmp_path / "top_variants_by_track"
+        assert track_dir.exists()
+        assert (track_dir / "track_0_top_variants.tsv").exists()
+        assert (track_dir / "track_1_top_variants.tsv").exists()
+
+        # Check per-track files have expected columns
+        track0_df = pd.read_csv(track_dir / "track_0_top_variants.tsv", sep="\t")
+        assert "abs_delta" in track0_df.columns
+        assert "threshold_used" in track0_df.columns
+        assert "delta_percentile" in track0_df.columns
+
+    def test_prioritization_disabled_single_track(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        """Prioritization files should NOT be created when only one track is used."""
+        cfg = self._make_cfg(
+            tmp_path,
+            fasta_path,
+            gwas_tsv,
+            **{
+                "variant_effects.target_idx": 0,
+                "variant_effects.per_variant_ranking.enabled": True,
+                "variant_effects.per_celltype_selection.enabled": True,
+            },
+        )
+        run_variant_effects(conv_model, cfg, tmp_path)
+
+        # Main file should exist
+        assert (tmp_path / "variant_effects.tsv").exists()
+
+        # Prioritization files should NOT exist (single track)
+        assert not (tmp_path / "variant_rankings.tsv").exists()
+        assert not (tmp_path / "top_variants_by_track").exists()
+
+
+# ---------------------------------------------------------------------------
+# Prioritization helper functions
+# ---------------------------------------------------------------------------
+
+
+class TestComputeVariantRankings:
+    """Tests for _compute_variant_rankings helper function."""
+
+    def test_basic_ranking(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _compute_variant_rankings
+
+        df = pd.DataFrame(
+            {
+                "SNP": ["rs1", "rs2", "rs3"],
+                "delta_K562": [0.5, 0.1, 0.3],
+                "delta_HepG2": [0.2, 0.8, 0.1],
+            }
+        )
+        cfg = OmegaConf.create(
+            {
+                "include_percentiles": True,
+                "include_binary_flags": True,
+                "flag_threshold_k": 2,
+            }
+        )
+        result = _compute_variant_rankings(df, ["K562", "HepG2"], cfg)
+
+        # Check ranking columns
+        assert "rank_K562" in result.columns
+        assert "rank_HepG2" in result.columns
+        assert result.loc[0, "rank_K562"] == 1  # rs1 has largest |delta| for K562
+        assert result.loc[1, "rank_HepG2"] == 1  # rs2 has largest |delta| for HepG2
+
+        # Check percentile columns
+        assert "percentile_K562" in result.columns
+        assert "percentile_HepG2" in result.columns
+
+        # Check binary flags
+        assert "is_top2_K562" in result.columns
+        assert result.loc[0, "is_top2_K562"]  # rank 1 <= 2
+
+        # Check n_tracks_significant
+        assert "n_tracks_significant" in result.columns
+
+    def test_ranking_uses_absolute_values(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _compute_variant_rankings
+
+        df = pd.DataFrame(
+            {
+                "SNP": ["rs1", "rs2"],
+                "delta_track": [-0.9, 0.3],  # Negative delta should rank first
+            }
+        )
+        cfg = OmegaConf.create({"include_percentiles": False, "include_binary_flags": False})
+        result = _compute_variant_rankings(df, ["track"], cfg)
+
+        assert result.loc[0, "rank_track"] == 1  # |-0.9| > |0.3|
+        assert result.loc[1, "rank_track"] == 2
+
+
+class TestSelectTopVariantsForTrack:
+    """Tests for _select_top_variants_for_track helper function."""
+
+    def test_top_k_method(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame(
+            {
+                "SNP": ["rs1", "rs2", "rs3", "rs4", "rs5"],
+                "delta_track": [0.9, 0.3, 0.7, 0.1, 0.5],
+            }
+        )
+        cfg = OmegaConf.create({"method": "top_k", "top_k": 3, "min_effect_size": 0.0})
+        result, threshold = _select_top_variants_for_track(df, "track", cfg)
+
+        assert len(result) == 3
+        assert threshold == 0.5  # 3rd largest value
+        assert result.iloc[0]["SNP"] == "rs1"  # Sorted by abs_delta descending
+
+    def test_fixed_threshold_method(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame(
+            {
+                "SNP": ["rs1", "rs2", "rs3"],
+                "delta_track": [0.9, 0.05, 0.3],
+            }
+        )
+        cfg = OmegaConf.create({"method": "fixed_threshold", "fixed_threshold": 0.2, "min_effect_size": 0.0})
+        result, threshold = _select_top_variants_for_track(df, "track", cfg)
+
+        assert len(result) == 2  # Only rs1 and rs3 have |delta| >= 0.2
+        assert threshold == 0.2
+
+    def test_percentile_method(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame({"SNP": [f"rs{i}" for i in range(100)], "delta_track": [i / 100.0 for i in range(100)]})
+        cfg = OmegaConf.create({"method": "percentile", "percentile": 90, "min_effect_size": 0.0})
+        result, threshold = _select_top_variants_for_track(df, "track", cfg)
+
+        assert len(result) == 10  # Top 10%
+
+    def test_adaptive_threshold_mad(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame(
+            {"SNP": [f"rs{i}" for i in range(10)], "delta_track": [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.9, 1.0]}
+        )
+        cfg = OmegaConf.create(
+            {
+                "method": "adaptive_threshold",
+                "adaptive_threshold": {"method": "mad", "n_mad": 2.0},
+                "min_effect_size": 0.0,
+            }
+        )
+        result, threshold = _select_top_variants_for_track(df, "track", cfg)
+
+        # Median is 0.1, MAD is small, so threshold should be low
+        # Only the outliers (0.9, 1.0) should be selected
+        assert len(result) >= 2
+
+    def test_adaptive_threshold_iqr(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame({"SNP": [f"rs{i}" for i in range(10)], "delta_track": [i / 10.0 for i in range(10)]})
+        cfg = OmegaConf.create(
+            {
+                "method": "adaptive_threshold",
+                "adaptive_threshold": {"method": "iqr", "n_iqr": 1.5},
+                "min_effect_size": 0.0,
+            }
+        )
+        result, threshold = _select_top_variants_for_track(df, "track", cfg)
+
+        # Should select outliers beyond Q3 + 1.5*IQR
+        assert isinstance(threshold, float)
+
+    def test_adaptive_threshold_zscore(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame({"SNP": [f"rs{i}" for i in range(10)], "delta_track": [i / 10.0 for i in range(10)]})
+        cfg = OmegaConf.create(
+            {
+                "method": "adaptive_threshold",
+                "adaptive_threshold": {"method": "zscore", "n_std": 1.0},
+                "min_effect_size": 0.0,
+            }
+        )
+        result, threshold = _select_top_variants_for_track(df, "track", cfg)
+
+        # Should select values beyond mean + 1*std
+        assert len(result) < len(df)
+
+    def test_min_effect_size_filter(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame(
+            {
+                "SNP": ["rs1", "rs2", "rs3"],
+                "delta_track": [0.05, 0.03, 0.01],
+            }
+        )
+        cfg = OmegaConf.create({"method": "top_k", "top_k": 10, "min_effect_size": 0.02})
+        result, _ = _select_top_variants_for_track(df, "track", cfg)
+
+        # Only rs1 and rs2 meet the minimum effect size
+        assert len(result) == 2
+
+    def test_output_columns(self):
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _select_top_variants_for_track
+
+        df = pd.DataFrame({"SNP": ["rs1", "rs2"], "delta_track": [0.9, 0.3]})
+        cfg = OmegaConf.create({"method": "top_k", "top_k": 2, "min_effect_size": 0.0})
+        result, _ = _select_top_variants_for_track(df, "track", cfg)
+
+        # Check expected output columns
+        assert "abs_delta" in result.columns
+        assert "threshold_used" in result.columns
+        assert "delta_percentile" in result.columns
+        assert result["abs_delta"].iloc[0] >= result["abs_delta"].iloc[1]  # Sorted descending
+
+
+# ---------------------------------------------------------------------------
+# run_marginalization_analysis — regression tests
+# ---------------------------------------------------------------------------
+
+
+class TestRunMarginalizationAnalysis:
+    """Regression tests for the marginalization task."""
+
+    def _make_seq_data(self, seq_len: int, padding_frac: float = 0.0) -> SequenceData:
+        """Build a SequenceData where a fraction of each sequence is padding."""
+        from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
+
+        seqs = ["ACGT" * (seq_len // 4) + "A" * (seq_len % 4)]
+        seq_data = SequenceData(seqs, input_length=seq_len)
+
+        if padding_frac > 0:
+            n_pad = int(seq_len * padding_frac)
+            seq_data._integer_encoded[:, -n_pad:] = PADDING_INDEX  # type: ignore[attr-defined]
+
+        return seq_data
+
+    def test_padded_sequences_do_not_raise(self, tmp_path: Path):
+        """Regression: padded sequences must not cause OHE validation error in tangermeme."""
+        from enhancerdesigner.interpretation.marginalization_analysis import run_marginalization_analysis
+        from tests.interpretation.conftest import ConvScalarModel
+
+        model = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS)
+        model.eval()
+
+        # Half of each sequence is padding — almost all positions are 0.25 in one-hot.
+        seq_data = self._make_seq_data(SEQ_LEN, padding_frac=0.5)
+
+        results = run_marginalization_analysis(
+            model=model,
+            seq_data=seq_data,
+            motifs=["GATAA"],
+            device="cpu",
+            batch_size=2,
+            output_dir=tmp_path,
+        )
+        assert "GATAA" in results
+
+    def test_iupac_n_motif_does_not_raise(self, tmp_path: Path):
+        """Regression: motifs containing N (IUPAC wildcard) should be accepted, not error."""
+        from enhancerdesigner.interpretation.marginalization_analysis import run_marginalization_analysis
+        from tests.interpretation.conftest import ConvScalarModel
+
+        model = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS)
+        model.eval()
+
+        seq_data = self._make_seq_data(SEQ_LEN)
+
+        results = run_marginalization_analysis(
+            model=model,
+            seq_data=seq_data,
+            motifs=["CANNTG"],
+            device="cpu",
+            batch_size=2,
+            output_dir=tmp_path,
+        )
+        assert "CANNTG" in results

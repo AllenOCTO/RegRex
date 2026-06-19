@@ -1,3 +1,9 @@
+*.png
+prediction_visualizations/
+interpretability_plots/
+run_inference_tests*.sh
+test_seqs.tsv
+
 # vscode settings
 .vscode/
 

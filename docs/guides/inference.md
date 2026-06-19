@@ -6,7 +6,7 @@
         model=enformer_pretrained \
         data.file_path=/path/to/sequences.tsv \
         data.sequence_column=sequence \
-        tasks=[embeddings] \
+        task=embeddings \
         name=inference_run
     ```
 
@@ -34,42 +34,101 @@ multi-genome / metadata patterns.
 
 Use the dedicated inference entry point (`conf/config_inference.yaml`) when your sequences are in TSV/CSV files.
 
-### Minimal run
+Exactly **one task** is allowed per invocation — this avoids config collisions and makes
+runs easier to reproduce. Outputs are written to `hydraruns/<name>/<date>/<time>/`.
+
+### Embeddings
 
 ```bash
 uv run python enhancerdesigner/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    data.sequence_column=sequence \
-    tasks=[embeddings] \
-    name=inference_embeddings
+    task=embeddings
 ```
 
-### Run contribution scores
+### Contribution scores
 
 ```bash
 uv run python enhancerdesigner/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    data.sequence_column=sequence \
-    tasks=[contributions] \
+    task=contributions \
     contributions.method=saliency_map \
-    contributions.n_sequences=10 \
-    name=inference_contributions
+    contributions.n_sequences=10
 ```
 
-### Run both tasks in one pass
+### Seqlet discovery (motif patterns)
 
 ```bash
 uv run python enhancerdesigner/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    data.sequence_column=sequence \
-    tasks=[embeddings,contributions] \
-    name=inference_all
+    task=seqlets \
+    seqlets.n_sequences=5
 ```
 
-Outputs are written to `hydraruns/<name>/<date>/<time>/`.
+### Saturation mutagenesis (ISM)
+
+By default runs on a 10 bp centred window. Use `start`/`end` to target a specific region.
+
+```bash
+# Default 10 bp centre window (fast smoke test)
+uv run python enhancerdesigner/inference.py \
+    model=enformer_pretrained \
+    data.file_path=/path/to/sequences.tsv \
+    task=saturation_mutagenesis
+
+# Specific 200 bp region of interest
+uv run python enhancerdesigner/inference.py \
+    model=enformer_pretrained \
+    data.file_path=/path/to/sequences.tsv \
+    task=saturation_mutagenesis \
+    saturation_mutagenesis.start=98304 \
+    saturation_mutagenesis.end=98504 \
+    saturation_mutagenesis.batch_size=64
+```
+
+Outputs per sequence: `saturation_mutagenesis_{i}.npy` (shape `(L_window, 4)`) and
+`saturation_mutagenesis_{i}.png` (sequence logo).
+
+Multi-GPU parallelism is automatic when multiple CUDA devices are visible.
+Pin specific devices with `saturation_mutagenesis.devices=[cuda:0,cuda:1]`.
+
+### Variant effects (SAD)
+
+```bash
+# From a GWAS Catalog TSV
+uv run python enhancerdesigner/inference.py \
+    model=enformer_pretrained \
+    task=variant_effects \
+    variant_effects.gwas_file=/path/to/gwas.tsv \
+    variant_effects.fasta_file=/path/to/hg38.fa
+
+# From a VCF/BCF
+uv run python enhancerdesigner/inference.py \
+    model=enformer_pretrained \
+    task=variant_effects \
+    variant_effects.vcf_file=/path/to/variants.vcf \
+    variant_effects.fasta_file=/path/to/hg38.fa
+```
+
+### Genomic region visualization
+
+```bash
+uv run python enhancerdesigner/inference.py \
+    model=enformer_pretrained \
+    data.file_path=/path/to/regions.tsv \
+    task=genomic_region
+```
+
+### Motif marginalization
+
+```bash
+uv run python enhancerdesigner/inference.py \
+    model=enformer_pretrained \
+    data.file_path=/path/to/sequences.tsv \
+    task=marginalization
+```
 
 ## Python API workflow
 

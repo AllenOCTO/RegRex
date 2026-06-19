@@ -113,6 +113,12 @@ class BorzoiWrapper(BaseModel):
 
             x = indices_to_onehot(x)  # (B, L) -> (B, L, 4)
 
+        # Handle channels-first one-hot input (e.g. from tangermeme attribution)
+        # tangermeme outputs one-hot in (B, 4, L) format, but Borzoi expects (B, L, 4).
+        elif x.dim() == 3 and x.shape[1] == 4 and x.shape[2] != 4:
+            # (B, 4, L) channels-first (e.g. from tangermeme) -> (B, L, 4) channels-last
+            x = x.permute(0, 2, 1)
+
         # Validate input size
         if x.dim() == 3 and x.size(1) != self._input_length:
             msg = (

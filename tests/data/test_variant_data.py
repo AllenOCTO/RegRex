@@ -1,0 +1,448 @@
+"""Unit tests for VariantData class and factory methods."""
+
+import textwrap
+from pathlib import Path
+
+import pandas as pd
+import pytest
+import torch
+
+from enhancerdesigner.data.base import BaseSequenceData
+from enhancerdesigner.data.variant_data import VariantData
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+INPUT_LENGTH = 100
+CHROM_SEQ = "ACGT" * 500  # 2000 bp; pos 100 (1-based) → index 99 → 99 % 4 = 3 → "T"
+
+
+def _write_fasta(path: Path, seqs: dict[str, str]) -> None:
+    with open(path, "w") as fh:
+        for name, seq in seqs.items():
+            fh.write(f">{name}\n")
+            for i in range(0, len(seq), 60):
+                fh.write(seq[i : i + 60] + "\n")
+
+
+def _write_vcf(path: Path, records: list[str]) -> None:
+    header = textwrap.dedent(
+        """\
+        ##fileformat=VCFv4.1
+        ##FILTER=<ID=PASS,Description="All filters passed">
+        #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO
+        """
+    )
+    with open(path, "w") as fh:
+        fh.write(header)
+        for rec in records:
+            fh.write(rec + "\n")
+
+
+@pytest.fixture()
+def fasta_path(tmp_path: Path) -> Path:
+    fa = tmp_path / "ref.fa"
+    _write_fasta(fa, {"chr1": CHROM_SEQ, "chr2": CHROM_SEQ})
+    return fa
+
+
+@pytest.fixture()
+def vcf_path(tmp_path: Path) -> Path:
+    path = tmp_path / "variants.vcf"
+    # SNP at pos 100 (chr1:100, ref=T, alt=A), indel, symbolic allele
+    _write_vcf(
+        path,
+        [
+            "chr1\t100\trs1\tT\tA\t.\tPASS\t.",  # valid SNP
+            "chr1\t200\trs2\tAC\tA\t.\tPASS\t.",  # indel — skip
+            "chr1\t300\trs3\tG\t<NON_REF>\t.\tPASS\t.",  # symbolic — skip
+            "chr1\t400\trs4\tC\tG\t.\tPASS\t.",  # second valid SNP
+        ],
+    )
+    return path
+
+
+@pytest.fixture()
+def gwas_tsv(tmp_path: Path) -> Path:
+    path = tmp_path / "gwas.tsv"
+    df = pd.DataFrame(
+        {
+            "CHR_ID": ["1", "1", "1"],
+            "CHR_POS": [100, 200, 300],
+            "STRONGEST SNP-RISK ALLELE": ["rs1-A", "rs2-AT", "rs3-?"],
+            "SNPS": ["rs1", "rs2", "rs3"],
+            "DISEASE/TRAIT": ["trait_a", "trait_b", "trait_c"],
+        }
+    )
+    df.to_csv(path, sep="\t", index=False)
+    return path
+
+
+# ---------------------------------------------------------------------------
+# Constructor
+# ---------------------------------------------------------------------------
+
+
+class TestVariantDataConstructor:
+    def test_valid_construction(self):
+        wt = torch.zeros((3, INPUT_LENGTH), dtype=torch.int64)
+        alt = torch.ones((3, INPUT_LENGTH), dtype=torch.int64)
+        meta = pd.DataFrame({"chrom": ["chr1"] * 3, "pos": [100, 200, 300]})
+        vd = VariantData(wt, alt, meta)
+        assert len(vd) == 3
+
+    def test_shape_mismatch_raises(self):
+        wt = torch.zeros((3, INPUT_LENGTH), dtype=torch.int64)
+        alt = torch.zeros((3, INPUT_LENGTH + 1), dtype=torch.int64)
+        with pytest.raises(ValueError, match="shape"):
+            VariantData(wt, alt, pd.DataFrame({"a": [1, 2, 3]}))
+
+    def test_length_mismatch_raises(self):
+        wt = torch.zeros((3, INPUT_LENGTH), dtype=torch.int64)
+        alt = torch.zeros((3, INPUT_LENGTH), dtype=torch.int64)
+        with pytest.raises(ValueError, match="rows"):
+            VariantData(wt, alt, pd.DataFrame({"a": [1, 2]}))
+
+    def test_empty_construction(self):
+        empty = torch.empty((0, INPUT_LENGTH), dtype=torch.int64)
+        vd = VariantData(empty, empty, pd.DataFrame())
+        assert len(vd) == 0
+
+    def test_properties(self):
+        wt = torch.zeros((2, INPUT_LENGTH), dtype=torch.int64)
+        alt = torch.ones((2, INPUT_LENGTH), dtype=torch.int64)
+        meta = pd.DataFrame({"chrom": ["chr1", "chr1"], "pos": [10, 20]})
+        vd = VariantData(wt, alt, meta)
+        torch.testing.assert_close(vd.wt_sequences, wt)
+        torch.testing.assert_close(vd.alt_sequences, alt)
+        assert len(vd.metadata_df) == 2
+
+
+# ---------------------------------------------------------------------------
+# iter_batches
+# ---------------------------------------------------------------------------
+
+
+class TestIterBatches:
+    def _make_vd(self, n: int) -> VariantData:
+        wt = torch.zeros((n, INPUT_LENGTH), dtype=torch.int64)
+        alt = torch.ones((n, INPUT_LENGTH), dtype=torch.int64)
+        meta = pd.DataFrame({"idx": range(n)})
+        return VariantData(wt, alt, meta)
+
+    def test_single_batch(self):
+        vd = self._make_vd(5)
+        batches = list(vd.iter_batches(batch_size=10))
+        assert len(batches) == 1
+        wt_b, alt_b, meta_b = batches[0]
+        assert wt_b.shape == (5, INPUT_LENGTH)
+        assert len(meta_b) == 5
+
+    def test_multiple_batches(self):
+        vd = self._make_vd(7)
+        batches = list(vd.iter_batches(batch_size=3))
+        assert len(batches) == 3
+        sizes = [len(b[2]) for b in batches]
+        assert sizes == [3, 3, 1]
+
+    def test_exact_batch_boundary(self):
+        vd = self._make_vd(6)
+        batches = list(vd.iter_batches(batch_size=3))
+        assert len(batches) == 2
+        assert all(len(b[2]) == 3 for b in batches)
+
+    def test_batch_dtypes(self):
+        vd = self._make_vd(2)
+        wt_b, alt_b, meta_b = next(vd.iter_batches(2))
+        assert wt_b.dtype == torch.int64
+        assert alt_b.dtype == torch.int64
+        assert isinstance(meta_b, pd.DataFrame)
+
+    def test_empty_variant_data(self):
+        empty = torch.empty((0, INPUT_LENGTH), dtype=torch.int64)
+        vd = VariantData(empty, empty, pd.DataFrame())
+        assert list(vd.iter_batches(4)) == []
+
+
+# ---------------------------------------------------------------------------
+# from_vcf
+# ---------------------------------------------------------------------------
+
+
+class TestFromVcf:
+    def test_loads_snps_skips_indels(self, vcf_path, fasta_path):
+        vd = VariantData.from_vcf(vcf_path, fasta_path, INPUT_LENGTH)
+        # VCF has 2 valid SNPs (rs1 at 100, rs4 at 400), 1 indel, 1 symbolic
+        assert len(vd) == 2
+
+    def test_sequence_shape(self, vcf_path, fasta_path):
+        vd = VariantData.from_vcf(vcf_path, fasta_path, INPUT_LENGTH)
+        assert vd.wt_sequences.shape == (2, INPUT_LENGTH)
+        assert vd.alt_sequences.shape == (2, INPUT_LENGTH)
+
+    def test_wt_alt_differ_at_variant_position(self, tmp_path, fasta_path):
+        vcf = tmp_path / "snp.vcf"
+        _write_vcf(vcf, ["chr1\t100\trs1\tT\tA\t.\tPASS\t."])
+        vd = VariantData.from_vcf(vcf, fasta_path, INPUT_LENGTH)
+
+        assert len(vd) == 1
+        wt = vd.wt_sequences[0]
+        alt = vd.alt_sequences[0]
+        # WT and ALT should differ at exactly the variant position in the window
+        diffs = (wt != alt).nonzero(as_tuple=True)[0]
+        assert len(diffs) == 1
+
+    def test_metadata_has_chrom_pos_columns(self, vcf_path, fasta_path):
+        vd = VariantData.from_vcf(vcf_path, fasta_path, INPUT_LENGTH)
+        assert "chrom" in vd.metadata_df.columns
+        assert "pos" in vd.metadata_df.columns
+        assert "ref" in vd.metadata_df.columns
+        assert "alt" in vd.metadata_df.columns
+
+    def test_metadata_positions_correct(self, vcf_path, fasta_path):
+        vd = VariantData.from_vcf(vcf_path, fasta_path, INPUT_LENGTH)
+        positions = set(vd.metadata_df["pos"].tolist())
+        assert positions == {100, 400}
+
+    def test_max_variants_cap(self, vcf_path, fasta_path):
+        vd = VariantData.from_vcf(vcf_path, fasta_path, INPUT_LENGTH, max_variants=1)
+        assert len(vd) == 1
+
+    def test_empty_vcf_returns_empty(self, tmp_path, fasta_path):
+        vcf = tmp_path / "empty.vcf"
+        _write_vcf(vcf, [])
+        vd = VariantData.from_vcf(vcf, fasta_path, INPUT_LENGTH)
+        assert len(vd) == 0
+
+    def test_all_indels_returns_empty(self, tmp_path, fasta_path):
+        vcf = tmp_path / "indels.vcf"
+        _write_vcf(vcf, ["chr1\t100\t.\tAC\tA\t.\tPASS\t."])
+        vd = VariantData.from_vcf(vcf, fasta_path, INPUT_LENGTH)
+        assert len(vd) == 0
+
+    def test_unknown_chrom_skipped(self, tmp_path, fasta_path):
+        vcf = tmp_path / "bad_chrom.vcf"
+        _write_vcf(vcf, ["chrZZZ\t100\t.\tA\tC\t.\tPASS\t."])
+        vd = VariantData.from_vcf(vcf, fasta_path, INPUT_LENGTH)
+        assert len(vd) == 0
+
+    def test_chr_prefix_normalisation(self, tmp_path, fasta_path):
+        """VCF with 'chr1' should match FASTA with 'chr1' and vice-versa."""
+        vcf = tmp_path / "chr.vcf"
+        _write_vcf(vcf, ["chr1\t100\trs1\tT\tA\t.\tPASS\t."])
+        vd = VariantData.from_vcf(vcf, fasta_path, INPUT_LENGTH)
+        assert len(vd) == 1
+
+
+# ---------------------------------------------------------------------------
+# from_tsv
+# ---------------------------------------------------------------------------
+
+
+class TestFromTsv:
+    def test_loads_valid_snp(self, gwas_tsv, fasta_path):
+        # rs1-A at chr1:100 is the only valid SNP (rs2 is indel, rs3 is ambiguous)
+        vd = VariantData.from_tsv(gwas_tsv, fasta_path, INPUT_LENGTH)
+        assert len(vd) == 1
+
+    def test_sequence_shape(self, gwas_tsv, fasta_path):
+        vd = VariantData.from_tsv(gwas_tsv, fasta_path, INPUT_LENGTH)
+        assert vd.wt_sequences.shape == (1, INPUT_LENGTH)
+        assert vd.alt_sequences.shape == (1, INPUT_LENGTH)
+
+    def test_metadata_has_normalized_chrom_and_pos(self, gwas_tsv, fasta_path):
+        """metadata_df must have 'chrom' (normalized) and 'pos' (int) columns."""
+        vd = VariantData.from_tsv(gwas_tsv, fasta_path, INPUT_LENGTH)
+        assert "chrom" in vd.metadata_df.columns
+        assert "pos" in vd.metadata_df.columns
+        assert vd.metadata_df["chrom"].iloc[0] == "chr1"
+        assert vd.metadata_df["pos"].iloc[0] == 100
+
+    def test_metadata_has_ref_base_and_alt_allele(self, gwas_tsv, fasta_path):
+        vd = VariantData.from_tsv(gwas_tsv, fasta_path, INPUT_LENGTH)
+        assert "ref_base" in vd.metadata_df.columns
+        assert "alt_allele" in vd.metadata_df.columns
+        assert vd.metadata_df["alt_allele"].iloc[0] == "A"
+
+    def test_original_columns_carried_through(self, gwas_tsv, fasta_path):
+        """All original file columns must be present in metadata_df."""
+        vd = VariantData.from_tsv(gwas_tsv, fasta_path, INPUT_LENGTH)
+        for col in ["CHR_ID", "CHR_POS", "STRONGEST SNP-RISK ALLELE", "SNPS", "DISEASE/TRAIT"]:
+            assert col in vd.metadata_df.columns, f"Column {col!r} missing from metadata_df"
+
+    def test_missing_required_column_raises(self, tmp_path, fasta_path):
+        bad_tsv = tmp_path / "bad.tsv"
+        pd.DataFrame({"CHR_ID": ["1"], "CHR_POS": [100]}).to_csv(bad_tsv, sep="\t", index=False)
+        with pytest.raises(ValueError, match="STRONGEST SNP-RISK ALLELE"):
+            VariantData.from_tsv(bad_tsv, fasta_path, INPUT_LENGTH)
+
+    def test_all_indels_returns_empty(self, tmp_path, fasta_path):
+        tsv = tmp_path / "indels.tsv"
+        pd.DataFrame(
+            {
+                "CHR_ID": ["1"],
+                "CHR_POS": [100],
+                "STRONGEST SNP-RISK ALLELE": ["rs1-AT"],
+            }
+        ).to_csv(tsv, sep="\t", index=False)
+        vd = VariantData.from_tsv(tsv, fasta_path, INPUT_LENGTH)
+        assert len(vd) == 0
+
+    def test_chr_prefix_normalisation(self, tmp_path, fasta_path):
+        """CHR_ID='1' should match FASTA chromosome 'chr1'."""
+        tsv = tmp_path / "nochr.tsv"
+        pd.DataFrame(
+            {
+                "CHR_ID": ["1"],
+                "CHR_POS": [100],
+                "STRONGEST SNP-RISK ALLELE": ["rs1-A"],
+            }
+        ).to_csv(tsv, sep="\t", index=False)
+        vd = VariantData.from_tsv(tsv, fasta_path, INPUT_LENGTH)
+        assert len(vd) == 1
+        assert vd.metadata_df["chrom"].iloc[0] == "chr1"
+
+    def test_max_variants_cap(self, tmp_path, fasta_path):
+        tsv = tmp_path / "multi.tsv"
+        pd.DataFrame(
+            {
+                "CHR_ID": ["1", "1"],
+                "CHR_POS": [100, 200],
+                "STRONGEST SNP-RISK ALLELE": ["rs1-A", "rs2-C"],
+            }
+        ).to_csv(tsv, sep="\t", index=False)
+        vd = VariantData.from_tsv(tsv, fasta_path, INPUT_LENGTH, max_variants=1)
+        assert len(vd) == 1
+
+    def test_deduplication(self, tmp_path, fasta_path):
+        tsv = tmp_path / "dups.tsv"
+        pd.DataFrame(
+            {
+                "CHR_ID": ["1", "1"],
+                "CHR_POS": [100, 100],
+                "STRONGEST SNP-RISK ALLELE": ["rs1-A", "rs1-A"],
+            }
+        ).to_csv(tsv, sep="\t", index=False)
+        vd = VariantData.from_tsv(tsv, fasta_path, INPUT_LENGTH)
+        assert len(vd) == 1
+
+    def test_custom_column_names(self, tmp_path, fasta_path):
+        tsv = tmp_path / "custom.tsv"
+        pd.DataFrame(
+            {
+                "chromosome": ["1"],
+                "position": [100],
+                "allele": ["rs1-A"],
+            }
+        ).to_csv(tsv, sep="\t", index=False)
+        vd = VariantData.from_tsv(
+            tsv,
+            fasta_path,
+            INPUT_LENGTH,
+            chr_col="chromosome",
+            pos_col="position",
+            allele_col="allele",
+        )
+        assert len(vd) == 1
+
+    def test_wt_alt_differ_at_variant_position(self, tmp_path, fasta_path):
+        tsv = tmp_path / "snp.tsv"
+        pd.DataFrame(
+            {
+                "CHR_ID": ["1"],
+                "CHR_POS": [100],
+                "STRONGEST SNP-RISK ALLELE": ["rs1-A"],
+            }
+        ).to_csv(tsv, sep="\t", index=False)
+        vd = VariantData.from_tsv(tsv, fasta_path, INPUT_LENGTH)
+        wt = vd.wt_sequences[0]
+        alt = vd.alt_sequences[0]
+        diffs = (wt != alt).nonzero(as_tuple=True)[0]
+        assert len(diffs) == 1
+
+
+# ---------------------------------------------------------------------------
+# BaseSequenceData interface
+# ---------------------------------------------------------------------------
+
+
+class TestBaseSequenceDataInterface:
+    def _make_vd(self, n: int = 3) -> VariantData:
+        wt = torch.zeros((n, INPUT_LENGTH), dtype=torch.int64)
+        alt = torch.ones((n, INPUT_LENGTH), dtype=torch.int64)
+        meta = pd.DataFrame({"chrom": ["chr1"] * n, "pos": list(range(n))})
+        return VariantData(wt, alt, meta)
+
+    def test_is_base_sequence_data(self):
+        assert isinstance(self._make_vd(), BaseSequenceData)
+
+    def test_integer_encoded_is_wt(self):
+        vd = self._make_vd(2)
+        torch.testing.assert_close(vd.integer_encoded, vd.wt_sequences)
+
+    def test_input_length_inferred_from_tensor(self):
+        vd = self._make_vd()
+        assert vd.input_length == INPUT_LENGTH
+        assert vd.target_length == INPUT_LENGTH
+
+    def test_one_hot_shape(self):
+        vd = self._make_vd(2)
+        assert vd.one_hot.shape == (2, INPUT_LENGTH, 4)
+
+    def test_original_lengths_counts_non_padding(self):
+        wt = torch.zeros((1, INPUT_LENGTH), dtype=torch.int64)
+        wt[0, -10:] = -1  # PADDING_INDEX
+        alt = wt.clone()
+        vd = VariantData(wt, alt, pd.DataFrame({"chrom": ["chr1"]}))
+        assert vd.original_lengths == [INPUT_LENGTH - 10]
+
+    def test_getitem_returns_variant_data(self):
+        vd = self._make_vd(4)
+        sub = vd[1:3]
+        assert isinstance(sub, VariantData)
+        assert len(sub) == 2
+        torch.testing.assert_close(sub.wt_sequences, vd.wt_sequences[1:3])
+        torch.testing.assert_close(sub.alt_sequences, vd.alt_sequences[1:3])
+        assert sub.metadata_df["pos"].tolist() == [1, 2]
+
+    def test_getitem_integer_index(self):
+        vd = self._make_vd(4)
+        sub = vd[0]
+        assert len(sub) == 1
+
+    def test_metadata_padding_keys(self):
+        vd = self._make_vd(1)
+        entry = vd.metadata()[0]
+        assert entry["target_length"] == INPUT_LENGTH
+        assert entry["left_pad"] == 0
+        assert entry["right_pad"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Reference / variant allele tracking in metadata
+# ---------------------------------------------------------------------------
+
+
+class TestAlleleMetadata:
+    def test_metadata_alleles_from_vcf(self, tmp_path, fasta_path):
+        vcf = tmp_path / "snp.vcf"
+        _write_vcf(vcf, ["chr1\t100\trs1\tT\tA\t.\tPASS\t."])
+        vd = VariantData.from_vcf(vcf, fasta_path, INPUT_LENGTH)
+        entry = vd.metadata()[0]
+        assert entry["ref"] == "T"
+        assert entry["alt"] == "A"
+
+    def test_metadata_alleles_from_tsv(self, gwas_tsv, fasta_path):
+        vd = VariantData.from_tsv(gwas_tsv, fasta_path, INPUT_LENGTH)
+        entry = vd.metadata()[0]
+        # ref_base read from FASTA (pos 100 -> "T"); alt_allele from GWAS rs1-A
+        assert entry["ref"] == "T"
+        assert entry["alt"] == "A"
+
+    def test_metadata_alleles_absent_when_no_columns(self):
+        wt = torch.zeros((1, INPUT_LENGTH), dtype=torch.int64)
+        vd = VariantData(wt, wt.clone(), pd.DataFrame({"chrom": ["chr1"]}))
+        entry = vd.metadata()[0]
+        assert "ref" not in entry
+        assert "alt" not in entry

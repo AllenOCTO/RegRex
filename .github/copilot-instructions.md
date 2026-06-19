@@ -120,9 +120,10 @@ uv run python enhancerdesigner/generate.py # run evaluation, defaults to conf/co
 uv run python enhancerdesigner/train.py --config-name config_finetune     # run fine-tuning (Enformer)
 uv run python enhancerdesigner/train.py --config-name config_finetune_borzoi  # run fine-tuning (Borzoi)
 uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenome  # run fine-tuning (AlphaGenome)
-uv run python enhancerdesigner/interpret.py # run interpretation methods, defaults to conf/config_interpret.yaml
+uv run python enhancerdesigner/inference.py # run inference tasks (embeddings, contributions, seqlets, genomic_region), defaults to conf/config_inference.yaml
 # Hydra overrides can be appended to any command above, e.g.:
 #   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
+#   uv run python enhancerdesigner/inference.py task=contributions contributions.backend=tangermeme
 ```
 
 ## Model zoo usage
