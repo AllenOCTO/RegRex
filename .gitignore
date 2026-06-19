@@ -3,6 +3,7 @@ prediction_visualizations/
 interpretability_plots/
 run_inference_tests*.sh
 test_seqs.tsv
+plot_ref_alt_rs734094.py
 
 # vscode settings
 .vscode/
