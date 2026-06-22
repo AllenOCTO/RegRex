@@ -17,6 +17,10 @@ val_metrics:
   - _target_: enhancerdesigner.training.metrics.MaskedMeanSquaredError
   - _target_: enhancerdesigner.training.metrics.MaskedCosineSimilarity
   - _target_: enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget
+  # Log-space Pearson (CREsted PearsonCorrelationLog): robust when targets span
+  # orders of magnitude. Logs under corr_log.
+  - _target_: enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget
+    log_transform: true
   - _target_: enhancerdesigner.training.metrics.SpecificityCorrPerTarget
     method: spearman
   # Single-number specificity summary (per region, across cell types).

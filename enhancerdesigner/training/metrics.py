@@ -267,10 +267,27 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
     preds_list: list[torch.Tensor]
     targets_list: list[torch.Tensor]
 
-    def __init__(self) -> None:
+    def __init__(self, log_transform: bool = False, log_multiplier: float = 1000.0) -> None:
+        """Args:
+        log_transform: If True, correlate in log space — both inputs are
+            ``relu``'d and passed through ``log1p(log_multiplier * x)`` before
+            the Pearson computation (matches CREsted's ``PearsonCorrelationLog``).
+            Useful when targets span orders of magnitude. Logs under ``corr_log``.
+        log_multiplier: Pre-log scaling applied when ``log_transform`` is True.
+        """
         super().__init__()
+        self.log_transform = log_transform
+        self.log_multiplier = log_multiplier
+        # Per-instance log_key so the log variant doesn't collide with the raw one.
+        self.log_key = "corr_log" if log_transform else "corr"
         self.add_state("preds_list", default=[], dist_reduce_fx="cat")
         self.add_state("targets_list", default=[], dist_reduce_fx="cat")
+
+    def _maybe_log(self, x: torch.Tensor) -> torch.Tensor:
+        """Apply ``log1p(multiplier * relu(x))`` when log_transform is enabled."""
+        if not self.log_transform:
+            return x
+        return torch.log1p(self.log_multiplier * x.clamp(min=0.0))
 
     def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
         """Accumulate one batch.
@@ -307,6 +324,9 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
         all_targets = self._cat_state(self.targets_list)
         if all_preds is None or all_targets is None:
             return torch.tensor(0.0, device=self.device)
+
+        all_preds = self._maybe_log(all_preds)
+        all_targets = self._maybe_log(all_targets)
 
         pred_mean = all_preds.mean(dim=0, keepdim=True)  # [1, C]
         target_mean = all_targets.mean(dim=0, keepdim=True)  # [1, C]
