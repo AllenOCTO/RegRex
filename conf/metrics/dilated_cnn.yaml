@@ -11,6 +11,9 @@ train_metrics:
   # each region's shared (across-cell-type) component. Logs per track + mean.
   - _target_: enhancerdesigner.training.metrics.SpecificityCorrPerTarget
     method: spearman
+  # Cosine similarity across cell types per region — this is the cosine term of
+  # CosineMSELogLoss (cosine loss = -this). Logs train__cosine.
+  - _target_: enhancerdesigner.training.metrics.MaskedCosineSimilarity
 
 val_metrics:
   - _target_: enhancerdesigner.training.metrics.MaskedMeanAbsoluteError
