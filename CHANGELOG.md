@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/AllenOCTO/enhancer-designer/compare/enhancerdesigner-v0.2.0...enhancerdesigner-v0.2.1) (2026-06-22)
+
+
+### Code Refactoring
+
+* **data:** rename EnformerDataModule to ZarrDataModule with deprecation alias ([d57fbeb](https://github.com/AllenOCTO/enhancer-designer/commit/d57fbeb6174c91ac817b1f0913ea24ff0d5efc26))
+* rename EnformerDataModule to ZarrDataModule ([454e6e2](https://github.com/AllenOCTO/enhancer-designer/commit/454e6e2c03e5aa240254b9eb87252e606353737d))
+
 ## [0.2.0](https://github.com/AllenOCTO/enhancer-designer/compare/enhancerdesigner-v0.1.1...enhancerdesigner-v0.2.0) (2026-05-22)
 
 ### ⚠ BREAKING CHANGES

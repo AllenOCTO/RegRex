@@ -5,7 +5,7 @@ This package provides tools for training and using models for enhancer design,
 including sequence generation, optimization, and evaluation capabilities.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 # Import main submodules to make them accessible
 from . import generating, hub, models, training, utils
