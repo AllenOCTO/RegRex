@@ -1,11 +1,14 @@
 """Plotting helpers for validated-enhancer evaluation outputs.
 
-All plots derive from the per-row results table produced by
+Most plots derive from the per-row results table produced by
 :func:`enhancerdesigner.evaluation.validated_enhancers.run_validated_enhancer_eval`.
+The cell-type x enhancer prediction-heatmap helpers at the bottom of this module
+work directly from a model's per-enhancer score matrix instead.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import matplotlib
@@ -314,3 +317,247 @@ def plot_validated_enhancer_results(per_row: pd.DataFrame, output_dir: Path) -> 
 
     logger.info("Wrote %d validated-enhancer plots to %s", len(written), output_dir)
     return written
+
+
+# ---------------------------------------------------------------------------
+# Cell-type x enhancer prediction heatmaps
+# ---------------------------------------------------------------------------
+#
+# Turns the ``(n_enhancers, n_tracks)`` score matrix produced by
+# :func:`enhancerdesigner.evaluation.validated_enhancers.score_validated_enhancer_entry`
+# into a heatmap whose rows are the model's predicted cell types (output tracks)
+# and whose columns are individual enhancers, grouped by their annotated target
+# cell type. The pure helpers (matrix assembly, ordering, normalization) are
+# separated from the rendering so the data transforms can be unit-tested.
+
+NormalizeMode = str
+NORMALIZE_MODES: tuple[str, ...] = ("none", "per_enhancer", "per_celltype")
+
+
+@dataclass
+class PredictionMatrix:
+    """Cell-type x enhancer prediction matrix.
+
+    Attributes:
+        scores: ``(n_celltypes, n_enhancers)`` float array of predicted scores.
+        celltypes: Row labels — the model's output track names.
+        enhancer_ids: Column labels — one identifier per enhancer.
+        target_labels: Annotated target cell type for each enhancer column,
+            parallel to ``enhancer_ids``.
+    """
+
+    scores: np.ndarray
+    celltypes: list[str]
+    enhancer_ids: list[str]
+    target_labels: list[str]
+
+
+@dataclass
+class GroupSpan:
+    """A contiguous run of columns sharing one target label.
+
+    ``[start, end)`` is a half-open column-index interval into
+    :attr:`PredictionMatrix.scores`.
+    """
+
+    label: str
+    start: int
+    end: int
+
+
+def build_prediction_matrix(
+    scores: np.ndarray,
+    celltypes: list[str],
+    enhancer_ids: list[str],
+    target_labels: list[str],
+) -> PredictionMatrix:
+    """Assemble a :class:`PredictionMatrix` from per-enhancer scores.
+
+    Args:
+        scores: ``(n_enhancers, n_celltypes)`` score array (the layout returned
+            by the validated-enhancer scorer); transposed internally so cell
+            types index the rows. A torch tensor is accepted and moved to CPU.
+        celltypes: Model track names, length ``n_celltypes``.
+        enhancer_ids: Enhancer identifiers, length ``n_enhancers``.
+        target_labels: Annotated target cell type per enhancer, length
+            ``n_enhancers``.
+
+    Returns:
+        A :class:`PredictionMatrix` with ``scores`` of shape
+        ``(n_celltypes, n_enhancers)``.
+
+    Raises:
+        ValueError: If ``scores`` is not 2-D or any label length disagrees with
+            the score array.
+    """
+    if hasattr(scores, "detach"):  # torch.Tensor
+        scores = scores.detach().cpu().numpy()
+    scores = np.asarray(scores, dtype=float)
+    if scores.ndim != 2:
+        msg = f"Expected a 2-D (n_enhancers, n_celltypes) score array, got shape {scores.shape}"
+        logger.error(msg)
+        raise ValueError(msg)
+    n_enhancers, n_celltypes = scores.shape
+    if len(celltypes) != n_celltypes:
+        msg = f"celltypes length {len(celltypes)} != score columns {n_celltypes}"
+        logger.error(msg)
+        raise ValueError(msg)
+    if len(enhancer_ids) != n_enhancers or len(target_labels) != n_enhancers:
+        msg = (
+            f"enhancer_ids ({len(enhancer_ids)}) and target_labels ({len(target_labels)}) "
+            f"must both have length {n_enhancers}"
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return PredictionMatrix(
+        scores=scores.T.copy(),
+        celltypes=list(celltypes),
+        enhancer_ids=list(enhancer_ids),
+        target_labels=list(target_labels),
+    )
+
+
+def sort_celltypes(matrix: PredictionMatrix) -> PredictionMatrix:
+    """Return a copy with rows sorted alphabetically by cell type."""
+    order = sorted(range(len(matrix.celltypes)), key=lambda i: matrix.celltypes[i])
+    return PredictionMatrix(
+        scores=matrix.scores[order, :],
+        celltypes=[matrix.celltypes[i] for i in order],
+        enhancer_ids=matrix.enhancer_ids,
+        target_labels=matrix.target_labels,
+    )
+
+
+def order_enhancers_by_target(matrix: PredictionMatrix) -> tuple[PredictionMatrix, list[GroupSpan]]:
+    """Sort columns by ``(target_label, enhancer_id)`` and return group spans.
+
+    Returns:
+        The reordered matrix and one :class:`GroupSpan` per contiguous run of
+        equal target labels, in column order.
+    """
+    order = sorted(
+        range(len(matrix.enhancer_ids)),
+        key=lambda i: (matrix.target_labels[i], matrix.enhancer_ids[i]),
+    )
+    target_labels = [matrix.target_labels[i] for i in order]
+    reordered = PredictionMatrix(
+        scores=matrix.scores[:, order],
+        celltypes=matrix.celltypes,
+        enhancer_ids=[matrix.enhancer_ids[i] for i in order],
+        target_labels=target_labels,
+    )
+
+    spans: list[GroupSpan] = []
+    start = 0
+    for j in range(1, len(target_labels) + 1):
+        if j == len(target_labels) or target_labels[j] != target_labels[start]:
+            spans.append(GroupSpan(label=target_labels[start], start=start, end=j))
+            start = j
+    return reordered, spans
+
+
+def normalize_scores(scores: np.ndarray, mode: NormalizeMode) -> tuple[np.ndarray, str]:
+    """Normalize the heatmap values, returning the array and a colorbar label.
+
+    Modes:
+        ``none``: raw predicted scores (no transform).
+        ``per_enhancer``: z-score each enhancer column across cell types — makes
+            which cell type a model favors per enhancer comparable across
+            enhancers with different baseline magnitudes.
+        ``per_celltype``: z-score each cell-type row across enhancers.
+
+    Columns/rows with zero variance map to all-zeros to avoid division by zero.
+    """
+    if mode == "none":
+        return scores, "predicted activity"
+    if mode == "per_enhancer":
+        axis, label = 0, "z-score across cell types (per enhancer)"
+    elif mode == "per_celltype":
+        axis, label = 1, "z-score across enhancers (per cell type)"
+    else:
+        msg = f"Unknown normalize mode '{mode}'. Expected one of {NORMALIZE_MODES}."
+        logger.error(msg)
+        raise ValueError(msg)
+    mean = scores.mean(axis=axis, keepdims=True)
+    std = scores.std(axis=axis, keepdims=True)
+    safe_std = np.where(std > 0, std, 1.0)
+    normalized = np.where(std > 0, (scores - mean) / safe_std, 0.0)
+    return normalized, label
+
+
+def matrix_to_dataframe(matrix: PredictionMatrix) -> pd.DataFrame:
+    """Return the matrix as a DataFrame with a ``(target_label, enhancer_id)`` column index."""
+    columns = pd.MultiIndex.from_arrays(
+        [matrix.target_labels, matrix.enhancer_ids],
+        names=["target_label", "enhancer_id"],
+    )
+    return pd.DataFrame(matrix.scores, index=matrix.celltypes, columns=columns)
+
+
+def plot_prediction_heatmap(
+    matrix: PredictionMatrix,
+    spans: list[GroupSpan],
+    *,
+    output_path: Path,
+    title: str,
+    normalize: NormalizeMode = "none",
+    cmap: str | None = None,
+    dpi: int = 200,
+    max_xticklabels: int = 60,
+) -> Path:
+    """Render a cell-type x enhancer heatmap to ``output_path``.
+
+    Rows are the model's predicted cell types; columns are enhancers grouped by
+    annotated target cell type (drawn as a top axis with white separators).
+    Enhancer identifiers are shown on the bottom axis only when there are at
+    most ``max_xticklabels`` columns.
+
+    Returns:
+        ``output_path``.
+    """
+    values, cbar_label = normalize_scores(matrix.scores, normalize)
+    if cmap is None:
+        cmap = "viridis" if normalize == "none" else "RdBu_r"
+    n_rows, n_cols = values.shape
+
+    fig_w = min(40.0, max(8.0, n_cols * 0.04 + 3.0))
+    fig_h = max(4.0, n_rows * 0.28 + 2.5)
+    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
+
+    if normalize == "none":
+        im = ax.imshow(values, aspect="auto", cmap=cmap)
+    else:
+        vmax = float(np.nanmax(np.abs(values))) or 1.0
+        im = ax.imshow(values, aspect="auto", cmap=cmap, vmin=-vmax, vmax=vmax)
+
+    ax.set_yticks(np.arange(n_rows))
+    ax.set_yticklabels(matrix.celltypes, fontsize=8)
+    ax.set_ylabel("Predicted cell type (model track)")
+
+    if n_cols <= max_xticklabels:
+        ax.set_xticks(np.arange(n_cols))
+        ax.set_xticklabels(matrix.enhancer_ids, rotation=90, fontsize=6)
+        ax.set_xlabel("Enhancer")
+    else:
+        ax.set_xticks([])
+        ax.set_xlabel(f"Enhancer (n={n_cols}, grouped by target cell type)")
+
+    for span in spans[1:]:
+        ax.axvline(span.start - 0.5, color="white", linewidth=0.6)
+
+    if spans:
+        secax = ax.secondary_xaxis("top")
+        secax.set_xticks([(span.start + span.end - 1) / 2 for span in spans])
+        secax.set_xticklabels([span.label for span in spans], rotation=90, fontsize=7)
+        secax.set_xlabel("Target cell type (annotated)")
+
+    cbar = fig.colorbar(im, ax=ax, fraction=0.02, pad=0.01)
+    cbar.set_label(cbar_label)
+    ax.set_title(title)
+    fig.tight_layout()
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=dpi)
+    plt.close(fig)
+    logger.info("Wrote heatmap to %s", output_path)
+    return output_path

@@ -5,9 +5,20 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pandas as pd
+import pytest
+import torch
 
-from enhancerdesigner.evaluation.plots import plot_roc_overall
+from enhancerdesigner.evaluation.plots import (
+    build_prediction_matrix,
+    matrix_to_dataframe,
+    normalize_scores,
+    order_enhancers_by_target,
+    plot_prediction_heatmap,
+    plot_roc_overall,
+    sort_celltypes,
+)
 
 
 def _roc_df() -> pd.DataFrame:
@@ -36,3 +47,109 @@ def test_roc_overall_legend_uses_model_basename(tmp_path: Path) -> None:
     assert all("/" not in label for label in labels)
     assert any(label.startswith("V1_human_DCNN_2048 ") for label in labels)
     assert any(label.startswith("V1_mouse_DCNN_2048 ") for label in labels)
+
+
+# ---------------------------------------------------------------------------
+# Cell-type x enhancer prediction heatmap helpers
+# ---------------------------------------------------------------------------
+
+
+def _matrix():
+    # 3 enhancers x 2 cell types (scorer layout: rows=enhancers, cols=tracks).
+    scores = torch.tensor([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
+    return build_prediction_matrix(
+        scores=scores,
+        celltypes=["Vip", "Astro"],
+        enhancer_ids=["e0", "e1", "e2"],
+        target_labels=["Astro", "Vip", "Astro"],
+    )
+
+
+def test_build_transposes_to_celltype_by_enhancer():
+    matrix = _matrix()
+    assert matrix.scores.shape == (2, 3)  # (n_celltypes, n_enhancers)
+    np.testing.assert_array_equal(matrix.scores, np.array([[1.0, 3.0, 5.0], [2.0, 4.0, 6.0]]))
+
+
+@pytest.mark.parametrize(
+    "celltypes,enhancer_ids,target_labels",
+    [
+        (["Vip"], ["e0", "e1", "e2"], ["Astro", "Vip", "Astro"]),  # wrong column count
+        (["Vip", "Astro"], ["e0", "e1"], ["Astro", "Vip", "Astro"]),  # wrong id count
+        (["Vip", "Astro"], ["e0", "e1", "e2"], ["Astro", "Vip"]),  # wrong label count
+    ],
+)
+def test_build_rejects_mismatched_lengths(celltypes, enhancer_ids, target_labels):
+    with pytest.raises(ValueError):
+        build_prediction_matrix(
+            scores=torch.zeros(3, 2),
+            celltypes=celltypes,
+            enhancer_ids=enhancer_ids,
+            target_labels=target_labels,
+        )
+
+
+def test_build_rejects_non_2d():
+    with pytest.raises(ValueError):
+        build_prediction_matrix(torch.zeros(3), ["a"], ["e"], ["t"])
+
+
+def test_sort_celltypes_orders_rows():
+    sorted_matrix = sort_celltypes(_matrix())
+    assert sorted_matrix.celltypes == ["Astro", "Vip"]
+    # Astro row was originally index 1 ([2, 4, 6]).
+    np.testing.assert_array_equal(sorted_matrix.scores[0], np.array([2.0, 4.0, 6.0]))
+
+
+def test_order_enhancers_groups_by_target():
+    ordered, spans = order_enhancers_by_target(_matrix())
+    assert ordered.target_labels == ["Astro", "Astro", "Vip"]
+    assert ordered.enhancer_ids == ["e0", "e2", "e1"]
+    assert [(s.label, s.start, s.end) for s in spans] == [("Astro", 0, 2), ("Vip", 2, 3)]
+
+
+def test_normalize_none_is_identity():
+    scores = np.array([[1.0, 2.0], [3.0, 4.0]])
+    out, label = normalize_scores(scores, "none")
+    np.testing.assert_array_equal(out, scores)
+    assert "predicted activity" in label
+
+
+def test_normalize_per_enhancer_zscores_columns():
+    scores = np.array([[1.0, 10.0], [3.0, 10.0]])
+    out, _ = normalize_scores(scores, "per_enhancer")
+    np.testing.assert_allclose(out.mean(axis=0), [0.0, 0.0], atol=1e-7)
+    # Constant column has zero variance -> mapped to zeros, not NaN.
+    np.testing.assert_array_equal(out[:, 1], [0.0, 0.0])
+    np.testing.assert_allclose(out[:, 0], [-1.0, 1.0])
+
+
+def test_normalize_per_celltype_zscores_rows():
+    scores = np.array([[1.0, 3.0], [10.0, 10.0]])
+    out, _ = normalize_scores(scores, "per_celltype")
+    np.testing.assert_allclose(out[0], [-1.0, 1.0])
+    np.testing.assert_array_equal(out[1], [0.0, 0.0])
+
+
+def test_normalize_rejects_unknown_mode():
+    with pytest.raises(ValueError):
+        normalize_scores(np.zeros((2, 2)), "bogus")
+
+
+def test_matrix_to_dataframe_carries_target_labels():
+    df = matrix_to_dataframe(_matrix())
+    assert list(df.index) == ["Vip", "Astro"]
+    assert df.columns.names == ["target_label", "enhancer_id"]
+    assert df.columns.tolist() == [("Astro", "e0"), ("Vip", "e1"), ("Astro", "e2")]
+
+
+def test_plot_writes_file(tmp_path):
+    ordered, spans = order_enhancers_by_target(_matrix())
+    out = plot_prediction_heatmap(
+        ordered,
+        spans,
+        output_path=tmp_path / "hm.png",
+        title="test",
+        normalize="per_enhancer",
+    )
+    assert out.exists() and out.stat().st_size > 0
