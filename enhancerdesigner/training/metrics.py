@@ -566,6 +566,106 @@ class SpearmanCorrAcrossTargets(torchmetrics.Metric):
         return self.sum_corr / self.count
 
 
+def specificity_corr_per_target(preds: torch.Tensor, target: torch.Tensor, method: str = "spearman") -> torch.Tensor:
+    """Per-target correlation of the cell-type-*specific* signal across regions.
+
+    Each region's vector is mean-centered across the cell-type axis to remove
+    the shared accessibility component, then predictions and targets are
+    correlated **per cell type across regions** on those centered values. This
+    isolates whether the model captures each cell type's region-to-region
+    *specificity*, rather than the shared signal that inflates the plain
+    per-target correlation.
+
+    Args:
+        preds: ``[N, C]`` predicted scores (one row per region).
+        target: ``[N, C]`` target scores.
+        method: ``"spearman"`` (rank) or ``"pearson"`` (linear).
+
+    Returns:
+        ``[C]`` correlation per cell type (CPU float tensor).
+    """
+    import numpy as np
+    from scipy.stats import rankdata
+
+    x = preds.detach().cpu().numpy().astype(np.float64)
+    y = target.detach().cpu().numpy().astype(np.float64)
+    # Remove the per-region shared component (mean across cell types).
+    x = x - x.mean(axis=1, keepdims=True)
+    y = y - y.mean(axis=1, keepdims=True)
+    if method == "spearman":
+        # Rank across regions (axis=0) within each cell type.
+        x = rankdata(x, axis=0)
+        y = rankdata(y, axis=0)
+    # Pearson per cell type across regions.
+    xc = x - x.mean(axis=0, keepdims=True)
+    yc = y - y.mean(axis=0, keepdims=True)
+    cov = (xc * yc).sum(axis=0)
+    denom = np.sqrt((xc**2).sum(axis=0) * (yc**2).sum(axis=0))
+    corr = np.where(denom > 1e-8, cov / np.clip(denom, 1e-8, None), 0.0)
+    return torch.from_numpy(np.nan_to_num(corr, nan=0.0)).float()  # [C]
+
+
+class SpecificityCorrPerTarget(torchmetrics.Metric):
+    """Per-target correlation of cell-type-specific signal, accumulated over an epoch.
+
+    For each cell type, correlates predictions vs targets across regions **after
+    removing each region's shared (across-cell-type) component** — see
+    :func:`specificity_corr_per_target`. Reports ``[C]`` per-target values
+    (logged per track + mean), mirroring :class:`PearsonCorrAcrossBatchPerTarget`
+    but measuring *specificity* rather than the shared-component-dominated signal.
+
+    Suitable for scalar-output models (DilatedCNN); accepts ``[B, 1, C]`` or
+    ``[B, C]``. Mask is ignored (GAP models have no bin-level padding).
+
+    Args:
+        method: ``"spearman"`` (rank, default) or ``"pearson"`` (linear).
+    """
+
+    higher_is_better: bool = True
+    full_state_update: bool = True
+    log_key: str = "specificity"
+    is_per_target: bool = True
+
+    preds_list: list[torch.Tensor]
+    targets_list: list[torch.Tensor]
+
+    def __init__(self, method: str = "spearman") -> None:
+        super().__init__()
+        if method not in ("spearman", "pearson"):
+            msg = f"method must be 'spearman' or 'pearson', got {method!r}"
+            raise ValueError(msg)
+        self.method = method
+        self.add_state("preds_list", default=[], dist_reduce_fx="cat")
+        self.add_state("targets_list", default=[], dist_reduce_fx="cat")
+
+    def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Accumulate one batch (``[B, 1, C]`` or ``[B, C]``); mask ignored."""
+        if preds.dim() == 3:
+            preds = preds.squeeze(1)  # [B, C]
+        if target.dim() == 3:
+            target = target.squeeze(1)  # [B, C]
+        self.preds_list.append(preds)
+        self.targets_list.append(target)
+
+    @staticmethod
+    def _cat_state(state: list[torch.Tensor] | torch.Tensor) -> torch.Tensor | None:
+        """Concatenate a list-or-Tensor state (handles post-DDP-sync Tensor)."""
+        if isinstance(state, torch.Tensor):
+            return state if state.numel() > 0 else None
+        if len(state) == 0:
+            return None
+        return torch.cat(state, dim=0)
+
+    def compute(self) -> torch.Tensor:
+        """Return ``[C]`` per-target specificity correlation across all regions."""
+        all_preds = self._cat_state(self.preds_list)
+        all_targets = self._cat_state(self.targets_list)
+        if all_preds is None or all_targets is None:
+            return torch.tensor(0.0, device=self.device)
+        corr = specificity_corr_per_target(all_preds, all_targets, self.method)  # [C], CPU
+        return corr.to(self.device)
+
+
 class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
     """Concordance correlation coefficient (CCC) per target, accumulated over an epoch.
 

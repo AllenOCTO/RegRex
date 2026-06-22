@@ -16,10 +16,12 @@ from enhancerdesigner.training.metrics import (
     PearsonCorrMeanPerTarget,
     PearsonCorrPerSequencePerTarget,
     SpearmanCorrAcrossTargets,
+    SpecificityCorrPerTarget,
     ZeroPenaltyMetric,
     pearson_correlation_across_batch,
     pearson_correlation_per_sequence_per_target,
     spearman_across_targets,
+    specificity_corr_per_target,
 )
 
 
@@ -692,3 +694,55 @@ class TestSpearmanAcrossTargets:
         assert m.log_key == "spearman_across_targets"
         assert m.is_per_target is False
         assert m.higher_is_better is True
+
+
+class TestSpecificityCorrPerTarget:
+    """Per-target correlation of the cell-type-specific (mean-centered) signal."""
+
+    def test_output_shape_per_target(self):
+        torch.manual_seed(0)
+        m = SpecificityCorrPerTarget(method="pearson")
+        m.update(torch.rand(16, 1, 5), torch.rand(16, 1, 5))
+        out = m.compute()
+        assert out.shape == (5,)
+        assert m.is_per_target is True
+        assert m.log_key == "specificity"
+
+    def test_perfect_specificity_is_high(self):
+        """When pred == target, per-target specificity corr is ~1 for all tracks."""
+        torch.manual_seed(1)
+        x = torch.rand(64, 4)
+        corr = specificity_corr_per_target(x, x, method="pearson")
+        assert torch.all(corr > 0.999)
+
+    def test_shared_only_prediction_has_no_specificity(self):
+        """A prediction that captures only the shared component scores ~0 here,
+        even though plain per-target Pearson stays high — the key distinction."""
+        torch.manual_seed(2)
+        N, C = 200, 4
+        shared = torch.rand(N, 1) * 5.0  # per-region shared accessibility
+        specific = torch.rand(N, C)  # cell-type-specific residual
+        target = shared + specific
+        pred_shared_only = shared.expand(N, C).clone()  # no specificity, just the shared level
+
+        spec = specificity_corr_per_target(pred_shared_only, target, method="pearson")
+        assert torch.all(spec.abs() < 0.2)  # specificity not captured
+
+        # Plain per-target Pearson across regions is fooled by the shared component.
+        pm = PearsonCorrAcrossBatchPerTarget()
+        pm.update(pred_shared_only.unsqueeze(1), target.unsqueeze(1))
+        plain = pm.compute()
+        assert plain.mean() > 0.8
+
+    def test_method_validation(self):
+        with pytest.raises(ValueError, match="method must be"):
+            SpecificityCorrPerTarget(method="kendall")
+
+    def test_spearman_runs_and_accumulates(self):
+        torch.manual_seed(3)
+        m = SpecificityCorrPerTarget(method="spearman")
+        m.update(torch.rand(8, 1, 6), torch.rand(8, 1, 6))
+        m.update(torch.rand(8, 1, 6), torch.rand(8, 1, 6))
+        out = m.compute()
+        assert out.shape == (6,)
+        assert torch.isfinite(out).all()
