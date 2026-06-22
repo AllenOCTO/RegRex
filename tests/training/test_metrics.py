@@ -4,7 +4,7 @@ test pearson correlation function and torchmetrics wrappers
 
 import pytest
 import torch
-from scipy.stats import pearsonr
+from scipy.stats import pearsonr, spearmanr
 
 from enhancerdesigner.training.metrics import (
     ConcordanceCorrelationCoefficient,
@@ -15,9 +15,11 @@ from enhancerdesigner.training.metrics import (
     PearsonCorrMeanAcrossBatchPerTarget,
     PearsonCorrMeanPerTarget,
     PearsonCorrPerSequencePerTarget,
+    SpearmanCorrAcrossTargets,
     ZeroPenaltyMetric,
     pearson_correlation_across_batch,
     pearson_correlation_per_sequence_per_target,
+    spearman_across_targets,
 )
 
 
@@ -631,3 +633,62 @@ class TestZeroPenaltyMetric:
     def test_log_key(self):
         assert ZeroPenaltyMetric.log_key == "zero_penalty"
         assert ZeroPenaltyMetric.is_per_target is False
+
+
+class TestSpearmanAcrossTargets:
+    """Within-region, across-target rank correlation (specificity axis)."""
+
+    def test_matches_scipy_spearman(self):
+        """Per-region values match scipy.stats.spearmanr row by row."""
+        torch.manual_seed(0)
+        pred = torch.rand(5, 8)  # [N regions, C tracks]
+        target = torch.rand(5, 8)
+        got = spearman_across_targets(pred, target)
+        for i in range(pred.shape[0]):
+            exp = spearmanr(pred[i].numpy(), target[i].numpy()).correlation
+            assert got[i].item() == pytest.approx(exp, abs=1e-6)
+
+    def test_perfect_and_inverted_ranking(self):
+        pred = torch.tensor([[1.0, 2.0, 3.0, 4.0]])
+        assert spearman_across_targets(pred, pred)[0].item() == pytest.approx(1.0)
+        assert spearman_across_targets(pred, pred.flip(-1))[0].item() == pytest.approx(-1.0)
+
+    def test_metric_averages_over_valid_regions(self):
+        """Metric reduces [B, L, C] to the mean per-region across-target Spearman."""
+        pred = torch.tensor([[[1.0, 2.0, 3.0]], [[3.0, 2.0, 1.0]]])  # [B=2, L=1, C=3]
+        target = torch.tensor([[[1.0, 2.0, 3.0]], [[1.0, 2.0, 3.0]]])
+        m = SpearmanCorrAcrossTargets()
+        m.update(pred, target)
+        # region 0: corr +1, region 1: corr -1 -> mean 0
+        assert m.compute().item() == pytest.approx(0.0, abs=1e-6)
+
+    def test_constant_target_regions_excluded(self):
+        """Regions with no cell-type variation in the target are dropped."""
+        pred = torch.tensor([[[1.0, 2.0, 3.0]], [[3.0, 2.0, 1.0]]])
+        target = torch.tensor([[[5.0, 5.0, 5.0]], [[1.0, 2.0, 3.0]]])  # row 0 constant
+        m = SpearmanCorrAcrossTargets()
+        m.update(pred, target)
+        # only region 1 counts: pred decreasing vs target increasing -> -1
+        assert m.count.item() == 1
+        assert m.compute().item() == pytest.approx(-1.0)
+
+    def test_single_track_is_nan(self):
+        """Across-target correlation is undefined for a single track."""
+        m = SpearmanCorrAcrossTargets()
+        m.update(torch.rand(4, 1, 1), torch.rand(4, 1, 1))
+        assert torch.isnan(m.compute())
+
+    def test_respects_mask(self):
+        pred = torch.tensor([[[1.0, 2.0, 3.0]], [[3.0, 2.0, 1.0]]])
+        target = torch.tensor([[[1.0, 2.0, 3.0]], [[1.0, 2.0, 3.0]]])
+        mask = torch.tensor([[[True, True, True]], [[False, False, False]]])  # drop region 1
+        m = SpearmanCorrAcrossTargets()
+        m.update(pred, target, mask)
+        assert m.count.item() == 1
+        assert m.compute().item() == pytest.approx(1.0)
+
+    def test_attributes(self):
+        m = SpearmanCorrAcrossTargets()
+        assert m.log_key == "spearman_across_targets"
+        assert m.is_per_target is False
+        assert m.higher_is_better is True

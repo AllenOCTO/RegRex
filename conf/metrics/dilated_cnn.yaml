@@ -5,13 +5,17 @@
 # val_metrics: full epoch-level metrics matching CREsted.
 
 train_metrics:
+  # Across regions, per target: "within a cell type, are regions ranked right?"
   - _target_: enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget
+  # Within region, across targets: "for this region, are cell types ranked right?"
+  - _target_: enhancerdesigner.training.metrics.SpearmanCorrAcrossTargets
 
 val_metrics:
   - _target_: enhancerdesigner.training.metrics.MaskedMeanAbsoluteError
   - _target_: enhancerdesigner.training.metrics.MaskedMeanSquaredError
   - _target_: enhancerdesigner.training.metrics.MaskedCosineSimilarity
   - _target_: enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget
+  - _target_: enhancerdesigner.training.metrics.SpearmanCorrAcrossTargets
   - _target_: enhancerdesigner.training.metrics.ConcordanceCorrelationCoefficient
   - _target_: enhancerdesigner.training.metrics.ZeroPenaltyMetric
     zero_threshold: 0.5

@@ -478,6 +478,94 @@ class MaskedCosineSimilarity(torchmetrics.Metric):
         return self.sum_cosine / self.count.clamp(min=1)
 
 
+def spearman_across_targets(preds: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    """Per-region Spearman correlation across the target (cell-type) axis.
+
+    For each region (row), ranks predictions and targets across the ``C``
+    tracks (via :func:`scipy.stats.rankdata`, average-rank ties) and computes
+    Pearson r on those ranks. This measures whether the model recovers the
+    *relative ordering of cell types within a region* — the axis that
+    per-target (across-region) metrics are blind to.
+
+    Args:
+        preds: ``[N, C]`` predicted scores (one row per region).
+        target: ``[N, C]`` target scores.
+
+    Returns:
+        ``[N]`` Spearman correlation per region (CPU float tensor).
+    """
+    import numpy as np
+    from scipy.stats import rankdata
+
+    p = preds.detach().cpu().numpy()
+    t = target.detach().cpu().numpy()
+    pr = rankdata(p, axis=-1)
+    tr = rankdata(t, axis=-1)
+    pr = pr - pr.mean(axis=-1, keepdims=True)
+    tr = tr - tr.mean(axis=-1, keepdims=True)
+    cov = (pr * tr).sum(axis=-1)
+    denom = np.sqrt((pr**2).sum(axis=-1) * (tr**2).sum(axis=-1))
+    corr = cov / np.clip(denom, 1e-8, None)
+    return torch.from_numpy(corr).float()
+
+
+class SpearmanCorrAcrossTargets(torchmetrics.Metric):
+    """Mean per-region Spearman correlation across the target (cell-type) axis.
+
+    Complements the per-target (across-region) Pearson metrics: those ask
+    "within a cell type, are regions ranked correctly?"; this asks "within a
+    region, are cell types ranked correctly?" — the specificity axis needed
+    for cell-type-targeted enhancer design.
+
+    Valid bins (any channel unmasked) are selected from ``[B, L, C]``. Regions
+    whose target is (near-)constant across tracks carry no cell-type ordering
+    and are excluded. Undefined when ``C < 2`` (returns NaN).
+    """
+
+    higher_is_better: bool = True
+    full_state_update: bool = True
+    log_key: str = "spearman_across_targets"
+    is_per_target: bool = False
+
+    sum_corr: torch.Tensor
+    count: torch.Tensor
+
+    def __init__(self, min_target_std: float = 1e-6) -> None:
+        super().__init__()
+        self.min_target_std = min_target_std
+        self.add_state("sum_corr", default=torch.tensor(0.0), dist_reduce_fx="sum")
+        self.add_state("count", default=torch.tensor(0), dist_reduce_fx="sum")
+
+    def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Accumulate one batch of shape ``[B, L, C]`` (mask optional)."""
+        if preds.shape[-1] < 2:
+            return  # across-target correlation undefined for a single track
+
+        if mask is not None:
+            valid = mask.any(dim=-1)  # [B, L]
+            preds = preds[valid]  # [N, C]
+            target = target[valid]  # [N, C]
+        else:
+            preds = preds.reshape(-1, preds.shape[-1])
+            target = target.reshape(-1, target.shape[-1])
+
+        # Drop regions with no cell-type variation in the target.
+        keep = target.std(dim=-1) > self.min_target_std
+        if not bool(keep.any()):
+            return
+        preds, target = preds[keep], target[keep]
+
+        corr = spearman_across_targets(preds, target)  # [N], on CPU
+        self.sum_corr += corr.sum().to(self.sum_corr.device)
+        self.count += corr.numel()
+
+    def compute(self) -> torch.Tensor:
+        """Return scalar mean per-region across-target Spearman r (NaN if empty)."""
+        if self.count == 0:
+            return torch.tensor(float("nan"))
+        return self.sum_corr / self.count
+
+
 class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
     """Concordance correlation coefficient (CCC) per target, accumulated over an epoch.
 
