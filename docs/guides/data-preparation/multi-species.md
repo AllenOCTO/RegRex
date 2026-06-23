@@ -386,7 +386,7 @@ split/
 Create a data module configuration file (e.g., in your own config directory):
 
 ```yaml
-_target_: enhancerdesigner.data.lightning_datamodule.EnformerDataModule
+_target_: enhancerdesigner.data.lightning_datamodule.ZarrDataModule
 zarr_root: "/scratch1/basal_ganglia_overlap/dataset.zarr"
 mode: multi-species
 species:
