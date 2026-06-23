@@ -57,7 +57,7 @@ def vcf_path(tmp_path: Path) -> Path:
             "chr1\t100\trs1\tT\tA\t.\tPASS\t.",  # valid SNP
             "chr1\t200\trs2\tAC\tA\t.\tPASS\t.",  # indel — skip
             "chr1\t300\trs3\tG\t<NON_REF>\t.\tPASS\t.",  # symbolic — skip
-            "chr1\t400\trs4\tC\tG\t.\tPASS\t.",  # second valid SNP
+            "chr1\t400\trs4\tT\tC\t.\tPASS\t.",  # second valid SNP (index 399 → 399%4=3 → "T")
         ],
     )
     return path
