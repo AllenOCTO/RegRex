@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.data.variant_data import VariantData
+from enhancerdesigner.data.variant_data import VariantData, _parse_variant_id
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -360,6 +360,111 @@ class TestFromTsv:
         alt = vd.alt_sequences[0]
         diffs = (wt != alt).nonzero(as_tuple=True)[0]
         assert len(diffs) == 1
+
+
+# ---------------------------------------------------------------------------
+# _parse_variant_id
+# ---------------------------------------------------------------------------
+
+
+class TestParseVariantId:
+    def test_valid_snp(self):
+        assert _parse_variant_id("chr1:1027869:C:T") == ("chr1", 1027869, "C", "T")
+
+    def test_uppercase_normalisation(self):
+        assert _parse_variant_id("chr1:100:a:g") == ("chr1", 100, "A", "G")
+
+    def test_missing_field_returns_none(self):
+        assert _parse_variant_id("chr1:100:C") is None
+
+    def test_extra_field_returns_none(self):
+        assert _parse_variant_id("chr1:100:C:T:X") is None
+
+    def test_non_integer_pos_returns_none(self):
+        assert _parse_variant_id("chr1:abc:C:T") is None
+
+    def test_zero_pos_returns_none(self):
+        assert _parse_variant_id("chr1:0:C:T") is None
+
+    def test_negative_pos_returns_none(self):
+        assert _parse_variant_id("chr1:-1:C:T") is None
+
+    def test_indel_ref_returns_none(self):
+        assert _parse_variant_id("chr1:100:AC:T") is None
+
+    def test_indel_alt_returns_none(self):
+        assert _parse_variant_id("chr1:100:C:TT") is None
+
+    def test_n_allele_returns_none(self):
+        assert _parse_variant_id("chr1:100:N:T") is None
+
+    def test_non_string_returns_none(self):
+        assert _parse_variant_id(None) is None  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# from_tsv — variant_col path
+# ---------------------------------------------------------------------------
+
+
+class TestFromTsvVariantCol:
+    @pytest.fixture()
+    def variant_tsv(self, tmp_path: Path) -> Path:
+        path = tmp_path / "variants.tsv"
+        pd.DataFrame(
+            {
+                "variant": ["chr1:100:T:A", "chr1:200:G:C", "bad_row", "chr1:300:A:A"],
+                "score": [0.9, 0.8, 0.7, 0.6],
+            }
+        ).to_csv(path, sep="\t", index=False)
+        return path
+
+    def test_loads_valid_snps(self, variant_tsv, fasta_path):
+        # "bad_row" is unparseable; chr1:300:A:A is ref==alt (but still a valid SNP format, gets loaded)
+        vd = VariantData.from_tsv(variant_tsv, fasta_path, INPUT_LENGTH, variant_col="variant")
+        assert len(vd) >= 2
+
+    def test_sequence_shape(self, variant_tsv, fasta_path):
+        vd = VariantData.from_tsv(variant_tsv, fasta_path, INPUT_LENGTH, variant_col="variant")
+        assert vd.wt_sequences.shape[1] == INPUT_LENGTH
+        assert vd.alt_sequences.shape == vd.wt_sequences.shape
+
+    def test_metadata_has_chrom_pos(self, variant_tsv, fasta_path):
+        vd = VariantData.from_tsv(variant_tsv, fasta_path, INPUT_LENGTH, variant_col="variant")
+        assert "chrom" in vd.metadata_df.columns
+        assert "pos" in vd.metadata_df.columns
+
+    def test_original_columns_carried_through(self, variant_tsv, fasta_path):
+        vd = VariantData.from_tsv(variant_tsv, fasta_path, INPUT_LENGTH, variant_col="variant")
+        assert "score" in vd.metadata_df.columns
+
+    def test_deduplication_by_variant_col(self, tmp_path, fasta_path):
+        path = tmp_path / "dups.tsv"
+        pd.DataFrame({"variant": ["chr1:100:T:A", "chr1:100:T:A"]}).to_csv(path, sep="\t", index=False)
+        vd = VariantData.from_tsv(path, fasta_path, INPUT_LENGTH, variant_col="variant")
+        assert len(vd) == 1
+
+    def test_missing_variant_col_raises(self, tmp_path, fasta_path):
+        path = tmp_path / "no_col.tsv"
+        pd.DataFrame({"other": ["chr1:100:T:A"]}).to_csv(path, sep="\t", index=False)
+        with pytest.raises(ValueError, match="variant_id"):
+            VariantData.from_tsv(path, fasta_path, INPUT_LENGTH, variant_col="variant_id")
+
+    def test_wt_alt_differ_at_variant_position(self, tmp_path, fasta_path):
+        path = tmp_path / "snp.tsv"
+        pd.DataFrame({"variant": ["chr1:100:T:A"]}).to_csv(path, sep="\t", index=False)
+        vd = VariantData.from_tsv(path, fasta_path, INPUT_LENGTH, variant_col="variant")
+        assert len(vd) == 1
+        diffs = (vd.wt_sequences[0] != vd.alt_sequences[0]).nonzero(as_tuple=True)[0]
+        assert len(diffs) == 1
+
+    def test_chr_prefix_normalisation(self, tmp_path, fasta_path):
+        """Chromosome without 'chr' prefix should still match FASTA."""
+        path = tmp_path / "nochr.tsv"
+        pd.DataFrame({"variant": ["1:100:T:A"]}).to_csv(path, sep="\t", index=False)
+        vd = VariantData.from_tsv(path, fasta_path, INPUT_LENGTH, variant_col="variant")
+        assert len(vd) == 1
+        assert vd.metadata_df["chrom"].iloc[0] == "chr1"
 
 
 # ---------------------------------------------------------------------------

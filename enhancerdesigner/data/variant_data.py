@@ -63,6 +63,35 @@ def _parse_gwas_allele(risk_allele_str: str) -> str | None:
     return allele
 
 
+def _parse_variant_id(variant_id: str) -> tuple[str, int, str, str] | None:
+    """Parse a colon-delimited variant ID in the format ``chrom:pos:ref:alt``.
+
+    Accepts the common ``chr1:1027869:C:T`` notation.  Returns
+    ``(chrom, pos_1based, ref, alt)`` or ``None`` when parsing fails,
+    the position is not a positive integer, or either allele is not a
+    single ACGT nucleotide.  Only SNPs are accepted.
+    """
+    if not isinstance(variant_id, str):
+        return None
+    parts = variant_id.strip().split(":")
+    if len(parts) != 4:
+        return None
+    chrom, pos_str, ref, alt = parts
+    ref = ref.upper().strip()
+    alt = alt.upper().strip()
+    if len(ref) != 1 or len(alt) != 1:
+        return None
+    if ref not in "ACGT" or alt not in "ACGT":
+        return None
+    try:
+        pos = int(pos_str)
+    except ValueError:
+        return None
+    if pos <= 0:
+        return None
+    return chrom, pos, ref, alt
+
+
 def _build_wt_alt_tensors(
     fasta,
     chrom: str,
@@ -458,6 +487,7 @@ class VariantData(BaseSequenceData):
         chr_col: str = "CHR_ID",
         pos_col: str = "CHR_POS",
         allele_col: str = "STRONGEST SNP-RISK ALLELE",
+        variant_col: str | None = None,
         max_variants: int | None = None,
     ) -> VariantData:
         """Load biallelic SNPs from a GWAS Catalog TSV or any delimited file.
@@ -483,7 +513,13 @@ class VariantData(BaseSequenceData):
             Column name for position (default: GWAS Catalog ``CHR_POS``).
         allele_col
             Column name for risk allele (default: GWAS Catalog
-            ``STRONGEST SNP-RISK ALLELE``).
+            ``STRONGEST SNP-RISK ALLELE``).  Ignored when *variant_col*
+            is set.
+        variant_col
+            Optional column name containing variants in
+            ``chrom:pos:ref:alt`` format (e.g. ``chr1:1027869:C:T``).
+            When provided, *chr_col*, *pos_col*, and *allele_col* are
+            ignored.
         max_variants
             Cap on number of rows processed (``None`` = all).
 
@@ -499,21 +535,35 @@ class VariantData(BaseSequenceData):
             df = df.head(int(max_variants))
         logger.info("Loaded %d rows from %s", len(df), tsv_path)
 
-        for col in [chr_col, pos_col, allele_col]:
-            if col not in df.columns:
+        if variant_col is not None:
+            if variant_col not in df.columns:
                 logger.error(
                     "Required column %r not found in %s. Available: %s",
-                    col,
+                    variant_col,
                     tsv_path,
                     list(df.columns),
                 )
                 raise ValueError(
-                    f"Required column {col!r} not found in {tsv_path}. Available columns: {list(df.columns)}"
+                    f"Required column {variant_col!r} not found in {tsv_path}. Available columns: {list(df.columns)}"
                 )
+            dedup_cols = [variant_col]
+        else:
+            for col in [chr_col, pos_col, allele_col]:
+                if col not in df.columns:
+                    logger.error(
+                        "Required column %r not found in %s. Available: %s",
+                        col,
+                        tsv_path,
+                        list(df.columns),
+                    )
+                    raise ValueError(
+                        f"Required column {col!r} not found in {tsv_path}. Available columns: {list(df.columns)}"
+                    )
+            dedup_cols = [chr_col, pos_col, allele_col]
 
-        # Deduplicate by (chrom, pos, allele) — keep first occurrence
+        # Deduplicate — keep first occurrence
         n_before = len(df)
-        df = df.drop_duplicates(subset=[chr_col, pos_col, allele_col], keep="first").reset_index(drop=True)
+        df = df.drop_duplicates(subset=dedup_cols, keep="first").reset_index(drop=True)
         n_dup = n_before - len(df)
         if n_dup > 0:
             logger.info("Removed %d duplicate variants; %d unique remain", n_dup, len(df))
@@ -527,28 +577,40 @@ class VariantData(BaseSequenceData):
         n_skipped = 0
 
         for _, row in tqdm(df.iterrows(), total=len(df), desc="Loading TSV variants", leave=False):
-            chrom_raw = str(row[chr_col]).strip()
-            if chrom_raw in ("nan", "NaN", ""):
-                n_skipped += 1
-                continue
-            chrom = _normalise_chrom(chrom_raw, fasta_keys)
-            if chrom is None:
-                n_skipped += 1
-                continue
-
-            try:
-                pos = int(row[pos_col])
-                if pos <= 0:
+            if variant_col is not None:
+                parsed = _parse_variant_id(str(row[variant_col]))
+                if parsed is None:
                     n_skipped += 1
                     continue
-            except (ValueError, TypeError):
-                n_skipped += 1
-                continue
+                chrom_raw, pos, ref_from_col, alt_allele = parsed
+                chrom = _normalise_chrom(chrom_raw, fasta_keys)
+                if chrom is None:
+                    n_skipped += 1
+                    continue
+            else:
+                ref_from_col = None
+                chrom_raw = str(row[chr_col]).strip()
+                if chrom_raw in ("nan", "NaN", ""):
+                    n_skipped += 1
+                    continue
+                chrom = _normalise_chrom(chrom_raw, fasta_keys)
+                if chrom is None:
+                    n_skipped += 1
+                    continue
 
-            alt_allele = _parse_gwas_allele(str(row[allele_col]))
-            if alt_allele is None or len(alt_allele) != 1:
-                n_skipped += 1
-                continue
+                try:
+                    pos = int(row[pos_col])
+                    if pos <= 0:
+                        n_skipped += 1
+                        continue
+                except (ValueError, TypeError):
+                    n_skipped += 1
+                    continue
+
+                alt_allele = _parse_gwas_allele(str(row[allele_col]))
+                if alt_allele is None or len(alt_allele) != 1:
+                    n_skipped += 1
+                    continue
 
             try:
                 wt_t, alt_t, ref_base = _build_wt_alt_tensors(fasta, chrom, pos, alt_allele, input_length)
@@ -556,6 +618,15 @@ class VariantData(BaseSequenceData):
                 logger.warning("Skipping %s:%d — %s", chrom, pos, exc)
                 n_skipped += 1
                 continue
+
+            if ref_from_col is not None and ref_from_col != ref_base:
+                logger.warning(
+                    "Ref mismatch at %s:%d — variant_col says %r, FASTA says %r; using FASTA ref",
+                    chrom,
+                    pos,
+                    ref_from_col,
+                    ref_base,
+                )
 
             wt_list.append(wt_t)
             alt_list.append(alt_t)
