@@ -44,7 +44,7 @@ attribution:
 # Visualization settings
 visualization:
   output_file: genomic_region_plot.png
-  dpi: 150
+  dpi: 300
   figsize_width: 16
   figsize_per_track: 1.5  # Height per track in inches
 
