@@ -369,10 +369,10 @@ def write_species(
     bed_path: str,
     bigwigs: dict,
     L: int,  # length of the stored sequence window
-    bin_size: int,  # size of each target bin
+    bin_size: int | None,  # size of each target bin; None (with target_length None) -> one bin per BED region
     B: int,  # batch size
     tables_dir: Path,
-    target_length: int | None = None,  # central region to score; None -> full window L
+    target_length: int | None = None,  # central region to score; None -> full window L (or BED region, see below)
     chunk_size: int | None = None,
     agg_name: Literal["mean", "sum"] = "mean",
     store_seq_onehot: bool = False,
@@ -402,19 +402,34 @@ def write_species(
     adjusted_windows = []
     filtered_count = 0
 
-    # Target region: full window by default, or a central sub-window.
-    if target_length is None:
-        target_length = L
-    if not (0 < target_length <= L):
-        msg = f"[{name}] target_length={target_length} must satisfy 0 < target_length <= L={L}"
-        logger.error(msg)
-        raise ValueError(msg)
-    if target_length % bin_size != 0:
-        msg = f"[{name}] target_length={target_length} is not divisible by bin_size={bin_size}"
-        logger.error(msg)
-        raise ValueError(msg)
+    # Target region resolution. Three cases:
+    #   1. Neither bin_size nor target_length given -> BED-region mode: score
+    #      accessibility over each original BED region as a single bin (T=1).
+    #      The stored sequence is still the full L window.
+    #   2. bin_size given, target_length omitted -> central full-window binning
+    #      (target_length defaults to L), unchanged from before.
+    #   3. both given -> central target_length sub-window binned at bin_size.
+    bed_region_mode = bin_size is None and target_length is None
+    if bed_region_mode:
+        T = 1
+        logger.info(f"[{name}] No bin_size/target_length given - scoring accessibility per BED region (T=1)")
+    else:
+        if bin_size is None:
+            msg = f"[{name}] bin_size is required when target_length={target_length} is set"
+            logger.error(msg)
+            raise ValueError(msg)
+        if target_length is None:
+            target_length = L
+        if not (0 < target_length <= L):
+            msg = f"[{name}] target_length={target_length} must satisfy 0 < target_length <= L={L}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if target_length % bin_size != 0:
+            msg = f"[{name}] target_length={target_length} is not divisible by bin_size={bin_size}"
+            logger.error(msg)
+            raise ValueError(msg)
+        T = target_length // bin_size
 
-    T = target_length // bin_size
     chunk_size = 8 if chunk_size is None else chunk_size
 
     for _, row in windows.iterrows():
@@ -446,7 +461,16 @@ def write_species(
             continue
 
         adjusted_windows.append(
-            {"chrom": actual_chrom, "start": new_start, "end": new_end, "left_pad": left_pad, "right_pad": right_pad}
+            {
+                "chrom": actual_chrom,
+                "start": new_start,
+                "end": new_end,
+                "left_pad": left_pad,
+                "right_pad": right_pad,
+                # Original BED coordinates, used as the scoring region in BED-region mode.
+                "orig_start": start,
+                "orig_end": end,
+            }
         )
 
     if filtered_count > 0:
@@ -465,18 +489,27 @@ def write_species(
     left_pads = windows_df["left_pad"].values
     right_pads = windows_df["right_pad"].values
 
-    # Target coordinates: central `target_length` slice of each stored window.
-    # The sequence is still stored over the full L; only the bigWig signal is
-    # binned over this central region. When target_length == L these equal the
-    # full-window coords, leaving the default binning unchanged.
-    tgt_coords = [
-        compute_target_window(s, e, lp, rp, L, target_length)
-        for s, e, lp, rp in zip(starts, ends, left_pads, right_pads, strict=True)
-    ]
-    tgt_starts = np.array([c[0] for c in tgt_coords])
-    tgt_ends = np.array([c[1] for c in tgt_coords])
-    tgt_left_pads = np.array([c[2] for c in tgt_coords])
-    tgt_right_pads = np.array([c[3] for c in tgt_coords])
+    # Target coordinates: the genomic region whose bigWig signal is binned.
+    # The sequence is always stored over the full L window; only the target
+    # region differs by mode.
+    if bed_region_mode:
+        # Score the original BED region exactly (one bin, no synthetic padding).
+        tgt_starts = windows_df["orig_start"].values
+        tgt_ends = windows_df["orig_end"].values
+        tgt_left_pads = np.zeros(len(windows_df), dtype=int)
+        tgt_right_pads = np.zeros(len(windows_df), dtype=int)
+    else:
+        # Central `target_length` slice of each stored window. When
+        # target_length == L these equal the full-window coords, leaving the
+        # default binning unchanged.
+        tgt_coords = [
+            compute_target_window(s, e, lp, rp, L, target_length)
+            for s, e, lp, rp in zip(starts, ends, left_pads, right_pads, strict=True)
+        ]
+        tgt_starts = np.array([c[0] for c in tgt_coords])
+        tgt_ends = np.array([c[1] for c in tgt_coords])
+        tgt_left_pads = np.array([c[2] for c in tgt_coords])
+        tgt_right_pads = np.array([c[3] for c in tgt_coords])
 
     N, F = len(windows_df), len(bigwigs)
     logger.debug(
@@ -522,8 +555,9 @@ def write_species(
 
     tgt_arr.attrs["celltype_names"] = celltype_names
     tgt_arr.attrs["n_celltypes"] = F
-    tgt_arr.attrs["target_length"] = target_length
-    tgt_arr.attrs["bin_size"] = bin_size
+    tgt_arr.attrs["target_mode"] = "bed_region" if bed_region_mode else "central_window"
+    tgt_arr.attrs["target_length"] = target_length  # None in BED-region mode (per-region widths)
+    tgt_arr.attrs["bin_size"] = bin_size  # None in BED-region mode (one bin per region)
 
     g.attrs["celltype_names"] = celltype_names
     g.attrs["n_celltypes"] = len(celltype_names)
@@ -590,10 +624,23 @@ def write_species(
             batch_lpads = tgt_left_pads[i:j]
             batch_rpads = tgt_right_pads[i:j]
 
-            # Prepare args for parallel workers
+            # Prepare args for parallel workers. The worker's `L` argument is only
+            # used to zero padded bins; in BED-region mode there is no synthetic
+            # padding (pads are 0), so the stored L is a harmless placeholder.
+            worker_target_len = L if bed_region_mode else target_length
             bw_paths = list(bigwigs.values())
             worker_args = [
-                (bw_path, batch_chroms, batch_starts, batch_ends, batch_lpads, batch_rpads, T, target_length, agg_name)
+                (
+                    bw_path,
+                    batch_chroms,
+                    batch_starts,
+                    batch_ends,
+                    batch_lpads,
+                    batch_rpads,
+                    T,
+                    worker_target_len,
+                    agg_name,
+                )
                 for bw_path in bw_paths
             ]
 
@@ -727,11 +774,14 @@ def build_from_cfg(cfg: dict):
 
     root = zarr.open_group(str(out_root), mode="a")
     L = int(cfg["sequence_length"])  # TODO: add validation
-    bin_size = int(cfg["bin_size"])  # TODO: add validation
-    # Central region scored by the bigWig binning. Defaults to the full window
-    # so existing configs are unchanged.
-    target_length_raw = cfg.get("target_length")
-    target_length = L if target_length_raw is None else int(target_length_raw)
+    # bin_size and target_length are both optional. When neither is given, the
+    # bigWig signal is scored as a single bin over each original BED region
+    # (sequence length is still controlled by sequence_length). When only
+    # bin_size is given, target_length defaults to the full window L.
+    bin_size = cfg.get("bin_size", None)
+    bin_size = int(bin_size) if bin_size is not None else None
+    target_length = cfg.get("target_length", None)
+    target_length = int(target_length) if target_length is not None else None
     B = int(cfg.get("batch_size", 64))
     chunk_size = int(cfg.get("chunk_size", 8))
     agg_name = str(cfg.get("aggregation_method", "mean"))  # type: ignore
