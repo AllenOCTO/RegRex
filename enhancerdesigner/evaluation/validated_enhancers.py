@@ -16,9 +16,14 @@ from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.evaluation.manifest import (
     ValidatedEnhancerEntry,
     load_table,
+    resolve_track_names,
     validate_validated_enhancer_entry,
 )
-from enhancerdesigner.evaluation.metrics_registry import compute_metric
+from enhancerdesigner.evaluation.metrics_registry import (
+    ValidatedEnhancerPerRow,
+    compute_validated_enhancer_metric,
+    compute_validated_enhancer_per_row,
+)
 from enhancerdesigner.evaluation.plots import plot_validated_enhancer_results
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.utils.logger import setup_logger
@@ -34,17 +39,6 @@ class ValidatedEnhancerResult:
     summary_table: pd.DataFrame
     per_row_table: pd.DataFrame
     skipped_table: pd.DataFrame
-
-
-def _resolve_track_names(model: BaseModel, species: str | None) -> list[str]:
-    target_names = model.target_names
-    if isinstance(target_names, dict):
-        if species is None:
-            msg = "entry.species is required for multi-species models in validated enhancer evaluation."
-            logger.error(msg)
-            raise ValueError(msg)
-        return target_names[species]
-    return target_names
 
 
 def model_output_subdir(model_ref: str) -> str:
@@ -123,10 +117,12 @@ def _drop_blank_rows(
 def _filter_input_table(
     entry: ValidatedEnhancerEntry,
     skipped: list[dict[str, object]],
+    table: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Load and pre-filter the enhancer table, recording dropped rows.
+    """Pre-filter the enhancer table, recording dropped rows.
 
-    Applies, in order:
+    ``table`` is loaded from ``entry.enhancer_table`` when omitted; pass an
+    already-loaded frame to avoid re-reading it. Applies, in order:
       1. Optional species filter (``entry.species_filter``).
       2. Missing-target filter on ``entry.target_column`` (null/blank labels).
       3. Missing-sequence filter when ``entry.sequence_column`` is set, else
@@ -134,7 +130,7 @@ def _filter_input_table(
       4. Unmapped-target-label filter (labels mapped to ``None``/``[]``).
       5. Missing-class filter when ``entry.class_column`` is set.
     """
-    table = load_table(entry.enhancer_table)
+    table = load_table(entry.enhancer_table) if table is None else table
 
     if entry.species_filter is not None:
         table = table[table[entry.species_column].isin(entry.species_filter)].copy()
@@ -341,57 +337,6 @@ def _build_target_mask(
     return mask
 
 
-@dataclass
-class _PerRowMetrics:
-    """Per-row tensors derived from ``scores`` and ``target_mask``.
-
-    All tensors are 1-D with shape ``(n_rows,)``.
-    """
-
-    pred_top1: torch.Tensor
-    target_scores: torch.Tensor
-    target_rank: torch.Tensor
-    target_rank_normalized: torch.Tensor
-    specificity_ratio: torch.Tensor
-    top1_top2_gap: torch.Tensor
-
-
-def _compute_per_row_metrics(scores: torch.Tensor, target_mask: torch.Tensor) -> _PerRowMetrics:
-    """Compute per-row argmax, target score, rank (raw + normalized), specificity, and top1-top2 gap.
-
-    For single-track models, ``target_rank_normalized`` and ``specificity_ratio``
-    collapse to 1.0 and ``top1_top2_gap`` to 0.0 since the comparison is
-    undefined.
-    """
-    n_rows, n_tracks = scores.shape
-    pred_top1 = scores.argmax(dim=1)
-    masked_for_target = scores.masked_fill(~target_mask, float("-inf"))
-    target_scores = masked_for_target.max(dim=1).values
-    better_count = (scores > target_scores.unsqueeze(1)).sum(dim=1)
-    target_rank = better_count + 1
-    if n_tracks == 1:
-        target_rank_normalized = torch.ones(n_rows, dtype=torch.float32)
-        specificity_ratio = torch.ones(n_rows, dtype=torch.float32)
-        top1_top2_gap = torch.zeros(n_rows, dtype=torch.float32)
-    else:
-        target_rank_normalized = 1.0 - (target_rank.float() - 1.0) / float(n_tracks - 1)
-        non_target_count = (~target_mask).sum(dim=1).float().clamp(min=1.0)
-        non_target_mean = scores.masked_fill(target_mask, 0.0).sum(dim=1) / non_target_count
-        non_target_mean = torch.clamp(non_target_mean, min=1e-6)
-        specificity_ratio = target_scores / non_target_mean
-        top2_values = torch.topk(scores, k=2, dim=1).values
-        top1_top2_gap = top2_values[:, 0] - top2_values[:, 1]
-
-    return _PerRowMetrics(
-        pred_top1=pred_top1,
-        target_scores=target_scores,
-        target_rank=target_rank,
-        target_rank_normalized=target_rank_normalized,
-        specificity_ratio=specificity_ratio,
-        top1_top2_gap=top1_top2_gap,
-    )
-
-
 def _build_per_row_table(
     *,
     table: pd.DataFrame,
@@ -399,7 +344,7 @@ def _build_per_row_table(
     model_name: str,
     track_names: list[str],
     label_to_track_indices: dict[str, list[int]],
-    per_row_metrics: _PerRowMetrics,
+    per_row_metrics: ValidatedEnhancerPerRow,
 ) -> pd.DataFrame:
     """Assemble the per-row results DataFrame, including class columns when configured."""
     target_tracks_per_row = [list(label_to_track_indices[label]) for label in table[entry.target_column].astype(str)]
@@ -500,22 +445,25 @@ def supported_labels(entry: ValidatedEnhancerEntry, track_names: list[str]) -> s
     }
 
 
-def score_validated_enhancer_entry(entry: ValidatedEnhancerEntry, model: BaseModel) -> _ScoredEntry:
+def score_validated_enhancer_entry(
+    entry: ValidatedEnhancerEntry, model: BaseModel, table: pd.DataFrame | None = None
+) -> _ScoredEntry:
     """Pre-filter the enhancer table and score every sequence (no metrics yet).
 
     Split out from metric finalization so the evaluator can compute a shared
     target set across models before ranking (see
-    :func:`finalize_validated_enhancer_entry`).
+    :func:`finalize_validated_enhancer_entry`). Pass ``table`` to reuse an
+    already-loaded enhancer table (e.g. the one used for validation).
     """
     skipped_rows: list[dict[str, object]] = []
 
-    table = _filter_input_table(entry=entry, skipped=skipped_rows)
+    table = _filter_input_table(entry=entry, skipped=skipped_rows, table=table)
     if table.empty:
         msg = "No rows remain after filtering missing/unmapped validated enhancer rows."
         logger.error(msg)
         raise ValueError(msg)
 
-    track_names = _resolve_track_names(model=model, species=entry.species)
+    track_names = resolve_track_names(model=model, species=entry.species)
     table = table.reset_index(drop=True)
     if entry.sequence_column is not None:
         scores, table = _score_from_sequence_column(table=table, entry=entry, model=model, skipped=skipped_rows)
@@ -589,6 +537,14 @@ def finalize_validated_enhancer_entry(
         target_to_track=entry.target_to_track,
         track_names=track_names,
     )
+    if not any(label_to_track_indices.values()):
+        msg = (
+            f"No target label for entry '{entry.name}' resolves to a model track "
+            "(every mapped track is absent from the candidate set); check "
+            "target_to_track against model.target_names."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
     n_tracks = scores.shape[1]
     target_mask = _build_target_mask(
         labels=table[entry.target_column].astype(str).tolist(),
@@ -596,11 +552,11 @@ def finalize_validated_enhancer_entry(
         n_tracks=n_tracks,
     )
 
+    per_row_metrics = compute_validated_enhancer_per_row(scores=scores, target_mask=target_mask, topk=entry.topk)
+
     summary: dict[str, float] = {}
     for metric_name in entry.metrics:
-        summary.update(compute_metric(metric_name=metric_name, scores=scores, target_mask=target_mask, topk=entry.topk))
-
-    per_row_metrics = _compute_per_row_metrics(scores=scores, target_mask=target_mask)
+        summary.update(compute_validated_enhancer_metric(metric_name=metric_name, per_row=per_row_metrics))
 
     model_name = entry.name
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -672,7 +628,8 @@ def run_validated_enhancer_eval(
     Returns:
         ``ValidatedEnhancerResult`` with the summary, per-row, and skipped tables.
     """
-    validate_validated_enhancer_entry(entry=entry, model=model)
-    scored = score_validated_enhancer_entry(entry=entry, model=model)
+    table = load_table(entry.enhancer_table)
+    validate_validated_enhancer_entry(entry=entry, model=model, table=table)
+    scored = score_validated_enhancer_entry(entry=entry, model=model, table=table)
     shared_labels = supported_labels(entry, scored.track_names) if entry.restrict_to_shared_targets else None
     return finalize_validated_enhancer_entry(scored=scored, output_dir=output_dir, shared_labels=shared_labels)

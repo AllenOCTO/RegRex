@@ -5,7 +5,6 @@ import pytest
 from enhancerdesigner.evaluation.manifest import (
     DEFAULT_METRICS,
     EvalEntry,
-    EvalManifest,
     EvaluationManifest,
     ValidatedEnhancerEntry,
 )
@@ -34,7 +33,9 @@ class TestEvalEntry:
         assert entry.eval_species == ["Homo_sapiens"]
 
 
-class TestEvalManifest:
+class TestStage1Manifest:
+    """Stage 1 parsing via the unified :class:`EvaluationManifest`."""
+
     def test_from_config_valid(self) -> None:
         cfg = {
             "manifest": {
@@ -54,7 +55,7 @@ class TestEvalManifest:
                 ]
             }
         }
-        manifest = EvalManifest.from_config(cfg)
+        manifest = EvaluationManifest.from_config(cfg)
         assert len(manifest.entries) == 2
         assert manifest.entries[0].name == "model_a"
         assert manifest.entries[0].splits == ["test"]
@@ -63,7 +64,7 @@ class TestEvalManifest:
 
     def test_name_defaults_to_model(self) -> None:
         cfg = {"manifest": {"entries": [{"model": "/tmp/a.ckpt", "dataset": "single_species_toy"}]}}
-        manifest = EvalManifest.from_config(cfg)
+        manifest = EvaluationManifest.from_config(cfg)
         assert manifest.entries[0].name == "/tmp/a.ckpt"
 
     def test_shared_fields_merge_into_each_entry(self) -> None:
@@ -77,24 +78,24 @@ class TestEvalManifest:
                 ],
             }
         }
-        manifest = EvalManifest.from_config(cfg)
+        manifest = EvaluationManifest.from_config(cfg)
         assert [e.dataset for e in manifest.entries] == ["single_species_toy", "single_species_toy"]
         assert manifest.entries[0].metrics == ["mae"]
         assert manifest.entries[1].metrics == ["mse"]
 
     def test_from_config_empty_raises(self) -> None:
         with pytest.raises(ValueError, match="at least one entry"):
-            EvalManifest.from_config({"manifest": {"entries": []}})
+            EvaluationManifest.from_config({"manifest": {"entries": []}})
 
     def test_from_config_missing_required_fields(self) -> None:
         cfg = {"manifest": {"entries": [{"name": "incomplete"}]}}
         with pytest.raises(ValueError, match="missing required fields"):
-            EvalManifest.from_config(cfg)
+            EvaluationManifest.from_config(cfg)
 
     def test_from_config_non_dict_entry_raises(self) -> None:
         cfg = {"manifest": {"entries": ["not_a_dict"]}}
         with pytest.raises(ValueError, match="must be a dict"):
-            EvalManifest.from_config(cfg)
+            EvaluationManifest.from_config(cfg)
 
 
 def _validated_entry_cfg(**overrides: object) -> dict:

@@ -11,6 +11,7 @@ Each :class:`MetricSpec` declares:
 - ``is_per_target``: Whether the metric returns ``[C]`` per-target values.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -271,22 +272,24 @@ def compute_torchmetrics_metric(
     preds: torch.Tensor,
     targets: torch.Tensor,
     mask: torch.Tensor | None,
+    batch_size: int = 64,
 ) -> torch.Tensor:
     """Instantiate a torchmetrics metric and compute it on full prediction/target arrays.
 
-    Feeds data in batches of 64 to avoid OOM on large datasets.
+    Feeds data in chunks of ``batch_size`` sequences to bound peak memory on large
+    datasets; smaller values trade speed for lower memory (relevant for big models).
 
     Args:
         spec: Metric specification from the registry.
         preds: Full predictions ``(N, L, C)``.
         targets: Full targets ``(N, L, C)``.
         mask: Optional mask ``(N, L, C)``.
+        batch_size: Number of sequences fed to the metric per update step.
 
     Returns:
         Computed metric value (scalar or ``[C]``).
     """
     metric = spec.torchmetrics_class(**spec.kwargs).to(preds.device)
-    batch_size = 64
     n_seqs = preds.shape[0]
 
     for start in range(0, n_seqs, batch_size):
@@ -343,154 +346,149 @@ def _best_target_scores(scores: torch.Tensor, target_mask: torch.Tensor) -> torc
     return masked.max(dim=1).values
 
 
-def _normalized_target_ranks(scores: torch.Tensor, target_mask: torch.Tensor) -> torch.Tensor:
-    """Best (lowest) rank among target tracks, normalized to [0, 1] (1.0 = best)."""
-    best_target = _best_target_scores(scores, target_mask).unsqueeze(1)
-    better_counts = (scores > best_target).sum(dim=1).float()
-    rank = better_counts + 1.0
-    if scores.shape[1] == 1:
-        return torch.ones_like(rank)
-    return 1.0 - (rank - 1.0) / float(scores.shape[1] - 1)
+@dataclass
+class ValidatedEnhancerPerRow:
+    """Per-row quantities derived once from a ``(N, T)`` score matrix + target mask.
 
-
-def validated_enhancer_top1_accuracy(
-    scores: torch.Tensor, target_mask: torch.Tensor, _topk: int = 5
-) -> dict[str, float]:
-    """Top-1 accuracy: row is correct if argmax falls on any target track.
-
-    Args:
-        scores: ``(N, T)`` predicted scores.
-        target_mask: ``(N, T)`` bool — true where the column is a target track for the row.
-        _topk: Unused; present for uniform signature.
-
-    Returns:
-        Dict with key ``validated_enhancer_top1_accuracy``.
+    Every validated-enhancer metric is an aggregate of these tensors, so they are
+    computed in a single pass and shared by both the summary aggregation and the
+    per-row results table. All tensors are 1-D ``(N,)``: ``top1_hit`` / ``topk_hit``
+    are bool, ``pred_top1`` / ``target_rank`` are long, the rest are float.
     """
-    scores, target_mask = _validate_score_inputs(scores, target_mask)
-    pred_idx = scores.argmax(dim=1)
-    hit = target_mask[torch.arange(scores.shape[0]), pred_idx]
-    return {"validated_enhancer_top1_accuracy": float(hit.float().mean().item())}
+
+    pred_top1: torch.Tensor
+    top1_hit: torch.Tensor
+    topk_hit: torch.Tensor
+    target_scores: torch.Tensor
+    target_rank: torch.Tensor
+    target_rank_normalized: torch.Tensor
+    specificity_ratio: torch.Tensor
+    top1_top2_gap: torch.Tensor
 
 
-def validated_enhancer_topk_accuracy(
+def compute_validated_enhancer_per_row(
     scores: torch.Tensor, target_mask: torch.Tensor, topk: int = 5
-) -> dict[str, float]:
-    """Top-k accuracy: row is correct if any target track appears in top-k.
+) -> ValidatedEnhancerPerRow:
+    """Compute every validated-enhancer per-row quantity in one validated pass.
+
+    Validates the inputs once, then derives argmax/top-1 hit, top-k hit, best
+    target score, raw + normalized target rank, specificity ratio, and top1-top2
+    gap. For single-track models the rank/specificity collapse to 1.0 and the gap
+    to 0.0 (the off-target comparison is undefined). Rows whose tracks are all
+    targets get a specificity ratio of 1.0 (no off-target tracks to contrast).
 
     Args:
-        scores: ``(N, T)`` predicted scores.
-        target_mask: ``(N, T)`` bool target-track mask.
-        topk: Number of top predictions to consider.
-
-    Returns:
-        Dict with key ``validated_enhancer_topk_accuracy``.
+        scores: ``(N, T)`` predicted score matrix.
+        target_mask: ``(N, T)`` bool mask, true where a column is a target track.
+        topk: ``k`` for the top-k hit flag.
     """
     scores, target_mask = _validate_score_inputs(scores, target_mask)
-    k = max(1, min(int(topk), scores.shape[1]))
+    n_rows, n_tracks = scores.shape
+
+    pred_top1 = scores.argmax(dim=1)
+    top1_hit = target_mask[torch.arange(n_rows), pred_top1]
+
+    k = max(1, min(int(topk), n_tracks))
     topk_idx = torch.topk(scores, k=k, dim=1).indices
-    match = target_mask.gather(dim=1, index=topk_idx).any(dim=1)
-    return {"validated_enhancer_topk_accuracy": float(match.float().mean().item())}
+    topk_hit = target_mask.gather(dim=1, index=topk_idx).any(dim=1)
+
+    target_scores = _best_target_scores(scores, target_mask)
+    target_rank = (scores > target_scores.unsqueeze(1)).sum(dim=1) + 1
+
+    if n_tracks == 1:
+        target_rank_normalized = torch.ones(n_rows, dtype=torch.float32)
+        specificity_ratio = torch.ones(n_rows, dtype=torch.float32)
+        top1_top2_gap = torch.zeros(n_rows, dtype=torch.float32)
+    else:
+        target_rank_normalized = 1.0 - (target_rank.float() - 1.0) / float(n_tracks - 1)
+        non_target_count = (~target_mask).sum(dim=1).float()
+        rows_with_off_target = non_target_count > 0
+        off_target_sum = scores.masked_fill(target_mask, 0.0).sum(dim=1)
+        denom = torch.where(
+            rows_with_off_target, off_target_sum / non_target_count.clamp(min=1.0), torch.ones_like(off_target_sum)
+        ).clamp(min=1e-6)
+        specificity_ratio = torch.where(rows_with_off_target, target_scores / denom, torch.ones_like(target_scores))
+        top2_values = torch.topk(scores, k=2, dim=1).values
+        top1_top2_gap = top2_values[:, 0] - top2_values[:, 1]
+
+    return ValidatedEnhancerPerRow(
+        pred_top1=pred_top1,
+        top1_hit=top1_hit,
+        topk_hit=topk_hit,
+        target_scores=target_scores,
+        target_rank=target_rank,
+        target_rank_normalized=target_rank_normalized,
+        specificity_ratio=specificity_ratio,
+        top1_top2_gap=top1_top2_gap,
+    )
 
 
-def validated_enhancer_target_rank(scores: torch.Tensor, target_mask: torch.Tensor, _topk: int = 5) -> dict[str, float]:
-    """Best target-track rank (1.0 = best, 0.0 = worst), aggregated over rows.
+def validated_enhancer_top1_accuracy(per_row: ValidatedEnhancerPerRow) -> dict[str, float]:
+    """Top-1 accuracy: fraction of rows whose argmax falls on a target track."""
+    return {"validated_enhancer_top1_accuracy": float(per_row.top1_hit.float().mean().item())}
 
-    Args:
-        scores: ``(N, T)`` predicted scores.
-        target_mask: ``(N, T)`` bool target-track mask.
-        _topk: Unused; present for uniform signature.
 
-    Returns:
-        Dict with keys ``validated_enhancer_target_rank_mean`` and
-        ``validated_enhancer_target_rank_median``.
-    """
-    scores, target_mask = _validate_score_inputs(scores, target_mask)
-    normalized = _normalized_target_ranks(scores, target_mask)
+def validated_enhancer_topk_accuracy(per_row: ValidatedEnhancerPerRow) -> dict[str, float]:
+    """Top-k accuracy: fraction of rows with any target track in the top-k."""
+    return {"validated_enhancer_topk_accuracy": float(per_row.topk_hit.float().mean().item())}
+
+
+def validated_enhancer_target_rank(per_row: ValidatedEnhancerPerRow) -> dict[str, float]:
+    """Mean and median normalized target rank (1.0 = best, 0.0 = worst)."""
+    normalized = per_row.target_rank_normalized
     return {
         "validated_enhancer_target_rank_mean": float(normalized.mean().item()),
         "validated_enhancer_target_rank_median": float(normalized.median().item()),
     }
 
 
-def validated_enhancer_specificity_ratio(
-    scores: torch.Tensor, target_mask: torch.Tensor, _topk: int = 5
-) -> dict[str, float]:
-    """Mean of max(target) / mean(non-target) per row.
-
-    Args:
-        scores: ``(N, T)`` predicted scores.
-        target_mask: ``(N, T)`` bool target-track mask.
-        _topk: Unused; present for uniform signature.
-
-    Returns:
-        Dict with key ``validated_enhancer_specificity_ratio``.
-    """
-    scores, target_mask = _validate_score_inputs(scores, target_mask)
-    target_scores = _best_target_scores(scores, target_mask)
-    non_target_count = (~target_mask).sum(dim=1).float()
-    rows_with_off_target = non_target_count > 0
-    if not rows_with_off_target.any():
-        return {"validated_enhancer_specificity_ratio": 1.0}
-    off_target_sum = scores.masked_fill(target_mask, 0.0).sum(dim=1)
-    denom = torch.where(
-        rows_with_off_target, off_target_sum / non_target_count.clamp(min=1.0), torch.ones_like(off_target_sum)
-    )
-    denom = torch.clamp(denom, min=1e-6)
-    ratio = torch.where(rows_with_off_target, target_scores / denom, torch.ones_like(target_scores))
-    return {"validated_enhancer_specificity_ratio": float(ratio.mean().item())}
+def validated_enhancer_specificity_ratio(per_row: ValidatedEnhancerPerRow) -> dict[str, float]:
+    """Mean of max(target) / mean(non-target) per row."""
+    return {"validated_enhancer_specificity_ratio": float(per_row.specificity_ratio.mean().item())}
 
 
-def validated_enhancer_top1_top2_gap(
-    scores: torch.Tensor, target_mask: torch.Tensor, _topk: int = 5
-) -> dict[str, float]:
-    """Margin between the top-1 and top-2 predicted scores per row.
+def validated_enhancer_top1_top2_gap(per_row: ValidatedEnhancerPerRow) -> dict[str, float]:
+    """Mean and worst-case (min) margin between the top-1 and top-2 scores per row.
 
     Captures model confidence: large gaps mean the top track is well-separated
-    from the runner-up. Reports the mean across rows and the worst-case
-    minimum gap.
-
-    Args:
-        scores: ``(N, T)`` predicted scores.
-        target_mask: ``(N, T)`` bool target-track mask (unused, kept for uniform signature).
-        _topk: Unused; present for uniform signature.
-
-    Returns:
-        Dict with keys ``validated_enhancer_top1_top2_gap_mean`` and
-        ``validated_enhancer_top1_top2_gap_min``.
+    from the runner-up.
     """
-    scores, _ = _validate_score_inputs(scores, target_mask)
-    if scores.shape[1] < 2:
-        return {
-            "validated_enhancer_top1_top2_gap_mean": 0.0,
-            "validated_enhancer_top1_top2_gap_min": 0.0,
-        }
-    top2 = torch.topk(scores, k=2, dim=1).values
-    gap = top2[:, 0] - top2[:, 1]
+    gap = per_row.top1_top2_gap
     return {
         "validated_enhancer_top1_top2_gap_mean": float(gap.mean().item()),
         "validated_enhancer_top1_top2_gap_min": float(gap.min().item()),
     }
 
 
-_VALIDATED_ENHANCER_METRIC_FNS: dict = {
-    "validated_enhancer_top1_accuracy": validated_enhancer_top1_accuracy,
-    "validated_enhancer_topk_accuracy": validated_enhancer_topk_accuracy,
-    "validated_enhancer_target_rank": validated_enhancer_target_rank,
-    "validated_enhancer_specificity_ratio": validated_enhancer_specificity_ratio,
-    "validated_enhancer_top1_top2_gap": validated_enhancer_top1_top2_gap,
+@dataclass
+class ValidatedEnhancerMetricSpec:
+    """Specification for a validated-enhancer metric, mirroring :class:`MetricSpec`.
+
+    Args:
+        fn: Aggregator mapping per-row quantities to ``{metric_key: value}``.
+        higher_is_better: Whether higher values indicate better performance
+            (for reporting / sorting).
+    """
+
+    fn: Callable[[ValidatedEnhancerPerRow], dict[str, float]]
+    higher_is_better: bool
+
+
+_VALIDATED_ENHANCER_METRICS: dict[str, ValidatedEnhancerMetricSpec] = {
+    "validated_enhancer_top1_accuracy": ValidatedEnhancerMetricSpec(validated_enhancer_top1_accuracy, True),
+    "validated_enhancer_topk_accuracy": ValidatedEnhancerMetricSpec(validated_enhancer_topk_accuracy, True),
+    "validated_enhancer_target_rank": ValidatedEnhancerMetricSpec(validated_enhancer_target_rank, True),
+    "validated_enhancer_specificity_ratio": ValidatedEnhancerMetricSpec(validated_enhancer_specificity_ratio, True),
+    "validated_enhancer_top1_top2_gap": ValidatedEnhancerMetricSpec(validated_enhancer_top1_top2_gap, True),
 }
 
 
-def compute_metric(
-    metric_name: str, scores: torch.Tensor, target_mask: torch.Tensor, topk: int = 5
-) -> dict[str, float]:
-    """Compute a validated-enhancer metric by name.
+def compute_validated_enhancer_metric(metric_name: str, per_row: ValidatedEnhancerPerRow) -> dict[str, float]:
+    """Aggregate one validated-enhancer metric from precomputed per-row quantities.
 
     Args:
         metric_name: One of the ``validated_enhancer_*`` metric names.
-        scores: ``(N, T)`` predicted score matrix.
-        target_mask: ``(N, T)`` bool target-track mask (true where column is a target).
-        topk: ``k`` for top-k accuracy.
+        per_row: Per-row quantities from :func:`compute_validated_enhancer_per_row`.
 
     Returns:
         Dict mapping metric key(s) to float values.
@@ -498,9 +496,9 @@ def compute_metric(
     Raises:
         ValueError: If ``metric_name`` is not a known validated-enhancer metric.
     """
-    if metric_name not in _VALIDATED_ENHANCER_METRIC_FNS:
-        available = sorted(_VALIDATED_ENHANCER_METRIC_FNS)
+    if metric_name not in _VALIDATED_ENHANCER_METRICS:
+        available = sorted(_VALIDATED_ENHANCER_METRICS)
         msg = f"Unknown validated-enhancer metric '{metric_name}'. Available: {available}"
         logger.error(msg)
         raise ValueError(msg)
-    return _VALIDATED_ENHANCER_METRIC_FNS[metric_name](scores, target_mask, topk)
+    return _VALIDATED_ENHANCER_METRICS[metric_name].fn(per_row)

@@ -115,7 +115,7 @@ re-running inference. Delete the cache directory to force re-computation.
 
 The evaluation harness is structured as:
 
-- **`manifest.py`** — Config parsing (`EvalEntry`, `EvalManifest`)
+- **`manifest.py`** — Config parsing (`EvaluationManifest`, `EvalEntry`, `ValidatedEnhancerEntry`)
 - **`metrics_registry.py`** — Unified metric interface (`METRIC_REGISTRY`)
 - **`predictor.py`** — Model inference with caching (`predict_and_cache`)
 - **`evaluator.py`** — Orchestration (`run_evaluation`)

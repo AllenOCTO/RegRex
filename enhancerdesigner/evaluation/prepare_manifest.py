@@ -3,11 +3,14 @@
 Generates Hydra-compatible evaluation manifests. Two flavours are supported:
 
 * A single validated-enhancer manifest via :func:`prepare_validated_enhancer_eval`
-  (shared fields at the ``manifest:`` level, one entry).
+  (shared fields at the ``manifest:`` level, one entry). This is what the CLI
+  (``python -m enhancerdesigner.evaluation.prepare_manifest``) scaffolds: a stub
+  with ``target_to_track`` pre-seeded for the user to fill in.
 * A combined, multi-entry manifest via :func:`prepare_evaluation_manifest`, which
   mixes any number of Stage 1 and validated-enhancer entries built with
   :func:`build_stage1_entry` / :func:`build_validated_enhancer_entry`. Each entry
-  carries its own ``entry_type`` so the evaluator dispatches per entry.
+  carries its own ``entry_type`` so the evaluator dispatches per entry. This is a
+  programmatic API; for hand-authored manifests, copy the example in ``conf/eval/``.
 
 For validated-enhancer entries, sequences are fetched at evaluation time via
 :class:`~enhancerdesigner.data.genomic_data.GenomicData`, so no derived sequence
@@ -439,240 +442,29 @@ def prepare_evaluation_manifest(
     return manifest_yaml
 
 
-_VALIDATED_KEYS = {
-    "csv",
-    "target_column",
-    "model",
-    "name",
-    "fasta",
-    "sequence_column",
-    "species_filter",
-    "coord_column",
-    "species_column",
-    "enhancer_id_column",
-    "class_column",
-    "batch_size",
-    "topk",
-}
-_STAGE1_KEYS = {"model", "dataset", "name", "splits", "metrics", "eval_species"}
-
-
-def _parse_group_tokens(tokens: list[str], allowed: set[str], flag: str) -> dict[str, list[str]]:
-    """Parse ``key=value`` tokens for one group flag into key→values lists.
-
-    Repeated keys (e.g. ``fasta``) accumulate; unknown keys raise.
-    """
-    parsed: dict[str, list[str]] = {}
-    for token in tokens:
-        if "=" not in token:
-            msg = f"{flag} expects 'key=value' tokens; got '{token}'"
-            logger.error(msg)
-            raise ValueError(msg)
-        key, value = token.split("=", 1)
-        key = key.strip()
-        if key not in allowed:
-            msg = f"{flag} got unknown key '{key}'. Allowed keys: {sorted(allowed)}"
-            logger.error(msg)
-            raise ValueError(msg)
-        parsed.setdefault(key, []).append(value.strip())
-    return parsed
-
-
-def _single(
-    parsed: Mapping[str, list[str]], key: str, flag: str, *, required: bool = False, default: str | None = None
-) -> str | None:
-    """Return the single value for ``key``; raise if missing-and-required or repeated."""
-    values = parsed.get(key)
-    if not values:
-        if required:
-            msg = f"{flag} requires '{key}='"
-            logger.error(msg)
-            raise ValueError(msg)
-        return default
-    if len(values) > 1:
-        msg = f"{flag} got multiple '{key}=' values: {values}"
-        logger.error(msg)
-        raise ValueError(msg)
-    return values[0]
-
-
-def _split_list(value: str | None) -> list[str] | None:
-    """Split a comma-separated CLI value into a list, or ``None`` when unset."""
-    if value is None:
-        return None
-    return [item.strip() for item in value.split(",") if item.strip()]
-
-
-def _validated_entry_from_tokens(tokens: list[str], model_groups: list[list[str]] | None = None) -> dict[str, object]:
-    """Build a validated-enhancer entry dict from one ``--validated`` group.
-
-    When ``model_groups`` is given, the entry emits a grouped ``model_groups``
-    block (each group seeded with its own null mapping) instead of a flat model.
-    """
-    parsed = _parse_group_tokens(tokens, _VALIDATED_KEYS, "--validated")
-    fasta_map = _parse_fasta_arg(parsed["fasta"]) if parsed.get("fasta") else {}
-    return build_validated_enhancer_entry(
-        csv_path=Path(str(_single(parsed, "csv", "--validated", required=True))),
-        target_column=str(_single(parsed, "target_column", "--validated", required=True)),
-        model=_single(parsed, "model", "--validated"),
-        name=_single(parsed, "name", "--validated"),
-        fasta_map=fasta_map,
-        sequence_column=_single(parsed, "sequence_column", "--validated"),
-        species_filter=_split_list(_single(parsed, "species_filter", "--validated")),
-        coord_column=str(_single(parsed, "coord_column", "--validated", default="Coordinates")),
-        species_column=str(_single(parsed, "species_column", "--validated", default="Species")),
-        enhancer_id_column=str(_single(parsed, "enhancer_id_column", "--validated", default="Enhancer ID")),
-        class_column=_single(parsed, "class_column", "--validated"),
-        batch_size=int(str(_single(parsed, "batch_size", "--validated", default="16"))),
-        topk=int(str(_single(parsed, "topk", "--validated", default="5"))),
-        model_groups=model_groups,
-    )
-
-
-def _stage1_entry_from_tokens(tokens: list[str]) -> dict[str, object]:
-    """Build a Stage 1 entry dict from one ``--stage1`` group."""
-    parsed = _parse_group_tokens(tokens, _STAGE1_KEYS, "--stage1")
-    return build_stage1_entry(
-        dataset=str(_single(parsed, "dataset", "--stage1", required=True)),
-        model=_single(parsed, "model", "--stage1"),
-        name=_single(parsed, "name", "--stage1"),
-        splits=_split_list(_single(parsed, "splits", "--stage1")),
-        metrics=_split_list(_single(parsed, "metrics", "--stage1")),
-        eval_species=_split_list(_single(parsed, "eval_species", "--stage1")),
-    )
-
-
-def _run_combined_cli(args: argparse.Namespace) -> str:
-    """Build and write a combined manifest from ``--validated`` / ``--stage1`` groups."""
-    if args.csv is not None:
-        msg = "Use either the legacy --csv flags or --validated/--stage1 groups, not both."
-        logger.error(msg)
-        raise ValueError(msg)
-    if args.output_yaml is None:
-        msg = "--output-yaml is required when using --validated/--stage1 groups."
-        logger.error(msg)
-        raise ValueError(msg)
-    if args.model and args.model_group:
-        msg = "Use either --model or --model-group, not both."
-        logger.error(msg)
-        raise ValueError(msg)
-
-    groups = [_split_list(group) or [] for group in (args.model_group or [])]
-
-    entries: list[dict[str, object]] = []
-    entries.extend(
-        _validated_entry_from_tokens(tokens, model_groups=groups or None) for tokens in (args.validated or [])
-    )
-    entries.extend(_stage1_entry_from_tokens(tokens) for tokens in (args.stage1 or []))
-
-    shared: dict[str, object] = {}
-    if groups:
-        # Stage 1 entries have no track mapping, so they run across the flattened
-        # union of all grouped models (validated entries use the groups directly).
-        flat = list(dict.fromkeys(model for group in groups for model in group))
-        if any("model" not in entry and "model_groups" not in entry for entry in entries):
-            shared["model"] = flat[0] if len(flat) == 1 else flat
-    elif args.model:
-        models = args.model
-        shared["model"] = models[0] if len(models) == 1 else list(models)
-    elif not any("model" in entry or "model_groups" in entry for entry in entries):
-        # No model anywhere — emit a shared placeholder for the user to fill in.
-        shared["model"] = ""
-    if getattr(args, "restrict_to_shared_targets", True):
-        shared["restrict_to_shared_targets"] = True
-    return prepare_evaluation_manifest(entries, output_yaml=args.output_yaml, shared=shared)
-
-
 def main() -> None:
-    """CLI entry point.
+    """CLI entry point — scaffold a single validated-enhancer manifest stub.
 
-    Two modes:
-
-    * Legacy single validated-enhancer manifest via ``--csv``/``--target-column``.
-    * Combined multi-entry manifest via one or more ``--validated`` and/or
-      ``--stage1`` groups (each a list of ``key=value`` tokens).
+    Reads the enhancer CSV, enumerates the labels in ``--target-column``, and
+    writes a manifest YAML with ``target_to_track`` pre-seeded (every label mapped
+    to ``null``) for the user to fill in. For combined multi-entry manifests
+    (mixing Stage 1 and validated-enhancer entries, shared models, or model
+    groups), use the library functions :func:`build_stage1_entry`,
+    :func:`build_validated_enhancer_entry`, and :func:`prepare_evaluation_manifest`,
+    or copy the example manifest in ``conf/eval/``.
     """
     parser = argparse.ArgumentParser(
         prog="python -m enhancerdesigner.evaluation.prepare_manifest",
         description=(
-            "Generate an evaluation manifest YAML. Pass --csv for a single "
-            "validated-enhancer manifest, or repeat --validated / --stage1 "
-            "groups to build a combined manifest mixing both entry types. Use "
-            "--model (repeatable) to set the model(s) once at the shared level so "
-            "they apply to every entry. Validated-enhancer sequences are fetched "
-            "at evaluation time via GenomicData using the FASTA paths and "
-            "coordinate column declared in the manifest."
+            "Scaffold a validated-enhancer evaluation manifest from a CSV: "
+            "enumerate the labels in --target-column and emit a stub YAML with "
+            "target_to_track pre-filled for you to map to model tracks. Sequences "
+            "are fetched at evaluation time via GenomicData using the FASTA paths "
+            "and coordinate column, or read from --sequence-column when given."
         ),
     )
-    parser.add_argument(
-        "--model",
-        action="append",
-        default=None,
-        metavar="MODEL",
-        help=(
-            "Model reference (checkpoint path, model-zoo name, or HuggingFace id) "
-            "shared by every entry. Repeat to benchmark multiple models; each "
-            "entry then runs once per model. Per-entry 'model=' tokens override "
-            "this for that entry."
-        ),
-    )
-    parser.add_argument(
-        "--model-group",
-        action="append",
-        default=None,
-        metavar="MODEL,MODEL,...",
-        help=(
-            "A comma-separated group of models that share a track vocabulary. "
-            "Repeat for groups with different vocabularies. Each --validated entry "
-            "then emits a 'model_groups' block with a seeded null mapping per "
-            "group to fill in; --stage1 entries run across all grouped models. "
-            "Mutually exclusive with --model."
-        ),
-    )
-    parser.add_argument(
-        "--restrict-to-shared-targets",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help=(
-            "Write 'restrict_to_shared_targets: true' (default: on) so every model is "
-            "scored only on the cell types shared by all of them (intersection of each "
-            "model's target_names); both scored rows and the ranking candidate set are "
-            "restricted to the shared labels, making metrics comparable across models "
-            "with different track vocabularies. Pass --no-restrict-to-shared-targets to "
-            "omit it and rank each model against its full track set (and require every "
-            "mapped track to exist)."
-        ),
-    )
-    parser.add_argument(
-        "--validated",
-        action="append",
-        nargs="+",
-        metavar="KEY=VALUE",
-        default=None,
-        help=(
-            "A validated-enhancer entry as key=value tokens. Repeat the flag for "
-            "multiple entries. Required: csv, target_column. Optional: model "
-            "(else use --model), name, fasta ([SPECIES=]PATH, repeatable), "
-            "sequence_column, species_filter (comma-separated), coord_column, "
-            "species_column, enhancer_id_column, class_column, batch_size, topk. "
-            "Requires --output-yaml."
-        ),
-    )
-    parser.add_argument(
-        "--stage1",
-        action="append",
-        nargs="+",
-        metavar="KEY=VALUE",
-        default=None,
-        help=(
-            "A Stage 1 entry as key=value tokens. Repeat the flag for multiple "
-            "entries. Required: dataset. Optional: model (else use --model), name, "
-            "splits (comma-separated), metrics (comma-separated), eval_species "
-            "(comma-separated). Requires --output-yaml."
-        ),
-    )
-    parser.add_argument("--csv", type=Path, default=None, help="Path to the enhancer CSV (legacy single-entry mode).")
-    parser.add_argument("--target-column", type=str, default=None, help="Column name for target cell-type labels.")
+    parser.add_argument("--csv", type=Path, required=True, help="Path to the enhancer CSV.")
+    parser.add_argument("--target-column", type=str, required=True, help="Column name for target cell-type labels.")
     parser.add_argument(
         "--fasta",
         action="append",
@@ -737,17 +529,6 @@ def main() -> None:
     )
 
     args = parser.parse_args()
-
-    if args.validated or args.stage1:
-        manifest_yaml = _run_combined_cli(args)
-        sys.stdout.write(manifest_yaml + "\n")
-        return
-
-    if args.model or args.model_group:
-        parser.error("--model/--model-group apply to --validated/--stage1 groups; add at least one such group.")
-
-    if args.csv is None or args.target_column is None:
-        parser.error("Provide --csv and --target-column, or use --validated/--stage1 groups.")
 
     fasta_map = _parse_fasta_arg(args.fasta) if args.fasta else {}
     manifest_yaml = prepare_validated_enhancer_eval(

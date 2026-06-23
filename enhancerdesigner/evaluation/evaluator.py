@@ -17,10 +17,9 @@ from omegaconf import DictConfig, OmegaConf
 from enhancerdesigner.evaluation._config_helpers import get_config_dir
 from enhancerdesigner.evaluation.manifest import (
     EvalEntry,
-    EvalManifest,
     EvaluationManifest,
     ValidatedEnhancerEntry,
-    ValidatedEnhancerManifest,
+    load_table,
     validate_validated_enhancer_entry,
 )
 from enhancerdesigner.evaluation.metrics_registry import (
@@ -95,6 +94,7 @@ def _compute_metrics_for_bundle(
     bundle: PredBundle,
     metric_names: list[str],
     device: torch.device,
+    metric_batch_size: int = 64,
 ) -> list[dict]:
     """Compute requested metrics on a prediction bundle.
 
@@ -102,6 +102,7 @@ def _compute_metrics_for_bundle(
         bundle: Prediction results for one split.
         metric_names: List of metric keys from :data:`METRIC_REGISTRY`.
         device: Device for torchmetrics computation.
+        metric_batch_size: Chunk size for torchmetrics updates (bounds peak memory).
 
     Returns:
         List of result dicts, one per metric, with keys:
@@ -121,7 +122,7 @@ def _compute_metrics_for_bundle(
             targets_t = torch.from_numpy(bundle.targets).to(device)
             mask_t = torch.from_numpy(bundle.mask).to(device)
 
-            value = compute_torchmetrics_metric(spec, preds_t, targets_t, mask_t)
+            value = compute_torchmetrics_metric(spec, preds_t, targets_t, mask_t, batch_size=metric_batch_size)
             value_np = value.cpu().numpy()
 
         elif spec.engine == "numpy":
@@ -151,41 +152,30 @@ def _compute_metrics_for_bundle(
 
 
 def run_evaluation(
-    manifest: EvaluationManifest | EvalManifest | ValidatedEnhancerManifest,
+    manifest: EvaluationManifest,
     cfg: DictConfig,
-) -> EvaluationResults | pd.DataFrame | ValidatedEnhancerResult | None:
-    """Single entry point for evaluation; dispatches on the manifest type.
+) -> EvaluationResults:
+    """Single entry point for evaluation.
 
-    - :class:`EvaluationManifest` → partitions entries by ``entry_type`` and
-      runs both pipelines, returning an :class:`EvaluationResults` carrying the
-      Stage 1 DataFrame and/or the validated-enhancer result (each ``None`` when
-      that mode had no entries).
-    - :class:`EvalManifest` → Stage 1 benchmarking, returning a tidy metrics
-      :class:`~pandas.DataFrame`.
-    - :class:`ValidatedEnhancerManifest` → validated natural-enhancer
-      evaluation, returning a combined :class:`ValidatedEnhancerResult`, or
-      ``None`` if no entries produced output.
+    Partitions the manifest's entries by ``entry_type`` and runs each pipeline,
+    returning an :class:`EvaluationResults` carrying the Stage 1 DataFrame and/or
+    the validated-enhancer result (each ``None`` when that mode had no entries).
 
     Args:
-        manifest: Parsed evaluation manifest of any supported type.
+        manifest: Parsed evaluation manifest.
         cfg: Top-level Hydra config (``seed``, ``device``, ``cache_dir``,
             ``output_dir``).
 
     Returns:
-        An :class:`EvaluationResults` (unified manifest), a tidy DataFrame
-        (Stage 1), or a :class:`ValidatedEnhancerResult` (validated-enhancer);
-        ``None`` when a validated run is empty.
+        An :class:`EvaluationResults` with the Stage 1 and/or validated-enhancer
+        results filled in for whichever entry types the manifest contained.
     """
-    if isinstance(manifest, EvaluationManifest):
-        stage1 = manifest.stage1_entries
-        validated = manifest.validated_enhancer_entries
-        return EvaluationResults(
-            stage1=_run_stage1_evaluation(stage1, cfg) if stage1 else None,
-            validated_enhancer=_run_validated_enhancer_evaluation(validated, cfg) if validated else None,
-        )
-    if isinstance(manifest, ValidatedEnhancerManifest):
-        return _run_validated_enhancer_evaluation(manifest.entries, cfg)
-    return _run_stage1_evaluation(manifest.entries, cfg)
+    stage1 = manifest.stage1_entries
+    validated = manifest.validated_enhancer_entries
+    return EvaluationResults(
+        stage1=_run_stage1_evaluation(stage1, cfg) if stage1 else None,
+        validated_enhancer=_run_validated_enhancer_evaluation(validated, cfg) if validated else None,
+    )
 
 
 def _run_stage1_evaluation(
@@ -210,6 +200,7 @@ def _run_stage1_evaluation(
     seed = cfg.get("seed", 42)
     cache_dir = Path(cfg.get("cache_dir", "cache/eval"))
     use_cache = cfg.get("use_cache", True)
+    metric_batch_size = cfg.get("metric_batch_size", 64)
 
     torch.manual_seed(seed)
 
@@ -252,7 +243,7 @@ def _run_stage1_evaluation(
 
         # Compute metrics per split
         for split, bundle in bundles.items():
-            metric_results = _compute_metrics_for_bundle(bundle, entry.metrics, device)
+            metric_results = _compute_metrics_for_bundle(bundle, entry.metrics, device, metric_batch_size)
 
             for result in metric_results:
                 all_rows.append(
@@ -388,8 +379,9 @@ def _run_validated_enhancer_evaluation(
         logger.info("=" * 60)
         logger.info("Validated-enhancer evaluation: %s (model '%s')", entry.name, entry.model)
         model = _load_eval_model(entry.model, device=device)
-        validate_validated_enhancer_entry(entry=entry, model=model)
-        scored_entries.append(score_validated_enhancer_entry(entry=entry, model=model))
+        table = load_table(entry.enhancer_table)
+        validate_validated_enhancer_entry(entry=entry, model=model, table=table)
+        scored_entries.append(score_validated_enhancer_entry(entry=entry, model=model, table=table))
 
         del model
         if torch.device(device).type == "cuda":

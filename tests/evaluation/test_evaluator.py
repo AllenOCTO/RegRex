@@ -21,7 +21,7 @@ from enhancerdesigner.evaluation.evaluator import (
     _resolve_shared_labels,
     run_evaluation,
 )
-from enhancerdesigner.evaluation.manifest import EvalManifest, EvaluationManifest, ValidatedEnhancerEntry
+from enhancerdesigner.evaluation.manifest import EvaluationManifest, ValidatedEnhancerEntry
 from enhancerdesigner.evaluation.predictor import PredBundle
 
 
@@ -86,11 +86,11 @@ class TestRunEvaluation:
         )
 
     @pytest.fixture()
-    def mock_manifest(self, tmp_path: Path) -> EvalManifest:
+    def mock_manifest(self, tmp_path: Path) -> EvaluationManifest:
         # Create a dummy checkpoint file so path validation doesn't warn
         ckpt = tmp_path / "model.ckpt"
         ckpt.touch()
-        return EvalManifest.from_config(
+        return EvaluationManifest.from_config(
             {
                 "manifest": {
                     "entries": [
@@ -115,7 +115,7 @@ class TestRunEvaluation:
         mock_resolve_cfg: MagicMock,
         mock_load_model: MagicMock,
         mock_cfg: dict,
-        mock_manifest: EvalManifest,
+        mock_manifest: EvaluationManifest,
     ) -> None:
         # Mock model
         model = MagicMock()
@@ -142,8 +142,10 @@ class TestRunEvaluation:
             mock_dm = MagicMock()
             mock_inst.return_value = mock_dm
 
-            result = run_evaluation(mock_manifest, mock_cfg)
+            results = run_evaluation(mock_manifest, mock_cfg)
 
+        assert isinstance(results, EvaluationResults)
+        result = results.stage1
         assert isinstance(result, pd.DataFrame)
         assert not result.empty
         expected_columns = {"model", "dataset", "split", "metric", "mean", "median", "std", "n_tracks"}

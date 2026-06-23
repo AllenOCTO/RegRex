@@ -1,17 +1,19 @@
 """Evaluation manifest — declares what to evaluate.
 
-Both evaluation modes share the same config shape and vocabulary: a top-level
-``manifest`` mapping holding optional **shared fields** plus an ``entries`` list.
-Each entry names a ``model`` (the reference to load — a checkpoint path, model-zoo
-name, or HuggingFace id) and an optional ``name`` (identity label, defaulting to
-``model``). Shared fields are merged into every entry, so models that differ only
-in their checkpoint can be listed compactly.
+A single :class:`EvaluationManifest` holds every entry; each entry's
+``entry_type`` (defaulting to ``stage1``) dispatches it to the matching
+dataclass, so one config can request both evaluation modes at once:
 
-- :class:`EvalManifest` / :class:`EvalEntry` — Stage 1 model × dataset × split
-  benchmarking.
-- :class:`ValidatedEnhancerManifest` / :class:`ValidatedEnhancerEntry` — validated
-  natural enhancer evaluation, where the user supplies an explicit
-  label-to-track mapping.
+- :class:`EvalEntry` — Stage 1 model × dataset × split benchmarking.
+- :class:`ValidatedEnhancerEntry` — validated natural enhancer evaluation,
+  where the user supplies an explicit label-to-track mapping.
+
+All modes share the same config shape and vocabulary: a top-level ``manifest``
+mapping holding optional **shared fields** plus an ``entries`` list. Each entry
+names a ``model`` (the reference to load — a checkpoint path, model-zoo name, or
+HuggingFace id) and an optional ``name`` (identity label, defaulting to
+``model``). Shared fields are merged into every entry, so models that differ
+only in their checkpoint can be listed compactly.
 """
 
 from __future__ import annotations
@@ -197,44 +199,6 @@ class EvalEntry:
     model_species: str | None = None
 
 
-@dataclass
-class EvalManifest:
-    """Collection of evaluation entries loaded from config.
-
-    Args:
-        entries: List of evaluation entries.
-    """
-
-    entries: list[EvalEntry]
-
-    @classmethod
-    def from_config(cls, cfg: DictConfig | dict[str, Any]) -> EvalManifest:
-        """Build a manifest from an eval config subtree.
-
-        Expects ``cfg.manifest`` to hold optional shared fields plus an
-        ``entries`` list; each entry is merged with the shared fields and parsed
-        into an :class:`EvalEntry`.
-
-        Args:
-            cfg: Eval config (Hydra ``DictConfig`` or plain mapping).
-
-        Returns:
-            Parsed manifest.
-
-        Raises:
-            ValueError: If config is missing required fields, malformed, or empty.
-        """
-        manifest = _to_plain_mapping(cfg.get("manifest", {}) or {})
-        entry_cfgs = _expand_entries(manifest)
-        if not entry_cfgs:
-            logger.error("Manifest config contains no entries")
-            raise ValueError("Manifest config must contain at least one entry under 'manifest.entries'")
-
-        entries = [_build_eval_entry(raw, index) for index, raw in enumerate(entry_cfgs)]
-        logger.info("Loaded manifest with %d entries", len(entries))
-        return cls(entries=entries)
-
-
 def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
     """Construct an :class:`EvalEntry` from an expanded entry config dict."""
     _require_entry_fields(raw, ("model", "dataset"), index)
@@ -377,7 +341,16 @@ def load_table(table_path: Path) -> pd.DataFrame:
     raise ValueError(msg)
 
 
-def _resolve_track_names_for_entry(model: BaseModel, species: str | None) -> list[str]:
+def resolve_track_names(model: BaseModel, species: str | None) -> list[str]:
+    """Return the track names a model predicts, selecting the ``species`` head if needed.
+
+    For multi-species models (``model.target_names`` is a dict keyed by species),
+    ``species`` is required and must name an available head; single-species models
+    return their track list directly.
+
+    Raises:
+        ValueError: If ``species`` is required but missing or unknown.
+    """
     target_names = model.target_names
     if isinstance(target_names, dict):
         if species is None:
@@ -415,9 +388,15 @@ def _normalize_track_value(label: str, value: object) -> list[str]:
     raise ValueError(msg)
 
 
-def validate_validated_enhancer_entry(entry: ValidatedEnhancerEntry, model: BaseModel) -> None:
-    """Validate table/mapping consistency for a validated-enhancer entry."""
-    table = load_table(entry.enhancer_table)
+def validate_validated_enhancer_entry(
+    entry: ValidatedEnhancerEntry, model: BaseModel, table: pd.DataFrame | None = None
+) -> None:
+    """Validate table/mapping consistency for a validated-enhancer entry.
+
+    Pass ``table`` to reuse an already-loaded enhancer table (the scoring path
+    loads it too); it is loaded from ``entry.enhancer_table`` when omitted.
+    """
+    table = load_table(entry.enhancer_table) if table is None else table
 
     required_columns = [entry.enhancer_id_column, entry.target_column]
     if entry.sequence_column is None:
@@ -476,7 +455,7 @@ def validate_validated_enhancer_entry(entry: ValidatedEnhancerEntry, model: Base
         logger.error(msg)
         raise ValueError(msg)
 
-    known_tracks = set(_resolve_track_names_for_entry(model=model, species=entry.species))
+    known_tracks = set(resolve_track_names(model=model, species=entry.species))
     mapped_tracks = {track for tracks in entry.target_to_track.values() for track in tracks}
     unknown_tracks = sorted(mapped_tracks - known_tracks)
     if unknown_tracks:
@@ -632,41 +611,6 @@ def load_validated_enhancer_entry(
     entry = _build_validated_enhancer_entry(entry_cfg)
     validate_validated_enhancer_entry(entry=entry, model=model)
     return entry
-
-
-@dataclass
-class ValidatedEnhancerManifest:
-    """Collection of validated-enhancer evaluation entries loaded from config.
-
-    Mirrors :class:`EvalManifest`: parsing is model-free, so entries are built
-    here and validated against a loaded model later by the evaluator.
-
-    Args:
-        entries: List of parsed :class:`ValidatedEnhancerEntry` objects.
-    """
-
-    entries: list[ValidatedEnhancerEntry]
-
-    @classmethod
-    def from_config(cls, cfg: DictConfig | Mapping[str, Any]) -> ValidatedEnhancerManifest:
-        """Build a manifest from an eval config subtree.
-
-        Expects ``cfg.manifest`` to hold shared fields plus an ``entries`` list;
-        each entry is merged with the shared fields and parsed. ``target_to_track``
-        is a regular field, so an entry that sets it replaces the shared mapping
-        wholesale.
-
-        Args:
-            cfg: Eval config subtree (Hydra ``DictConfig`` or plain mapping).
-
-        Returns:
-            Parsed :class:`ValidatedEnhancerManifest`.
-        """
-        manifest = _to_plain_mapping(cfg.get("manifest", {}) or {})
-        entry_cfgs = _expand_entries(manifest)
-        entries = [_build_validated_enhancer_entry(raw, index) for index, raw in enumerate(entry_cfgs)]
-        logger.info("Loaded validated-enhancer manifest with %d entries", len(entries))
-        return cls(entries=entries)
 
 
 # ---------------------------------------------------------------------------

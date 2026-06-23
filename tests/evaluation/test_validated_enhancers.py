@@ -10,11 +10,12 @@ import torch
 from omegaconf import OmegaConf
 
 from enhancerdesigner.evaluation.manifest import (
+    EvaluationManifest,
     ValidatedEnhancerEntry,
-    ValidatedEnhancerManifest,
     load_validated_enhancer_entry,
 )
 from enhancerdesigner.evaluation.metrics_registry import (
+    compute_validated_enhancer_per_row,
     validated_enhancer_specificity_ratio,
     validated_enhancer_target_rank,
     validated_enhancer_top1_accuracy,
@@ -521,7 +522,7 @@ class TestManifestSharedFieldsMerge:
                 }
             }
         )
-        entries = ValidatedEnhancerManifest.from_config(cfg.eval).entries
+        entries = EvaluationManifest.from_config(cfg.eval).validated_enhancer_entries
         assert len(entries) == 2
         assert entries[0].model == "model_a"
         assert entries[0].enhancer_table == Path(table_path)
@@ -532,7 +533,7 @@ class TestManifestSharedFieldsMerge:
         assert entries[1].batch_size == 4
         assert entries[1].target_to_track == {"A": ["track_b"]}
 
-    def test_missing_models_section_returns_empty_list(self) -> None:
+    def test_missing_entries_section_raises(self) -> None:
         cfg = OmegaConf.create(
             {
                 "eval": {
@@ -542,7 +543,8 @@ class TestManifestSharedFieldsMerge:
                 }
             }
         )
-        assert ValidatedEnhancerManifest.from_config(cfg.eval).entries == []
+        with pytest.raises(ValueError, match="at least one entry"):
+            EvaluationManifest.from_config(cfg.eval)
 
     def test_model_list_expands_into_one_entry_per_checkpoint(self, tmp_path) -> None:
         fasta = _write_fasta(tmp_path)
@@ -568,7 +570,7 @@ class TestManifestSharedFieldsMerge:
                 }
             }
         )
-        entries = ValidatedEnhancerManifest.from_config(cfg.eval).entries
+        entries = EvaluationManifest.from_config(cfg.eval).validated_enhancer_entries
         assert [e.model for e in entries] == ["model_a", "model_b", "model_c"]
         assert entries[0].target_to_track == {"A": ["shared_track"]}
         assert entries[1].target_to_track == {"A": ["shared_track"]}
@@ -633,10 +635,11 @@ class TestValidatedEnhancerMetrics:
         target_idx = torch.tensor([0, 2, 1])
         target_mask = torch.nn.functional.one_hot(target_idx, num_classes=3).bool()
 
-        top1 = validated_enhancer_top1_accuracy(scores, target_mask)
-        topk = validated_enhancer_topk_accuracy(scores, target_mask, topk=2)
-        rank = validated_enhancer_target_rank(scores, target_mask)
-        spec = validated_enhancer_specificity_ratio(scores, target_mask)
+        per_row = compute_validated_enhancer_per_row(scores, target_mask, topk=2)
+        top1 = validated_enhancer_top1_accuracy(per_row)
+        topk = validated_enhancer_topk_accuracy(per_row)
+        rank = validated_enhancer_target_rank(per_row)
+        spec = validated_enhancer_specificity_ratio(per_row)
 
         assert top1["validated_enhancer_top1_accuracy"] == pytest.approx(1.0 / 3.0)
         assert topk["validated_enhancer_topk_accuracy"] == pytest.approx(1.0 / 3.0)
@@ -662,10 +665,11 @@ class TestValidatedEnhancerMetrics:
             ]
         )
 
-        top1 = validated_enhancer_top1_accuracy(scores, target_mask)
-        topk = validated_enhancer_topk_accuracy(scores, target_mask, topk=2)
-        rank = validated_enhancer_target_rank(scores, target_mask)
-        spec = validated_enhancer_specificity_ratio(scores, target_mask)
+        per_row = compute_validated_enhancer_per_row(scores, target_mask, topk=2)
+        top1 = validated_enhancer_top1_accuracy(per_row)
+        topk = validated_enhancer_topk_accuracy(per_row)
+        rank = validated_enhancer_target_rank(per_row)
+        spec = validated_enhancer_specificity_ratio(per_row)
 
         assert top1["validated_enhancer_top1_accuracy"] == pytest.approx(0.5)
         assert topk["validated_enhancer_topk_accuracy"] == pytest.approx(1.0)
@@ -684,7 +688,8 @@ class TestValidatedEnhancerMetrics:
         )
         target_mask = torch.eye(3, dtype=torch.bool)
 
-        gap = validated_enhancer_top1_top2_gap(scores, target_mask)
+        per_row = compute_validated_enhancer_per_row(scores, target_mask)
+        gap = validated_enhancer_top1_top2_gap(per_row)
         assert gap["validated_enhancer_top1_top2_gap_mean"] == pytest.approx((0.8 + 0.1 + 0.5) / 3.0)
         assert gap["validated_enhancer_top1_top2_gap_min"] == pytest.approx(0.1)
 
@@ -814,3 +819,46 @@ class TestSharedTargetRestriction:
         cfg["restrict_to_shared_targets"] = True
         entry = load_validated_enhancer_entry(cfg, model=model)
         assert entry.restrict_to_shared_targets is True
+
+
+class TestZeroTrackResolution:
+    def test_finalize_errors_when_no_label_resolves_to_a_track(self, tmp_path) -> None:
+        """A mapping whose tracks are all absent should error clearly, not fail cryptically."""
+        entry = _shared_entry({"L0": ["absent_track"]})
+        table = pd.DataFrame({"Enhancer ID": ["e1"], "Primary TCP": ["L0"]})
+        scored = _ScoredEntry(
+            entry=entry,
+            table=table,
+            scores=torch.tensor([[0.5, 0.5]]),
+            track_names=["track0", "track1"],
+            skipped_rows=[],
+        )
+        with pytest.raises(ValueError, match="resolves to a model track"):
+            finalize_validated_enhancer_entry(scored, output_dir=tmp_path, shared_labels=None)
+
+
+class TestSingleTableLoad:
+    def test_run_loads_enhancer_table_once(self, tmp_path, monkeypatch) -> None:
+        """validate + score share one loaded table rather than reading the file twice."""
+        import enhancerdesigner.evaluation.validated_enhancers as ve
+
+        fasta = _write_fasta(tmp_path)
+        table_path = _write_table(
+            tmp_path,
+            [{"Enhancer ID": "e1", "Primary TCP": "L0"}, {"Enhancer ID": "e2", "Primary TCP": "L1"}],
+        )
+        model = _PresetScoreModel(scores=torch.tensor([[0.9, 0.1], [0.2, 0.8]]), target_names=["track0", "track1"])
+        entry = load_validated_enhancer_entry(
+            _build_entry(table_path, {"L0": "track0", "L1": "track1"}, fasta), model=model
+        )
+
+        real_load = ve.load_table
+        calls = {"n": 0}
+
+        def counting_load(path):
+            calls["n"] += 1
+            return real_load(path)
+
+        monkeypatch.setattr(ve, "load_table", counting_load)
+        run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+        assert calls["n"] == 1

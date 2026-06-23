@@ -3,32 +3,32 @@
 !!! tip "TL;DR"
 
     ```bash
-    # 1. Scaffold a manifest comparing one or more models on a validated-enhancer
-    #    table. Repeat --model per checkpoint; they fan out across every entry.
-    #    restrict_to_shared_targets is written by default, so models with
-    #    different cell-type subsets are compared fairly (shared intersection),
-    #    and class_column/positive_class_prefixes are auto-seeded for AUROC.
+    # 1. Scaffold a validated-enhancer manifest stub from the table. The CLI
+    #    enumerates target_column and pre-seeds target_to_track for one entry with
+    #    a `model` placeholder.
     uv run python -m enhancerdesigner.evaluation.prepare_manifest \
-      --model /data/zoo/V1_human_DCNN_2048.ckpt \
-      --model /data/zoo/V1_macaque_DCNN_2048.ckpt \
-      --model /data/zoo/V1_mouse_DCNN_2048.ckpt \
-      --validated csv=data/enhancers/motor_cortex_enhancers.csv target_column="Primary TCP" \
-          fasta=hg38=/path/to/hg38.fa fasta=mm10=/path/to/mm10.fa \
+      --csv data/enhancers/motor_cortex_enhancers.csv \
+      --target-column "Primary TCP" \
+      --fasta hg38=/path/to/hg38.fa \
+      --fasta mm10=/path/to/mm10.fa \
       --output-yaml conf/eval/motor_cortex.manifest.yaml
 
     # 2. Find the model's track names to fill target_to_track. For a local .ckpt
     #    use the architecture loader (load_model() resolves registry/HF names only):
     uv run python -c "from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint as L; print(L('/data/zoo/V1_human_DCNN_2048.ckpt', map_location='cpu').target_names)"
 
-    # 3. Edit conf/eval/motor_cortex.manifest.yaml: replace each `null` in
-    #    target_to_track with the matching track name (or a list, or leave null to skip).
+    # 3. Edit conf/eval/motor_cortex.manifest.yaml: set `model` and replace each
+    #    `null` in target_to_track with the matching track name (or a list, or
+    #    leave null to skip). To compare several models, add more `entries:` (or a
+    #    shared `model:` list) by hand — see below.
     # 4. Run evaluation.
     uv run python enhancerdesigner/evaluate.py eval=motor_cortex.manifest output_dir=eval_output
     ```
 
-    Single model? Pass one `--model`. Models with **different track names**
-    (not just different subsets)? Use `--model-group a,b --model-group c,d` so each
-    group gets its own mapping. See [Comparing multiple models](#comparing-multiple-models-on-the-same-table).
+    The CLI scaffolds a single-entry stub. To compare multiple models, hand-edit
+    the manifest (copy the example in `conf/eval/`) or build it programmatically
+    with the library functions. See
+    [Comparing multiple models](#comparing-multiple-models-on-the-same-table).
 
 This mode scores models on user-supplied validated natural enhancers with an explicit, user-managed label-to-track map.
 
@@ -66,10 +66,10 @@ Column roles in the manifest:
 - `class_column` (`Class`, optional) — experimental hit class. Rows whose
   value starts with any prefix in `positive_class_prefixes` count as
   positives for AUROC; the rest count as negatives. Rows with a missing class
-  are reported as `drop_reason="missing_class"`. `prepare_manifest` seeds
-  `class_column: Class` + `positive_class_prefixes: [On_Target]` automatically
-  when the table has a `Class` column, so the per-row `is_positive` flag and
-  AUROC are computed by default (edit or delete them in the YAML to change).
+  are reported as `drop_reason="missing_class"`. Set `class_column: Class` +
+  `positive_class_prefixes: [On_Target]` in the manifest so the per-row
+  `is_positive` flag and AUROC are computed. The `build_validated_enhancer_entry`
+  library helper seeds these automatically when the table has a `Class` column.
 
 ## Workflow
 
@@ -252,29 +252,42 @@ both the Stage 1 benchmark and the validated-enhancer table. (A shared
 `target_to_track` must be valid for every shared model — list multiple models
 this way when they share a track vocabulary; otherwise give each its own entry.)
 
-`prepare_manifest` scaffolds such a file in one call. Pass the model(s) once with
-`--model` (repeatable), then repeat `--stage1` / `--validated` (each a list of
-`key=value` tokens) once per eval method, and point `--output-yaml` at the
-destination:
+Write such a file by hand (the structure above is the whole contract), or build
+it programmatically with the library functions, which seed `target_to_track`
+nulls and (for tables with a `Class` column) `class_column`/`positive_class_prefixes`
+for you:
 
-```bash
-uv run python -m enhancerdesigner.evaluation.prepare_manifest \
-  --model BG-human-dilatedCNN \
-  --model /data/checkpoints/my_finetune.ckpt \
-  --stage1 dataset=single_species_toy splits=test name=bench \
-  --validated csv=data/enhancers/motor_cortex_enhancers.csv \
-              target_column="Primary TCP" fasta=hg38=/path/to/hg38.fa name=motor_cortex \
-  --output-yaml conf/eval/combined.manifest.yaml
+```python
+from pathlib import Path
+
+from enhancerdesigner.evaluation.prepare_manifest import (
+    build_stage1_entry,
+    build_validated_enhancer_entry,
+    prepare_evaluation_manifest,
+)
+
+entries = [
+    build_stage1_entry(dataset="single_species_toy", splits=["test"], name="bench"),
+    build_validated_enhancer_entry(
+        csv_path=Path("data/enhancers/motor_cortex_enhancers.csv"),
+        target_column="Primary TCP",
+        fasta_map={"hg38": "/path/to/hg38.fa"},
+        name="motor_cortex",
+    ),
+]
+# A shared `model` (string or list) is merged into every entry; a list fans each
+# entry out across the models. Omit it to get a `model: ""` placeholder to fill in.
+prepare_evaluation_manifest(
+    entries,
+    output_yaml=Path("conf/eval/combined.manifest.yaml"),
+    shared={
+        "model": ["BG-human-dilatedCNN", "/data/checkpoints/my_finetune.ckpt"],
+        "restrict_to_shared_targets": True,
+    },
+)
 ```
 
-Validated-enhancer keys mirror the single-entry flags (`csv`, `target_column`,
-`fasta` as `[SPECIES=]PATH` repeatable, `sequence_column`, `species_filter`,
-`coord_column`, `species_column`, `enhancer_id_column`, `class_column`,
-`batch_size`, `topk`, `name`, and `model` to override the shared one); Stage 1
-keys are `dataset`, `splits`, `metrics`, `eval_species`, `name`, and `model`
-(comma-separated lists). Omit `--model` and a per-entry `model=` to get a `model:
-""` placeholder to fill in. Then fill the seeded `target_to_track` nulls and run
-as usual.
+Then fill the seeded `target_to_track` nulls and run as usual.
 
 #### Models with different track vocabularies (`model_groups`)
 
@@ -300,19 +313,26 @@ manifest:
 ```
 
 `model_groups` is validated-enhancer only (Stage 1 has no mapping) and cannot be
-combined with `model` on the same entry. To scaffold it, pass each group with
-`--model-group` (comma-separated, repeatable); each `--validated` entry then gets
-a `model_groups` block with a seeded null mapping **per group** to fill in, and
-`--stage1` entries run across the flattened union of all grouped models:
+combined with `model` on the same entry. To scaffold it programmatically, pass
+`model_groups` to `build_validated_enhancer_entry`; each group gets a seeded null
+mapping to fill in:
 
-```bash
-uv run python -m enhancerdesigner.evaluation.prepare_manifest \
-  --model-group enformer_a,enformer_b \
-  --model-group dilatedcnn_1,dilatedcnn_2 \
-  --validated csv=data/enhancers/motor_cortex_enhancers.csv \
-              target_column="Primary TCP" fasta=hg38=/path/to/hg38.fa name=motor_cortex \
-  --stage1 dataset=single_species_toy splits=test name=bench \
-  --output-yaml conf/eval/grouped.manifest.yaml
+```python
+from pathlib import Path
+
+from enhancerdesigner.evaluation.prepare_manifest import (
+    build_validated_enhancer_entry,
+    prepare_evaluation_manifest,
+)
+
+entry = build_validated_enhancer_entry(
+    csv_path=Path("data/enhancers/motor_cortex_enhancers.csv"),
+    target_column="Primary TCP",
+    fasta_map={"hg38": "/path/to/hg38.fa"},
+    name="motor_cortex",
+    model_groups=[["enformer_a", "enformer_b"], ["dilatedcnn_1", "dilatedcnn_2"]],
+)
+prepare_evaluation_manifest([entry], output_yaml=Path("conf/eval/grouped.manifest.yaml"))
 ```
 
 #### Fair comparison across models with different cell types (`restrict_to_shared_targets`)
@@ -344,12 +364,10 @@ types and let each model contribute only the ones it has. The run logs the share
 set and what each model drops; rows outside the shared set appear in
 `validated_enhancers__skipped` with `drop_reason="not_shared_target"`.
 
-`prepare_manifest` writes `restrict_to_shared_targets: true` **by default**, since
-the common reason to build a multi-model manifest is to compare them fairly. Pass
-`--no-restrict-to-shared-targets` to omit it — then each model ranks against its
-full track set and every mapped track must exist in every model (validation is
-strict). The library default for a hand-written manifest that omits the field is
-`false`, so existing manifests are unaffected.
+Set `restrict_to_shared_targets: true` at the shared `manifest` level when building
+a multi-model manifest to compare them fairly. When omitted the field defaults to
+`false`: each model ranks against its full track set and every mapped track must
+exist in every model (validation is strict), so existing manifests are unaffected.
 
 #### Sequence source
 

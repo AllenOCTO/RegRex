@@ -7,11 +7,11 @@
 # Run:
 #   uv run python enhancerdesigner/evaluate.py eval=example_validated_enhancer
 #
-# Scaffold one of these from a CSV (fills target_to_track with nulls to edit):
+# Scaffold a single-entry stub from a CSV (fills target_to_track with nulls to edit),
+# then set `model` and add more entries by hand to compare models:
 #   uv run python -m enhancerdesigner.evaluation.prepare_manifest \
-#     --model your_human_model.ckpt --model your_mouse_model.ckpt \
-#     --validated csv=data/enhancers/motor_cortex_enhancers.csv target_column="Primary TCP" \
-#         fasta=hg38=/path/to/hg38.fa fasta=mm10=/path/to/mm10.fa \
+#     --csv data/enhancers/motor_cortex_enhancers.csv --target-column "Primary TCP" \
+#     --fasta hg38=/path/to/hg38.fa --fasta mm10=/path/to/mm10.fa \
 #     --output-yaml conf/eval/<name>.manifest.yaml
 
 manifest:
@@ -75,6 +75,11 @@ manifest:
         Pvalb: Pvalb
         Sst: Sst
         Vip: Vip
+        # Higher-order label -> list of tracks: a pan-GABAergic enhancer counts as
+        # correct if the model's top prediction lands on ANY of these subtypes.
+        GABAergic: [Pvalb, Sst, Vip, Lamp5]
+        # null -> skip: this model has no track for the cell type, so drop its rows.
+        Sncg: null
 
 # Models with DIFFERENT track names (not just different subsets) can't share one
 # mapping. Drop `model` + `target_to_track` and give each group its own mapping:
