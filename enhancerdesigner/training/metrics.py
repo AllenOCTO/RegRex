@@ -268,12 +268,14 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
     targets_list: list[torch.Tensor]
 
     def __init__(self, log_transform: bool = False, log_multiplier: float = 1000.0) -> None:
-        """Args:
-        log_transform: If True, correlate in log space — both inputs are
-            ``relu``'d and passed through ``log1p(log_multiplier * x)`` before
-            the Pearson computation (matches CREsted's ``PearsonCorrelationLog``).
-            Useful when targets span orders of magnitude. Logs under ``corr_log``.
-        log_multiplier: Pre-log scaling applied when ``log_transform`` is True.
+        """Initialize the metric.
+
+        Args:
+            log_transform: If True, correlate in log space — both inputs are
+                ``relu``'d and passed through ``log1p(log_multiplier * x)`` before
+                the Pearson computation (matches CREsted's ``PearsonCorrelationLog``).
+                Useful when targets span orders of magnitude. Logs under ``corr_log``.
+            log_multiplier: Pre-log scaling applied when ``log_transform`` is True.
         """
         super().__init__()
         self.log_transform = log_transform

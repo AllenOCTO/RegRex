@@ -138,7 +138,11 @@ def compute_target_window(
         ``(tgt_start, tgt_end, tgt_left_pad, tgt_right_pad)``.
     """
     full_start = new_start - left_pad  # genomic coord of stored-seq index 0
-    full_end = new_end + right_pad  # == full_start + seq_length
+    full_end = full_start + seq_length
+    assert full_end == new_end + right_pad, (
+        f"Inconsistent window geometry: full_start({full_start}) + seq_length({seq_length}) "
+        f"!= new_end({new_end}) + right_pad({right_pad})"
+    )
     center = (full_start + full_end) // 2
     t0 = center - target_length // 2
     t1 = t0 + target_length
@@ -726,7 +730,8 @@ def build_from_cfg(cfg: dict):
     bin_size = int(cfg["bin_size"])  # TODO: add validation
     # Central region scored by the bigWig binning. Defaults to the full window
     # so existing configs are unchanged.
-    target_length = int(cfg.get("target_length", L))
+    target_length_raw = cfg.get("target_length")
+    target_length = L if target_length_raw is None else int(target_length_raw)
     B = int(cfg.get("batch_size", 64))
     chunk_size = int(cfg.get("chunk_size", 8))
     agg_name = str(cfg.get("aggregation_method", "mean"))  # type: ignore
