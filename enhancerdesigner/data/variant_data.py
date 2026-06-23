@@ -274,13 +274,7 @@ class VariantData(BaseSequenceData):
         ``left_pad``, ``right_pad`` (windows are right-padded with
         :data:`~enhancerdesigner.utils.sequence_encoding.PADDING_INDEX`
         near chromosome ends), plus every column from
-        :attr:`metadata_df` (``chrom``, ``pos``, ``ref_base``,
-        ``alt_allele``, …).
-
-        The reference and variant alleles are additionally surfaced under
-        the stable keys ``ref`` and ``alt`` (normalised from
-        ``ref_base`` / ``alt_allele``) so callers get a consistent allele
-        pair regardless of whether the source was a VCF or a GWAS TSV.
+        :attr:`metadata_df` (``chrom``, ``pos``, ``ref``, ``alt``, …).
         Columns whose names overlap with the reserved keys are skipped
         (with a warning).
         """
@@ -300,14 +294,6 @@ class VariantData(BaseSequenceData):
             if names is not None:
                 entry["name"] = names[i]
             self._merge_extra_metadata(entry, i, reserved)
-            # Normalise the reference/variant allele to stable keys: VCF
-            # stores ref/alt + ref_base/alt_allele, TSV only the latter.
-            ref = entry.get("ref_base", entry.get("ref"))
-            if ref is not None:
-                entry["ref"] = ref
-            alt = entry.get("alt_allele", entry.get("alt"))
-            if alt is not None:
-                entry["alt"] = alt
             result.append(entry)
         return result
 
@@ -446,8 +432,6 @@ class VariantData(BaseSequenceData):
                             "pos": pos_1based,
                             "ref": ref_base,
                             "alt": alt.upper(),
-                            "ref_base": ref_base,
-                            "alt_allele": alt.upper(),
                             "variant_id": record.id or f"{chrom}:{pos_1based}:{ref}>{alt}",
                         }
                     )
@@ -637,8 +621,8 @@ class VariantData(BaseSequenceData):
             meta_row = {col: row[col] for col in df.columns}
             meta_row["chrom"] = chrom
             meta_row["pos"] = pos
-            meta_row["ref_base"] = ref_base
-            meta_row["alt_allele"] = alt_allele
+            meta_row["ref"] = ref_base
+            meta_row["alt"] = alt_allele
             meta_rows.append(meta_row)
 
         logger.info("Loaded %d variants from TSV (%d skipped)", len(wt_list), n_skipped)
