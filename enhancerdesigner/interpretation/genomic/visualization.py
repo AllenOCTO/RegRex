@@ -10,6 +10,8 @@ from pathlib import Path
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
+import pyranges as pr
 from matplotlib.lines import Line2D
 from matplotlib.transforms import blended_transform_factory
 from omegaconf import DictConfig
@@ -43,34 +45,33 @@ def load_ccres_from_bed(bed_file: str, chrom: str, start: int, end: int) -> list
     Returns:
         List of dicts with keys: start, end, id, types (list of str), primary_type
     """
+    # Read BED using positional column names, then filter to region via PyRanges overlap
+    df = pd.read_csv(bed_file, sep="\t", comment="#", header=None)
+    col_map = {0: "Chromosome", 1: "Start", 2: "End", 3: "id", 4: "_score", 5: "types_raw"}
+    df = df.rename(columns={k: v for k, v in col_map.items() if k in df.columns})
+
+    bed_pr = pr.PyRanges(df)
+    query = pr.PyRanges(pd.DataFrame({"Chromosome": [chrom], "Start": [start], "End": [end]}))
+    region_df = bed_pr.overlap(query).df
+
     ccres = []
-    with open(bed_file) as f:
-        for line in f:
-            if line.startswith("#") or not line.strip():
-                continue
-            parts = line.rstrip("\n").split("\t")
-            if len(parts) < 3:
-                continue
-            c, s, e = parts[0], int(parts[1]), int(parts[2])
-            if c != chrom:
-                continue
-            if e <= start or s >= end:
-                continue
-            types = parts[5].split(",") if len(parts) >= 6 else []
-            # Primary type: first non-CTCF-bound type, or CTCF-only/CTCF-bound
-            primary = next(
-                (t for t in types if t not in ("CTCF-bound",)),
-                types[0] if types else "unknown",
-            )
-            ccres.append(
-                {
-                    "start": s,
-                    "end": e,
-                    "id": parts[3] if len(parts) >= 4 else "",
-                    "types": types,
-                    "primary_type": primary,
-                }
-            )
+    for _, row in region_df.iterrows():
+        types_val = row.get("types_raw")
+        types = types_val.split(",") if pd.notna(types_val) and types_val else []
+        # Primary type: first non-CTCF-bound type, or CTCF-only/CTCF-bound
+        primary = next(
+            (t for t in types if t not in ("CTCF-bound",)),
+            types[0] if types else "unknown",
+        )
+        ccres.append(
+            {
+                "start": int(row["Start"]),
+                "end": int(row["End"]),
+                "id": str(row.get("id", "")),
+                "types": types,
+                "primary_type": primary,
+            }
+        )
     return ccres
 
 

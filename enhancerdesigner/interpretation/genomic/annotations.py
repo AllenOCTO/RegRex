@@ -5,12 +5,13 @@ Functions for loading genes, enhancers, and conservation scores from
 genomic data files (GTF, TSV, BigWig).
 """
 
-import gzip
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pyBigWig
+import pyranges as pr
 
 from enhancerdesigner.data.zarr_build import bigwig_bins_intervals
 
@@ -37,59 +38,40 @@ def load_genes_from_gtf(gtf_file: str, chrom: str, start: int, end: int) -> list
     """
     genes: dict[str, Any] = {}
 
-    # Determine if file is gzipped
-    open_func = gzip.open if gtf_file.endswith(".gz") else open
+    # Read GTF (pyranges handles both plain and gzipped files) and filter to region
+    gr = pr.read_gtf(gtf_file)
+    query = pr.PyRanges(pd.DataFrame({"Chromosome": [chrom], "Start": [start], "End": [end]}))
+    region_df = gr.overlap(query).df
 
-    with open_func(gtf_file, "rt") as f:
-        for line in f:
-            if line.startswith("#"):
-                continue
+    if region_df.empty:
+        return []
 
-            fields = line.strip().split("\t")
-            if len(fields) < 9:
-                continue
+    for _, row in region_df.iterrows():
+        gene_name = row.get("gene_name")
+        if not gene_name or (isinstance(gene_name, float) and pd.isna(gene_name)):
+            continue
 
-            gtf_chrom = fields[0]
-            feature_type = fields[2]
-            feature_start = int(fields[3]) - 1  # GTF is 1-based, convert to 0-based
-            feature_end = int(fields[4])  # GTF end is inclusive, keep as is for 0-based exclusive
-            strand = fields[6]
-            attributes = fields[8]
+        feature_start = int(row["Start"])
+        feature_end = int(row["End"])
+        strand = str(row["Strand"])
 
-            # Only process features in our region
-            if gtf_chrom != chrom:
-                continue
-            if feature_end < start or feature_start > end:
-                continue
+        # Initialize gene entry if needed
+        if gene_name not in genes:
+            genes[gene_name] = {
+                "gene_name": gene_name,
+                "start": feature_start,
+                "end": feature_end,
+                "strand": strand,
+                "exons": [],
+            }
 
-            # Extract gene name
-            gene_name = None
-            for attr in attributes.split(";"):
-                attr = attr.strip()
-                if attr.startswith("gene_name"):
-                    gene_name = attr.split('"')[1]
-                    break
+        # Update gene boundaries
+        genes[gene_name]["start"] = min(genes[gene_name]["start"], feature_start)
+        genes[gene_name]["end"] = max(genes[gene_name]["end"], feature_end)
 
-            if not gene_name:
-                continue
-
-            # Initialize gene entry if needed
-            if gene_name not in genes:
-                genes[gene_name] = {
-                    "gene_name": gene_name,
-                    "start": feature_start,
-                    "end": feature_end,
-                    "strand": strand,
-                    "exons": [],
-                }
-
-            # Update gene boundaries
-            genes[gene_name]["start"] = min(genes[gene_name]["start"], feature_start)
-            genes[gene_name]["end"] = max(genes[gene_name]["end"], feature_end)
-
-            # Collect exons
-            if feature_type == "exon":
-                genes[gene_name]["exons"].append((feature_start, feature_end))
+        # Collect exons
+        if row["Feature"] == "exon":
+            genes[gene_name]["exons"].append((feature_start, feature_end))
 
     # Merge overlapping exons for each gene (in case of multiple transcripts)
     for gene_name in genes:
@@ -151,45 +133,27 @@ def load_enhancers_from_tsv(tsv_file: str, chrom: str, start: int, end: int, cel
         elif "neutrophil" in cell_type_lower or "neu" in cell_type_lower:
             cell_type_key = "Neu"
 
-    with open(tsv_file) as f:
-        header = f.readline().strip().split("\t")
+    # Read TSV, map positional columns to PyRanges conventions, then filter by overlap
+    df = pd.read_csv(tsv_file, sep="\t", dtype={"seqnames_oe": str})
+    df = df.rename(columns={"seqnames_oe": "Chromosome", "start_oe": "Start", "end_oe": "End"})
+    # Drop rows where coordinates are missing/invalid (NA) — matches original try/except behaviour
+    df = df.dropna(subset=["Start", "End"])
+    enh_pr = pr.PyRanges(df)
+    query = pr.PyRanges(pd.DataFrame({"Chromosome": [chrom], "Start": [start], "End": [end]}))
+    region_df = enh_pr.overlap(query).df
 
-        # Find column indices
-        seqnames_oe_idx = header.index("seqnames_oe")
-        start_oe_idx = header.index("start_oe")
-        end_oe_idx = header.index("end_oe")
-        gene_idx = header.index("Gene")
-        celltypes_idx = header.index("celltypes")
+    for _, row in region_df.iterrows():
+        celltypes_str = str(row["celltypes"])
 
-        for line in f:
-            fields = line.strip().split("\t")
-            if len(fields) < len(header):
+        # Filter by cell type if specified
+        if cell_type_key:
+            celltypes = celltypes_str.split(",")
+            if not any(cell_type_key in ct or f"n{cell_type_key}" in ct for ct in celltypes):
                 continue
 
-            try:
-                enh_chrom = fields[seqnames_oe_idx]
-                enh_start = int(fields[start_oe_idx])
-                enh_end = int(fields[end_oe_idx])
-                gene = fields[gene_idx]
-                celltypes_str = fields[celltypes_idx]
-            except (ValueError, IndexError):
-                # Skip rows with NA, invalid, or missing data
-                continue
-
-            # Check if enhancer overlaps our region
-            if enh_chrom != chrom:
-                continue
-            if enh_end < start or enh_start > end:
-                continue
-
-            # Filter by cell type if specified
-            if cell_type_key:
-                # Check if cell type is in the comma-separated list
-                celltypes = celltypes_str.split(",")
-                if not any(cell_type_key in ct or f"n{cell_type_key}" in ct for ct in celltypes):
-                    continue
-
-            enhancers.append({"start": enh_start, "end": enh_end, "gene": gene, "celltypes": celltypes_str})
+        enhancers.append(
+            {"start": int(row["Start"]), "end": int(row["End"]), "gene": str(row["Gene"]), "celltypes": celltypes_str}
+        )
 
     return enhancers
 
