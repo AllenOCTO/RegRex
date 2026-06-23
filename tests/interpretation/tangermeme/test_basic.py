@@ -40,7 +40,6 @@ def model():
 @pytest.fixture
 def sequences():
     """Create test sequences."""
-    """Create test sequences."""
     # Create 2 sequences of length 100
     from enhancerdesigner.utils.sequence_encoding import NUM_BASES
 
