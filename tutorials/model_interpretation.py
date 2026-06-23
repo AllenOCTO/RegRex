@@ -453,9 +453,9 @@ MOTIF_DB = "../data/test_motifs.meme"  # replace with a full JASPAR .meme file f
 # X_seq should also be channels-last one-hot (N, L, 4)
 onehot_cl = contrib_data.prepare_onehot()  # (N, L, 4)
 
-seqlets_df, motif_names = analyze_seqlets(
+seqlets_df, _motif_idxs, _motif_pvalues = analyze_seqlets(
     X_seq=onehot_cl[:N_CONTRIB_SEQUENCES],
-    X_attr=torch.tensor(dlshap_scores_lc[:N_CONTRIB_SEQUENCES]).transpose(1, 2),  # (N, L, 4) → (N, L, 4) as tensor
+    X_attr=torch.from_numpy(dlshap_scores_lc[:N_CONTRIB_SEQUENCES]),
     motifs_file=MOTIF_DB,
     method="recursive",
     threshold=0.01,
@@ -463,8 +463,10 @@ seqlets_df, motif_names = analyze_seqlets(
 
 logger.info(f"Found {len(seqlets_df)} seqlets")
 if len(seqlets_df) > 0:
-    seqlets_df["motif"] = motif_names
-    print(seqlets_df[["example_idx", "start", "end", "attribution", "motif"]].head(20))
+    cols = ["example_idx", "start", "end", "attribution"]
+    if "motif_name" in seqlets_df.columns:
+        cols.append("motif_name")
+    logger.info("%s", seqlets_df[cols].head(20).to_string(index=False))
 
 # %% [markdown]
 # ## Motif marginalization
