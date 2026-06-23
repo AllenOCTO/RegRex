@@ -14,7 +14,6 @@ from enhancerdesigner.evaluation.metrics_registry import (
     _pearson_per_locus,
     _pearson_qn_centered_per_target,
     _r2_per_target,
-    _spearman_per_target,
     compute_numpy_metric,
     compute_torchmetrics_metric,
 )
@@ -106,13 +105,6 @@ class TestNumpyMetrics:
         preds = targets + rng.standard_normal((N, C)) * 0.3
         return preds, targets
 
-    def test_spearman_range(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
-        preds, targets = collapsed_data
-        result = _spearman_per_target(preds, targets)
-        assert result.shape == (5,)
-        assert np.all(np.isfinite(result))
-        assert np.all(result >= -1.0) and np.all(result <= 1.0)
-
     def test_r2_finite(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
         preds, targets = collapsed_data
         result = _r2_per_target(preds, targets)
@@ -161,7 +153,7 @@ class TestNumpyMetrics:
 
     def test_compute_numpy_metric_interface(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
         preds, targets = collapsed_data
-        spec = METRIC_REGISTRY["spearman_per_target"]
+        spec = METRIC_REGISTRY["r2"]
         result = compute_numpy_metric(spec, preds, targets)
         assert isinstance(result, np.ndarray)
         assert result.shape == (5,)

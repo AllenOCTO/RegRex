@@ -7,10 +7,6 @@
 train_metrics:
   # Across regions, per target: "within a cell type, are regions predicted right?"
   - _target_: enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget
-  # Per target, specificity: per cell type, region-to-region signal AFTER removing
-  # each region's shared (across-cell-type) component. Logs per track + mean.
-  - _target_: enhancerdesigner.training.metrics.SpecificityCorrPerTarget
-    method: spearman
   # Cosine similarity across cell types per region — this is the cosine term of
   # CosineMSELogLoss (cosine loss = -this). Logs train__cosine.
   - _target_: enhancerdesigner.training.metrics.MaskedCosineSimilarity
@@ -24,10 +20,6 @@ val_metrics:
   # orders of magnitude. Logs under corr_log.
   - _target_: enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget
     log_transform: true
-  - _target_: enhancerdesigner.training.metrics.SpecificityCorrPerTarget
-    method: spearman
-  # Single-number specificity summary (per region, across cell types).
-  - _target_: enhancerdesigner.training.metrics.SpearmanCorrAcrossTargets
   - _target_: enhancerdesigner.training.metrics.ConcordanceCorrelationCoefficient
   - _target_: enhancerdesigner.training.metrics.ZeroPenaltyMetric
-    zero_threshold: 0.5
+    zero_threshold: 0.2

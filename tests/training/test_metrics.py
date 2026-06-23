@@ -4,7 +4,7 @@ test pearson correlation function and torchmetrics wrappers
 
 import pytest
 import torch
-from scipy.stats import pearsonr, spearmanr
+from scipy.stats import pearsonr
 
 from enhancerdesigner.training.metrics import (
     ConcordanceCorrelationCoefficient,
@@ -15,13 +15,9 @@ from enhancerdesigner.training.metrics import (
     PearsonCorrMeanAcrossBatchPerTarget,
     PearsonCorrMeanPerTarget,
     PearsonCorrPerSequencePerTarget,
-    SpearmanCorrAcrossTargets,
-    SpecificityCorrPerTarget,
     ZeroPenaltyMetric,
     pearson_correlation_across_batch,
     pearson_correlation_per_sequence_per_target,
-    spearman_across_targets,
-    specificity_corr_per_target,
 )
 
 
@@ -635,117 +631,6 @@ class TestZeroPenaltyMetric:
     def test_log_key(self):
         assert ZeroPenaltyMetric.log_key == "zero_penalty"
         assert ZeroPenaltyMetric.is_per_target is False
-
-
-class TestSpearmanAcrossTargets:
-    """Within-region, across-target rank correlation (specificity axis)."""
-
-    def test_matches_scipy_spearman(self):
-        """Per-region values match scipy.stats.spearmanr row by row."""
-        torch.manual_seed(0)
-        pred = torch.rand(5, 8)  # [N regions, C tracks]
-        target = torch.rand(5, 8)
-        got = spearman_across_targets(pred, target)
-        for i in range(pred.shape[0]):
-            exp = spearmanr(pred[i].numpy(), target[i].numpy()).correlation
-            assert got[i].item() == pytest.approx(exp, abs=1e-6)
-
-    def test_perfect_and_inverted_ranking(self):
-        pred = torch.tensor([[1.0, 2.0, 3.0, 4.0]])
-        assert spearman_across_targets(pred, pred)[0].item() == pytest.approx(1.0)
-        assert spearman_across_targets(pred, pred.flip(-1))[0].item() == pytest.approx(-1.0)
-
-    def test_metric_averages_over_valid_regions(self):
-        """Metric reduces [B, L, C] to the mean per-region across-target Spearman."""
-        pred = torch.tensor([[[1.0, 2.0, 3.0]], [[3.0, 2.0, 1.0]]])  # [B=2, L=1, C=3]
-        target = torch.tensor([[[1.0, 2.0, 3.0]], [[1.0, 2.0, 3.0]]])
-        m = SpearmanCorrAcrossTargets()
-        m.update(pred, target)
-        # region 0: corr +1, region 1: corr -1 -> mean 0
-        assert m.compute().item() == pytest.approx(0.0, abs=1e-6)
-
-    def test_constant_target_regions_excluded(self):
-        """Regions with no cell-type variation in the target are dropped."""
-        pred = torch.tensor([[[1.0, 2.0, 3.0]], [[3.0, 2.0, 1.0]]])
-        target = torch.tensor([[[5.0, 5.0, 5.0]], [[1.0, 2.0, 3.0]]])  # row 0 constant
-        m = SpearmanCorrAcrossTargets()
-        m.update(pred, target)
-        # only region 1 counts: pred decreasing vs target increasing -> -1
-        assert m.count.item() == 1
-        assert m.compute().item() == pytest.approx(-1.0)
-
-    def test_single_track_is_nan(self):
-        """Across-target correlation is undefined for a single track."""
-        m = SpearmanCorrAcrossTargets()
-        m.update(torch.rand(4, 1, 1), torch.rand(4, 1, 1))
-        assert torch.isnan(m.compute())
-
-    def test_respects_mask(self):
-        pred = torch.tensor([[[1.0, 2.0, 3.0]], [[3.0, 2.0, 1.0]]])
-        target = torch.tensor([[[1.0, 2.0, 3.0]], [[1.0, 2.0, 3.0]]])
-        mask = torch.tensor([[[True, True, True]], [[False, False, False]]])  # drop region 1
-        m = SpearmanCorrAcrossTargets()
-        m.update(pred, target, mask)
-        assert m.count.item() == 1
-        assert m.compute().item() == pytest.approx(1.0)
-
-    def test_attributes(self):
-        m = SpearmanCorrAcrossTargets()
-        assert m.log_key == "spearman_across_targets"
-        assert m.is_per_target is False
-        assert m.higher_is_better is True
-
-
-class TestSpecificityCorrPerTarget:
-    """Per-target correlation of the cell-type-specific (mean-centered) signal."""
-
-    def test_output_shape_per_target(self):
-        torch.manual_seed(0)
-        m = SpecificityCorrPerTarget(method="pearson")
-        m.update(torch.rand(16, 1, 5), torch.rand(16, 1, 5))
-        out = m.compute()
-        assert out.shape == (5,)
-        assert m.is_per_target is True
-        assert m.log_key == "specificity"
-
-    def test_perfect_specificity_is_high(self):
-        """When pred == target, per-target specificity corr is ~1 for all tracks."""
-        torch.manual_seed(1)
-        x = torch.rand(64, 4)
-        corr = specificity_corr_per_target(x, x, method="pearson")
-        assert torch.all(corr > 0.999)
-
-    def test_shared_only_prediction_has_no_specificity(self):
-        """A prediction that captures only the shared component scores ~0 here,
-        even though plain per-target Pearson stays high — the key distinction."""
-        torch.manual_seed(2)
-        N, C = 200, 4
-        shared = torch.rand(N, 1) * 5.0  # per-region shared accessibility
-        specific = torch.rand(N, C)  # cell-type-specific residual
-        target = shared + specific
-        pred_shared_only = shared.expand(N, C).clone()  # no specificity, just the shared level
-
-        spec = specificity_corr_per_target(pred_shared_only, target, method="pearson")
-        assert torch.all(spec.abs() < 0.2)  # specificity not captured
-
-        # Plain per-target Pearson across regions is fooled by the shared component.
-        pm = PearsonCorrAcrossBatchPerTarget()
-        pm.update(pred_shared_only.unsqueeze(1), target.unsqueeze(1))
-        plain = pm.compute()
-        assert plain.mean() > 0.8
-
-    def test_method_validation(self):
-        with pytest.raises(ValueError, match="method must be"):
-            SpecificityCorrPerTarget(method="kendall")
-
-    def test_spearman_runs_and_accumulates(self):
-        torch.manual_seed(3)
-        m = SpecificityCorrPerTarget(method="spearman")
-        m.update(torch.rand(8, 1, 6), torch.rand(8, 1, 6))
-        m.update(torch.rand(8, 1, 6), torch.rand(8, 1, 6))
-        out = m.compute()
-        assert out.shape == (6,)
-        assert torch.isfinite(out).all()
 
 
 class TestPearsonCorrLogOption:

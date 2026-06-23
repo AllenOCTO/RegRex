@@ -22,6 +22,8 @@ For a more configurable (non-CRESted-specific) dilated CNN, see
 :class:`~enhancerdesigner.models.dilated_cnn.DilatedCNN`.
 """
 
+from typing import cast
+
 import torch
 import torch.nn as nn
 
@@ -246,6 +248,7 @@ class CrestedDilatedCNN(BaseModel):
 
         # Dilated residual layers with symmetric cropping
         for layer in self.dil_layers:
+            layer = cast(nn.ModuleDict, layer)
             conv_x = layer["conv"](x)
             if "bn" in layer:
                 conv_x = layer["bn"](conv_x)
