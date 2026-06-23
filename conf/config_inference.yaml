@@ -94,9 +94,9 @@ marginalization:
 
 # --- Genomic region visualization ---
 genomic_region:
-  n_regions: 1               # number of regions to visualize
-  target_idx: 0              # track index to visualize
-  compute_attributions: true # whether to compute attribution scores
+  n_regions: 1                # number of regions to visualize
+  target_track: 0             # track name (str) or index (int) to visualize
+  compute_attributions: true  # whether to compute attribution scores
   n_shuffles: 10             # shuffles for deep_lift_shap
   random_state: 42
   # Coordinate columns in metadata (if not provided, use defaults below)

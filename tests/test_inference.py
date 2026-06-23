@@ -615,7 +615,7 @@ class TestRunGenomicRegion:
                 },
                 "genomic_region": {
                     "n_regions": 1,
-                    "target_idx": 0,
+                    "target_track": 0,
                     "compute_attributions": False,  # Skip for speed
                     "n_shuffles": 2,
                     "random_state": 42,
@@ -686,7 +686,7 @@ class TestRunGenomicRegion:
                 },
                 "genomic_region": {
                     "n_regions": 1,
-                    "target_idx": 0,
+                    "target_track": 0,
                     "compute_attributions": True,
                     "n_shuffles": 2,  # Small for speed
                     "random_state": 42,
@@ -755,7 +755,7 @@ class TestRunGenomicRegion:
                 },
                 "genomic_region": {
                     "n_regions": 1,
-                    "target_idx": 0,
+                    "target_track": 0,
                     "compute_attributions": False,
                     "n_shuffles": 2,
                     "random_state": 42,
@@ -826,7 +826,7 @@ class TestRunGenomicRegion:
                 },
                 "genomic_region": {
                     "n_regions": 1,
-                    "target_idx": 0,
+                    "target_track": 0,
                     "compute_attributions": False,
                     "n_shuffles": 2,
                     "random_state": 42,
@@ -864,6 +864,68 @@ class TestRunGenomicRegion:
         # run_genomic_region should load coordinates from the TSV and complete without error.
         run_genomic_region(conv_model, seq_data, cfg, tmp_path)
         assert (tmp_path / "genomic_region_plot.png").exists()
+
+    def test_genomic_region_target_track_by_name(self, conv_model, tmp_path: Path):
+        """target_track accepts a track name string that resolves to the correct index."""
+        from omegaconf import OmegaConf
+
+        from enhancerdesigner.inference import _resolve_target_track
+
+        # Verify resolution: conv_model.target_names == ["track_0", "track_1", "track_2"]
+        assert _resolve_target_track("track_2", conv_model.target_names, "human") == 2
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        meta = pd.DataFrame({"sequence": seqs, "chromosome": ["chr1"], "start": [1000], "end": [1000 + SEQ_LEN]})
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "model": {"bin_size": 1},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "genomic_region": {
+                    "n_regions": 1,
+                    "target_track": "track_2",
+                    "compute_attributions": False,
+                    "n_shuffles": 2,
+                    "random_state": 42,
+                    "chromosome_column": "chromosome",
+                    "start_column": "start",
+                    "end_column": "end",
+                    "fasta_file": None,
+                    "bigwig_file": None,
+                    "gtf_file": None,
+                    "enhancer_file": None,
+                    "phylop_file": None,
+                },
+                "analysis": {
+                    "visualization": {
+                        "output_file": "genomic_region_plot.png",
+                        "dpi": 100,
+                        "figsize_width": 10,
+                        "figsize_per_track": 1.5,
+                        "show_target": True,
+                        "show_prediction": True,
+                        "show_attribution": False,
+                        "show_genes": False,
+                        "show_phylop": False,
+                        "show_enhancers": False,
+                        "gene_track": {"show_gene_names": True, "font_size": 8, "max_gene_name_length": 20},
+                        "attribution_track": {"plot_type": "line", "color": "purple"},
+                    }
+                },
+            }
+        )
+
+        run_genomic_region(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "genomic_region_plot.png").exists()
+
+    def test_genomic_region_target_track_invalid_name_raises(self, conv_model, tmp_path: Path):
+        """target_track with an unknown name raises ValueError."""
+        from enhancerdesigner.inference import _resolve_target_track
+
+        with pytest.raises(ValueError, match="not found in target_names"):
+            _resolve_target_track("nonexistent_track", conv_model.target_names, "human")
 
 
 # ---------------------------------------------------------------------------
