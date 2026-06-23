@@ -259,11 +259,11 @@ class TestFromTsv:
         assert vd.metadata_df["chrom"].iloc[0] == "chr1"
         assert vd.metadata_df["pos"].iloc[0] == 100
 
-    def test_metadata_has_ref_base_and_alt_allele(self, gwas_tsv, fasta_path):
+    def test_metadata_has_ref_and_alt(self, gwas_tsv, fasta_path):
         vd = VariantData.from_tsv(gwas_tsv, fasta_path, INPUT_LENGTH)
-        assert "ref_base" in vd.metadata_df.columns
-        assert "alt_allele" in vd.metadata_df.columns
-        assert vd.metadata_df["alt_allele"].iloc[0] == "A"
+        assert "ref" in vd.metadata_df.columns
+        assert "alt" in vd.metadata_df.columns
+        assert vd.metadata_df["alt"].iloc[0] == "A"
 
     def test_original_columns_carried_through(self, gwas_tsv, fasta_path):
         """All original file columns must be present in metadata_df."""
@@ -541,7 +541,7 @@ class TestAlleleMetadata:
     def test_metadata_alleles_from_tsv(self, gwas_tsv, fasta_path):
         vd = VariantData.from_tsv(gwas_tsv, fasta_path, INPUT_LENGTH)
         entry = vd.metadata()[0]
-        # ref_base read from FASTA (pos 100 -> "T"); alt_allele from GWAS rs1-A
+        # ref read from FASTA (pos 100 -> "T"); alt from GWAS rs1-A
         assert entry["ref"] == "T"
         assert entry["alt"] == "A"
 

@@ -1203,14 +1203,14 @@ class TestRunVariantEffects:
         assert "delta_track_0" in df.columns
         assert len(df) == 1
 
-    def test_ref_base_and_alt_allele_columns(self, conv_model, tmp_path, fasta_path, gwas_tsv):
-        """Output must contain ref_base and alt_allele columns derived from the FASTA."""
+    def test_ref_and_alt_columns(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        """Output must contain ref and alt columns derived from the FASTA."""
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
         run_variant_effects(conv_model, cfg, tmp_path)
         df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
-        assert "ref_base" in df.columns
-        assert "alt_allele" in df.columns
-        assert df["alt_allele"].iloc[0] == "C"
+        assert "ref" in df.columns
+        assert "alt" in df.columns
+        assert df["alt"].iloc[0] == "C"
 
     def test_identity_mutation_gives_zero_delta(self, conv_model, tmp_path, fasta_path, tmp_path_factory):
         """When the risk allele equals the reference base, delta must be 0."""

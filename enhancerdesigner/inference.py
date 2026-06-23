@@ -1469,8 +1469,8 @@ def run_variant_effects(
                 pos = int(hit["pos"])
             except (ValueError, TypeError):
                 continue
-            alt_allele = str(hit["alt_allele"])
-            ref_base = str(hit["ref_base"])
+            alt_allele = str(hit["alt"])
+            ref_base = str(hit["ref"])
 
             pos_0 = pos - 1
             half = input_length // 2
