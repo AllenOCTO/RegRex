@@ -101,7 +101,7 @@ def load_enhancers_from_tsv(tsv_file: str, chrom: str, start: int, end: int, cel
         chrom: Chromosome name
         start: Start position (0-based)
         end: End position (0-based, exclusive)
-        cell_type: Cell type to filter for (e.g., 'CD8 T cell' -> filter for 'CD8' or 'nCD8')
+        cell_type: Cell type identifier to filter for (e.g., 'CD8' matches 'CD8' or 'nCD8' entries).
 
     Returns:
         List of enhancer dictionaries with keys: start, end, gene, celltypes
@@ -115,23 +115,7 @@ def load_enhancers_from_tsv(tsv_file: str, chrom: str, start: int, end: int, cel
     """
     enhancers = []
 
-    # Extract cell type identifier for filtering (e.g., "CD8 T cell" -> "CD8")
-    cell_type_key = None
-    if cell_type:
-        # Map common cell type names to their identifiers in the file
-        cell_type_lower = cell_type.lower()
-        if "cd8" in cell_type_lower:
-            cell_type_key = "CD8"
-        elif "cd4" in cell_type_lower:
-            cell_type_key = "CD4"
-        elif "b cell" in cell_type_lower or "b_cell" in cell_type_lower:
-            cell_type_key = "B"
-        elif "nk" in cell_type_lower:
-            cell_type_key = "NK"
-        elif "myeloid" in cell_type_lower or "mac" in cell_type_lower or "mono" in cell_type_lower:
-            cell_type_key = "Mac"
-        elif "neutrophil" in cell_type_lower or "neu" in cell_type_lower:
-            cell_type_key = "Neu"
+    cell_type_key = cell_type or None
 
     # Read TSV, map positional columns to PyRanges conventions, then filter by overlap
     df = pd.read_csv(tsv_file, sep="\t", dtype={"seqnames_oe": str})
