@@ -419,6 +419,16 @@ class VariantData(BaseSequenceData):
                         wt_t, alt_t, ref_base = _build_wt_alt_tensors(
                             fasta, chrom, pos_1based, alt.upper(), input_length
                         )
+                        if ref.upper() != ref_base.upper():
+                            logger.warning(
+                                "Skipping %s:%d — VCF REF=%s does not match FASTA base=%s",
+                                chrom,
+                                pos_1based,
+                                ref,
+                                ref_base,
+                            )
+                            n_skipped_error += 1
+                            continue
                     except Exception as exc:
                         logger.warning("Skipping %s:%d — %s", chrom, pos_1based, exc)
                         n_skipped_error += 1
