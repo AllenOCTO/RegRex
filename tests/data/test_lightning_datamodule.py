@@ -1,5 +1,5 @@
 """
-Tests for EnformerDataModule in enhancerdesigner.data.lightning_datamodule.
+Tests for ZarrDataModule in enhancerdesigner.data.lightning_datamodule.
 """
 
 import tempfile
@@ -9,7 +9,7 @@ import pytest
 import torch
 from torch.utils.data import DataLoader
 
-from enhancerdesigner.data.lightning_datamodule import EnformerDataModule
+from enhancerdesigner.data.lightning_datamodule import EnformerDataModule, ZarrDataModule
 
 
 class MockSingleSpecieDataset:
@@ -123,14 +123,32 @@ def mock_datasets(monkeypatch):
     )
 
 
+class TestBackwardCompatibility:
+    """Test backward-compatible aliases."""
+
+    def test_enformer_datamodule_alias_warns(self, temp_paths, split_config):
+        """Test deprecated alias emits warning and builds the same datamodule."""
+        with pytest.deprecated_call(match="EnformerDataModule is deprecated"):
+            datamodule = EnformerDataModule(
+                zarr_root=temp_paths,
+                split_config=split_config,
+                mode="single-species",
+                species="Homo_sapiens",
+                batch_size=16,
+                num_workers=0,
+            )
+
+        assert isinstance(datamodule, ZarrDataModule)
+
+
 class TestInitialization:
-    """Test EnformerDataModule initialization."""
+    """Test ZarrDataModule initialization."""
 
     def test_single_species_init(self, temp_paths, split_config):
         """Test single-species initialization."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
@@ -148,7 +166,7 @@ class TestInitialization:
         """Test multi-species initialization."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="multi-species",
@@ -165,7 +183,7 @@ class TestInitialization:
         """Test that single species string is converted to list."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
@@ -180,7 +198,7 @@ class TestInitialization:
         """Test default parameters."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
@@ -197,7 +215,7 @@ class TestInitialization:
         """Test custom parameters."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="multi-species",
@@ -225,7 +243,7 @@ class TestSetup:
         """Test single-species setup for training."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
@@ -246,7 +264,7 @@ class TestSetup:
         """Test single-species setup for testing."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
@@ -265,7 +283,7 @@ class TestSetup:
         """Test multi-species setup for training."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="multi-species",
@@ -287,7 +305,7 @@ class TestSetup:
         """Test multi-species setup for testing."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="multi-species",
@@ -305,7 +323,7 @@ class TestSetup:
         """Test setup with stage=None (should setup everything)."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
@@ -324,7 +342,7 @@ class TestSetup:
         """Test that invalid mode raises error."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="invalid-mode",
@@ -379,7 +397,7 @@ class TestDataLoaders:
         """Test train dataloader for single-species."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
@@ -402,7 +420,7 @@ class TestDataLoaders:
         """Test validation dataloader for single-species."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
@@ -421,7 +439,7 @@ class TestDataLoaders:
         """Test test dataloader for single-species."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
@@ -440,7 +458,7 @@ class TestDataLoaders:
         """Test train dataloader for multi-species."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="multi-species",
@@ -461,7 +479,7 @@ class TestDataLoaders:
         """Test validation dataloader for multi-species."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="multi-species",
@@ -479,7 +497,7 @@ class TestDataLoaders:
         """Test that train shuffles but val/test don't."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
@@ -505,7 +523,7 @@ class TestDataLoaders:
         zarr_root = temp_paths
 
         # With num_workers > 0
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
@@ -521,7 +539,7 @@ class TestDataLoaders:
         assert train_loader.persistent_workers is True
 
         # With num_workers = 0
-        datamodule_no_workers = EnformerDataModule(
+        datamodule_no_workers = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
@@ -544,7 +562,7 @@ class TestHyperparameters:
         """Test that hyperparameters are saved."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
@@ -561,7 +579,7 @@ class TestHyperparameters:
         """Test that all parameters are in hparams."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="multi-species",
@@ -592,7 +610,7 @@ class TestEdgeCases:
         """Test that setup must be called before dataloader creation."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
@@ -612,7 +630,7 @@ class TestEdgeCases:
         """Test that test_dataloader returns None if test_dataset is None."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
@@ -635,7 +653,7 @@ class TestEdgeCases:
         """Test that setup can be called multiple times."""
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config=split_config,
             mode="single-species",
