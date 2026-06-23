@@ -35,7 +35,7 @@ annotations:
 # Attribution settings for this region
 attribution:
   enabled: true
-  target_index: 0  # Which output track to compute attributions for
+  target_track: 0  # Track name (str) or index (int) to compute attributions for
   n_shuffles: 10
   batch_size: 1
   random_state: 42

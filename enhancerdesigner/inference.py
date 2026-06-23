@@ -1789,6 +1789,39 @@ def run_saturation_mutagenesis(
 # ---------------------------------------------------------------------------
 
 
+def _resolve_target_track(
+    target_track: int | str | None,
+    target_names: list[str] | dict[str, list[str]],
+    species: str,
+) -> int:
+    """Resolve a track name or index to an integer index.
+
+    Args:
+        target_track: Track name (str), index (int), or None (defaults to 0).
+        target_names: Model target names — list for single-species, dict keyed by
+            species for multi-species models.
+        species: Species key used when target_names is a dict.
+
+    Returns:
+        Integer track index.
+
+    Raises:
+        ValueError: If a track name string is given but not found in target_names.
+    """
+    if target_track is None:
+        return 0
+    if isinstance(target_track, int):
+        return target_track
+    # String name: look up in the appropriate list.
+    names: list[str] = target_names.get(species, []) if isinstance(target_names, dict) else list(target_names)
+    if target_track not in names:
+        preview = names[:10]
+        msg = f"Track name {target_track!r} not found in target_names. Available (first 10): {preview}"
+        logger.error(msg)
+        raise ValueError(msg)
+    return names.index(target_track)
+
+
 def run_genomic_region(
     model: BaseModel,
     seq_data: BaseSequenceData,
@@ -1904,7 +1937,10 @@ def run_genomic_region(
                 predictions = predictions[species]
             predictions = predictions.cpu().numpy()[0]  # (n_bins, n_targets)
 
-        target_idx = region_cfg.get("target_idx", 0)
+        # target_track accepts a track name (str) or index (int); falls back to
+        # legacy target_idx key for backward compatibility.
+        target_track = region_cfg.get("target_track", region_cfg.get("target_idx", 0))
+        target_idx = _resolve_target_track(target_track, model.target_names, species)
         pred_for_target = predictions[:, target_idx]
 
         # Bin geometry (needed for both BigWig loading and PhyloP)
