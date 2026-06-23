@@ -138,9 +138,9 @@ class TestLoadSyntheticSequences:
 
         # Convert first sequence back and compare
         # One-hot to sequence: argmax over channel dimension
-        # A=0, C=1, G=2, T=3
+        from enhancerdesigner.utils.sequence_encoding import IDX_TO_NUC
+
         indices = sequences[0].argmax(dim=0).numpy()
-        bases = "ACGT"
-        reconstructed = "".join(bases[i] for i in indices)
+        reconstructed = "".join(IDX_TO_NUC[int(i)] for i in indices)
 
         assert reconstructed == seq_strs[0]
