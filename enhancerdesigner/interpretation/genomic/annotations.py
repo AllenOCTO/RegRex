@@ -129,10 +129,12 @@ def load_enhancers_from_tsv(tsv_file: str, chrom: str, start: int, end: int, cel
     for _, row in region_df.iterrows():
         celltypes_str = str(row["celltypes"])
 
-        # Filter by cell type if specified
+        # Filter by cell type if specified.
+        # Check both directions: the TSV token is a substring of the requested
+        # cell type ("CD8" matches "CD8 T cell") and vice-versa ("CD8" matches "CD8").
         if cell_type_key:
             celltypes = celltypes_str.split(",")
-            if not any(cell_type_key in ct or f"n{cell_type_key}" in ct for ct in celltypes):
+            if not any(ct in cell_type_key or cell_type_key in ct for ct in celltypes):
                 continue
 
         enhancers.append(
