@@ -49,8 +49,8 @@ manifest:
       dataset: single_species           # references conf/data/single_species.yaml
       splits: [test]
       metrics:
-        - pearson_per_track
-        - spearman_per_track
+        - pearson_per_target
+        - spearman_per_target
         - mae
         - mse
         - cosine
@@ -143,7 +143,7 @@ manifest:
       model: checkpoints/enformer_human.ckpt
       dataset: single_species
       splits: [test, val]
-      metrics: [pearson_per_track, spearman_per_track, mae, r2]
+      metrics: [pearson_per_target, spearman_per_target, mae, r2]
 
     - name: dcnn_human
       model: checkpoints/dcnn_human.ckpt

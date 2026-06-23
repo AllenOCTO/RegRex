@@ -17,7 +17,7 @@ manifest:
       dataset: single_species_toy
       splits: [test]
       metrics:
-        - pearson_per_track
+        - pearson_per_target
         - mae
         - mse
         - cosine
