@@ -134,9 +134,9 @@ if __name__ == "__main__":
     model.to(device)
 
     # Get model configuration
-    model_bin_size = hparams.get("model_config", {}).get("bin_size", 128)
-    model_output_bins = hparams.get("model_config", {}).get("output_bins", 896)
-    seq_length = 196608  # Standard Enformer input length
+    model_bin_size = int(hparams.get("model_config", {}).get("bin_size", 128))
+    model_output_bins = int(hparams.get("model_config", {}).get("output_bins", 896))
+    seq_length = int(hparams.get("model_config", {}).get("input_length", 196608))
 
     # Calculate the output length in bp (central region that model predicts)
     output_length_bp = model_output_bins * model_bin_size
