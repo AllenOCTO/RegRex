@@ -11,7 +11,7 @@ from typing import Literal
 import torch
 
 from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import seq_to_one_hot_torch
+from enhancerdesigner.utils.sequence_encoding import NUC_TO_IDX, seq_to_one_hot_torch
 
 logger = setup_logger(__name__)
 
@@ -58,7 +58,8 @@ def generate_synthetic_sequence(
     """
     rng = random.Random(random_seed) if random_seed is not None else random
 
-    nucleotides = ["A", "C", "G", "T"]
+    # Standard bases only (excludes N); order is A, C, G, T per NUC_TO_IDX
+    nucleotides = [nuc for nuc in NUC_TO_IDX if nuc != "N"]
 
     # Generate background sequence
     if background == "random":
