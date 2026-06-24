@@ -1,7 +1,7 @@
 """Metric registry for evaluation.
 
 Provides a unified interface to compute metrics from both the training-time
-``torchmetrics`` classes and additional NumPy-based metrics (R², log-MSE, etc.).
+``torchmetrics`` classes and additional NumPy-based metrics (Spearman, R², etc.).
 
 Each :class:`MetricSpec` declares:
 - ``engine``: ``"torchmetrics"`` (instantiate existing class) or ``"numpy"`` (pure function).
@@ -57,6 +57,26 @@ class MetricSpec:
 # ---------------------------------------------------------------------------
 # NumPy metric functions — operate on collapsed (N, C) arrays
 # ---------------------------------------------------------------------------
+
+
+def _spearman_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """Spearman rank correlation per target across sequences.
+
+    Args:
+        preds: ``(N, C)`` predictions.
+        targets: ``(N, C)`` targets.
+
+    Returns:
+        ``(C,)`` Spearman correlations.
+    """
+    from scipy.stats import spearmanr
+
+    n_targets = preds.shape[1]
+    correlations = np.zeros(n_targets)
+    for c in range(n_targets):
+        corr, _ = spearmanr(preds[:, c], targets[:, c])
+        correlations[c] = corr if np.isfinite(corr) else 0.0
+    return correlations
 
 
 def _r2_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
@@ -208,6 +228,13 @@ METRIC_REGISTRY: dict[str, MetricSpec] = {
         torchmetrics_class=ZeroPenaltyMetric,
     ),
     # --- NumPy-based (collapsed scalar view) ---
+    "spearman_per_target": MetricSpec(
+        engine="numpy",
+        input_view="collapsed_scalar",
+        higher_is_better=True,
+        is_per_target=True,
+        numpy_fn=_spearman_per_target,
+    ),
     "r2": MetricSpec(
         engine="numpy",
         input_view="collapsed_scalar",

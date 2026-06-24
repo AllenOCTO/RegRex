@@ -73,6 +73,11 @@ class DilatedCNN(BaseModel):
         Hydra config for output activation.
     dense_bias
         Whether to add bias to the output linear layer.
+    weight_init
+        Weight initialization scheme for conv/linear kernels. ``None`` (default)
+        keeps PyTorch defaults; ``"he_normal"`` applies ``kaiming_normal_``
+        (fan-in, ReLU gain) with zeroed biases, matching Keras ``he_normal``
+        (used by CRESted's ``dilated_cnn``).
     """
 
     def __init__(
@@ -96,6 +101,7 @@ class DilatedCNN(BaseModel):
         dropout: dict | DictConfig | None,
         output_activation: dict | DictConfig | None,
         dense_bias: bool,
+        weight_init: str | None = None,
     ):
         super().__init__()
 
@@ -175,6 +181,27 @@ class DilatedCNN(BaseModel):
         self.gap = nn.AdaptiveAvgPool1d(1)
         self.output_linear = nn.Linear(num_filters, num_classes, bias=dense_bias)
         self.output_activation = hydra.utils.instantiate(output_activation) if output_activation is not None else None
+
+        self._apply_weight_init(weight_init)
+
+    def _apply_weight_init(self, weight_init: str | None) -> None:
+        """Initialize conv/linear kernels according to ``weight_init``.
+
+        ``None`` leaves PyTorch defaults untouched. ``"he_normal"`` applies
+        ``kaiming_normal_`` (fan-in, ReLU gain) and zeroes biases, matching
+        Keras ``he_normal``.
+        """
+        if weight_init is None:
+            return
+        if weight_init != "he_normal":
+            msg = f'Unsupported weight_init "{weight_init}". Supported: None, "he_normal".'
+            logger.error(msg)
+            raise ValueError(msg)
+        for module in self.modules():
+            if isinstance(module, nn.Conv1d | nn.Linear):
+                nn.init.kaiming_normal_(module.weight, mode="fan_in", nonlinearity="relu")
+                if module.bias is not None:
+                    nn.init.zeros_(module.bias)
 
     # ------------------------------------------------------------------
     # BaseModel interface
