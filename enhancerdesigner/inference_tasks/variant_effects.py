@@ -42,6 +42,16 @@ def run_variant_effects(
     ve_cfg = cfg.variant_effects
     species = cfg.get("species")
 
+    # Validate species for multi-species models
+    if isinstance(model.target_names, dict) and species is None:
+        available = list(model.target_names.keys())
+        msg = (
+            f"Model has multiple species heads {available} but 'species' is not set. "
+            f"Add species={available[0]!r} to your command."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
     # Resolve target indices / names
     target_indices, target_names = _resolve_targets(ve_cfg, model, species)
 
@@ -104,10 +114,7 @@ def _resolve_targets(ve_cfg, model, species):
         target_indices = list(target_idx_cfg)
 
     if isinstance(model.target_names, dict):
-        sp = species or "human"
-        if sp is None:
-            sp = "human"
-            logger.info(f"No species specified; defaulting to '{sp}' for multi-species model")
+        sp = species
         if sp not in model.target_names:
             available = list(model.target_names.keys())
             logger.error("Species %r not in model target_names. Available: %s", sp, available)

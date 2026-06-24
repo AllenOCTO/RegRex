@@ -100,8 +100,21 @@ def main(cfg: DictConfig) -> None:
     # Load and encode sequences
     seq_data = _load_seq_data(cfg, model)
 
-    # Run task
-    task = cfg.task
+    # Infer task from which task-specific config key is present
+    task = cfg.get("task", None)
+    if task is None:
+        detected = [t for t in VALID_TASKS if t in cfg]
+        if len(detected) == 1:
+            task = detected[0]
+        elif len(detected) == 0:
+            msg = f"No task config found. Add one of: {', '.join(VALID_TASKS)}"
+            logger.error(msg)
+            raise ValueError(msg)
+        else:
+            msg = f"Multiple task configs found: {detected}. Specify task=<name> to disambiguate."
+            logger.error(msg)
+            raise ValueError(msg)
+
     if task not in VALID_TASKS:
         msg = f"Unknown interpretation task: {task!r}. Valid tasks: {', '.join(VALID_TASKS)}"
         logger.error(msg)

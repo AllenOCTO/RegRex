@@ -64,7 +64,7 @@ def run_genomic_region(
         chrom, start, end = _resolve_coordinates(i, meta, region_cfg, model.input_length)
         logger.info(f"\nProcessing region {i + 1}: {chrom}:{start}-{end}")
 
-        seq_tensor = _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device)
+        seq_tensor, start, end = _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device)
 
         # Model prediction
         species = region_cfg.get("species", "human")
@@ -78,7 +78,7 @@ def run_genomic_region(
         target_idx = resolve_target_track(target_track, model.target_names, species)
         pred_for_target = predictions[:, target_idx]
 
-        model_bin_size = cfg.model.get("bin_size", 128)
+        model_bin_size = model.bin_size
         n_input_bins = (end - start) // model_bin_size
 
         # Target data from BigWig
@@ -153,8 +153,13 @@ def _resolve_coordinates(i, meta, region_cfg, input_length) -> tuple[str, int, i
     return chrom, start, end
 
 
-def _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device) -> torch.Tensor:
-    """Load sequence from FASTA or pre-encoded tensor."""
+def _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device) -> tuple[torch.Tensor, int, int]:
+    """Load sequence from FASTA or pre-encoded tensor.
+
+    Returns:
+        Tuple of (sequence_tensor, start, end) where start/end may be updated
+        if the region was recentered to fit the model input length.
+    """
     if region_cfg.get("fasta_file"):
         from pyfaidx import Fasta
 
@@ -176,8 +181,8 @@ def _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device) -
 
         fasta = Fasta(region_cfg.fasta_file)
         sequence_str = str(fasta[chrom][start:end]).upper()
-        return torch.from_numpy(seq_to_indices(sequence_str)).long().unsqueeze(0).to(device)
-    return sequences[i : i + 1].to(device)
+        return torch.from_numpy(seq_to_indices(sequence_str)).long().unsqueeze(0).to(device), start, end
+    return sequences[i : i + 1].to(device), start, end
 
 
 def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_size, cfg):

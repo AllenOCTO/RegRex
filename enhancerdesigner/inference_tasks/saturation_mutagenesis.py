@@ -36,7 +36,6 @@ def run_saturation_mutagenesis(
         cfg: Full inference config.
         output_dir: Directory for saved outputs.
     """
-    from tangermeme.plot import plot_logo
     from tangermeme.saturation_mutagenesis import saturation_mutagenesis
 
     from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
@@ -107,7 +106,7 @@ def run_saturation_mutagenesis(
             logger.info("Saved ISM scores for sequence %d to %s", i, npy_path)
 
         if save_logo:
-            _save_ism_logo(attr_i, i, target_name, plot_region, output_dir, plot_logo, dpi=cfg.plot.dpi)
+            _save_ism_logo(attr_i, i, target_name, plot_region, output_dir, dpi=cfg.plot.dpi)
 
     logger.info("Saturation mutagenesis complete (%d sequences)", n)
 
@@ -135,7 +134,7 @@ def _resolve_devices(ism_cfg, device: str) -> list[str]:
     return [device]
 
 
-def _save_ism_logo(attr_i, i, target_name, plot_region, output_dir, plot_logo, *, dpi: int) -> None:
+def _save_ism_logo(attr_i, i, target_name, plot_region, output_dir, *, dpi: int) -> None:
     """Save ISM sequence logo plot."""
     from tangermeme.plot import plot_logo as _plot_logo
 

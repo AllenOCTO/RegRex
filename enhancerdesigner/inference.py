@@ -218,7 +218,13 @@ def main(cfg: DictConfig) -> None:
     seq_data = _load_seq_data(cfg, model)
 
     # Run task
-    task = cfg.task
+    task = cfg.get("task", None)
+    if task is None:
+        task = "embeddings" if "embeddings" in cfg else None
+    if task is None:
+        msg = "No task config found. Add embeddings config or set task=embeddings."
+        logger.error(msg)
+        raise ValueError(msg)
     logger.info(f"Running task: {task}")
 
     if task == "embeddings":
@@ -233,15 +239,7 @@ def main(cfg: DictConfig) -> None:
 
 def _load_seq_data(cfg: DictConfig, model) -> SequenceData:
     """Load sequences into a SequenceData container based on config."""
-    task = cfg.task
-    _variant_only = task == "variant_effects"
-    _genomic_region_fasta = task == "genomic_region" and cfg.genomic_region.get("fasta_file") is not None
-
-    if _variant_only:
-        return SequenceData.from_integer_encoded_with_model(
-            torch.empty(0, model.input_length, dtype=torch.long),
-            model=model,
-        )
+    _genomic_region_fasta = "genomic_region" in cfg and cfg.genomic_region.get("fasta_file") is not None
 
     if _genomic_region_fasta:
         logger.info("Skipping sequence encoding: genomic_region will fetch sequences from FASTA")
