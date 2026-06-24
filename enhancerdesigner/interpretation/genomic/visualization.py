@@ -658,7 +658,7 @@ def plot_variant_effect(
     enhancers: list | None = None,
     figsize_width: float = 11.2,
     figsize_per_track: float = 2.25,
-    dpi: int = 150,
+    dpi: int = 300,
     plot_start: int | None = None,
     plot_end: int | None = None,
 ) -> plt.Figure:

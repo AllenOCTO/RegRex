@@ -1,10 +1,10 @@
 """
-Inference script: extract embeddings, contribution scores, and predictions
-from a pretrained model given sequences in a tabular file.
+Inference script: run model predictions and extract embeddings.
 
-Sequences are provided as nucleotide strings in a TSV/CSV column.  They are
-integer-encoded and centre-padded (with padding index) to the model's
-``input_length`` automatically.
+For interpretability tasks (contributions, seqlets, saturation mutagenesis,
+marginalization, genomic region), use ``interpret.py`` instead.
+
+For variant effect prediction, use ``variant_effects.py`` instead.
 
 Usage examples::
 
@@ -17,16 +17,9 @@ Usage examples::
         task=embeddings \\
         embeddings.layer=model.transformer \\
         embeddings.umap.color_by=[class,primary_tcp]
-
-    # Contribution scores for the first 10 sequences
-    uv run python enhancerdesigner/inference.py \\
-        model=enformer_pretrained \\
-        data.file_path=my_enhancers.tsv \\
-        data.sequence_column=enhancer_sequence \\
-        task=contributions \\
-        contributions.n_sequences=10 contributions.method=saliency_map
 """
 
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +59,7 @@ logger = setup_logger(__name__)
 
 VALID_TASKS = (
     "embeddings",
+    # Deprecated paths — use interpret.py or variant_effects.py instead
     "contributions",
     "seqlets",
     "saturation_mutagenesis",
@@ -73,6 +67,9 @@ VALID_TASKS = (
     "genomic_region",
     "variant_effects",
 )
+
+_INTERPRET_TASKS = {"contributions", "seqlets", "saturation_mutagenesis", "marginalization", "genomic_region"}
+_VEP_TASK = "variant_effects"
 
 
 # ---------------------------------------------------------------------------
@@ -254,6 +251,21 @@ def main(cfg: DictConfig) -> None:
     # Run task
     task = cfg.task
     logger.info(f"Running task: {task}")
+
+    if task in _INTERPRET_TASKS:
+        warnings.warn(
+            f"Running interpretation task {task!r} via inference.py is deprecated. "
+            f"Use interpret.py instead: uv run python enhancerdesigner/interpret.py task={task}",
+            DeprecationWarning,
+            stacklevel=1,
+        )
+    elif task == _VEP_TASK:
+        warnings.warn(
+            "Running variant_effects via inference.py is deprecated. "
+            "Use variant_effects.py instead: uv run python enhancerdesigner/variant_effects.py",
+            DeprecationWarning,
+            stacklevel=1,
+        )
 
     if task == "embeddings":
         run_embeddings(model, seq_data, cfg, output_dir)

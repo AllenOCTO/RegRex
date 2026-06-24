@@ -1,23 +1,30 @@
-# Configuration for interpretability analysis
-# Customize via CLI: analysis.attribution.n_shuffles=5 analysis.marginalization.position_testing.enabled=false
+# Interpretability analysis: understand what the model has learned.
+# Available tasks: contributions, seqlets, saturation_mutagenesis, marginalization, genomic_region
+#
+# Usage:
+#   uv run python enhancerdesigner/interpret.py task=contributions
+#   uv run python enhancerdesigner/interpret.py task=seqlets seqlets.n_shuffles=20
+#   uv run python enhancerdesigner/interpret.py task=saturation_mutagenesis
 defaults:
-  - model: interpret/enformer_finetune
-  - analysis: interpret/standard
+  - data: inference/tsv
+  - model: enformer_pretrained
+  - task: contributions
   - override hydra/job_logging: custom
   - _self_
 
-# Checkpoint to analyze (override via CLI with checkpoint="path/to/checkpoint.ckpt")
-# For paths with special characters, use quotes: checkpoint="/path/with=equals.ckpt"
-checkpoint: ???
-# Device settings
-device: cuda
 seed: 42
+device: auto  # auto | cuda | cpu
 
-# Output settings
-output_dir: interpretability_plots
-name: interpret_run
+# Species head for multi-species models (e.g. human, mouse).
+# Leave null for single-species models.
+species: human
 
-# Hydra output directory
+# Plot defaults — apply to all tasks unless a task overrides them.
+plot:
+  dpi: 300
+  max_plot_points: 50000
+
+name: interpret
 hydra:
   job:
     chdir: false

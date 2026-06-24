@@ -324,6 +324,7 @@ class TestRunContributions:
         cfg = OmegaConf.create(
             {
                 "species": None,
+                "plot": {"dpi": 300, "max_plot_points": 50000},
                 "data": {
                     "sequence_column": "sequence",
                     "species_column": None,
@@ -356,6 +357,7 @@ class TestRunContributions:
         cfg = OmegaConf.create(
             {
                 "species": None,
+                "plot": {"dpi": 300, "max_plot_points": 50000},
                 "data": {
                     "sequence_column": "sequence",
                     "species_column": None,
@@ -386,6 +388,7 @@ class TestRunContributions:
         cfg = OmegaConf.create(
             {
                 "species": None,
+                "plot": {"dpi": 300, "max_plot_points": 50000},
                 "data": {
                     "sequence_column": "sequence",
                     "species_column": None,
@@ -418,6 +421,7 @@ class TestRunContributions:
         cfg = OmegaConf.create(
             {
                 "species": None,
+                "plot": {"dpi": 300, "max_plot_points": 50000},
                 "data": {
                     "sequence_column": "sequence",
                     "species_column": None,
@@ -455,6 +459,7 @@ class TestRunSeqlets:
         cfg = OmegaConf.create(
             {
                 "species": None,
+                "plot": {"dpi": 300, "max_plot_points": 50000},
                 "data": {
                     "sequence_column": "sequence",
                     "species_column": None,
@@ -487,6 +492,7 @@ class TestRunSeqlets:
         cfg = OmegaConf.create(
             {
                 "species": None,
+                "plot": {"dpi": 300, "max_plot_points": 50000},
                 "data": {
                     "sequence_column": "sequence",
                     "species_column": None,
@@ -521,6 +527,7 @@ class TestRunSeqlets:
         cfg = OmegaConf.create(
             {
                 "species": None,
+                "plot": {"dpi": 300, "max_plot_points": 50000},
                 "data": {
                     "sequence_column": "sequence",
                     "species_column": None,
@@ -559,6 +566,7 @@ class TestRunSeqlets:
         cfg = OmegaConf.create(
             {
                 "species": None,
+                "plot": {"dpi": 300, "max_plot_points": 50000},
                 "data": {
                     "sequence_column": "sequence",
                     "species_column": None,
@@ -940,6 +948,7 @@ class TestRunSaturationMutagenesis:
         cfg = OmegaConf.create(
             {
                 "species": None,
+                "plot": {"dpi": 300, "max_plot_points": 50000},
                 "saturation_mutagenesis": {
                     "target_idx": 0,
                     "n_sequences": 2,
@@ -1159,6 +1168,7 @@ class TestRunVariantEffects:
                 "species": None,
                 "model": {"bin_size": 1},
                 "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "plot": {"dpi": 300, "max_plot_points": 50000},
                 "variant_effects": {
                     "gwas_file": str(gwas_path),
                     "fasta_file": str(fasta_path),

@@ -107,7 +107,7 @@ def run_saturation_mutagenesis(
             logger.info("Saved ISM scores for sequence %d to %s", i, npy_path)
 
         if save_logo:
-            _save_ism_logo(attr_i, i, target_name, plot_region, output_dir, plot_logo)
+            _save_ism_logo(attr_i, i, target_name, plot_region, output_dir, plot_logo, dpi=cfg.plot.dpi)
 
     logger.info("Saturation mutagenesis complete (%d sequences)", n)
 
@@ -135,7 +135,7 @@ def _resolve_devices(ism_cfg, device: str) -> list[str]:
     return [device]
 
 
-def _save_ism_logo(attr_i, i, target_name, plot_region, output_dir, plot_logo) -> None:
+def _save_ism_logo(attr_i, i, target_name, plot_region, output_dir, plot_logo, *, dpi: int) -> None:
     """Save ISM sequence logo plot."""
     from tangermeme.plot import plot_logo as _plot_logo
 
@@ -152,7 +152,7 @@ def _save_ism_logo(attr_i, i, target_name, plot_region, output_dir, plot_logo) -
     ax.set_ylabel("ISM score")
     fig.tight_layout()
     png_path = output_dir / f"saturation_mutagenesis_{i}.png"
-    fig.savefig(png_path, dpi=150, bbox_inches="tight")
+    fig.savefig(png_path, dpi=dpi, bbox_inches="tight")
     plt.close(fig)
     logger.info("Saved ISM logo for sequence %d to %s", i, png_path)
 

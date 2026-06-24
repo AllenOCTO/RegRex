@@ -96,10 +96,10 @@ def run_seqlets(
 
     # Visualize top seqlets
     if seqlets_cfg.get("visualize", True) and len(seqlets_df) > 0:
-        _visualize_seqlets(seqlets_df, attributions, target_name, seqlets_cfg, output_dir, plot_logo)
+        _visualize_seqlets(seqlets_df, attributions, target_name, seqlets_cfg, output_dir, plot_logo, dpi=cfg.plot.dpi)
 
 
-def _visualize_seqlets(seqlets_df, attributions, target_name, seqlets_cfg, output_dir, plot_logo) -> None:
+def _visualize_seqlets(seqlets_df, attributions, target_name, seqlets_cfg, output_dir, plot_logo, *, dpi: int) -> None:
     """Visualize top seqlets by motif frequency or attribution score."""
     top_n = seqlets_cfg.get("plot_top_n", 10)
 
@@ -117,7 +117,7 @@ def _visualize_seqlets(seqlets_df, attributions, target_name, seqlets_cfg, outpu
         for rank, (motif_name, count) in enumerate(top_motifs.items(), start=1):
             motif_rows = annotated[annotated["motif_name"] == motif_name]
             row = motif_rows.loc[motif_rows["attribution"].abs().idxmax()]
-            _plot_seqlet(attributions, row, rank, motif_name, count, target_name, output_dir, plot_logo)
+            _plot_seqlet(attributions, row, rank, motif_name, count, target_name, output_dir, plot_logo, dpi=dpi)
 
         logger.info(f"Saved {len(top_motifs)} motif seqlet visualizations to {output_dir}")
     else:
@@ -126,12 +126,12 @@ def _visualize_seqlets(seqlets_df, attributions, target_name, seqlets_cfg, outpu
         n_plot = min(top_n, len(seqlets_sorted))
         for idx in range(n_plot):
             row = seqlets_sorted.iloc[idx]
-            _plot_seqlet_unannotated(attributions, row, idx, target_name, output_dir, plot_logo)
+            _plot_seqlet_unannotated(attributions, row, idx, target_name, output_dir, plot_logo, dpi=dpi)
 
         logger.info(f"Saved {n_plot} seqlet visualizations to {output_dir}")
 
 
-def _plot_seqlet(attributions, row, rank, motif_name, count, target_name, output_dir, plot_logo) -> None:
+def _plot_seqlet(attributions, row, rank, motif_name, count, target_name, output_dir, plot_logo, *, dpi: int) -> None:
     """Plot a single annotated seqlet."""
     start = int(row["start"])
     end = int(row["end"])
@@ -149,13 +149,13 @@ def _plot_seqlet(attributions, row, rank, motif_name, count, target_name, output
     safe_target = target_name.replace(" ", "_")
     fig.savefig(
         output_dir / f"seqlet_{rank}_{motif_name.replace(' ', '_')}_{safe_target}.png",
-        dpi=150,
+        dpi=dpi,
         bbox_inches="tight",
     )
     plt.close(fig)
 
 
-def _plot_seqlet_unannotated(attributions, row, idx, target_name, output_dir, plot_logo) -> None:
+def _plot_seqlet_unannotated(attributions, row, idx, target_name, output_dir, plot_logo, *, dpi: int) -> None:
     """Plot a single unannotated seqlet (fallback)."""
     start = int(row["start"])
     end = int(row["end"])
@@ -170,5 +170,5 @@ def _plot_seqlet_unannotated(attributions, row, idx, target_name, output_dir, pl
     )
     plt.tight_layout()
     safe_target = target_name.replace(" ", "_")
-    fig.savefig(output_dir / f"seqlet_{idx + 1}_{safe_target}.png", dpi=150, bbox_inches="tight")
+    fig.savefig(output_dir / f"seqlet_{idx + 1}_{safe_target}.png", dpi=dpi, bbox_inches="tight")
     plt.close(fig)

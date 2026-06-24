@@ -1,0 +1,49 @@
+# @package _global_
+task: variant_effects
+
+variant_effects:
+  vcf_file: null
+  gwas_file: null
+  fasta_file: ???              # reference genome FASTA (required)
+  target_idx: null             # track index, list of ints, or null for all
+  batch_size: 8
+  max_variants: null
+  output_file: variant_effects.tsv
+  plot_top_n: 10
+  mapped_gene_col: MAPPED_GENE
+  separator: "\t"
+  # Column names (GWAS Catalog defaults)
+  chr_col: CHR_ID
+  pos_col: CHR_POS
+  allele_col: "STRONGEST SNP-RISK ALLELE"
+  # Annotation files for top-hit plots (optional)
+  gtf_file: null
+  phylop_file: null
+  enhancer_file: null
+  ccre_file: null
+  ccre_file_immune: null
+  # Custom plot region (optional)
+  plot_start: null
+  plot_end: null
+  figsize_width: null
+  # Multi-track prioritization
+  per_variant_ranking:
+    enabled: true
+    output_file: variant_rankings.tsv
+    include_percentiles: true
+    include_binary_flags: true
+    flag_threshold_k: 100
+  per_celltype_selection:
+    enabled: true
+    output_dir: top_variants_by_track
+    method: adaptive_threshold
+    top_k: 100
+    fixed_threshold: 0.1
+    percentile: 95
+    adaptive_threshold:
+      method: mad
+      n_mad: 2.0
+      n_iqr: 1.5
+      n_std: 2.0
+    min_effect_size: 0.01
+    save_plots: true

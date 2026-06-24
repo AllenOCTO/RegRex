@@ -75,7 +75,7 @@ def run_embeddings(
 
         color_cols = [c for c in (emb_cfg.umap.color_by or []) if c in meta.columns]
         if color_cols:
-            _plot_umap(meta, color_cols, output_dir)
+            _plot_umap(meta, color_cols, output_dir, dpi=cfg.plot.dpi)
     elif emb_cfg.umap.enabled:
         logger.warning(f"Skipping UMAP: only {len(meta)} sequences but n_neighbors={emb_cfg.umap.n_neighbors}")
 
@@ -127,6 +127,8 @@ def _plot_umap(
     meta: pd.DataFrame,
     color_cols: list[str],
     output_dir: Path,
+    *,
+    dpi: int = 300,
 ) -> None:
     """Save a UMAP scatter plot with one panel per colour column."""
     sns.set_theme(style="whitegrid", context="paper", font_scale=1.2)
@@ -156,6 +158,6 @@ def _plot_umap(
             fontsize=9,
         )
     plt.tight_layout()
-    fig.savefig(output_dir / "umap.png", dpi=200, bbox_inches="tight")
+    fig.savefig(output_dir / "umap.png", dpi=dpi, bbox_inches="tight")
     plt.close(fig)
     logger.info(f"Saved UMAP plot to {output_dir / 'umap.png'}")

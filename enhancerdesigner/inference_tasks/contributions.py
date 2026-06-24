@@ -62,6 +62,8 @@ def run_contributions(
 
     logger.info(f"Computing contributions using {backend} backend for {len(target_indices)} target(s)")
     device = str(seq_data.device)
+    dpi = cfg.plot.dpi
+    max_plot_points = cfg.plot.max_plot_points
 
     all_attributions: dict[str, Any] | None = {} if aggregate else None
 
@@ -116,10 +118,20 @@ def run_contributions(
                 cont_cfg,
                 curr_output_dir,
                 plot_contribution_scores,
+                dpi=dpi,
             )
 
             if backend == "tangermeme":
-                _save_tangermeme_plots(attributions, title, i, target_str, target_indices, curr_output_dir)
+                _save_tangermeme_plots(
+                    attributions,
+                    title,
+                    i,
+                    target_str,
+                    target_indices,
+                    curr_output_dir,
+                    dpi=dpi,
+                    max_plot_points=max_plot_points,
+                )
 
         logger.info(f"Saved {n} contribution plots for target {target_str} to {curr_output_dir}")
 
@@ -207,6 +219,8 @@ def _save_contribution_plots(
     cont_cfg,
     output_dir,
     plot_fn,
+    *,
+    dpi: int = 300,
 ) -> None:
     """Save contribution logo/bar plots."""
     max_logo_length = cont_cfg.get("max_logo_length", 5000)
@@ -216,7 +230,7 @@ def _save_contribution_plots(
             filename = f"contributions_{i}.png"
         else:
             filename = f"contributions_seq{i}_target{target_str}.png"
-        fig.savefig(output_dir / filename, dpi=200, bbox_inches="tight")
+        fig.savefig(output_dir / filename, dpi=dpi, bbox_inches="tight")
         plt.close(fig)
     else:
         logger.info(
@@ -225,14 +239,23 @@ def _save_contribution_plots(
         )
 
 
-def _save_tangermeme_plots(attributions, title, i, target_str, target_indices, output_dir) -> None:
+def _save_tangermeme_plots(
+    attributions,
+    title,
+    i,
+    target_str,
+    target_indices,
+    output_dir,
+    *,
+    dpi: int = 300,
+    max_plot_points: int = 50000,
+) -> None:
     """Create importance track and zoomed logo visualizations."""
     from tangermeme.plot import plot_logo
 
     importance = attributions.abs().sum(dim=1).squeeze(0)  # (length,)
 
     # Importance track
-    max_plot_points = 50000
     seq_len = len(importance)
 
     if seq_len > max_plot_points:
@@ -262,7 +285,7 @@ def _save_tangermeme_plots(attributions, title, i, target_str, target_indices, o
         imp_filename = f"importance_track_{i}.png"
     else:
         imp_filename = f"importance_track_seq{i}_target{target_str}.png"
-    fig_imp.savefig(output_dir / imp_filename, dpi=150, bbox_inches="tight")
+    fig_imp.savefig(output_dir / imp_filename, dpi=dpi, bbox_inches="tight")
     plt.close(fig_imp)
 
     # Zoomed logo around most important position
@@ -283,7 +306,7 @@ def _save_tangermeme_plots(attributions, title, i, target_str, target_indices, o
             logo_filename = f"attribution_logo_zoomed_{i}.png"
         else:
             logo_filename = f"attribution_logo_zoomed_seq{i}_target{target_str}.png"
-        fig_logo.savefig(output_dir / logo_filename, dpi=150, bbox_inches="tight")
+        fig_logo.savefig(output_dir / logo_filename, dpi=dpi, bbox_inches="tight")
         plt.close(fig_logo)
 
 

@@ -1,0 +1,20 @@
+# @package _global_
+task: contributions
+
+contributions:
+  backend: gradient          # gradient | tangermeme
+  method: saliency_map       # saliency_map | integrated_grad | expected_integrated_grad | mutagenesis (gradient only)
+  target_idx: null           # track index to explain (null = all tracks summed)
+  targets: null              # int, list of ints, "all", or search string
+  species: human
+  multi_target:
+    save_individual: true
+    aggregate: false
+    output_subdir: by_target
+  style: logo                # logo | bar
+  n_sequences: 5
+  max_logo_length: 5000      # skip detailed logo plots for sequences longer than this
+  batch_size: 4
+  # Tangermeme-specific options (used when backend=tangermeme)
+  n_shuffles: 10
+  random_state: 42

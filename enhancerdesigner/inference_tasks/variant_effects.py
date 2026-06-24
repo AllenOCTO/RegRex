@@ -71,8 +71,9 @@ def run_variant_effects(
     _save_targets_metadata(target_names, output_file.parent)
 
     # Multi-track prioritization
+    dpi = cfg.plot.dpi
     if len(target_names) > 1:
-        _run_multi_track_analysis(result_df, target_names, ve_cfg, output_dir)
+        _run_multi_track_analysis(result_df, target_names, ve_cfg, output_dir, dpi=dpi)
 
     # Per-target plots
     _generate_plots(
@@ -201,7 +202,7 @@ def _save_targets_metadata(target_names, output_dir):
     logger.info(f"Saved targets metadata ({len(targets_df)} targets) to {targets_file}")
 
 
-def _run_multi_track_analysis(result_df, target_names, ve_cfg, output_dir):
+def _run_multi_track_analysis(result_df, target_names, ve_cfg, output_dir, *, dpi: int) -> None:
     """Run per-variant ranking and per-celltype selection."""
     pvr_cfg = ve_cfg.get("per_variant_ranking", {})
     if pvr_cfg.get("enabled", True):
@@ -227,7 +228,7 @@ def _run_multi_track_analysis(result_df, target_names, ve_cfg, output_dir):
 
                 if pcs_cfg.get("save_plots", True):
                     plot_path = pcs_output_dir / f"{safe_track_name}_distribution.png"
-                    _plot_track_distribution(result_df, track, threshold, plot_path)
+                    _plot_track_distribution(result_df, track, threshold, plot_path, dpi=dpi)
             else:
                 logger.warning(f"  {track}: No variants passed selection criteria")
 
@@ -384,6 +385,8 @@ def _plot_track_distribution(
     track_name: str,
     threshold: float,
     output_path: Path,
+    *,
+    dpi: int,
 ) -> None:
     """Plot distribution of variant effects for one track with threshold line."""
     delta_col = f"delta_{track_name}"
@@ -413,7 +416,7 @@ def _plot_track_distribution(
     ax.legend(frameon=False)
 
     fig.tight_layout()
-    fig.savefig(output_path, dpi=150, bbox_inches="tight")
+    fig.savefig(output_path, dpi=dpi, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -467,7 +470,7 @@ def _generate_plots(
         safe_tname = sanitize_track_name(tname)
 
         # Distribution histogram
-        _plot_histogram(result_df, delta_col, tname, safe_tname, output_dir)
+        _plot_histogram(result_df, delta_col, tname, safe_tname, output_dir, dpi=cfg.plot.dpi)
 
         # Top-N hit plots
         if plot_top_n > 0:
@@ -498,7 +501,7 @@ def _generate_plots(
             )
 
 
-def _plot_histogram(result_df, delta_col, tname, safe_tname, output_dir) -> None:
+def _plot_histogram(result_df, delta_col, tname, safe_tname, output_dir, *, dpi: int) -> None:
     """Save distribution histogram for one track."""
     fig, ax = plt.subplots(figsize=(7, 4))
     deltas = result_df[delta_col].dropna().to_numpy()
@@ -509,7 +512,7 @@ def _plot_histogram(result_df, delta_col, tname, safe_tname, output_dir) -> None
     ax.set_title(f"SAD distribution — {tname}", fontsize=13)
     fig.tight_layout()
     hist_path = output_dir / f"variant_effects_histogram_{safe_tname}.png"
-    fig.savefig(hist_path, dpi=150, bbox_inches="tight")
+    fig.savefig(hist_path, dpi=dpi, bbox_inches="tight")
     plt.close(fig)
     logger.info(f"Saved histogram to {hist_path}")
 
@@ -642,7 +645,7 @@ def _plot_top_hits(
         )
         safe_snp = snp.replace("/", "_").replace(":", "_")
         plot_path = output_dir / f"variant_effects_top{rank}_{safe_snp}_{safe_tname}.png"
-        fig.savefig(plot_path, dpi=150, bbox_inches="tight")
+        fig.savefig(plot_path, dpi=cfg.plot.dpi, bbox_inches="tight")
         plt.close(fig)
 
     logger.info(f"Saved top-{plot_top_n} hit plots for {tname}")

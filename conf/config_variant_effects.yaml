@@ -1,0 +1,72 @@
+defaults:
+  - model: enformer_pretrained
+  - override hydra/job_logging: custom
+  - _self_
+
+seed: 42
+device: auto  # auto | cuda | cpu
+
+# Species head for multi-species models (e.g. human, mouse).
+# Leave null for single-species models.
+species: human
+
+# Plot defaults
+plot:
+  dpi: 300
+  max_plot_points: 50000
+
+# --- Variant effects (SAD — SNP Activity Difference) ---
+# Input: GWAS Catalog TSV (or VCF/BCF) + reference genome FASTA.
+variant_effects:
+  vcf_file: null                         # path to VCF/BCF/GVCF (set vcf_file OR gwas_file)
+  gwas_file: null                        # path to GWAS Catalog TSV (set vcf_file OR gwas_file)
+  fasta_file: ???                        # reference genome FASTA (required)
+  target_idx: null                       # track index (int), list of ints, or null for all
+  batch_size: 8
+  max_variants: null                     # cap number of variants (null = all)
+  output_file: variant_effects.tsv
+  plot_top_n: 10
+  mapped_gene_col: MAPPED_GENE
+  separator: "\t"
+  # Column names — defaults match GWAS Catalog format
+  chr_col: CHR_ID
+  pos_col: CHR_POS
+  allele_col: "STRONGEST SNP-RISK ALLELE"
+  # Annotation files for top-hit plots (all optional)
+  gtf_file: null
+  phylop_file: null
+  enhancer_file: null
+  ccre_file: null
+  ccre_file_immune: null
+  # Custom plot region (optional)
+  plot_start: null
+  plot_end: null
+  figsize_width: null
+  # Multi-track prioritization (only used when target_idx is a list)
+  per_variant_ranking:
+    enabled: true
+    output_file: variant_rankings.tsv
+    include_percentiles: true
+    include_binary_flags: true
+    flag_threshold_k: 100
+  per_celltype_selection:
+    enabled: true
+    output_dir: top_variants_by_track
+    method: adaptive_threshold
+    top_k: 100
+    fixed_threshold: 0.1
+    percentile: 95
+    adaptive_threshold:
+      method: mad
+      n_mad: 2.0
+      n_iqr: 1.5
+      n_std: 2.0
+    min_effect_size: 0.01
+    save_plots: true
+
+name: variant_effects
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${now:%Y-%m-%d}/${now:%H-%M-%S}

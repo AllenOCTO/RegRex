@@ -1,0 +1,11 @@
+# @package _global_
+task: embeddings
+
+embeddings:
+  layer: model.transformer
+  batch_size: 4
+  umap:
+    enabled: true
+    n_neighbors: 30
+    min_dist: 0.3
+    color_by: ${data.metadata_columns}
