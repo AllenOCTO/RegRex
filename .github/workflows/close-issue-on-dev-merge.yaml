@@ -1,9 +1,8 @@
-name: Close Issue on Dev Merge
+name: Close issues on merge to dev
 on:
   push:
     branches:
       - dev
-      - feat/close-on-dev-merge   # temp, for testing; remove before final
 jobs:
   close_linked_issue:
     runs-on: ubuntu-latest
