@@ -30,7 +30,9 @@ def _ordered_labels(per_row: pd.DataFrame) -> list[str]:
 
 def _annotate_hits(per_row: pd.DataFrame) -> pd.DataFrame:
     df = per_row.copy()
-    df["hit"] = [pred in set(tracks) for pred, tracks in zip(df["predicted_top1_track"], df["target_tracks"], strict=True)]
+    df["hit"] = [
+        pred in set(tracks) for pred, tracks in zip(df["predicted_top1_track"], df["target_tracks"], strict=True)
+    ]
     return df
 
 
