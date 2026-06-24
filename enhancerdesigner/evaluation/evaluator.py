@@ -4,6 +4,7 @@ Iterates over manifest entries, loads models and data, runs predictions,
 computes metrics, and produces a tidy results DataFrame.
 """
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -14,17 +15,47 @@ from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 
 from enhancerdesigner.evaluation._config_helpers import get_config_dir
-from enhancerdesigner.evaluation.manifest import EvalManifest
+from enhancerdesigner.evaluation.manifest import (
+    EvalEntry,
+    EvaluationManifest,
+    ValidatedEnhancerEntry,
+    load_table,
+    validate_validated_enhancer_entry,
+)
 from enhancerdesigner.evaluation.metrics_registry import (
     METRIC_REGISTRY,
     compute_numpy_metric,
     compute_torchmetrics_metric,
 )
 from enhancerdesigner.evaluation.predictor import PredBundle, predict_and_cache
+from enhancerdesigner.evaluation.validated_enhancers import (
+    ValidatedEnhancerResult,
+    finalize_validated_enhancer_entry,
+    score_validated_enhancer_entry,
+    supported_labels,
+)
+from enhancerdesigner.models import load_model
+from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+@dataclass
+class EvaluationResults:
+    """Combined output of a unified evaluation run.
+
+    Holds whichever per-mode results the manifest produced; a field is ``None``
+    when the manifest contained no entries of that type.
+
+    Args:
+        stage1: Tidy metrics DataFrame from Stage 1 entries.
+        validated_enhancer: Combined result from validated-enhancer entries.
+    """
+
+    stage1: pd.DataFrame | None = None
+    validated_enhancer: ValidatedEnhancerResult | None = None
 
 
 def _resolve_data_config(dataset_name: str, seed: int) -> DictConfig:
@@ -63,6 +94,7 @@ def _compute_metrics_for_bundle(
     bundle: PredBundle,
     metric_names: list[str],
     device: torch.device,
+    metric_batch_size: int = 64,
 ) -> list[dict]:
     """Compute requested metrics on a prediction bundle.
 
@@ -70,6 +102,7 @@ def _compute_metrics_for_bundle(
         bundle: Prediction results for one split.
         metric_names: List of metric keys from :data:`METRIC_REGISTRY`.
         device: Device for torchmetrics computation.
+        metric_batch_size: Chunk size for torchmetrics updates (bounds peak memory).
 
     Returns:
         List of result dicts, one per metric, with keys:
@@ -89,7 +122,7 @@ def _compute_metrics_for_bundle(
             targets_t = torch.from_numpy(bundle.targets).to(device)
             mask_t = torch.from_numpy(bundle.mask).to(device)
 
-            value = compute_torchmetrics_metric(spec, preds_t, targets_t, mask_t)
+            value = compute_torchmetrics_metric(spec, preds_t, targets_t, mask_t, batch_size=metric_batch_size)
             value_np = value.cpu().numpy()
 
         elif spec.engine == "numpy":
@@ -119,16 +152,43 @@ def _compute_metrics_for_bundle(
 
 
 def run_evaluation(
-    manifest: EvalManifest,
+    manifest: EvaluationManifest,
+    cfg: DictConfig,
+) -> EvaluationResults:
+    """Single entry point for evaluation.
+
+    Partitions the manifest's entries by ``entry_type`` and runs each pipeline,
+    returning an :class:`EvaluationResults` carrying the Stage 1 DataFrame and/or
+    the validated-enhancer result (each ``None`` when that mode had no entries).
+
+    Args:
+        manifest: Parsed evaluation manifest.
+        cfg: Top-level Hydra config (``seed``, ``device``, ``cache_dir``,
+            ``output_dir``).
+
+    Returns:
+        An :class:`EvaluationResults` with the Stage 1 and/or validated-enhancer
+        results filled in for whichever entry types the manifest contained.
+    """
+    stage1 = manifest.stage1_entries
+    validated = manifest.validated_enhancer_entries
+    return EvaluationResults(
+        stage1=_run_stage1_evaluation(stage1, cfg) if stage1 else None,
+        validated_enhancer=_run_validated_enhancer_evaluation(validated, cfg) if validated else None,
+    )
+
+
+def _run_stage1_evaluation(
+    entries: list[EvalEntry],
     cfg: DictConfig,
 ) -> pd.DataFrame:
-    """Run evaluation for all manifest entries.
+    """Run Stage 1 evaluation for a list of entries.
 
     For each entry × split: loads model, instantiates datamodule, runs prediction
     (with caching), computes metrics, and collects results into a tidy DataFrame.
 
     Args:
-        manifest: Parsed evaluation manifest.
+        entries: Parsed Stage 1 evaluation entries.
         cfg: Top-level Hydra config with keys: ``seed``, ``device``,
             ``cache_dir``, ``output_dir``.
 
@@ -140,21 +200,22 @@ def run_evaluation(
     seed = cfg.get("seed", 42)
     cache_dir = Path(cfg.get("cache_dir", "cache/eval"))
     use_cache = cfg.get("use_cache", True)
+    metric_batch_size = cfg.get("metric_batch_size", 64)
 
     torch.manual_seed(seed)
 
     all_rows: list[dict] = []
 
-    for entry in manifest.entries:
+    for entry in entries:
         logger.info("=" * 60)
         logger.info("Evaluating: %s", entry.name)
-        logger.info("  Checkpoint: %s", entry.checkpoint)
+        logger.info("  Model: %s", entry.model)
         logger.info("  Dataset: %s", entry.dataset)
         logger.info("  Splits: %s", entry.splits)
         logger.info("  Metrics: %s", entry.metrics)
 
         # Load model
-        model = load_model_from_lightning_checkpoint(entry.checkpoint, map_location=str(device))
+        model = load_model_from_lightning_checkpoint(entry.model, map_location=str(device))
         model = model.to(device)
         model.eval()
 
@@ -182,7 +243,7 @@ def run_evaluation(
 
         # Compute metrics per split
         for split, bundle in bundles.items():
-            metric_results = _compute_metrics_for_bundle(bundle, entry.metrics, device)
+            metric_results = _compute_metrics_for_bundle(bundle, entry.metrics, device, metric_batch_size)
 
             for result in metric_results:
                 all_rows.append(
@@ -209,3 +270,140 @@ def run_evaluation(
     results_df = pd.DataFrame(all_rows)
     logger.info("Evaluation complete: %d result rows", len(results_df))
     return results_df
+
+
+def _load_eval_model(model_ref: str, device: str | None) -> BaseModel:
+    """Load a model for evaluation from either the model zoo or a local checkpoint.
+
+    The ``model`` field of an eval manifest entry may be:
+
+    - A registered model-zoo name (e.g. ``"BG-human-enformer"``) — looked up
+      via :func:`enhancerdesigner.models.load_model`.
+    - A HuggingFace repo ID (contains ``/`` but no path separators that point
+      to a real local file) — also handled by :func:`load_model`.
+    - A local Lightning checkpoint path (``.ckpt``) — architecture is
+      auto-detected from ``hyper_parameters.model_config._target_`` and the
+      matching ``load_<arch>_from_lightning_checkpoint`` loader is used.
+
+    Args:
+        model_ref: Model-zoo name, HuggingFace repo ID, or local checkpoint path.
+        device: Device to map the loaded weights to.
+
+    Returns:
+        Loaded :class:`BaseModel` in eval mode.
+    """
+    candidate = Path(model_ref).expanduser()
+    if candidate.is_file():
+        from enhancerdesigner.hub.model_card import _get_architecture
+        from enhancerdesigner.models.model_zoo import _load_from_checkpoint
+
+        logger.info("Loading local checkpoint '%s'", candidate)
+        checkpoint = torch.load(candidate, map_location="cpu", weights_only=False)
+        architecture = _get_architecture(checkpoint.get("hyper_parameters", {}))
+        if architecture is None:
+            msg = (
+                f"Cannot determine architecture from checkpoint '{candidate}'. "
+                "hyper_parameters.model_config._target_ not found."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        logger.info("Detected architecture: %s", architecture)
+        model = _load_from_checkpoint(architecture=architecture, checkpoint_path=candidate, device=device)
+        model.eval()
+        if device is not None:
+            model.to(device)
+        return model
+
+    if candidate.suffix == ".ckpt":
+        msg = f"Local checkpoint '{candidate}' does not exist."
+        logger.error(msg)
+        raise FileNotFoundError(msg)
+
+    return load_model(model_ref, device=device)
+
+
+def _resolve_shared_labels(scored_entries: list, entries: list[ValidatedEnhancerEntry]) -> set[str] | None:
+    """Intersect the supported labels across entries when restriction is requested.
+
+    Returns ``None`` when no entry sets ``restrict_to_shared_targets`` (so each
+    model uses its full track set). Otherwise returns the set of labels every
+    model can predict, logging the shared set and what each model drops.
+
+    Raises:
+        ValueError: If the intersection is empty (no cell type is shared by all
+            models), since nothing could be scored fairly.
+    """
+    if not any(entry.restrict_to_shared_targets for entry in entries):
+        return None
+
+    per_model = [supported_labels(scored.entry, scored.track_names) for scored in scored_entries]
+    shared = set.intersection(*per_model) if per_model else set()
+    logger.info("Shared target labels across %d models (%d): %s", len(per_model), len(shared), sorted(shared))
+    for scored, labels in zip(scored_entries, per_model, strict=True):
+        dropped = sorted(labels - shared)
+        if dropped:
+            logger.info("  %s drops %d non-shared labels: %s", scored.entry.name, len(dropped), dropped)
+    if not shared:
+        msg = "restrict_to_shared_targets is set but no target label is shared by all models."
+        logger.error(msg)
+        raise ValueError(msg)
+    return shared
+
+
+def _run_validated_enhancer_evaluation(
+    entries: list[ValidatedEnhancerEntry],
+    cfg: DictConfig,
+) -> ValidatedEnhancerResult | None:
+    """Run validated natural enhancer evaluation for a list of entries.
+
+    Scores every entry first (loading each model once, then freeing it), then —
+    when ``restrict_to_shared_targets`` is requested — intersects the labels each
+    model can predict and finalizes every entry against that shared set, so
+    metrics are comparable across models with different track vocabularies. The
+    per-entry summary, per-row, and skipped tables (each carrying a ``model``
+    column) are concatenated into a single combined result.
+
+    Args:
+        entries: Parsed validated-enhancer entries.
+        cfg: Top-level Hydra config; uses ``device``, ``seed``, ``output_dir``.
+
+    Returns:
+        Combined result across all models, or ``None`` if no entries produced output.
+    """
+    device = cfg.get("device", "cpu")
+    output_dir = Path(cfg.get("output_dir", "eval_output"))
+    torch.manual_seed(cfg.get("seed", 42))
+
+    scored_entries = []
+    for entry in entries:
+        logger.info("=" * 60)
+        logger.info("Validated-enhancer evaluation: %s (model '%s')", entry.name, entry.model)
+        model = _load_eval_model(entry.model, device=device)
+        table = load_table(entry.enhancer_table)
+        validate_validated_enhancer_entry(entry=entry, model=model, table=table)
+        scored_entries.append(score_validated_enhancer_entry(entry=entry, model=model, table=table))
+
+        del model
+        if torch.device(device).type == "cuda":
+            torch.cuda.empty_cache()
+
+    if not scored_entries:
+        logger.warning("No validated-enhancer results produced — check manifest and data availability")
+        return None
+
+    shared_labels = _resolve_shared_labels(scored_entries, entries)
+
+    summary_frames: list[pd.DataFrame] = []
+    per_row_frames: list[pd.DataFrame] = []
+    skipped_frames: list[pd.DataFrame] = []
+    for scored in scored_entries:
+        result = finalize_validated_enhancer_entry(scored=scored, output_dir=output_dir, shared_labels=shared_labels)
+        summary_frames.append(result.summary_table)
+        per_row_frames.append(result.per_row_table)
+        skipped_frames.append(result.skipped_table)
+
+    return ValidatedEnhancerResult(
+        summary_table=pd.concat(summary_frames, ignore_index=True),
+        per_row_table=pd.concat(per_row_frames, ignore_index=True),
+        skipped_table=pd.concat(skipped_frames, ignore_index=True),
+    )

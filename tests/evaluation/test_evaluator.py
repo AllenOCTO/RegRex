@@ -5,6 +5,7 @@ produces a tidy DataFrame with expected columns and finite values.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -13,8 +14,14 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from enhancerdesigner.evaluation.evaluator import _compute_metrics_for_bundle, run_evaluation
-from enhancerdesigner.evaluation.manifest import EvalManifest
+from enhancerdesigner.evaluation.evaluator import (
+    EvaluationResults,
+    _compute_metrics_for_bundle,
+    _load_eval_model,
+    _resolve_shared_labels,
+    run_evaluation,
+)
+from enhancerdesigner.evaluation.manifest import EvaluationManifest, ValidatedEnhancerEntry
 from enhancerdesigner.evaluation.predictor import PredBundle
 
 
@@ -79,21 +86,23 @@ class TestRunEvaluation:
         )
 
     @pytest.fixture()
-    def mock_manifest(self, tmp_path: Path) -> EvalManifest:
+    def mock_manifest(self, tmp_path: Path) -> EvaluationManifest:
         # Create a dummy checkpoint file so path validation doesn't warn
         ckpt = tmp_path / "model.ckpt"
         ckpt.touch()
-        return EvalManifest.from_config(
+        return EvaluationManifest.from_config(
             {
-                "entries": [
-                    {
-                        "name": "test_model",
-                        "checkpoint": str(ckpt),
-                        "dataset": "single_species_toy",
-                        "splits": ["test"],
-                        "metrics": ["mae", "mse"],
-                    }
-                ]
+                "manifest": {
+                    "entries": [
+                        {
+                            "name": "test_model",
+                            "model": str(ckpt),
+                            "dataset": "single_species_toy",
+                            "splits": ["test"],
+                            "metrics": ["mae", "mse"],
+                        }
+                    ]
+                }
             }
         )
 
@@ -106,7 +115,7 @@ class TestRunEvaluation:
         mock_resolve_cfg: MagicMock,
         mock_load_model: MagicMock,
         mock_cfg: dict,
-        mock_manifest: EvalManifest,
+        mock_manifest: EvaluationManifest,
     ) -> None:
         # Mock model
         model = MagicMock()
@@ -133,8 +142,10 @@ class TestRunEvaluation:
             mock_dm = MagicMock()
             mock_inst.return_value = mock_dm
 
-            result = run_evaluation(mock_manifest, mock_cfg)
+            results = run_evaluation(mock_manifest, mock_cfg)
 
+        assert isinstance(results, EvaluationResults)
+        result = results.stage1
         assert isinstance(result, pd.DataFrame)
         assert not result.empty
         expected_columns = {"model", "dataset", "split", "metric", "mean", "median", "std", "n_tracks"}
@@ -146,29 +157,115 @@ class TestRunEvaluation:
         assert all(np.isfinite(result["mean"]))
 
 
-class TestGetEvalDataloader:
-    """Regression tests for `_get_eval_dataloader` error messages."""
+class TestRunEvaluationCombined:
+    """The unified EvaluationManifest partitions entries and runs each pipeline."""
 
-    def test_disabled_split_raises_with_clear_message(self) -> None:
-        """When the dataset attribute is None (split disabled by config), the error
-        should mention the config rather than suggesting setup() wasn't called."""
-        from enhancerdesigner.evaluation.predictor import _get_eval_dataloader
+    @pytest.fixture()
+    def cfg(self, tmp_path: Path) -> dict:
+        return OmegaConf.create(
+            {
+                "seed": 42,
+                "device": "cpu",
+                "cache_dir": str(tmp_path / "cache"),
+                "output_dir": str(tmp_path / "out"),
+                "use_cache": False,
+            }
+        )
 
-        dm = MagicMock()
-        dm.val_dataset = None
-        dm.val_dataloader.return_value = None
+    @staticmethod
+    def _manifest(tmp_path: Path, *, stage1: bool, validated: bool) -> EvaluationManifest:
+        ckpt = tmp_path / "m.ckpt"
+        ckpt.touch()
+        entries: list[dict] = []
+        if stage1:
+            entries.append({"entry_type": "stage1", "model": str(ckpt), "dataset": "single_species_toy"})
+        if validated:
+            entries.append(
+                {
+                    "entry_type": "validated_enhancer_eval",
+                    "model": str(ckpt),
+                    "enhancer_table": str(tmp_path / "e.csv"),
+                    "enhancer_id_column": "Enhancer ID",
+                    "target_column": "Primary TCP",
+                    "sequence_column": "Sequence",
+                    "target_to_track": {"L5_ET": "x"},
+                }
+            )
+        return EvaluationManifest.from_config({"manifest": {"entries": entries}})
 
-        with pytest.raises(RuntimeError, match="disabled by datamodule config"):
-            _get_eval_dataloader(dm, "val")
+    def test_mixed_manifest_runs_both_pipelines(self, cfg: dict, tmp_path: Path) -> None:
+        manifest = self._manifest(tmp_path, stage1=True, validated=True)
+        stage1_df = pd.DataFrame([{"model": "m"}])
+        ve_result = MagicMock()
 
-    def test_setup_not_called_raises_setup_message(self) -> None:
-        """When the dataset attribute is missing entirely, the error should hint
-        at setup() not having been called."""
-        from enhancerdesigner.evaluation.predictor import _get_eval_dataloader
+        with (
+            patch(
+                "enhancerdesigner.evaluation.evaluator._run_stage1_evaluation", return_value=stage1_df
+            ) as mock_stage1,
+            patch(
+                "enhancerdesigner.evaluation.evaluator._run_validated_enhancer_evaluation", return_value=ve_result
+            ) as mock_validated,
+        ):
+            result = run_evaluation(manifest, cfg)
 
-        class StubDM:
-            def val_dataloader(self):  # noqa: D401
-                return None
+        assert isinstance(result, EvaluationResults)
+        assert result.stage1 is stage1_df
+        assert result.validated_enhancer is ve_result
+        # Each pipeline receives a list of its own entry type.
+        assert isinstance(mock_stage1.call_args.args[0], list)
+        assert isinstance(mock_validated.call_args.args[0], list)
 
-        with pytest.raises(RuntimeError, match="setup\\(\\) is called"):
-            _get_eval_dataloader(StubDM(), "val")
+    def test_stage1_only_manifest_skips_validated(self, cfg: dict, tmp_path: Path) -> None:
+        manifest = self._manifest(tmp_path, stage1=True, validated=False)
+        with (
+            patch(
+                "enhancerdesigner.evaluation.evaluator._run_stage1_evaluation",
+                return_value=pd.DataFrame([{"model": "m"}]),
+            ),
+            patch("enhancerdesigner.evaluation.evaluator._run_validated_enhancer_evaluation") as mock_validated,
+        ):
+            result = run_evaluation(manifest, cfg)
+
+        assert isinstance(result, EvaluationResults)
+        assert result.validated_enhancer is None
+        mock_validated.assert_not_called()
+
+
+class TestResolveSharedLabels:
+    @staticmethod
+    def _entry(restrict: bool) -> ValidatedEnhancerEntry:
+        return ValidatedEnhancerEntry(
+            entry_type="validated_enhancer_eval",
+            model="m",
+            target_to_track={"L0": ["t0"], "L1": ["t1"], "L2": ["t2"]},
+            restrict_to_shared_targets=restrict,
+        )
+
+    @staticmethod
+    def _scored(entry: ValidatedEnhancerEntry, track_names: list[str]) -> SimpleNamespace:
+        return SimpleNamespace(entry=entry, track_names=track_names)
+
+    def test_returns_none_when_not_requested(self) -> None:
+        entry = self._entry(restrict=False)
+        scored = [self._scored(entry, ["t0", "t1", "t2"])]
+        assert _resolve_shared_labels(scored, [entry]) is None
+
+    def test_intersects_supported_labels(self) -> None:
+        a, b = self._entry(restrict=True), self._entry(restrict=True)
+        scored = [self._scored(a, ["t0", "t1", "t2"]), self._scored(b, ["t0", "t1"])]
+        assert _resolve_shared_labels(scored, [a, b]) == {"L0", "L1"}
+
+    def test_empty_intersection_raises(self) -> None:
+        a, b = self._entry(restrict=True), self._entry(restrict=True)
+        scored = [self._scored(a, ["t0"]), self._scored(b, ["t1"])]
+        with pytest.raises(ValueError, match="no target label is shared"):
+            _resolve_shared_labels(scored, [a, b])
+
+
+class TestLoadEvalModel:
+    def test_missing_ckpt_raises_without_falling_back(self, tmp_path: Path) -> None:
+        missing = tmp_path / "model.ckpt"
+        with patch("enhancerdesigner.evaluation.evaluator.load_model") as load_model_mock:
+            with pytest.raises(FileNotFoundError, match="does not exist"):
+                _load_eval_model(str(missing), device=None)
+        load_model_mock.assert_not_called()
