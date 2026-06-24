@@ -18,11 +18,13 @@ jobs:
             const prs = await github.rest.repos.listPullRequestsAssociatedWithCommit({
               owner, repo, commit_sha: context.sha,
             });
-            const pr = prs.data.find(p => p.merged_at) || prs.data[0];
-            if (!pr || !pr.body) { console.log('No associated PR/body'); return; }
+            const pr = prs.data.find(p => p.merged_at && p.base?.ref === 'dev');
+            if (!pr || !pr.body) { console.log('No merged PR targeting dev/body associated with this commit'); return; }
 
-            const regex = /(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s*:?\s*#(\d+)/gi;
-            const issueNumbers = [...new Set([...pr.body.matchAll(regex)].map(m => parseInt(m[1], 10)))];
+            const regex = /(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s*:?\s*((?:#\d+(?:\s*(?:,|and)\s*#\d+)*)+)/gi;
+            const issueNumbers = [
+              ...new Set([...pr.body.matchAll(regex)].flatMap(m => [...m[1].matchAll(/#(\d+)/g)].map(x => parseInt(x[1], 10)))),
+            ];
 
             for (const n of issueNumbers) {
               const issue = await github.rest.issues.get({ owner, repo, issue_number: n });
