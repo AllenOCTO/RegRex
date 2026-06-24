@@ -1,7 +1,7 @@
 name: Close Issue on Dev Merge
 
 on:
-  pull_request:
+  pull_request_target:
     types: [closed]
     branches:
       - dev
@@ -21,14 +21,25 @@ jobs:
             const prBody = context.payload.pull_request.body;
             if (!prBody) return;
 
-            // Regex matches common keywords like "closes #123", "fixes #123", "resolves #123"
-            const regex = /(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s+#(\d+)/gi;
-            let match;
-            
-            while ((match = regex.exec(prBody)) !== null) {
-              const issueNumber = parseInt(match[1], 10);
+            // Regex matches common keywords like "closes #123", "closes: #123", "fixes #123"
+            const regex = /(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s*:?\s*#(\d+)/gi;
+            const matchedIssueNumbers = [...prBody.matchAll(regex)].map((match) => parseInt(match[1], 10));
+            const issueNumbers = [...new Set(matchedIssueNumbers)];
+
+            for (const issueNumber of issueNumbers) {
+              const issue = await github.rest.issues.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber,
+              });
+
+              if (issue.data.pull_request) {
+                console.log(`Skipping pull request #${issueNumber}`);
+                continue;
+              }
+
               console.log(`Closing issue #${issueNumber}`);
-              
+
               await github.rest.issues.update({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
