@@ -460,7 +460,7 @@ def _generate_plots(
 
     plot_top_n = ve_cfg.get("plot_top_n", 10)
     mapped_gene_col = ve_cfg.get("mapped_gene_col", "MAPPED_GENE")
-    model_bin_size = cfg.model.get("bin_size", 128)
+    model_bin_size = model.bin_size
 
     for tname in target_names:
         delta_col = f"delta_{tname}"

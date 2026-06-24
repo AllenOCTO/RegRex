@@ -2,9 +2,9 @@
 Inference script: run model predictions and extract embeddings.
 
 For interpretability tasks (contributions, seqlets, saturation mutagenesis,
-marginalization, genomic region), use ``interpret.py`` instead.
+marginalization, genomic region), use ``interpret.py``.
 
-For variant effect prediction, use ``variant_effects.py`` instead.
+For variant effect prediction, use ``variant_effects.py``.
 
 Usage examples::
 
@@ -19,7 +19,6 @@ Usage examples::
         embeddings.umap.color_by=[class,primary_tcp]
 """
 
-import warnings
 from pathlib import Path
 from typing import Any
 
@@ -34,42 +33,12 @@ from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
 from enhancerdesigner.data.sequence_data import SequenceData
-from enhancerdesigner.inference_tasks import (
-    run_contributions,
-    run_embeddings,
-    run_genomic_region,
-    run_marginalization,
-    run_saturation_mutagenesis,
-    run_seqlets,
-    run_variant_effects,
-)
-from enhancerdesigner.inference_tasks._common import resolve_target_track, sanitize_track_name  # noqa: F401
-from enhancerdesigner.inference_tasks.variant_effects import (
-    _compute_variant_rankings,  # noqa: F401
-    _select_top_variants_for_track,  # noqa: F401
-)
+from enhancerdesigner.inference_tasks import run_embeddings
 from enhancerdesigner.utils.logger import setup_logger
-
-# Backwards-compatible alias (internal helper exposed for testing)
-_resolve_target_track = resolve_target_track
 
 matplotlib.use("Agg")
 
 logger = setup_logger(__name__)
-
-VALID_TASKS = (
-    "embeddings",
-    # Deprecated paths — use interpret.py or variant_effects.py instead
-    "contributions",
-    "seqlets",
-    "saturation_mutagenesis",
-    "marginalization",
-    "genomic_region",
-    "variant_effects",
-)
-
-_INTERPRET_TASKS = {"contributions", "seqlets", "saturation_mutagenesis", "marginalization", "genomic_region"}
-_VEP_TASK = "variant_effects"
 
 
 # ---------------------------------------------------------------------------
@@ -252,37 +221,10 @@ def main(cfg: DictConfig) -> None:
     task = cfg.task
     logger.info(f"Running task: {task}")
 
-    if task in _INTERPRET_TASKS:
-        warnings.warn(
-            f"Running interpretation task {task!r} via inference.py is deprecated. "
-            f"Use interpret.py instead: uv run python enhancerdesigner/interpret.py task={task}",
-            DeprecationWarning,
-            stacklevel=1,
-        )
-    elif task == _VEP_TASK:
-        warnings.warn(
-            "Running variant_effects via inference.py is deprecated. "
-            "Use variant_effects.py instead: uv run python enhancerdesigner/variant_effects.py",
-            DeprecationWarning,
-            stacklevel=1,
-        )
-
     if task == "embeddings":
         run_embeddings(model, seq_data, cfg, output_dir)
-    elif task == "contributions":
-        run_contributions(model, seq_data, cfg, output_dir)
-    elif task == "seqlets":
-        run_seqlets(model, seq_data, cfg, output_dir)
-    elif task == "saturation_mutagenesis":
-        run_saturation_mutagenesis(model, seq_data, cfg, output_dir)
-    elif task == "marginalization":
-        run_marginalization(model, seq_data, cfg, device, output_dir)
-    elif task == "genomic_region":
-        run_genomic_region(model, seq_data, cfg, output_dir)
-    elif task == "variant_effects":
-        run_variant_effects(model, cfg, output_dir)
     else:
-        msg = f"Unknown task: {task!r}. Valid tasks: {', '.join(VALID_TASKS)}"
+        msg = f"Unknown task: {task!r}. Valid tasks: embeddings"
         logger.error(msg)
         raise ValueError(msg)
 
