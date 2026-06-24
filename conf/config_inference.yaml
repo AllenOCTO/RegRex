@@ -16,8 +16,6 @@ device: auto  # auto | cuda | cpu
 # Leave null for single-species models.
 species: human
 
-task: embeddings
-
 # --- Embedding extraction ---
 embeddings:
   layer: model.transformer

@@ -1,6 +1,4 @@
 # @package _global_
-task: contributions
-
 contributions:
   backend: gradient          # gradient | tangermeme
   method: saliency_map       # saliency_map | integrated_grad | expected_integrated_grad | mutagenesis (gradient only)

@@ -1,6 +1,4 @@
 # @package _global_
-task: marginalization
-
 marginalization:
   motifs:
     - GATAA

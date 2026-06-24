@@ -1,6 +1,4 @@
 # @package _global_
-task: saturation_mutagenesis
-
 saturation_mutagenesis:
   target_idx: 0
   n_sequences: 5

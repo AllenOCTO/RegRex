@@ -1,6 +1,4 @@
 # @package _global_
-task: embeddings
-
 embeddings:
   layer: model.transformer
   batch_size: 4

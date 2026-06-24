@@ -1,6 +1,4 @@
 # @package _global_
-task: genomic_region
-
 genomic_region:
   n_regions: 1
   target_track: 0             # track name (str) or index (int)
