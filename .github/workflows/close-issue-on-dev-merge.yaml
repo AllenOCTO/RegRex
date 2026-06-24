@@ -5,6 +5,7 @@ on:
     types: [closed]
     branches:
       - dev
+      - feat/close-on-dev-merge
 
 jobs:
   close_linked_issue:
