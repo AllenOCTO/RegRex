@@ -238,27 +238,27 @@ def _load_seq_data(cfg: DictConfig, model) -> SequenceData:
     _genomic_region_fasta = task == "genomic_region" and cfg.genomic_region.get("fasta_file") is not None
 
     if _variant_only:
-        return SequenceData.from_integer_encoded(
+        return SequenceData.from_integer_encoded_with_model(
             torch.empty(0, model.input_length, dtype=torch.long),
-            input_length=model.input_length,
+            model=model,
         )
 
     if _genomic_region_fasta:
         logger.info("Skipping sequence encoding: genomic_region will fetch sequences from FASTA")
-        return SequenceData.from_integer_encoded(
+        return SequenceData.from_integer_encoded_with_model(
             torch.empty(0, model.input_length, dtype=torch.long),
-            input_length=model.input_length,
+            model=model,
         )
 
     if cfg.data.get("source") == "synthetic":
         sequences, meta = load_sequences_from_synthetic(cfg.data, model.input_length)
-        seq_data = SequenceData.from_integer_encoded(sequences, input_length=model.input_length, metadata_df=meta)
+        seq_data = SequenceData.from_integer_encoded_with_model(sequences, model=model, metadata_df=meta)
         logger.info(f"Generated {len(seq_data)} synthetic sequences, shape {seq_data.integer_encoded.shape}")
         return seq_data
 
     if cfg.data.get("zarr_root") is not None:
         sequences, meta = load_sequences_from_zarr(cfg.data)
-        seq_data = SequenceData.from_integer_encoded(sequences, input_length=model.input_length, metadata_df=meta)
+        seq_data = SequenceData.from_integer_encoded_with_model(sequences, model=model, metadata_df=meta)
         logger.info(f"Loaded {len(seq_data)} sequences from zarr, shape {seq_data.integer_encoded.shape}")
         return seq_data
 
