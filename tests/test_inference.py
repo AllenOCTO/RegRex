@@ -7,9 +7,9 @@ import pytest
 import torch
 
 from enhancerdesigner.data.sequence_data import SequenceData
+from enhancerdesigner.data.variant_data import _normalise_chrom
+from enhancerdesigner.data.variant_data import _parse_gwas_allele as _parse_risk_allele
 from enhancerdesigner.inference import (
-    _normalise_chrom,
-    _parse_risk_allele,
     load_sequences_from_tabular,
     run_contributions,
     run_embeddings,

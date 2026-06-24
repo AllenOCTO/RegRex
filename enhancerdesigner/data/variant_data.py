@@ -429,7 +429,7 @@ class VariantData(BaseSequenceData):
                             )
                             n_skipped_error += 1
                             continue
-                    except Exception as exc:
+                    except (KeyError, IndexError, ValueError) as exc:
                         logger.warning("Skipping %s:%d — %s", chrom, pos_1based, exc)
                         n_skipped_error += 1
                         continue
@@ -608,7 +608,7 @@ class VariantData(BaseSequenceData):
 
             try:
                 wt_t, alt_t, ref_base = _build_wt_alt_tensors(fasta, chrom, pos, alt_allele, input_length)
-            except Exception as exc:
+            except (KeyError, IndexError, ValueError) as exc:
                 logger.warning("Skipping %s:%d — %s", chrom, pos, exc)
                 n_skipped += 1
                 continue
