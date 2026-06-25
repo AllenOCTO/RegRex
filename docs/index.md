@@ -57,7 +57,7 @@ Choose your workflow:
 | Train | `enhancerdesigner/train.py` | [Training](guides/training.md) |
 | Inference | `enhancerdesigner/inference.py` | [Inference](guides/inference.md) |
 | Generation | `enhancerdesigner/generate.py` | [Generation](guides/generation.md) |
-| Finetune (secondary, in refactor) | `enhancerdesigner/finetune.py` | [Finetuning](guides/finetuning.md) |
+| Finetune | `enhancerdesigner/train.py --config-name config_finetune` | [Finetuning](guides/finetuning.md) |
 
 ## If you want to add a model
 

@@ -18,6 +18,7 @@ from enhancerdesigner.data import zarr_build as zarr_build_module
 from enhancerdesigner.data.zarr_build import (
     bigwig_bins_strict,
     build_from_cfg,
+    compute_target_window,
     load_chromosome_mapping,
     read_bigwig_for_windows,
     seq_to_indices,
@@ -759,3 +760,216 @@ class TestChromosomeMappingInZarr:
         # Without mapping, IDs should use the original accession names
         id_arr = root["test"]["id"][:]
         assert all("NC_000001.1" in str(id_val) for id_val in id_arr)
+
+
+class TestComputeTargetWindow:
+    """Unit tests for the central-target-window helper."""
+
+    def test_full_window_is_identity(self):
+        """target_length == seq_length returns the unchanged full window."""
+        assert compute_target_window(1000, 2000, 0, 0, 1000, 1000) == (1000, 2000, 0, 0)
+
+    def test_full_window_identity_with_padding(self):
+        """Even with edge padding, target_length == L round-trips the window."""
+        assert compute_target_window(0, 100, 400, 0, 500, 500) == (0, 100, 400, 0)
+
+    def test_central_slice_interior(self):
+        """A central slice of an interior window is symmetric about the center."""
+        assert compute_target_window(1000, 2000, 0, 0, 1000, 200) == (1400, 1600, 0, 0)
+
+    def test_central_slice_clamps_to_real_bases(self):
+        """The slice is clamped to real bases and reports the padded remainder."""
+        # Left-padded window: real bases [0, 800), 200 bp of left padding.
+        tgt_start, tgt_end, lpad, rpad = compute_target_window(0, 800, 200, 0, 1000, 200)
+        assert tgt_start >= 0 and tgt_end <= 800
+        assert lpad == 0 and rpad == 0
+
+
+class TestTargetLengthBinning:
+    """Integration: bigWig is binned over the central target region only."""
+
+    @pytest.fixture
+    def center_signal_files(self, temp_dir):
+        """One 1000 bp window whose central 200 bp carries a distinct value."""
+        fasta_path = temp_dir / "t.fa"
+        with open(fasta_path, "w") as f:
+            f.write(">chr1\n" + "ACGT" * 50000 + "\n")
+        Fasta(str(fasta_path)).close()
+
+        bed_path = temp_dir / "t.bed"
+        with open(bed_path, "w") as f:
+            f.write("chr1\t0\t1000\n")
+
+        bw_path = temp_dir / "t.bw"
+        bw = pyBigWig.open(str(bw_path), "w")
+        bw.addHeader([("chr1", 200000)])
+        # 1.0 on the flanks, 5.0 over the central 200 bp [400, 600).
+        bw.addEntries(
+            ["chr1", "chr1", "chr1"],
+            [0, 400, 600],
+            ends=[400, 600, 1000],
+            values=[1.0, 5.0, 1.0],
+        )
+        bw.close()
+        return fasta_path, bed_path, bw_path
+
+    def _build(self, temp_dir, files, *, target_length):
+        fasta_path, bed_path, bw_path = files
+        root = zarr.open_group(str(temp_dir / f"t_{target_length}.zarr"), mode="w")
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"L5_ET": str(bw_path)},
+            L=1000,
+            bin_size=target_length,  # single mean over the scored region
+            target_length=target_length,
+            B=1,
+            tables_dir=temp_dir / f"tables_{target_length}",
+            agg_name="mean",
+        )
+        return root["test"]
+
+    def test_central_region_excludes_flanks(self, temp_dir, center_signal_files):
+        """Scoring the central 200 bp yields the center value, not the window mean."""
+        grp = self._build(temp_dir, center_signal_files, target_length=200)
+        assert grp["seq"].shape == (1, 1000)  # full sequence still stored
+        assert grp["target"].shape == (1, 1, 1)  # one bin over the central region
+        np.testing.assert_allclose(grp["target"][0, 0, 0], 5.0, rtol=1e-5)
+        assert grp["target"].attrs["target_length"] == 200
+
+    def test_full_window_includes_flanks(self, temp_dir, center_signal_files):
+        """Default full-window scoring averages flanks and center: (800+1000)/1000."""
+        grp = self._build(temp_dir, center_signal_files, target_length=1000)
+        np.testing.assert_allclose(grp["target"][0, 0, 0], 1.8, rtol=1e-5)
+
+    def test_target_length_not_divisible_raises(self, temp_dir, center_signal_files):
+        fasta_path, bed_path, bw_path = center_signal_files
+        root = zarr.open_group(str(temp_dir / "bad.zarr"), mode="w")
+        with pytest.raises(ValueError, match="not divisible by bin_size"):
+            write_species(
+                root=root,
+                name="test",
+                fasta_path=str(fasta_path),
+                bed_path=str(bed_path),
+                bigwigs={"L5_ET": str(bw_path)},
+                L=1000,
+                bin_size=300,
+                target_length=500,
+                B=1,
+                tables_dir=temp_dir / "bad_tables",
+            )
+
+
+class TestBedRegionMode:
+    """Integration: with no bin_size/target_length, score one bin per BED region."""
+
+    @pytest.fixture
+    def variable_region_files(self, temp_dir):
+        """Two BED regions of different widths, each with a distinct bigWig value."""
+        fasta_path = temp_dir / "v.fa"
+        with open(fasta_path, "w") as f:
+            f.write(">chr1\n" + "ACGT" * 50000 + "\n")
+        Fasta(str(fasta_path)).close()
+
+        bed_path = temp_dir / "v.bed"
+        with open(bed_path, "w") as f:
+            f.write("chr1\t0\t1000\n")  # width 1000
+            f.write("chr1\t5000\t7000\n")  # width 2000
+
+        bw_path = temp_dir / "v.bw"
+        bw = pyBigWig.open(str(bw_path), "w")
+        bw.addHeader([("chr1", 200000)])
+        bw.addEntries(["chr1", "chr1"], [0, 5000], ends=[1000, 7000], values=[1.0, 2.0])
+        bw.close()
+        return fasta_path, bed_path, bw_path
+
+    def test_one_bin_per_region(self, temp_dir, variable_region_files):
+        """Target is a single bin per region; sequence still spans L."""
+        fasta_path, bed_path, bw_path = variable_region_files
+        root = zarr.open_group(str(temp_dir / "bed.zarr"), mode="w")
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"L5_ET": str(bw_path)},
+            L=3000,
+            bin_size=None,
+            target_length=None,
+            B=2,
+            tables_dir=temp_dir / "bed_tables",
+            agg_name="mean",
+        )
+        grp = root["test"]
+        assert grp["seq"].shape == (2, 3000)  # sequence controlled by L
+        assert grp["target"].shape == (2, 1, 1)  # one bin per region
+        # Mean accessibility over each original BED region, regardless of region width.
+        np.testing.assert_allclose(grp["target"][0, 0, 0], 1.0, rtol=1e-5)
+        np.testing.assert_allclose(grp["target"][1, 0, 0], 2.0, rtol=1e-5)
+        assert grp["target"].attrs["target_mode"] == "bed_region"
+        assert grp["target"].attrs["target_length"] is None
+        assert grp["target"].attrs["bin_size"] is None
+
+    def test_sum_aggregation_over_region(self, temp_dir, variable_region_files):
+        """Sum aggregation returns area (value * region width)."""
+        fasta_path, bed_path, bw_path = variable_region_files
+        root = zarr.open_group(str(temp_dir / "bed_sum.zarr"), mode="w")
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"L5_ET": str(bw_path)},
+            L=3000,
+            bin_size=None,
+            target_length=None,
+            B=2,
+            tables_dir=temp_dir / "bed_sum_tables",
+            agg_name="sum",
+        )
+        grp = root["test"]
+        np.testing.assert_allclose(grp["target"][0, 0, 0], 1.0 * 1000, rtol=1e-5)
+        np.testing.assert_allclose(grp["target"][1, 0, 0], 2.0 * 2000, rtol=1e-5)
+
+    def test_target_length_without_bin_size_raises(self, temp_dir, variable_region_files):
+        fasta_path, bed_path, bw_path = variable_region_files
+        root = zarr.open_group(str(temp_dir / "bad_bed.zarr"), mode="w")
+        with pytest.raises(ValueError, match="bin_size is required"):
+            write_species(
+                root=root,
+                name="test",
+                fasta_path=str(fasta_path),
+                bed_path=str(bed_path),
+                bigwigs={"L5_ET": str(bw_path)},
+                L=3000,
+                bin_size=None,
+                target_length=1000,
+                B=2,
+                tables_dir=temp_dir / "bad_bed_tables",
+            )
+
+    def test_build_from_cfg_defaults_to_bed_region(self, temp_dir, variable_region_files):
+        """build_from_cfg with no bin_size/target_length uses BED-region mode."""
+        fasta_path, bed_path, bw_path = variable_region_files
+        zarr_path = temp_dir / "cfg_bed.zarr"
+        cfg = {
+            "out_zarr": str(zarr_path),
+            "sequence_length": 3000,
+            "species": {
+                "test_species": {
+                    "fasta": str(fasta_path),
+                    "bed": str(bed_path),
+                    "chrom_mapping": None,
+                    "bigwigs": {"L5_ET": str(bw_path)},
+                }
+            },
+        }
+        build_from_cfg(cfg)
+        grp = zarr.open_group(str(zarr_path), mode="r")["test_species"]
+        assert grp["seq"].shape == (2, 3000)
+        assert grp["target"].shape == (2, 1, 1)
+        assert grp["target"].attrs["target_mode"] == "bed_region"
+        np.testing.assert_allclose(grp["target"][0, 0, 0], 1.0, rtol=1e-5)
+        np.testing.assert_allclose(grp["target"][1, 0, 0], 2.0, rtol=1e-5)
