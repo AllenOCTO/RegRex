@@ -9,7 +9,7 @@ import torch
 from enhancerdesigner.data.sequence_data import SequenceData
 from enhancerdesigner.data.variant_data import _normalise_chrom
 from enhancerdesigner.data.variant_data import _parse_gwas_allele as _parse_risk_allele
-from enhancerdesigner.inference import load_sequences_from_tabular
+from enhancerdesigner.inference import load_sequences_from_fasta, load_sequences_from_tabular
 from enhancerdesigner.inference_tasks import (
     run_contributions,
     run_embeddings,
@@ -66,6 +66,62 @@ def sample_csv(tmp_path: Path) -> Path:
     csv_path = tmp_path / "test_seqs.csv"
     df.to_csv(csv_path, index=False)
     return csv_path
+
+
+@pytest.fixture()
+def sample_fasta(tmp_path: Path) -> Path:
+    """Create a small FASTA file with three sequences."""
+    fasta_path = tmp_path / "test_seqs.fasta"
+    fasta_path.write_text(
+        ">seq1 first sequence\nACGTACGT\n>seq2 second sequence\nTTGGCCAA\n>seq3 third sequence\nGGGGCCCC\n"
+    )
+    return fasta_path
+
+
+# ---------------------------------------------------------------------------
+# load_sequences_from_fasta
+# ---------------------------------------------------------------------------
+
+
+class TestLoadSequencesFromFasta:
+    def test_loads_sequences(self, sample_fasta: Path):
+        from omegaconf import OmegaConf
+
+        cfg = OmegaConf.create({"file_path": str(sample_fasta), "max_sequences": None})
+        seqs, meta = load_sequences_from_fasta(cfg)
+        assert len(seqs) == 3
+        assert seqs[0] == "ACGTACGT"
+        assert seqs[1] == "TTGGCCAA"
+
+    def test_max_sequences(self, sample_fasta: Path):
+        from omegaconf import OmegaConf
+
+        cfg = OmegaConf.create({"file_path": str(sample_fasta), "max_sequences": 2})
+        seqs, meta = load_sequences_from_fasta(cfg)
+        assert len(seqs) == 2
+
+    def test_metadata_has_sequence_id(self, sample_fasta: Path):
+        from omegaconf import OmegaConf
+
+        cfg = OmegaConf.create({"file_path": str(sample_fasta), "max_sequences": None})
+        seqs, meta = load_sequences_from_fasta(cfg)
+        assert "sequence_id" in meta.columns
+        assert meta["sequence_id"].tolist() == ["seq1", "seq2", "seq3"]
+
+    def test_metadata_has_sequence_column(self, sample_fasta: Path):
+        from omegaconf import OmegaConf
+
+        cfg = OmegaConf.create({"file_path": str(sample_fasta), "max_sequences": None})
+        seqs, meta = load_sequences_from_fasta(cfg)
+        assert "sequence" in meta.columns
+        assert meta["sequence"].tolist() == seqs
+
+    def test_missing_file_raises(self, tmp_path: Path):
+        from omegaconf import OmegaConf
+
+        cfg = OmegaConf.create({"file_path": str(tmp_path / "nonexistent.fasta"), "max_sequences": None})
+        with pytest.raises(FileNotFoundError):
+            load_sequences_from_fasta(cfg)
 
 
 # ---------------------------------------------------------------------------

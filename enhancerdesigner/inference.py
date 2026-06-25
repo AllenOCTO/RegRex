@@ -73,6 +73,54 @@ def load_sequences_from_tabular(cfg_data: DictConfig) -> pd.DataFrame:
     return df
 
 
+def load_sequences_from_fasta(cfg_data: DictConfig) -> tuple[list[str], pd.DataFrame]:
+    """Read sequences and record IDs from a FASTA file.
+
+    Args:
+        cfg_data: The ``data`` sub-config (``conf/data/inference/fasta.yaml``).
+
+    Returns:
+        Tuple of (sequences, metadata) where sequences is a list of uppercase
+        DNA strings and metadata is a DataFrame with ``sequence_id`` and
+        ``sequence`` columns.
+
+    Raises:
+        FileNotFoundError: If the FASTA file does not exist.
+        ValueError: If the file contains no valid sequences.
+    """
+    from Bio import SeqIO
+
+    file_path = Path(cfg_data.file_path)
+    if not file_path.exists():
+        msg = f"FASTA file not found: {file_path}"
+        logger.error(msg)
+        raise FileNotFoundError(msg)
+
+    max_sequences = cfg_data.get("max_sequences")
+    sequences: list[str] = []
+    sequence_ids: list[str] = []
+
+    with open(file_path) as fh:
+        for record in SeqIO.parse(fh, "fasta"):
+            sequences.append(str(record.seq).upper())
+            sequence_ids.append(record.id)
+            if max_sequences is not None and len(sequences) >= max_sequences:
+                break
+
+    if not sequences:
+        msg = f"No sequences found in FASTA file: {file_path}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    lengths = {len(s) for s in sequences}
+    if len(lengths) > 1:
+        logger.warning("FASTA sequences have different lengths: %s — will be padded to model.input_length", lengths)
+
+    meta = pd.DataFrame({"sequence_id": sequence_ids, "sequence": sequences})
+    logger.info("Loaded %d sequences from %s", len(sequences), file_path)
+    return sequences, meta
+
+
 def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.DataFrame]:
     """Load pre-built full-length genome windows from a zarr dataset.
 
@@ -252,6 +300,12 @@ def _load_seq_data(cfg: DictConfig, model) -> SequenceData:
         sequences, meta = load_sequences_from_synthetic(cfg.data, model.input_length)
         seq_data = SequenceData.from_integer_encoded_with_model(sequences, model=model, metadata_df=meta)
         logger.info(f"Generated {len(seq_data)} synthetic sequences, shape {seq_data.integer_encoded.shape}")
+        return seq_data
+
+    if cfg.data.get("source") == "fasta":
+        seq_strings, meta = load_sequences_from_fasta(cfg.data)
+        seq_data = SequenceData.from_model(seq_strings, model=model, metadata_df=meta)
+        logger.info(f"Loaded {len(seq_data)} sequences from FASTA, shape {seq_data.integer_encoded.shape}")
         return seq_data
 
     if cfg.data.get("zarr_root") is not None:
