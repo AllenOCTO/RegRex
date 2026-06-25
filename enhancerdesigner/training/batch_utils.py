@@ -90,6 +90,35 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
     return bin_mask.to(device)
 
 
+def select_valid_bins(
+    output: torch.Tensor, target: torch.Tensor, mask: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Select valid bins for the loss, **preserving the track (C) axis**.
+
+    A bin is kept if all its tracks are valid (``mask.all(dim=-1)``), yielding
+    ``[N_valid_bins, C]`` tensors. Keeping the trailing ``C`` axis is required
+    by profile losses such as :class:`CosineMSELogLoss`, whose cosine term
+    operates across cell types (``dim=-1``); flattening with ``output[mask]``
+    would collapse ``C`` and make that term degenerate.
+
+    For element-wise losses (Poisson, MSE, ...) the result is numerically
+    identical to the flattened form: their ``mean``/``sum`` reduction is over
+    all elements regardless of shape, and the bin mask is uniform across the
+    track axis (see :func:`create_bin_mask_from_sequence`), so ``all`` and
+    ``any`` select the same bins.
+
+    Args:
+        output: Predictions ``[B, L, C]``.
+        target: Targets ``[B, L, C]``.
+        mask: Boolean validity mask ``[B, L, C]``.
+
+    Returns:
+        Tuple of ``(output_valid, target_valid)``, each ``[N_valid_bins, C]``.
+    """
+    valid = mask.all(dim=-1)  # [B, L]; == any() under the channel-uniform mask
+    return output[valid], target[valid]
+
+
 def process_single_batch(
     batch: dict[str, torch.Tensor],
     model: torch.nn.Module,
@@ -142,11 +171,13 @@ def process_single_batch(
         bin_size,
     )
 
-    # Apply mask to exclude padded regions from loss
+    # Apply mask to exclude padded regions from loss, preserving the track
+    # axis so profile losses (CosineMSELogLoss) can compare across cell types.
     # .contiguous() is required: expand() produces a non-contiguous tensor and
     # boolean indexing on non-contiguous CUDA tensors causes illegal memory access under DDP
     mask = mask.bool().contiguous()
-    loss = loss_fn(output[mask], target[mask])
+    output_valid, target_valid = select_valid_bins(output, target, mask)
+    loss = loss_fn(output_valid, target_valid)
     return loss, output, target, mask
 
 
@@ -197,11 +228,13 @@ def process_multi_batch(
         # Create bin-level mask from sequence padding (now with correct output size)
         mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2), bin_size)
 
-        # Apply mask to exclude padded regions from loss
+        # Apply mask to exclude padded regions from loss, preserving the track
+        # axis so profile losses (CosineMSELogLoss) can compare across cell types.
         # .contiguous() is required: expand() produces a non-contiguous tensor and
         # boolean indexing on non-contiguous CUDA tensors causes illegal memory access under DDP
         mask = mask.bool().contiguous()
-        losses[species] = loss_fn(output[mask], target[mask])
+        output_valid, target_valid = select_valid_bins(output, target, mask)
+        losses[species] = loss_fn(output_valid, target_valid)
         outputs[species] = output
         targets[species] = target
         masks[species] = mask
