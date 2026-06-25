@@ -973,11 +973,22 @@ Cross-check computational predictions with:
 
 All interpretation methods can be run via `inference.py` without writing Python code.
 
-**Note:** `inference.py` requires a TSV/CSV file with sequences. Example format:
+**Note:** `inference.py` accepts sequences from a TSV/CSV file or a FASTA file.
+
+TSV/CSV format (default, `data.file_path=sequences.tsv`):
 
 ```text
 sequence
 ACGTACGTACGTACGTACGTACGT...
+TTGGTTGGTTGGTTGGTTGGTTGG...
+```
+
+FASTA format (`data=inference/fasta data.file_path=sequences.fa`):
+
+```text
+>seq1
+ACGTACGTACGTACGTACGTACGT...
+>seq2
 TTGGTTGGTTGGTTGGTTGGTTGG...
 ```
 
@@ -1037,7 +1048,7 @@ All parameters can be set in YAML config files. See `conf/config_inference.yaml`
 **Key differences from programmatic API:**
 
 - `inference.py` supports both gradient and tangermeme backends for contributions
-- Automatically handles data loading from TSV/CSV files
+- Automatically handles data loading from TSV/CSV files and FASTA files (use `data=inference/fasta`)
 - Saves outputs to organized directories with Hydra
 - Each task requires a separate invocation: run `task=contributions`, then `task=seqlets`, then `task=genomic_region`
 
