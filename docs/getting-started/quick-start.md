@@ -64,7 +64,7 @@ This allows you to version-control experiment configs separately from the codeba
 
 Output directory pattern depends on the entry point:
 
-- `train.py` (incl. `--config-name config_finetune`): `hydraruns/<name>/<species>/<timestamp>/`
+- `train.py` (incl. `--config-name config_finetune`): `hydraruns/<name>/`
 - `inference.py` and `generate.py`: `hydraruns/<name>/<date>/<time>/`
 
 ## Available models
