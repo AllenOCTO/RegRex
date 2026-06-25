@@ -12,8 +12,12 @@ Test coverage includes:
 - BaseModel interface compliance
 """
 
+from pathlib import Path
+
+import hydra
 import pytest
 import torch
+from hydra import compose, initialize_config_dir
 
 from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.models.dilated_cnn import DilatedCNN, create_dilated_cnn
@@ -439,6 +443,59 @@ class TestEdgeCases:
         with torch.no_grad():
             output = model(x)
         assert output is not None
+
+
+class TestWeightInit:
+    """Test the optional weight_init scheme."""
+
+    def test_default_is_none(self, minimal_kwargs):
+        # Should construct without applying any custom init (PyTorch defaults).
+        model = DilatedCNN(**minimal_kwargs)
+        assert model is not None
+
+    def test_he_normal_zeroes_biases(self):
+        kwargs = _minimal_kwargs(dense_bias=True, weight_init="he_normal")
+        model = DilatedCNN(**kwargs)
+        torch.testing.assert_close(model.output_linear.bias, torch.zeros_like(model.output_linear.bias))
+
+    def test_he_normal_changes_conv_weights(self):
+        torch.manual_seed(0)
+        default = DilatedCNN(**_minimal_kwargs())
+        torch.manual_seed(0)
+        he = DilatedCNN(**_minimal_kwargs(weight_init="he_normal"))
+        assert not torch.equal(default.first_conv.weight, he.first_conv.weight)
+
+    def test_unsupported_scheme_raises(self):
+        with pytest.raises(ValueError, match="Unsupported weight_init"):
+            DilatedCNN(**_minimal_kwargs(weight_init="glorot"))
+
+
+class TestCrestedPreset:
+    """The conf/model/crested.yaml preset reproduces CRESted's dilated_cnn via DilatedCNN."""
+
+    def _instantiate(self, num_tracks: int = 5) -> DilatedCNN:
+        cfg_dir = str((Path(__file__).parents[2] / "conf" / "model").resolve())
+        with initialize_config_dir(version_base=None, config_dir=cfg_dir):
+            cfg = compose(config_name="crested")
+        return hydra.utils.instantiate(
+            cfg, target_names=[f"t{i}" for i in range(num_tracks)], _convert_="all", _recursive_=False
+        )
+
+    def test_reproduces_crested_architecture(self):
+        model = self._instantiate()
+        assert isinstance(model, DilatedCNN)
+        assert model.first_conv.weight.shape[-1] == 5  # CRESted first-conv kernel
+        assert len(model.dil_layers) == 8
+        assert "bn" in model.dil_layers[0]  # BatchNorm in the dilated tower
+        # he_normal init zeroes the dense bias.
+        torch.testing.assert_close(model.output_linear.bias, torch.zeros_like(model.output_linear.bias))
+
+    def test_forward_shape(self):
+        model = self._instantiate(num_tracks=3).eval()
+        x = torch.randint(0, 4, (2, model.input_length))
+        with torch.no_grad():
+            out = model(x)
+        assert out.shape == (2, 1, 3)
 
 
 class TestModelProperties:

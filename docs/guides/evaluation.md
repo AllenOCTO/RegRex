@@ -90,7 +90,6 @@ Computed on bin-collapsed `(N, C)` arrays:
 
 | Key | Description | Per-target |
 |-----|-------------|-----------|
-| `spearman_per_target` | Spearman rank correlation per target | Yes |
 | `r2` | Coefficient of determination per target | Yes |
 | `log_mse` | MSE in log1p space per target | Yes |
 | `pearson_per_locus` | Per-sample Pearson across targets | No |
