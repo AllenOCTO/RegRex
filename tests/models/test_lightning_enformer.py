@@ -122,10 +122,10 @@ def single_species_config():
         },
         "loss_fn_config": {"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
         "learning_rate": 1e-4,
-        "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"}],
+        "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget"}],
         "val_metrics_config": [
             {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
-            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"},
+            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget"},
         ],
     }
     return OmegaConf.create(config)
@@ -159,10 +159,10 @@ def multi_species_config():
         },
         "loss_fn_config": {"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
         "learning_rate": 1e-4,
-        "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"}],
+        "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget"}],
         "val_metrics_config": [
             {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
-            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"},
+            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget"},
         ],
     }
 
@@ -579,7 +579,7 @@ class TestMultiSpeciesMetrics:
 
         assert "train__corr__human" in logged
         assert "train__corr__mouse" in logged
-        # Per-target keys (PearsonCorrPerSamplePerTarget is is_per_target=True)
+        # Per-target keys (PearsonCorrPerSequencePerTarget is is_per_target=True)
         assert "train__corr__human__track1" in logged
         assert "train__corr__mouse__trackA" in logged
 

@@ -34,9 +34,11 @@ def resolve_ckpt_path(cfg: DictConfig) -> str | None:
 
     1. ``resume_from_checkpoint`` config key — resolved to an absolute path
        when set.
-    2. ``<hydra_output_dir>/checkpoints/last.ckpt`` — used when present and
+    2. ``<callbacks.model_checkpoint.dirpath>/last.ckpt`` — used when the
+       ModelCheckpoint callback has a custom ``dirpath`` and the file exists.
+    3. ``<hydra_output_dir>/checkpoints/last.ckpt`` — used when present and
        ``resume_from_checkpoint`` is not set.
-    3. ``None`` — no existing checkpoint; training starts from scratch.
+    4. ``None`` — no existing checkpoint; training starts from scratch.
 
     Args:
         cfg: Hydra config with an optional ``resume_from_checkpoint`` key.
@@ -49,6 +51,16 @@ def resolve_ckpt_path(cfg: DictConfig) -> str | None:
         resolved = str(Path(explicit).resolve())
         logger.info(f"Resuming from explicit checkpoint: {resolved}")
         return resolved
+
+    # Check custom dirpath from ModelCheckpoint callback config
+    ckpt_dirpath = OmegaConf.select(cfg, "callbacks.model_checkpoint.dirpath", default=None)
+    if ckpt_dirpath and str(ckpt_dirpath).strip():
+        stripped_ckpt_dirpath = str(ckpt_dirpath).strip()
+        custom_last_ckpt = Path(stripped_ckpt_dirpath).expanduser() / "last.ckpt"
+        if custom_last_ckpt.exists():
+            resolved = str(custom_last_ckpt.resolve())
+            logger.info(f"Auto-resuming from checkpoint dirpath: {resolved}")
+            return resolved
 
     last_ckpt = (_get_run_dir() / "checkpoints" / "last.ckpt").resolve()
     if last_ckpt.exists():
