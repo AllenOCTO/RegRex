@@ -4,7 +4,7 @@ The general Allen Institute AI Hub and OCTO AI use [Beaker](https://beaker-docs.
 
 !!! note "Related documentation"
     - For more information on how to use Allen Institute AI Hub resources, see the [AI Hub documentation](https://beaker-docs.alleninstitute.org/).
-    - For questions about Allen Institute AI Hub check this [Teams channel](https://teams.microsoft.com/l/channel/19%3A889f5810d2974e44ab7cedd0f8c39fd3%40thread.tacv2/Questions%20and%20Support?groupId=9e239c57-7284-4d47-b203-16836c2064db&tenantId=32669cd6-737f-4b39-8bdd-d6951120d3fc).
+    - For questions about Allen Institute AI Hub check the appropriate Teams channel.
     - For OCTO AI related questions, ask in the #compute-chat on Slack.
 
 !!! info "OCTO-specific reference, not part of the package"
@@ -55,7 +55,7 @@ We submit experiments programmatically with [`beaker-py`](https://github.com/all
 Because `beaker-py` is OCTO-only tooling, it is **not** a dependency of the package. Install it into your environment when you need it:
 
 ```bash
-uv add "beaker-py>=2.6.0"
+uv pip install "beaker-py>=2.6.0"
 ```
 
 Authenticate once by setting `beaker config set user_token YOUR_TOKEN` in your environment (or running `beaker account login`).
