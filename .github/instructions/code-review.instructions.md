@@ -54,6 +54,16 @@ excludeAgent: "cloud-agent"
 - **Redundant function parameters**: A function that receives `cfg` should not also
   receive `cfg.something` as a separate argument. Pass explicit values *or* the config
   object — not both.
+- **Reimplemented / duplicated component**: A new model, loss, metric, data util, or
+  helper that duplicates something already in the codebase instead of reusing or extending
+  it. A variant differing only in config should be a config preset (cf. a `DilatedCNN`
+  preset), not a new class.
+- **Disconnected code**: New code not wired into existing structure (`BaseModel`,
+  `model_zoo.yaml`, Hydra config composition, the project logger) — isolated fragments
+  bolted on rather than integrated, or dead/duplicate code left behind.
+- **Out-of-scope / mixed-concern diff**: A PR spanning unrelated concerns (e.g. data +
+  loss + model) that should be separate PRs, or edits unrelated to the stated purpose.
+  Flag for splitting.
 
 ## Style (suggest, don't block)
 
