@@ -27,6 +27,12 @@ Usage examples::
     uv run python enhancerdesigner/interpret.py \\
         task=saturation_mutagenesis \\
         data.file_path=my_enhancers.tsv
+
+    # Contribution scores from a FASTA file
+    uv run python enhancerdesigner/interpret.py \\
+        task=contributions \\
+        data=inference/fasta \\
+        data.file_path=my_sequences.fa
 """
 
 from pathlib import Path
