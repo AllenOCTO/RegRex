@@ -1,14 +1,34 @@
-# Inference
+# Inference & Interpretation
 
 !!! tip "TL;DR"
+    Three entry points, each with a clear purpose:
+
     ```bash
+    # Inference: embeddings
     uv run python enhancerdesigner/inference.py \
-        model=enformer_pretrained \
-        data.file_path=/path/to/sequences.tsv \
-        data.sequence_column=sequence \
-        task=embeddings \
-        name=inference_run
+        data.file_path=sequences.tsv task=embeddings
+
+    # Interpretation: attribution scores, seqlets, ISM, etc.
+    uv run python enhancerdesigner/interpret.py \
+        data.file_path=sequences.tsv task=contributions
+
+    # Variant effect prediction: GWAS/VCF + reference FASTA
+    uv run python enhancerdesigner/variant_effects.py \
+        variant_effects.gwas_file=gwas.tsv \
+        variant_effects.fasta_file=hg38.fa
     ```
+
+## Overview
+
+Post-training analysis is split into three entry points based on what you need:
+
+| Entry point | Config | What it does |
+|---|---|---|
+| `inference.py` | `config_inference.yaml` | Run the model forward: extract embeddings |
+| `interpret.py` | `config_interpret.yaml` | Understand the model: attribution scores, motif discovery, ISM |
+| `variant_effects.py` | `config_variant_effects.yaml` | Predict variant impact: compare WT vs ALT predictions |
+
+All outputs are written to `hydraruns/<name>/<date>/<time>/`.
 
 ## Data handling
 
@@ -32,12 +52,7 @@ multi-genome / metadata patterns.
 
 ## CLI workflow (recommended)
 
-Use the dedicated inference entry point (`conf/config_inference.yaml`) when your sequences are in TSV/CSV files.
-
-Exactly **one task** is allowed per invocation — this avoids config collisions and makes
-runs easier to reproduce. Outputs are written to `hydraruns/<name>/<date>/<time>/`.
-
-### Embeddings
+### Inference: Embeddings
 
 ```bash
 uv run python enhancerdesigner/inference.py \
@@ -46,10 +61,10 @@ uv run python enhancerdesigner/inference.py \
     task=embeddings
 ```
 
-### Contribution scores
+### Interpretation: Contribution scores
 
 ```bash
-uv run python enhancerdesigner/inference.py \
+uv run python enhancerdesigner/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     task=contributions \
@@ -57,29 +72,29 @@ uv run python enhancerdesigner/inference.py \
     contributions.n_sequences=10
 ```
 
-### Seqlet discovery (motif patterns)
+### Interpretation: Seqlet discovery (motif patterns)
 
 ```bash
-uv run python enhancerdesigner/inference.py \
+uv run python enhancerdesigner/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     task=seqlets \
     seqlets.n_sequences=5
 ```
 
-### Saturation mutagenesis (ISM)
+### Interpretation: Saturation mutagenesis (ISM)
 
 By default runs on a 10 bp centred window. Use `start`/`end` to target a specific region.
 
 ```bash
 # Default 10 bp centre window (fast smoke test)
-uv run python enhancerdesigner/inference.py \
+uv run python enhancerdesigner/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     task=saturation_mutagenesis
 
 # Specific 200 bp region of interest
-uv run python enhancerdesigner/inference.py \
+uv run python enhancerdesigner/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     task=saturation_mutagenesis \
@@ -94,37 +109,35 @@ Outputs per sequence: `saturation_mutagenesis_{i}.npy` (shape `(L_window, 4)`) a
 Multi-GPU parallelism is automatic when multiple CUDA devices are visible.
 Pin specific devices with `saturation_mutagenesis.devices=[cuda:0,cuda:1]`.
 
-### Variant effects (SAD)
+### Variant effect prediction (SAD)
 
 ```bash
 # From a GWAS Catalog TSV
-uv run python enhancerdesigner/inference.py \
+uv run python enhancerdesigner/variant_effects.py \
     model=enformer_pretrained \
-    task=variant_effects \
     variant_effects.gwas_file=/path/to/gwas.tsv \
     variant_effects.fasta_file=/path/to/hg38.fa
 
 # From a VCF/BCF
-uv run python enhancerdesigner/inference.py \
+uv run python enhancerdesigner/variant_effects.py \
     model=enformer_pretrained \
-    task=variant_effects \
     variant_effects.vcf_file=/path/to/variants.vcf \
     variant_effects.fasta_file=/path/to/hg38.fa
 ```
 
-### Genomic region visualization
+### Interpretation: Genomic region visualization
 
 ```bash
-uv run python enhancerdesigner/inference.py \
+uv run python enhancerdesigner/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/regions.tsv \
     task=genomic_region
 ```
 
-### Motif marginalization
+### Interpretation: Motif marginalization
 
 ```bash
-uv run python enhancerdesigner/inference.py \
+uv run python enhancerdesigner/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     task=marginalization
