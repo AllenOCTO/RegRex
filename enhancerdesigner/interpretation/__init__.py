@@ -43,7 +43,7 @@ from enhancerdesigner.interpretation.tangermeme import (
     EnformerWrapper,
     analyze_seqlets,
     deep_lift_shap,
-    load_model_from_checkpoint,
+    load_model_for_tangermeme,
     marginalize,
 )
 from enhancerdesigner.interpretation.target_utils import (
@@ -65,7 +65,7 @@ __all__ = [
     "marginalize",
     "analyze_seqlets",
     "EnformerWrapper",
-    "load_model_from_checkpoint",
+    "load_model_for_tangermeme",
     # Shared utilities
     "extract_layer_embeddings",
     "load_target_metadata",
