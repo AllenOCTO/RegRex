@@ -17,6 +17,13 @@ Usage examples::
         task=embeddings \\
         embeddings.layer=model.transformer \\
         embeddings.umap.color_by=[class,primary_tcp]
+
+    # Embeddings from a FASTA file
+    uv run python enhancerdesigner/inference.py \\
+        model=enformer_pretrained \\
+        data=inference/fasta \\
+        data.file_path=my_sequences.fa \\
+        task=embeddings
 """
 
 from pathlib import Path
