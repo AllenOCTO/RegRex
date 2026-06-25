@@ -26,7 +26,7 @@
 #
 # It also covers target metadata utilities (`load_target_metadata`,
 # `get_target_info`, `search_targets`, `print_target_summary`) and how to load
-# a finetuned Enformer checkpoint via `load_model_from_checkpoint`.
+# a finetuned Enformer checkpoint via `load_model_for_tangermeme`.
 #
 # All gradient methods return scores of shape `(B, C, L, 4)` —
 # batch × targets × length × bases.
@@ -243,7 +243,7 @@ methods = [
 for ax, (name, scores) in zip(axes, methods, strict=True):
     crop = scores[crop_start:crop_end]
     seq_crop = seq_int_np[0, crop_start:crop_end]
-    plot_contribution_scores(crop, seq_crop, style="bar", ax=ax)
+    plot_contribution_scores(crop, seq_crop, style="logo", ax=ax)
     ax.set_title(name)
 
 axes[-1].set_xlabel("Position (bp)")

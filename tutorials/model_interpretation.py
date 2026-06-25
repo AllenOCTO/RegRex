@@ -396,7 +396,7 @@ for idx in sorted(adata.obs.example_idx.unique()):
 # `deep_lift_shap` compares model predictions against dinucleotide-shuffled
 # background sequences and is generally more accurate than plain saliency for
 # highlighting functionally important nucleotides.  It requires the model's
-# gradient checkpointing to be disabled — `load_model_from_checkpoint` from
+# gradient checkpointing to be disabled — `load_model_for_tangermeme` from
 # `enhancerdesigner.interpretation` handles this automatically for Enformer
 # checkpoints.
 #

@@ -235,11 +235,11 @@ Attribution analysis assigns importance scores to each nucleotide in a sequence,
 ### Example usage
 
 ```python
-from enhancerdesigner.interpretation import deep_lift_shap, EnformerWrapper, load_model_from_checkpoint
+from enhancerdesigner.interpretation import deep_lift_shap, EnformerWrapper, load_model_for_tangermeme
 from enhancerdesigner.utils.sequence_encoding import seq_to_one_hot_torch
 
 # Load model
-model = load_model_from_checkpoint('model.ckpt', model_config)
+model = load_model_for_tangermeme('model.ckpt', model_config)
 wrapped_model = EnformerWrapper(model, wrapper_config)
 
 # Prepare sequence (batch, 4, length)
@@ -891,12 +891,12 @@ attributions = deep_lift_shap(wrapped_model, X, target=0)
 
 ### Loading from checkpoint
 
-Use `load_model_from_checkpoint` to load and wrap a model in one step:
+Use `load_model_for_tangermeme` to load and wrap a model in one step:
 
 ```python
-from enhancerdesigner.interpretation import load_model_from_checkpoint
+from enhancerdesigner.interpretation import load_model_for_tangermeme
 
-model = load_model_from_checkpoint(
+model = load_model_for_tangermeme(
     checkpoint_path="model.ckpt",
     model_config=cfg.model,
     device="cuda"
