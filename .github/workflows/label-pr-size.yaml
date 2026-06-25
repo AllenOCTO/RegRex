@@ -1,16 +1,20 @@
 name: Label PRs based on size
 
-on: [pull_request]
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  pull-requests: write
+  contents: read
 
 jobs:
   add_pr_size_label:
-    runs-on: [docker]
+    runs-on: ubuntu-latest
     name: Check PR size
-    container:
-      image: ubuntu:22.04
 
     steps:
-      - name: Label and comment PR
+      - name: Label PR based on size
         uses: boschresearch/pr-size-labeler@v5
         # Uncomment these lines if you want to use your own custom configuration
         # with:
