@@ -27,6 +27,9 @@ cd enhancer-designer
 uv sync
 ```
 
+!!! tip "Prefer a container?"
+    A general-purpose GPU Docker image is provided at the project root — see [Docker](../infrastructure/docker.md).
+
 ## Dependency groups
 
 Dependencies are organized into groups so you only install what you need:
