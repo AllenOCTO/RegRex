@@ -95,7 +95,9 @@ def run_marginalization_analysis(
                 "Only A, C, G, T, and N (wildcard) are allowed."
             )
 
-    # Convert to channels-first one-hot (batch, 4, length) for tangermeme.
+    # Convert to channels-first one-hot (B, 4, L) for tangermeme.
+    # The project's internal format is channels-last (B, L, 4) — seq_data.one_hot
+    # returns that shape. tangermeme expects channels-first, so we permute here.
     # Our convention encodes padding as [0.25, 0.25, 0.25, 0.25] and N as
     # [0, 0, 0, 0].  tangermeme's substitute() requires strictly one-hot
     # with no unknown characters (every position must sum to exactly 1).
