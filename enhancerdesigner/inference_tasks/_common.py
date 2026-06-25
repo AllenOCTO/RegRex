@@ -57,30 +57,6 @@ def resolve_target_track(
     return names.index(target_track)
 
 
-def resolve_species_targets(
-    model_target_names: list[str] | dict[str, list[str]],
-    species: str | None,
-) -> list[str]:
-    """Get the list of target names for the given species.
-
-    Args:
-        model_target_names: Model's target_names attribute.
-        species: Species key or None for single-species models.
-
-    Returns:
-        List of target name strings.
-    """
-    if isinstance(model_target_names, dict):
-        sp = species or "human"
-        if sp not in model_target_names:
-            available = list(model_target_names.keys())
-            msg = f"Species '{sp}' not in model target_names. Available: {available}"
-            logger.error(msg)
-            raise ValueError(msg)
-        return model_target_names[sp]
-    return list(model_target_names)
-
-
 def resolve_target_name(
     target_idx: int,
     target_names: list[str] | dict[str, list[str]] | None,
