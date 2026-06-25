@@ -190,7 +190,9 @@ Apply to your own diff before requesting review, and when reviewing others' (hum
 * **Disjointedness** — is the new code wired into existing structure, or bolted on as an isolated fragment?
 * **Scope** — appropriately sized, or should it be split? Are deferred items flagged?
 
-> Keep this aligned with [.github/copilot-instructions.md](.github/copilot-instructions.md) — its review-focused condensation of the scope/reuse/review guidance. The two need not be identical (Copilot's PR review reads only the first ~4k characters of that file); update both when the guidance changes.
+These checks are the PR checklist in [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md) — fill it out, request a Copilot review, and disclose any AI/agent tools used. They are also enforced in automated review via [.github/instructions/code-review.instructions.md](.github/instructions/code-review.instructions.md) (the itemized code-review checks) and condensed in [.github/copilot-instructions.md](.github/copilot-instructions.md).
+
+> Keep these four surfaces aligned when the guidance changes: this file, the PR template, `code-review.instructions.md`, and `copilot-instructions.md`. They need not be identical — Copilot's PR review reads only the first ~4k characters of `copilot-instructions.md`.
 
 ## Behavioral guidelines for agents
 
@@ -207,6 +209,7 @@ Apply to your own diff before requesting review, and when reviewing others' (hum
 * **Small changes.** Prefer small, focused modifications. Do not refactor code unrelated to the task at hand.
 * **Respect existing patterns.** Follow the conventions already present in the codebase rather than introducing new ones.
 * **Conventional Commits.** Format: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`. Subject under 72 chars, informative but not an essay. Add body only when the *why* isn't obvious from the diff.
+* **Disclose agent assistance.** When opening or updating a PR, note in the description which AI/agent tools were used (the PR template has a slot) so reviewers can calibrate scrutiny, and complete the scope/reuse/review checklist.
 
 ## Documentation policy
 
