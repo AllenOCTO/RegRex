@@ -9,6 +9,8 @@ device: cpu
 output_dir: eval_output
 cache_dir: cache/eval
 use_cache: true
+# Chunk size for Stage 1 torchmetrics updates; lower it to bound peak memory on big models.
+metric_batch_size: 64
 
 wandb:
   enabled: false

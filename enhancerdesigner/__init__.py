@@ -8,6 +8,6 @@ including sequence generation, optimization, and evaluation capabilities.
 __version__ = "0.2.0"
 
 # Import main submodules to make them accessible
-from . import generating, hub, models, training, utils
+from . import evaluation, generating, hub, models, training, utils
 
-__all__ = ["generating", "hub", "models", "training", "utils"]
+__all__ = ["evaluation", "generating", "hub", "models", "training", "utils"]

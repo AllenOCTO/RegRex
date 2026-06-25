@@ -198,6 +198,18 @@ class TestPearsonCorrPerSequencePerTarget:
         assert PearsonCorrPerSequencePerTarget.is_per_target is True
         assert PearsonCorrPerSequencePerTarget.log_key == "corr"
 
+    def test_legacy_alias_resolves_to_renamed_class(self):
+        """Checkpoints predating the #182 rename reference the old dotted path."""
+        from hydra.utils import get_class
+
+        from enhancerdesigner.training.metrics import PearsonCorrPerSamplePerTarget
+
+        assert PearsonCorrPerSamplePerTarget is PearsonCorrPerSequencePerTarget
+        assert (
+            get_class("enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget")
+            is PearsonCorrPerSequencePerTarget
+        )
+
 
 class TestPearsonCorrAcrossBatchPerTarget:
     """PearsonCorrAcrossBatchPerTarget — per-target val metric for scalar models."""
