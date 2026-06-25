@@ -477,23 +477,6 @@ wheels = [
 ]
 
 [[package]]
-name = "beaker-py"
-version = "2.6.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "google-crc32c" },
-    { name = "grpcio" },
-    { name = "packaging" },
-    { name = "protobuf" },
-    { name = "pyyaml" },
-    { name = "requests" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/d5/a7/c05496983328928cbdbae89bb01a7a17edb44940bd4dfe9782a9cb2975b7/beaker_py-2.6.0.tar.gz", hash = "sha256:a3a8f7f075f267029086c82d004943884f329f67134796c4571b67403b6cc5f5", size = 105561, upload-time = "2026-04-08T16:21:38.634Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/49/b9/58db23def4e0c67e4f9894b24454fa334d3933e81e76d697eaac014d4f08/beaker_py-2.6.0-py3-none-any.whl", hash = "sha256:5def4164d6e88933dbf71d8b21a7f9e12be20bfa033963d0e81390dd806db13d", size = 116925, upload-time = "2026-04-08T16:21:37.378Z" },
-]
-
-[[package]]
 name = "beautifulsoup4"
 version = "4.14.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1305,9 +1288,6 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
-beaker = [
-    { name = "beaker-py" },
-]
 crested = [
     { name = "crested" },
     { name = "tensorflow", extra = ["and-cuda"] },
@@ -1394,7 +1374,6 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-beaker = [{ name = "beaker-py", specifier = ">=2.6.0" }]
 crested = [
     { name = "crested", specifier = ">=1.6.1" },
     { name = "tensorflow", extras = ["and-cuda"], specifier = ">=2.20.0" },

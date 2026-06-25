@@ -15,7 +15,7 @@ For convenience, we provide detailed setup instructions for the OCTO Beaker infr
 
     ---
 
-    Run experiments on OCTO infrastructure with prebuilt Docker images and Beaker experiment configs.
+    Run experiments on OCTO infrastructure with prebuilt Docker images and programmatic Beaker submission.
 
     [:octicons-arrow-right-24: Beaker setup](beaker.md)
 
