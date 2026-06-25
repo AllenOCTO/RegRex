@@ -48,7 +48,6 @@ from enhancerdesigner.interpretation import (
     saliency_map,
     search_targets,
 )
-from enhancerdesigner.interpretation.tangermeme import load_model_from_checkpoint
 from enhancerdesigner.models.enformer import EnformerWrapper
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.visualize_contributions import plot_contribution_scores
@@ -280,14 +279,15 @@ for method_name, per_motif in results.items():
 # %% [markdown]
 # ## Loading a finetuned Enformer checkpoint
 #
-# `load_model_from_checkpoint` wraps a saved checkpoint in `EnformerWrapper`
+# `load_model_for_tangermeme` wraps a saved checkpoint in `EnformerWrapper`
 # and disables gradient checkpointing so that DeepLIFT/SHAP works correctly.
 # Replace the path and config with your own files:
 #
 # ```python
 # from omegaconf import OmegaConf
+# from enhancerdesigner.interpretation.tangermeme import load_model_for_tangermeme
 # model_cfg = OmegaConf.load("../conf/model/enformer_finetuned.yaml")
-# finetuned = load_model_from_checkpoint(
+# finetuned = load_model_for_tangermeme(
 #     checkpoint_path="/path/to/checkpoint.ckpt",
 #     model_config=model_cfg,
 #     device=DEVICE,
