@@ -55,122 +55,108 @@ We submit experiments programmatically with [`beaker-py`](https://github.com/all
 Because `beaker-py` is OCTO-only tooling, it is **not** a dependency of the package. Install it into your environment when you need it:
 
 ```bash
-uv pip install "beaker-py>=2.6.0"
-# or: pip install "beaker-py>=2.6.0"
+uv add "beaker-py>=2.6.0"
 ```
 
-Authenticate once by setting `BEAKER_TOKEN` in your environment (or running `beaker configure`). Then save the script below as `submit_experiment.py` and run it:
+Authenticate once by setting `beaker config set user_token YOUR_TOKEN` in your environment (or running `beaker account login`).
+
+#### Compose and submit, step by step
+
+The steps below build and submit a single generation task on the `ed-experiment` image (repo pre-cloned at `/work/enhancer-designer`). Run them in a Python shell or notebook so you can inspect the spec as you go, then submit.
+
+**1. Import the spec builders and the client:**
+
+```python
+from beaker import (
+    Beaker,
+    BeakerEnvVar,
+    BeakerExperimentSpec,
+    BeakerJobPriority,
+    BeakerTaskSpec,
+)
+```
+
+**2. Point at your workspace, budget, image, and clusters:**
+
+```python
+workspace = "ai1/nautilex-ed"
+budget = "ai1/nautilex"
+image = "kasia/ed-experiment"
+clusters = ["ai1/octo-nautilex-aws-h100", "ai1/octo-hub-aws-h200"]
+```
+
+**3. Wire up secrets** (must be pre-created in your Beaker workspace):
+
+To create a secret, run:
 
 ```bash
-python submit_experiment.py
+# save your WandB API key in a text file, then:
+beaker secret write <SECRET_NAME> --workspace <WORKSPACE_NAME> < wandb_key.txt
 ```
 
-The example builds a single generation task on the `ed-experiment` image, which has the repo pre-cloned at `/work/enhancer-designer`. To run a specific branch at runtime, edit the `git fetch ... && git checkout ... && uv sync` line in the setup script. To build sweeps, append more `BeakerTaskSpec`s to the experiment spec.
+```python
+wandb_secret = BeakerEnvVar(name="WANDB_API_KEY", secret="<SECRET_NAME>")
+```
 
-??? example "Full `submit_experiment.py`"
-    ```python
-    """Submit experiments to Beaker using beaker-py.
+**4. Write the setup script** that runs before your command. Uncomment the `git checkout` line to pin a specific branch at runtime:
 
-    This script demonstrates how to programmatically submit experiments to Beaker
-    instead of using YAML experiment configs. Adapt it to your own workflow.
+```python
+setup_script = """\
+cd /work/enhancer-designer
+export HYDRA_FULL_ERROR=1
+export HYDRA_OUTPUT_DIR=/output
 
-    Requirements:
-        uv pip install "beaker-py>=2.6.0"
+# Optionally update to a specific branch:
+# git fetch origin && git checkout -B my-branch origin/my-branch && uv sync
 
-    Authentication:
-        Set BEAKER_TOKEN in your environment, or run `beaker configure` once.
+echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
+echo "Commit: $(git rev-parse --short HEAD)"
 
-    Usage:
-        python submit_experiment.py
-    """
+uv run wandb login --relogin ${WANDB_API_KEY}
+"""
+```
 
-    from beaker import (
-        Beaker,
-        BeakerEnvVar,
-        BeakerExperimentSpec,
-        BeakerJobPriority,
-        BeakerTaskSpec,
+**5. Build a task spec** — the unit of work that runs on one set of resources:
+
+```python
+command = (
+    "uv run python enhancerdesigner/generate.py "
+    "model=enformer_pretrained "
+    "name=example_generation_run "
+    "logger.project=nautilex"
+)
+
+task = BeakerTaskSpec.new(
+    name="example_generation",
+    beaker_image=image,
+    cluster=clusters,
+    priority=BeakerJobPriority.normal,
+    command=["bash", "-c"],
+    arguments=[setup_script + command],
+    env_vars=[wandb_secret],
+    resources={"gpuCount": 1},
+    result_path="/output",
+    preemptible=False,
+)
+```
+
+!!! tip "Sweeps"
+    For a sweep, build one `BeakerTaskSpec` per configuration (e.g. loop over seeds or hyperparameters, varying `name` and `command`) and collect them into a list — all tasks passed to one experiment spec are submitted together.
+
+**6. Assemble the experiment spec and submit it:**
+
+```python
+with Beaker.from_env(default_workspace=workspace) as beaker:
+    spec = BeakerExperimentSpec(
+        description="example-generation",
+        tasks=[task],
+        budget=budget,
     )
+    experiment = beaker.experiment.create(spec=spec)
+    print(f"Submitted: {experiment}")
+```
 
-    # ── Configuration ────────────────────────────────────────────────────────────
-
-    # Adjust these to your workspace and cluster setup
-    WORKSPACE = "ai1/nautilex-ed"
-    BUDGET = "ai1/nautilex"
-    IMAGE = "kasia/ed-experiment"
-    CLUSTERS = ["ai1/octo-nautilex-aws-h100", "ai1/octo-hub-aws-h200"]
-
-    # Secrets (must be pre-created in your Beaker workspace)
-    WANDB_SECRET = BeakerEnvVar(name="WANDB_API_KEY", secret="KASIA_WANDB")
-
-    # ── Setup script that runs before the experiment command ─────────────────────
-
-    SETUP_SCRIPT = """\
-    cd /work/enhancer-designer
-    export HYDRA_FULL_ERROR=1
-    export HYDRA_OUTPUT_DIR=/output
-
-    # Optionally update to a specific branch:
-    # git fetch origin && git checkout -B my-branch origin/my-branch && uv sync
-
-    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-    echo "Commit: $(git rev-parse --short HEAD)"
-
-    uv run wandb login --relogin ${WANDB_API_KEY}
-    """
-
-    # ── Experiment definitions ───────────────────────────────────────────────────
-
-
-    def make_generation_task(
-        name: str,
-        command: str,
-        gpu_count: int = 1,
-        preemptible: bool = False,
-    ) -> BeakerTaskSpec:
-        """Create a Beaker task spec for a generation experiment."""
-        return BeakerTaskSpec.new(
-            name=name,
-            beaker_image=IMAGE,
-            cluster=CLUSTERS,
-            priority=BeakerJobPriority.normal,
-            command=["bash", "-c"],
-            arguments=[SETUP_SCRIPT + command],
-            env_vars=[WANDB_SECRET],
-            resources={"gpuCount": gpu_count},
-            result_path="/output",
-            preemptible=preemptible,
-        )
-
-
-    def submit_experiment(name: str, tasks: list[BeakerTaskSpec]) -> str:
-        """Submit an experiment to Beaker and return its ID."""
-        with Beaker.from_env(default_workspace=WORKSPACE) as beaker:
-            spec = BeakerExperimentSpec(
-                description=name,
-                tasks=tasks,
-                budget=BUDGET,
-            )
-            experiment = beaker.experiment.create(spec=spec)
-            return str(experiment)
-
-
-    # ── Example: single generation run ──────────────────────────────────────────
-
-    if __name__ == "__main__":
-        task = make_generation_task(
-            name="example_generation",
-            command=(
-                "uv run python enhancerdesigner/generate.py "
-                "model=enformer_pretrained "
-                "name=example_generation_run "
-                "logger.project=nautilex"
-            ),
-        )
-
-        experiment_id = submit_experiment("example-generation", [task])
-        print(f"Submitted: {experiment_id}")
-    ```
+Once you have a spec you are happy with, collect these steps into a `submit_experiment.py` so you can re-run it with `python submit_experiment.py`. A ready-to-run reference script will be added here later.
 
 ### Environment setup differences
 
@@ -290,9 +276,4 @@ beaker image create --name ed-experiment ed-experiment:cuda12.8-dev-ubuntu22.04-
 
 ## Verifying your setup
 
-Save the `submit_experiment.py` script from [Running experiments](#running-experiments) (be sure to change the image to your own) and submit it. Check that it runs successfully with GPU support:
-
-```bash
-uv pip install "beaker-py>=2.6.0"  # if not already installed
-python submit_experiment.py
-```
+Walk through [Compose and submit, step by step](#compose-and-submit-step-by-step) with the image set to your own and submit the example task. Check that it runs successfully with GPU support — the task should reach the `running` state on your cluster and stream logs in the Beaker UI.
