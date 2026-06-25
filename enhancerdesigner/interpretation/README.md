@@ -88,7 +88,7 @@ uv run python scripts/interpret_model.py \
 
 | Feature | `inference.py` | `scripts/interpret_model.py` |
 |---------|---------------|------------------------------|
-| Input format | TSV/CSV sequences | FASTA or Hydra config |
+| Input format | TSV/CSV sequences, FASTA files | FASTA or Hydra config |
 | Attribution backends | Gradient + Tangermeme | Tangermeme only |
 | Seqlets discovery | ✓ | ✓ |
 | Motif marginalization | ✗ | ✓ |
@@ -116,12 +116,12 @@ The inference system supports multiple data sources and tasks:
                               │
               ┌───────────────┼───────────────┐
               ▼               ▼               ▼
-        ┌──────────┐    ┌──────────┐    ┌──────────┐
-        │ Tabular  │    │   Zarr   │    │Synthetic │
-        │CSV/TSV   │    │ Genomic  │    │Generated │
-        └──────────┘    └──────────┘    └──────────┘
+        ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐
+        │ Tabular  │    │   Zarr   │    │Synthetic │    │  FASTA   │
+        │CSV/TSV   │    │ Genomic  │    │Generated │    │  file    │
+        └──────────┘    └──────────┘    └──────────┘    └──────────┘
               │               │               │
-              └───────────────┴───────────────┘
+              └───────────────┴───────────────┴───────────────┘
                               │
                     Sequences (N, L) int64
                               │
@@ -189,6 +189,12 @@ uv run python enhancerdesigner/inference.py \
   data=inference/zarr \
   data.zarr_root=/path/to/dataset.zarr \
   data.test_chroms=[chr1,chr3] \
+  task=embeddings
+
+# Load from a FASTA file
+uv run python enhancerdesigner/inference.py \
+  data=inference/fasta \
+  data.file_path=sequences.fa \
   task=embeddings
 ```
 

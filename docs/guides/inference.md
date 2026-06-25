@@ -55,9 +55,17 @@ multi-genome / metadata patterns.
 ### Inference: Embeddings
 
 ```bash
+# From a TSV/CSV file
 uv run python enhancerdesigner/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
+    task=embeddings
+
+# From a FASTA file
+uv run python enhancerdesigner/inference.py \
+    model=enformer_pretrained \
+    data=inference/fasta \
+    data.file_path=/path/to/sequences.fa \
     task=embeddings
 ```
 
