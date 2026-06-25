@@ -9,7 +9,7 @@ Scientific goals include:
 * Documenting cis-regulatory elements specific to different cell types and conditions
 * Designing synthetic enhancers that have cell type specific activity
 * General framework for interpreting s2f models, focusing on sequence features that drive predictions
-* Multiple model architectures: CNNs, transformer-based models (Enformer, Borzoi, etc.), and generative models (Ledidi, Diffusion, etc.)
+* Multiple model architectures: CNNs (DilatedCNN), transformer-based models (Enformer, Borzoi, AlphaGenome), and generative models (Ledidi, Diffusion, etc.)
 
 ## Key technical goals
 
@@ -29,7 +29,7 @@ Scientific goals include:
 * MkDocs (Material theme) for documentation
 * pre-commit for CI hooks (ruff, trailing whitespace, YAML, markdown, nb-clean)
 
-Key ML dependencies: `enformer-pytorch`, `borzoi-pytorch`, `ledidi`, `tangermeme`, `alphagenome`, `tfmindi`
+Key ML dependencies: `enformer-pytorch`, `borzoi-pytorch`, `alphagenome-pytorch`, `ledidi`, `tangermeme`, `alphagenome`, `tfmindi`
 
 ## Directory structure
 
@@ -42,6 +42,7 @@ enhancerdesigner/
   training/         # Callbacks, schedulers, metrics, batch utilities
   interpretation/   # Feature attribution methods, in silico mutagenesis, etc.
   generating/       # Sequence generation and optimization code (Ledidi, etc.)
+  evaluation/       # Model benchmarking: manifest-driven eval, metrics, predictors, reporting
   losses/           # Loss functions (Poisson, etc.)
   hub/              # Model hub integration (HuggingFace, model cards)
   utils/            # Logger, sequence encoding, versioning, visualization
@@ -56,6 +57,11 @@ conf/               # Experiment configs (YAML, Hydra-structured)
   trainer/          # Trainer configs
   callbacks/        # Callback configs
   generator/        # Generation configs (Ledidi parameters)
+  eval/             # Evaluation configs (manifests, metric selection)
+  metrics/          # Metric-set configs (per-model metric definitions)
+  preprocess/       # Data preprocessing configs
+  logger/           # Logger configs (W&B, etc.)
+  hydra/            # Hydra runtime configs (run/sweep output dirs)
 tests/              # Mirrors enhancerdesigner/ structure; pytest with fixtures
 scripts/            # Utility scripts (zarr config generation, checkpoint inspection, etc.)
 data/               # Helper target files, enformer target metadata
@@ -148,9 +154,10 @@ uv run ruff format .                       # format only
 
 # Training and inference
 uv run python enhancerdesigner/train.py    # defaults to conf/config_train.yaml
-uv run python enhancerdesigner/generate.py # defaults to conf/config_generate.yaml
-uv run python enhancerdesigner/finetune.py # defaults to conf/config_finetune.yaml
-uv run python enhancerdesigner/inference.py # defaults to conf/config_inference.yaml
+uv run python enhancerdesigner/train.py --config-name config_finetune  # fine-tune (also config_finetune_borzoi, _alphagenome, _dilated_cnn)
+uv run python enhancerdesigner/evaluate.py # benchmarking; defaults to conf/config_evaluate.yaml
+uv run python enhancerdesigner/inference.py # embeddings/predictions; defaults to conf/config_inference.yaml
+uv run python enhancerdesigner/generate.py # sequence generation (Ledidi); defaults to conf/config_generate.yaml
 
 # Hydra overrides:
 #   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5

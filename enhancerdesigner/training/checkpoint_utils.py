@@ -1,6 +1,7 @@
 """Utilities for checkpoint auto-resume and W&B run continuity.
 
-These helpers are shared by ``train.py`` and ``finetune.py``.  They use the
+These helpers are shared by training and fine-tuning runs (both via ``train.py``,
+fine-tuning with ``--config-name config_finetune``).  They use the
 Hydra output directory (stable per experiment name) to locate checkpoints and
 persist W&B run IDs so that restarts resume seamlessly.
 

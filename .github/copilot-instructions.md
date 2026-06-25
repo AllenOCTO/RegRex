@@ -127,11 +127,12 @@ Override on command line:
 uv run pytest                              # run tests, they should pass before pushing any code
 uv run python enhancerdesigner/train.py    # run training, defaults to conf/config_train.yaml
 uv run python enhancerdesigner/train.py model=dilated_cnn data=single_species_toy trainer.max_epochs=5
-uv run python enhancerdesigner/generate.py # run evaluation, defaults to conf/config_generate.yaml
+uv run python enhancerdesigner/generate.py # sequence generation (Ledidi), defaults to conf/config_generate.yaml
 uv run python enhancerdesigner/train.py --config-name config_finetune     # run fine-tuning (Enformer)
 uv run python enhancerdesigner/train.py --config-name config_finetune_borzoi  # run fine-tuning (Borzoi)
 uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenome  # run fine-tuning (AlphaGenome)
-uv run python enhancerdesigner/interpret.py # run interpretation methods, defaults to conf/config_interpret.yaml
+uv run python enhancerdesigner/evaluate.py # model benchmarking, defaults to conf/config_evaluate.yaml
+uv run python enhancerdesigner/inference.py # embeddings/predictions, defaults to conf/config_inference.yaml
 # Hydra overrides can be appended to any command above, e.g.:
 #   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
 ```
