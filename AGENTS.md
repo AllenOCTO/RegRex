@@ -161,6 +161,30 @@ ENABLE_GIT_COMMITTERS=false uv run mkdocs build   # build docs locally
 ENABLE_GIT_COMMITTERS=false uv run mkdocs serve   # serve docs locally
 ```
 
+## Scope and design
+
+* **Assess scope before non-trivial work.** Name what the change touches. If it spans unrelated concerns — data *and* loss *and* model — split it: these layers are reviewed independently and usually belong in separate PRs.
+* **Design before build for large or cross-cutting changes.** For new interfaces, architecture changes, or anything touching many modules, write a short design note (problem, proposed approach, alternatives) and get alignment *before* implementing. Flag it `needs-design` and open an issue or draft PR to discuss — see [CONTRIBUTING.md](CONTRIBUTING.md).
+* **Right-size PRs.** Prefer small, focused, independently-reviewable changes. State the scope up front in the PR description and flag anything deferred. If you spot adjacent work, open an issue — do not fold it in.
+
+## Reuse over reinvention
+
+* **Search before writing.** Look for an existing model, loss, metric, data util, or helper that already does the job; extend or parameterize it instead of reimplementing.
+* **Wire into existing structure.** New code connects to established patterns — `BaseModel`, the model registry (`model_zoo.yaml`), Hydra config composition, the project logger. Leave behind no disconnected duplicates or one-off fragments.
+* **Config variant, not new class.** If a variant differs only in configuration, add a config preset — do not add a new class (e.g. CRESTED-style models are `DilatedCNN` presets, not a separate model).
+* **Prefer vetted library implementations** over hand-rolled versions for standard tasks (metrics, validation, config parsing). Add a dependency only when it earns its place; state why in one line.
+
+## Review checklist
+
+Apply to your own diff before requesting review, and when reviewing others' (human, Copilot, or agent):
+
+* **Quality** — follows the conventions in this file; clear, tested, no leftover debug code.
+* **Duplication** — does this reimplement an existing model, loss, metric, or helper? Reuse or extend instead.
+* **Disjointedness** — is the new code wired into existing structure, or bolted on as an isolated fragment?
+* **Scope** — appropriately sized, or should it be split? Are deferred items flagged?
+
+> Keep this aligned with [.github/copilot-instructions.md](.github/copilot-instructions.md) — its review-focused condensation of the scope/reuse/review guidance. The two need not be identical (Copilot's PR review reads only the first ~4k characters of that file); update both when the guidance changes.
+
 ## Behavioral guidelines for agents
 
 * **Correctness over cleverness.** Explicit over implicit. Fail loudly over silent fallbacks.
