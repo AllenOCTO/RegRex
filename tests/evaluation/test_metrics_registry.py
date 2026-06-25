@@ -172,7 +172,7 @@ class TestNumpyMetrics:
 
     def test_compute_numpy_metric_interface(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
         preds, targets = collapsed_data
-        spec = METRIC_REGISTRY["spearman_per_target"]
+        spec = METRIC_REGISTRY["r2"]
         result = compute_numpy_metric(spec, preds, targets)
         assert isinstance(result, np.ndarray)
         assert result.shape == (5,)

@@ -56,7 +56,7 @@ class TestComputeMetricsForBundle:
             assert np.isfinite(r["mean"])
 
     def test_numpy_metrics_produce_results(self, bundle: PredBundle) -> None:
-        results = _compute_metrics_for_bundle(bundle, ["spearman_per_target", "r2"], torch.device("cpu"))
+        results = _compute_metrics_for_bundle(bundle, ["log_mse", "r2"], torch.device("cpu"))
         assert len(results) == 2
         for r in results:
             assert np.isfinite(r["mean"])

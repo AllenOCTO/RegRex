@@ -1,10 +1,15 @@
-"""PyTorch implementation of dilated CNN architecture for peak regression.
+"""PyTorch implementation of a dilated CNN architecture for peak regression.
 
-Note on Keras weight porting
-----------------------------
-The original Keras implementation uses ``kernel_regularizer=l2(1e-5)`` on Conv1D layers.
-The PyTorch equivalent is ``weight_decay`` in the optimizer.
-To match Keras exactly, set ``optimizer.weight_decay: 1e-5`` in ``conf/optimizer/*.yaml``.
+This is a PyTorch implementation of CREsted dilatedCNN model (Kempynck et al.,
+CREsted, Zenodo 2024, doi:10.5281/zenodo.13320756).
+The ``conf/model/crested.yaml`` preset configures this generic model with the
+hyperparameters described for CREsted's ``dilated_cnn`` zoo architecture.
+
+Note on regularization
+----------------------
+The published architecture applies an L2 kernel regularizer (``1e-5``) on its
+convolutional layers. The PyTorch equivalent is ``weight_decay`` in the
+optimizer: set ``optimizer.weight_decay: 1e-5`` in ``conf/optimizer/*.yaml``.
 """
 
 from pathlib import Path
@@ -73,6 +78,12 @@ class DilatedCNN(BaseModel):
         Hydra config for output activation.
     dense_bias
         Whether to add bias to the output linear layer.
+    weight_init
+        Weight initialization scheme for conv/linear kernels. ``None`` (default)
+        keeps PyTorch defaults; ``"he_normal"`` applies ``kaiming_normal_``
+        (fan-in, ReLU gain) with zeroed biases — the PyTorch equivalent of the
+        Keras ``he_normal`` initializer named in CREsted's published
+        ``dilated_cnn`` description.
     """
 
     def __init__(
@@ -96,6 +107,7 @@ class DilatedCNN(BaseModel):
         dropout: dict | DictConfig | None,
         output_activation: dict | DictConfig | None,
         dense_bias: bool,
+        weight_init: str | None = None,
     ):
         super().__init__()
 
@@ -175,6 +187,27 @@ class DilatedCNN(BaseModel):
         self.gap = nn.AdaptiveAvgPool1d(1)
         self.output_linear = nn.Linear(num_filters, num_classes, bias=dense_bias)
         self.output_activation = hydra.utils.instantiate(output_activation) if output_activation is not None else None
+
+        self._apply_weight_init(weight_init)
+
+    def _apply_weight_init(self, weight_init: str | None) -> None:
+        """Initialize conv/linear kernels according to ``weight_init``.
+
+        ``None`` leaves PyTorch defaults untouched. ``"he_normal"`` applies
+        ``kaiming_normal_`` (fan-in, ReLU gain) and zeroes biases, matching
+        Keras ``he_normal``.
+        """
+        if weight_init is None:
+            return
+        if weight_init != "he_normal":
+            msg = f'Unsupported weight_init "{weight_init}". Supported: None, "he_normal".'
+            logger.error(msg)
+            raise ValueError(msg)
+        for module in self.modules():
+            if isinstance(module, nn.Conv1d | nn.Linear):
+                nn.init.kaiming_normal_(module.weight, mode="fan_in", nonlinearity="relu")
+                if module.bias is not None:
+                    nn.init.zeros_(module.bias)
 
     # ------------------------------------------------------------------
     # BaseModel interface
