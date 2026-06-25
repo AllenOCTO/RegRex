@@ -118,6 +118,7 @@ nav:
           - Multi-Species: guides/data-preparation/multi-species.md
   - Infrastructure:
       - infrastructure/index.md
+      - Docker: infrastructure/docker.md
       - Beaker: infrastructure/beaker.md
       - CodeOcean: infrastructure/code-ocean.md
   - Contributing:
