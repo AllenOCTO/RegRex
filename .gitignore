@@ -110,3 +110,9 @@ generated_sequences/
 .cache/
 .mypy_cache/
 .ruff_cache/
+cache/
+
+# Evaluation outputs
+eval_output/
+
+multi-species-comparison/*
