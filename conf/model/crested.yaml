@@ -1,6 +1,8 @@
-# CRESted dilated_cnn (ChromBPNet-like peak regression), reimplemented in PyTorch.
-# A locked preset of the generic DilatedCNN whose values reproduce
-# crested.tl.zoo.dilated_cnn exactly (architecture + he_normal init).
+# CREsted-style dilated_cnn (ChromBPNet-like peak regression).
+# A preset of the generic DilatedCNN whose hyperparameters follow the published
+# CREsted dilated_cnn architecture description (Kempynck et al., Zenodo 2024,
+# doi:10.5281/zenodo.13320756). Intended to approximate that architecture
+# (incl. he_normal init) for apples-to-apples comparison.
 _target_: enhancerdesigner.models.dilated_cnn.create_dilated_cnn
 
 # target_names: null means injected at runtime from the data module.
@@ -54,8 +56,9 @@ output_activation:
 
 dense_bias: true
 
-# Keras he_normal kernel init (matches crested.tl.zoo.dilated_cnn).
+# PyTorch equivalent of the Keras he_normal kernel init named in the published
+# CREsted dilated_cnn description.
 weight_init: he_normal
 
-# CRESted applies l2(1e-5) on conv/dense kernels. The PyTorch equivalent is
-# weight_decay in the optimizer: set optimizer.weight_decay: 1e-5 to match.
+# The published architecture applies l2(1e-5) on conv/dense kernels. The PyTorch
+# equivalent is weight_decay in the optimizer: set optimizer.weight_decay: 1e-5.

@@ -1,10 +1,15 @@
-"""PyTorch implementation of dilated CNN architecture for peak regression.
+"""PyTorch implementation of a dilated CNN architecture for peak regression.
 
-Note on Keras weight porting
-----------------------------
-The original Keras implementation uses ``kernel_regularizer=l2(1e-5)`` on Conv1D layers.
-The PyTorch equivalent is ``weight_decay`` in the optimizer.
-To match Keras exactly, set ``optimizer.weight_decay: 1e-5`` in ``conf/optimizer/*.yaml``.
+This is a PyTorch implementation of CREsted dilatedCNN model (Kempynck et al.,
+CREsted, Zenodo 2024, doi:10.5281/zenodo.13320756).
+The ``conf/model/crested.yaml`` preset configures this generic model with the
+hyperparameters described for CREsted's ``dilated_cnn`` zoo architecture.
+
+Note on regularization
+----------------------
+The published architecture applies an L2 kernel regularizer (``1e-5``) on its
+convolutional layers. The PyTorch equivalent is ``weight_decay`` in the
+optimizer: set ``optimizer.weight_decay: 1e-5`` in ``conf/optimizer/*.yaml``.
 """
 
 from pathlib import Path
@@ -76,8 +81,9 @@ class DilatedCNN(BaseModel):
     weight_init
         Weight initialization scheme for conv/linear kernels. ``None`` (default)
         keeps PyTorch defaults; ``"he_normal"`` applies ``kaiming_normal_``
-        (fan-in, ReLU gain) with zeroed biases, matching Keras ``he_normal``
-        (used by CRESted's ``dilated_cnn``).
+        (fan-in, ReLU gain) with zeroed biases — the PyTorch equivalent of the
+        Keras ``he_normal`` initializer named in CREsted's published
+        ``dilated_cnn`` description.
     """
 
     def __init__(
