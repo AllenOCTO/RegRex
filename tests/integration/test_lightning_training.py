@@ -11,16 +11,16 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from enhancerdesigner.data.lightning_datamodule import EnformerDataModule
+from enhancerdesigner.data.lightning_datamodule import ZarrDataModule
 from enhancerdesigner.models.lightning_module import BaseLightningModule
 
 LEARNING_RATE = 1e-4
 
 # Minimal metrics configs
-_ENFORMER_TRAIN_METRICS = [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"}]
+_ENFORMER_TRAIN_METRICS = [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget"}]
 _ENFORMER_VAL_METRICS = [
     {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
-    {"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"},
+    {"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget"},
 ]
 
 
@@ -190,7 +190,7 @@ class TestSingleSpeciesIntegration:
         zarr_root = temp_paths
 
         # Create datamodule
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config={
                 "method": "chromosome",
@@ -246,7 +246,7 @@ class TestSingleSpeciesIntegration:
     def test_training_with_validation(self, temp_paths):
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config={
                 "method": "chromosome",
@@ -299,7 +299,7 @@ class TestSingleSpeciesIntegration:
     def test_training_updates_parameters(self, temp_paths):
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config={
                 "method": "chromosome",
@@ -362,7 +362,7 @@ class TestSingleSpeciesIntegration:
     def test_checkpoint_saving(self, temp_paths):
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config={
                 "method": "chromosome",
@@ -428,7 +428,7 @@ class TestMultiSpeciesIntegration:
     def test_complete_training_loop(self, temp_paths):
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config={
                 "method": "chromosome",
@@ -478,7 +478,7 @@ class TestMultiSpeciesIntegration:
     def test_multi_species_validation(self, temp_paths):
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config={
                 "method": "chromosome",
@@ -530,7 +530,7 @@ class TestIntegrationEdgeCases:
     def test_small_batch_size(self, temp_paths):
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config={
                 "method": "chromosome",
@@ -580,7 +580,7 @@ class TestIntegrationEdgeCases:
     def test_fast_dev_run(self, temp_paths):
         zarr_root = temp_paths
 
-        datamodule = EnformerDataModule(
+        datamodule = ZarrDataModule(
             zarr_root=zarr_root,
             split_config={
                 "method": "chromosome",

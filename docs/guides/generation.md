@@ -52,21 +52,33 @@ uv run python enhancerdesigner/generate.py \
 
 ### Multi-model
 
-Use a generator config that defines `generator.models` (for example `ledidi_brain_multi-model`).
-In this mode, top-level `model=...` is ignored.
+Multi-model generation uses multiple oracle models simultaneously. An included example
+uses two DilatedCNN models (human and macaque Basal Ganglia) from HuggingFace Hub:
 
 ```bash
 uv run python enhancerdesigner/generate.py \
-    generator=ledidi_brain_multi-model \
-    data=generate/fasta \
-    data.file_path=/path/to/sequence.fa \
-    '++generator.models.0.checkpoint_path=/path/to/model_a.ckpt' \
-    '++generator.models.1.checkpoint_path=/path/to/model_b.ckpt' \
-    loss@generator.ledidi_params.output_loss=mse \
+    generator=ledidi_multi_model_example \
+    loss@generator.ledidi_params.input_loss=l1 \
+    loss@generator.ledidi_params.output_loss=poisson \
     name=multi_model_generation
 ```
 
-For per-model targets, edit `generator.target_configs` in the selected generator config.
+In this mode, top-level `model=...` is ignored — models are defined in the generator config
+under `models:`. See `conf/generator/ledidi_multi_model_example.yaml` for the full structure.
+
+To create your own multi-model config, define a `models` list and a matching `target_configs` list
+(one entry per model). Models can be loaded from HuggingFace Hub via `load_model`, or instantiated
+directly from architecture-specific classes. For custom configs, use `hydra.searchpath`:
+
+```bash
+uv run python enhancerdesigner/generate.py \
+    hydra.searchpath=[file:///path/to/my/configs] \
+    generator=my_multi_model_generator \
+    loss@generator.ledidi_params.output_loss=mse \
+    name=custom_multi_model
+```
+
+For single-model configs, see `conf/generator/ledidi_example.yaml`.
 
 ## Target tracks
 

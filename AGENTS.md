@@ -19,61 +19,164 @@ Scientific goals include:
 
 ## Stack
 
-* PyTorch + PyTorch Lightning
+* Python >=3.12
+* PyTorch (>=2.8) + PyTorch Lightning (>=2.5)
 * Hydra for config management
 * W&B for experiment tracking
-* pytest for testing
-* uv for environment management
-* ruff + pylint for linting
-* MkDocs for documentation
+* pytest for testing (with pytest-cov, pytest-xdist)
+* uv for environment and dependency management
+* ruff (v0.15) + pylint for linting; mypy for type checking
+* MkDocs (Material theme) for documentation
+* pre-commit for CI hooks (ruff, trailing whitespace, YAML, markdown, nb-clean)
+
+Key ML dependencies: `enformer-pytorch`, `borzoi-pytorch`, `ledidi`, `tangermeme`, `alphagenome`, `tfmindi`
 
 ## Directory structure
 
-```console
+```text
 enhancerdesigner/
-  models/           # Model architectures (Enformer)
-  data/             # Data loading, preprocessing, sequence providers
+  models/           # Model architectures (Enformer, Borzoi, DilatedCNN) and Lightning wrappers
+    base.py         # BaseModel ABC: defines forward(), forward_onehot(), predict_on_design()
+    model_zoo.py    # Registry/factory for loading pretrained models by name
+  data/             # Data loading, preprocessing, sequence providers, zarr datasets
   training/         # Callbacks, schedulers, metrics, batch utilities
   interpretation/   # Feature attribution methods, in silico mutagenesis, etc.
   generating/       # Sequence generation and optimization code (Ledidi, etc.)
-  utils/            # Logger, sequence encoding, versioning
-conf/               # Experiment configs (YAML, Hydra)
-tests/              # Mirrors enhancerdesigner/ structure
-scripts/            # Utility scripts (zarr config generation, checkpoint inspection, etc.) to be cleaned up in the future
+  losses/           # Loss functions (Poisson, etc.)
+  hub/              # Model hub integration (HuggingFace, model cards)
+  utils/            # Logger, sequence encoding, versioning, visualization
+    sequence_encoding.py  # Single source of truth for encoding constants
+    logger.py             # Project logger — always use setup_logger(__name__)
+conf/               # Experiment configs (YAML, Hydra-structured)
+  model/            # Model architecture configs
+  data/             # Dataset configs
+  loss/             # Loss configs
+  optimizer/        # Optimizer configs
+  scheduler/        # LR scheduler configs
+  trainer/          # Trainer configs
+  callbacks/        # Callback configs
+  generator/        # Generation configs (Ledidi parameters)
+tests/              # Mirrors enhancerdesigner/ structure; pytest with fixtures
+scripts/            # Utility scripts (zarr config generation, checkpoint inspection, etc.)
 data/               # Helper target files, enformer target metadata
-docs/               # MkDocs documentation site, currently a work in progress
-beaker/             # Beaker deployment configs and Docker image, to be moved to a separate repo in the future
-tutorials/          # jupyter notebooks showcasing how to use the codebase, they jupyter notebooks are created from
-                    # accompanying python scripts to allow for easier tracking of changes and version control.
+docs/               # MkDocs documentation site
+beaker/             # Beaker deployment configs and Docker image
+tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 ```
 
 ## Conventions specific to this project
 
-* Sequences are usually stored as integer-encoded tensors of shape (batch_size, sequence_length) with dtype torch.int32 or torch.int64. One-hot encoding is applied on the fly. The convention for using the encoding, Ns and padding is defined in `enhancerdesigner.utils.sequence_encoding` and should be followed across the codebase.
-* Model-specific input/output shapes (sequence length, bin count, number of tracks) are defined in each model's config and documented in its class docstring. Do not hardcode these values outside of configs.
-* All models must implement a common interface defined in `enhancerdesigner.models.base.BaseModel`.
+### Sequence encoding
+
+* Sequences are integer-encoded tensors of shape `(B, L)` with dtype int32/int64.
+* Encoding: A=0, C=1, G=2, T=3, N=4, padding=-1.
+* One-hot encoding is applied on the fly via `indices_to_onehot()`.
+* One-hot N = `[0, 0, 0, 0]`, one-hot padding = `[0.25, 0.25, 0.25, 0.25]`.
+* Always import constants from `enhancerdesigner.utils.sequence_encoding` — never hardcode these values.
+
+### Model interface
+
+* All models implement `enhancerdesigner.models.base.BaseModel`.
+* Two forward paths: `forward(x)` for integer input (training), `forward_onehot(x)` for differentiable one-hot input (design/optimization).
+* Output shape is always `(B, output_bins, num_tracks)`.
+* Required properties: `target_names`, `input_length`, `bin_size`, `output_bins`.
+
+### Configuration
+
 * Configs are the single source of truth for experiment parameters. No magic numbers in code.
-* Tutorials are written as percent-formatted python scripts that are converted to Jupyter notebooks. Code changes should be made in python scripts. Jupyter notebooks are for demonstration and should not be edited directly.
+* Model-specific input/output shapes (sequence length, bin count, number of tracks) are defined in each model's config and documented in its class docstring.
+* Hydra overrides on the command line; compose configs from `conf/` subdirectories.
+
+### Logging and tracking
+
+* Use the project logger (`from enhancerdesigner.utils.logger import setup_logger; logger = setup_logger(__name__)`), never `print`.
+* Before raising exceptions, call `logger.error(msg)` — this produces readable log output with the location of the error.
 * W&B metric keys use double underscores to separate groups: `train__loss`, `eval__corr__{track_name}`.
-* Use the project logger (`enhancerdesigner.utils.logger.setup_logger`), never `print`.
-* Every function addition or modification must include unit tests and documentation - both docstrings and, if relevant, updates to the docs site.
+
+### Testing
+
+* Every function addition or modification must include unit tests.
+* Tests should be concise — verify inputs/outputs, not internal mechanics. If a refactor doesn't change the API, tests shouldn't break.
+* Use synthetic data when possible. Avoid excessive mocking.
+* Bug fixes require a regression test that fails before the fix and passes after.
+* Use `torch.testing.assert_close()` for tensor comparisons.
+* Markers: `@pytest.mark.slow`, `@pytest.mark.integration`.
+
+### Documentation
+
+* Google-style docstrings for all public functions and classes. Keep them concise — one sentence summary, then Args/Returns only if non-obvious.
+* Comments should explain *why*, not *what*. Remove comments that restate the code.
+* Tutorials are written as percent-formatted Python scripts that are converted to Jupyter notebooks. Code changes should be made in Python scripts — never edit `.ipynb` directly.
+* API docs are auto-generated by mkdocstrings.
+
+### Code style
+
+* Formatting: ruff (line-length=120, target py310).
+* Lint rules: E, W, F, I (isort), B (bugbear), C4 (comprehensions), UP (pyupgrade).
+* `snake_case` for functions/variables, `PascalCase` for classes, `UPPER_SNAKE_CASE` for constants.
+* Type hints on public functions and non-trivial internal logic.
+* Default to pre-defined functions instead of hand-rolling code. For example, scipy implements pearson and spearman correlation, we don't need to reinvent the wheel.
+* **Function interfaces**: Pass what the function needs, not more. Don't pass a full config *and* values extracted from it — pick one. Prefer explicit parameters for testability; accept a config sub-object only when the function genuinely configures many things.
 
 ## Gotchas
 
-* Whenever handling of models in training or finetuning changes, we need to carefully think whether checkpoints are still compatible. We should version checkpoints and include model architecture info in the checkpoint metadata. It is acceptable to make breaking changes, especially when fixing bugs, but we should make a note of it in the release notes and update the checkpoint version accordingly.
-* Do not treat tests coverage failure as failures when running partial tests. If you are working on a specific module, run tests for that module only and ignore coverage failures for the rest of the codebase.
+* **Checkpoint compatibility**: Version checkpoints and include model architecture info in metadata. Breaking changes are acceptable (especially when fixing bugs — don't preserve broken behavior) but must be documented in release notes with migration instructions.
+* Do not treat test coverage failure as failures when running partial tests. If you are working on a specific module, run tests for that module only and ignore coverage failures for the rest of the codebase.
+* The `forward_onehot()` path must preserve gradients for design/optimization — never detach or use non-differentiable operations in that path.
+* `indices_to_onehot()` is the canonical one-hot conversion — do not reimplement or use alternative approaches.
+* Zarr datasets use async I/O — be careful with thread safety when writing custom data loaders.
+* **Backwards compatibility**: Flag it explicitly in PRs. If something was broken before, fixing it is more important than keeping backwards compat. If compatible by design, state that briefly.
+* **Graph-breaking ops in training/forward paths**: `.item()`, `.numpy()`, `.cpu()` in forward or training-step code silently breaks autograd or kills performance. Keep these to logging/callbacks only.
+* **Config backwards compat**: New config parameters must have defaults so existing YAML files continue to work without modification.
 
 ## How to run
 
 ```bash
-uv run pytest                              # run tests, they should pass before pushing any code
-uv run python enhancerdesigner/train.py    # run training, defaults to conf/config_train.yaml
-uv run python enhancerdesigner/generate.py # run evaluation, defaults to conf/config_generate.yaml
-uv run python enhancerdesigner/finetune.py # run fine-tuning, defaults to conf/config_finetune.yaml
-uv run python enhancerdesigner/interpret.py # run interpretation methods, defaults to conf/config_interpret.yaml
-# Hydra overrides can be appended to any command above, e.g.:
+# Environment setup
+uv sync                                    # install all dependencies
+uv sync --group dev                        # include dev tools
+uv run pre-commit install                  # set up pre-commit hooks
+
+# Testing
+uv run pytest                              # run all tests (strict markers, coverage enforced)
+uv run pytest -n 16 --dist=loadscope       # parallel testing
+uv run pytest tests/models/                # run subset of tests
+
+# Linting/formatting
+uv run pre-commit run --all-files          # run all pre-commit hooks
+uv run ruff check .                        # lint only
+uv run ruff format .                       # format only
+
+# Training and inference
+uv run python enhancerdesigner/train.py    # defaults to conf/config_train.yaml
+uv run python enhancerdesigner/generate.py # defaults to conf/config_generate.yaml
+uv run python enhancerdesigner/finetune.py # defaults to conf/config_finetune.yaml
+uv run python enhancerdesigner/inference.py # defaults to conf/config_inference.yaml
+
+# Hydra overrides:
 #   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
+
+# Documentation
+uv sync --group docs
+ENABLE_GIT_COMMITTERS=false uv run mkdocs build   # build docs locally
+ENABLE_GIT_COMMITTERS=false uv run mkdocs serve   # serve docs locally
 ```
+
+## Behavioral guidelines for agents
+
+* **Correctness over cleverness.** Explicit over implicit. Fail loudly over silent fallbacks.
+* **Efficiency matters** — write efficient code, but never sacrifice correctness for performance. Numerical approximations are fine if by design and documented.
+* **Do only what is asked.** If you notice an adjacent issue, mention it in one line but do not fix it unless asked. Never expand scope without approval.
+* **Be concise.** Do not add comments that restate the code, tests longer than needed, or docs with filler text. Every line should earn its place.
+* **Reproducibility.** Set random seeds where relevant. Log configuration and hyperparameters. Avoid hidden global state.
+* **Never swallow exceptions** or use broad `except Exception` without re-raising. Use `logger.error()` before raising — it provides readable context with source location.
+* **Tensor shape contracts.** All tensor-manipulating functions must document expected rank and dimension semantics (B=batch, T/L=sequence, C=channels). Assert non-trivial shape invariants. Do not silently reshape or broadcast.
+* **No magic numbers.** All constants come from config or from named constants in the codebase.
+* **Use the project logger**, never `print`. `info` for progress, `warning` for recoverable issues, `debug` for temporary diagnostics (remove after debugging).
+* **Testing is mandatory.** Every new function needs tests. Every bug fix needs a regression test. Keep tests short and focused.
+* **Small changes.** Prefer small, focused modifications. Do not refactor code unrelated to the task at hand.
+* **Respect existing patterns.** Follow the conventions already present in the codebase rather than introducing new ones.
+* **Conventional Commits.** Format: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`. Subject under 72 chars, informative but not an essay. Add body only when the *why* isn't obvious from the diff.
 
 ## Documentation policy
 

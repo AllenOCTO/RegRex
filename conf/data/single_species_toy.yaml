@@ -1,5 +1,5 @@
-_target_: enhancerdesigner.data.lightning_datamodule.EnformerDataModule
-zarr_root: ?? # path to zarr dataset, e.g. tests/fixtures/toy_dataset/dataset.zarr
+_target_: enhancerdesigner.data.lightning_datamodule.ZarrDataModule
+zarr_root: tests/fixtures/toy_dataset/dataset.zarr
 mode: single-species
 species: Homo_sapiens
 split_config:

@@ -107,6 +107,8 @@ nav:
       - Training: guides/training.md
       - Finetuning: guides/finetuning.md
       - Inference: guides/inference.md
+      - Evaluation: guides/evaluation.md
+      - Validated Enhancers: guides/validated_enhancers.md
       - Generation: guides/generation.md
       - HuggingFace Hub: guides/huggingface-hub.md
       - Sequence Containers: guides/sequence-containers.md
@@ -126,6 +128,7 @@ nav:
       - Data: api/data.md
       - Models: api/models.md
       - Training: api/training.md
+      - Evaluation: api/evaluation.md
       - Generating: api/generating.md
       - Interpretation: api/interpretation.md
       - Utils: api/utils.md

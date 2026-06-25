@@ -4,6 +4,12 @@ Lightning module for finetuning pretrained Enformer models.
 Uses HeadAdapterWrapper from enformer_pytorch.finetune to add new prediction heads
 while optionally freezing the pretrained backbone.
 
+.. deprecated::
+    :class:`EnformerFinetuningModule` is deprecated and retained only for
+    backward-compatible loading of legacy checkpoints.  New fine-tuning runs
+    should use :class:`~enhancerdesigner.models.lightning_module.BaseLightningModule`
+    with a ``finetuning_config``.
+
 .. note::
     This module still uses inline correlation functions instead of the
     config-driven ``train_metrics`` / ``val_metrics`` system used in
@@ -11,6 +17,8 @@ while optionally freezing the pretrained backbone.
     ``train_metrics_config`` / ``val_metrics_config`` and use the same
     TorchMetrics wrappers from ``enhancerdesigner.training.metrics``.
 """
+
+import warnings
 
 import hydra
 import lightning as L
@@ -22,7 +30,7 @@ from enhancerdesigner.models.enformer import EnformerWrapper
 from enhancerdesigner.training.batch_utils import process_finetune_batch
 from enhancerdesigner.training.metrics import (
     pearson_correlation_across_batch,
-    pearson_correlation_per_sample_per_celltype,
+    pearson_correlation_per_sequence_per_target,
 )
 from enhancerdesigner.utils.logger import setup_logger
 
@@ -32,6 +40,12 @@ logger = setup_logger(__name__)
 class EnformerFinetuningModule(L.LightningModule):
     """
     Lightning module for finetuning pretrained Enformer models.
+
+    .. deprecated::
+        Retained only for backward-compatible loading of legacy checkpoints.
+        New fine-tuning runs should use
+        :class:`~enhancerdesigner.models.lightning_module.BaseLightningModule`
+        with a ``finetuning_config``.
 
     This module:
     1. Loads a pretrained Enformer model
@@ -68,6 +82,13 @@ class EnformerFinetuningModule(L.LightningModule):
             mode: Training mode ("single-species" or "multi-species")
             species: Species name(s) for the dataset
         """
+        warnings.warn(
+            "EnformerFinetuningModule is deprecated and will be removed in a future release. "
+            "Use BaseLightningModule with a finetuning_config for new fine-tuning runs. "
+            "This class is retained only for loading legacy checkpoints.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         super().__init__()
         self.save_hyperparameters()
 
@@ -151,7 +172,7 @@ class EnformerFinetuningModule(L.LightningModule):
                 self.log(f"train__corr__{celltype_name}", corr[i], prog_bar=False, sync_dist=False)
         else:
             # Correlation per sample: [B, C]
-            corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
+            corr = pearson_correlation_per_sequence_per_target(output, target, mask)
             for i, celltype_name in enumerate(self.target_names):
                 self.log(f"train__corr__{celltype_name}", corr[:, i].mean(), prog_bar=False, sync_dist=True)
 
@@ -193,7 +214,7 @@ class EnformerFinetuningModule(L.LightningModule):
                 )
         else:
             # Correlation per sample: [B, C]
-            corr = pearson_correlation_per_sample_per_celltype(output, target, mask)
+            corr = pearson_correlation_per_sequence_per_target(output, target, mask)
             for i, celltype_name in enumerate(self.target_names):
                 self.log(
                     f"val__corr__{celltype_name}",

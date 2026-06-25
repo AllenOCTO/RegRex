@@ -1,4 +1,4 @@
-_target_: enhancerdesigner.data.lightning_datamodule.EnformerDataModule
+_target_: enhancerdesigner.data.lightning_datamodule.ZarrDataModule
 zarr_root: tests/fixtures/toy_dataset_scalar_output/dataset.zarr
 mode: single-species
 species: Homo_sapiens

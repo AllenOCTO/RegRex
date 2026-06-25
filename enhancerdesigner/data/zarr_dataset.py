@@ -153,13 +153,21 @@ class SingleSpecieDataset(Dataset):
         """Split by chromosome (declarative, no preprocessing needed).
 
         Args:
-            split_config: Must contain {split}_chroms for each split
+            split_config: Must contain {split}_chroms for each split.
+                Optionally accepts ``tables_dir`` to override the default
+                ``zarr_root.parent / "tables"`` location. Useful when multiple
+                zarr datasets with different window sizes share the same parent
+                directory (e.g. Enformer 196 kbp and Borzoi 524 kbp datasets).
 
         Returns:
             List of indices for windows on specified chromosomes
         """
-        # Load coords
-        tables_dir = self.zarr_root.parent / "tables"
+        # Load coords — allow explicit override via split_config["tables_dir"]
+        tables_dir_override = split_config.get("tables_dir")
+        if tables_dir_override is not None:
+            tables_dir = Path(tables_dir_override)
+        else:
+            tables_dir = self.zarr_root.parent / "tables"
         coords_path = tables_dir / f"{self.species}_coords.parquet"
 
         if not coords_path.exists():
@@ -180,6 +188,12 @@ class SingleSpecieDataset(Dataset):
             )
             logger.error(msg)
             raise ValueError(msg)
+
+        # An explicit empty list means "no windows for this split" (e.g. train on all data,
+        # skip validation/test). This is distinct from a missing key, which is still an error.
+        if len(chr_list) == 0:
+            logger.info(f"[{self.species}] {self.split}: empty chromosome list, no windows assigned")
+            return []
 
         # Filter by chromosome
         indices = coords[coords["chrom"].isin(chr_list)].index.tolist()

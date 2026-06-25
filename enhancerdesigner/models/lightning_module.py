@@ -14,7 +14,7 @@ Two separate metric lists are instantiated from config
 ``train_metrics_config``
     Metrics logged per step during training.  Typically a single Pearson
     correlation variant:
-    :class:`~enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget`
+    :class:`~enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget`
     for multi-bin models (Enformer) or
     :class:`~enhancerdesigner.training.metrics.PearsonCorrMeanAcrossBatchPerTarget`
     for scalar-output models (DilatedCNN with GAP).
@@ -41,6 +41,7 @@ import torch.nn as nn
 from omegaconf import ListConfig, OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
+from enhancerdesigner.models.base import BaseModel
 from enhancerdesigner.training.batch_utils import (
     process_multi_batch,
     process_single_batch,
@@ -79,6 +80,7 @@ class BaseLightningModule(L.LightningModule):
         learning_rate: float,
         train_metrics_config: list[dict],
         val_metrics_config: list[dict],
+        finetuning_config: dict | None = None,
     ):
         super().__init__()
         self.save_hyperparameters(
@@ -89,6 +91,7 @@ class BaseLightningModule(L.LightningModule):
                 "loss_fn_config",
                 "train_metrics_config",
                 "val_metrics_config",
+                "finetuning_config",
                 "species",
                 "target_names",
             ]
@@ -102,6 +105,7 @@ class BaseLightningModule(L.LightningModule):
                 "loss_fn_config": _to_plain(loss_fn_config),
                 "train_metrics_config": _to_plain(train_metrics_config),
                 "val_metrics_config": _to_plain(val_metrics_config),
+                "finetuning_config": _to_plain(finetuning_config),
                 "species": [species] if isinstance(species, str) else list(_to_plain(species)),
                 "target_names": _to_plain(target_names),
             }
@@ -111,21 +115,25 @@ class BaseLightningModule(L.LightningModule):
         self.mode = mode
         self.species = species if isinstance(species, (list, ListConfig)) else [species]
 
-        # Build the underlying model via Hydra instantiate.
-        # The model_config must contain _target_ pointing to the factory.
-        # target_names (and species_list for Enformer) are injected as overrides.
-        # _convert_="all" ensures Hydra passes plain Python dicts/lists,
-        # not OmegaConf DictConfig/ListConfig, to the factory function.
-        # _recursive_=False prevents Hydra from eagerly instantiating nested
-        # _target_ dicts (e.g. BatchNorm1d, Dropout configs in DilatedCNN)
-        # before the factory can inject required args like num_features.
-        self.model = hydra.utils.instantiate(
-            model_config,
-            target_names=target_names,
-            species_list=self.species,
-            _convert_="all",
-            _recursive_=False,
-        )
+        # Finetuning mode: load pretrained model, apply adapter, apply freezing
+        if finetuning_config is not None:
+            self.model: BaseModel = self._build_finetuning_model(finetuning_config, target_names)
+        else:
+            # Training from scratch: build model via Hydra instantiate
+            # The model_config must contain _target_ pointing to the factory.
+            # target_names (and species_list for Enformer) are injected as overrides.
+            # _convert_="all" ensures Hydra passes plain Python dicts/lists,
+            # not OmegaConf DictConfig/ListConfig, to the factory function.
+            # _recursive_=False prevents Hydra from eagerly instantiating nested
+            # _target_ dicts (e.g. BatchNorm1d, Dropout configs in DilatedCNN)
+            # before the factory can inject required args like num_features.
+            self.model = hydra.utils.instantiate(
+                model_config,
+                target_names=target_names,
+                species_list=self.species,
+                _convert_="all",
+                _recursive_=False,
+            )
 
         # Copy configs so Hydra doesn't mutate them later
         self.optimizer_config = copy.deepcopy(optimizer_config)
@@ -147,6 +155,89 @@ class BaseLightningModule(L.LightningModule):
         else:
             self.train_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in train_metrics_config])
             self.val_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in val_metrics_config])
+
+    def _build_finetuning_model(
+        self,
+        finetuning_config: dict,
+        target_names: list[str] | dict[str, list[str]],
+    ) -> BaseModel:
+        """
+        Build model for finetuning mode.
+
+        Loads pretrained model, applies adapter, and applies freezing.
+
+        Args:
+            finetuning_config: Dict with keys:
+                - pretrained_model: config for loading pretrained model
+                - adapter: config for adapter (model_type, num_tracks, etc.)
+                - freezing: config for freezing (freeze_groups or unfreeze_groups)
+            target_names: Target names for the new head
+
+        Returns:
+            Model ready for finetuning (with adapter and freezing applied)
+        """
+        from enhancerdesigner.models.head_adapters import get_adapter_for_model
+        from enhancerdesigner.training.freezing import apply_freezing_config
+
+        logger.info("Building model for finetuning mode")
+
+        # 1. Load pretrained model
+        pretrained_config = finetuning_config.get("pretrained_model", {})
+        if not pretrained_config:
+            raise ValueError("finetuning_config must contain 'pretrained_model' section")
+
+        # Load via checkpoint utils
+        pretrained_model = hydra.utils.instantiate(pretrained_config, _convert_="all")
+
+        if not hasattr(pretrained_model, "forward"):
+            raise ValueError(
+                f"Pretrained model loading returned {type(pretrained_model)}, expected a model with forward() method"
+            )
+
+        logger.info(f"Loaded pretrained model: {type(pretrained_model).__name__}")
+
+        # 2. Apply adapter
+        adapter_config = finetuning_config.get("adapter", {})
+        if not adapter_config:
+            raise ValueError("finetuning_config must contain 'adapter' section")
+
+        # Determine number of tracks
+        if isinstance(target_names, dict):
+            raise NotImplementedError(
+                "Finetuning with mode='multi-species' is not yet supported. "
+                "Current adapters (EnformerAdapter, BorzoiAdapter, GenericHeadAdapter) produce a "
+                "single tensor output, but process_multi_batch expects model(seq) to return a "
+                "dict keyed by species. Use mode='single-species' for finetuning."
+            )
+        num_tracks = len(target_names)
+
+        model_type = adapter_config.get("model_type", "generic")
+        adapter_kwargs = {k: v for k, v in adapter_config.items() if k != "model_type"}
+
+        adapted_model = get_adapter_for_model(
+            model=pretrained_model,
+            model_type=model_type,
+            num_tracks=num_tracks,
+            **adapter_kwargs,
+        )
+
+        # Set target_names on the adapted model for logging
+        adapted_model.target_names = target_names
+
+        logger.info(f"Applied {model_type} adapter with {num_tracks} output tracks")
+
+        # 3. Apply freezing
+        freezing_config = finetuning_config.get("freezing")
+        if freezing_config:
+            apply_freezing_config(adapted_model, freezing_config)
+        else:
+            logger.warning("No freezing config provided - all parameters will be trainable")
+
+        return cast(BaseModel, adapted_model)
+
+    # ------------------------------------------------------------------
+    # Forward
+    # ------------------------------------------------------------------
 
     def forward(self, seq: torch.Tensor) -> torch.Tensor | dict[str, torch.Tensor]:
         """Forward pass through the underlying model.
@@ -262,9 +353,10 @@ class BaseLightningModule(L.LightningModule):
 
     def _target_names_for_species(self, sp: str) -> list[str]:
         """Return target names for *sp*, handling both dict and list formats."""
-        if isinstance(self.model.target_names, dict):
-            return self.model.target_names[sp]
-        return self.model.target_names
+        names = self.model.target_names
+        if isinstance(names, dict):
+            return names[sp]
+        return names
 
     def _multi_species_step(self, batch: dict, prefix: str) -> torch.Tensor:
         """Shared forward/loss/metric step for multi-species mode.
@@ -410,7 +502,7 @@ class BaseLightningModule(L.LightningModule):
         (e.g. ``val__corr__human__track1``).
         """
         if self.mode == "single-species":
-            self._compute_and_log_metrics(self.val_metrics, self.model.target_names, prefix="val")
+            self._compute_and_log_metrics(self.val_metrics, cast(list[str], self.model.target_names), prefix="val")
         else:
             for sp in self.species:
                 names = self._target_names_for_species(sp)
@@ -431,7 +523,8 @@ class BaseLightningModule(L.LightningModule):
         if isinstance(self.optimizer_config, dict):
             self.optimizer_config["lr"] = self.learning_rate
 
-        optimizer = hydra.utils.instantiate(self.optimizer_config, params=self.parameters())
+        trainable_params = [p for p in self.parameters() if p.requires_grad]
+        optimizer = hydra.utils.instantiate(self.optimizer_config, params=trainable_params)
         scheduler = hydra.utils.instantiate(self.scheduler_config, optimizer=optimizer)
 
         if isinstance(scheduler, ReduceLROnPlateau):

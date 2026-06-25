@@ -1,10 +1,15 @@
-"""PyTorch implementation of dilated CNN architecture for peak regression.
+"""PyTorch implementation of a dilated CNN architecture for peak regression.
 
-Note on Keras weight porting
-----------------------------
-The original Keras implementation uses ``kernel_regularizer=l2(1e-5)`` on Conv1D layers.
-The PyTorch equivalent is ``weight_decay`` in the optimizer.
-To match Keras exactly, set ``optimizer.weight_decay: 1e-5`` in ``conf/optimizer/*.yaml``.
+This is a PyTorch implementation of CREsted dilatedCNN model (Kempynck et al.,
+CREsted, Zenodo 2024, doi:10.5281/zenodo.13320756).
+The ``conf/model/crested.yaml`` preset configures this generic model with the
+hyperparameters described for CREsted's ``dilated_cnn`` zoo architecture.
+
+Note on regularization
+----------------------
+The published architecture applies an L2 kernel regularizer (``1e-5``) on its
+convolutional layers. The PyTorch equivalent is ``weight_decay`` in the
+optimizer: set ``optimizer.weight_decay: 1e-5`` in ``conf/optimizer/*.yaml``.
 """
 
 from pathlib import Path
@@ -73,6 +78,12 @@ class DilatedCNN(BaseModel):
         Hydra config for output activation.
     dense_bias
         Whether to add bias to the output linear layer.
+    weight_init
+        Weight initialization scheme for conv/linear kernels. ``None`` (default)
+        keeps PyTorch defaults; ``"he_normal"`` applies ``kaiming_normal_``
+        (fan-in, ReLU gain) with zeroed biases — the PyTorch equivalent of the
+        Keras ``he_normal`` initializer named in CREsted's published
+        ``dilated_cnn`` description.
     """
 
     def __init__(
@@ -96,6 +107,7 @@ class DilatedCNN(BaseModel):
         dropout: dict | DictConfig | None,
         output_activation: dict | DictConfig | None,
         dense_bias: bool,
+        weight_init: str | None = None,
     ):
         super().__init__()
 
@@ -176,6 +188,27 @@ class DilatedCNN(BaseModel):
         self.output_linear = nn.Linear(num_filters, num_classes, bias=dense_bias)
         self.output_activation = hydra.utils.instantiate(output_activation) if output_activation is not None else None
 
+        self._apply_weight_init(weight_init)
+
+    def _apply_weight_init(self, weight_init: str | None) -> None:
+        """Initialize conv/linear kernels according to ``weight_init``.
+
+        ``None`` leaves PyTorch defaults untouched. ``"he_normal"`` applies
+        ``kaiming_normal_`` (fan-in, ReLU gain) and zeroes biases, matching
+        Keras ``he_normal``.
+        """
+        if weight_init is None:
+            return
+        if weight_init != "he_normal":
+            msg = f'Unsupported weight_init "{weight_init}". Supported: None, "he_normal".'
+            logger.error(msg)
+            raise ValueError(msg)
+        for module in self.modules():
+            if isinstance(module, nn.Conv1d | nn.Linear):
+                nn.init.kaiming_normal_(module.weight, mode="fan_in", nonlinearity="relu")
+                if module.bias is not None:
+                    nn.init.zeros_(module.bias)
+
     # ------------------------------------------------------------------
     # BaseModel interface
     # ------------------------------------------------------------------
@@ -200,6 +233,60 @@ class DilatedCNN(BaseModel):
     @property
     def output_bins(self) -> int:
         return self._output_length
+
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """
+        Named groups for selective freezing during finetuning.
+
+        Returns:
+            Dict mapping group names to module path patterns for DilatedCNN:
+            - "backbone": Early convolutional stack (``first_conv``, ``dil_layers``)
+            - "conv_blocks": Individual dilated convolutional blocks (``dil_layers``)
+            - "head": Output head layers (``output_linear``)
+        """
+        return {
+            "backbone": ["first_conv", "dil_layers"],
+            "conv_blocks": ["dil_layers"],
+            "head": ["output_linear"],
+        }
+
+    # ------------------------------------------------------------------
+    # Pretrained loading
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def from_pretrained(
+        cls,
+        repo_id: str,
+        filename: str = "model.ckpt",
+        map_location: str | None = None,
+    ) -> "DilatedCNN":
+        """
+        Load a pretrained DilatedCNN from HuggingFace Hub.
+
+        Downloads the Lightning checkpoint (``filename``) from the given Hub
+        repository and returns the extracted :class:`DilatedCNN` model.
+
+        Args:
+            repo_id: HuggingFace repository ID (e.g. ``"your-org/dilated-cnn-human"``).
+            filename: Checkpoint filename inside the repository (default: ``"model.ckpt"``).
+            map_location: Device to load the checkpoint onto (e.g. ``"cpu"``, ``"cuda:0"``).
+                          If ``None``, loads to the same device as when saved.
+
+        Returns:
+            DilatedCNN model with loaded weights, in eval mode.
+
+        Example:
+            >>> model = DilatedCNN.from_pretrained("your-org/dilated-cnn-human")
+            >>> model.eval()
+        """
+        from huggingface_hub import hf_hub_download
+
+        logger.info(f"Downloading DilatedCNN checkpoint from HuggingFace Hub: {repo_id}/{filename}")
+        local_path = hf_hub_download(repo_id=repo_id, filename=filename)
+        logger.info(f"Downloaded to: {local_path}")
+        return load_dilated_cnn_from_lightning_checkpoint(local_path, map_location=map_location)
 
     # ------------------------------------------------------------------
     # Forward
@@ -339,9 +426,9 @@ def load_dilated_cnn_from_lightning_checkpoint(
     logger.info("Loaded DilatedCNN from Lightning checkpoint")
     logger.info(f"  Model type: {type(model).__name__}")
     if hasattr(model, "target_names"):
-        logger.info(f"  Tracks: {len(model.target_names)}")
+        logger.info(f"  Tracks: {len(cast(list, model.target_names))}")
 
-    return model
+    return cast("DilatedCNN", model)
 
 
 def create_dilated_cnn(

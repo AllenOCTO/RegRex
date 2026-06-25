@@ -1,0 +1,34 @@
+name: Close issues on merge to dev
+on:
+  push:
+    branches:
+      - dev
+jobs:
+  close_linked_issue:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const prs = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+              owner, repo, commit_sha: context.sha,
+            });
+            const pr = prs.data.find(p => p.merged_at && p.base?.ref === 'dev');
+            if (!pr || !pr.body) { console.log('No merged PR targeting dev/body associated with this commit'); return; }
+
+            const regex = /(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s*:?\s*((?:#\d+(?:\s*(?:,|and)\s*#\d+)*)+)/gi;
+            const issueNumbers = [
+              ...new Set([...pr.body.matchAll(regex)].flatMap(m => [...m[1].matchAll(/#(\d+)/g)].map(x => parseInt(x[1], 10)))),
+            ];
+
+            for (const n of issueNumbers) {
+              const issue = await github.rest.issues.get({ owner, repo, issue_number: n });
+              if (issue.data.pull_request) { console.log(`Skipping PR #${n}`); continue; }
+              console.log(`Closing issue #${n}`);
+              await github.rest.issues.update({ owner, repo, issue_number: n, state: 'closed', state_reason: 'completed' });
+            }
