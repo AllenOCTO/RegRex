@@ -105,6 +105,54 @@ def translate_chromosome_name(chrom: str, mapping: dict, try_variants: bool = Tr
     return chrom
 
 
+def compute_target_window(
+    new_start: int,
+    new_end: int,
+    left_pad: int,
+    right_pad: int,
+    seq_length: int,
+    target_length: int,
+) -> tuple[int, int, int, int]:
+    """Central ``target_length`` sub-window of a padded ``seq_length`` window.
+
+    The stored sequence spans ``seq_length`` bases centered on the original
+    window, where ``left_pad``/``right_pad`` are synthetic padding beyond the
+    chromosome ends and ``[new_start, new_end)`` are the real genomic bases.
+    This returns the central ``target_length`` slice in genomic coordinates,
+    clamped to the real bases, plus the number of padded bases on each side
+    (the portion of the target slice falling outside the chromosome).
+
+    When ``target_length == seq_length`` the result equals the full window
+    ``(new_start, new_end, left_pad, right_pad)``, so the default binning is
+    unchanged.
+
+    Args:
+        new_start: Real-base start (0-based) of the stored window.
+        new_end: Real-base end (exclusive) of the stored window.
+        left_pad: Synthetic padding bases on the left.
+        right_pad: Synthetic padding bases on the right.
+        seq_length: Full stored sequence length (``new_end - new_start + pads``).
+        target_length: Width of the central region to score (``<= seq_length``).
+
+    Returns:
+        ``(tgt_start, tgt_end, tgt_left_pad, tgt_right_pad)``.
+    """
+    full_start = new_start - left_pad  # genomic coord of stored-seq index 0
+    full_end = full_start + seq_length
+    assert full_end == new_end + right_pad, (
+        f"Inconsistent window geometry: full_start({full_start}) + seq_length({seq_length}) "
+        f"!= new_end({new_end}) + right_pad({right_pad})"
+    )
+    center = (full_start + full_end) // 2
+    t0 = center - target_length // 2
+    t1 = t0 + target_length
+    tgt_start = max(t0, new_start)
+    tgt_end = min(t1, new_end)
+    tgt_left_pad = max(0, tgt_start - t0)
+    tgt_right_pad = max(0, t1 - tgt_end)
+    return tgt_start, tgt_end, tgt_left_pad, tgt_right_pad
+
+
 def bigwig_bins_intervals(
     bw: pyBigWig.pyBigWig,
     chrom: str,
@@ -320,10 +368,11 @@ def write_species(
     fasta_path: str,
     bed_path: str,
     bigwigs: dict,
-    L: int,  # length of the window
-    bin_size: int,  # size of each bin
+    L: int,  # length of the stored sequence window
+    bin_size: int | None,  # size of each target bin; None (with target_length None) -> one bin per BED region
     B: int,  # batch size
     tables_dir: Path,
+    target_length: int | None = None,  # central region to score; None -> full window L (or BED region, see below)
     chunk_size: int | None = None,
     agg_name: Literal["mean", "sum"] = "mean",
     store_seq_onehot: bool = False,
@@ -353,13 +402,34 @@ def write_species(
     adjusted_windows = []
     filtered_count = 0
 
-    # check if the sequence is divisible by bin_size
-    if L % bin_size != 0:
-        msg = f"[{name}] window length L={L} is not divisible by bin_size={bin_size}"
-        logger.error(msg)
-        raise ValueError(msg)
+    # Target region resolution. Three cases:
+    #   1. Neither bin_size nor target_length given -> BED-region mode: score
+    #      accessibility over each original BED region as a single bin (T=1).
+    #      The stored sequence is still the full L window.
+    #   2. bin_size given, target_length omitted -> central full-window binning
+    #      (target_length defaults to L), unchanged from before.
+    #   3. both given -> central target_length sub-window binned at bin_size.
+    bed_region_mode = bin_size is None and target_length is None
+    if bed_region_mode:
+        T = 1
+        logger.info(f"[{name}] No bin_size/target_length given - scoring accessibility per BED region (T=1)")
+    else:
+        if bin_size is None:
+            msg = f"[{name}] bin_size is required when target_length={target_length} is set"
+            logger.error(msg)
+            raise ValueError(msg)
+        if target_length is None:
+            target_length = L
+        if not (0 < target_length <= L):
+            msg = f"[{name}] target_length={target_length} must satisfy 0 < target_length <= L={L}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if target_length % bin_size != 0:
+            msg = f"[{name}] target_length={target_length} is not divisible by bin_size={bin_size}"
+            logger.error(msg)
+            raise ValueError(msg)
+        T = target_length // bin_size
 
-    T = L // bin_size
     chunk_size = 8 if chunk_size is None else chunk_size
 
     for _, row in windows.iterrows():
@@ -391,7 +461,16 @@ def write_species(
             continue
 
         adjusted_windows.append(
-            {"chrom": actual_chrom, "start": new_start, "end": new_end, "left_pad": left_pad, "right_pad": right_pad}
+            {
+                "chrom": actual_chrom,
+                "start": new_start,
+                "end": new_end,
+                "left_pad": left_pad,
+                "right_pad": right_pad,
+                # Original BED coordinates, used as the scoring region in BED-region mode.
+                "orig_start": start,
+                "orig_end": end,
+            }
         )
 
     if filtered_count > 0:
@@ -409,6 +488,28 @@ def write_species(
     ends = windows_df["end"].values
     left_pads = windows_df["left_pad"].values
     right_pads = windows_df["right_pad"].values
+
+    # Target coordinates: the genomic region whose bigWig signal is binned.
+    # The sequence is always stored over the full L window; only the target
+    # region differs by mode.
+    if bed_region_mode:
+        # Score the original BED region exactly (one bin, no synthetic padding).
+        tgt_starts = windows_df["orig_start"].values
+        tgt_ends = windows_df["orig_end"].values
+        tgt_left_pads = np.zeros(len(windows_df), dtype=int)
+        tgt_right_pads = np.zeros(len(windows_df), dtype=int)
+    else:
+        # Central `target_length` slice of each stored window. When
+        # target_length == L these equal the full-window coords, leaving the
+        # default binning unchanged.
+        tgt_coords = [
+            compute_target_window(s, e, lp, rp, L, target_length)
+            for s, e, lp, rp in zip(starts, ends, left_pads, right_pads, strict=True)
+        ]
+        tgt_starts = np.array([c[0] for c in tgt_coords])
+        tgt_ends = np.array([c[1] for c in tgt_coords])
+        tgt_left_pads = np.array([c[2] for c in tgt_coords])
+        tgt_right_pads = np.array([c[3] for c in tgt_coords])
 
     N, F = len(windows_df), len(bigwigs)
     logger.debug(
@@ -454,6 +555,9 @@ def write_species(
 
     tgt_arr.attrs["celltype_names"] = celltype_names
     tgt_arr.attrs["n_celltypes"] = F
+    tgt_arr.attrs["target_mode"] = "bed_region" if bed_region_mode else "central_window"
+    tgt_arr.attrs["target_length"] = target_length  # None in BED-region mode (per-region widths)
+    tgt_arr.attrs["bin_size"] = bin_size  # None in BED-region mode (one bin per region)
 
     g.attrs["celltype_names"] = celltype_names
     g.attrs["n_celltypes"] = len(celltype_names)
@@ -512,16 +616,31 @@ def write_species(
             # BigWigs (parallelized)
             bw_time_start = time.time()
 
+            # BigWig signal is binned over the central target region, not the
+            # full stored window (which may include flanking context / padding).
             batch_chroms = chroms[i:j]
-            batch_starts = starts[i:j]
-            batch_ends = ends[i:j]
-            batch_lpads = left_pads[i:j]
-            batch_rpads = right_pads[i:j]
+            batch_starts = tgt_starts[i:j]
+            batch_ends = tgt_ends[i:j]
+            batch_lpads = tgt_left_pads[i:j]
+            batch_rpads = tgt_right_pads[i:j]
 
-            # Prepare args for parallel workers
+            # Prepare args for parallel workers. The worker's `L` argument is only
+            # used to zero padded bins; in BED-region mode there is no synthetic
+            # padding (pads are 0), so the stored L is a harmless placeholder.
+            worker_target_len = L if bed_region_mode else target_length
             bw_paths = list(bigwigs.values())
             worker_args = [
-                (bw_path, batch_chroms, batch_starts, batch_ends, batch_lpads, batch_rpads, T, L, agg_name)
+                (
+                    bw_path,
+                    batch_chroms,
+                    batch_starts,
+                    batch_ends,
+                    batch_lpads,
+                    batch_rpads,
+                    T,
+                    worker_target_len,
+                    agg_name,
+                )
                 for bw_path in bw_paths
             ]
 
@@ -655,7 +774,14 @@ def build_from_cfg(cfg: dict):
 
     root = zarr.open_group(str(out_root), mode="a")
     L = int(cfg["sequence_length"])  # TODO: add validation
-    bin_size = int(cfg["bin_size"])  # TODO: add validation
+    # bin_size and target_length are both optional. When neither is given, the
+    # bigWig signal is scored as a single bin over each original BED region
+    # (sequence length is still controlled by sequence_length). When only
+    # bin_size is given, target_length defaults to the full window L.
+    bin_size = cfg.get("bin_size", None)
+    bin_size = int(bin_size) if bin_size is not None else None
+    target_length = cfg.get("target_length", None)
+    target_length = int(target_length) if target_length is not None else None
     B = int(cfg.get("batch_size", 64))
     chunk_size = int(cfg.get("chunk_size", 8))
     agg_name = str(cfg.get("aggregation_method", "mean"))  # type: ignore
@@ -685,6 +811,7 @@ def build_from_cfg(cfg: dict):
             bigwigs=spec["bigwigs"],
             L=L,
             bin_size=bin_size,
+            target_length=target_length,
             B=B,
             chunk_size=chunk_size,
             tables_dir=tables_dir,

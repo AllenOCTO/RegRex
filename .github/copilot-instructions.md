@@ -1,7 +1,18 @@
 # Copilot conventions for Enhancer Designer
 
-This file supplements `AGENTS.md` (which Copilot also reads). Do not duplicate content
-from AGENTS.md here — focus on conventions that directly affect code suggestions and review.
+`AGENTS.md` (repo root, read by Copilot too) holds the general guidance; this is its
+review-focused companion — terse rules that shape code suggestions and PR review. Copilot's
+PR review reads only the first ~4k characters here, so the highest-priority checks come first.
+Keep the scope/reuse/review guidance below aligned with `AGENTS.md` when either changes.
+
+## Review checklist — flag these first
+
+When reviewing a diff (and self-review before requesting review), actively check:
+
+- **Scope** — change spans unrelated concerns (e.g. data + loss + model) that belong in separate PRs; deferred work not stated.
+- **Duplication** — reimplements an existing model, loss, metric, or helper instead of reusing or extending it; a config-only variant added as a new class instead of a config preset.
+- **Disjointedness** — new code not wired into existing structure (`BaseModel`, `model_zoo.yaml`, Hydra config, project logger); isolated one-off fragments.
+- **Quality** — convention drift, missing tests, leftover `print`/debug code, comments restating the code.
 
 ## Tensor shape contracts
 
@@ -72,6 +83,8 @@ Never use single underscores or dots as group separators.
 - Mark slow tests: `@pytest.mark.slow`
 - Mark integration tests: `@pytest.mark.integration`
 
+<!-- ~4k-char limit: content below is read by Copilot chat/agent/CLI but NOT by PR code review -->
+
 ## BaseModel interface requirements
 
 All models must implement:
@@ -86,8 +99,6 @@ All models must implement:
 - Raise with context: expected vs actual values
 - No silent fallbacks or degradation without documentation
 - Validate at system boundaries (data loading, config parsing), not deep in logic
-
-<!-- content below this line is not read by Copilot code review -->
 
 ```python
 logger.error("Expected shape (B, %d, %d), got %s", expected_bins, expected_tracks, tensor.shape)
@@ -116,11 +127,12 @@ Override on command line:
 uv run pytest                              # run tests, they should pass before pushing any code
 uv run python enhancerdesigner/train.py    # run training, defaults to conf/config_train.yaml
 uv run python enhancerdesigner/train.py model=dilated_cnn data=single_species_toy trainer.max_epochs=5
-uv run python enhancerdesigner/generate.py # run evaluation, defaults to conf/config_generate.yaml
+uv run python enhancerdesigner/generate.py # sequence generation (Ledidi), defaults to conf/config_generate.yaml
 uv run python enhancerdesigner/train.py --config-name config_finetune     # run fine-tuning (Enformer)
 uv run python enhancerdesigner/train.py --config-name config_finetune_borzoi  # run fine-tuning (Borzoi)
 uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenome  # run fine-tuning (AlphaGenome)
-uv run python enhancerdesigner/inference.py # run inference tasks (embeddings, contributions, seqlets, genomic_region), defaults to conf/config_inference.yaml
+uv run python enhancerdesigner/evaluate.py # model benchmarking, defaults to conf/config_evaluate.yaml
+uv run python enhancerdesigner/inference.py # embeddings/predictions, defaults to conf/config_inference.yaml
 # Hydra overrides can be appended to any command above, e.g.:
 #   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
 #   uv run python enhancerdesigner/inference.py task=contributions contributions.backend=tangermeme

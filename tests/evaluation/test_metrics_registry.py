@@ -93,6 +93,17 @@ class TestRegistryConsistency:
 
         torch.testing.assert_close(registry_result, training_result)
 
+    def test_batch_size_does_not_change_result(
+        self, synthetic_data: tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+    ) -> None:
+        """The torchmetrics chunk size is a memory knob only — results must be identical."""
+        preds, targets, mask = synthetic_data
+        spec = METRIC_REGISTRY["pearson_per_target"]
+        torch.testing.assert_close(
+            compute_torchmetrics_metric(spec, preds, targets, mask, batch_size=3),
+            compute_torchmetrics_metric(spec, preds, targets, mask, batch_size=64),
+        )
+
 
 class TestNumpyMetrics:
     """Test NumPy-based metrics produce valid, finite results."""
@@ -161,7 +172,7 @@ class TestNumpyMetrics:
 
     def test_compute_numpy_metric_interface(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
         preds, targets = collapsed_data
-        spec = METRIC_REGISTRY["spearman_per_target"]
+        spec = METRIC_REGISTRY["r2"]
         result = compute_numpy_metric(spec, preds, targets)
         assert isinstance(result, np.ndarray)
         assert result.shape == (5,)
@@ -187,3 +198,41 @@ class TestRegistryCompleteness:
             if spec.engine == "numpy":
                 assert spec.numpy_fn is not None, f"{name}: missing numpy_fn"
                 assert callable(spec.numpy_fn), f"{name}: numpy_fn not callable"
+
+
+class TestValidatedEnhancerMetricRegistry:
+    """The validated-enhancer registry carries higher_is_better and dispatches by name."""
+
+    def test_specs_carry_higher_is_better(self) -> None:
+        from enhancerdesigner.evaluation.metrics_registry import (
+            _VALIDATED_ENHANCER_METRICS,
+            ValidatedEnhancerMetricSpec,
+        )
+
+        assert _VALIDATED_ENHANCER_METRICS
+        for name, spec in _VALIDATED_ENHANCER_METRICS.items():
+            assert isinstance(spec, ValidatedEnhancerMetricSpec), f"{name}: not a spec"
+            assert isinstance(spec.higher_is_better, bool), f"{name}: higher_is_better not bool"
+            assert callable(spec.fn), f"{name}: fn not callable"
+
+    def test_compute_validated_enhancer_metric_dispatches(self) -> None:
+        from enhancerdesigner.evaluation.metrics_registry import (
+            compute_validated_enhancer_metric,
+            compute_validated_enhancer_per_row,
+        )
+
+        scores = torch.tensor([[0.9, 0.1], [0.2, 0.8]])
+        target_mask = torch.tensor([[True, False], [False, True]])
+        per_row = compute_validated_enhancer_per_row(scores, target_mask, topk=1)
+        result = compute_validated_enhancer_metric("validated_enhancer_top1_accuracy", per_row)
+        assert result == {"validated_enhancer_top1_accuracy": pytest.approx(1.0)}
+
+    def test_unknown_metric_raises(self) -> None:
+        from enhancerdesigner.evaluation.metrics_registry import (
+            compute_validated_enhancer_metric,
+            compute_validated_enhancer_per_row,
+        )
+
+        per_row = compute_validated_enhancer_per_row(torch.tensor([[0.9, 0.1]]), torch.tensor([[True, False]]), topk=1)
+        with pytest.raises(ValueError, match="Unknown validated-enhancer metric"):
+            compute_validated_enhancer_metric("nope", per_row)

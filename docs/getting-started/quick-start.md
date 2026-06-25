@@ -14,7 +14,7 @@ Enhancer Designer uses [Hydra](https://hydra.cc/) for configuration. Each entry 
 | Entry point | Default config | Purpose |
 |-------------|---------------|---------|
 | `enhancerdesigner/train.py` | `conf/config_train.yaml` | Train from scratch |
-| `enhancerdesigner/finetune.py` | `conf/config_finetune.yaml` | Finetune pretrained models |
+| `enhancerdesigner/train.py --config-name config_finetune` | `conf/config_finetune.yaml` | Finetune pretrained models |
 | `enhancerdesigner/inference.py` | `conf/config_inference.yaml` | Run embeddings/contributions on tabular sequences |
 | `enhancerdesigner/generate.py` | `conf/config_generate.yaml` | Generate sequences |
 
@@ -64,7 +64,7 @@ This allows you to version-control experiment configs separately from the codeba
 
 Output directory pattern depends on the entry point:
 
-- `train.py` and `finetune.py`: `hydraruns/<name>/<species>/<timestamp>/`
+- `train.py` (incl. `--config-name config_finetune`): `hydraruns/<name>/`
 - `inference.py` and `generate.py`: `hydraruns/<name>/<date>/<time>/`
 
 ## Available models

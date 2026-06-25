@@ -108,6 +108,7 @@ nav:
       - Finetuning: guides/finetuning.md
       - Inference: guides/inference.md
       - Evaluation: guides/evaluation.md
+      - Validated Enhancers: guides/validated_enhancers.md
       - Generation: guides/generation.md
       - HuggingFace Hub: guides/huggingface-hub.md
       - Sequence Containers: guides/sequence-containers.md
@@ -117,6 +118,7 @@ nav:
           - Multi-Species: guides/data-preparation/multi-species.md
   - Infrastructure:
       - infrastructure/index.md
+      - Docker: infrastructure/docker.md
       - Beaker: infrastructure/beaker.md
       - CodeOcean: infrastructure/code-ocean.md
   - Contributing:

@@ -198,6 +198,18 @@ class TestPearsonCorrPerSequencePerTarget:
         assert PearsonCorrPerSequencePerTarget.is_per_target is True
         assert PearsonCorrPerSequencePerTarget.log_key == "corr"
 
+    def test_legacy_alias_resolves_to_renamed_class(self):
+        """Checkpoints predating the #182 rename reference the old dotted path."""
+        from hydra.utils import get_class
+
+        from enhancerdesigner.training.metrics import PearsonCorrPerSamplePerTarget
+
+        assert PearsonCorrPerSamplePerTarget is PearsonCorrPerSequencePerTarget
+        assert (
+            get_class("enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget")
+            is PearsonCorrPerSequencePerTarget
+        )
+
 
 class TestPearsonCorrAcrossBatchPerTarget:
     """PearsonCorrAcrossBatchPerTarget — per-target val metric for scalar models."""
@@ -631,3 +643,37 @@ class TestZeroPenaltyMetric:
     def test_log_key(self):
         assert ZeroPenaltyMetric.log_key == "zero_penalty"
         assert ZeroPenaltyMetric.is_per_target is False
+
+
+class TestPearsonCorrLogOption:
+    """log_transform option on PearsonCorrAcrossBatchPerTarget (CREsted-style log Pearson)."""
+
+    def test_log_key_switches(self):
+        assert PearsonCorrAcrossBatchPerTarget().log_key == "corr"
+        assert PearsonCorrAcrossBatchPerTarget(log_transform=True).log_key == "corr_log"
+
+    def test_matches_manual_log_space_pearson(self):
+        torch.manual_seed(0)
+        N, C, mult = 128, 4, 1000.0
+        pred = torch.rand(N, C) * 3.0
+        target = torch.rand(N, C) * 3.0
+
+        m = PearsonCorrAcrossBatchPerTarget(log_transform=True, log_multiplier=mult)
+        m.update(pred.unsqueeze(1), target.unsqueeze(1))
+        got = m.compute()  # [C]
+
+        lp = torch.log1p(mult * pred.clamp(min=0))
+        lt = torch.log1p(mult * target.clamp(min=0))
+        for c in range(C):
+            exp = pearsonr(lp[:, c].numpy(), lt[:, c].numpy()).statistic
+            assert got[c].item() == pytest.approx(exp, abs=1e-5)
+
+    def test_log_differs_from_raw(self):
+        torch.manual_seed(1)
+        pred = (torch.rand(256, 3) ** 3) * 10  # heavy-tailed -> log changes the correlation
+        target = pred + torch.rand(256, 3)
+        raw = PearsonCorrAcrossBatchPerTarget()
+        log = PearsonCorrAcrossBatchPerTarget(log_transform=True)
+        raw.update(pred.unsqueeze(1), target.unsqueeze(1))
+        log.update(pred.unsqueeze(1), target.unsqueeze(1))
+        assert not torch.allclose(raw.compute(), log.compute(), atol=1e-3)

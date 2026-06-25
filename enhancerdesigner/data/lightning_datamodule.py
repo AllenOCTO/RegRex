@@ -2,6 +2,7 @@
 LightningDataModule for single-species and multi-species sequence-to-function training.
 """
 
+import warnings
 from pathlib import Path
 from typing import Literal
 
@@ -20,7 +21,7 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-class EnformerDataModule(L.LightningDataModule):
+class ZarrDataModule(L.LightningDataModule):
     """
     DataModule for both single-species and multi-species training.
     """
@@ -124,6 +125,10 @@ class EnformerDataModule(L.LightningDataModule):
                 logger.error(msg)
                 raise ValueError(msg)
 
+            if self.val_dataset is not None and len(self.val_dataset) == 0:
+                logger.info("Validation split is empty; skipping validation.")
+                self.val_dataset = None
+
         if stage == "test" or stage is None:
             if self.mode == "single-species":
                 self.test_dataset = SingleSpecieDataset(
@@ -145,6 +150,10 @@ class EnformerDataModule(L.LightningDataModule):
                 msg = f"Unknown mode: {self.mode}"
                 logger.error(msg)
                 raise ValueError(msg)
+
+            if self.test_dataset is not None and len(self.test_dataset) == 0:
+                logger.info("Test split is empty; skipping test.")
+                self.test_dataset = None
 
     def train_dataloader(self) -> DataLoader:
         """Create train dataloader.
@@ -181,12 +190,15 @@ class EnformerDataModule(L.LightningDataModule):
             logger.error(msg)
             raise ValueError(msg)
 
-    def val_dataloader(self) -> DataLoader:
+    def val_dataloader(self) -> DataLoader | None:
         """Create validation dataloader.
 
         Returns:
-            Configured ``DataLoader`` for the validation split.
+            Configured ``DataLoader`` for the validation split, or ``None`` if no val dataset.
         """
+        if self.val_dataset is None:
+            return None
+
         if self.mode == "single-species":
             return DataLoader(
                 self.val_dataset,
@@ -246,3 +258,15 @@ class EnformerDataModule(L.LightningDataModule):
             msg = f"Unknown mode: {self.mode}"
             logger.error(msg)
             raise ValueError(msg)
+
+
+class EnformerDataModule(ZarrDataModule):
+    """Deprecated alias for :class:`ZarrDataModule`."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        warnings.warn(
+            "EnformerDataModule is deprecated and will be removed in a future release. Use ZarrDataModule instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        super().__init__(*args, **kwargs)
