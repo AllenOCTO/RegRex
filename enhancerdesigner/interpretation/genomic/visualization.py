@@ -530,7 +530,7 @@ def plot_genomic_region(
     end: int,
     predictions: np.ndarray,
     targets_full: np.ndarray,
-    attributions: np.ndarray,
+    attributions: np.ndarray | None,
     genes: list,
     cfg: DictConfig,
     output_dir: Path,
