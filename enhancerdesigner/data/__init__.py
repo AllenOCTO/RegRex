@@ -10,14 +10,24 @@ from .sequences import (
     SequenceProvider,
     YamlSequenceProvider,
 )
+from .synthetic import (
+    generate_synthetic_sequence,
+    generate_synthetic_sequences_batch,
+    load_synthetic_sequences,
+)
+from .variant_data import VariantData
 
 __all__ = [
     "BaseSequenceData",
     "GenomicData",
     "SequenceData",
+    "VariantData",
     "SequenceProvider",
     "RandomSequenceProvider",
     "FileSequenceProvider",
     "YamlSequenceProvider",
     "GenomicRegionProvider",
+    "generate_synthetic_sequence",
+    "generate_synthetic_sequences_batch",
+    "load_synthetic_sequences",
 ]

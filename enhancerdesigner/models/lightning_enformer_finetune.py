@@ -141,6 +141,23 @@ class EnformerFinetuningModule(L.LightningModule):
 
         logger.info(f"Finetuning module initialized with {num_tracks} tracks")
 
+    def disable_gradient_checkpointing(self) -> None:
+        """Disable gradient checkpointing for interpretability tools (e.g., DeepLIFT/SHAP).
+
+        Gradient checkpointing is incompatible with attribution methods that require
+        multiple backward passes through the same activations.
+        """
+        if hasattr(self.model, "enformer"):
+            enformer = self.model.enformer
+            if hasattr(enformer, "use_checkpointing"):
+                enformer.use_checkpointing = False
+                logger.info("Disabled use_checkpointing on Enformer")
+            if hasattr(enformer, "_trunk") and hasattr(enformer._trunk, "_transformer"):
+                for block in enformer._trunk._transformer:
+                    if hasattr(block, "use_checkpointing"):
+                        block.use_checkpointing = False
+        logger.info("Gradient checkpointing disabled on EnformerFinetuningModule")
+
     def forward(self, seq: torch.Tensor) -> torch.Tensor:
         """Forward pass through the adapter-wrapped Enformer.
 

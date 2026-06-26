@@ -1,0 +1,14 @@
+# Borzoi finetuned model configuration for interpretability
+
+model_class: enhancerdesigner.models.lightning_module.BaseLightningModule
+
+seq_length: 524288
+bin_size: 32
+output_bins: 6144  # Pretrained Borzoi crops to center 6144 bins
+
+# tangermeme expects (batch, 4, length); model expects (batch, length, 4)
+requires_wrapper: true
+
+wrapper:
+  transpose_input: true
+  disable_checkpointing: true  # Gradient checkpointing incompatible with DeepLIFT

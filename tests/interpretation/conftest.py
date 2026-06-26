@@ -22,7 +22,18 @@ class LinearScalarModel(BaseModel):
         nn.init.ones_(self.linear.weight)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        onehot = indices_to_onehot(x)  # (B, L, 4)
+        # Support both integer-encoded (B, L) and one-hot (B, L, 4) or (B, 4, L) inputs
+        if x.dtype == torch.int64 or x.dtype == torch.int32:
+            # Integer-encoded input
+            onehot = indices_to_onehot(x)
+        elif x.ndim == 3 and x.shape[-1] == 4:
+            # One-hot channels-last (B, L, 4)
+            onehot = x
+        elif x.ndim == 3 and x.shape[1] == 4:
+            # One-hot channels-first (B, 4, L) - transpose to channels-last
+            onehot = x.transpose(1, 2)
+        else:
+            raise ValueError(f"Unexpected input shape: {x.shape} with dtype {x.dtype}")
         return self._forward_impl(onehot)
 
     def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
@@ -68,7 +79,18 @@ class ConvScalarModel(BaseModel):
         self.head = nn.Linear(n_filters, num_tracks)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        onehot = indices_to_onehot(x)
+        # Support both integer-encoded (B, L) and one-hot (B, L, 4) or (B, 4, L) inputs
+        if x.dtype == torch.int64 or x.dtype == torch.int32:
+            # Integer-encoded input
+            onehot = indices_to_onehot(x)
+        elif x.ndim == 3 and x.shape[-1] == 4:
+            # One-hot channels-last (B, L, 4)
+            onehot = x
+        elif x.ndim == 3 and x.shape[1] == 4:
+            # One-hot channels-first (B, 4, L) - transpose to channels-last
+            onehot = x.transpose(1, 2)
+        else:
+            raise ValueError(f"Unexpected input shape: {x.shape} with dtype {x.dtype}")
         return self._forward_impl(onehot)
 
     def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:

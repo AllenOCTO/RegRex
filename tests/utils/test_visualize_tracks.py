@@ -43,8 +43,9 @@ class TestCreateTrackPlot:
             # Get axes from the figure
             axes = fig.get_axes()
 
-            # Calculate expected dimensions
-            n_cols = 8
+            # Calculate expected dimensions (adaptive columns with max 8 per row)
+            max_cols = 8
+            n_cols = min(n_celltypes, max_cols)
             n_groups = int(np.ceil(n_celltypes / n_cols))
             n_rows = n_groups * 2
 
@@ -74,9 +75,10 @@ class TestCreateTrackPlot:
         # Verify figure was created
         assert isinstance(fig, plt.Figure)
 
-        # Should have 2 rows (target + prediction), 8 columns
+        # With adaptive columns: n_cols = min(1, 8) = 1, n_rows = 2
+        # Should have 2 rows (target + prediction), 1 column
         axes = fig.get_axes()
-        assert len(axes) == 16  # 2 rows * 8 cols
+        assert len(axes) == 2  # 2 rows * 1 col
 
         # Clean up
         plt.close(fig)
@@ -143,3 +145,29 @@ class TestCreateTrackPlot:
 
         # Clean up
         plt.close(fig)
+
+    def test_shared_y_axis_range(self):
+        """Regression: target and prediction rows must share the same y-axis range."""
+        n_bins = 50
+        # Prediction values far exceed target values to expose the bug
+        target = np.full((n_bins, 1), 1.0)
+        output = np.full((n_bins, 1), 10.0)
+        celltype_names = ["Cell_0"]
+
+        fig = create_track_plot(output, target, celltype_names)
+        axes = fig.get_axes()
+        # axes[0] = target row, axes[1] = prediction row
+        assert axes[0].get_ylim() == axes[1].get_ylim()
+
+        plt.close(fig)
+
+    def test_empty_celltype_names_raises(self):
+        """Regression: empty celltype_names must raise ValueError, not divide-by-zero."""
+        import pytest
+
+        n_bins = 50
+        output = np.random.rand(n_bins, 0)
+        target = np.random.rand(n_bins, 0)
+
+        with pytest.raises(ValueError, match="celltype_names must not be empty"):
+            create_track_plot(output, target, [])

@@ -1,0 +1,19 @@
+# DNase Hypersensitivity Across Cell Types
+# Sample of DNase tracks across different tissues/cell lines
+
+targets:
+  mode: pattern
+  patterns:
+    - "^DNASE:.*"  # All DNase tracks
+
+species: human
+
+description: "DNase hypersensitivity profiles across multiple cell types and tissues"
+
+# Note: This may select 100+ tracks. Consider adding a max_targets limit
+# or being more specific with patterns like:
+# patterns:
+#   - "DNASE:K562"
+#   - "DNASE:GM12878"
+#   - "DNASE:H1-hESC"
+#   - "DNASE:HepG2"

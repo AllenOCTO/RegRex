@@ -37,6 +37,7 @@ finetuning:
     _target_: enhancerdesigner.models.checkpoint_utils.load_model_from_pretrained
     model_name: johahi/borzoi-replicate-0
     source: huggingface
+    model_type: borzoi
 
   # 2. Adapter configuration
   adapter:

@@ -212,6 +212,16 @@ class BaseModel(ABC, nn.Module):
         """
         return sorted(name for name, _ in self.named_modules() if name)
 
+    def disable_gradient_checkpointing(self) -> None:
+        """Disable gradient checkpointing for interpretability tools (e.g., DeepLIFT/SHAP).
+
+        Gradient checkpointing is incompatible with attribution methods that require
+        multiple backward passes through the same activations.
+
+        The default implementation is a no-op. Override in subclasses that enable
+        gradient checkpointing (e.g., ``EnformerWrapper``, ``BorzoiWrapper``).
+        """
+
     def predict_on_design(
         self,
         x: torch.Tensor,

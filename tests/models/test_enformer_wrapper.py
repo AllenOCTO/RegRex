@@ -667,6 +667,17 @@ class TestLoadPretrainedTargetNames:
             load_pretrained_target_names(tsv)
 
 
+class TestGradientCheckpointing:
+    """Test disable_gradient_checkpointing()."""
+
+    def test_disables_use_checkpointing(self, mock_enformer_from_hparams) -> None:
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        wrapper.model.use_checkpointing = True
+        wrapper.model._trunk._transformer = []  # no transformer blocks in the mock
+        wrapper.disable_gradient_checkpointing()
+        assert wrapper.model.use_checkpointing is False
+
+
 class TestFreezingStructure:
     """Validate that freezing_structure paths match actual submodule names."""
 

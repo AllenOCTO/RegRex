@@ -1,0 +1,22 @@
+# @package _global_
+
+# FASTA file data source for inference.
+#
+# Sequences are read from the FASTA file; the record ID from each header is
+# stored as metadata (sequence_id column).  Sequences are centre-padded to the
+# model's input_length automatically.
+#
+# Usage:
+#   uv run python enhancerdesigner/inference.py \
+#     data=inference/fasta \
+#     data.file_path=my_sequences.fa \
+#     task=embeddings
+
+data:
+  source: fasta
+  file_path: ???           # Required: path to FASTA file (.fa, .fasta, .fa.gz, etc.)
+  max_sequences: null      # Limit number of sequences loaded (null = all)
+
+  # Compatibility fields (keep defaults — not used for FASTA loading)
+  sequence_column: sequence
+  metadata_columns: [sequence_id]

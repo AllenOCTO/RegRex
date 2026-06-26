@@ -1,0 +1,14 @@
+# DilatedCNN model configuration for interpretability
+
+model_class: enhancerdesigner.models.lightning_module.BaseLightningModule
+
+seq_length: 2114
+bin_size: 2114  # Global average pooling; single output bin
+output_bins: 1
+
+# tangermeme expects (batch, 4, length); model expects (batch, length, 4)
+requires_wrapper: true
+
+wrapper:
+  transpose_input: true
+  disable_checkpointing: false  # DilatedCNN does not use gradient checkpointing
