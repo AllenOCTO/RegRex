@@ -772,9 +772,7 @@ class TestSkipPretrainedLoad:
                 with patch("enhancerdesigner.training.freezing.apply_freezing_config"):
                     BaseLightningModule(**base_kwargs, _skip_pretrained_load=True)
 
-        assert captured_kwargs.get("skip_pretrained_load") is True, (
-            "_skip_pretrained_load=True must be forwarded to load_model_from_pretrained"
-        )
+        assert captured_kwargs.get("skip_pretrained_load") is True
 
     def test_lightning_module_skip_flag_not_in_hparams(self):
         """_skip_pretrained_load is not saved in hyperparameters."""

@@ -198,7 +198,7 @@ class BaseLightningModule(L.LightningModule):
 
         # Load via checkpoint utils
         if skip_pretrained_load:
-            logger.info("Skipping pretrained weight download; building architecture skeleton for checkpoint resume")
+            logger.info("Skipping pretrained weight download; building architecture skeleton for checkpoint resumption")
             pretrained_model = hydra.utils.instantiate(pretrained_config, _convert_="all", skip_pretrained_load=True)
         else:
             pretrained_model = hydra.utils.instantiate(pretrained_config, _convert_="all")

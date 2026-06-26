@@ -19,6 +19,14 @@ from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
+# Placeholder output_heads used when building architecture skeletons.  The
+# adapter replaces these heads before checkpoint weights are loaded, so the
+# exact value does not affect the restored model.
+_ENFORMER_SKELETON_HEADS: dict[str, int] = {"human": 1}
+# BorzoiAdapter selects a species head by name; both species must be present
+# so it can locate and replace the correct one.
+_BORZOI_SKELETON_HEADS: dict[str, int] = {"human": 1, "mouse": 1}
+
 
 def load_model_from_lightning_checkpoint(
     checkpoint_path: str | Path,
@@ -148,13 +156,13 @@ def _build_huggingface_skeleton(model_type: str, model_kwargs: dict) -> BaseMode
         logger.info("Building Enformer architecture skeleton (no pretrained weights)")
         # output_heads value is irrelevant — the adapter replaces the head before
         # weights are loaded from the checkpoint.
-        return EnformerWrapper(output_heads={"human": 1})
+        return EnformerWrapper(output_heads=_ENFORMER_SKELETON_HEADS)
     elif model_type == "borzoi":
         from enhancerdesigner.models.borzoi import BorzoiWrapper
 
         logger.info("Building Borzoi architecture skeleton (no pretrained weights)")
         # Both species keys needed so BorzoiAdapter can find the "human" head to replace.
-        return BorzoiWrapper(output_heads={"human": 1, "mouse": 1})
+        return BorzoiWrapper(output_heads=_BORZOI_SKELETON_HEADS)
     else:
         msg = (
             f"skip_pretrained_load=True is not supported for model_type='{model_type}'. "
@@ -291,8 +299,9 @@ def load_model_from_pretrained(
     elif source == "huggingface_checkpoint":
         if skip_pretrained_load:
             logger.warning(
-                "skip_pretrained_load=True is not supported for source='huggingface_checkpoint' "
-                "(the downloaded file defines the model architecture). Downloading as usual."
+                "skip_pretrained_load=True is not supported for source='huggingface_checkpoint': "
+                "the downloaded .ckpt file itself defines the model architecture, so a skeleton "
+                "cannot be built without it. Proceeding with download."
             )
 
         from huggingface_hub import hf_hub_download
