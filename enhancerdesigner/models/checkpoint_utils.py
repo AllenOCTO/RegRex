@@ -87,7 +87,7 @@ def load_model_from_lightning_checkpoint(
                 "Use model-specific loading function instead."
             )
 
-        train_module = BaseLightningModule(**hyper_parameters)
+        train_module = BaseLightningModule(**hyper_parameters, _skip_pretrained_load=True)
         train_module.load_state_dict(checkpoint["state_dict"])
         model = train_module.model
 
@@ -124,10 +124,85 @@ def load_model_from_lightning_checkpoint(
     return model
 
 
+def _build_huggingface_skeleton(model_type: str, model_kwargs: dict) -> BaseModel:
+    """Build a randomly-initialised architecture skeleton without downloading weights.
+
+    Used when ``skip_pretrained_load=True`` for ``source="huggingface"``.  The
+    returned model has the correct module hierarchy so that a Lightning
+    ``load_state_dict`` call will succeed after the skeleton is wrapped by an
+    adapter and the checkpoint weights are loaded.
+
+    Args:
+        model_type: ``"enformer"`` or ``"borzoi"``.
+        model_kwargs: Original kwargs from the pretrained config (unused here; kept for interface symmetry).
+
+    Returns:
+        Randomly-initialised wrapper matching the standard architecture.
+
+    Raises:
+        ValueError: If ``model_type`` is not supported.
+    """
+    if model_type == "enformer":
+        from enhancerdesigner.models.enformer import EnformerWrapper
+
+        logger.info("Building Enformer architecture skeleton (no pretrained weights)")
+        # output_heads value is irrelevant — the adapter replaces the head before
+        # weights are loaded from the checkpoint.
+        return EnformerWrapper(output_heads={"human": 1})
+    elif model_type == "borzoi":
+        from enhancerdesigner.models.borzoi import BorzoiWrapper
+
+        logger.info("Building Borzoi architecture skeleton (no pretrained weights)")
+        # Both species keys needed so BorzoiAdapter can find the "human" head to replace.
+        return BorzoiWrapper(output_heads={"human": 1, "mouse": 1})
+    else:
+        msg = (
+            f"skip_pretrained_load=True is not supported for model_type='{model_type}'. "
+            f"Supported types: ['enformer', 'borzoi']."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+
+def _build_alphagenome_skeleton(model_kwargs: dict) -> BaseModel:
+    """Build a randomly-initialised AlphaGenome architecture skeleton without downloading weights.
+
+    Used when ``skip_pretrained_load=True`` for ``source="alphagenome"``.
+
+    Args:
+        model_kwargs: Original kwargs from the pretrained config.  ``primary_modality``
+            and ``primary_resolution`` are forwarded to the wrapper constructor so
+            that ``forward`` / ``forward_onehot`` use the same modality and resolution
+            as the checkpoint.
+
+    Returns:
+        Randomly-initialised :class:`~enhancerdesigner.models.alphagenome.AlphaGenomeWrapper`.
+    """
+    from enhancerdesigner.models.alphagenome import (
+        ALPHAGENOME_DEFAULT_BIN_SIZE,
+        ALPHAGENOME_DEFAULT_INPUT_LENGTH,
+        AlphaGenomeWrapper,
+    )
+
+    primary_modality = model_kwargs.get("primary_modality", "atac")
+    primary_resolution = model_kwargs.get("primary_resolution", ALPHAGENOME_DEFAULT_BIN_SIZE)
+    input_length = model_kwargs.get("input_length", ALPHAGENOME_DEFAULT_INPUT_LENGTH)
+
+    logger.info("Building AlphaGenome architecture skeleton (no pretrained weights)")
+    return AlphaGenomeWrapper(
+        primary_modality=primary_modality,
+        primary_resolution=primary_resolution,
+        input_length=input_length,
+        bin_size=primary_resolution,
+        output_bins=input_length // primary_resolution,
+    )
+
+
 def load_model_from_pretrained(
     model_name: str,
     source: str = "huggingface",
     model_type: str | None = None,
+    skip_pretrained_load: bool = False,
     **model_kwargs: Any,
 ) -> BaseModel:
     """
@@ -151,6 +226,12 @@ def load_model_from_pretrained(
             or ``"alphagenome"``.
         model_type: Required for ``source="huggingface"``. Explicitly specifies the model
             architecture: ``"enformer"`` or ``"borzoi"``.
+        skip_pretrained_load: When ``True``, builds only the model architecture
+            (skeleton with random weights) without downloading pretrained weights.
+            Use this when a Lightning checkpoint will be loaded immediately
+            afterwards, so the download would be wasted.  Not supported for
+            ``source="huggingface_checkpoint"`` (the downloaded file is the
+            architecture definition itself for variable-architecture models).
         **model_kwargs: Additional kwargs passed to the underlying loader.
             For ``"huggingface_checkpoint"``: ``filename`` (str, default ``"model.ckpt"``)
             and ``architecture`` (str, e.g. ``"dilated_cnn"``).
@@ -185,6 +266,9 @@ def load_model_from_pretrained(
                 "model_type is required for source='huggingface'. Pass model_type='enformer' or model_type='borzoi'."
             )
 
+        if skip_pretrained_load:
+            return _build_huggingface_skeleton(model_type, model_kwargs)
+
         logger.info(f"Loading pretrained model from HuggingFace: {model_name}")
 
         if model_type == "borzoi":
@@ -205,6 +289,12 @@ def load_model_from_pretrained(
         logger.info(f"Successfully loaded {type(model).__name__} from HuggingFace")
         return model
     elif source == "huggingface_checkpoint":
+        if skip_pretrained_load:
+            logger.warning(
+                "skip_pretrained_load=True is not supported for source='huggingface_checkpoint' "
+                "(the downloaded file defines the model architecture). Downloading as usual."
+            )
+
         from huggingface_hub import hf_hub_download
 
         filename = model_kwargs.pop("filename", "model.ckpt")
@@ -241,6 +331,9 @@ def load_model_from_pretrained(
         logger.info(f"Successfully loaded {type(model).__name__} from HuggingFace checkpoint")
         return model
     elif source == "alphagenome":
+        if skip_pretrained_load:
+            return _build_alphagenome_skeleton(model_kwargs)
+
         from pathlib import Path as _Path
 
         from enhancerdesigner.models.alphagenome import AlphaGenomeWrapper

@@ -305,7 +305,33 @@ class TestLoadModelFromLightningCheckpoint:
         fake_module.load_state_dict.assert_called_once_with({})
         fake_model.eval.assert_called_once()
 
-    def test_old_style_finetuned_checkpoint_uses_enformer_finetuning_module(self, tmp_path):
+    def test_unified_finetuning_checkpoint_passes_skip_pretrained_load(self, tmp_path):
+        """load_model_from_lightning_checkpoint passes _skip_pretrained_load=True to BaseLightningModule."""
+        ckpt_path = tmp_path / "finetune.ckpt"
+        hyper_params = {
+            "mode": "single-species",
+            "species": "human",
+            "target_names": ["t1"],
+            "model_config": {},
+            "finetuning_config": {
+                "pretrained_model": {"_target_": "some.loader"},
+                "adapter": {"model_type": "enformer"},
+                "freezing": {},
+            },
+        }
+        self._save_checkpoint(ckpt_path, hyper_params)
+        fake_module, _ = self._make_fake_module(["t1"])
+
+        with patch(
+            "enhancerdesigner.models.lightning_module.BaseLightningModule",
+            return_value=fake_module,
+        ) as mock_cls:
+            from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
+
+            load_model_from_lightning_checkpoint(ckpt_path)
+
+        call_kwargs = mock_cls.call_args[1]
+        assert call_kwargs.get("_skip_pretrained_load") is True
         """Old-style checkpoint (pretrained_model_name in model_config) routes to EnformerFinetuningModule."""
         ckpt_path = tmp_path / "old_finetune.ckpt"
         hyper_params = {
@@ -573,3 +599,205 @@ class TestLoadModelFromPretrainedHuggingfaceCheckpoint:
 
         with pytest.raises(ValueError, match="Unknown source"):
             load_model_from_pretrained("some/model", source="gcs")
+
+
+# ---------------------------------------------------------------------------
+# Tests for skip_pretrained_load (Issue #161)
+# ---------------------------------------------------------------------------
+
+
+class TestSkipPretrainedLoad:
+    """Tests that skip_pretrained_load=True bypasses HuggingFace downloads."""
+
+    def test_enformer_skeleton_does_not_call_from_pretrained(self):
+        """With skip_pretrained_load=True, EnformerWrapper.from_pretrained is never called."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+
+        fake_wrapper = MagicMock()
+        with patch("enhancerdesigner.models.enformer.EnformerWrapper") as mock_cls:
+            mock_cls.from_pretrained = MagicMock()
+            mock_cls.return_value = fake_wrapper
+
+            result = load_model_from_pretrained(
+                "EleutherAI/enformer-official-rough",
+                source="huggingface",
+                model_type="enformer",
+                skip_pretrained_load=True,
+            )
+
+        mock_cls.from_pretrained.assert_not_called()
+        mock_cls.assert_called_once_with(output_heads={"human": 1})
+        assert result is fake_wrapper
+
+    def test_borzoi_skeleton_does_not_call_from_pretrained(self):
+        """With skip_pretrained_load=True, BorzoiWrapper.from_pretrained is never called."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+
+        fake_wrapper = MagicMock()
+        with patch("enhancerdesigner.models.borzoi.BorzoiWrapper") as mock_cls:
+            mock_cls.from_pretrained = MagicMock()
+            mock_cls.return_value = fake_wrapper
+
+            result = load_model_from_pretrained(
+                "johahi/borzoi-replicate-0",
+                source="huggingface",
+                model_type="borzoi",
+                skip_pretrained_load=True,
+            )
+
+        mock_cls.from_pretrained.assert_not_called()
+        mock_cls.assert_called_once_with(output_heads={"human": 1, "mouse": 1})
+        assert result is fake_wrapper
+
+    def test_alphagenome_skeleton_does_not_call_from_pretrained(self):
+        """With skip_pretrained_load=True, AlphaGenomeWrapper.from_pretrained is never called."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+
+        fake_wrapper = MagicMock()
+        with patch("enhancerdesigner.models.alphagenome.AlphaGenomeWrapper") as mock_cls:
+            mock_cls.from_pretrained = MagicMock()
+            mock_cls.return_value = fake_wrapper
+
+            result = load_model_from_pretrained(
+                "gtca/alphagenome_pytorch",
+                source="alphagenome",
+                skip_pretrained_load=True,
+                primary_modality="atac",
+                primary_resolution=128,
+            )
+
+        mock_cls.from_pretrained.assert_not_called()
+        assert result is fake_wrapper
+
+    def test_alphagenome_skeleton_passes_modality_and_resolution(self):
+        """AlphaGenome skeleton forwards primary_modality and primary_resolution."""
+        from enhancerdesigner.models.checkpoint_utils import _build_alphagenome_skeleton
+
+        fake_wrapper = MagicMock()
+        with patch("enhancerdesigner.models.alphagenome.AlphaGenomeWrapper") as mock_cls:
+            mock_cls.return_value = fake_wrapper
+
+            _build_alphagenome_skeleton({"primary_modality": "dnase", "primary_resolution": 128})
+
+        call_kwargs = mock_cls.call_args[1]
+        assert call_kwargs["primary_modality"] == "dnase"
+        assert call_kwargs["primary_resolution"] == 128
+
+    def test_huggingface_skeleton_unknown_model_type_raises(self):
+        """_build_huggingface_skeleton raises ValueError for unsupported model_type."""
+        from enhancerdesigner.models.checkpoint_utils import _build_huggingface_skeleton
+
+        with pytest.raises(ValueError, match="skip_pretrained_load=True is not supported"):
+            _build_huggingface_skeleton("unknown_arch", {})
+
+    def test_huggingface_checkpoint_source_warns_and_still_downloads(self):
+        """skip_pretrained_load=True with source='huggingface_checkpoint' logs a warning and proceeds."""
+        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+
+        fake_model = MagicMock()
+        with patch("huggingface_hub.hf_hub_download", return_value="/tmp/model.ckpt"):
+            with patch(
+                "enhancerdesigner.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint",
+                return_value=fake_model,
+            ) as mock_load:
+                result = load_model_from_pretrained(
+                    "your-org/dilated-cnn-human",
+                    source="huggingface_checkpoint",
+                    filename="model.ckpt",
+                    architecture="dilated_cnn",
+                    skip_pretrained_load=True,
+                )
+
+        # Still downloads and loads despite the flag
+        mock_load.assert_called_once()
+        assert result is fake_model
+
+    def test_lightning_module_skip_flag_propagates_to_factory(self):
+        """_skip_pretrained_load=True propagates to the pretrained model factory."""
+        import torch.nn as nn
+
+        from enhancerdesigner.models.lightning_module import BaseLightningModule
+
+        # Minimal config so BaseLightningModule can init the model path via finetuning_config
+        finetuning_config = {
+            "pretrained_model": {
+                "_target_": "enhancerdesigner.models.checkpoint_utils.load_model_from_pretrained",
+                "model_name": "EleutherAI/enformer-official-rough",
+                "source": "huggingface",
+                "model_type": "enformer",
+            },
+            "adapter": {"model_type": "enformer"},
+            "freezing": {"unfreeze_groups": ["head"]},
+        }
+
+        fake_pretrained = MagicMock(spec=nn.Module)
+        fake_pretrained.forward = MagicMock()
+        # EnformerAdapter needs model.model
+        fake_pretrained.model = MagicMock(spec=nn.Module)
+
+        fake_adapted = MagicMock(spec=nn.Module)
+        fake_adapted.target_names = ["t1", "t2"]
+
+        target_names = ["t1", "t2"]
+        base_kwargs = dict(
+            mode="single-species",
+            species="human",
+            target_names=target_names,
+            model_config={},
+            optimizer_config={"_target_": "torch.optim.Adam", "lr": 1e-4},
+            scheduler_config={"_target_": "torch.optim.lr_scheduler.StepLR", "step_size": 1},
+            loss_fn_config={"_target_": "enhancerdesigner.losses.poisson.PoissonLoss"},
+            learning_rate=1e-4,
+            train_metrics_config=[],
+            val_metrics_config=[],
+            finetuning_config=finetuning_config,
+        )
+
+        captured_kwargs: dict = {}
+
+        def fake_load_pretrained(model_name, **kwargs):
+            captured_kwargs.update(kwargs)
+            return fake_pretrained
+
+        with patch(
+            "enhancerdesigner.models.checkpoint_utils.load_model_from_pretrained",
+            side_effect=fake_load_pretrained,
+        ):
+            with patch(
+                "enhancerdesigner.models.head_adapters.get_adapter_for_model",
+                return_value=fake_adapted,
+            ):
+                with patch("enhancerdesigner.training.freezing.apply_freezing_config"):
+                    BaseLightningModule(**base_kwargs, _skip_pretrained_load=True)
+
+        assert captured_kwargs.get("skip_pretrained_load") is True, (
+            "_skip_pretrained_load=True must be forwarded to load_model_from_pretrained"
+        )
+
+    def test_lightning_module_skip_flag_not_in_hparams(self):
+        """_skip_pretrained_load is not saved in hyperparameters."""
+        import torch.nn as nn
+
+        from enhancerdesigner.models.lightning_module import BaseLightningModule
+
+        target_names = ["t1"]
+        base_kwargs = dict(
+            mode="single-species",
+            species="human",
+            target_names=target_names,
+            model_config={"_target_": "tests.models.test_checkpoint_loading._make_fake_model"},
+            optimizer_config={"_target_": "torch.optim.Adam", "lr": 1e-4},
+            scheduler_config={"_target_": "torch.optim.lr_scheduler.StepLR", "step_size": 1},
+            loss_fn_config={"_target_": "enhancerdesigner.losses.poisson.PoissonLoss"},
+            learning_rate=1e-4,
+            train_metrics_config=[],
+            val_metrics_config=[],
+        )
+
+        fake_model = MagicMock(spec=nn.Module)
+        fake_model.target_names = target_names
+
+        with patch("hydra.utils.instantiate", return_value=fake_model):
+            module = BaseLightningModule(**base_kwargs, _skip_pretrained_load=False)
+
+        assert "_skip_pretrained_load" not in module.hparams

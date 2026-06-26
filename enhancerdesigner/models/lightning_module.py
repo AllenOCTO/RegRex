@@ -81,6 +81,7 @@ class BaseLightningModule(L.LightningModule):
         train_metrics_config: list[dict],
         val_metrics_config: list[dict],
         finetuning_config: dict | None = None,
+        _skip_pretrained_load: bool = False,
     ):
         super().__init__()
         self.save_hyperparameters(
@@ -94,6 +95,7 @@ class BaseLightningModule(L.LightningModule):
                 "finetuning_config",
                 "species",
                 "target_names",
+                "_skip_pretrained_load",
             ]
         )
         # Save configs as plain Python dicts so torch.load(weights_only=True) can deserialize them.
@@ -117,7 +119,9 @@ class BaseLightningModule(L.LightningModule):
 
         # Finetuning mode: load pretrained model, apply adapter, apply freezing
         if finetuning_config is not None:
-            self.model: BaseModel = self._build_finetuning_model(finetuning_config, target_names)
+            self.model: BaseModel = self._build_finetuning_model(
+                finetuning_config, target_names, skip_pretrained_load=_skip_pretrained_load
+            )
         else:
             # Training from scratch: build model via Hydra instantiate
             # The model_config must contain _target_ pointing to the factory.
@@ -160,6 +164,7 @@ class BaseLightningModule(L.LightningModule):
         self,
         finetuning_config: dict,
         target_names: list[str] | dict[str, list[str]],
+        skip_pretrained_load: bool = False,
     ) -> BaseModel:
         """
         Build model for finetuning mode.
@@ -172,6 +177,11 @@ class BaseLightningModule(L.LightningModule):
                 - adapter: config for adapter (model_type, num_tracks, etc.)
                 - freezing: config for freezing (freeze_groups or unfreeze_groups)
             target_names: Target names for the new head
+            skip_pretrained_load: When ``True``, builds the model architecture
+                without downloading pretrained weights.  Use this when the
+                weights will be loaded from a Lightning checkpoint immediately
+                afterwards (e.g. when resuming via ``ckpt_path``), to avoid the
+                latency of re-downloading weights that will be overwritten.
 
         Returns:
             Model ready for finetuning (with adapter and freezing applied)
@@ -187,7 +197,11 @@ class BaseLightningModule(L.LightningModule):
             raise ValueError("finetuning_config must contain 'pretrained_model' section")
 
         # Load via checkpoint utils
-        pretrained_model = hydra.utils.instantiate(pretrained_config, _convert_="all")
+        if skip_pretrained_load:
+            logger.info("Skipping pretrained weight download; building architecture skeleton for checkpoint resume")
+            pretrained_model = hydra.utils.instantiate(pretrained_config, _convert_="all", skip_pretrained_load=True)
+        else:
+            pretrained_model = hydra.utils.instantiate(pretrained_config, _convert_="all")
 
         if not hasattr(pretrained_model, "forward"):
             raise ValueError(

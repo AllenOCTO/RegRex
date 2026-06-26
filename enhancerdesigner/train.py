@@ -96,6 +96,11 @@ def main(cfg: DictConfig):
         logger.info(f"Initializing {model_choice} model in {cfg.mode} mode...")
         model_config = cfg.model
 
+    # Resolve checkpoint path before building the model so that finetuning runs
+    # can skip the pretrained-weight download when the weights will be immediately
+    # overwritten by the checkpoint state dict.
+    ckpt_path = resolve_ckpt_path(cfg)
+
     model = BaseLightningModule(
         mode=cfg.mode,
         species=cfg.data.species,
@@ -108,6 +113,7 @@ def main(cfg: DictConfig):
         train_metrics_config=cfg.metrics.train_metrics,
         val_metrics_config=cfg.metrics.val_metrics,
         finetuning_config=cfg.get("finetuning"),
+        _skip_pretrained_load=is_finetuning and ckpt_path is not None,
     )
 
     # Instantiate callbacks
@@ -157,7 +163,7 @@ def main(cfg: DictConfig):
     trainer.fit(
         model=model,
         datamodule=datamodule,
-        ckpt_path=resolve_ckpt_path(cfg),
+        ckpt_path=ckpt_path,
     )
 
     # Test on best model if test dataset exists
