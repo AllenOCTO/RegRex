@@ -17,9 +17,7 @@ import pytest
 import torch
 
 from enhancerdesigner.models.enformer import (
-    ENFORMER_DEFAULT_BIN_SIZE,
     ENFORMER_DEFAULT_INPUT_LENGTH,
-    ENFORMER_DEFAULT_OUTPUT_BINS,
 )
 
 
@@ -132,6 +130,7 @@ class TestCheckpointMetadataPropagation:
 
         # Should keep the existing custom value
         assert model.input_length == 131_072
+
 
 # ---------------------------------------------------------------------------
 # Tests for load_model_from_lightning_checkpoint (unified checkpoint loader)
