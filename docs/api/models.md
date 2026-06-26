@@ -47,10 +47,3 @@ All models implement `BaseModel`. See [Contributing > Adding a new model](../con
     options:
       show_source: true
       members_order: source
-
-### Finetuning
-
-::: enhancerdesigner.models.lightning_enformer_finetune.EnformerFinetuningModule
-    options:
-      show_source: true
-      members_order: source

@@ -544,9 +544,8 @@ def load_enformer_from_lightning_checkpoint(
     Load Enformer model from a Lightning checkpoint (.ckpt file).
 
     For retrained models (BaseLightningModule checkpoints), returns an
-    EnformerWrapper.  For finetuned models (EnformerFinetuningModule checkpoints),
-    returns a HeadAdapterWrapper with target_names and model spec attributes
-    propagated from the Lightning module.
+    EnformerWrapper.  Old-style finetuning checkpoints saved with the removed
+    EnformerFinetuningModule are no longer supported.
 
     Architecture parameters (input_length, bin_size, output_bins) are
     extracted from the checkpoint's saved hyperparameters.  If the
@@ -559,13 +558,12 @@ def load_enformer_from_lightning_checkpoint(
                      If None, loads to same device as when saved.
 
     Returns:
-        Model instance (EnformerWrapper or HeadAdapterWrapper) with loaded weights
+        EnformerWrapper instance with loaded weights
 
     Example:
         >>> model = load_enformer_from_lightning_checkpoint("path/to/checkpoint.ckpt")
         >>> model.eval()
     """
-    from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
     from enhancerdesigner.models.lightning_module import BaseLightningModule
 
     checkpoint_path = Path(checkpoint_path)
@@ -584,19 +582,23 @@ def load_enformer_from_lightning_checkpoint(
     # Extract hyperparameters from checkpoint
     hyper_parameters = checkpoint.get("hyper_parameters", {})
 
-    # Finetuned checkpoints have pretrained_model_name in model_config
+    # Finetuned checkpoints have pretrained_model_name in model_config.
+    # EnformerFinetuningModule has been removed; these checkpoints can no longer be loaded.
     model_config = hyper_parameters.get("model_config", {})
-    is_finetuned = "pretrained_model_name" in model_config
+    if "pretrained_model_name" in model_config:
+        msg = (
+            "Old-style finetuning checkpoint detected (pretrained_model_name in model_config). "
+            "EnformerFinetuningModule has been removed and these checkpoints can no longer be loaded. "
+            "Re-finetune using BaseLightningModule with a finetuning_config."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
 
-    lightning_module: BaseLightningModule | EnformerFinetuningModule
-    if is_finetuned:
-        lightning_module = EnformerFinetuningModule(**hyper_parameters)
-    else:
-        # Ensure model_config has _target_ for Hydra instantiation
-        if "_target_" not in model_config:
-            model_config["_target_"] = "enhancerdesigner.models.enformer.create_enformer"
-            hyper_parameters["model_config"] = model_config
-        lightning_module = BaseLightningModule(**hyper_parameters)
+    # Ensure model_config has _target_ for Hydra instantiation
+    if "_target_" not in model_config:
+        model_config["_target_"] = "enhancerdesigner.models.enformer.create_enformer"
+        hyper_parameters["model_config"] = model_config
+    lightning_module: BaseLightningModule = BaseLightningModule(**hyper_parameters)
 
     # Load the state dict
     lightning_module.load_state_dict(checkpoint["state_dict"])
