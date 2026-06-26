@@ -13,6 +13,9 @@ contributions:
   n_sequences: 5
   max_logo_length: 5000      # skip detailed logo plots for sequences longer than this
   batch_size: 4
+  # Gradient integrated-gradients options (used when method=integrated_grad or expected_integrated_grad)
+  num_steps: 25         # number of integration steps along the path
+  num_baselines: 25     # number of random baselines (expected_integrated_grad only)
   # Tangermeme-specific options (used when backend=tangermeme)
   n_shuffles: 10
   random_state: 42
