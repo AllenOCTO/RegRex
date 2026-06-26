@@ -637,7 +637,7 @@ def load_enformer_from_lightning_checkpoint(
     # For retrained EnformerWrapper models, propagate metadata when missing
     # (needed for checkpoints saved before metadata was stored on the model).
     if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
-        propagated_names = lightning_module.target_names  # type: ignore[assignment]
+        propagated_names: list[str] | dict[str, list[str]] = lightning_module.target_names  # type: ignore[assignment]
         model.target_names = propagated_names  # type: ignore[misc]
         logger.info(f"  Propagated target_names ({len(propagated_names)} tracks) to model")
 
