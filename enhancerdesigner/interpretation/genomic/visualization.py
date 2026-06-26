@@ -534,9 +534,9 @@ def plot_genomic_region(
     genes: list,
     cfg: DictConfig,
     output_dir: Path,
-    cell_type: str = None,
-    enhancers: list = None,
-    ccre_tracks: list = None,
+    cell_type: str | None = None,
+    enhancers: list | None = None,
+    ccre_tracks: list | None = None,
     bigwig_signals: list | None = None,
 ):
     """Create a comprehensive multi-panel plot of a genomic region.
