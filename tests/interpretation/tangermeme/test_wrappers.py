@@ -1,4 +1,4 @@
-"""Tests for load_model_for_tangermeme and the tangermeme EnformerWrapper."""
+"""Tests for load_model_for_tangermeme and the tangermeme TangermemeWrapper."""
 
 import importlib
 from unittest.mock import MagicMock, patch
@@ -9,7 +9,7 @@ import torch.nn as nn
 from omegaconf import OmegaConf
 
 from enhancerdesigner.interpretation.tangermeme.wrappers import (
-    EnformerWrapper,
+    TangermemeWrapper,
     load_model_for_tangermeme,
 )
 
@@ -50,7 +50,7 @@ class TestLoadModelForTangermeme:
         base_model = nn.Linear(4, 2)
         with _mock_import(base_model):
             result = load_model_for_tangermeme(str(tmp_path / "model.ckpt"), _CFG_WITH_WRAPPER)
-        assert isinstance(result, EnformerWrapper)
+        assert isinstance(result, TangermemeWrapper)
         assert result.model is base_model
 
     def test_model_is_in_eval_mode(self, tmp_path: pytest.TempPathFactory) -> None:
@@ -78,7 +78,7 @@ class TestEnformerWrapper:
         return nn.Identity()
 
     def test_forward_transposes_input(self, base_model: nn.Module, cfg: OmegaConf) -> None:
-        wrapper = EnformerWrapper(base_model, cfg)
+        wrapper = TangermemeWrapper(base_model, cfg)
         x = torch.randn(2, 4, 100)  # (B, 4, L) — tangermeme format
         out = wrapper(x)
         # Identity model passes through; after transpose in and implicit no-op, shape is (B, L, 4)
@@ -86,7 +86,58 @@ class TestEnformerWrapper:
 
     def test_forward_skips_transpose_when_disabled(self, base_model: nn.Module) -> None:
         cfg = OmegaConf.create({"transpose_input": False, "disable_checkpointing": False})
-        wrapper = EnformerWrapper(base_model, cfg)
+        wrapper = TangermemeWrapper(base_model, cfg)
         x = torch.randn(2, 4, 100)
         out = wrapper(x)
         assert out.shape == (2, 4, 100)
+
+    def test_disable_checkpointing_delegates_to_model(self) -> None:
+        """disable_gradient_checkpointing() on the model must be called when requested."""
+
+        class _ModelWithCheckpointing(nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.checkpointing_disabled = False
+
+            def disable_gradient_checkpointing(self) -> None:
+                self.checkpointing_disabled = True
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                return x
+
+        model = _ModelWithCheckpointing()
+        cfg = OmegaConf.create({"transpose_input": False, "disable_checkpointing": True})
+        TangermemeWrapper(model, cfg)
+        assert model.checkpointing_disabled
+
+    def test_no_error_when_model_lacks_disable_method(self) -> None:
+        """Wrapper must not raise for models that don't override disable_gradient_checkpointing()."""
+        from enhancerdesigner.models.base import BaseModel
+
+        class _MinimalModel(BaseModel):
+            """Minimal BaseModel that inherits the no-op disable_gradient_checkpointing."""
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                return x
+
+            def forward_onehot(self, x: torch.Tensor, **_) -> torch.Tensor:
+                return x
+
+            @property
+            def target_names(self):
+                return []
+
+            @property
+            def input_length(self):
+                return 10
+
+            @property
+            def bin_size(self):
+                return 10
+
+            @property
+            def output_bins(self):
+                return 1
+
+        cfg = OmegaConf.create({"transpose_input": False, "disable_checkpointing": True})
+        TangermemeWrapper(_MinimalModel(), cfg)  # must not raise

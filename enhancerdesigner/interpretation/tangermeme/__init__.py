@@ -8,12 +8,12 @@ optimized for Enformer and similar models.
 from .attribution import deep_lift_shap
 from .marginalization import marginalize
 from .seqlets import analyze_seqlets
-from .wrappers import EnformerWrapper, load_model_for_tangermeme
+from .wrappers import TangermemeWrapper, load_model_for_tangermeme
 
 __all__ = [
     "deep_lift_shap",
     "marginalize",
     "analyze_seqlets",
-    "EnformerWrapper",
+    "TangermemeWrapper",
     "load_model_for_tangermeme",
 ]

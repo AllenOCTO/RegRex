@@ -5,9 +5,6 @@ Handles different model architectures and tensor format conversions
 for compatibility with tangermeme tools.
 """
 
-from collections.abc import Iterable
-from typing import Any, cast
-
 import torch
 import torch.nn as nn
 from omegaconf import DictConfig
@@ -17,11 +14,12 @@ from enhancerdesigner.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-class EnformerWrapper(nn.Module):
+class TangermemeWrapper(nn.Module):
     """
-    Wrapper for Enformer-based models to work with tangermeme.
+    General wrapper for models to work with tangermeme.
 
     Handles tensor transposition and gradient checkpointing settings.
+    Supports any model that implements ``disable_gradient_checkpointing()``.
     """
 
     def __init__(self, model: nn.Module, config: DictConfig):
@@ -38,23 +36,12 @@ class EnformerWrapper(nn.Module):
         if config.get("disable_checkpointing", True):
             self._disable_checkpointing()
 
-    def _disable_checkpointing(self):
-        """Disable gradient checkpointing for interpretability."""
+    def _disable_checkpointing(self) -> None:
+        """Disable gradient checkpointing by delegating to the model."""
         logger.info("Disabling gradient checkpointing for interpretability...")
-
-        if hasattr(self.model, "model") and hasattr(self.model.model, "enformer"):
-            enformer = self.model.model.enformer
-            if hasattr(enformer, "use_checkpointing"):
-                enformer.use_checkpointing = False
-                logger.info("  - Disabled use_checkpointing on Enformer")
-
-            # Also disable checkpointing in transformer blocks if they exist
-            if hasattr(enformer, "_trunk") and hasattr(enformer._trunk, "_transformer"):
-                for _i, block in enumerate(cast(Iterable[Any], enformer._trunk._transformer)):
-                    if hasattr(block, "use_checkpointing"):
-                        block.use_checkpointing = False
-
-            logger.info("  - Gradient checkpointing fully disabled")
+        disable = getattr(self.model, "disable_gradient_checkpointing", None)
+        if callable(disable):
+            disable()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
@@ -102,7 +89,7 @@ def load_model_for_tangermeme(checkpoint_path: str, model_config: DictConfig, de
     # Wrap model if needed
     if model_config.get("requires_wrapper", False):
         logger.info("Wrapping model for interpretability...")
-        model = EnformerWrapper(base_model, model_config.wrapper)
+        model = TangermemeWrapper(base_model, model_config.wrapper)
     else:
         model = base_model
 
