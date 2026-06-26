@@ -223,6 +223,21 @@ class EnformerWrapper(BaseModel):
         """
         return self._input_length
 
+    def disable_gradient_checkpointing(self) -> None:
+        """Disable gradient checkpointing for interpretability tools (e.g., DeepLIFT/SHAP).
+
+        Gradient checkpointing is incompatible with attribution methods that require
+        multiple backward passes through the same activations.
+        """
+        if hasattr(self.model, "use_checkpointing"):
+            self.model.use_checkpointing = False
+            logger.info("Disabled use_checkpointing on Enformer")
+        if hasattr(self.model, "_trunk") and hasattr(self.model._trunk, "_transformer"):
+            for block in self.model._trunk._transformer:
+                if hasattr(block, "use_checkpointing"):
+                    block.use_checkpointing = False
+        logger.info("Gradient checkpointing disabled on Enformer")
+
     def predict_on_sequence(
         self,
         seq: torch.Tensor,

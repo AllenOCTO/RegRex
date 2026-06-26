@@ -420,6 +420,24 @@ class TestFromPretrainedHuggingFace:
             mock_dl.assert_not_called()
 
 
+class TestGradientCheckpointing:
+    """Test disable_gradient_checkpointing()."""
+
+    def test_disables_checkpointing_on_all_components(self, mock_alphagenome_cls) -> None:
+        mock_cls, mock_instance = mock_alphagenome_cls
+        # Give the mock sub-components a gradient_checkpointing attribute
+        for component_name in ("encoder", "tower", "decoder"):
+            component = MagicMock()
+            component.gradient_checkpointing = True
+            setattr(mock_instance, component_name, component)
+
+        wrapper = AlphaGenomeWrapper(input_length=_TEST_INPUT, bin_size=_BIN_SIZE, output_bins=_TEST_BINS)
+        wrapper.disable_gradient_checkpointing()
+
+        for component_name in ("encoder", "tower", "decoder"):
+            assert getattr(mock_instance, component_name).gradient_checkpointing is False
+
+
 class TestLoadAlphagenomePretrained:
     """Tests for load_alphagenome_pretrained factory function."""
 

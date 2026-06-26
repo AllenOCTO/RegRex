@@ -40,7 +40,7 @@ from enhancerdesigner.interpretation.marginalization_analysis import (
 
 # Tangermeme-based methods (higher-level)
 from enhancerdesigner.interpretation.tangermeme import (
-    EnformerWrapper,
+    TangermemeWrapper,
     analyze_seqlets,
     deep_lift_shap,
     load_model_for_tangermeme,
@@ -64,7 +64,7 @@ __all__ = [
     "deep_lift_shap",
     "marginalize",
     "analyze_seqlets",
-    "EnformerWrapper",
+    "TangermemeWrapper",
     "load_model_for_tangermeme",
     # Shared utilities
     "extract_layer_embeddings",

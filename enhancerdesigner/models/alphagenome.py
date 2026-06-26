@@ -259,6 +259,18 @@ class AlphaGenomeWrapper(BaseModel):
         """
         return self._input_length
 
+    def disable_gradient_checkpointing(self) -> None:
+        """Disable gradient checkpointing for interpretability tools (e.g., DeepLIFT/SHAP).
+
+        Gradient checkpointing is incompatible with attribution methods that require
+        multiple backward passes through the same activations.
+        """
+        for component_name in ("encoder", "tower", "decoder"):
+            component = getattr(self.model, component_name, None)
+            if component is not None and hasattr(component, "gradient_checkpointing"):
+                component.gradient_checkpointing = False
+        logger.info("Gradient checkpointing disabled on AlphaGenome")
+
     def predict_on_sequence(
         self,
         seq: torch.Tensor,
