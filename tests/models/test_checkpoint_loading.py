@@ -30,7 +30,6 @@ class TestCheckpointMetadataPropagation:
         """Old-style finetuning checkpoint (pretrained_model_name in model_config) must raise ValueError."""
         from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
 
-
         mock_torch_load.return_value = {
             "hyper_parameters": {
                 "target_names": ["t1", "t2", "t3"],
