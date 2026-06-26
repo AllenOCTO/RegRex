@@ -50,8 +50,15 @@ def run_genomic_region(
     region_cfg = cfg.genomic_region
     fasta_only = region_cfg.get("fasta_file") is not None and len(sequences) == 0
 
-    # Load coordinates from TSV when running in fasta-only mode
-    if fasta_only and meta.empty and cfg.data.get("file_path") not in (None, "???"):
+    # Load coordinates from TSV when running in fasta-only mode.
+    # Only attempt this when data.separator exists — its presence indicates
+    # data.file_path is a tabular coordinate file, not a FASTA.
+    if (
+        fasta_only
+        and meta.empty
+        and cfg.data.get("file_path") not in (None, "???")
+        and cfg.data.get("separator") is not None
+    ):
         meta = pd.read_csv(cfg.data.file_path, sep=cfg.data.separator)
         if cfg.data.max_sequences is not None:
             meta = meta.head(cfg.data.max_sequences)
@@ -92,7 +99,7 @@ def run_genomic_region(
         )
 
         # Annotations
-        genes, enhancers, ccre_tracks, phylop_scores = _load_annotations(
+        genes, enhancers, ccre_tracks, bigwig_signals = _load_annotations(
             region_cfg,
             chrom,
             start,
@@ -115,12 +122,12 @@ def run_genomic_region(
             targets_full=targets_full,
             attributions=attributions,
             genes=genes,
-            phylop_scores=phylop_scores,
             cfg=cfg,
             output_dir=output_dir,
             cell_type=cell_type,
             enhancers=enhancers,
             ccre_tracks=ccre_tracks,
+            bigwig_signals=bigwig_signals,
         )
 
     logger.info("Completed genomic region visualization")
@@ -267,9 +274,15 @@ def _load_annotations(
         logger.info(f"Loaded {len(elements)} immune cCREs")
         ccre_tracks.append(("cCREs\nImmune B/T", elements))
 
-    phylop_scores = None
-    if region_cfg.get("phylop_file"):
-        logger.info(f"Loading PhyloP scores from {region_cfg.phylop_file}")
-        phylop_scores = extract_bigwig_values(region_cfg.phylop_file, chrom, start, end, n_input_bins, model_bin_size)
+    bigwig_signals = []
+    for sig_cfg in region_cfg.get("bigwig_signals") or []:
+        file = sig_cfg.get("file")
+        if not file:
+            continue
+        label = sig_cfg.get("label") or Path(file).stem
+        color = sig_cfg.get("color") or "steelblue"
+        logger.info(f"Loading custom signal '{label}' from {file}")
+        values = extract_bigwig_values(file, chrom, start, end, n_input_bins, model_bin_size)
+        bigwig_signals.append((label, values, color))
 
-    return genes, enhancers, ccre_tracks, phylop_scores
+    return genes, enhancers, ccre_tracks, bigwig_signals

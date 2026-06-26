@@ -19,9 +19,15 @@ genomic_region:
   cell_type_name: null
   gtf_file: null
   enhancer_file: null
-  phylop_file: null
   ccre_file: null
   ccre_file_immune: null
+  # Arbitrary BigWig signals — any number; each renders as its own track.
+  # Example:
+  #   bigwig_signals:
+  #     - file: /path/to/atac.bw
+  #       label: ATAC-seq
+  #       color: steelblue
+  bigwig_signals: []
   species: human
   # Visualization
   visualization:
@@ -33,7 +39,6 @@ genomic_region:
     show_prediction: true
     show_attribution: true
     show_genes: true
-    show_phylop: true
     show_enhancers: true
     show_ccres: true
     show_input_region: true

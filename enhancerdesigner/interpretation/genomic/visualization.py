@@ -103,7 +103,7 @@ def _determine_tracks(
     ccre_tracks: list | None,
     genes: list,
     enhancers: list | None,
-    phylop_scores: np.ndarray | None,
+    bigwig_signals: list | None = None,
 ) -> list[str]:
     """Build the ordered list of track names to render based on config and available data."""
     tracks = []
@@ -120,8 +120,8 @@ def _determine_tracks(
         tracks.append("genes")
     if viz_cfg.show_enhancers and enhancers and len(enhancers) > 0:
         tracks.append("enhancers")
-    if viz_cfg.show_phylop and phylop_scores is not None:
-        tracks.append("phylop")
+    for i in range(len(bigwig_signals or [])):
+        tracks.append(f"bigwig_signal_{i}")
     return tracks
 
 
@@ -395,6 +395,34 @@ def _draw_genomic_gene_track(
     style_track_axis(ax, show_grid=False)
 
 
+def _draw_bigwig_signal_track(
+    ax: plt.Axes,
+    bin_centers: np.ndarray,
+    values: np.ndarray,
+    label: str,
+    color: str,
+    display_start: int,
+    display_end: int,
+) -> None:
+    """Draw an arbitrary BigWig signal track.
+
+    Args:
+        ax: Matplotlib axis object
+        bin_centers: Bin centre coordinates
+        values: Signal values, shape (n_bins,)
+        label: Y-axis label for the track
+        color: Fill/line colour
+        display_start: Left edge of the x-axis display window
+        display_end: Right edge of the x-axis display window
+    """
+    ax.fill_between(bin_centers, 0, values, color=color, alpha=0.5, linewidth=0)
+    ax.plot(bin_centers, values, color=color, linewidth=0.5, alpha=0.8)
+    ax.set_ylabel(label, fontsize=24, rotation=0, ha="left", va="center")
+    ax.yaxis.set_label_coords(-0.25, 0.5)
+    ax.set_xlim(display_start, display_end)
+    style_track_axis(ax)
+
+
 def _draw_phylop_track(
     ax: plt.Axes,
     bin_centers: np.ndarray,
@@ -504,12 +532,12 @@ def plot_genomic_region(
     targets_full: np.ndarray,
     attributions: np.ndarray,
     genes: list,
-    phylop_scores: np.ndarray,
     cfg: DictConfig,
     output_dir: Path,
     cell_type: str = None,
     enhancers: list = None,
     ccre_tracks: list = None,
+    bigwig_signals: list | None = None,
 ):
     """Create a comprehensive multi-panel plot of a genomic region.
 
@@ -521,7 +549,6 @@ def plot_genomic_region(
         targets_full: Target values from BigWig over full region, shape (n_input_bins,)
         attributions: Attribution scores, shape (seq_length,) - aggregated across nucleotides
         genes: List of gene dictionaries with keys: gene_name, start, end, strand, exons
-        phylop_scores: Conservation scores over full region, shape (n_input_bins,)
         cfg: Configuration object
         output_dir: Output directory for saving plots
         cell_type: Cell type name to display (optional)
@@ -529,11 +556,14 @@ def plot_genomic_region(
         ccre_tracks: List of (label, elements) tuples where elements is a list of cCRE dicts.
             Each entry renders as a separate track row. Example:
             [("All cCREs", all_ccres), ("Immune B/T", immune_ccres)]
+        bigwig_signals: List of (label, values, color) tuples for arbitrary BigWig signal tracks.
+            Each entry renders as its own track row. Example:
+            [("ATAC-seq", atac_values, "steelblue"), ("H3K27ac", h3k27ac_values, "darkorange")]
 
     Examples:
         >>> plot_genomic_region(
         ...     "chr1", 1000000, 1196608, predictions, targets, attributions,
-        ...     genes, phylop, cfg, output_dir
+        ...     genes, cfg, output_dir
         ... )
     """
     # Support both config hierarchies:
@@ -544,7 +574,7 @@ def plot_genomic_region(
     else:
         viz_cfg = cfg.genomic_region.visualization
 
-    tracks_to_show = _determine_tracks(viz_cfg, attributions, ccre_tracks, genes, enhancers, phylop_scores)
+    tracks_to_show = _determine_tracks(viz_cfg, attributions, ccre_tracks, genes, enhancers, bigwig_signals)
     n_tracks = len(tracks_to_show)
     if n_tracks == 0:
         logger.warning("No tracks to display")
@@ -564,8 +594,6 @@ def plot_genomic_region(
     logger.info(f"  predictions: {predictions.shape}")
     if attributions is not None:
         logger.info(f"  attributions: {attributions.shape}")
-    if phylop_scores is not None:
-        logger.info(f"  phylop_scores: {phylop_scores.shape}")
 
     display_start, display_end = _compute_display_range(start, end, coords["pred_start"], coords["pred_end"], viz_cfg)
 
@@ -612,8 +640,10 @@ def plot_genomic_region(
             _draw_enhancer_track(ax, enhancers, display_start, display_end)
             ax.yaxis.set_label_coords(-0.25, 0.5)
             style_track_axis(ax, show_grid=False)
-        elif track_name == "phylop":
-            _draw_phylop_track(ax, coords["input_bin_centers"], phylop_scores, display_start, display_end)
+        elif track_name.startswith("bigwig_signal_"):
+            i = int(track_name.split("_")[-1])
+            label, values, color = (bigwig_signals or [])[i]
+            _draw_bigwig_signal_track(ax, coords["input_bin_centers"], values, label, color, display_start, display_end)
 
     axes[-1].set_xlim(display_start, display_end)
     _format_x_axis(axes, chrom)
