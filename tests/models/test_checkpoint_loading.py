@@ -332,6 +332,8 @@ class TestLoadModelFromLightningCheckpoint:
 
         call_kwargs = mock_cls.call_args[1]
         assert call_kwargs.get("_skip_pretrained_load") is True
+
+    def test_old_style_finetuned_checkpoint_uses_enformer_finetuning_module(self, tmp_path):
         """Old-style checkpoint (pretrained_model_name in model_config) routes to EnformerFinetuningModule."""
         ckpt_path = tmp_path / "old_finetune.ckpt"
         hyper_params = {
