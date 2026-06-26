@@ -566,9 +566,13 @@ def load_enformer_from_lightning_checkpoint(
     Load Enformer model from a Lightning checkpoint (.ckpt file).
 
     For retrained models (BaseLightningModule checkpoints), returns an
-    EnformerWrapper.  For finetuned models (EnformerFinetuningModule checkpoints),
-    returns the underlying HeadAdapterWrapper with target_names and model spec
-    attributes set directly on the object.
+    EnformerWrapper.  Old-style finetuning checkpoints saved with the removed
+    EnformerFinetuningModule are no longer supported.
+
+    Architecture parameters (input_length, bin_size, output_bins) are
+    extracted from the checkpoint's saved hyperparameters.  If the
+    checkpoint predates this convention, canonical Enformer defaults are
+    used.
 
     Args:
         checkpoint_path: Path to the Lightning .ckpt file
@@ -576,13 +580,12 @@ def load_enformer_from_lightning_checkpoint(
                      If None, loads to same device as when saved.
 
     Returns:
-        Model instance (EnformerWrapper or HeadAdapterWrapper) with loaded weights
+        EnformerWrapper instance with loaded weights
 
     Example:
         >>> model = load_enformer_from_lightning_checkpoint("path/to/checkpoint.ckpt")
         >>> model.eval()
     """
-    from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
     from enhancerdesigner.models.lightning_module import BaseLightningModule
 
     checkpoint_path = Path(checkpoint_path)
@@ -601,76 +604,50 @@ def load_enformer_from_lightning_checkpoint(
     # Extract hyperparameters from checkpoint
     hyper_parameters = checkpoint.get("hyper_parameters", {})
 
-    # Finetuned checkpoints have pretrained_model_name in model_config
+    # Finetuned checkpoints have pretrained_model_name in model_config.
+    # EnformerFinetuningModule has been removed; these checkpoints can no longer be loaded.
     model_config = hyper_parameters.get("model_config", {})
-    is_finetuned = "pretrained_model_name" in model_config
+    if "pretrained_model_name" in model_config:
+        msg = (
+            "Old-style finetuning checkpoint detected (pretrained_model_name in model_config). "
+            "EnformerFinetuningModule has been removed and these checkpoints can no longer be loaded. "
+            "Re-finetune using BaseLightningModule with a finetuning_config."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
 
     input_length = model_config.get("input_length", ENFORMER_DEFAULT_INPUT_LENGTH)
     bin_size = model_config.get("bin_size", ENFORMER_DEFAULT_BIN_SIZE)
     output_bins = model_config.get("output_bins", ENFORMER_DEFAULT_OUTPUT_BINS)
 
-    lightning_module: BaseLightningModule | EnformerFinetuningModule
-    if is_finetuned:
-        lightning_module = EnformerFinetuningModule(**hyper_parameters)
-    else:
-        # Ensure model_config has _target_ for Hydra instantiation
-        if "_target_" not in model_config:
-            model_config["_target_"] = "enhancerdesigner.models.enformer.create_enformer"
-            hyper_parameters["model_config"] = model_config
-        # Checkpoints saved before the torchmetrics refactor (ea5670a, 2026-03-16)
-        # do not store train_metrics_config / val_metrics_config.  Inject the
-        # canonical PearsonCorr metric so the module reconstructs without error.
-        _default_metric = [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget"}]
-        if "train_metrics_config" not in hyper_parameters or "val_metrics_config" not in hyper_parameters:
-            logger.warning(
-                "Checkpoint predates the torchmetrics refactor (ea5670a, 2026-03-16) and does not "
-                "store train_metrics_config / val_metrics_config. Injecting PearsonCorrPerSamplePerTarget "
-                "as the default metric. Re-save the checkpoint to silence this warning. "
-                "This compatibility will be removed in a future release."
-            )
-        hyper_parameters.setdefault("train_metrics_config", _default_metric)
-        hyper_parameters.setdefault("val_metrics_config", _default_metric)
-        lightning_module = BaseLightningModule(**hyper_parameters)
+    # Ensure model_config has _target_ for Hydra instantiation
+    if "_target_" not in model_config:
+        model_config["_target_"] = "enhancerdesigner.models.enformer.create_enformer"
+        hyper_parameters["model_config"] = model_config
+    lightning_module: BaseLightningModule = BaseLightningModule(**hyper_parameters)
 
     # Load the state dict
     lightning_module.load_state_dict(checkpoint["state_dict"])
 
     # Extract the underlying model
     raw_model = lightning_module.model
+    model = raw_model
+    model.eval()
 
-    if is_finetuned:
-        model: torch.nn.Module = raw_model
-        model.eval()
+    # For retrained EnformerWrapper models, propagate metadata when missing
+    # (needed for checkpoints saved before metadata was stored on the model).
+    if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
+        propagated_names = lightning_module.target_names  # type: ignore[assignment]
+        model.target_names = propagated_names  # type: ignore[misc]
+        logger.info(f"  Propagated target_names ({len(propagated_names)} tracks) to model")
 
-        if hasattr(lightning_module, "target_names"):
-            propagated_names: list[str] = lightning_module.target_names  # type: ignore[assignment]
-            model.target_names = propagated_names  # type: ignore[assignment]
-            logger.info(f"  Propagated target_names ({len(propagated_names)} tracks) to model")
-
-        model.input_length = input_length
-        model.bin_size = bin_size
-        model.output_bins = output_bins
+    if not hasattr(model, "input_length"):
+        model.input_length = input_length  # type: ignore[misc]
+        model.bin_size = bin_size  # type: ignore[misc]
+        model.output_bins = output_bins  # type: ignore[misc]
         logger.info(
             f"  Set model specs from checkpoint (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})"
         )
-    else:
-        model = raw_model
-        model.eval()
-
-        # For retrained EnformerWrapper models, propagate metadata when missing
-        # (needed for checkpoints saved before metadata was stored on the model).
-        if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):
-            propagated_names = lightning_module.target_names  # type: ignore[assignment]
-            model.target_names = propagated_names  # type: ignore[misc]
-            logger.info(f"  Propagated target_names ({len(propagated_names)} tracks) to model")
-
-        if not hasattr(model, "input_length"):
-            model.input_length = input_length  # type: ignore[misc]
-            model.bin_size = bin_size  # type: ignore[misc]
-            model.output_bins = output_bins  # type: ignore[misc]
-            logger.info(
-                f"  Set model specs from checkpoint (input_length={input_length}, bin_size={bin_size}, output_bins={output_bins})"
-            )
 
     logger.info("Successfully loaded model from Lightning checkpoint")
     logger.info(f"  Model type: {type(model).__name__}")

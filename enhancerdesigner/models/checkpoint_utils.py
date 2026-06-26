@@ -28,9 +28,9 @@ def load_model_from_lightning_checkpoint(
     """
     Load a model from a PyTorch Lightning checkpoint.
 
-    Automatically detects whether the checkpoint contains a finetuned model
-    (EnformerFinetuningModule) or a model trained from scratch (BaseLightningModule),
-    and loads the appropriate underlying model.
+    Loads a model trained via BaseLightningModule and returns the underlying
+    model instance. Old-style finetuning checkpoints saved with the removed
+    EnformerFinetuningModule are no longer supported.
 
     Args:
         checkpoint_path: Path to the Lightning .ckpt file
@@ -56,40 +56,37 @@ def load_model_from_lightning_checkpoint(
 
     # Determine checkpoint type from hyperparameters
     hyper_parameters = checkpoint.get("hyper_parameters", {})
+    model_config = hyper_parameters.get("model_config", {})
 
-    # Check if it's a finetuned checkpoint (has pretrained_model_name)
-    is_finetuned = "pretrained_model_name" in hyper_parameters.get("model_config", {})
+    # Old-style finetuning checkpoints stored pretrained_model_name in model_config.
+    # EnformerFinetuningModule has been removed; these checkpoints can no longer be loaded.
+    if "pretrained_model_name" in model_config:
+        msg = (
+            "Old-style finetuning checkpoint detected (pretrained_model_name in model_config). "
+            "EnformerFinetuningModule has been removed and these checkpoints can no longer be loaded. "
+            "Re-finetune using BaseLightningModule with a finetuning_config."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
 
-    if is_finetuned:
-        from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
+    from enhancerdesigner.models.lightning_module import BaseLightningModule
 
-        logger.info("Detected finetuned model checkpoint")
-        ft_module = EnformerFinetuningModule(**hyper_parameters)
-        ft_module.load_state_dict(checkpoint["state_dict"])
-        model = ft_module.model
-    else:
-        from enhancerdesigner.models.lightning_module import BaseLightningModule
+    # Ensure model_config has _target_ for Hydra instantiation, OR that
+    # finetuning_config is present (new unified finetuning format where
+    # BaseLightningModule was saved with a finetuning_config and an empty
+    # model_config, so _target_ is absent but the model can still be
+    # reconstructed via _build_finetuning_model).
+    has_finetuning_config = bool(hyper_parameters.get("finetuning_config"))
+    if "_target_" not in model_config and not has_finetuning_config:
+        logger.warning("No _target_ in model_config, attempting to infer...")
+        raise ValueError(
+            "Checkpoint model_config missing _target_. Cannot infer model type. "
+            "Use model-specific loading function instead."
+        )
 
-        logger.info("Detected training checkpoint")
-
-        # Ensure model_config has _target_ for Hydra instantiation, OR that
-        # finetuning_config is present (new unified finetuning format where
-        # BaseLightningModule was saved with a finetuning_config and an empty
-        # model_config, so _target_ is absent but the model can still be
-        # reconstructed via _build_finetuning_model).
-        model_config = hyper_parameters.get("model_config", {})
-        has_finetuning_config = bool(hyper_parameters.get("finetuning_config"))
-        if "_target_" not in model_config and not has_finetuning_config:
-            # Try to infer from model type
-            logger.warning("No _target_ in model_config, attempting to infer...")
-            raise ValueError(
-                "Checkpoint model_config missing _target_. Cannot infer model type. "
-                "Use model-specific loading function instead."
-            )
-
-        train_module = BaseLightningModule(**hyper_parameters)
-        train_module.load_state_dict(checkpoint["state_dict"])
-        model = train_module.model
+    train_module = BaseLightningModule(**hyper_parameters)
+    train_module.load_state_dict(checkpoint["state_dict"])
+    model = train_module.model
 
     model.eval()
 
