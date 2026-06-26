@@ -1,10 +1,10 @@
 """
-Inference script: extract embeddings, contribution scores, and predictions
-from a pretrained model given sequences in a tabular file.
+Inference script: run model predictions and extract embeddings.
 
-Sequences are provided as nucleotide strings in a TSV/CSV column.  They are
-integer-encoded and centre-padded (with padding index) to the model's
-``input_length`` automatically.
+For interpretability tasks (contributions, seqlets, saturation mutagenesis,
+marginalization, genomic region), use ``interpret.py``.
+
+For variant effect prediction, use ``variant_effects.py``.
 
 Usage examples::
 
@@ -14,35 +14,33 @@ Usage examples::
         data.file_path=my_enhancers.tsv \\
         data.sequence_column=enhancer_sequence \\
         data.metadata_columns=[class,primary_tcp] \\
-        tasks=[embeddings] \\
+        task=embeddings \\
         embeddings.layer=model.transformer \\
         embeddings.umap.color_by=[class,primary_tcp]
 
-    # Contribution scores for the first 10 sequences
+    # Embeddings from a FASTA file
     uv run python enhancerdesigner/inference.py \\
         model=enformer_pretrained \\
-        data.file_path=my_enhancers.tsv \\
-        data.sequence_column=enhancer_sequence \\
-        tasks=[contributions] \\
-        contributions.n_sequences=10 contributions.method=saliency_map
+        data=inference/fasta \\
+        data.file_path=my_sequences.fa \\
+        task=embeddings
 """
 
 from pathlib import Path
+from typing import Any
 
 import hydra
 import matplotlib
-import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
-import seaborn as sns
 import torch
 from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
-from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.data.sequence_data import SequenceData
-from enhancerdesigner.models.base import BaseModel
+from enhancerdesigner.inference_tasks import run_embeddings
 from enhancerdesigner.utils.logger import setup_logger
 
 matplotlib.use("Agg")
@@ -58,19 +56,14 @@ logger = setup_logger(__name__)
 def load_sequences_from_tabular(cfg_data: DictConfig) -> pd.DataFrame:
     """Read a TSV/CSV file and validate the sequence column exists.
 
-    Parameters
-    ----------
-    cfg_data
-        The ``data`` sub-config (from ``conf/data/inference/*.yaml``).
+    Args:
+        cfg_data: The ``data`` sub-config (from ``conf/data/inference/*.yaml``).
 
-    Returns
-    -------
-    DataFrame with at least the sequence column present.
+    Returns:
+        DataFrame with at least the sequence column present.
 
-    Raises
-    ------
-    ValueError
-        If the sequence column is missing from the file.
+    Raises:
+        ValueError: If the sequence column is missing from the file.
     """
     df = pd.read_csv(cfg_data.file_path, sep=cfg_data.separator)
     if cfg_data.max_sequences is not None:
@@ -83,248 +76,156 @@ def load_sequences_from_tabular(cfg_data: DictConfig) -> pd.DataFrame:
         raise ValueError(msg)
 
     df = df.dropna(subset=[seq_col]).reset_index(drop=True)
-
     logger.info(f"Loaded {len(df)} sequences from {cfg_data.file_path}")
     return df
 
 
-# ---------------------------------------------------------------------------
-# Embedding task
-# ---------------------------------------------------------------------------
+def load_sequences_from_fasta(cfg_data: DictConfig) -> tuple[list[str], pd.DataFrame]:
+    """Read sequences and record IDs from a FASTA file.
 
+    Args:
+        cfg_data: The ``data`` sub-config (``conf/data/inference/fasta.yaml``).
 
-def run_embeddings(
-    model: BaseModel,
-    seq_data: BaseSequenceData,
-    cfg: DictConfig,
-    output_dir: Path,
-) -> torch.Tensor:
-    """Extract layer embeddings. Optionally run UMAP and save plots.
+    Returns:
+        Tuple of (sequences, metadata) where sequences is a list of uppercase
+        DNA strings and metadata is a DataFrame with ``sequence_id`` and
+        ``sequence`` columns.
 
-    Parameters
-    ----------
-    model
-        Model implementing :class:`~enhancerdesigner.models.base.BaseModel`.
-    seq_data
-        :class:`~enhancerdesigner.data.base.BaseSequenceData` carrying
-        the encoded sequences and (optionally) per-sequence metadata.
-        Per-species routing requires ``seq_data.metadata_df`` to contain
-        the ``cfg.data.species_column``.
-    cfg
-        Full inference config.
-    output_dir
-        Directory for saved outputs.
-
-    Returns
-    -------
-    Embedding tensor ``(N, D)``.
+    Raises:
+        FileNotFoundError: If the FASTA file does not exist.
+        ValueError: If the file contains no valid sequences.
     """
-    from enhancerdesigner.interpretation import extract_layer_embeddings
+    from Bio import SeqIO
 
-    emb_cfg = cfg.embeddings
-    species_col = cfg.data.get("species_column")
-    default_species = cfg.get("species")
-    meta = seq_data.metadata_df if seq_data.metadata_df is not None else pd.DataFrame(index=range(len(seq_data)))
+    file_path = Path(cfg_data.file_path)
+    if not file_path.exists():
+        msg = f"FASTA file not found: {file_path}"
+        logger.error(msg)
+        raise FileNotFoundError(msg)
 
-    if species_col and species_col in meta.columns:
-        embeddings = _extract_per_species(model, seq_data, species_col, emb_cfg)
-    else:
-        embeddings = extract_layer_embeddings(
-            model,
-            seq_data,
-            layer_name=emb_cfg.layer,
-            species=default_species,
-            batch_size=emb_cfg.batch_size,
-        )
-        if embeddings.ndim == 3:
-            embeddings = embeddings.mean(dim=1)
-        embeddings = embeddings.cpu()
+    max_sequences = cfg_data.get("max_sequences")
+    sequences: list[str] = []
+    sequence_ids: list[str] = []
 
-    logger.info(f"Embedding matrix: {embeddings.shape}")
+    with open(file_path) as fh:
+        for record in SeqIO.parse(fh, "fasta"):
+            sequences.append(str(record.seq).upper())
+            sequence_ids.append(record.id)
+            if max_sequences is not None and len(sequences) >= max_sequences:
+                break
 
-    if cfg.save_embeddings:
-        torch.save(embeddings, output_dir / "embeddings.pt")
-        logger.info(f"Saved embeddings to {output_dir / 'embeddings.pt'}")
-
-    # UMAP
-    if emb_cfg.umap.enabled and len(meta) >= emb_cfg.umap.n_neighbors:
-        from umap import UMAP
-
-        reducer = UMAP(
-            n_components=2,
-            random_state=cfg.seed,
-            n_neighbors=emb_cfg.umap.n_neighbors,
-            min_dist=emb_cfg.umap.min_dist,
-        )
-        coords = reducer.fit_transform(embeddings.numpy())
-        meta["UMAP1"] = coords[:, 0]
-        meta["UMAP2"] = coords[:, 1]
-
-        color_cols = [c for c in (emb_cfg.umap.color_by or []) if c in meta.columns]
-        if color_cols:
-            _plot_umap(meta, color_cols, output_dir)
-    elif emb_cfg.umap.enabled:
-        logger.warning(f"Skipping UMAP: only {len(meta)} sequences but n_neighbors={emb_cfg.umap.n_neighbors}")
-
-    meta.to_csv(output_dir / "metadata_with_embeddings.tsv", sep="\t", index=False)
-    return embeddings
-
-
-def _extract_per_species(
-    model: BaseModel,
-    seq_data: BaseSequenceData,
-    species_col: str,
-    emb_cfg: DictConfig,
-) -> torch.Tensor:
-    """Extract embeddings separately per species head."""
-    from enhancerdesigner.interpretation import extract_layer_embeddings
-
-    meta = seq_data.metadata_df
-    if meta is None or species_col not in meta.columns:
-        msg = f"seq_data.metadata_df must contain the species column {species_col!r} for per-species embedding extraction."
+    if not sequences:
+        msg = f"No sequences found in FASTA file: {file_path}"
         logger.error(msg)
         raise ValueError(msg)
 
-    embeddings: torch.Tensor | None = None
+    lengths = {len(s) for s in sequences}
+    if len(lengths) > 1:
+        logger.warning("FASTA sequences have different lengths: %s — will be padded to model.input_length", lengths)
 
-    for species_val in meta[species_col].unique():
-        mask = torch.as_tensor((meta[species_col] == species_val).to_numpy().copy(), dtype=torch.bool)
-        species_data = seq_data[mask]
-        logger.info(f"  {species_val}: {len(species_data)} sequences")
-
-        emb = extract_layer_embeddings(
-            model,
-            species_data,
-            layer_name=emb_cfg.layer,
-            species=species_val,
-            batch_size=emb_cfg.batch_size,
-        )
-        if emb.ndim == 3:
-            emb = emb.mean(dim=1)
-        emb = emb.cpu()
-        if embeddings is None:
-            embeddings = torch.zeros(len(seq_data), emb.shape[-1])
-        embeddings[mask] = emb
-
-    assert embeddings is not None, "No species found — metadata is empty"
-    return embeddings
+    meta = pd.DataFrame({"sequence_id": sequence_ids, "sequence": sequences})
+    logger.info("Loaded %d sequences from %s", len(sequences), file_path)
+    return sequences, meta
 
 
-def _plot_umap(
-    meta: pd.DataFrame,
-    color_cols: list[str],
-    output_dir: Path,
-) -> None:
-    """Save a UMAP scatter plot with one panel per colour column."""
-    sns.set_theme(style="whitegrid", context="paper", font_scale=1.2)
-    fig, axes = plt.subplots(1, len(color_cols), figsize=(7 * len(color_cols), 6))
-    if len(color_cols) == 1:
-        axes = [axes]
-    for ax, col in zip(axes, color_cols, strict=True):
-        n_unique = meta[col].nunique()
-        palette = "tab20" if n_unique > 10 else "Set2"
-        sns.scatterplot(
-            data=meta,
-            x="UMAP1",
-            y="UMAP2",
-            hue=col,
-            ax=ax,
-            s=15,
-            alpha=0.7,
-            edgecolor="none",
-            palette=palette,
-        )
-        ax.set_title(f"Coloured by {col}")
-        ax.legend(
-            bbox_to_anchor=(1.02, 1),
-            loc="upper left",
-            frameon=False,
-            markerscale=2,
-            fontsize=9,
-        )
-    plt.tight_layout()
-    fig.savefig(output_dir / "umap.png", dpi=200, bbox_inches="tight")
-    plt.close(fig)
-    logger.info(f"Saved UMAP plot to {output_dir / 'umap.png'}")
+def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.DataFrame]:
+    """Load pre-built full-length genome windows from a zarr dataset.
 
+    Args:
+        cfg_data: The ``data`` sub-config (``conf/data/inference/zarr.yaml``).
 
-# ---------------------------------------------------------------------------
-# Contribution scores task
-# ---------------------------------------------------------------------------
-
-
-def run_contributions(
-    model: BaseModel,
-    seq_data: BaseSequenceData,
-    cfg: DictConfig,
-    output_dir: Path,
-) -> None:
-    """Compute and plot contribution scores for the first N sequences.
-
-    Parameters
-    ----------
-    model
-        Model implementing :class:`~enhancerdesigner.models.base.BaseModel`.
-    seq_data
-        :class:`~enhancerdesigner.data.base.BaseSequenceData` carrying
-        the encoded sequences and (optionally) per-sequence metadata.
-    cfg
-        Full inference config.
-    output_dir
-        Directory for saved outputs.
+    Returns:
+        Tuple of integer-encoded sequences (N, L) and metadata DataFrame.
     """
-    from enhancerdesigner.interpretation import contribution_scores
-    from enhancerdesigner.utils.visualize_contributions import (
-        plot_contribution_scores,
+    from pathlib import Path as _Path
+
+    from enhancerdesigner.data.zarr_dataset import SingleSpecieDataset
+
+    split = cfg_data.get("split", "test")
+    species = cfg_data.get("species", "Homo_sapiens")
+    max_sequences = cfg_data.get("max_sequences")
+
+    chroms_key = f"{split}_chroms"
+    chroms = list(cfg_data.get(chroms_key, []))
+    if not chroms:
+        raise ValueError(
+            f"No chromosomes specified for split '{split}'. "
+            f"Set data.{chroms_key}=[chr1,chr3,chr6] (or use data=inference/zarr)."
+        )
+
+    split_config = {"method": "chromosome", chroms_key: chroms}
+
+    dataset = SingleSpecieDataset(
+        zarr_root=cfg_data.zarr_root,
+        split=split,
+        species=species,
+        split_config=split_config,
+        verify_on_init=False,
     )
 
-    cont_cfg = cfg.contributions
-    n = min(cont_cfg.n_sequences, len(seq_data))
-    species_col = cfg.data.get("species_column")
-    default_species = cfg.get("species")
-    seq_col = cfg.data.sequence_column
-    input_len = seq_data.input_length
-    integer_encoded = seq_data.integer_encoded
-    original_lengths = seq_data.original_lengths
-    meta = seq_data.metadata_df
+    rng = np.random.default_rng(cfg_data.get("seed", 42))
+    rng.shuffle(dataset.indices)
 
-    for i in tqdm(range(n), desc="Contributions", unit="seq"):
-        row = meta.iloc[i] if meta is not None else None
-        species = (
-            row[species_col] if row is not None and species_col and species_col in meta.columns else default_species
+    if max_sequences is not None:
+        dataset.indices = dataset.indices[: int(max_sequences)]
+
+    logger.info(f"Loading {len(dataset)} sequences from zarr (split={split}, chroms={chroms})")
+
+    sequences = torch.stack(
+        [dataset[i]["seq"] for i in tqdm(range(len(dataset)), desc="Loading sequences", unit="seq")]
+    )
+
+    tables_dir = _Path(cfg_data.zarr_root).parent / "tables"
+    coords_path = tables_dir / f"{species}_coords.parquet"
+    if coords_path.exists():
+        coords_df = pd.read_parquet(coords_path)
+        meta = coords_df.iloc[dataset.indices].reset_index(drop=True)
+    else:
+        meta = pd.DataFrame({"zarr_index": dataset.indices})
+
+    return sequences, meta
+
+
+def load_sequences_from_synthetic(cfg_data: DictConfig, target_length: int) -> tuple[torch.Tensor, pd.DataFrame]:
+    """Generate synthetic sequences with embedded motifs.
+
+    Args:
+        cfg_data: The ``data`` sub-config (``conf/data/inference/synthetic.yaml``).
+        target_length: Length of sequences to generate (typically model.input_length).
+
+    Returns:
+        Tuple of integer-encoded sequences (N, L) and metadata DataFrame.
+    """
+    from enhancerdesigner.data.synthetic import generate_synthetic_sequence
+    from enhancerdesigner.utils.sequence_encoding import seq_to_indices
+
+    n_sequences = cfg_data.get("n_sequences", 1)
+    motifs = cfg_data.get("motifs", None)
+    background = cfg_data.get("background", "random")
+    seed = cfg_data.get("seed", 42)
+
+    logger.info(f"Generating {n_sequences} synthetic sequences of length {target_length}")
+    if motifs:
+        logger.info(f"Embedding motifs: {list(motifs.keys())}")
+
+    sequences_list = []
+    for i in range(n_sequences):
+        seq_seed = seed + i if seed is not None else None
+        seq = generate_synthetic_sequence(
+            length=target_length, motifs=motifs, background=background, random_seed=seq_seed
         )
-        single = seq_data[i : i + 1]
+        seq_indices = torch.from_numpy(seq_to_indices(seq)).long()
+        sequences_list.append(seq_indices)
 
-        scores_tensor, _onehot = contribution_scores(
-            model,
-            single,
-            target_idx=cont_cfg.target_idx,
-            method=cont_cfg.method,
-            species=species,
-        )
-        scores_np = scores_tensor[0, 0].cpu().numpy()  # (L, 4)
-        seq_np = integer_encoded[i].cpu().numpy()  # (L,)
+    sequences = torch.stack(sequences_list)
 
-        # Crop to the actual sequence region (non-padding).
-        raw_len = original_lengths[i]
-        pad_total = input_len - raw_len
-        left_pad = max(pad_total // 2, 0)
-        scores_crop = scores_np[left_pad : left_pad + raw_len]
-        seq_crop = seq_np[left_pad : left_pad + raw_len]
+    meta_dict: dict[str, Any] = {"sequence_index": list(range(n_sequences))}
+    if motifs:
+        meta_dict["motifs"] = [",".join(motifs.keys())] * n_sequences
+    meta = pd.DataFrame(meta_dict)
 
-        # Build a descriptive title from metadata columns
-        title_parts = [str(i)]
-        if meta is not None:
-            for col in cfg.data.metadata_columns or []:
-                if col in meta.columns and col != seq_col:
-                    title_parts.append(f"{col}={row[col]}")
-        title = "  |  ".join(title_parts)
-
-        fig = plot_contribution_scores(scores_crop, seq_crop, style=cont_cfg.style, title=title)
-        fig.savefig(output_dir / f"contributions_{i}.png", dpi=200, bbox_inches="tight")
-        plt.close(fig)
-
-    logger.info(f"Saved {n} contribution plots to {output_dir}")
+    logger.info(f"Generated {len(sequences)} synthetic sequences, shape {sequences.shape}")
+    return sequences, meta
 
 
 # ---------------------------------------------------------------------------
@@ -358,8 +259,69 @@ def main(cfg: DictConfig) -> None:
     model.eval()
     logger.info(f"Model: {type(model).__name__}, input_length={model.input_length}")
 
-    # Load and encode sequences into a SequenceData container that
-    # carries the per-sequence metadata alongside the encoded tensor.
+    # Validate species for multi-species models
+    if isinstance(model.target_names, dict) and cfg.get("species") is None:
+        available = list(model.target_names.keys())
+        msg = (
+            f"Model has multiple species heads {available} but 'species' is not set. "
+            f"Add species={available[0]!r} (or another species) to your command."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+    # Load and encode sequences
+    seq_data = _load_seq_data(cfg, model)
+
+    # Run task
+    task = cfg.get("task", None)
+    if task is None:
+        task = "embeddings" if "embeddings" in cfg else None
+    if task is None:
+        msg = "No task config found. Add embeddings config or set task=embeddings."
+        logger.error(msg)
+        raise ValueError(msg)
+    logger.info(f"Running task: {task}")
+
+    if task == "embeddings":
+        run_embeddings(model, seq_data, cfg, output_dir)
+    else:
+        msg = f"Unknown task: {task!r}. Valid tasks: embeddings"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    logger.info("Inference complete.")
+
+
+def _load_seq_data(cfg: DictConfig, model) -> SequenceData:
+    """Load sequences into a SequenceData container based on config."""
+    _genomic_region_fasta = "genomic_region" in cfg and cfg.genomic_region.get("fasta_file") is not None
+
+    if _genomic_region_fasta:
+        logger.info("Skipping sequence encoding: genomic_region will fetch sequences from FASTA")
+        return SequenceData.from_integer_encoded_with_model(
+            torch.empty(0, model.input_length, dtype=torch.long),
+            model=model,
+        )
+
+    if cfg.data.get("source") == "synthetic":
+        sequences, meta = load_sequences_from_synthetic(cfg.data, model.input_length)
+        seq_data = SequenceData.from_integer_encoded_with_model(sequences, model=model, metadata_df=meta)
+        logger.info(f"Generated {len(seq_data)} synthetic sequences, shape {seq_data.integer_encoded.shape}")
+        return seq_data
+
+    if cfg.data.get("source") == "fasta":
+        seq_strings, meta = load_sequences_from_fasta(cfg.data)
+        seq_data = SequenceData.from_model(seq_strings, model=model, metadata_df=meta)
+        logger.info(f"Loaded {len(seq_data)} sequences from FASTA, shape {seq_data.integer_encoded.shape}")
+        return seq_data
+
+    if cfg.data.get("zarr_root") is not None:
+        sequences, meta = load_sequences_from_zarr(cfg.data)
+        seq_data = SequenceData.from_integer_encoded_with_model(sequences, model=model, metadata_df=meta)
+        logger.info(f"Loaded {len(seq_data)} sequences from zarr, shape {seq_data.integer_encoded.shape}")
+        return seq_data
+
+    # Default: tabular file
     meta = load_sequences_from_tabular(cfg.data)
     seq_data = SequenceData.from_model(
         meta[cfg.data.sequence_column].tolist(),
@@ -367,18 +329,7 @@ def main(cfg: DictConfig) -> None:
         metadata_df=meta,
     )
     logger.info(f"Encoded {len(seq_data)} sequences, shape {seq_data.integer_encoded.shape}")
-
-    # Run tasks
-    for task in cfg.tasks:
-        logger.info(f"Running task: {task}")
-        if task == "embeddings":
-            run_embeddings(model, seq_data, cfg, output_dir)
-        elif task == "contributions":
-            run_contributions(model, seq_data, cfg, output_dir)
-        else:
-            logger.warning(f"Unknown task: {task!r}, skipping")
-
-    logger.info("Inference complete.")
+    return seq_data
 
 
 if __name__ == "__main__":

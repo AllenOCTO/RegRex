@@ -135,6 +135,7 @@ uv run python enhancerdesigner/evaluate.py # model benchmarking, defaults to con
 uv run python enhancerdesigner/inference.py # embeddings/predictions, defaults to conf/config_inference.yaml
 # Hydra overrides can be appended to any command above, e.g.:
 #   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
+#   uv run python enhancerdesigner/inference.py task=contributions contributions.backend=tangermeme
 ```
 
 ## Model zoo usage

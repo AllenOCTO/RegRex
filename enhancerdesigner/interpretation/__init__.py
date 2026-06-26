@@ -1,25 +1,87 @@
 """
 Interpretation module for sequence-to-function models.
 
-Provides attribution/contribution score methods (gradient-based and
-perturbation-based) and layer embedding extraction for any model
-implementing :class:`~enhancerdesigner.models.base.BaseModel`.
+Provides two tiers of interpretation methods:
+
+1. **Gradient-based methods** (model-agnostic): Work with any BaseModel
+2. **Tangermeme-based methods** (higher-level): Optimized for Enformer/finetuned models
+
+Plus shared utilities for embeddings, target selection, and genomic analysis.
 """
 
-from enhancerdesigner.interpretation.attribution import (
+# Gradient-based methods (model-agnostic)
+# Shared utilities
+from enhancerdesigner.interpretation.embeddings import (
+    extract_layer_embeddings,
+)
+
+# Genomic region analysis
+from enhancerdesigner.interpretation.genomic import (
+    extract_bigwig_values,
+    extract_cell_type_from_bigwig,
+    load_enhancers_from_tsv,
+    load_genes_from_gtf,
+    plot_genomic_region,
+    plot_variant_effect,
+    style_track_axis,
+)
+from enhancerdesigner.interpretation.gradient import (
     contribution_scores,
     in_silico_mutagenesis,
     integrated_gradients,
     saliency_map,
 )
-from enhancerdesigner.interpretation.embeddings import (
-    extract_layer_embeddings,
+
+# Marginalization analysis
+from enhancerdesigner.interpretation.marginalization_analysis import (
+    compare_motif_effects,
+    run_marginalization_analysis,
+)
+
+# Tangermeme-based methods (higher-level)
+from enhancerdesigner.interpretation.tangermeme import (
+    TangermemeWrapper,
+    analyze_seqlets,
+    deep_lift_shap,
+    load_model_for_tangermeme,
+    marginalize,
+)
+from enhancerdesigner.interpretation.target_utils import (
+    get_target_info,
+    load_target_metadata,
+    print_target_summary,
+    resolve_targets,
+    search_targets,
 )
 
 __all__ = [
-    "contribution_scores",
+    # Gradient-based methods
     "saliency_map",
     "integrated_gradients",
     "in_silico_mutagenesis",
+    "contribution_scores",
+    # Tangermeme-based methods
+    "deep_lift_shap",
+    "marginalize",
+    "analyze_seqlets",
+    "TangermemeWrapper",
+    "load_model_for_tangermeme",
+    # Shared utilities
     "extract_layer_embeddings",
+    "load_target_metadata",
+    "resolve_targets",
+    "get_target_info",
+    "search_targets",
+    "print_target_summary",
+    # Genomic region analysis
+    "load_genes_from_gtf",
+    "load_enhancers_from_tsv",
+    "extract_bigwig_values",
+    "extract_cell_type_from_bigwig",
+    "plot_genomic_region",
+    "plot_variant_effect",
+    "style_track_axis",
+    # Marginalization analysis
+    "run_marginalization_analysis",
+    "compare_motif_effects",
 ]

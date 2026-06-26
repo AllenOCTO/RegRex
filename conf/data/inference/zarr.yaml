@@ -1,0 +1,25 @@
+# Data config for inference from a zarr dataset.
+# Loads pre-built full-length genome windows from specified chromosomes.
+# Sequences are already at the model's input_length — no padding needed.
+#
+# Example:
+#   data=inference/zarr \
+#   data.zarr_root=/data/aland/L1_and_L2_5.zarr \
+#   task=seqlets seqlets.n_sequences=50
+
+zarr_root: ???                     # Required: path to .zarr dataset root
+split: test                        # Which split to load: train | val | test
+species: Homo_sapiens              # Species group within the zarr
+#test_chroms: [chr1, chr3, chr6]   # Chromosomes for the test split (standard human split)
+test_chroms: [chr6]                # use chr6 only for speed
+val_chroms: [chr8, chr20]          # Chromosomes for val split (only used when split=val)
+train_chroms: []                   # Chromosomes for train split (only used when split=train)
+max_sequences: null                # Cap sequences loaded (null = all matching the split)
+seed: 42                           # RNG seed for shuffling before max_sequences cap
+
+# Dummy fields present in the TSV config — kept so shared code that calls
+# cfg.data.get("sequence_column") etc. doesn't raise KeyError.
+sequence_column: null
+species_column: null
+separator: "\t"
+metadata_columns: []

@@ -719,6 +719,16 @@ class TestPredictOnDesign:
                 wrapper.predict_on_design(x, reduce="mean", species="human")
 
 
+class TestGradientCheckpointing:
+    """Test disable_gradient_checkpointing()."""
+
+    def test_disables_use_checkpointing(self, mock_borzoi_from_hparams) -> None:
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=524288, bin_size=32, output_bins=8)
+        wrapper.model.use_checkpointing = True
+        wrapper.disable_gradient_checkpointing()
+        assert wrapper.model.use_checkpointing is False
+
+
 class TestFreezingStructure:
     """Validate that freezing_structure paths match actual submodule names."""
 

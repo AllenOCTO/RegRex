@@ -1,0 +1,13 @@
+# @package _global_
+saturation_mutagenesis:
+  target_idx: 0
+  n_sequences: 5
+  batch_size: 8
+  save_npy: true
+  save_logo: true
+  plot_region: null          # [start_bp, end_bp] to zoom logo (null = uses start/end window)
+  start: null                # first position to perturb (null = auto-centre)
+  end: null                  # last position to perturb (null = auto-centre)
+  hypothetical: true
+  verbose: true
+  devices: null              # null = auto, or list e.g. [cuda:0, cuda:1]

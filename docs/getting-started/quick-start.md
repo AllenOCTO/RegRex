@@ -96,7 +96,7 @@ uv run python enhancerdesigner/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     data.sequence_column=sequence \
-    tasks=[embeddings] \
+    task=embeddings \
     name=quick_inference
 ```
 
