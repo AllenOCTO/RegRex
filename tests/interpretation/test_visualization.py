@@ -1,9 +1,7 @@
 """Tests for genomic region visualization helpers."""
 
 import numpy as np
-import pytest
 from omegaconf import OmegaConf
-
 
 # ---------------------------------------------------------------------------
 # _determine_tracks
