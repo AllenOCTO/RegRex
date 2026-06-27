@@ -1,6 +1,7 @@
 """Tests for genomic region visualization helpers."""
 
 import numpy as np
+import pytest
 from omegaconf import OmegaConf
 
 # ---------------------------------------------------------------------------
@@ -164,3 +165,21 @@ class TestPlotGenomicRegionCustomSignals:
             output_dir=tmp_path,
         )
         assert (tmp_path / "genomic_region_plot.png").exists()
+
+
+# ---------------------------------------------------------------------------
+# _draw_bigwig_signal_track
+# ---------------------------------------------------------------------------
+
+
+class TestDrawBigwigSignalTrack:
+    def test_mismatched_lengths_raises(self):
+        """Mismatched values/bin_centers lengths raise ValueError with a clear message."""
+        import matplotlib.pyplot as plt
+
+        from enhancerdesigner.interpretation.genomic.visualization import _draw_bigwig_signal_track
+
+        fig, ax = plt.subplots()
+        with pytest.raises(ValueError, match="ATAC-seq"):
+            _draw_bigwig_signal_track(ax, np.zeros(10), np.zeros(5), "ATAC-seq", "steelblue", 0, 10)
+        plt.close(fig)

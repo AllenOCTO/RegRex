@@ -415,6 +415,17 @@ def _draw_bigwig_signal_track(
         display_start: Left edge of the x-axis display window
         display_end: Right edge of the x-axis display window
     """
+    if len(values) != len(bin_centers):
+        logger.error(
+            "BigWig signal '%s' length (%d) does not match bin_centers length (%d)",
+            label,
+            len(values),
+            len(bin_centers),
+        )
+        raise ValueError(
+            f"BigWig signal '{label}' length ({len(values)}) does not match bin_centers length ({len(bin_centers)})"
+        )
+
     ax.fill_between(bin_centers, 0, values, color=color, alpha=0.5, linewidth=0)
     ax.plot(bin_centers, values, color=color, linewidth=0.5, alpha=0.8)
     ax.set_ylabel(label, fontsize=24, rotation=0, ha="left", va="center")
