@@ -741,19 +741,19 @@ class TestSkipPretrainedLoad:
         fake_adapted.target_names = ["t1", "t2"]
 
         target_names = ["t1", "t2"]
-        base_kwargs = dict(
-            mode="single-species",
-            species="human",
-            target_names=target_names,
-            model_config={},
-            optimizer_config={"_target_": "torch.optim.Adam", "lr": 1e-4},
-            scheduler_config={"_target_": "torch.optim.lr_scheduler.StepLR", "step_size": 1},
-            loss_fn_config={"_target_": "enhancerdesigner.losses.poisson.PoissonLoss"},
-            learning_rate=1e-4,
-            train_metrics_config=[],
-            val_metrics_config=[],
-            finetuning_config=finetuning_config,
-        )
+        base_kwargs = {
+            "mode": "single-species",
+            "species": "human",
+            "target_names": target_names,
+            "model_config": {},
+            "optimizer_config": {"_target_": "torch.optim.Adam", "lr": 1e-4},
+            "scheduler_config": {"_target_": "torch.optim.lr_scheduler.StepLR", "step_size": 1},
+            "loss_fn_config": {"_target_": "torch.nn.PoissonNLLLoss"},
+            "learning_rate": 1e-4,
+            "train_metrics_config": [],
+            "val_metrics_config": [],
+            "finetuning_config": finetuning_config,
+        }
 
         captured_kwargs: dict = {}
 
@@ -781,18 +781,18 @@ class TestSkipPretrainedLoad:
         from enhancerdesigner.models.lightning_module import BaseLightningModule
 
         target_names = ["t1"]
-        base_kwargs = dict(
-            mode="single-species",
-            species="human",
-            target_names=target_names,
-            model_config={"_target_": "tests.models.test_checkpoint_loading._make_fake_model"},
-            optimizer_config={"_target_": "torch.optim.Adam", "lr": 1e-4},
-            scheduler_config={"_target_": "torch.optim.lr_scheduler.StepLR", "step_size": 1},
-            loss_fn_config={"_target_": "enhancerdesigner.losses.poisson.PoissonLoss"},
-            learning_rate=1e-4,
-            train_metrics_config=[],
-            val_metrics_config=[],
-        )
+        base_kwargs = {
+            "mode": "single-species",
+            "species": "human",
+            "target_names": target_names,
+            "model_config": {"_target_": "tests.models.test_checkpoint_loading._make_fake_model"},
+            "optimizer_config": {"_target_": "torch.optim.Adam", "lr": 1e-4},
+            "scheduler_config": {"_target_": "torch.optim.lr_scheduler.StepLR", "step_size": 1},
+            "loss_fn_config": {"_target_": "torch.nn.PoissonNLLLoss"},
+            "learning_rate": 1e-4,
+            "train_metrics_config": [],
+            "val_metrics_config": [],
+        }
 
         fake_model = MagicMock(spec=nn.Module)
         fake_model.target_names = target_names
