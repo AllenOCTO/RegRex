@@ -285,6 +285,8 @@ class TestRunEmbeddings:
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 5, "min_dist": 0.3, "color_by": []},
+                    "tsne": {"enabled": False, "perplexity": 5, "color_by": []},
+                    "pca": {"enabled": False, "color_by": []},
                 },
                 "save_embeddings": True,
                 "seed": 42,
@@ -317,6 +319,8 @@ class TestRunEmbeddings:
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 3, "min_dist": 0.1, "color_by": []},
+                    "tsne": {"enabled": False, "perplexity": 3, "color_by": []},
+                    "pca": {"enabled": False, "color_by": []},
                 },
                 "save_embeddings": False,
                 "seed": 42,
@@ -354,6 +358,8 @@ class TestRunEmbeddings:
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 2, "min_dist": 0.1, "color_by": []},
+                    "tsne": {"enabled": False, "perplexity": 2, "color_by": []},
+                    "pca": {"enabled": False, "color_by": []},
                 },
                 "save_embeddings": False,
                 "seed": 42,
@@ -362,6 +368,68 @@ class TestRunEmbeddings:
 
         emb = run_embeddings(model, seq_data, cfg, tmp_path)
         assert emb.shape[0] == 4
+
+    def test_embeddings_tsne(self, conv_model, tmp_path: Path):
+        """t-SNE runs and adds tSNE1/tSNE2 columns to the metadata TSV."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 6
+        meta = pd.DataFrame({"sequence": seqs, "label": list("abcdef")})
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": ["label"]},
+                "embeddings": {
+                    "layer": "conv",
+                    "batch_size": 2,
+                    "umap": {"enabled": False, "n_neighbors": 5, "min_dist": 0.3, "color_by": []},
+                    "tsne": {"enabled": True, "perplexity": 2, "color_by": ["label"]},
+                    "pca": {"enabled": False, "color_by": []},
+                },
+                "save_embeddings": False,
+                "seed": 0,
+                "plot": {"dpi": 72},
+            }
+        )
+
+        run_embeddings(conv_model, seq_data, cfg, tmp_path)
+        saved = pd.read_csv(tmp_path / "metadata_with_embeddings.tsv", sep="\t")
+        assert "tSNE1" in saved.columns
+        assert "tSNE2" in saved.columns
+        assert (tmp_path / "tsne.png").exists()
+
+    def test_embeddings_pca(self, conv_model, tmp_path: Path):
+        """PCA runs and adds PC1/PC2 columns to the metadata TSV."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 5
+        meta = pd.DataFrame({"sequence": seqs, "label": list("abcde")})
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": ["label"]},
+                "embeddings": {
+                    "layer": "conv",
+                    "batch_size": 2,
+                    "umap": {"enabled": False, "n_neighbors": 5, "min_dist": 0.3, "color_by": []},
+                    "tsne": {"enabled": False, "perplexity": 5, "color_by": []},
+                    "pca": {"enabled": True, "color_by": ["label"]},
+                },
+                "save_embeddings": False,
+                "seed": 0,
+                "plot": {"dpi": 72},
+            }
+        )
+
+        run_embeddings(conv_model, seq_data, cfg, tmp_path)
+        saved = pd.read_csv(tmp_path / "metadata_with_embeddings.tsv", sep="\t")
+        assert "PC1" in saved.columns
+        assert "PC2" in saved.columns
+        assert (tmp_path / "pca.png").exists()
 
 
 # ---------------------------------------------------------------------------
