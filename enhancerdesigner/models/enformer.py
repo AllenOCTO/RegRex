@@ -24,6 +24,10 @@ ENFORMER_DEFAULT_BIN_SIZE: int = 128
 ENFORMER_DEFAULT_OUTPUT_BINS: int = 896
 ENFORMER_DEFAULT_DIM: int = 1536
 
+# Head sizes of the published pretrained Enformer model (replicate-0).
+# Used when building architecture skeletons for checkpoint resumption.
+ENFORMER_PRETRAINED_HEADS: dict[str, int] = {"human": 5313, "mouse": 1643}
+
 
 def load_pretrained_target_names(
     filepath: str | Path,

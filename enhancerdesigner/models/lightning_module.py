@@ -120,7 +120,9 @@ class BaseLightningModule(L.LightningModule):
         # Finetuning mode: load pretrained model, apply adapter, apply freezing
         if finetuning_config is not None:
             self.model: BaseModel = self._build_finetuning_model(
-                finetuning_config, target_names, skip_pretrained_load=_skip_pretrained_load
+                finetuning_config,
+                target_names,
+                skip_pretrained_load=_skip_pretrained_load,
             )
         else:
             # Training from scratch: build model via Hydra instantiate

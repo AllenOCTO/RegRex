@@ -20,6 +20,11 @@ BORZOI_DEFAULT_BIN_SIZE: int = 32
 BORZOI_DEFAULT_OUTPUT_BINS: int = 16_384  # Uncropped: 524288 // 32. Pretrained models crop to 6144 via return_center_bins_only; from_pretrained reads the actual value.
 BORZOI_DEFAULT_DIM: int = 1536  # This is the default model dimension used in the original Borzoi architecture
 
+# Head sizes of the published pretrained Borzoi model (replicate-0, johahi/borzoi-replicate-0).
+# BorzoiAdapter replaces the human head in-place, so both species must be present
+# in the skeleton so the adapter can locate and replace the correct one.
+BORZOI_PRETRAINED_HEADS: dict[str, int] = {"human": 7611, "mouse": 2608}
+
 
 class BorzoiWrapper(BaseModel):
     """

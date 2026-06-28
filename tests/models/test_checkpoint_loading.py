@@ -17,10 +17,12 @@ import pytest
 import torch
 import torch.nn as nn
 
+from enhancerdesigner.models.borzoi import BORZOI_PRETRAINED_HEADS
 from enhancerdesigner.models.enformer import (
     ENFORMER_DEFAULT_BIN_SIZE,
     ENFORMER_DEFAULT_INPUT_LENGTH,
     ENFORMER_DEFAULT_OUTPUT_BINS,
+    ENFORMER_PRETRAINED_HEADS,
 )
 
 
@@ -628,7 +630,7 @@ class TestSkipPretrainedLoad:
             )
 
         mock_cls.from_pretrained.assert_not_called()
-        mock_cls.assert_called_once_with(output_heads={"human": 1})
+        mock_cls.assert_called_once_with(output_heads=ENFORMER_PRETRAINED_HEADS)
         assert result is fake_wrapper
 
     def test_borzoi_skeleton_does_not_call_from_pretrained(self):
@@ -648,7 +650,7 @@ class TestSkipPretrainedLoad:
             )
 
         mock_cls.from_pretrained.assert_not_called()
-        mock_cls.assert_called_once_with(output_heads={"human": 1, "mouse": 1})
+        mock_cls.assert_called_once_with(output_heads=BORZOI_PRETRAINED_HEADS)
         assert result is fake_wrapper
 
     def test_alphagenome_skeleton_does_not_call_from_pretrained(self):

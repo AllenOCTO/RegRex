@@ -41,7 +41,7 @@ model = load_model("enformer-pretrained")
 | Name | Architecture | Description |
 |---|---|---|
 | `enformer-pretrained` | Enformer | Pretrained from [DeepMind](https://doi.org/10.1038/s41592-021-01252-x), 5313 human + 1643 mouse tracks |
-| `borzoi-pretrained` | Borzoi | Pretrained replicate 0 from [Calico](https://doi.org/10.1038/s41588-024-02053-6), 7611 human + 2609 mouse tracks |
+| `borzoi-pretrained` | Borzoi | Pretrained replicate 0 from [Calico](https://doi.org/10.1038/s41588-024-02053-6), 7611 human + 2608 mouse tracks |
 | `BG-human-enformer` | Enformer | Retrained on human Basal Ganglia data (🔒 private) |
 | `BG-human-dilatedCNN` | DilatedCNN | Trained on human Basal Ganglia data (🔒 private, [paper](https://doi.org/10.64898/2025.12.15.694496)) |
 | `BG-macaque-dilatedCNN` | DilatedCNN | Trained on macaque Basal Ganglia data (🔒 private, [paper](https://doi.org/10.64898/2025.12.15.694496)) |
