@@ -5088,7 +5088,7 @@ wheels = [
 ]
 
 [[package]]
-name = "regrex"
+name = "regrex-bio"
 version = "0.2.0"
 source = { editable = "." }
 dependencies = [
