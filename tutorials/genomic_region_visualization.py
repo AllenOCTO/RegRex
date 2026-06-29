@@ -7,7 +7,7 @@
 #       format_version: '1.3'
 #       jupytext_version: 1.19.1
 #   kernelspec:
-#     display_name: enhancerdesigner
+#     display_name: regrex
 #     language: python
 #     name: python3
 # ---
@@ -15,7 +15,7 @@
 # %% [markdown]
 # # Genomic region visualization
 #
-# This tutorial covers the `enhancerdesigner.interpretation.genomic` module:
+# This tutorial covers the `regrex.interpretation.genomic` module:
 #
 # - `style_track_axis` — apply consistent styling to any matplotlib axis
 # - `plot_genomic_region` — render a multi-track browser-style locus plot
@@ -39,15 +39,15 @@ import torch
 from omegaconf import OmegaConf
 from pathlib import Path
 
-from enhancerdesigner.data import SequenceData, generate_synthetic_sequence
-from enhancerdesigner.interpretation import (
+from regrex.data import SequenceData, generate_synthetic_sequence
+from regrex.interpretation import (
     contribution_scores,
     plot_genomic_region,
     plot_variant_effect,
     style_track_axis,
 )
-from enhancerdesigner.models.enformer import EnformerWrapper
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.models.enformer import EnformerWrapper
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger("genomic_region_visualization")
 
@@ -164,13 +164,13 @@ logger.info(f"phylop_scores shape: {phylop_scores.shape}")
 # for this tutorial.
 #
 # ```python
-# from enhancerdesigner.interpretation import (
+# from regrex.interpretation import (
 #     extract_bigwig_values,       # bin a BigWig over a region
 #     extract_cell_type_from_bigwig,  # infer cell type from filename
 #     load_genes_from_gtf,         # parse genes from a GTF file
 #     load_enhancers_from_tsv,     # load enhancer-promoter links
 # )
-# from enhancerdesigner.interpretation.genomic.visualization import load_ccres_from_bed
+# from regrex.interpretation.genomic.visualization import load_ccres_from_bed
 #
 # targets_full = extract_bigwig_values(
 #     "/path/to/track.bw", chrom=CHROM, start=REGION_START, end=REGION_END,

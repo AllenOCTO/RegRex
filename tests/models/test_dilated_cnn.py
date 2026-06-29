@@ -19,8 +19,8 @@ import pytest
 import torch
 from hydra import compose, initialize_config_dir
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.models.dilated_cnn import DilatedCNN, create_dilated_cnn
+from regrex.models.base import BaseModel
+from regrex.models.dilated_cnn import DilatedCNN, create_dilated_cnn
 
 # ---------------------------------------------------------------------------
 # Helpers – common kwargs dicts (replace the old DilatedCNNConfig fixtures)

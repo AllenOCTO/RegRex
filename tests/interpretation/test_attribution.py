@@ -3,14 +3,14 @@
 import pytest
 import torch
 
-from enhancerdesigner.data.sequence_data import SequenceData
-from enhancerdesigner.interpretation import (
+from regrex.data.sequence_data import SequenceData
+from regrex.interpretation import (
     contribution_scores,
     in_silico_mutagenesis,
     integrated_gradients,
     saliency_map,
 )
-from enhancerdesigner.utils.sequence_encoding import indices_to_seq
+from regrex.utils.sequence_encoding import indices_to_seq
 from tests.interpretation.conftest import ConvScalarModel, LinearScalarModel, MultiSpeciesModel
 
 SEQ_LEN = 64

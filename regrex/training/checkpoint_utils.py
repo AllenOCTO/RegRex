@@ -15,7 +15,7 @@ import hydra
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

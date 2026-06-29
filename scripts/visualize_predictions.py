@@ -7,11 +7,11 @@ import torch
 from omegaconf import OmegaConf
 from pyfaidx import Fasta
 
-from enhancerdesigner.data.zarr_build import bigwig_bins_intervals
-from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import seq_to_one_hot_torch
-from enhancerdesigner.utils.visualize_tracks import create_track_plot
+from regrex.data.zarr_build import bigwig_bins_intervals
+from regrex.models.lightning_enformer_finetune import EnformerFinetuningModule
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import seq_to_one_hot_torch
+from regrex.utils.visualize_tracks import create_track_plot
 
 logger = setup_logger(__name__)
 

@@ -11,10 +11,10 @@ from typing import Any
 import matplotlib.pyplot as plt
 import torch
 
-from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.interpretation.tangermeme import marginalize
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.data.base import BaseSequenceData
+from regrex.interpretation.tangermeme import marginalize
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -40,7 +40,7 @@ def run_marginalization_analysis(
     model
         Model to analyze (must be a BaseModel).
     seq_data
-        Encoded sequences as a :class:`~enhancerdesigner.data.base.BaseSequenceData`
+        Encoded sequences as a :class:`~regrex.data.base.BaseSequenceData`
         instance. Converted to channels-first one-hot internally.
     motifs
         List of motif sequences to test (e.g., ["GATAA", "CACGTG"]).
@@ -67,7 +67,7 @@ def run_marginalization_analysis(
 
     Examples
     --------
-    >>> from enhancerdesigner.interpretation import run_marginalization_analysis
+    >>> from regrex.interpretation import run_marginalization_analysis
     >>> results = run_marginalization_analysis(
     ...     model=my_model,
     ...     seq_data=my_seq_data,

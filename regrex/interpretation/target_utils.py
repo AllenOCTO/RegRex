@@ -15,7 +15,7 @@ import pandas as pd
 import torch
 from omegaconf import DictConfig
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -46,7 +46,7 @@ def load_target_metadata(species: str = "human") -> pd.DataFrame:
     # Look for targets file in standard locations
     from importlib.resources import files
 
-    targets_file = Path(str(files("enhancerdesigner.data") / "enformer_targets" / f"targets_{species}.txt"))
+    targets_file = Path(str(files("regrex.data") / "enformer_targets" / f"targets_{species}.txt"))
 
     if not targets_file.exists():
         raise FileNotFoundError(

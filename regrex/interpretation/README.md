@@ -1,6 +1,6 @@
 # Interpretability Analyses
 
-This module provides interpretability tools for analyzing enhancer-designer models, built on top of [tangermeme](https://github.com/jmschrei/tangermeme). These methods help you understand what your model has learned and which sequence features drive predictions.
+This module provides interpretability tools for analyzing RegRex models, built on top of [tangermeme](https://github.com/jmschrei/tangermeme). These methods help you understand what your model has learned and which sequence features drive predictions.
 
 ## Overview
 
@@ -12,7 +12,7 @@ The interpretability module supports three main types of analysis:
 
 ## Choosing the Right Tool
 
-The enhancerdesigner package provides two interfaces for interpretation:
+The regrex package provides two interfaces for interpretation:
 
 ### 1. `inference.py` - Streamlined analysis for single sequences or small batches
 
@@ -30,27 +30,27 @@ Best for:
 #   TTGGTTGGTTGG...
 
 # Compute contributions with gradient-based methods (fast, works for any model)
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
   data.file_path=sequences.tsv \
   task=contributions \
   contributions.backend=gradient \
   contributions.method=saliency_map
 
 # Or use tangermeme backend (more robust for Enformer, requires more compute)
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
   data.file_path=sequences.tsv \
   task=contributions \
   contributions.backend=tangermeme \
   contributions.n_shuffles=20
 
 # Discover sequence patterns
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
   data.file_path=sequences.tsv \
   task=seqlets \
   seqlets.motifs_file=data/motifs.meme
 
 # Visualize genomic regions with annotations (requires chromosome, start, end columns)
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
   data.file_path=regions.tsv \
   task=genomic_region \
   genomic_region.gtf_file=genes.gtf \
@@ -166,33 +166,33 @@ Sequences → DeepLiftShap → Attributions → Seqlet discovery → JASPAR matc
 
 ```bash
 # Run tasks in separate invocations — one task per run
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
   data.file_path=sequences.tsv \
   task=embeddings
 
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
   data.file_path=sequences.tsv \
   task=contributions
 
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
   data.file_path=sequences.tsv \
   task=seqlets
 
 # Use synthetic data for testing
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
   data=inference/synthetic \
   data.n_sequences=10 \
   task=contributions
 
 # Load from zarr genome dataset
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
   data=inference/zarr \
   data.zarr_root=/path/to/dataset.zarr \
   data.test_chroms=[chr1,chr3] \
   task=embeddings
 
 # Load from a FASTA file
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
   data=inference/fasta \
   data.file_path=sequences.fa \
   task=embeddings
@@ -235,8 +235,8 @@ Attribution analysis assigns importance scores to each nucleotide in a sequence,
 ### Example usage
 
 ```python
-from enhancerdesigner.interpretation import deep_lift_shap, EnformerWrapper, load_model_for_tangermeme
-from enhancerdesigner.utils.sequence_encoding import seq_to_one_hot_torch
+from regrex.interpretation import deep_lift_shap, EnformerWrapper, load_model_for_tangermeme
+from regrex.utils.sequence_encoding import seq_to_one_hot_torch
 
 # Load model
 model = load_model_for_tangermeme('model.ckpt', model_config)
@@ -346,7 +346,7 @@ Marginalization tests the effect of specific motifs by substituting them into se
 ### Example usage (Marginalization)
 
 ```python
-from enhancerdesigner.interpretation import marginalize
+from regrex.interpretation import marginalize
 
 # Test GATA motif effect
 y_before, y_after = marginalize(
@@ -479,7 +479,7 @@ Seqlets analysis discovers and annotates important sequence patterns (seqlets) f
 ### Example usage (Seqlets)
 
 ```python
-from enhancerdesigner.interpretation import analyze_seqlets
+from regrex.interpretation import analyze_seqlets
 
 # First, compute attributions (see Attribution Analysis section)
 attributions = deep_lift_shap(model, X, target=0)
@@ -880,7 +880,7 @@ The `EnformerWrapper` class handles model-specific requirements for interpretabi
 - **Device management**: Ensures model and inputs are on the same device
 
 ```python
-from enhancerdesigner.interpretation import EnformerWrapper
+from regrex.interpretation import EnformerWrapper
 
 # Wrap your model
 wrapped_model = EnformerWrapper(model, config=wrapper_config)
@@ -894,7 +894,7 @@ attributions = deep_lift_shap(wrapped_model, X, target=0)
 Use `load_model_for_tangermeme` to load and wrap a model in one step:
 
 ```python
-from enhancerdesigner.interpretation import load_model_for_tangermeme
+from regrex.interpretation import load_model_for_tangermeme
 
 model = load_model_for_tangermeme(
     checkpoint_path="model.ckpt",
@@ -996,7 +996,7 @@ TTGGTTGGTTGGTTGGTTGGTTGG...
 
 ```bash
 # Gradient-based contributions (fast, model-agnostic)
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
   data.file_path=sequences.tsv \
   task=contributions \
   contributions.backend=gradient \
@@ -1005,7 +1005,7 @@ uv run python enhancerdesigner/inference.py \
   contributions.n_sequences=10
 
 # Tangermeme-based contributions (robust, Enformer-optimized)
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
   data.file_path=sequences.tsv \
   task=contributions \
   contributions.backend=tangermeme \
@@ -1017,7 +1017,7 @@ uv run python enhancerdesigner/inference.py \
 ### Seqlet discovery
 
 ```bash
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
   data.file_path=sequences.tsv \
   task=seqlets \
   seqlets.target_idx=0 \
@@ -1030,7 +1030,7 @@ uv run python enhancerdesigner/inference.py \
 
 ```bash
 # Requires TSV with columns: sequence, chromosome, start, end
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
   data.file_path=genomic_regions.tsv \
   task=genomic_region \
   genomic_region.target_idx=0 \
@@ -1056,7 +1056,7 @@ All parameters can be set in YAML config files. See `conf/config_inference.yaml`
 
 - Example scripts: `scripts/interpret_model.py`
 - Configuration: `conf/config_interpret.yaml`, `conf/analysis/interpret/standard.yaml`
-- Model wrappers: `enhancerdesigner/interpretation/tangermeme/wrappers.py`
-- Attribution implementation: `enhancerdesigner/interpretation/tangermeme/attribution.py`
-- Marginalization implementation: `enhancerdesigner/interpretation/tangermeme/marginalization.py`
-- Seqlets implementation: `enhancerdesigner/interpretation/tangermeme/seqlets.py`
+- Model wrappers: `regrex/interpretation/tangermeme/wrappers.py`
+- Attribution implementation: `regrex/interpretation/tangermeme/attribution.py`
+- Marginalization implementation: `regrex/interpretation/tangermeme/marginalization.py`
+- Seqlets implementation: `regrex/interpretation/tangermeme/seqlets.py`

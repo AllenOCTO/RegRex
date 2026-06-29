@@ -10,8 +10,8 @@ import numpy as np
 import torch
 from pyfaidx import Fasta
 
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import seq_to_indices
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import seq_to_indices
 
 logger = setup_logger(__name__)
 
@@ -176,7 +176,7 @@ def pad_sequence(
     Pad a sequence tensor to a target length.
 
     N and padding encoding use the canonical constants from
-    :mod:`enhancerdesigner.utils.sequence_encoding` (``ONEHOT_N``,
+    :mod:`regrex.utils.sequence_encoding` (``ONEHOT_N``,
     ``ONEHOT_PAD``, ``NUM_BASES``) so that a single change there
     propagates here automatically.
 
@@ -197,7 +197,7 @@ def pad_sequence(
     Raises:
         ValueError: If genomic mode is requested but required parameters are missing
     """
-    from enhancerdesigner.utils.sequence_encoding import NUM_BASES, ONEHOT_N
+    from regrex.utils.sequence_encoding import NUM_BASES, ONEHOT_N
 
     batch_size = seq.shape[0]
     device = seq.device
@@ -226,7 +226,7 @@ def pad_sequence(
             logger.error(msg)
             raise ValueError(msg)
 
-        from enhancerdesigner.utils.sequence_encoding import seq_to_indices, to_one_hot
+        from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
 
         # Determine padding characters based on chromosome boundaries
         # Following zarr_build.py logic:
@@ -364,7 +364,7 @@ def adjust_sequence_to_length(
 def center_pad_or_crop(indices: np.ndarray, target_length: int) -> np.ndarray:
     """Centre-pad or centre-crop an integer-encoded sequence to *target_length*.
 
-    When padding, uses :data:`~enhancerdesigner.utils.sequence_encoding.PADDING_INDEX`.
+    When padding, uses :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`.
 
     Parameters
     ----------
@@ -391,7 +391,7 @@ def center_pad_or_crop(indices: np.ndarray, target_length: int) -> np.ndarray:
         logger.error(msg)
         raise ValueError(msg)
 
-    from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
+    from regrex.utils.sequence_encoding import PADDING_INDEX
 
     seq_len = len(indices)
     indices = indices.astype(np.int64)

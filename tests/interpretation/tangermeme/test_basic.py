@@ -8,7 +8,7 @@ import pytest
 import torch
 import torch.nn as nn
 
-from enhancerdesigner.interpretation import deep_lift_shap, marginalize
+from regrex.interpretation import deep_lift_shap, marginalize
 
 
 class SimpleModel(nn.Module):
@@ -41,7 +41,7 @@ def model():
 def sequences():
     """Create test sequences."""
     # Create 2 sequences of length 100
-    from enhancerdesigner.utils.sequence_encoding import NUM_BASES
+    from regrex.utils.sequence_encoding import NUM_BASES
 
     X = torch.zeros(2, NUM_BASES, 100)
     for i in range(100):

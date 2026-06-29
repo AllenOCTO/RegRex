@@ -11,8 +11,8 @@ import torch
 import zarr
 from torch.utils.data import Dataset, Sampler
 
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import reverse_complement
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import reverse_complement
 
 logger = setup_logger(__name__)
 

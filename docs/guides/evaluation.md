@@ -7,7 +7,7 @@ zero divergence between training and evaluation numbers.
 ## Quick Start
 
 ```bash
-uv run python enhancerdesigner/evaluate.py
+uv run python regrex/evaluate.py
 ```
 
 This runs the default `conf/eval/example.yaml` manifest on the toy dataset.
@@ -32,7 +32,7 @@ use_cache: true
 
 wandb:
   enabled: false
-  project: enhancer-designer-eval
+  project: regrex-eval
 ```
 
 ### Evaluation manifest
@@ -152,12 +152,12 @@ manifest:
 ```
 
 ```bash
-uv run python enhancerdesigner/evaluate.py eval=comparison device=cuda:0
+uv run python regrex/evaluate.py eval=comparison device=cuda:0
 ```
 
 ### Override from command line
 
 ```bash
 # Use different device and disable caching
-uv run python enhancerdesigner/evaluate.py eval=comparison device=cuda:1 use_cache=false
+uv run python regrex/evaluate.py eval=comparison device=cuda:1 use_cache=false
 ```

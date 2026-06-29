@@ -11,23 +11,23 @@ import pandas as pd
 import torch
 from sklearn.metrics import roc_auc_score
 
-from enhancerdesigner.data.genomic_data import GenomicData
-from enhancerdesigner.data.sequence_data import SequenceData
-from enhancerdesigner.evaluation.manifest import (
+from regrex.data.genomic_data import GenomicData
+from regrex.data.sequence_data import SequenceData
+from regrex.evaluation.manifest import (
     ValidatedEnhancerEntry,
     load_table,
     resolve_track_names,
     validate_validated_enhancer_entry,
 )
-from enhancerdesigner.evaluation.metrics_registry import (
+from regrex.evaluation.metrics_registry import (
     ValidatedEnhancerPerRow,
     compute_validated_enhancer_metric,
     compute_validated_enhancer_per_row,
 )
-from enhancerdesigner.evaluation.plots import plot_validated_enhancer_results
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import validate_dna_sequence
+from regrex.evaluation.plots import plot_validated_enhancer_results
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import validate_dna_sequence
 
 logger = setup_logger(__name__)
 

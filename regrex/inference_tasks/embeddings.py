@@ -8,9 +8,9 @@ import seaborn as sns
 import torch
 from omegaconf import DictConfig
 
-from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.data.base import BaseSequenceData
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -32,7 +32,7 @@ def run_embeddings(
     Returns:
         Embedding tensor (N, D).
     """
-    from enhancerdesigner.interpretation import extract_layer_embeddings
+    from regrex.interpretation import extract_layer_embeddings
 
     emb_cfg = cfg.embeddings
     species_col = cfg.data.get("species_column")
@@ -90,7 +90,7 @@ def _extract_per_species(
     emb_cfg: DictConfig,
 ) -> torch.Tensor:
     """Extract embeddings separately per species head."""
-    from enhancerdesigner.interpretation import extract_layer_embeddings
+    from regrex.interpretation import extract_layer_embeddings
 
     meta = seq_data.metadata_df
     if meta is None or species_col not in meta.columns:

@@ -14,8 +14,8 @@ import pytest
 import zarr
 from pyfaidx import Fasta
 
-from enhancerdesigner.data import zarr_build as zarr_build_module
-from enhancerdesigner.data.zarr_build import (
+from regrex.data import zarr_build as zarr_build_module
+from regrex.data.zarr_build import (
     bigwig_bins_strict,
     build_from_cfg,
     compute_target_window,

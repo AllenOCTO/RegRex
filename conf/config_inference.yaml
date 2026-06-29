@@ -1,8 +1,8 @@
 # Inference: run model predictions and extract embeddings.
 #
 # Usage:
-#   uv run python enhancerdesigner/inference.py task=embeddings
-#   uv run python enhancerdesigner/inference.py task=embeddings embeddings.layer=model.transformer
+#   uv run python regrex/inference.py task=embeddings
+#   uv run python regrex/inference.py task=embeddings embeddings.layer=model.transformer
 defaults:
   - data: inference/tsv
   - model: enformer_pretrained

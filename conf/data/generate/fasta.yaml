@@ -1,4 +1,4 @@
-_target_: enhancerdesigner.data.sequences.FileSequenceProvider
+_target_: regrex.data.sequences.FileSequenceProvider
 file_path: ???  # Must be provided
 file_format: fasta
 max_sequences: null

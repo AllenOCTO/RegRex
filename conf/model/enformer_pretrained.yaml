@@ -1,4 +1,4 @@
-_target_: enhancerdesigner.models.enformer.EnformerWrapper.from_pretrained
+_target_: regrex.models.enformer.EnformerWrapper.from_pretrained
 model_name: EleutherAI/enformer-official-rough
 targets_dir: null  # Use default data directory
 

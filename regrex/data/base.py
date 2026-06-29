@@ -1,8 +1,8 @@
 """Abstract base class for sequence data containers.
 
 :class:`BaseSequenceData` defines the interface shared by
-:class:`~enhancerdesigner.data.sequence_data.SequenceData` (raw DNA
-strings) and :class:`~enhancerdesigner.data.genomic_data.GenomicData`
+:class:`~regrex.data.sequence_data.SequenceData` (raw DNA
+strings) and :class:`~regrex.data.genomic_data.GenomicData`
 (genomic coordinates).  Downstream code (interpretation, generation, …)
 should type-hint against ``BaseSequenceData`` so that either concrete
 class can be passed interchangeably.
@@ -17,11 +17,11 @@ from typing import TYPE_CHECKING
 import pandas as pd
 import torch
 
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX, indices_to_onehot
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import PADDING_INDEX, indices_to_onehot
 
 if TYPE_CHECKING:
-    from enhancerdesigner.models.base import BaseModel
+    from regrex.models.base import BaseModel
 
 logger = setup_logger(__name__)
 

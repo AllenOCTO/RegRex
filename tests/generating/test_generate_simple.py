@@ -10,7 +10,7 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from enhancerdesigner.generate import main
+from regrex.generate import main
 
 
 class SimpleMockEnformer(torch.nn.Module):
@@ -53,7 +53,7 @@ class SimpleMockEnformer(torch.nn.Module):
 class TestGenerateRealExecution:
     """Tests that actually execute generate.py code paths."""
 
-    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating.generator.ledidi_with_callback")
     def test_generate_executes_fully(self, mock_ledidi_with_callback):
         """Test that generate.py main function executes completely."""
         # Setup mock
@@ -68,12 +68,12 @@ class TestGenerateRealExecution:
                     "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
                 },
                 "data": {
-                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
                     "length": 2048,
                     "random_state": 42,
                 },
                 "generator": {
-                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.LedidiGenerator",
                     "target_configs": {
                         "tracks": [0],
                         "signals": [2.0],
@@ -91,7 +91,7 @@ class TestGenerateRealExecution:
         # Verify ledidi was called (code executed)
         assert mock_ledidi_with_callback.called
 
-    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating.generator.ledidi_with_callback")
     def test_generate_with_wandb(self, mock_ledidi_with_callback):
         """Test generate with W&B logging."""
         X_optimized = torch.randn(1, 4, 2048)
@@ -105,11 +105,11 @@ class TestGenerateRealExecution:
                     "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
                 },
                 "data": {
-                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.LedidiGenerator",
                     "target_configs": {
                         "tracks": [0],
                         "signals": [2.0],
@@ -125,7 +125,7 @@ class TestGenerateRealExecution:
             }
         )
 
-        with patch("enhancerdesigner.generate.wandb") as mock_wandb:
+        with patch("regrex.generate.wandb") as mock_wandb:
             mock_run = MagicMock()
             mock_wandb.init.return_value = mock_run
             mock_wandb.run = mock_run
@@ -136,7 +136,7 @@ class TestGenerateRealExecution:
             assert mock_wandb.init.called
             assert mock_wandb.finish.called
 
-    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating.generator.ledidi_with_callback")
     def test_error_propagation(self, mock_ledidi_with_callback):
         """Test that errors are properly propagated."""
         mock_ledidi_with_callback.side_effect = RuntimeError("Optimization failed")
@@ -147,11 +147,11 @@ class TestGenerateRealExecution:
                     "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
                 },
                 "data": {
-                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.LedidiGenerator",
                     "target_configs": {
                         "tracks": [0],
                         "signals": [2.0],
@@ -165,7 +165,7 @@ class TestGenerateRealExecution:
         with pytest.raises(RuntimeError, match="Optimization failed"):
             main.__wrapped__(cfg)
 
-    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating.generator.ledidi_with_callback")
     def test_generate_multi_model(self, mock_ledidi_with_callback):
         """Test multi-model path where generator.model is a ListConfig.
 
@@ -181,12 +181,12 @@ class TestGenerateRealExecution:
         cfg = OmegaConf.create(
             {
                 "data": {
-                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
                     "length": 2048,
                     "random_state": 42,
                 },
                 "generator": {
-                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.LedidiGenerator",
                     "models": [
                         {
                             "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",

@@ -22,7 +22,7 @@ graph LR
 
 ## Training Modes
 
-Enhancer Designer supports two primary training modes:
+RegRex supports two primary training modes:
 
 ### Single-Species Training
 
@@ -162,10 +162,10 @@ dataset.zarr/
 
 ## Data Preparation Tools
 
-Enhancer Designer provides tools for building Zarr datasets:
+RegRex provides tools for building Zarr datasets:
 
 ```python
-from enhancerdesigner.data.zarr_build import build_zarr_dataset
+from regrex.data.zarr_build import build_zarr_dataset
 
 # Build dataset from raw files
 build_zarr_dataset(

@@ -1,8 +1,10 @@
 """
-Enhancer Designer: A deep learning toolkit for enhancer design.
+RegRex: decoding the regex of regulatory DNA.
 
-This package provides tools for training and using models for enhancer design,
-including sequence generation, optimization, and evaluation capabilities.
+A modular deep learning toolkit for regulatory genomics. It provides tools to
+train and evaluate sequence-to-function models, interpret their predictions
+(attribution, in silico mutagenesis, motif analysis), design synthetic
+cell-type-specific enhancers, and predict the effects of non-coding variants.
 """
 
 __version__ = "0.2.0"

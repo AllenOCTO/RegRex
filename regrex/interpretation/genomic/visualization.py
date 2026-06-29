@@ -16,7 +16,7 @@ from matplotlib.lines import Line2D
 from matplotlib.transforms import blended_transform_factory
 from omegaconf import DictConfig
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

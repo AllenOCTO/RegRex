@@ -5,15 +5,15 @@
 
     ```bash
     # Inference: embeddings
-    uv run python enhancerdesigner/inference.py \
+    uv run python regrex/inference.py \
         data.file_path=sequences.tsv task=embeddings
 
     # Interpretation: attribution scores, seqlets, ISM, etc.
-    uv run python enhancerdesigner/interpret.py \
+    uv run python regrex/interpret.py \
         data.file_path=sequences.tsv task=contributions
 
     # Variant effect prediction: GWAS/VCF + reference FASTA
-    uv run python enhancerdesigner/variant_effects.py \
+    uv run python regrex/variant_effects.py \
         variant_effects.gwas_file=gwas.tsv \
         variant_effects.fasta_file=hg38.fa
     ```
@@ -33,8 +33,8 @@ All outputs are written to `hydraruns/<name>/<date>/<time>/`.
 ## Data handling
 
 All Python-API inference flows in this guide funnel sequences through the
-[`SequenceData`](../api/data.md#enhancerdesigner.data.sequence_data) and
-[`GenomicData`](../api/data.md#enhancerdesigner.data.genomic_data)
+[`SequenceData`](../api/data.md#regrex.data.sequence_data) and
+[`GenomicData`](../api/data.md#regrex.data.genomic_data)
 containers rather than building tensors by hand. The containers own:
 
 - integer / one-hot encoding,
@@ -56,13 +56,13 @@ multi-genome / metadata patterns.
 
 ```bash
 # From a TSV/CSV file
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     task=embeddings
 
 # From a FASTA file
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
     model=enformer_pretrained \
     data=inference/fasta \
     data.file_path=/path/to/sequences.fa \
@@ -72,7 +72,7 @@ uv run python enhancerdesigner/inference.py \
 ### Interpretation: Contribution scores
 
 ```bash
-uv run python enhancerdesigner/interpret.py \
+uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     task=contributions \
@@ -83,7 +83,7 @@ uv run python enhancerdesigner/interpret.py \
 ### Interpretation: Seqlet discovery (motif patterns)
 
 ```bash
-uv run python enhancerdesigner/interpret.py \
+uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     task=seqlets \
@@ -96,13 +96,13 @@ By default runs on a 10 bp centred window. Use `start`/`end` to target a specifi
 
 ```bash
 # Default 10 bp centre window (fast smoke test)
-uv run python enhancerdesigner/interpret.py \
+uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     task=saturation_mutagenesis
 
 # Specific 200 bp region of interest
-uv run python enhancerdesigner/interpret.py \
+uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     task=saturation_mutagenesis \
@@ -121,13 +121,13 @@ Pin specific devices with `saturation_mutagenesis.devices=[cuda:0,cuda:1]`.
 
 ```bash
 # From a GWAS Catalog TSV
-uv run python enhancerdesigner/variant_effects.py \
+uv run python regrex/variant_effects.py \
     model=enformer_pretrained \
     variant_effects.gwas_file=/path/to/gwas.tsv \
     variant_effects.fasta_file=/path/to/hg38.fa
 
 # From a VCF/BCF
-uv run python enhancerdesigner/variant_effects.py \
+uv run python regrex/variant_effects.py \
     model=enformer_pretrained \
     variant_effects.vcf_file=/path/to/variants.vcf \
     variant_effects.fasta_file=/path/to/hg38.fa
@@ -136,7 +136,7 @@ uv run python enhancerdesigner/variant_effects.py \
 ### Interpretation: Genomic region visualization
 
 ```bash
-uv run python enhancerdesigner/interpret.py \
+uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/regions.tsv \
     task=genomic_region
@@ -145,7 +145,7 @@ uv run python enhancerdesigner/interpret.py \
 ### Interpretation: Motif marginalization
 
 ```bash
-uv run python enhancerdesigner/interpret.py \
+uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     task=marginalization
@@ -161,8 +161,8 @@ Load the official pretrained Enformer from HuggingFace and predict on a DNA sequ
 
 ```python
 import torch
-from enhancerdesigner.data import SequenceData
-from enhancerdesigner.models.enformer import EnformerWrapper
+from regrex.data import SequenceData
+from regrex.models.enformer import EnformerWrapper
 
 # Load pretrained model (downloads weights on first call)
 model = EnformerWrapper.from_pretrained(
@@ -211,8 +211,8 @@ Load a DilatedCNN trained with this codebase:
 
 ```python
 import torch
-from enhancerdesigner.data import SequenceData
-from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
+from regrex.data import SequenceData
+from regrex.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
 
 # Load from checkpoint
 model = load_dilated_cnn_from_lightning_checkpoint("/path/to/checkpoint.ckpt")
@@ -234,7 +234,7 @@ print(f"Tracks: {model.target_names[:5]}")
 Load an Enformer trained or finetuned with this codebase:
 
 ```python
-from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
+from regrex.models.enformer import load_enformer_from_lightning_checkpoint
 
 model = load_enformer_from_lightning_checkpoint("/path/to/checkpoint.ckpt")
 model.eval()
@@ -245,15 +245,15 @@ The rest of the inference workflow is the same as the pretrained Enformer exampl
 ## Batched inference
 
 For large-scale inference, prefer the
-[`SequenceData`](../api/data.md#enhancerdesigner.data.sequence_data) /
-[`GenomicData`](../api/data.md#enhancerdesigner.data.genomic_data)
+[`SequenceData`](../api/data.md#regrex.data.sequence_data) /
+[`GenomicData`](../api/data.md#regrex.data.genomic_data)
 containers — they handle integer encoding, padding to `model.input_length`,
 device transfers, and per-sequence metadata in one place. See the
 [Sequence Containers guide](sequence-containers.md) for the full API.
 
 ```python
 import torch
-from enhancerdesigner.data import SequenceData
+from regrex.data import SequenceData
 
 seqs = SequenceData.from_model(list_of_dna_strings, model=model)
 
@@ -306,4 +306,4 @@ uv run jupytext --to notebook tutorials/dilated_cnn_inference.py
 uv run jupyter notebook tutorials/dilated_cnn_inference.ipynb
 ```
 
-See `enhancerdesigner.models.base.BaseModel` in the [API reference](../api/models.md) for full interface documentation.
+See `regrex.models.base.BaseModel` in the [API reference](../api/models.md) for full interface documentation.

@@ -2,6 +2,6 @@
 # Uses the generic loader which auto-detects trained-from-scratch vs finetuned checkpoints.
 # Override checkpoint_path on the command line:
 #   model=borzoi_from_checkpoint model.checkpoint_path=/path/to/last.ckpt
-_target_: enhancerdesigner.models.checkpoint_utils.load_model_from_lightning_checkpoint
+_target_: regrex.models.checkpoint_utils.load_model_from_lightning_checkpoint
 checkpoint_path: ???  # Required: path to a .ckpt file
 map_location: null    # Optional: 'cpu', 'cuda', etc.

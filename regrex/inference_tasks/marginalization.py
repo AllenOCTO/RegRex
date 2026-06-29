@@ -5,9 +5,9 @@ from pathlib import Path
 import torch
 from omegaconf import DictConfig
 
-from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.data.base import BaseSequenceData
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -31,7 +31,7 @@ def run_marginalization(
         device: Torch device string.
         output_dir: Directory for saved outputs.
     """
-    from enhancerdesigner.interpretation import run_marginalization_analysis
+    from regrex.interpretation import run_marginalization_analysis
 
     marg_cfg = cfg.marginalization
     motifs = marg_cfg.get("motifs", [])
@@ -59,6 +59,6 @@ def run_marginalization(
     logger.info(f"Saved marginalization results to {output_dir / 'marginalization_results.pt'}")
 
     if len(motifs) > 1:
-        from enhancerdesigner.interpretation import compare_motif_effects
+        from regrex.interpretation import compare_motif_effects
 
         compare_motif_effects(results, top_k=min(10, len(motifs)), output_dir=output_dir)

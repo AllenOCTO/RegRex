@@ -13,8 +13,8 @@ import pandas as pd
 import pytest
 import torch
 
-from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.data.genomic_data import GenomicData
+from regrex.data.base import BaseSequenceData
+from regrex.data.genomic_data import GenomicData
 
 # ---------------------------------------------------------------------------
 # Fixtures

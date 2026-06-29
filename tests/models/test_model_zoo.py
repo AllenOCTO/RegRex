@@ -7,7 +7,7 @@ import pytest
 import torch.nn as nn
 import yaml
 
-from enhancerdesigner.models.model_zoo import (
+from regrex.models.model_zoo import (
     _download_from_s3,
     _load_from_checkpoint,
     _load_from_hub_repo,
@@ -109,7 +109,7 @@ class TestLoadModelValidation:
 class TestLoadModelHuggingFace:
     """Tests for HuggingFace source dispatching."""
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_huggingface")
+    @patch("regrex.models.model_zoo._load_from_huggingface")
     def test_dispatches_to_huggingface(self, mock_hf, sample_registry):
         mock_model = MagicMock(spec=nn.Module)
         mock_hf.return_value = mock_model
@@ -119,7 +119,7 @@ class TestLoadModelHuggingFace:
         mock_hf.assert_called_once_with("enformer", "EleutherAI/enformer-official-rough", hf_token=None)
         assert result is mock_model
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_huggingface")
+    @patch("regrex.models.model_zoo._load_from_huggingface")
     def test_passes_hf_token_to_huggingface_loader(self, mock_hf, sample_registry):
         mock_model = MagicMock(spec=nn.Module)
         mock_hf.return_value = mock_model
@@ -132,8 +132,8 @@ class TestLoadModelHuggingFace:
 class TestLoadModelS3:
     """Tests for S3 source dispatching."""
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_checkpoint")
-    @patch("enhancerdesigner.models.model_zoo._download_from_s3")
+    @patch("regrex.models.model_zoo._load_from_checkpoint")
+    @patch("regrex.models.model_zoo._download_from_s3")
     def test_dispatches_to_s3(self, mock_download, mock_load_ckpt, sample_registry):
         mock_download.return_value = Path("/tmp/cached.ckpt")
         mock_model = MagicMock(spec=nn.Module)
@@ -149,8 +149,8 @@ class TestLoadModelS3:
         )
         assert result is mock_model
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_checkpoint")
-    @patch("enhancerdesigner.models.model_zoo._download_from_s3")
+    @patch("regrex.models.model_zoo._load_from_checkpoint")
+    @patch("regrex.models.model_zoo._download_from_s3")
     def test_custom_cache_dir(self, mock_download, mock_load_ckpt, sample_registry):
         mock_download.return_value = Path("/custom/cached.ckpt")
         mock_load_ckpt.return_value = MagicMock(spec=nn.Module)
@@ -241,13 +241,13 @@ class TestLoadFromCheckpoint:
         with pytest.raises(ValueError, match="Checkpoint loading not supported"):
             _load_from_checkpoint("unknown_arch", Path("/fake.ckpt"), None)
 
-    @patch("enhancerdesigner.models.enformer.load_enformer_from_lightning_checkpoint")
+    @patch("regrex.models.enformer.load_enformer_from_lightning_checkpoint")
     def test_enformer_dispatches_correctly(self, mock_loader):
         mock_loader.return_value = MagicMock(spec=nn.Module)
         _load_from_checkpoint("enformer", Path("/fake.ckpt"), "cpu")
         mock_loader.assert_called_once_with(Path("/fake.ckpt"), map_location="cpu")
 
-    @patch("enhancerdesigner.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint")
+    @patch("regrex.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint")
     def test_dilated_cnn_dispatches_correctly(self, mock_loader):
         mock_loader.return_value = MagicMock(spec=nn.Module)
         _load_from_checkpoint("dilated_cnn", Path("/fake.ckpt"), "cuda:0")
@@ -287,7 +287,7 @@ class TestDefaultRegistryIntegrity:
 class TestLoadModelDirectHubRepo:
     """Tests for loading models directly from HuggingFace Hub by repo ID."""
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_hub_repo")
+    @patch("regrex.models.model_zoo._load_from_hub_repo")
     def test_repo_id_with_slash_triggers_hub_download(self, mock_hub, sample_registry):
         mock_model = MagicMock(spec=nn.Module)
         mock_hub.return_value = mock_model
@@ -297,7 +297,7 @@ class TestLoadModelDirectHubRepo:
         mock_hub.assert_called_once()
         assert result is mock_model
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_hub_repo")
+    @patch("regrex.models.model_zoo._load_from_hub_repo")
     def test_passes_hf_token_to_hub_repo_loader(self, mock_hub, sample_registry):
         mock_model = MagicMock(spec=nn.Module)
         mock_hub.return_value = mock_model
@@ -307,7 +307,7 @@ class TestLoadModelDirectHubRepo:
         call_kwargs = mock_hub.call_args[1]
         assert call_kwargs["hf_token"] == "secret"
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_hub_repo")
+    @patch("regrex.models.model_zoo._load_from_hub_repo")
     def test_passes_device_and_cache_dir(self, mock_hub, sample_registry):
         mock_model = MagicMock(spec=nn.Module)
         mock_hub.return_value = mock_model
@@ -332,7 +332,7 @@ class TestLoadModelDirectHubRepo:
 class TestLoadFromHubRepo:
     """Tests for _load_from_hub_repo internal helper."""
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_checkpoint")
+    @patch("regrex.models.model_zoo._load_from_checkpoint")
     @patch("torch.load")
     @patch("huggingface_hub.hf_hub_download")
     @patch("huggingface_hub.list_repo_files")
@@ -340,7 +340,7 @@ class TestLoadFromHubRepo:
         mock_list.return_value = ["model.ckpt", "README.md"]
         mock_download.return_value = "/tmp/cached/model.ckpt"
         mock_torch_load.return_value = {
-            "hyper_parameters": {"model_config": {"_target_": "enhancerdesigner.models.dilated_cnn.create_dilated_cnn"}}
+            "hyper_parameters": {"model_config": {"_target_": "regrex.models.dilated_cnn.create_dilated_cnn"}}
         }
         mock_model = MagicMock(spec=nn.Module)
         mock_load_ckpt.return_value = mock_model

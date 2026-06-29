@@ -1,7 +1,7 @@
 """
 Base model interface for all sequence-to-function models.
 
-All models in enhancerdesigner must implement this protocol to ensure
+All models in regrex must implement this protocol to ensure
 compatibility with training, inference, generation, and finetuning pipelines.
 """
 
@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import torch
 import torch.nn as nn
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -62,10 +62,10 @@ class BaseModel(ABC, nn.Module):
     Integer-encoded sequences: shape ``(B, L)``, values in ``{0,1,2,3}``
     for A,C,G,T.  ``4`` = N, ``-1`` = padding.
     Models convert to one-hot internally using
-    :func:`~enhancerdesigner.utils.sequence_encoding.indices_to_onehot`.
+    :func:`~regrex.utils.sequence_encoding.indices_to_onehot`.
 
     One-hot sequences: shape ``(B, L, 4)`` channels-last.
-    Encoding follows :mod:`~enhancerdesigner.utils.sequence_encoding`
+    Encoding follows :mod:`~regrex.utils.sequence_encoding`
     constants (``ONEHOT_N``, ``ONEHOT_PAD``).
 
     Output convention
@@ -105,7 +105,7 @@ class BaseModel(ABC, nn.Module):
         ----------
         x
             One-hot encoded sequence, channels-last: ``(B, L, 4)``.
-            Encoding must follow :mod:`~enhancerdesigner.utils.sequence_encoding`
+            Encoding must follow :mod:`~regrex.utils.sequence_encoding`
             conventions.
         species
             For multi-species models, which species head to use.
@@ -265,7 +265,7 @@ class BaseModel(ABC, nn.Module):
 
         Where ``n_tracks`` is ``len(target_tracks)`` or ``num_tracks`` if None.
         """
-        from enhancerdesigner.utils.sequence_utils import calculate_padding, pad_sequence
+        from regrex.utils.sequence_utils import calculate_padding, pad_sequence
 
         design_length = x.shape[2]
 
@@ -282,7 +282,7 @@ class BaseModel(ABC, nn.Module):
                 f"Padding to {adjusted_design_length} with an inner gap of {bin_gap} bp."
             )
             logger.warning(msg)
-            from enhancerdesigner.utils.sequence_encoding import NUM_BASES, ONEHOT_N
+            from regrex.utils.sequence_encoding import NUM_BASES, ONEHOT_N
 
             inner_left = bin_gap // 2
             inner_right = bin_gap - inner_left

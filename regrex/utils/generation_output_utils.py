@@ -1,4 +1,4 @@
-"""Utilities for parsing the custom FASTA output produced by :class:`~enhancerdesigner.generating.generator.LedidiGenerator`.
+"""Utilities for parsing the custom FASTA output produced by :class:`~regrex.generating.generator.LedidiGenerator`.
 
 The generator writes a FASTA-like file (``sequences.fasta``) with the
 following structure::
@@ -14,7 +14,7 @@ following structure::
 
 The ``>target names`` line lists every track the oracle model exposes.
 Each designed sequence block begins with a ``>designed seq`` header
-(produced by :func:`~enhancerdesigner.utils.track_utils.format_fasta_header`)
+(produced by :func:`~regrex.utils.track_utils.format_fasta_header`)
 followed by optional metadata lines (``>optimized_predictions``,
 ``>all_predictions``, ``>edits``) and the nucleotide sequence.
 
@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -59,7 +59,7 @@ def parse_design_header(header: str) -> dict:
     """Parse a ``>designed seq`` FASTA header into structured fields.
 
     The header is produced by
-    :func:`~enhancerdesigner.utils.track_utils.format_fasta_header` and has
+    :func:`~regrex.utils.track_utils.format_fasta_header` and has
     the form::
 
         >designed seq <id> | targeted tracks: <name>: <val>[, …][ & sparsity otherwise]
@@ -174,7 +174,7 @@ def parse_design_fasta(
 
     Args:
         filepath: Path to the FASTA file written by
-            :meth:`~enhancerdesigner.generating.generator.LedidiGenerator._save_sequences`.
+            :meth:`~regrex.generating.generator.LedidiGenerator._save_sequences`.
         flatten_optimized_predictions: If ``True`` (default), expand the
             per-track optimized predictions into individual columns named
             ``<opt_prefix><track_name>``.

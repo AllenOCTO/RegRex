@@ -6,9 +6,9 @@ import torch
 import torch.nn as nn
 from borzoi_pytorch import Borzoi
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.models.enformer import load_pretrained_target_names
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.models.base import BaseModel
+from regrex.models.enformer import load_pretrained_target_names
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -109,7 +109,7 @@ class BorzoiWrapper(BaseModel):
         """
         # Convert integer-encoded input to one-hot
         if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
-            from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+            from regrex.utils.sequence_encoding import indices_to_onehot
 
             x = indices_to_onehot(x)  # (B, L) -> (B, L, 4)
 
@@ -124,7 +124,7 @@ class BorzoiWrapper(BaseModel):
             msg = (
                 f"Input sequence length {x.size(1)} does not match model's expected "
                 f"input_length {self._input_length}. Use padding utilities from "
-                f"enhancerdesigner.utils.sequence_utils to adjust sequence length."
+                f"regrex.utils.sequence_utils to adjust sequence length."
             )
             logger.error(msg)
             raise ValueError(msg)
@@ -246,7 +246,7 @@ class BorzoiWrapper(BaseModel):
             >>> predictions, info = model.predict_on_sequence(seq, metadata, species="human")
             >>> # predictions shape: [1, design_bins, 7611]
         """
-        from enhancerdesigner.utils.sequence_utils import compute_output_bin_mapping, extract_sequence_signal
+        from regrex.utils.sequence_utils import compute_output_bin_mapping, extract_sequence_signal
 
         # Run model
         output = self.forward(seq)
@@ -370,7 +370,7 @@ class BorzoiWrapper(BaseModel):
         if targets_dir is None:
             from importlib.resources import files
 
-            targets_dir = Path(str(files("enhancerdesigner.data") / "borzoi_targets"))
+            targets_dir = Path(str(files("regrex.data") / "borzoi_targets"))
         else:
             targets_dir = Path(targets_dir)
 
@@ -528,7 +528,7 @@ def load_borzoi_from_lightning_checkpoint(
         >>> model = load_borzoi_from_lightning_checkpoint("path/to/checkpoint.ckpt")
         >>> model.eval()
     """
-    from enhancerdesigner.models.lightning_module import BaseLightningModule
+    from regrex.models.lightning_module import BaseLightningModule
 
     checkpoint_path = Path(checkpoint_path)
 
@@ -549,7 +549,7 @@ def load_borzoi_from_lightning_checkpoint(
     # Ensure model_config has _target_ for Hydra instantiation
     model_config = hyper_parameters.get("model_config", {})
     if "_target_" not in model_config:
-        model_config["_target_"] = "enhancerdesigner.models.borzoi.create_borzoi"
+        model_config["_target_"] = "regrex.models.borzoi.create_borzoi"
         hyper_parameters["model_config"] = model_config
 
     lightning_module = BaseLightningModule(**hyper_parameters)

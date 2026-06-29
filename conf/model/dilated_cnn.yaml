@@ -1,5 +1,5 @@
 # DilatedCNN — all sub-modules use Hydra _target_ instantiation.
-_target_: enhancerdesigner.models.dilated_cnn.create_dilated_cnn
+_target_: regrex.models.dilated_cnn.create_dilated_cnn
 
 # target_names: null means injected at runtime from the data module.
 # For pretrained/inference configs, set explicitly.

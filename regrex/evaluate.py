@@ -8,16 +8,16 @@ A single manifest may mix both modes; each entry's ``entry_type`` selects its
 pipeline (defaulting to ``stage1`` when omitted):
 
 - **Stage 1** (``entry_type: stage1``): model × dataset × split benchmarking using
-  :class:`~enhancerdesigner.evaluation.manifest.EvalEntry`.
+  :class:`~regrex.evaluation.manifest.EvalEntry`.
 - **Validated-enhancer** (``entry_type: validated_enhancer_eval``): rank-based
   metrics on validated natural enhancer sequences using
-  :class:`~enhancerdesigner.evaluation.manifest.ValidatedEnhancerEntry`.
+  :class:`~regrex.evaluation.manifest.ValidatedEnhancerEntry`.
 
 Usage::
 
-    uv run python enhancerdesigner/evaluate.py
-    uv run python enhancerdesigner/evaluate.py eval=example device=cuda:0
-    uv run python enhancerdesigner/evaluate.py eval=validated_enhancers_motor_cortex
+    uv run python regrex/evaluate.py
+    uv run python regrex/evaluate.py eval=example device=cuda:0
+    uv run python regrex/evaluate.py eval=validated_enhancers_motor_cortex
 """
 
 from pathlib import Path
@@ -27,10 +27,10 @@ import torch
 from dotenv import load_dotenv
 from omegaconf import DictConfig
 
-from enhancerdesigner.evaluation.evaluator import EvaluationResults, run_evaluation
-from enhancerdesigner.evaluation.manifest import EvaluationManifest
-from enhancerdesigner.evaluation.reporter import log_to_wandb, write_summary, write_validated_enhancer_summary
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.evaluation.evaluator import EvaluationResults, run_evaluation
+from regrex.evaluation.manifest import EvaluationManifest
+from regrex.evaluation.reporter import log_to_wandb, write_summary, write_validated_enhancer_summary
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

@@ -8,10 +8,10 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 if TYPE_CHECKING:
-    from enhancerdesigner.evaluation.validated_enhancers import ValidatedEnhancerResult
+    from regrex.evaluation.validated_enhancers import ValidatedEnhancerResult
 
 logger = setup_logger(__name__)
 
@@ -80,7 +80,7 @@ def write_validated_enhancer_summary(
             validated-enhancer manifest.
         output_dir: Root directory for eval artifacts.
     """
-    from enhancerdesigner.evaluation.plots import plot_roc_overall
+    from regrex.evaluation.plots import plot_roc_overall
 
     write_table(result.summary_table, output_dir, "validated_enhancers__summary")
     write_table(result.per_row_table, output_dir, "validated_enhancers__per_row")
@@ -114,7 +114,7 @@ def log_to_wandb(
         return
 
     run = wandb.init(
-        project=project or "enhancer-designer-eval",
+        project=project or "regrex-eval",
         name=run_name or "evaluation",
         job_type="eval",
     )

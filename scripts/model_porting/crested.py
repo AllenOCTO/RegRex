@@ -1,4 +1,4 @@
-"""Port a CRESTED Keras model to an Enhancer Designer PyTorch Lightning checkpoint.
+"""Port a CRESTED Keras model to an RegRex PyTorch Lightning checkpoint.
 
 Both the architecture *and* its hyperparameters (filter counts, kernel sizes,
 layer counts, BatchNorm eps/momentum, dropout rate) are *derived by introspecting
@@ -26,9 +26,9 @@ import hydra
 import numpy as np
 import torch
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import NUM_BASES
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import NUM_BASES
 
 logger = setup_logger(__name__)
 
@@ -40,7 +40,7 @@ DEFAULT_DROPOUT = 0.1  # CRESTED zoo default; used when no Dropout layer is pres
 # ---------------------------------------------------------------------------
 @dataclass
 class PortedModel:
-    """An Enhancer Designer model built and populated from a Keras model."""
+    """An RegRex model built and populated from a Keras model."""
 
     model: BaseModel
     model_config: dict[str, Any]
@@ -180,7 +180,7 @@ def _derive_dilated_cnn_config(keras_model: Any) -> dict[str, Any]:
     dropout_p = _first_dropout_rate(layers)
 
     return {
-        "_target_": "enhancerdesigner.models.dilated_cnn.create_dilated_cnn",
+        "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
         "seq_len": seq_len,
         "output_length": 1,
         "first_conv_filters": first_conv_filters,
@@ -333,10 +333,10 @@ def build_lightning_checkpoint(
         "optimizer_config": {"_target_": "torch.optim.Adam", "lr": learning_rate},
         "scheduler_config": {"_target_": "torch.optim.lr_scheduler.ConstantLR", "factor": 1.0},
         "loss_fn_config": {"_target_": "torch.nn.MSELoss"},
-        "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget"}],
+        "train_metrics_config": [{"_target_": "regrex.training.metrics.PearsonCorrAcrossBatchPerTarget"}],
         "val_metrics_config": [
-            {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
-            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget"},
+            {"_target_": "regrex.training.metrics.MaskedMeanAbsoluteError"},
+            {"_target_": "regrex.training.metrics.PearsonCorrAcrossBatchPerTarget"},
         ],
         "learning_rate": learning_rate,
     }

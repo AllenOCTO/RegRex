@@ -6,7 +6,7 @@
     # 1. Scaffold a validated-enhancer manifest stub from the table. The CLI
     #    enumerates target_column and pre-seeds target_to_track for one entry with
     #    a `model` placeholder.
-    uv run python -m enhancerdesigner.evaluation.prepare_manifest \
+    uv run python -m regrex.evaluation.prepare_manifest \
       --csv data/enhancers/motor_cortex_enhancers.csv \
       --target-column "Primary TCP" \
       --fasta hg38=/path/to/hg38.fa \
@@ -15,14 +15,14 @@
 
     # 2. Find the model's track names to fill target_to_track. For a local .ckpt
     #    use the architecture loader (load_model() resolves registry/HF names only):
-    uv run python -c "from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint as L; print(L('/data/zoo/V1_human_DCNN_2048.ckpt', map_location='cpu').target_names)"
+    uv run python -c "from regrex.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint as L; print(L('/data/zoo/V1_human_DCNN_2048.ckpt', map_location='cpu').target_names)"
 
     # 3. Edit conf/eval/motor_cortex.manifest.yaml: set `model` and replace each
     #    `null` in target_to_track with the matching track name (or a list, or
     #    leave null to skip). To compare several models, add more `entries:` (or a
     #    shared `model:` list) by hand — see below.
     # 4. Run evaluation.
-    uv run python enhancerdesigner/evaluate.py eval=motor_cortex.manifest output_dir=eval_output
+    uv run python regrex/evaluate.py eval=motor_cortex.manifest output_dir=eval_output
     ```
 
     The CLI scaffolds a single-entry stub. To compare multiple models, hand-edit
@@ -83,14 +83,14 @@ You must supply either `--fasta` (one per assembly) or `--sequence-column`:
 
 ```bash
 # Fetch sequences from FASTA at evaluation time (recommended)
-uv run python -m enhancerdesigner.evaluation.prepare_manifest \
+uv run python -m regrex.evaluation.prepare_manifest \
   --csv data/enhancers/motor_cortex_enhancers.csv \
   --target-column "Primary TCP" \
   --fasta hg38=/path/to/hg38.fa \
   --fasta mm10=/path/to/mm10.fa
 
 # Or: read sequences directly from a column in the CSV
-uv run python -m enhancerdesigner.evaluation.prepare_manifest \
+uv run python -m regrex.evaluation.prepare_manifest \
   --csv data/enhancers/my_enhancers.csv \
   --target-column "Primary TCP" \
   --sequence-column enhancer_sequence
@@ -104,7 +104,7 @@ to one assembly when the table mixes species.
 For a registered model-zoo name or a HuggingFace id, use `load_model`:
 
 ```python
-from enhancerdesigner.models import load_model
+from regrex.models import load_model
 load_model("BG-human-dilatedCNN").target_names  # list, or {species: list}
 ```
 
@@ -112,7 +112,7 @@ load_model("BG-human-dilatedCNN").target_names  # list, or {species: list}
 architecture-specific loader instead (otherwise the path is misread as an HF id):
 
 ```python
-from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
+from regrex.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
 load_dilated_cnn_from_lightning_checkpoint("/data/zoo/V1_human_DCNN_2048.ckpt", map_location="cpu").target_names
 ```
 
@@ -260,7 +260,7 @@ for you:
 ```python
 from pathlib import Path
 
-from enhancerdesigner.evaluation.prepare_manifest import (
+from regrex.evaluation.prepare_manifest import (
     build_stage1_entry,
     build_validated_enhancer_entry,
     prepare_evaluation_manifest,
@@ -320,7 +320,7 @@ mapping to fill in:
 ```python
 from pathlib import Path
 
-from enhancerdesigner.evaluation.prepare_manifest import (
+from regrex.evaluation.prepare_manifest import (
     build_validated_enhancer_entry,
     prepare_evaluation_manifest,
 )
@@ -400,7 +400,7 @@ and min-gap plots restrict to positive rows.
 ### 4. Run
 
 ```bash
-uv run python enhancerdesigner/evaluate.py eval=motor_cortex_enhancers.manifest
+uv run python regrex/evaluate.py eval=motor_cortex_enhancers.manifest
 ```
 
 ## Outputs

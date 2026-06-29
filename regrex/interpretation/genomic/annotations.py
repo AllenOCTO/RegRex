@@ -13,7 +13,7 @@ import pandas as pd
 import pyBigWig
 import pyranges as pr
 
-from enhancerdesigner.data.zarr_build import bigwig_bins_intervals
+from regrex.data.zarr_build import bigwig_bins_intervals
 
 
 def load_genes_from_gtf(gtf_file: str, chrom: str, start: int, end: int) -> list:

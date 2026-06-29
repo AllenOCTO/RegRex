@@ -17,7 +17,7 @@ import pytest
 import torch
 import torch.nn as nn
 
-from enhancerdesigner.models.enformer import (
+from regrex.models.enformer import (
     ENFORMER_DEFAULT_BIN_SIZE,
     ENFORMER_DEFAULT_INPUT_LENGTH,
     ENFORMER_DEFAULT_OUTPUT_BINS,
@@ -54,11 +54,11 @@ class FakeEnformer(nn.Module):
 class TestCheckpointMetadataPropagation:
     """Test that metadata is propagated from Lightning modules to returned models."""
 
-    @patch("enhancerdesigner.models.enformer.torch.load")
-    @patch("enhancerdesigner.models.enformer.Path")
+    @patch("regrex.models.enformer.torch.load")
+    @patch("regrex.models.enformer.Path")
     def test_finetuned_model_gets_target_names(self, mock_path_cls, mock_torch_load):
         """Finetuned checkpoint should propagate target_names to HeadAdapterWrapper."""
-        from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
+        from regrex.models.enformer import load_enformer_from_lightning_checkpoint
 
         target_names = ["AIBS_track1", "AIBS_track2", "AIBS_track3"]
         inner_model = FakeHeadAdapterWrapper(enformer=FakeEnformer(), num_tracks=3)
@@ -82,13 +82,13 @@ class TestCheckpointMetadataPropagation:
         mock_path_cls.return_value = mock_path_instance
 
         with patch(
-            "enhancerdesigner.models.enformer.EnformerFinetuningModule",
+            "regrex.models.enformer.EnformerFinetuningModule",
             return_value=fake_lightning,
             create=True,
         ):
             # Patch the import inside the function
             with patch(
-                "enhancerdesigner.models.lightning_enformer_finetune.EnformerFinetuningModule",
+                "regrex.models.lightning_enformer_finetune.EnformerFinetuningModule",
                 return_value=fake_lightning,
                 create=True,
             ):
@@ -99,11 +99,11 @@ class TestCheckpointMetadataPropagation:
         )
         assert model.target_names == target_names
 
-    @patch("enhancerdesigner.models.enformer.torch.load")
-    @patch("enhancerdesigner.models.enformer.Path")
+    @patch("regrex.models.enformer.torch.load")
+    @patch("regrex.models.enformer.Path")
     def test_finetuned_model_gets_model_specs(self, mock_path_cls, mock_torch_load):
         """Finetuned checkpoint should set input_length, bin_size, output_bins."""
-        from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
+        from regrex.models.enformer import load_enformer_from_lightning_checkpoint
 
         inner_model = FakeHeadAdapterWrapper(enformer=FakeEnformer(), num_tracks=3)
         assert not hasattr(inner_model, "input_length")
@@ -125,12 +125,12 @@ class TestCheckpointMetadataPropagation:
         mock_path_cls.return_value = mock_path_instance
 
         with patch(
-            "enhancerdesigner.models.enformer.EnformerFinetuningModule",
+            "regrex.models.enformer.EnformerFinetuningModule",
             return_value=fake_lightning,
             create=True,
         ):
             with patch(
-                "enhancerdesigner.models.lightning_enformer_finetune.EnformerFinetuningModule",
+                "regrex.models.lightning_enformer_finetune.EnformerFinetuningModule",
                 return_value=fake_lightning,
                 create=True,
             ):
@@ -143,11 +143,11 @@ class TestCheckpointMetadataPropagation:
         assert model.bin_size == ENFORMER_DEFAULT_BIN_SIZE
         assert model.output_bins == ENFORMER_DEFAULT_OUTPUT_BINS
 
-    @patch("enhancerdesigner.models.enformer.torch.load")
-    @patch("enhancerdesigner.models.enformer.Path")
+    @patch("regrex.models.enformer.torch.load")
+    @patch("regrex.models.enformer.Path")
     def test_retrained_model_keeps_existing_target_names(self, mock_path_cls, mock_torch_load):
         """Retrained model (EnformerWrapper) already has target_names — should not be overwritten."""
-        from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
+        from regrex.models.enformer import load_enformer_from_lightning_checkpoint
 
         original_names = {"human": ["track_a", "track_b"]}
 
@@ -173,12 +173,12 @@ class TestCheckpointMetadataPropagation:
         mock_path_cls.return_value = mock_path_instance
 
         with patch(
-            "enhancerdesigner.models.enformer.BaseLightningModule",
+            "regrex.models.enformer.BaseLightningModule",
             return_value=fake_lightning,
             create=True,
         ):
             with patch(
-                "enhancerdesigner.models.lightning_module.BaseLightningModule",
+                "regrex.models.lightning_module.BaseLightningModule",
                 return_value=fake_lightning,
                 create=True,
             ):
@@ -187,11 +187,11 @@ class TestCheckpointMetadataPropagation:
         # Should preserve the original, not overwrite
         assert model.target_names is original_names
 
-    @patch("enhancerdesigner.models.enformer.torch.load")
-    @patch("enhancerdesigner.models.enformer.Path")
+    @patch("regrex.models.enformer.torch.load")
+    @patch("regrex.models.enformer.Path")
     def test_retrained_model_keeps_existing_model_specs(self, mock_path_cls, mock_torch_load):
         """Retrained model already has input_length — should not be overwritten."""
-        from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
+        from regrex.models.enformer import load_enformer_from_lightning_checkpoint
 
         inner_model = MagicMock()
         inner_model.target_names = ["t1"]
@@ -214,12 +214,12 @@ class TestCheckpointMetadataPropagation:
         mock_path_cls.return_value = mock_path_instance
 
         with patch(
-            "enhancerdesigner.models.enformer.BaseLightningModule",
+            "regrex.models.enformer.BaseLightningModule",
             return_value=fake_lightning,
             create=True,
         ):
             with patch(
-                "enhancerdesigner.models.lightning_module.BaseLightningModule",
+                "regrex.models.lightning_module.BaseLightningModule",
                 return_value=fake_lightning,
                 create=True,
             ):
@@ -258,17 +258,17 @@ class TestLoadModelFromLightningCheckpoint:
             "mode": "single-species",
             "species": "human",
             "target_names": ["t1", "t2"],
-            "model_config": {"_target_": "enhancerdesigner.models.dilated_cnn.DilatedCNN"},
+            "model_config": {"_target_": "regrex.models.dilated_cnn.DilatedCNN"},
             "finetuning_config": None,
         }
         self._save_checkpoint(ckpt_path, hyper_params)
         fake_module, fake_model = self._make_fake_module(["t1", "t2"])
 
         with patch(
-            "enhancerdesigner.models.lightning_module.BaseLightningModule",
+            "regrex.models.lightning_module.BaseLightningModule",
             return_value=fake_module,
         ):
-            from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
+            from regrex.models.checkpoint_utils import load_model_from_lightning_checkpoint
 
             model = load_model_from_lightning_checkpoint(ckpt_path)
 
@@ -294,10 +294,10 @@ class TestLoadModelFromLightningCheckpoint:
         fake_module, fake_model = self._make_fake_module(["t1", "t2"])
 
         with patch(
-            "enhancerdesigner.models.lightning_module.BaseLightningModule",
+            "regrex.models.lightning_module.BaseLightningModule",
             return_value=fake_module,
         ):
-            from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
+            from regrex.models.checkpoint_utils import load_model_from_lightning_checkpoint
 
             model = load_model_from_lightning_checkpoint(ckpt_path)
 
@@ -318,10 +318,10 @@ class TestLoadModelFromLightningCheckpoint:
         fake_module, fake_model = self._make_fake_module(["t1", "t2"])
 
         with patch(
-            "enhancerdesigner.models.lightning_enformer_finetune.EnformerFinetuningModule",
+            "regrex.models.lightning_enformer_finetune.EnformerFinetuningModule",
             return_value=fake_module,
         ):
-            from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
+            from regrex.models.checkpoint_utils import load_model_from_lightning_checkpoint
 
             model = load_model_from_lightning_checkpoint(ckpt_path)
 
@@ -347,10 +347,10 @@ class TestLoadModelFromLightningCheckpoint:
         fake_module.model = fake_model
 
         with patch(
-            "enhancerdesigner.models.lightning_module.BaseLightningModule",
+            "regrex.models.lightning_module.BaseLightningModule",
             return_value=fake_module,
         ):
-            from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
+            from regrex.models.checkpoint_utils import load_model_from_lightning_checkpoint
 
             load_model_from_lightning_checkpoint(ckpt_path, input_length=196_608)
 
@@ -362,7 +362,7 @@ class TestLoadModelFromLightningCheckpoint:
 
     def test_missing_checkpoint_file_raises_file_not_found(self, tmp_path):
         """Non-existent checkpoint path should raise FileNotFoundError."""
-        from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
+        from regrex.models.checkpoint_utils import load_model_from_lightning_checkpoint
 
         with pytest.raises(FileNotFoundError, match="Checkpoint not found"):
             load_model_from_lightning_checkpoint(tmp_path / "nonexistent.ckpt")
@@ -379,8 +379,8 @@ class TestLoadModelFromLightningCheckpoint:
         }
         self._save_checkpoint(ckpt_path, hyper_params)
 
-        with patch("enhancerdesigner.models.lightning_module.BaseLightningModule"):
-            from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
+        with patch("regrex.models.lightning_module.BaseLightningModule"):
+            from regrex.models.checkpoint_utils import load_model_from_lightning_checkpoint
 
             with pytest.raises(ValueError, match="_target_"):
                 load_model_from_lightning_checkpoint(ckpt_path)
@@ -396,11 +396,11 @@ class TestLoadModelFromCheckpoint:
 
     def test_lightning_source_delegates_to_lightning_loader(self, tmp_path):
         """source='lightning' should call load_model_from_lightning_checkpoint."""
-        from enhancerdesigner.models.checkpoint_utils import load_model_from_checkpoint
+        from regrex.models.checkpoint_utils import load_model_from_checkpoint
 
         fake_model = MagicMock()
         with patch(
-            "enhancerdesigner.models.checkpoint_utils.load_model_from_lightning_checkpoint",
+            "regrex.models.checkpoint_utils.load_model_from_lightning_checkpoint",
             return_value=fake_model,
         ) as mock_loader:
             result = load_model_from_checkpoint(
@@ -414,11 +414,11 @@ class TestLoadModelFromCheckpoint:
 
     def test_huggingface_source_delegates_to_pretrained_loader(self):
         """source='huggingface' should call load_model_from_pretrained with model_type."""
-        from enhancerdesigner.models.checkpoint_utils import load_model_from_checkpoint
+        from regrex.models.checkpoint_utils import load_model_from_checkpoint
 
         fake_model = MagicMock()
         with patch(
-            "enhancerdesigner.models.checkpoint_utils.load_model_from_pretrained",
+            "regrex.models.checkpoint_utils.load_model_from_pretrained",
             return_value=fake_model,
         ) as mock_loader:
             result = load_model_from_checkpoint(
@@ -434,21 +434,21 @@ class TestLoadModelFromCheckpoint:
 
     def test_lightning_source_without_checkpoint_path_raises(self):
         """source='lightning' without checkpoint_path should raise ValueError."""
-        from enhancerdesigner.models.checkpoint_utils import load_model_from_checkpoint
+        from regrex.models.checkpoint_utils import load_model_from_checkpoint
 
         with pytest.raises(ValueError, match="checkpoint_path"):
             load_model_from_checkpoint(source="lightning")
 
     def test_huggingface_source_without_model_name_raises(self):
         """source='huggingface' without model_name should raise ValueError."""
-        from enhancerdesigner.models.checkpoint_utils import load_model_from_checkpoint
+        from regrex.models.checkpoint_utils import load_model_from_checkpoint
 
         with pytest.raises(ValueError, match="model_name"):
             load_model_from_checkpoint(source="huggingface")
 
     def test_unknown_source_raises(self):
         """Unrecognised source string should raise ValueError."""
-        from enhancerdesigner.models.checkpoint_utils import load_model_from_checkpoint
+        from regrex.models.checkpoint_utils import load_model_from_checkpoint
 
         with pytest.raises(ValueError, match="Unknown source"):
             load_model_from_checkpoint(source="s3")
@@ -459,11 +459,11 @@ class TestLoadModelFromPretrainedHuggingface:
 
     def test_enformer_model_type_loads_enformer(self):
         """model_type='enformer' should call EnformerWrapper.from_pretrained."""
-        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+        from regrex.models.checkpoint_utils import load_model_from_pretrained
 
         fake_model = MagicMock()
         with patch(
-            "enhancerdesigner.models.enformer.EnformerWrapper.from_pretrained",
+            "regrex.models.enformer.EnformerWrapper.from_pretrained",
             return_value=fake_model,
         ) as mock_loader:
             result = load_model_from_pretrained(
@@ -477,11 +477,11 @@ class TestLoadModelFromPretrainedHuggingface:
 
     def test_borzoi_model_type_loads_borzoi(self):
         """model_type='borzoi' should call BorzoiWrapper.from_pretrained."""
-        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+        from regrex.models.checkpoint_utils import load_model_from_pretrained
 
         fake_model = MagicMock()
         with patch(
-            "enhancerdesigner.models.borzoi.BorzoiWrapper.from_pretrained",
+            "regrex.models.borzoi.BorzoiWrapper.from_pretrained",
             return_value=fake_model,
         ) as mock_loader:
             result = load_model_from_pretrained(
@@ -495,7 +495,7 @@ class TestLoadModelFromPretrainedHuggingface:
 
     def test_missing_model_type_raises(self):
         """source='huggingface' without model_type should raise ValueError."""
-        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+        from regrex.models.checkpoint_utils import load_model_from_pretrained
 
         with pytest.raises(ValueError, match="model_type"):
             load_model_from_pretrained(
@@ -505,7 +505,7 @@ class TestLoadModelFromPretrainedHuggingface:
 
     def test_unknown_model_type_raises(self):
         """source='huggingface' with unsupported model_type should raise ValueError."""
-        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+        from regrex.models.checkpoint_utils import load_model_from_pretrained
 
         with pytest.raises(ValueError, match="Unknown model_type"):
             load_model_from_pretrained(
@@ -519,11 +519,11 @@ class TestLoadModelFromPretrainedHuggingfaceCheckpoint:
     """Tests for source='huggingface_checkpoint' in load_model_from_pretrained."""
 
     @patch("huggingface_hub.hf_hub_download")
-    @patch("enhancerdesigner.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint")
+    @patch("regrex.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint")
     def test_dilated_cnn_downloads_and_loads(self, mock_load_ckpt, mock_hf_download):
         """source='huggingface_checkpoint' with architecture='dilated_cnn' should download
         and delegate to load_dilated_cnn_from_lightning_checkpoint."""
-        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+        from regrex.models.checkpoint_utils import load_model_from_pretrained
 
         mock_hf_download.return_value = "/tmp/cached/model.ckpt"
         fake_model = MagicMock()
@@ -542,7 +542,7 @@ class TestLoadModelFromPretrainedHuggingfaceCheckpoint:
 
     def test_missing_architecture_raises(self):
         """source='huggingface_checkpoint' without architecture kwarg should raise ValueError."""
-        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+        from regrex.models.checkpoint_utils import load_model_from_pretrained
 
         with pytest.raises(ValueError, match="architecture"):
             load_model_from_pretrained(
@@ -553,7 +553,7 @@ class TestLoadModelFromPretrainedHuggingfaceCheckpoint:
 
     def test_unsupported_architecture_raises(self):
         """source='huggingface_checkpoint' with unknown architecture should raise ValueError."""
-        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+        from regrex.models.checkpoint_utils import load_model_from_pretrained
 
         with patch(
             "huggingface_hub.hf_hub_download",
@@ -569,7 +569,7 @@ class TestLoadModelFromPretrainedHuggingfaceCheckpoint:
 
     def test_unknown_source_raises(self):
         """An unrecognised source string should raise ValueError."""
-        from enhancerdesigner.models.checkpoint_utils import load_model_from_pretrained
+        from regrex.models.checkpoint_utils import load_model_from_pretrained
 
         with pytest.raises(ValueError, match="Unknown source"):
             load_model_from_pretrained("some/model", source="gcs")

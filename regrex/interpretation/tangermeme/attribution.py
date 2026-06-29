@@ -1,13 +1,13 @@
 """
 Attribution methods for model interpretability.
 
-Wraps tangermeme's attribution methods for use with enhancer-designer models.
+Wraps tangermeme's attribution methods for use with RegRex models.
 """
 
 import torch
 from tangermeme.deep_lift_shap import deep_lift_shap as _tangermeme_deep_lift_shap
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 from .model_attribution_utils import _BinAggregatedModel
 
@@ -46,7 +46,7 @@ def deep_lift_shap(
         Positive values indicate nucleotides that increase the prediction.
 
     Examples:
-        >>> from enhancerdesigner.interpretation import deep_lift_shap
+        >>> from regrex.interpretation import deep_lift_shap
         >>>
         >>> # Load model
         >>> model = EnformerLightningModule.load_from_checkpoint('model.ckpt')

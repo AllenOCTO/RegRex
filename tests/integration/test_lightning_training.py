@@ -11,16 +11,16 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from enhancerdesigner.data.lightning_datamodule import ZarrDataModule
-from enhancerdesigner.models.lightning_module import BaseLightningModule
+from regrex.data.lightning_datamodule import ZarrDataModule
+from regrex.models.lightning_module import BaseLightningModule
 
 LEARNING_RATE = 1e-4
 
 # Minimal metrics configs
-_ENFORMER_TRAIN_METRICS = [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget"}]
+_ENFORMER_TRAIN_METRICS = [{"_target_": "regrex.training.metrics.PearsonCorrPerSequencePerTarget"}]
 _ENFORMER_VAL_METRICS = [
-    {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
-    {"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget"},
+    {"_target_": "regrex.training.metrics.MaskedMeanAbsoluteError"},
+    {"_target_": "regrex.training.metrics.PearsonCorrPerSequencePerTarget"},
 ]
 
 
@@ -161,26 +161,26 @@ def temp_paths():
 @pytest.fixture(autouse=True)
 def mock_all_components(monkeypatch):
     monkeypatch.setattr(
-        "enhancerdesigner.models.enformer.create_enformer",
+        "regrex.models.enformer.create_enformer",
         lambda target_names, species_list=None, **kwargs: MockEnformerModel(
             species_list or (list(target_names.keys()) if isinstance(target_names, Mapping) else ["Homo_sapiens"]),
             target_names,
         ),
     )
     monkeypatch.setattr(
-        "enhancerdesigner.data.lightning_datamodule.SingleSpecieDataset",
+        "regrex.data.lightning_datamodule.SingleSpecieDataset",
         MockSingleSpecieDataset,
     )
     monkeypatch.setattr(
-        "enhancerdesigner.data.lightning_datamodule.MultiSpecieRandomDataset",
+        "regrex.data.lightning_datamodule.MultiSpecieRandomDataset",
         MockMultiSpecieRandomDataset,
     )
     monkeypatch.setattr(
-        "enhancerdesigner.data.lightning_datamodule.MultiSpecieEpochSampler",
+        "regrex.data.lightning_datamodule.MultiSpecieEpochSampler",
         MockMultiSpecieEpochSampler,
     )
     monkeypatch.setattr(
-        "enhancerdesigner.data.lightning_datamodule.collate_multispecies_random",
+        "regrex.data.lightning_datamodule.collate_multispecies_random",
         mock_collate_multispecies_random,
     )
 
@@ -212,7 +212,7 @@ class TestSingleSpeciesIntegration:
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
+            model_config={"_target_": "regrex.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -266,7 +266,7 @@ class TestSingleSpeciesIntegration:
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
+            model_config={"_target_": "regrex.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -318,7 +318,7 @@ class TestSingleSpeciesIntegration:
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
+            model_config={"_target_": "regrex.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create(
                 {
                     "_target_": "torch.optim.Adam",
@@ -382,7 +382,7 @@ class TestSingleSpeciesIntegration:
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
+            model_config={"_target_": "regrex.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -447,7 +447,7 @@ class TestMultiSpeciesIntegration:
             mode="multi-species",
             species=["human", "mouse"],
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
+            model_config={"_target_": "regrex.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -497,7 +497,7 @@ class TestMultiSpeciesIntegration:
             mode="multi-species",
             species=["human", "mouse"],
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
+            model_config={"_target_": "regrex.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -550,7 +550,7 @@ class TestIntegrationEdgeCases:
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
+            model_config={"_target_": "regrex.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",
@@ -600,7 +600,7 @@ class TestIntegrationEdgeCases:
             mode="single-species",
             species="Homo_sapiens",
             target_names=datamodule.train_dataset.celltype_names,
-            model_config={"_target_": "enhancerdesigner.models.enformer.create_enformer"},
+            model_config={"_target_": "regrex.models.enformer.create_enformer"},
             optimizer_config=OmegaConf.create({"_target_": "torch.optim.Adam", "lr": LEARNING_RATE}),
             scheduler_config={
                 "_target_": "torch.optim.lr_scheduler.ReduceLROnPlateau",

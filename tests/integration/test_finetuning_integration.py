@@ -13,7 +13,7 @@ import torch
 from lightning import Trainer
 from omegaconf import OmegaConf
 
-from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
+from regrex.models.lightning_enformer_finetune import EnformerFinetuningModule
 
 
 class MockHeadAdapterWrapper(torch.nn.Module):
@@ -178,9 +178,9 @@ def finetuning_config():
 class TestFinetuningIntegration:
     """Integration tests for finetuning workflow."""
 
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
+    @patch("regrex.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
     def test_single_training_step(self, mock_freeze, finetuning_config, mock_datamodule):
         """Test a single training step end-to-end."""
         # Create module
@@ -199,9 +199,9 @@ class TestFinetuningIntegration:
         assert not torch.isnan(loss)
         assert not torch.isinf(loss)
 
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
+    @patch("regrex.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
     def test_validation_step(self, mock_freeze, finetuning_config, mock_datamodule):
         """Test a validation step end-to-end."""
         # Create module
@@ -220,9 +220,9 @@ class TestFinetuningIntegration:
         assert not torch.isnan(loss)
         assert not torch.isinf(loss)
 
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
+    @patch("regrex.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
     def test_full_training_loop(self, mock_freeze, finetuning_config, mock_datamodule):
         """Test a complete training loop with Lightning Trainer."""
         # Create module
@@ -246,9 +246,9 @@ class TestFinetuningIntegration:
         assert trainer.current_epoch == 2
         assert trainer.global_step > 0
 
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
+    @patch("regrex.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
     def test_optimizer_step(self, mock_freeze, finetuning_config, mock_datamodule):
         """Test that optimizer updates parameters during training."""
         # Create module
@@ -281,9 +281,9 @@ class TestFinetuningIntegration:
 
         assert params_changed, "Expected parameters to be updated during training"
 
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
+    @patch("regrex.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
     def test_learning_rate_scheduler(self, mock_freeze, finetuning_config, mock_datamodule):
         """Test that learning rate scheduler is properly configured."""
         # Create module
@@ -298,9 +298,9 @@ class TestFinetuningIntegration:
         assert "monitor" in opt_config["lr_scheduler"]
         assert opt_config["lr_scheduler"]["monitor"] == "val__loss"
 
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
+    @patch("regrex.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
     def test_gradient_flow(self, mock_freeze, finetuning_config, mock_datamodule):
         """Test that gradients flow through the model."""
         # Create module
@@ -331,9 +331,9 @@ class TestFinetuningIntegration:
 
         assert has_gradients, "Expected gradients to flow through the model"
 
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
+    @patch("regrex.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
     def test_different_batch_sizes(self, mock_freeze, finetuning_config):
         """Test finetuning with different batch sizes."""
         # Create module
@@ -350,9 +350,9 @@ class TestFinetuningIntegration:
             assert isinstance(loss, torch.Tensor)
             assert not torch.isnan(loss)
 
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
-    @patch("enhancerdesigner.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
+    @patch("regrex.models.lightning_enformer_finetune.EnformerWrapper", new=MockEnformerWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.HeadAdapterWrapper", new=MockHeadAdapterWrapper)
+    @patch("regrex.models.lightning_enformer_finetune.freeze_all_but_last_n_layers_")
     def test_logging_metrics(self, mock_freeze, finetuning_config, mock_datamodule):
         """Test that metrics are properly logged during training."""
         # Create module

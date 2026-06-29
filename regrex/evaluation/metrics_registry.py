@@ -18,7 +18,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from enhancerdesigner.training.metrics import (
+from regrex.training.metrics import (
     ConcordanceCorrelationCoefficient,
     MaskedCosineSimilarity,
     MaskedMeanAbsoluteError,
@@ -27,7 +27,7 @@ from enhancerdesigner.training.metrics import (
     PearsonCorrPerSequencePerTarget,
     ZeroPenaltyMetric,
 )
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

@@ -4,7 +4,7 @@ Training utilities for batch processing and logging.
 
 import torch
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -306,7 +306,7 @@ def process_finetune_batch(
     Returns:
         Tuple of (loss, output, target, mask)
     """
-    from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+    from regrex.utils.sequence_encoding import indices_to_onehot
 
     seq = batch["seq"].to(device, non_blocking=True)  # [B, L] integer encoded
     if seq.max() > 4:

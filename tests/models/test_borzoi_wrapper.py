@@ -14,14 +14,14 @@ from unittest.mock import Mock, patch
 import pytest
 import torch
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.models.borzoi import BorzoiWrapper
+from regrex.models.base import BaseModel
+from regrex.models.borzoi import BorzoiWrapper
 
 
 @pytest.fixture
 def mock_borzoi_from_hparams():
     """Mock Borzoi.from_hparams to avoid loading actual model."""
-    with patch("enhancerdesigner.models.borzoi.Borzoi.from_hparams") as mock:
+    with patch("regrex.models.borzoi.Borzoi.from_hparams") as mock:
         # Create a mock model that returns predictable outputs
         mock_model = Mock()
         mock_model.use_checkpointing = False
@@ -45,7 +45,7 @@ def mock_borzoi_from_hparams():
 @pytest.fixture
 def mock_borzoi_multi_species():
     """Mock Borzoi for multi-species models."""
-    with patch("enhancerdesigner.models.borzoi.Borzoi.from_hparams") as mock:
+    with patch("regrex.models.borzoi.Borzoi.from_hparams") as mock:
         mock_model = Mock()
         mock_model.use_checkpointing = False
 
@@ -528,7 +528,7 @@ class TestCreateBorzoi:
 
     def test_create_borzoi_single_species(self, mock_borzoi_from_hparams):
         """Test creating single-species Borzoi model."""
-        from enhancerdesigner.models.borzoi import create_borzoi
+        from regrex.models.borzoi import create_borzoi
 
         target_names = ["track1", "track2", "track3"]
         wrapper = create_borzoi(
@@ -544,7 +544,7 @@ class TestCreateBorzoi:
 
     def test_create_borzoi_multi_species(self, mock_borzoi_multi_species):
         """Test creating multi-species Borzoi model."""
-        from enhancerdesigner.models.borzoi import create_borzoi
+        from regrex.models.borzoi import create_borzoi
 
         target_names = {
             "human": ["h1", "h2", "h3"],
@@ -564,7 +564,7 @@ class TestCreateBorzoi:
 
     def test_create_borzoi_infers_species_list(self, mock_borzoi_multi_species):
         """Test that create_borzoi infers species_list from target_names dict."""
-        from enhancerdesigner.models.borzoi import create_borzoi
+        from regrex.models.borzoi import create_borzoi
 
         target_names = {
             "human": ["h1", "h2"],

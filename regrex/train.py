@@ -15,12 +15,12 @@ To add a new model for training from scratch:
 
 1. Create a factory function (e.g., ``create_my_model(target_names, ...)``)
 2. Create a config file in ``conf/model/my_model.yaml`` with ``_target_:`` pointing to the factory
-3. Use it: ``uv run python enhancerdesigner/train.py model=my_model``
+3. Use it: ``uv run python regrex/train.py model=my_model``
 
 To finetune a pretrained model::
 
-    uv run python enhancerdesigner/train.py --config-name config_finetune
-    uv run python enhancerdesigner/train.py --config-name config_finetune_borzoi
+    uv run python regrex/train.py --config-name config_finetune
+    uv run python regrex/train.py --config-name config_finetune_borzoi
 """
 
 import hydra
@@ -29,9 +29,9 @@ from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
-from enhancerdesigner.models.lightning_module import BaseLightningModule
-from enhancerdesigner.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.models.lightning_module import BaseLightningModule
+from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

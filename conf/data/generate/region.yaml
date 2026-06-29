@@ -1,4 +1,4 @@
-_target_: enhancerdesigner.data.sequences.GenomicRegionProvider
+_target_: regrex.data.sequences.GenomicRegionProvider
 genome_path: ???
 chr: chr1
 start: 1000000

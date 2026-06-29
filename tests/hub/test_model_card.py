@@ -1,9 +1,9 @@
-"""Tests for enhancerdesigner.hub.model_card module."""
+"""Tests for regrex.hub.model_card module."""
 
 import pytest
 import torch
 
-from enhancerdesigner.hub.model_card import (
+from regrex.hub.model_card import (
     _extract_hyperparameters,
     _format_metric_value,
     _get_architecture,
@@ -18,7 +18,7 @@ def checkpoint_path(tmp_path):
     torch.save(
         {
             "hyper_parameters": {
-                "model_config": {"_target_": "enhancerdesigner.models.enformer.create_enformer"},
+                "model_config": {"_target_": "regrex.models.enformer.create_enformer"},
                 "target_names": ["DNASE:K562", "H3K27ac:HepG2"],
                 "species": "Homo_sapiens",
             }
@@ -53,15 +53,15 @@ class TestGetArchitecture:
     """Tests for _get_architecture()."""
 
     def test_extracts_enformer(self):
-        hparams = {"model_config": {"_target_": "enhancerdesigner.models.enformer.create_enformer"}}
+        hparams = {"model_config": {"_target_": "regrex.models.enformer.create_enformer"}}
         assert _get_architecture(hparams) == "enformer"
 
     def test_extracts_borzoi(self):
-        hparams = {"model_config": {"_target_": "enhancerdesigner.models.borzoi.create_borzoi"}}
+        hparams = {"model_config": {"_target_": "regrex.models.borzoi.create_borzoi"}}
         assert _get_architecture(hparams) == "borzoi"
 
     def test_extracts_dilated_cnn(self):
-        hparams = {"model_config": {"_target_": "enhancerdesigner.models.dilated_cnn.create_dilated_cnn"}}
+        hparams = {"model_config": {"_target_": "regrex.models.dilated_cnn.create_dilated_cnn"}}
         assert _get_architecture(hparams) == "dilated_cnn"
 
     def test_returns_none_when_no_model_config(self):
@@ -75,7 +75,7 @@ class TestGetArchitecture:
         """DictConfig-like objects with attribute access."""
 
         class FakeConfig:
-            _target_ = "enhancerdesigner.models.enformer.create_enformer"
+            _target_ = "regrex.models.enformer.create_enformer"
 
         hparams = {"model_config": FakeConfig()}
         assert _get_architecture(hparams) == "enformer"
@@ -87,7 +87,7 @@ class TestGenerateModelCard:
     def test_contains_yaml_frontmatter(self, checkpoint_path):
         card = generate_model_card(checkpoint_path, "org/my-model")
         assert card.startswith("---\n")
-        assert "library_name: enhancer-designer" in card
+        assert "library_name: regrex" in card
         assert "---" in card.split("\n", 1)[1]
 
     def test_contains_repo_id_header(self, checkpoint_path):
@@ -194,7 +194,7 @@ class TestGenerateModelCard:
         card = generate_model_card(checkpoint_path, "org/my-model")
         assert "- pytorch" in card
         assert "- lightning" in card
-        assert "- enhancer-designer" in card
+        assert "- regrex" in card
         # Should NOT contain the old inline-list format
         assert "tags: [" not in card
 

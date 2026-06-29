@@ -1,7 +1,7 @@
 """Unified model zoo for loading pretrained and fine-tuned models.
 
 Provides a single entry point (:func:`load_model`) to fetch any registered
-model by name.  The registry lives in ``enhancerdesigner/models/model_zoo.yaml``; checkpoints
+model by name.  The registry lives in ``regrex/models/model_zoo.yaml``; checkpoints
 hosted on S3 are downloaded and cached locally on first use.
 
 There are two model-loading paths in this codebase:
@@ -9,16 +9,16 @@ There are two model-loading paths in this codebase:
 1. **Model zoo** (this module) — look up a published model by name.
    Used by tutorials and interactive notebooks::
 
-       from enhancerdesigner.models import load_model
+       from regrex.models import load_model
        model = load_model("BG-human-enformer")
 
 2. **Architecture-specific loaders** — load from a local checkpoint when
    you know the architecture (e.g. you trained the model yourself)::
 
-       from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
+       from regrex.models.enformer import load_enformer_from_lightning_checkpoint
        model = load_enformer_from_lightning_checkpoint("path/to/my.ckpt")
 
-       from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
+       from regrex.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
        model = load_dilated_cnn_from_lightning_checkpoint("path/to/my.ckpt")
 
 To share a new model via the zoo, add an entry to ``conf/model_zoo.yaml``.
@@ -32,13 +32,13 @@ from typing import cast
 
 import yaml
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
-DEFAULT_CACHE_DIR = Path.home() / ".cache" / "enhancerdesigner" / "model_zoo"
-REGISTRY_PATH = Path(str(files("enhancerdesigner.models") / "model_zoo.yaml"))
+DEFAULT_CACHE_DIR = Path.home() / ".cache" / "regrex" / "model_zoo"
+REGISTRY_PATH = Path(str(files("regrex.models") / "model_zoo.yaml"))
 
 
 # ---------------------------------------------------------------------------
@@ -112,7 +112,7 @@ def load_model(
         Map checkpoint weights to this device (e.g. ``"cpu"``, ``"cuda:0"``).
     cache_dir
         Local directory for caching downloaded checkpoints.
-        Defaults to ``~/.cache/enhancerdesigner/model_zoo/``.
+        Defaults to ``~/.cache/regrex/model_zoo/``.
     registry_path
         Override the default YAML registry file.
     s3_kwargs
@@ -193,19 +193,19 @@ def _load_from_huggingface(
         HuggingFace model name or repository ID.
     hf_token
         HuggingFace token for private model access.
-        Resolved via :func:`~enhancerdesigner.hub.auth.get_hf_token`.
+        Resolved via :func:`~regrex.hub.auth.get_hf_token`.
     """
-    from enhancerdesigner.hub.auth import get_hf_token
+    from regrex.hub.auth import get_hf_token
 
     token = get_hf_token(hf_token)
 
     if architecture == "enformer":
-        from enhancerdesigner.models.enformer import EnformerWrapper
+        from regrex.models.enformer import EnformerWrapper
 
         return EnformerWrapper.from_pretrained(model_name, token=token)
 
     elif architecture == "borzoi":
-        from enhancerdesigner.models.borzoi import BorzoiWrapper
+        from regrex.models.borzoi import BorzoiWrapper
 
         return BorzoiWrapper.from_pretrained(model_name, token=token)
 
@@ -249,8 +249,8 @@ def _load_from_hub_repo(
     """
     from huggingface_hub import hf_hub_download, list_repo_files
 
-    from enhancerdesigner.hub.auth import get_hf_token
-    from enhancerdesigner.hub.model_card import _get_architecture
+    from regrex.hub.auth import get_hf_token
+    from regrex.hub.model_card import _get_architecture
 
     token = get_hf_token(hf_token)
 
@@ -310,19 +310,19 @@ def _load_from_checkpoint(
 ) -> BaseModel:
     """Load a model from a local Lightning checkpoint."""
     if architecture == "enformer":
-        from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
+        from regrex.models.enformer import load_enformer_from_lightning_checkpoint
 
         # load_enformer_from_lightning_checkpoint is typed -> nn.Module because it
         # can also return HeadAdapterWrapper; zoo entries are always BaseModel.
         return cast(BaseModel, load_enformer_from_lightning_checkpoint(checkpoint_path, map_location=device))
 
     if architecture == "borzoi":
-        from enhancerdesigner.models.borzoi import load_borzoi_from_lightning_checkpoint
+        from regrex.models.borzoi import load_borzoi_from_lightning_checkpoint
 
         return cast(BaseModel, load_borzoi_from_lightning_checkpoint(checkpoint_path, map_location=device))
 
     if architecture == "dilated_cnn":
-        from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
+        from regrex.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
 
         return load_dilated_cnn_from_lightning_checkpoint(checkpoint_path, map_location=device)
 

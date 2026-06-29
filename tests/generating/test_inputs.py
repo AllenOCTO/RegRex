@@ -15,7 +15,7 @@ from tempfile import NamedTemporaryFile
 import pytest
 import torch
 
-from enhancerdesigner.data.sequences import (
+from regrex.data.sequences import (
     FileSequenceProvider,
     RandomSequenceProvider,
     YamlSequenceProvider,

@@ -9,9 +9,9 @@ import torch
 from omegaconf import DictConfig
 from tqdm import tqdm
 
-from enhancerdesigner.inference_tasks._common import sanitize_track_name
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.inference_tasks._common import sanitize_track_name
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -37,7 +37,7 @@ def run_variant_effects(
     """
     from pyfaidx import Fasta
 
-    from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
+    from regrex.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
 
     ve_cfg = cfg.variant_effects
     species = cfg.get("species")
@@ -133,7 +133,7 @@ def _resolve_targets(ve_cfg, model, species):
 
 def _load_variant_data(ve_cfg, input_length):
     """Load variants from VCF or TSV."""
-    from enhancerdesigner.data.variant_data import VariantData
+    from regrex.data.variant_data import VariantData
 
     vcf_file = ve_cfg.get("vcf_file", None)
     gwas_file = ve_cfg.get("gwas_file", None)
@@ -443,12 +443,12 @@ def _generate_plots(
     Fasta,
 ) -> None:
     """Generate distribution histograms and top-N hit plots."""
-    from enhancerdesigner.interpretation import (
+    from regrex.interpretation import (
         extract_bigwig_values,
         load_enhancers_from_tsv,
         load_genes_from_gtf,
     )
-    from enhancerdesigner.interpretation.genomic.visualization import (
+    from regrex.interpretation.genomic.visualization import (
         load_ccres_from_bed,
         plot_variant_effect,
     )

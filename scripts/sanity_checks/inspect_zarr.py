@@ -7,7 +7,7 @@ import pandas as pd
 import zarr
 from numpy.typing import NDArray
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

@@ -8,7 +8,7 @@ variable-length inputs without manual preprocessing.
 
 Example
 -------
->>> from enhancerdesigner.data.sequence_data import SequenceData
+>>> from regrex.data.sequence_data import SequenceData
 >>> seq = SequenceData(["ACGTACGT", "NNACGT"], input_length=16)
 >>> seq.integer_encoded.shape   # (2, 16)
 >>> seq.one_hot.shape           # (2, 16, 4)
@@ -21,17 +21,17 @@ from typing import TYPE_CHECKING
 import pandas as pd
 import torch
 
-from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import (
+from regrex.data.base import BaseSequenceData
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import (
     PADDING_INDEX,
     seq_to_indices,
     validate_dna_sequence,
 )
-from enhancerdesigner.utils.sequence_utils import center_pad_or_crop
+from regrex.utils.sequence_utils import center_pad_or_crop
 
 if TYPE_CHECKING:
-    from enhancerdesigner.models.base import BaseModel
+    from regrex.models.base import BaseModel
 
 logger = setup_logger(__name__)
 
@@ -145,7 +145,7 @@ class SequenceData(BaseSequenceData):
         positions preserved.
         """
         if self._raw_sequences is None:
-            from enhancerdesigner.utils.sequence_encoding import IDX_TO_NUC
+            from regrex.utils.sequence_encoding import IDX_TO_NUC
 
             decoded: list[str] = []
             for row in self._integer_encoded.tolist():
@@ -243,7 +243,7 @@ class SequenceData(BaseSequenceData):
         This is the preferred path when you already have an integer
         tensor and want to
         avoid a lossy round-trip through DNA strings (which would clip
-        :data:`~enhancerdesigner.utils.sequence_encoding.PADDING_INDEX`
+        :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`
         positions to ``A``).
 
         Parameters
@@ -330,7 +330,7 @@ class SequenceData(BaseSequenceData):
         """Integer-encoded sequences, shape ``(N, L)``.
 
         Sequences are centre-padded (with
-        :data:`~enhancerdesigner.utils.sequence_encoding.PADDING_INDEX`)
+        :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`)
         to ``model.input_length``.  Built eagerly at construction.
 
         Returns

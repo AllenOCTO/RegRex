@@ -7,7 +7,7 @@ import torch
 from omegaconf import DictConfig, ListConfig, OmegaConf
 from torch import Tensor
 
-from enhancerdesigner.models.lightning_module import BaseLightningModule, _to_plain
+from regrex.models.lightning_module import BaseLightningModule, _to_plain
 
 
 class TestToPlain:
@@ -104,7 +104,7 @@ def single_species_config():
         "species": "Homo_sapiens",
         "target_names": ["track1", "track2", "track3"],
         "model_config": {
-            "_target_": "enhancerdesigner.models.enformer.create_enformer",
+            "_target_": "regrex.models.enformer.create_enformer",
         },
         "optimizer_config": {
             "_target_": "torch.optim.AdamW",
@@ -122,10 +122,10 @@ def single_species_config():
         },
         "loss_fn_config": {"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
         "learning_rate": 1e-4,
-        "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget"}],
+        "train_metrics_config": [{"_target_": "regrex.training.metrics.PearsonCorrPerSequencePerTarget"}],
         "val_metrics_config": [
-            {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
-            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget"},
+            {"_target_": "regrex.training.metrics.MaskedMeanAbsoluteError"},
+            {"_target_": "regrex.training.metrics.PearsonCorrPerSequencePerTarget"},
         ],
     }
     return OmegaConf.create(config)
@@ -141,7 +141,7 @@ def multi_species_config():
         "species": ["human", "mouse"],
         "target_names": {"human": ["track1", "track2"], "mouse": ["trackA", "trackB", "trackC"]},
         "model_config": {
-            "_target_": "enhancerdesigner.models.enformer.create_enformer",
+            "_target_": "regrex.models.enformer.create_enformer",
         },
         "optimizer_config": {
             "_target_": "torch.optim.AdamW",
@@ -159,10 +159,10 @@ def multi_species_config():
         },
         "loss_fn_config": {"_target_": "torch.nn.PoissonNLLLoss", "log_input": False, "reduction": "mean"},
         "learning_rate": 1e-4,
-        "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget"}],
+        "train_metrics_config": [{"_target_": "regrex.training.metrics.PearsonCorrPerSequencePerTarget"}],
         "val_metrics_config": [
-            {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
-            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget"},
+            {"_target_": "regrex.training.metrics.MaskedMeanAbsoluteError"},
+            {"_target_": "regrex.training.metrics.PearsonCorrPerSequencePerTarget"},
         ],
     }
 
@@ -207,7 +207,7 @@ def mock_create_model(monkeypatch: pytest.MonkeyPatch):
             species_list = list(target_names.keys()) if isinstance(target_names, dict) else ["Homo_sapiens"]
         return MockEnformerModel(species_list, target_names)
 
-    monkeypatch.setattr("enhancerdesigner.models.enformer.create_enformer", _mock_create_enformer)
+    monkeypatch.setattr("regrex.models.enformer.create_enformer", _mock_create_enformer)
 
 
 class TestInitialization:

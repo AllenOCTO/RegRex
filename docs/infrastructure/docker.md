@@ -21,7 +21,7 @@ cloud VM.
 From the repository root:
 
 ```bash
-docker build -t enhancer-designer:latest .
+docker build -t regrex:latest .
 ```
 
 The build:
@@ -39,22 +39,22 @@ Pass `--gpus all` so the container can see the host GPUs, then run any project c
 
 ```bash
 # sanity check: torch sees CUDA
-docker run --rm --gpus all enhancer-designer:latest \
+docker run --rm --gpus all regrex:latest \
   uv run python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
 
 # e.g. launch training
-docker run --rm --gpus all enhancer-designer:latest \
-  uv run python enhancerdesigner/train.py ...
+docker run --rm --gpus all regrex:latest \
+  uv run python regrex/train.py ...
 ```
 
 Mount host directories for data and outputs so results persist outside the container:
 
 ```bash
 docker run --rm --gpus all \
-  -v "$PWD/data:/work/enhancer-designer/data" \
-  -v "$PWD/outputs:/work/enhancer-designer/outputs" \
-  enhancer-designer:latest \
-  uv run python enhancerdesigner/train.py ...
+  -v "$PWD/data:/work/RegRex/data" \
+  -v "$PWD/outputs:/work/RegRex/outputs" \
+  regrex:latest \
+  uv run python regrex/train.py ...
 ```
 
 ## Notes

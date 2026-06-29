@@ -7,7 +7,7 @@
 #       format_version: '1.3'
 #       jupytext_version: 1.19.1
 #   kernelspec:
-#     display_name: enhancerdesigner
+#     display_name: regrex
 #     language: python
 #     name: python3
 # ---
@@ -16,7 +16,7 @@
 # # Gradient-based attribution methods
 #
 # This tutorial demonstrates gradient-based attribution methods available in
-# `enhancerdesigner.interpretation.gradient`, using the **pretrained Enformer**
+# `regrex.interpretation.gradient`, using the **pretrained Enformer**
 # model and fully **synthetic sequences** (no genome files required):
 #
 # 1. **Saliency map** — gradient × input, fastest method
@@ -39,8 +39,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
-from enhancerdesigner.data import SequenceData, generate_synthetic_sequence
-from enhancerdesigner.interpretation import (
+from regrex.data import SequenceData, generate_synthetic_sequence
+from regrex.interpretation import (
     get_target_info,
     integrated_gradients,
     load_target_metadata,
@@ -48,9 +48,9 @@ from enhancerdesigner.interpretation import (
     saliency_map,
     search_targets,
 )
-from enhancerdesigner.models.enformer import EnformerWrapper
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.visualize_contributions import plot_contribution_scores
+from regrex.models.enformer import EnformerWrapper
+from regrex.utils.logger import setup_logger
+from regrex.utils.visualize_contributions import plot_contribution_scores
 
 logger = setup_logger("gradient_attribution")
 
@@ -206,7 +206,7 @@ logger.info(f"Integrated-gradients scores shape: {ig_scores.shape}")
 # identical for any model — swap in a shorter-input model and use:
 #
 # ```python
-# from enhancerdesigner.interpretation import in_silico_mutagenesis
+# from regrex.interpretation import in_silico_mutagenesis
 #
 # ism_scores = in_silico_mutagenesis(
 #     model, seq_data,
@@ -285,7 +285,7 @@ for method_name, per_motif in results.items():
 #
 # ```python
 # from omegaconf import OmegaConf
-# from enhancerdesigner.interpretation.tangermeme import load_model_for_tangermeme
+# from regrex.interpretation.tangermeme import load_model_for_tangermeme
 # model_cfg = OmegaConf.load("../conf/model/enformer_finetuned.yaml")
 # finetuned = load_model_for_tangermeme(
 #     checkpoint_path="/path/to/checkpoint.ckpt",

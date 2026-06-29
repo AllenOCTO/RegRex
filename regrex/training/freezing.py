@@ -16,7 +16,7 @@ from typing import Any, cast
 
 import torch.nn as nn
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

@@ -6,7 +6,7 @@ matplotlib.use("Agg")  # headless backend — must be set before importing pyplo
 import matplotlib.pyplot as plt
 import numpy as np
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

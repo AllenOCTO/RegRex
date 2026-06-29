@@ -1,7 +1,7 @@
 """Shared utilities for the interpretation module.
 
 Per-sequence batching and one-hot/device handling now live on
-:class:`~enhancerdesigner.data.base.BaseSequenceData`.  This module
+:class:`~regrex.data.base.BaseSequenceData`.  This module
 keeps only helpers that operate on pre-built tensors (model output
 reductions, baseline construction, batched forward/backward over
 already-materialised tensors).
@@ -11,8 +11,8 @@ from contextlib import contextmanager
 
 import torch
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

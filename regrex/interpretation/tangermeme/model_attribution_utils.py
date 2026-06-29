@@ -1,13 +1,13 @@
 """
 Shared model wrapper utilities for tangermeme-based attribution methods.
 
-These wrappers adapt enhancer-designer models (which return (B, n_bins, n_tracks)
+These wrappers adapt RegRex models (which return (B, n_bins, n_tracks)
 or multi-species dicts) to the simpler tensor interface expected by tangermeme.
 """
 
 import torch
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

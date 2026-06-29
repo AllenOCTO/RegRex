@@ -1,7 +1,7 @@
 """Plotting helpers for validated-enhancer evaluation outputs.
 
 Most plots derive from the per-row results table produced by
-:func:`enhancerdesigner.evaluation.validated_enhancers.run_validated_enhancer_eval`.
+:func:`regrex.evaluation.validated_enhancers.run_validated_enhancer_eval`.
 The cell-type x enhancer prediction-heatmap helpers at the bottom of this module
 work directly from a model's per-enhancer score matrix instead.
 """
@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import auc, roc_curve
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -45,7 +45,7 @@ def plot_confusion(per_row: pd.DataFrame, out: Path) -> None:
 
     Both axes use the set of target labels in sorted order. The predicted top-1
     track is mapped to its target label via ``predicted_top1_target_label``
-    (populated in :mod:`enhancerdesigner.evaluation.validated_enhancers`); a
+    (populated in :mod:`regrex.evaluation.validated_enhancers`); a
     track outside the target_to_track mapping falls back to the track name.
     """
     predicted_col = (
@@ -111,7 +111,7 @@ def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "mo
     present are skipped.
     """
     # Deferred import avoids a module cycle (validated_enhancers imports this module).
-    from enhancerdesigner.evaluation.validated_enhancers import model_output_subdir
+    from regrex.evaluation.validated_enhancers import model_output_subdir
 
     if "is_positive" not in per_row_full.columns:
         logger.warning("Skipping roc_overall: 'is_positive' column missing")
@@ -326,7 +326,7 @@ def plot_validated_enhancer_results(per_row: pd.DataFrame, output_dir: Path) -> 
 # ---------------------------------------------------------------------------
 #
 # Turns the ``(n_enhancers, n_tracks)`` score matrix produced by
-# :func:`enhancerdesigner.evaluation.validated_enhancers.score_validated_enhancer_entry`
+# :func:`regrex.evaluation.validated_enhancers.score_validated_enhancer_entry`
 # into a heatmap whose rows are the model's predicted cell types (output tracks)
 # and whose columns are individual enhancers, grouped by their annotated target
 # cell type. The pure helpers (matrix assembly, ordering, normalization) are

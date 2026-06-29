@@ -17,10 +17,10 @@ import wandb
 from ledidi import Ledidi
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import one_hot_to_seq_torch
-from enhancerdesigner.utils.track_utils import (
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import one_hot_to_seq_torch
+from regrex.utils.track_utils import (
     create_target_vector,
     format_fasta_header,
 )
@@ -384,8 +384,8 @@ class DesignOracle(torch.nn.Module):
     Model-agnostic oracle for Ledidi sequence optimization.
 
     Wraps any model that implements ``predict_on_design()`` (i.e. any
-    :class:`~enhancerdesigner.models.base.BaseModel` subclass or
-    :class:`~enhancerdesigner.models.enformer.EnformerWrapper`).
+    :class:`~regrex.models.base.BaseModel` subclass or
+    :class:`~regrex.models.enformer.EnformerWrapper`).
 
     The model handles its own padding, forward pass, bin extraction,
     and species selection internally.  This wrapper just freezes the

@@ -10,10 +10,10 @@ import torch
 from omegaconf import DictConfig
 from tqdm import tqdm
 
-from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.inference_tasks._common import resolve_target_name
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.data.base import BaseSequenceData
+from regrex.inference_tasks._common import resolve_target_name
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -38,7 +38,7 @@ def run_saturation_mutagenesis(
     """
     from tangermeme.saturation_mutagenesis import saturation_mutagenesis
 
-    from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+    from regrex.utils.sequence_encoding import indices_to_onehot
 
     ism_cfg = cfg.saturation_mutagenesis
     target_idx = ism_cfg.get("target_idx", 0)

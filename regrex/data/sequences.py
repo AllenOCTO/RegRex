@@ -4,7 +4,7 @@ Sequence input providers for sequence generation.
 This module provides different ways to source starter sequences for generation,
 including random sequences, sequences from files, and pre-defined sequences.
 
-Note: This module was moved from enhancerdesigner.generating.inputs to improve
+Note: This module was moved from regrex.generating.inputs to improve
 organization and use consistent encoding utilities.
 """
 
@@ -15,9 +15,9 @@ import numpy as np
 import torch
 from Bio import SeqIO
 
-from enhancerdesigner.models.enformer import ENFORMER_DEFAULT_INPUT_LENGTH
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import (
+from regrex.models.enformer import ENFORMER_DEFAULT_INPUT_LENGTH
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import (
     create_random_one_hot_torch,
     one_hot_to_seq_torch,
     seq_to_one_hot_torch,
@@ -92,7 +92,7 @@ class RandomSequenceProvider(SequenceProvider):
         pad_right = pad_total - pad_left
 
         # Pad with N's, using the canonical ONEHOT_N from sequence_encoding.py
-        from enhancerdesigner.utils.sequence_encoding import NUM_BASES, ONEHOT_N
+        from regrex.utils.sequence_encoding import NUM_BASES, ONEHOT_N
 
         n_vec = torch.tensor(ONEHOT_N, dtype=torch.float32, device=sequence.device)  # (4,)
         # Build (batch_size, 4, pad) from the canonical vector
@@ -375,8 +375,8 @@ class GenomicRegionProvider(SequenceProvider):
                 - metadata_dict: Contains 'original_length', 'left_pad', 'right_pad', etc.
                   Use with extract_design_signal() to extract model predictions for design region
         """
-        from enhancerdesigner.utils.sequence_encoding import seq_to_indices, to_one_hot
-        from enhancerdesigner.utils.sequence_utils import calculate_padding, pad_sequence
+        from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
+        from regrex.utils.sequence_utils import calculate_padding, pad_sequence
 
         # Parse region
         region_dict = self._parse_region(region)

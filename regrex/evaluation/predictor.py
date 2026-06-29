@@ -13,9 +13,9 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.training.batch_utils import process_multi_batch, process_single_batch
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.models.base import BaseModel
+from regrex.training.batch_utils import process_multi_batch, process_single_batch
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

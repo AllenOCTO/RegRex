@@ -1,6 +1,6 @@
 # AlphaGenome finetuned model configuration for interpretability
 
-model_class: enhancerdesigner.models.lightning_module.BaseLightningModule
+model_class: regrex.models.lightning_module.BaseLightningModule
 
 seq_length: 1048576
 bin_size: 128

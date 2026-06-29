@@ -3,17 +3,17 @@ applyTo: "**"
 excludeAgent: "cloud-agent"
 ---
 
-# Code Review Checks — Enhancer Designer
+# Code Review Checks — RegRex
 
 ## Security / correctness (must catch)
 
 - **Gradient flow in `forward_onehot()` path**: Any `detach()`, `.data`, `torch.no_grad()`,
   or non-differentiable operation in `forward_onehot()` breaks enhancer design. Flag immediately.
 - **Sequence encoding hardcoded**: Values `0, 1, 2, 3` used directly for nucleotide indices
-  instead of importing from `enhancerdesigner.utils.sequence_encoding` (use `NUC_TO_IDX["A"]`
+  instead of importing from `regrex.utils.sequence_encoding` (use `NUC_TO_IDX["A"]`
   etc., or `N_INDEX`, `PADDING_INDEX`). Also flag hardcoded `-1` for padding or `4` for N.
 - **One-hot reimplementation**: Any manual one-hot encoding logic instead of using
-  `indices_to_onehot()` from `enhancerdesigner.utils.sequence_encoding`.
+  `indices_to_onehot()` from `regrex.utils.sequence_encoding`.
 - **Silent shape broadcasting**: Tensors reshaped or broadcast without an assertion or
   comment explaining why the reshape is correct. Especially dangerous for
   `(B, output_bins, num_tracks)` output tensors.
@@ -29,7 +29,7 @@ excludeAgent: "cloud-agent"
 ## Code quality (flag these)
 
 - **`print()` instead of logger**: All output must use
-  `from enhancerdesigner.utils.logger import setup_logger; logger = setup_logger(__name__)`.
+  `from regrex.utils.logger import setup_logger; logger = setup_logger(__name__)`.
   No `print()` anywhere in production code.
 - **Raising without `logger.error()`**: Before raising an exception, call `logger.error()`
   with context. This includes source location in the logs and makes debugging easier.
@@ -69,7 +69,7 @@ excludeAgent: "cloud-agent"
 
 - Line length over 120 characters (ruff enforces, but flag if pre-commit might miss)
 - `snake_case` for functions/variables, `PascalCase` for classes, `UPPER_SNAKE_CASE` for constants
-- Import ordering: standard library → third-party → first-party (`enhancerdesigner`)
+- Import ordering: standard library → third-party → first-party (`regrex`)
   (isort via ruff handles this, but flag obvious violations)
 - Prefer list comprehensions over `map()`/`filter()` for simple transforms
 - Avoid nested ternaries — use explicit `if`/`else` blocks

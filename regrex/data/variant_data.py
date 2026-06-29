@@ -15,9 +15,9 @@ import pandas as pd
 import torch
 from tqdm import tqdm
 
-from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
+from regrex.data.base import BaseSequenceData
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
 
 logger = setup_logger(__name__)
 
@@ -164,7 +164,7 @@ class VariantData(BaseSequenceData):
     variant, along with a metadata DataFrame that carries variant
     coordinates and any passthrough columns from the source file.
 
-    As a :class:`~enhancerdesigner.data.base.BaseSequenceData`, the
+    As a :class:`~regrex.data.base.BaseSequenceData`, the
     **WT (reference)** windows are exposed through the shared interface
     (:attr:`integer_encoded`, :attr:`one_hot`, :attr:`padding_mask`,
     :meth:`prepare_onehot`, …), so a ``VariantData`` can be passed
@@ -272,7 +272,7 @@ class VariantData(BaseSequenceData):
 
         Each dict contains ``original_length``, ``target_length``,
         ``left_pad``, ``right_pad`` (windows are right-padded with
-        :data:`~enhancerdesigner.utils.sequence_encoding.PADDING_INDEX`
+        :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`
         near chromosome ends), plus every column from
         :attr:`metadata_df` (``chrom``, ``pos``, ``ref``, ``alt``, …).
         Columns whose names overlap with the reserved keys are skipped

@@ -7,8 +7,8 @@ import pandas as pd
 import pytest
 import torch
 
-from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.data.variant_data import VariantData, _parse_variant_id
+from regrex.data.base import BaseSequenceData
+from regrex.data.variant_data import VariantData, _parse_variant_id
 
 # ---------------------------------------------------------------------------
 # Helpers

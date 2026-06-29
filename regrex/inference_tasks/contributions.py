@@ -9,9 +9,9 @@ import torch
 from omegaconf import DictConfig
 from tqdm import tqdm
 
-from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.data.base import BaseSequenceData
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -34,8 +34,8 @@ def run_contributions(
         cfg: Full inference config.
         output_dir: Directory for saved outputs.
     """
-    from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
-    from enhancerdesigner.utils.visualize_contributions import plot_contribution_scores
+    from regrex.utils.sequence_encoding import indices_to_onehot
+    from regrex.utils.visualize_contributions import plot_contribution_scores
 
     cont_cfg = cfg.contributions
     backend = cont_cfg.get("backend", "gradient")
@@ -144,7 +144,7 @@ def _resolve_target_indices(cont_cfg: DictConfig, model: BaseModel) -> list:
     if cont_cfg.get("targets") is not None:
         from omegaconf import ListConfig
 
-        from enhancerdesigner.interpretation import resolve_targets
+        from regrex.interpretation import resolve_targets
 
         target_spec = cont_cfg.targets
         if isinstance(target_spec, (list, tuple, ListConfig)):
@@ -165,7 +165,7 @@ def _resolve_target_indices(cont_cfg: DictConfig, model: BaseModel) -> list:
 
 def _compute_tangermeme(model, seq_tensor, target_idx, cont_cfg, device, species, indices_to_onehot):
     """Compute attributions via tangermeme deep_lift_shap."""
-    from enhancerdesigner.interpretation import deep_lift_shap
+    from regrex.interpretation import deep_lift_shap
 
     onehot = indices_to_onehot(seq_tensor).to(device)  # (1, length, 4)
     onehot = onehot.permute(0, 2, 1)  # (1, 4, length)
@@ -186,7 +186,7 @@ def _compute_tangermeme(model, seq_tensor, target_idx, cont_cfg, device, species
 
 def _compute_gradient(model, seq_data, idx, target_idx, cont_cfg, species):
     """Compute attributions via gradient-based method."""
-    from enhancerdesigner.interpretation import contribution_scores
+    from regrex.interpretation import contribution_scores
 
     kwargs = {"batch_size": cont_cfg.get("batch_size", 1)}
     if cont_cfg.method in ("integrated_grad", "expected_integrated_grad"):

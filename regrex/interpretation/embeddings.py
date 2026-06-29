@@ -1,17 +1,17 @@
 """Layer embedding extraction for sequence-to-function models.
 
 Uses PyTorch forward hooks to capture activations from any named module
-inside a :class:`~enhancerdesigner.models.base.BaseModel`.
+inside a :class:`~regrex.models.base.BaseModel`.
 """
 
 from __future__ import annotations
 
 import torch
 
-from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.interpretation.utils import eval_mode
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.data.base import BaseSequenceData
+from regrex.interpretation.utils import eval_mode
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -28,7 +28,7 @@ def extract_layer_embeddings(
 
     Sequences are processed in batches that are streamed to the model's
     device one at a time via
-    :meth:`~enhancerdesigner.data.base.BaseSequenceData.iter_onehot_batches`,
+    :meth:`~regrex.data.base.BaseSequenceData.iter_onehot_batches`,
     and captured activations are moved back to CPU after each batch to
     bound GPU memory usage.
 
@@ -37,7 +37,7 @@ def extract_layer_embeddings(
     model
         Any model implementing :class:`BaseModel`.
     x
-        A :class:`~enhancerdesigner.data.base.BaseSequenceData` instance.
+        A :class:`~regrex.data.base.BaseSequenceData` instance.
     layer_name
         Fully-qualified name of the submodule to hook (as returned by
         :meth:`BaseModel.list_layers`).

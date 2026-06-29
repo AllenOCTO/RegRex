@@ -4,7 +4,7 @@ import torch
 from tangermeme.io import read_meme
 from tangermeme.seqlet import recursive_seqlets, tfmodisco_seqlets
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

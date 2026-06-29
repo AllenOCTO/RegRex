@@ -56,7 +56,7 @@ class HuggingFaceHubCallback(L.Callback):
 
         logger.info(f"Pushing best checkpoint to HuggingFace Hub: {self.repo_id}")
 
-        from enhancerdesigner.hub.push import push_to_hub
+        from regrex.hub.push import push_to_hub
 
         # Extract numeric metrics from trainer
         metrics: dict[str, float] | None = None

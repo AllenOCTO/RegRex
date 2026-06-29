@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 import torch
 
-from enhancerdesigner.data.sequence_data import SequenceData
-from enhancerdesigner.interpretation.marginalization_analysis import (
+from regrex.data.sequence_data import SequenceData
+from regrex.interpretation.marginalization_analysis import (
     compare_motif_effects,
     run_marginalization_analysis,
 )

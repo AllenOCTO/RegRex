@@ -34,7 +34,7 @@ name: finetune_dilated_cnn_${mode}
 finetuning:
   # 1. Pretrained model loading
   pretrained_model:
-    _target_: enhancerdesigner.models.checkpoint_utils.load_model_from_pretrained
+    _target_: regrex.models.checkpoint_utils.load_model_from_pretrained
     model_name: ???  # Set to your HuggingFace repo ID, e.g. "your-org/dilated-cnn-human"
     source: huggingface_checkpoint
     filename: model.ckpt

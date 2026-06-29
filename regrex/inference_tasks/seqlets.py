@@ -6,10 +6,10 @@ import matplotlib.pyplot as plt
 import pandas as pd
 from omegaconf import DictConfig
 
-from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.inference_tasks._common import resolve_target_name
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.data.base import BaseSequenceData
+from regrex.inference_tasks._common import resolve_target_name
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -33,8 +33,8 @@ def run_seqlets(
     """
     from tangermeme.plot import plot_logo
 
-    from enhancerdesigner.interpretation import analyze_seqlets, deep_lift_shap
-    from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+    from regrex.interpretation import analyze_seqlets, deep_lift_shap
+    from regrex.utils.sequence_encoding import indices_to_onehot
 
     sequences = seq_data.integer_encoded
     device = str(seq_data.device)

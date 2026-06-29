@@ -9,12 +9,12 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from enhancerdesigner.evaluation.manifest import (
+from regrex.evaluation.manifest import (
     EvaluationManifest,
     ValidatedEnhancerEntry,
     load_validated_enhancer_entry,
 )
-from enhancerdesigner.evaluation.metrics_registry import (
+from regrex.evaluation.metrics_registry import (
     compute_validated_enhancer_per_row,
     validated_enhancer_specificity_ratio,
     validated_enhancer_target_rank,
@@ -22,14 +22,14 @@ from enhancerdesigner.evaluation.metrics_registry import (
     validated_enhancer_top1_top2_gap,
     validated_enhancer_topk_accuracy,
 )
-from enhancerdesigner.evaluation.validated_enhancers import (
+from regrex.evaluation.validated_enhancers import (
     _ScoredEntry,
     finalize_validated_enhancer_entry,
     model_output_subdir,
     run_validated_enhancer_eval,
     supported_labels,
 )
-from enhancerdesigner.models.base import BaseModel
+from regrex.models.base import BaseModel
 
 
 class _PresetScoreModel(BaseModel):
@@ -579,7 +579,7 @@ class TestManifestSharedFieldsMerge:
 
 class TestPlotRocOverallMultiModel:
     def test_writes_one_curve_per_model_with_both_classes(self, tmp_path) -> None:
-        from enhancerdesigner.evaluation.plots import plot_roc_overall
+        from regrex.evaluation.plots import plot_roc_overall
 
         per_row = pd.DataFrame(
             {
@@ -594,7 +594,7 @@ class TestPlotRocOverallMultiModel:
         assert out.stat().st_size > 0
 
     def test_skips_when_no_model_has_both_classes(self, tmp_path) -> None:
-        from enhancerdesigner.evaluation.plots import plot_roc_overall
+        from regrex.evaluation.plots import plot_roc_overall
 
         per_row = pd.DataFrame(
             {
@@ -608,7 +608,7 @@ class TestPlotRocOverallMultiModel:
         assert not out.exists()
 
     def test_single_model_falls_back_to_overall_curve(self, tmp_path) -> None:
-        from enhancerdesigner.evaluation.plots import plot_roc_overall
+        from regrex.evaluation.plots import plot_roc_overall
 
         per_row = pd.DataFrame(
             {
@@ -840,7 +840,7 @@ class TestZeroTrackResolution:
 class TestSingleTableLoad:
     def test_run_loads_enhancer_table_once(self, tmp_path, monkeypatch) -> None:
         """validate + score share one loaded table rather than reading the file twice."""
-        import enhancerdesigner.evaluation.validated_enhancers as ve
+        import regrex.evaluation.validated_enhancers as ve
 
         fasta = _write_fasta(tmp_path)
         table_path = _write_table(

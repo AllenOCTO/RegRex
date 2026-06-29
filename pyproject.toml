@@ -1,7 +1,7 @@
 [project]
-name = "enhancerdesigner"
+name = "regrex"
 version = "0.2.0"
-description = "Framework for designing cell-type specific enhancers using deep learning"
+description = "RegRex: decoding the regex of regulatory DNA - train and evaluate sequence-to-function models, interpret their predictions, design synthetic cell-type-specific enhancers, and predict non-coding variant effects"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -52,7 +52,7 @@ build-backend = "hatchling.build"
 package = true
 
 [tool.hatch.build.targets.wheel]
-packages = ["enhancerdesigner"]
+packages = ["regrex"]
 
 [[tool.uv.index]]
 name = "pytorch-cu128"
@@ -122,7 +122,7 @@ addopts = [
     "-v",
     "--strict-markers",
     "--strict-config",
-    "--cov=enhancerdesigner",
+    "--cov=regrex",
     "--cov-report=term-missing",
     "--cov-report=html",
 ]
@@ -132,7 +132,7 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["enhancerdesigner"]
+source = ["regrex"]
 omit = ["*/tests/*", "*/test_*.py"]
 
 [tool.coverage.report]
@@ -168,8 +168,8 @@ exclude = [
 # These represent technical debt - focus on typing new code properly
 [[tool.mypy.overrides]]
 module = [
-    "enhancerdesigner.data.zarr_dataset",
-    "enhancerdesigner.data.zarr_build",
+    "regrex.data.zarr_dataset",
+    "regrex.data.zarr_build",
 ]
 ignore_errors = true
 
@@ -198,5 +198,5 @@ ignore = [
     "B008", # do not perform function calls in argument defaults
 ]
 [tool.ruff.lint.isort]
-known-first-party = ["enhancerdesigner"]
+known-first-party = ["regrex"]
 known-third-party = ["wandb", "ledidi", "numpy", "torch"]

@@ -1,4 +1,4 @@
-_target_: enhancerdesigner.models.borzoi.BorzoiWrapper.from_pretrained
+_target_: regrex.models.borzoi.BorzoiWrapper.from_pretrained
 model_name: johahi/borzoi-replicate-0
 targets_dir: null  # Use default data directory
 

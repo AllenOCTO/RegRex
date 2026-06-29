@@ -6,11 +6,11 @@ import pandas as pd
 import pytest
 import torch
 
-from enhancerdesigner.data.sequence_data import SequenceData
-from enhancerdesigner.data.variant_data import _normalise_chrom
-from enhancerdesigner.data.variant_data import _parse_gwas_allele as _parse_risk_allele
-from enhancerdesigner.inference import load_sequences_from_fasta, load_sequences_from_tabular
-from enhancerdesigner.inference_tasks import (
+from regrex.data.sequence_data import SequenceData
+from regrex.data.variant_data import _normalise_chrom
+from regrex.data.variant_data import _parse_gwas_allele as _parse_risk_allele
+from regrex.inference import load_sequences_from_fasta, load_sequences_from_tabular
+from regrex.inference_tasks import (
     run_contributions,
     run_embeddings,
     run_genomic_region,
@@ -18,7 +18,7 @@ from enhancerdesigner.inference_tasks import (
     run_seqlets,
     run_variant_effects,
 )
-from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
+from regrex.utils.sequence_encoding import PADDING_INDEX
 
 # Re-use the ConvScalarModel from interpretation tests — it has hookable layers
 from tests.interpretation.conftest import ConvScalarModel
@@ -933,7 +933,7 @@ class TestRunGenomicRegion:
         """target_track accepts a track name string that resolves to the correct index."""
         from omegaconf import OmegaConf
 
-        from enhancerdesigner.inference_tasks._common import resolve_target_track as _resolve_target_track
+        from regrex.inference_tasks._common import resolve_target_track as _resolve_target_track
 
         # Verify resolution: conv_model.target_names == ["track_0", "track_1", "track_2"]
         assert _resolve_target_track("track_2", conv_model.target_names, "human") == 2
@@ -986,7 +986,7 @@ class TestRunGenomicRegion:
 
     def test_genomic_region_target_track_invalid_name_raises(self, conv_model, tmp_path: Path):
         """target_track with an unknown name raises ValueError."""
-        from enhancerdesigner.inference_tasks._common import resolve_target_track as _resolve_target_track
+        from regrex.inference_tasks._common import resolve_target_track as _resolve_target_track
 
         with pytest.raises(ValueError, match="not found in target_names"):
             _resolve_target_track("nonexistent_track", conv_model.target_names, "human")
@@ -1445,7 +1445,7 @@ class TestComputeVariantRankings:
     def test_basic_ranking(self):
         from omegaconf import OmegaConf
 
-        from enhancerdesigner.inference_tasks.variant_effects import _compute_variant_rankings
+        from regrex.inference_tasks.variant_effects import _compute_variant_rankings
 
         df = pd.DataFrame(
             {
@@ -1483,7 +1483,7 @@ class TestComputeVariantRankings:
     def test_ranking_uses_absolute_values(self):
         from omegaconf import OmegaConf
 
-        from enhancerdesigner.inference_tasks.variant_effects import _compute_variant_rankings
+        from regrex.inference_tasks.variant_effects import _compute_variant_rankings
 
         df = pd.DataFrame(
             {
@@ -1504,7 +1504,7 @@ class TestSelectTopVariantsForTrack:
     def test_top_k_method(self):
         from omegaconf import OmegaConf
 
-        from enhancerdesigner.inference_tasks.variant_effects import _select_top_variants_for_track
+        from regrex.inference_tasks.variant_effects import _select_top_variants_for_track
 
         df = pd.DataFrame(
             {
@@ -1522,7 +1522,7 @@ class TestSelectTopVariantsForTrack:
     def test_fixed_threshold_method(self):
         from omegaconf import OmegaConf
 
-        from enhancerdesigner.inference_tasks.variant_effects import _select_top_variants_for_track
+        from regrex.inference_tasks.variant_effects import _select_top_variants_for_track
 
         df = pd.DataFrame(
             {
@@ -1539,7 +1539,7 @@ class TestSelectTopVariantsForTrack:
     def test_percentile_method(self):
         from omegaconf import OmegaConf
 
-        from enhancerdesigner.inference_tasks.variant_effects import _select_top_variants_for_track
+        from regrex.inference_tasks.variant_effects import _select_top_variants_for_track
 
         df = pd.DataFrame({"SNP": [f"rs{i}" for i in range(100)], "delta_track": [i / 100.0 for i in range(100)]})
         cfg = OmegaConf.create({"method": "percentile", "percentile": 90, "min_effect_size": 0.0})
@@ -1550,7 +1550,7 @@ class TestSelectTopVariantsForTrack:
     def test_adaptive_threshold_mad(self):
         from omegaconf import OmegaConf
 
-        from enhancerdesigner.inference_tasks.variant_effects import _select_top_variants_for_track
+        from regrex.inference_tasks.variant_effects import _select_top_variants_for_track
 
         df = pd.DataFrame(
             {"SNP": [f"rs{i}" for i in range(10)], "delta_track": [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.9, 1.0]}
@@ -1571,7 +1571,7 @@ class TestSelectTopVariantsForTrack:
     def test_adaptive_threshold_iqr(self):
         from omegaconf import OmegaConf
 
-        from enhancerdesigner.inference_tasks.variant_effects import _select_top_variants_for_track
+        from regrex.inference_tasks.variant_effects import _select_top_variants_for_track
 
         df = pd.DataFrame({"SNP": [f"rs{i}" for i in range(10)], "delta_track": [i / 10.0 for i in range(10)]})
         cfg = OmegaConf.create(
@@ -1589,7 +1589,7 @@ class TestSelectTopVariantsForTrack:
     def test_adaptive_threshold_zscore(self):
         from omegaconf import OmegaConf
 
-        from enhancerdesigner.inference_tasks.variant_effects import _select_top_variants_for_track
+        from regrex.inference_tasks.variant_effects import _select_top_variants_for_track
 
         df = pd.DataFrame({"SNP": [f"rs{i}" for i in range(10)], "delta_track": [i / 10.0 for i in range(10)]})
         cfg = OmegaConf.create(
@@ -1607,7 +1607,7 @@ class TestSelectTopVariantsForTrack:
     def test_min_effect_size_filter(self):
         from omegaconf import OmegaConf
 
-        from enhancerdesigner.inference_tasks.variant_effects import _select_top_variants_for_track
+        from regrex.inference_tasks.variant_effects import _select_top_variants_for_track
 
         df = pd.DataFrame(
             {
@@ -1624,7 +1624,7 @@ class TestSelectTopVariantsForTrack:
     def test_output_columns(self):
         from omegaconf import OmegaConf
 
-        from enhancerdesigner.inference_tasks.variant_effects import _select_top_variants_for_track
+        from regrex.inference_tasks.variant_effects import _select_top_variants_for_track
 
         df = pd.DataFrame({"SNP": ["rs1", "rs2"], "delta_track": [0.9, 0.3]})
         cfg = OmegaConf.create({"method": "top_k", "top_k": 2, "min_effect_size": 0.0})
@@ -1647,7 +1647,7 @@ class TestRunMarginalizationAnalysis:
 
     def _make_seq_data(self, seq_len: int, padding_frac: float = 0.0) -> SequenceData:
         """Build a SequenceData where a fraction of each sequence is padding."""
-        from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
+        from regrex.utils.sequence_encoding import PADDING_INDEX
 
         seqs = ["ACGT" * (seq_len // 4) + "A" * (seq_len % 4)]
         seq_data = SequenceData(seqs, input_length=seq_len)
@@ -1660,7 +1660,7 @@ class TestRunMarginalizationAnalysis:
 
     def test_padded_sequences_do_not_raise(self, tmp_path: Path):
         """Regression: padded sequences must not cause OHE validation error in tangermeme."""
-        from enhancerdesigner.interpretation.marginalization_analysis import run_marginalization_analysis
+        from regrex.interpretation.marginalization_analysis import run_marginalization_analysis
         from tests.interpretation.conftest import ConvScalarModel
 
         model = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS)
@@ -1681,7 +1681,7 @@ class TestRunMarginalizationAnalysis:
 
     def test_iupac_n_motif_does_not_raise(self, tmp_path: Path):
         """Regression: motifs containing N (IUPAC wildcard) should be accepted, not error."""
-        from enhancerdesigner.interpretation.marginalization_analysis import run_marginalization_analysis
+        from regrex.interpretation.marginalization_analysis import run_marginalization_analysis
         from tests.interpretation.conftest import ConvScalarModel
 
         model = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS)

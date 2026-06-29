@@ -15,7 +15,7 @@
 # # Dilated CNN Inference from AnnData regions
 #
 # Run inference on the dilated CNN model ported from CREsted (Keras) to
-# enhancerdesigner (PyTorch).
+# regrex (PyTorch).
 #
 # The model predicts accessibility across 59 brain cell types for 2114 bp
 # DNA input sequences. We load regions from a CREsted-style AnnData object,
@@ -33,9 +33,9 @@ import pandas as pd
 import torch
 from scipy.stats import pearsonr
 
-from enhancerdesigner.data import GenomicData
-from enhancerdesigner.models import load_model
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.data import GenomicData
+from regrex.models import load_model
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger("dilated_cnn_inference")
 

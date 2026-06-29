@@ -7,10 +7,10 @@ import pandas as pd
 import torch
 from omegaconf import DictConfig
 
-from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.inference_tasks._common import resolve_target_track
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.data.base import BaseSequenceData
+from regrex.inference_tasks._common import resolve_target_track
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -33,15 +33,15 @@ def run_genomic_region(
         output_dir: Directory for saved outputs.
     """
 
-    from enhancerdesigner.interpretation import (
+    from regrex.interpretation import (
         deep_lift_shap,
         extract_bigwig_values,
         load_enhancers_from_tsv,
         load_genes_from_gtf,
         plot_genomic_region,
     )
-    from enhancerdesigner.interpretation.genomic.visualization import load_ccres_from_bed
-    from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+    from regrex.interpretation.genomic.visualization import load_ccres_from_bed
+    from regrex.utils.sequence_encoding import indices_to_onehot
 
     sequences = seq_data.integer_encoded
     meta = seq_data.metadata_df if seq_data.metadata_df is not None else pd.DataFrame()
@@ -163,7 +163,7 @@ def _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device) -
     if region_cfg.get("fasta_file"):
         from pyfaidx import Fasta
 
-        from enhancerdesigner.utils.sequence_encoding import seq_to_indices
+        from regrex.utils.sequence_encoding import seq_to_indices
 
         region_len = end - start
         if region_len != model.input_length:
@@ -187,7 +187,7 @@ def _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device) -
 
 def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_size, cfg):
     """Load target BigWig data or return zeros."""
-    from enhancerdesigner.interpretation import extract_bigwig_values, extract_cell_type_from_bigwig
+    from regrex.interpretation import extract_bigwig_values, extract_cell_type_from_bigwig
 
     bigwig_file = region_cfg.get("bigwig_file")
     if bigwig_file:

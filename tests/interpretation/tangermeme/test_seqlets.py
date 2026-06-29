@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 import torch
 
-from enhancerdesigner.interpretation.tangermeme import analyze_seqlets
+from regrex.interpretation.tangermeme import analyze_seqlets
 
 
 @pytest.fixture
@@ -20,7 +20,7 @@ def sample_sequences():
     X = torch.zeros(2, 100, 4)
 
     # Sequence 1: Create a GATA-like pattern at position 10-20
-    from enhancerdesigner.utils.sequence_encoding import NUC_TO_IDX
+    from regrex.utils.sequence_encoding import NUC_TO_IDX
 
     positions = [10, 11, 12, 13]
     nucleotides = [NUC_TO_IDX["G"], NUC_TO_IDX["A"], NUC_TO_IDX["T"], NUC_TO_IDX["A"]]
@@ -28,13 +28,13 @@ def sample_sequences():
         X[0, pos, nuc] = 1.0
 
     # Fill rest with random nucleotides
-    from enhancerdesigner.utils.sequence_encoding import NUM_BASES
+    from regrex.utils.sequence_encoding import NUM_BASES
 
     for i in range(100):
         if i not in positions:
             X[0, i, i % NUM_BASES] = 1.0
     # Sequence 2: Create a different pattern
-    from enhancerdesigner.utils.sequence_encoding import NUM_BASES
+    from regrex.utils.sequence_encoding import NUM_BASES
 
     for i in range(100):
         X[1, i, (i + 1) % NUM_BASES] = 1.0
@@ -82,7 +82,7 @@ def test_analyze_seqlets_basic(sample_sequences, sample_attributions, motifs_fil
 
 def test_analyze_seqlets_without_motifs(sample_sequences, sample_attributions):
     """Test seqlet analysis without motif file."""
-    with patch("enhancerdesigner.interpretation.tangermeme.seqlets.read_meme") as mock_read:
+    with patch("regrex.interpretation.tangermeme.seqlets.read_meme") as mock_read:
         # Simulate no motif file scenario
         mock_read.side_effect = FileNotFoundError("Motif file not found")
 
@@ -151,11 +151,11 @@ def test_analyze_seqlets_shapes(sample_sequences, sample_attributions, motifs_fi
 
 def test_analyze_seqlets_annotation_error(sample_sequences, sample_attributions):
     """Test that annotation errors are handled gracefully."""
-    with patch("enhancerdesigner.interpretation.tangermeme.seqlets._annotate_seqlets_numpy") as mock_annotate:
+    with patch("regrex.interpretation.tangermeme.seqlets._annotate_seqlets_numpy") as mock_annotate:
         # Simulate annotation error
         mock_annotate.side_effect = ValueError("Annotation failed")
 
-        with patch("enhancerdesigner.interpretation.tangermeme.seqlets.read_meme") as mock_read:
+        with patch("regrex.interpretation.tangermeme.seqlets.read_meme") as mock_read:
             mock_read.return_value = MagicMock()  # Mock motifs object
 
             seqlets, motif_idxs, motif_pvalues = analyze_seqlets(

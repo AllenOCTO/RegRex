@@ -7,7 +7,7 @@
 #       format_version: '1.3'
 #       jupytext_version: 1.19.1
 #   kernelspec:
-#     display_name: enhancerdesigner
+#     display_name: regrex
 #     language: python
 #     name: python3
 # ---
@@ -39,8 +39,8 @@ import torch
 import tfmindi as tm
 from umap import UMAP
 
-from enhancerdesigner.data import GenomicData
-from enhancerdesigner.interpretation import (
+from regrex.data import GenomicData
+from regrex.interpretation import (
     analyze_seqlets,
     contribution_scores,
     deep_lift_shap,
@@ -49,10 +49,10 @@ from enhancerdesigner.interpretation import (
     resolve_targets,
     search_targets,
 )
-from enhancerdesigner.models.enformer import EnformerWrapper
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import to_one_hot
-from enhancerdesigner.utils.visualize_contributions import plot_contribution_scores
+from regrex.models.enformer import EnformerWrapper
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import to_one_hot
+from regrex.utils.visualize_contributions import plot_contribution_scores
 
 logger = setup_logger("enformer_interpretation")
 
@@ -397,7 +397,7 @@ for idx in sorted(adata.obs.example_idx.unique()):
 # background sequences and is generally more accurate than plain saliency for
 # highlighting functionally important nucleotides.  It requires the model's
 # gradient checkpointing to be disabled — `load_model_for_tangermeme` from
-# `enhancerdesigner.interpretation` handles this automatically for Enformer
+# `regrex.interpretation` handles this automatically for Enformer
 # checkpoints.
 #
 # Here we run it on the same first few sequences used for saliency above.

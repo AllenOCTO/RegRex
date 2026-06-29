@@ -10,13 +10,13 @@ import lightning as L
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
-from enhancerdesigner.data.zarr_dataset import (
+from regrex.data.zarr_dataset import (
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
     SingleSpecieDataset,
     collate_multispecies_random,
 )
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

@@ -3,9 +3,9 @@
 import pytest
 import torch
 
-from enhancerdesigner.data.sequence_data import SequenceData
-from enhancerdesigner.interpretation import extract_layer_embeddings
-from enhancerdesigner.utils.sequence_encoding import indices_to_seq
+from regrex.data.sequence_data import SequenceData
+from regrex.interpretation import extract_layer_embeddings
+from regrex.utils.sequence_encoding import indices_to_seq
 from tests.interpretation.conftest import ConvScalarModel, ReusedModuleModel, TupleLayerModel
 
 SEQ_LEN = 64

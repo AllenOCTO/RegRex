@@ -3,11 +3,11 @@
   "packages": {
     ".": {
       "release-type": "python",
-      "package-name": "enhancerdesigner",
+      "package-name": "regrex",
       "bump-minor-pre-major": true,
       "bump-patch-for-minor-pre-major": true,
       "extra-files": [
-        "enhancerdesigner/__init__.py"
+        "regrex/__init__.py"
       ],
       "changelog-sections": [
         { "type": "feat", "section": "Features" },

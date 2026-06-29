@@ -20,9 +20,9 @@ import torch
 import torch.nn as nn
 from omegaconf import DictConfig
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import indices_to_onehot
 
 logger = setup_logger(__name__)
 
@@ -406,7 +406,7 @@ def load_dilated_cnn_from_lightning_checkpoint(
     -------
     DilatedCNN model with loaded weights, in eval mode.
     """
-    from enhancerdesigner.models.lightning_module import BaseLightningModule
+    from regrex.models.lightning_module import BaseLightningModule
 
     checkpoint_path = Path(checkpoint_path)
     if not checkpoint_path.exists():

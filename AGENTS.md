@@ -1,4 +1,4 @@
-# Project context: Enhancer Designer
+# Project context: RegRex
 
 ## What this is
 
@@ -34,7 +34,7 @@ Key ML dependencies: `enformer-pytorch`, `borzoi-pytorch`, `alphagenome-pytorch`
 ## Directory structure
 
 ```text
-enhancerdesigner/
+regrex/
   models/           # Model architectures (Enformer, Borzoi, DilatedCNN) and Lightning wrappers
     base.py         # BaseModel ABC: defines forward(), forward_onehot(), predict_on_design()
     model_zoo.py    # Registry/factory for loading pretrained models by name
@@ -62,7 +62,7 @@ conf/               # Experiment configs (YAML, Hydra-structured)
   preprocess/       # Data preprocessing configs
   logger/           # Logger configs (W&B, etc.)
   hydra/            # Hydra runtime configs (run/sweep output dirs)
-tests/              # Mirrors enhancerdesigner/ structure; pytest with fixtures
+tests/              # Mirrors regrex/ structure; pytest with fixtures
 scripts/            # Utility scripts (zarr config generation, checkpoint inspection, etc.)
 data/               # Helper target files, enformer target metadata
 docs/               # MkDocs documentation site
@@ -78,11 +78,11 @@ tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 * Encoding: A=0, C=1, G=2, T=3, N=4, padding=-1.
 * One-hot encoding is applied on the fly via `indices_to_onehot()`.
 * One-hot N = `[0, 0, 0, 0]`, one-hot padding = `[0.25, 0.25, 0.25, 0.25]`.
-* Always import constants from `enhancerdesigner.utils.sequence_encoding` — never hardcode these values.
+* Always import constants from `regrex.utils.sequence_encoding` — never hardcode these values.
 
 ### Model interface
 
-* All models implement `enhancerdesigner.models.base.BaseModel`.
+* All models implement `regrex.models.base.BaseModel`.
 * Two forward paths: `forward(x)` for integer input (training), `forward_onehot(x)` for differentiable one-hot input (design/optimization).
 * Output shape is always `(B, output_bins, num_tracks)`.
 * Required properties: `target_names`, `input_length`, `bin_size`, `output_bins`.
@@ -95,7 +95,7 @@ tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 
 ### Logging and tracking
 
-* Use the project logger (`from enhancerdesigner.utils.logger import setup_logger; logger = setup_logger(__name__)`), never `print`.
+* Use the project logger (`from regrex.utils.logger import setup_logger; logger = setup_logger(__name__)`), never `print`.
 * Before raising exceptions, call `logger.error(msg)` — this produces readable log output with the location of the error.
 * W&B metric keys use double underscores to separate groups: `train__loss`, `eval__corr__{track_name}`.
 
@@ -154,14 +154,14 @@ uv run ruff check .                        # lint only
 uv run ruff format .                       # format only
 
 # Training and inference
-uv run python enhancerdesigner/train.py    # defaults to conf/config_train.yaml
-uv run python enhancerdesigner/train.py --config-name config_finetune  # fine-tune (also config_finetune_borzoi, _alphagenome, _dilated_cnn)
-uv run python enhancerdesigner/evaluate.py # benchmarking; defaults to conf/config_evaluate.yaml
-uv run python enhancerdesigner/inference.py # embeddings/predictions; defaults to conf/config_inference.yaml
-uv run python enhancerdesigner/generate.py # sequence generation (Ledidi); defaults to conf/config_generate.yaml
+uv run python regrex/train.py    # defaults to conf/config_train.yaml
+uv run python regrex/train.py --config-name config_finetune  # fine-tune (also config_finetune_borzoi, _alphagenome, _dilated_cnn)
+uv run python regrex/evaluate.py # benchmarking; defaults to conf/config_evaluate.yaml
+uv run python regrex/inference.py # embeddings/predictions; defaults to conf/config_inference.yaml
+uv run python regrex/generate.py # sequence generation (Ledidi); defaults to conf/config_generate.yaml
 
 # Hydra overrides:
-#   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
+#   uv run python regrex/train.py data=single_species_toy trainer.max_epochs=5
 
 # Documentation
 uv sync --group docs

@@ -7,7 +7,7 @@ while optionally freezing the pretrained backbone.
 .. deprecated::
     :class:`EnformerFinetuningModule` is deprecated and retained only for
     backward-compatible loading of legacy checkpoints.  New fine-tuning runs
-    should use :class:`~enhancerdesigner.models.lightning_module.BaseLightningModule`
+    should use :class:`~regrex.models.lightning_module.BaseLightningModule`
     with a ``finetuning_config``.
 
 .. note::
@@ -15,7 +15,7 @@ while optionally freezing the pretrained backbone.
     config-driven ``train_metrics`` / ``val_metrics`` system used in
     :class:`BaseLightningModule`.  A future refactor should accept
     ``train_metrics_config`` / ``val_metrics_config`` and use the same
-    TorchMetrics wrappers from ``enhancerdesigner.training.metrics``.
+    TorchMetrics wrappers from ``regrex.training.metrics``.
 """
 
 import warnings
@@ -26,13 +26,13 @@ import torch
 from enformer_pytorch.finetune import HeadAdapterWrapper, freeze_all_but_last_n_layers_
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
-from enhancerdesigner.models.enformer import EnformerWrapper
-from enhancerdesigner.training.batch_utils import process_finetune_batch
-from enhancerdesigner.training.metrics import (
+from regrex.models.enformer import EnformerWrapper
+from regrex.training.batch_utils import process_finetune_batch
+from regrex.training.metrics import (
     pearson_correlation_across_batch,
     pearson_correlation_per_sequence_per_target,
 )
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -44,7 +44,7 @@ class EnformerFinetuningModule(L.LightningModule):
     .. deprecated::
         Retained only for backward-compatible loading of legacy checkpoints.
         New fine-tuning runs should use
-        :class:`~enhancerdesigner.models.lightning_module.BaseLightningModule`
+        :class:`~regrex.models.lightning_module.BaseLightningModule`
         with a ``finetuning_config``.
 
     This module:

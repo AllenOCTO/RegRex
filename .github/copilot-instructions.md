@@ -1,4 +1,4 @@
-# Copilot conventions for Enhancer Designer
+# Copilot conventions for RegRex
 
 `AGENTS.md` (repo root, read by Copilot too) holds the general guidance; this is its
 review-focused companion — terse rules that shape code suggestions and PR review. Copilot's
@@ -27,7 +27,7 @@ Every tensor-manipulating function must document expected dimensions:
 
 ```python
 # ALWAYS import from the canonical module:
-from enhancerdesigner.utils.sequence_encoding import (
+from regrex.utils.sequence_encoding import (
     NUC_TO_IDX,       # {"A": 0, "C": 1, "G": 2, "T": 3, "N": 4}
     N_INDEX,          # 4
     PADDING_INDEX,    # -1
@@ -41,7 +41,7 @@ Never write `0, 1, 2, 3` for nucleotide indices in code. Use `NUC_TO_IDX["A"]` e
 ## Logging — never print
 
 ```python
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 logger = setup_logger(__name__)
 ```
 
@@ -125,27 +125,27 @@ Override on command line:
 
 ```bash
 uv run pytest                              # run tests, they should pass before pushing any code
-uv run python enhancerdesigner/train.py    # run training, defaults to conf/config_train.yaml
-uv run python enhancerdesigner/train.py model=dilated_cnn data=single_species_toy trainer.max_epochs=5
-uv run python enhancerdesigner/generate.py # sequence generation (Ledidi), defaults to conf/config_generate.yaml
-uv run python enhancerdesigner/train.py --config-name config_finetune     # run fine-tuning (Enformer)
-uv run python enhancerdesigner/train.py --config-name config_finetune_borzoi  # run fine-tuning (Borzoi)
-uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenome  # run fine-tuning (AlphaGenome)
-uv run python enhancerdesigner/evaluate.py # model benchmarking, defaults to conf/config_evaluate.yaml
-uv run python enhancerdesigner/inference.py # embeddings/predictions, defaults to conf/config_inference.yaml
+uv run python regrex/train.py    # run training, defaults to conf/config_train.yaml
+uv run python regrex/train.py model=dilated_cnn data=single_species_toy trainer.max_epochs=5
+uv run python regrex/generate.py # sequence generation (Ledidi), defaults to conf/config_generate.yaml
+uv run python regrex/train.py --config-name config_finetune     # run fine-tuning (Enformer)
+uv run python regrex/train.py --config-name config_finetune_borzoi  # run fine-tuning (Borzoi)
+uv run python regrex/train.py --config-name config_finetune_alphagenome  # run fine-tuning (AlphaGenome)
+uv run python regrex/evaluate.py # model benchmarking, defaults to conf/config_evaluate.yaml
+uv run python regrex/inference.py # embeddings/predictions, defaults to conf/config_inference.yaml
 # Hydra overrides can be appended to any command above, e.g.:
-#   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
-#   uv run python enhancerdesigner/inference.py task=contributions contributions.backend=tangermeme
+#   uv run python regrex/train.py data=single_species_toy trainer.max_epochs=5
+#   uv run python regrex/inference.py task=contributions contributions.backend=tangermeme
 ```
 
 ## Model zoo usage
 
 ```python
-from enhancerdesigner.models import load_model, list_models
+from regrex.models import load_model, list_models
 model = load_model("enformer-pretrained")  # downloads and caches checkpoint
 ```
 
-Models are registered in `enhancerdesigner/models/model_zoo.yaml`.
+Models are registered in `regrex/models/model_zoo.yaml`.
 
 ## Pre-commit hooks
 

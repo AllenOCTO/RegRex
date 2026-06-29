@@ -9,13 +9,13 @@ Input: GWAS Catalog TSV or VCF/BCF file + reference genome FASTA.
 Usage examples::
 
     # GWAS Catalog input
-    uv run python enhancerdesigner/variant_effects.py \\
+    uv run python regrex/variant_effects.py \\
         variant_effects.gwas_file=gwas_catalog.tsv \\
         variant_effects.fasta_file=hg38.fa \\
         model=enformer_pretrained
 
     # Multi-track analysis with custom thresholds
-    uv run python enhancerdesigner/variant_effects.py \\
+    uv run python regrex/variant_effects.py \\
         variant_effects.gwas_file=gwas_catalog.tsv \\
         variant_effects.fasta_file=hg38.fa \\
         variant_effects.target_idx=[0,1,2] \\
@@ -32,8 +32,8 @@ from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
-from enhancerdesigner.inference_tasks import run_variant_effects
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.inference_tasks import run_variant_effects
+from regrex.utils.logger import setup_logger
 
 matplotlib.use("Agg")
 

@@ -6,7 +6,7 @@ import pytest
 import torch
 from scipy.stats import pearsonr
 
-from enhancerdesigner.training.metrics import (
+from regrex.training.metrics import (
     ConcordanceCorrelationCoefficient,
     MaskedCosineSimilarity,
     MaskedMeanAbsoluteError,
@@ -202,13 +202,10 @@ class TestPearsonCorrPerSequencePerTarget:
         """Checkpoints predating the #182 rename reference the old dotted path."""
         from hydra.utils import get_class
 
-        from enhancerdesigner.training.metrics import PearsonCorrPerSamplePerTarget
+        from regrex.training.metrics import PearsonCorrPerSamplePerTarget
 
         assert PearsonCorrPerSamplePerTarget is PearsonCorrPerSequencePerTarget
-        assert (
-            get_class("enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget")
-            is PearsonCorrPerSequencePerTarget
-        )
+        assert get_class("regrex.training.metrics.PearsonCorrPerSamplePerTarget") is PearsonCorrPerSequencePerTarget
 
 
 class TestPearsonCorrAcrossBatchPerTarget:

@@ -1,7 +1,7 @@
 # Enformer finetuned model configuration for interpretability
 
 # Model class to load
-model_class: enhancerdesigner.models.lightning_enformer_finetune.EnformerFinetuningModule
+model_class: regrex.models.lightning_enformer_finetune.EnformerFinetuningModule
 
 # Sequence length expected by the model
 seq_length: 196608

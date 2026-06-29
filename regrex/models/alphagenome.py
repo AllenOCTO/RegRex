@@ -7,8 +7,8 @@ import torch
 import torch.nn as nn
 from alphagenome_pytorch import AlphaGenome
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -49,7 +49,7 @@ class AlphaGenomeWrapper(BaseModel):
     AlphaGenome wrapper providing a consistent interface for pretraining and finetuning.
 
     Wraps the ``alphagenome_pytorch.AlphaGenome`` model and adapts it to the
-    :class:`~enhancerdesigner.models.base.BaseModel` interface.
+    :class:`~regrex.models.base.BaseModel` interface.
 
     AlphaGenome architecture
     ------------------------
@@ -129,7 +129,7 @@ class AlphaGenomeWrapper(BaseModel):
 
         Accepts integer-encoded ``(B, L)`` or one-hot ``(B, L, 4)`` input.
         Integer input is converted to one-hot using the project's canonical
-        :func:`~enhancerdesigner.utils.sequence_encoding.indices_to_onehot`.
+        :func:`~regrex.utils.sequence_encoding.indices_to_onehot`.
 
         Args:
             x: Input sequence tensor.
@@ -141,7 +141,7 @@ class AlphaGenomeWrapper(BaseModel):
                 ``primary_modality`` at ``primary_resolution``.
         """
         if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
-            from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+            from regrex.utils.sequence_encoding import indices_to_onehot
 
             x = indices_to_onehot(x)  # (B, L) -> (B, L, 4)
 
@@ -149,7 +149,7 @@ class AlphaGenomeWrapper(BaseModel):
             msg = (
                 f"Input sequence length {x.size(1)} does not match model's expected "
                 f"input_length {self._input_length}. Use padding utilities from "
-                f"enhancerdesigner.utils.sequence_utils to adjust sequence length."
+                f"regrex.utils.sequence_utils to adjust sequence length."
             )
             logger.error(msg)
             raise ValueError(msg)
@@ -292,7 +292,7 @@ class AlphaGenomeWrapper(BaseModel):
                 - predictions: ``[B, design_bins, tracks]`` or ``[B, output_bins, tracks]``.
                 - info_dict: Dict with extraction details.
         """
-        from enhancerdesigner.utils.sequence_utils import compute_output_bin_mapping, extract_sequence_signal
+        from regrex.utils.sequence_utils import compute_output_bin_mapping, extract_sequence_signal
 
         output = self.forward(seq)
 

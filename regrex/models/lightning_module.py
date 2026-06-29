@@ -14,9 +14,9 @@ Two separate metric lists are instantiated from config
 ``train_metrics_config``
     Metrics logged per step during training.  Typically a single Pearson
     correlation variant:
-    :class:`~enhancerdesigner.training.metrics.PearsonCorrPerSequencePerTarget`
+    :class:`~regrex.training.metrics.PearsonCorrPerSequencePerTarget`
     for multi-bin models (Enformer) or
-    :class:`~enhancerdesigner.training.metrics.PearsonCorrMeanAcrossBatchPerTarget`
+    :class:`~regrex.training.metrics.PearsonCorrMeanAcrossBatchPerTarget`
     for scalar-output models (DilatedCNN with GAP).
 
 ``val_metrics_config``
@@ -41,12 +41,12 @@ import torch.nn as nn
 from omegaconf import ListConfig, OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.training.batch_utils import (
+from regrex.models.base import BaseModel
+from regrex.training.batch_utils import (
     process_multi_batch,
     process_single_batch,
 )
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -176,8 +176,8 @@ class BaseLightningModule(L.LightningModule):
         Returns:
             Model ready for finetuning (with adapter and freezing applied)
         """
-        from enhancerdesigner.models.head_adapters import get_adapter_for_model
-        from enhancerdesigner.training.freezing import apply_freezing_config
+        from regrex.models.head_adapters import get_adapter_for_model
+        from regrex.training.freezing import apply_freezing_config
 
         logger.info("Building model for finetuning mode")
 

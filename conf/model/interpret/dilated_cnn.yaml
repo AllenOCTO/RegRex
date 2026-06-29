@@ -1,6 +1,6 @@
 # DilatedCNN model configuration for interpretability
 
-model_class: enhancerdesigner.models.lightning_module.BaseLightningModule
+model_class: regrex.models.lightning_module.BaseLightningModule
 
 seq_length: 2114
 bin_size: 2114  # Global average pooling; single output bin

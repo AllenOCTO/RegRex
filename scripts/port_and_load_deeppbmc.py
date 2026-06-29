@@ -1,4 +1,4 @@
-"""Minimal end-to-end: convert the CRESTED DeepPBMC model and load it in Enhancer Designer.
+"""Minimal end-to-end: convert the CRESTED DeepPBMC model and load it in RegRex.
 
 Requires the optional 'crested' dependency group (TensorFlow):
     uv sync --group crested
@@ -17,9 +17,9 @@ import torch
 sys.path.insert(0, str(Path(__file__).parent))
 from model_porting import crested as porting  # noqa: E402
 
-from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint  # noqa: E402
-from enhancerdesigner.utils.logger import setup_logger  # noqa: E402
-from enhancerdesigner.utils.sequence_encoding import NUM_BASES  # noqa: E402
+from regrex.models.checkpoint_utils import load_model_from_lightning_checkpoint  # noqa: E402
+from regrex.utils.logger import setup_logger  # noqa: E402
+from regrex.utils.sequence_encoding import NUM_BASES  # noqa: E402
 
 logger = setup_logger(__name__)
 
@@ -40,7 +40,7 @@ def main() -> None:
     torch.save(porting.build_lightning_checkpoint(ported, target_names), str(ckpt_path))
     logger.info(f"Saved checkpoint to {ckpt_path}")
 
-    # 4. Load it back with Enhancer Designer and run a forward pass.
+    # 4. Load it back with RegRex and run a forward pass.
     model = load_model_from_lightning_checkpoint(ckpt_path, map_location="cpu").eval()
     seq = torch.randint(0, NUM_BASES, (1, model.input_length))  # integer-encoded DNA (B, L)
     with torch.no_grad():

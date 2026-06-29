@@ -9,7 +9,7 @@ import torch
 import torch.nn as nn
 from omegaconf import DictConfig
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

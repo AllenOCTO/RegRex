@@ -39,7 +39,7 @@ def generate_model_card(
 
     Extracts architecture, target names, and training metadata from the
     Lightning checkpoint's ``hyper_parameters`` dict and renders them with a
-    Jinja2 template located at ``enhancerdesigner/hub/templates/model_card.md.j2``.
+    Jinja2 template located at ``regrex/hub/templates/model_card.md.j2``.
 
     Parameters
     ----------
@@ -69,7 +69,7 @@ def generate_model_card(
     target_names = hparams.get("target_names", [])
     species = hparams.get("species", "unknown")
 
-    all_tags = ["pytorch", "lightning", "genomics", "enhancer-designer"]
+    all_tags = ["pytorch", "lightning", "genomics", "regrex"]
     if tags:
         all_tags.extend(tags)
     if architecture:
@@ -78,12 +78,12 @@ def generate_model_card(
     aggregate_metrics: dict[str, float | int] = {}
     per_track_metrics: dict[str, float | int] = {}
     if metrics:
-        from enhancerdesigner.hub.metrics import classify_metrics
+        from regrex.hub.metrics import classify_metrics
 
         aggregate_metrics, per_track_metrics = classify_metrics(metrics)
 
     env = Environment(
-        loader=PackageLoader("enhancerdesigner.hub", "templates"),
+        loader=PackageLoader("regrex.hub", "templates"),
         trim_blocks=True,
         lstrip_blocks=True,
         keep_trailing_newline=True,
@@ -149,13 +149,13 @@ def _get_architecture(hparams: dict[str, Any]) -> str | None:
         target = getattr(model_config, "_target_", "") or ""
 
     if target:
-        # e.g. "enhancerdesigner.models.enformer.create_enformer" -> "enformer"
+        # e.g. "regrex.models.enformer.create_enformer" -> "enformer"
         parts = target.rsplit(".", 1)
         if len(parts) == 2:
             module_path = parts[0]
             # Extract architecture from module path
             module_parts = module_path.split(".")
             for part in reversed(module_parts):
-                if part not in ("models", "enhancerdesigner", "create"):
+                if part not in ("models", "regrex", "create"):
                     return part
     return None

@@ -14,8 +14,8 @@ from typing import Any
 
 import torch
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -61,14 +61,14 @@ def load_model_from_lightning_checkpoint(
     is_finetuned = "pretrained_model_name" in hyper_parameters.get("model_config", {})
 
     if is_finetuned:
-        from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
+        from regrex.models.lightning_enformer_finetune import EnformerFinetuningModule
 
         logger.info("Detected finetuned model checkpoint")
         ft_module = EnformerFinetuningModule(**hyper_parameters)
         ft_module.load_state_dict(checkpoint["state_dict"])
         model = ft_module.model
     else:
-        from enhancerdesigner.models.lightning_module import BaseLightningModule
+        from regrex.models.lightning_module import BaseLightningModule
 
         logger.info("Detected training checkpoint")
 
@@ -188,12 +188,12 @@ def load_model_from_pretrained(
         logger.info(f"Loading pretrained model from HuggingFace: {model_name}")
 
         if model_type == "borzoi":
-            from enhancerdesigner.models.borzoi import BorzoiWrapper
+            from regrex.models.borzoi import BorzoiWrapper
 
             logger.info("Loading Borzoi model")
             model = BorzoiWrapper.from_pretrained(model_name, **model_kwargs)
         elif model_type == "enformer":
-            from enhancerdesigner.models.enformer import EnformerWrapper
+            from regrex.models.enformer import EnformerWrapper
 
             logger.info("Loading Enformer model")
             model = EnformerWrapper.from_pretrained(model_name, **model_kwargs)
@@ -221,15 +221,15 @@ def load_model_from_pretrained(
         logger.info(f"Downloaded to: {local_path}")
 
         if architecture == "dilated_cnn":
-            from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
+            from regrex.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
 
             model = load_dilated_cnn_from_lightning_checkpoint(local_path, map_location=map_location)
         elif architecture == "enformer":
-            from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
+            from regrex.models.enformer import load_enformer_from_lightning_checkpoint
 
             model = load_enformer_from_lightning_checkpoint(local_path, map_location=map_location)
         elif architecture == "borzoi":
-            from enhancerdesigner.models.borzoi import load_borzoi_from_lightning_checkpoint
+            from regrex.models.borzoi import load_borzoi_from_lightning_checkpoint
 
             model = load_borzoi_from_lightning_checkpoint(local_path, map_location=map_location)
         else:
@@ -243,7 +243,7 @@ def load_model_from_pretrained(
     elif source == "alphagenome":
         from pathlib import Path as _Path
 
-        from enhancerdesigner.models.alphagenome import AlphaGenomeWrapper
+        from regrex.models.alphagenome import AlphaGenomeWrapper
 
         # model_name may be a local file path or a HuggingFace repo ID
         is_local = _Path(model_name).exists() or model_name.endswith((".safetensors", ".pt", ".pth"))

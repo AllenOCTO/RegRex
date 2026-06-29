@@ -11,12 +11,12 @@ Plus shared utilities for embeddings, target selection, and genomic analysis.
 
 # Gradient-based methods (model-agnostic)
 # Shared utilities
-from enhancerdesigner.interpretation.embeddings import (
+from regrex.interpretation.embeddings import (
     extract_layer_embeddings,
 )
 
 # Genomic region analysis
-from enhancerdesigner.interpretation.genomic import (
+from regrex.interpretation.genomic import (
     extract_bigwig_values,
     extract_cell_type_from_bigwig,
     load_enhancers_from_tsv,
@@ -25,7 +25,7 @@ from enhancerdesigner.interpretation.genomic import (
     plot_variant_effect,
     style_track_axis,
 )
-from enhancerdesigner.interpretation.gradient import (
+from regrex.interpretation.gradient import (
     contribution_scores,
     in_silico_mutagenesis,
     integrated_gradients,
@@ -33,20 +33,20 @@ from enhancerdesigner.interpretation.gradient import (
 )
 
 # Marginalization analysis
-from enhancerdesigner.interpretation.marginalization_analysis import (
+from regrex.interpretation.marginalization_analysis import (
     compare_motif_effects,
     run_marginalization_analysis,
 )
 
 # Tangermeme-based methods (higher-level)
-from enhancerdesigner.interpretation.tangermeme import (
+from regrex.interpretation.tangermeme import (
     TangermemeWrapper,
     analyze_seqlets,
     deep_lift_shap,
     load_model_for_tangermeme,
     marginalize,
 )
-from enhancerdesigner.interpretation.target_utils import (
+from regrex.interpretation.target_utils import (
     get_target_info,
     load_target_metadata,
     print_target_summary,

@@ -2,7 +2,7 @@
 
 import pytest
 
-from enhancerdesigner.evaluation.manifest import (
+from regrex.evaluation.manifest import (
     DEFAULT_METRICS,
     EvalEntry,
     EvaluationManifest,

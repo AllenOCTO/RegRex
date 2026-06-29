@@ -35,7 +35,7 @@ jobs:
     - name: Run tests
       id: tests
       run: |
-        PYTEST_ARGS=(tests/ -v --cov=enhancerdesigner --cov-report=xml --cov-report=term-missing)
+        PYTEST_ARGS=(tests/ -v --cov=regrex --cov-report=xml --cov-report=term-missing)
 
         if [[ "${{ github.ref }}" == "refs/heads/main" || "${{ github.base_ref }}" == "main" ]]; then
           echo "Running full test suite including slow tests."

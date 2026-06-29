@@ -3,8 +3,8 @@
 import logging
 from pathlib import Path
 
-from enhancerdesigner.hub.auth import get_hf_token
-from enhancerdesigner.hub.model_card import generate_model_card
+from regrex.hub.auth import get_hf_token
+from regrex.hub.model_card import generate_model_card
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ def push_to_hub(
     private : bool
         Whether to create a private repository.
     token : str or None
-        HuggingFace token. Resolved via :func:`~enhancerdesigner.hub.auth.get_hf_token`
+        HuggingFace token. Resolved via :func:`~regrex.hub.auth.get_hf_token`
         if not provided.
     description : str or None
         Optional description for the model card.
@@ -93,7 +93,7 @@ def push_to_hub(
         # Auto-discover metrics from W&B if not explicitly provided
         resolved_metrics = metrics
         if resolved_metrics is None:
-            from enhancerdesigner.hub.metrics import load_metrics_from_wandb
+            from regrex.hub.metrics import load_metrics_from_wandb
 
             resolved_metrics = load_metrics_from_wandb(checkpoint_path, wandb_run_dir=wandb_run_dir)
 

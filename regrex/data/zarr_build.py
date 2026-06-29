@@ -13,9 +13,9 @@ from omegaconf import DictConfig, OmegaConf
 from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import seq_to_indices, to_one_hot
-from enhancerdesigner.utils.sequence_utils import adjust_sequence_to_length
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
+from regrex.utils.sequence_utils import adjust_sequence_to_length
 
 logger = setup_logger(__name__, show_stats=False, level="DEBUG")
 

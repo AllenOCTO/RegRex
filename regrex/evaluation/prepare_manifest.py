@@ -4,7 +4,7 @@ Generates Hydra-compatible evaluation manifests. Two flavours are supported:
 
 * A single validated-enhancer manifest via :func:`prepare_validated_enhancer_eval`
   (shared fields at the ``manifest:`` level, one entry). This is what the CLI
-  (``python -m enhancerdesigner.evaluation.prepare_manifest``) scaffolds: a stub
+  (``python -m regrex.evaluation.prepare_manifest``) scaffolds: a stub
   with ``target_to_track`` pre-seeded for the user to fill in.
 * A combined, multi-entry manifest via :func:`prepare_evaluation_manifest`, which
   mixes any number of Stage 1 and validated-enhancer entries built with
@@ -13,7 +13,7 @@ Generates Hydra-compatible evaluation manifests. Two flavours are supported:
   programmatic API; for hand-authored manifests, copy the example in ``conf/eval/``.
 
 For validated-enhancer entries, sequences are fetched at evaluation time via
-:class:`~enhancerdesigner.data.genomic_data.GenomicData`, so no derived sequence
+:class:`~regrex.data.genomic_data.GenomicData`, so no derived sequence
 table is written here.
 """
 
@@ -27,8 +27,8 @@ from pathlib import Path
 import pandas as pd
 from omegaconf import OmegaConf
 
-from enhancerdesigner.evaluation.manifest import STAGE1_ENTRY_TYPE, VALIDATED_ENHANCER_ENTRY_TYPE
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.evaluation.manifest import STAGE1_ENTRY_TYPE, VALIDATED_ENHANCER_ENTRY_TYPE
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -454,7 +454,7 @@ def main() -> None:
     or copy the example manifest in ``conf/eval/``.
     """
     parser = argparse.ArgumentParser(
-        prog="python -m enhancerdesigner.evaluation.prepare_manifest",
+        prog="python -m regrex.evaluation.prepare_manifest",
         description=(
             "Scaffold a validated-enhancer evaluation manifest from a CSV: "
             "enumerate the labels in --target-column and emit a stub YAML with "

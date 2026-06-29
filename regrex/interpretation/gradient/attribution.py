@@ -1,10 +1,10 @@
 """Attribution / contribution-score methods for sequence-to-function models.
 
 All methods accept any model implementing
-:class:`~enhancerdesigner.models.base.BaseModel` and a
-:class:`~enhancerdesigner.data.base.BaseSequenceData` instance.
+:class:`~regrex.models.base.BaseModel` and a
+:class:`~regrex.data.base.BaseSequenceData` instance.
 Gradient-based methods use
-:meth:`~enhancerdesigner.models.base.BaseModel.forward_onehot` to
+:meth:`~regrex.models.base.BaseModel.forward_onehot` to
 preserve gradient flow.
 """
 
@@ -16,15 +16,15 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.interpretation.utils import (
+from regrex.data.base import BaseSequenceData
+from regrex.interpretation.utils import (
     _batched_gradients,
     eval_mode,
     make_baselines,
     reduce_output,
 )
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -49,7 +49,7 @@ def saliency_map(
     model
         Any model implementing :class:`BaseModel`.
     x
-        A :class:`~enhancerdesigner.data.base.BaseSequenceData` instance.
+        A :class:`~regrex.data.base.BaseSequenceData` instance.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).
@@ -121,7 +121,7 @@ def integrated_gradients(
     model
         Any model implementing :class:`BaseModel`.
     x
-        A :class:`~enhancerdesigner.data.base.BaseSequenceData` instance.
+        A :class:`~regrex.data.base.BaseSequenceData` instance.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).
@@ -211,7 +211,7 @@ def in_silico_mutagenesis(
     model
         Any model implementing :class:`BaseModel`.
     x
-        A :class:`~enhancerdesigner.data.base.BaseSequenceData` instance.
+        A :class:`~regrex.data.base.BaseSequenceData` instance.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).
@@ -328,7 +328,7 @@ def contribution_scores(
     model
         Any model implementing :class:`BaseModel`.
     x
-        A :class:`~enhancerdesigner.data.base.BaseSequenceData` instance.
+        A :class:`~regrex.data.base.BaseSequenceData` instance.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).  An empty list computes the "combined" score across all

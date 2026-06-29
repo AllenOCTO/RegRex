@@ -4,7 +4,7 @@
 # Generates random sequences with embedded motifs at specific positions.
 #
 # Usage:
-#   uv run python enhancerdesigner/inference.py \
+#   uv run python regrex/inference.py \
 #     data=inference/synthetic \
 #     task=marginalization
 

@@ -4,11 +4,11 @@ High-level GenomicData class for model inference from genomic coordinates.
 Provides a convenient wrapper that takes genomic regions (chr:start-end)
 and genome FASTA files, fetches the sequences with appropriate genomic
 context, and produces the same encoded tensors as
-:class:`~enhancerdesigner.data.sequence_data.SequenceData`.
+:class:`~regrex.data.sequence_data.SequenceData`.
 
 Example
 -------
->>> from enhancerdesigner.data.genomic_data import GenomicData
+>>> from regrex.data.genomic_data import GenomicData
 >>> gd = GenomicData(
 ...     regions=["chr1:1000-2000", "chr2:5000-5500"],
 ...     genome_path="/path/to/hg38.fa",
@@ -28,13 +28,13 @@ import pandas as pd
 import torch
 from pyfaidx import Fasta
 
-from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_utils import fetch_sequence, parse_region
+from regrex.data.base import BaseSequenceData
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_utils import fetch_sequence, parse_region
 
 if TYPE_CHECKING:
-    from enhancerdesigner.data.sequence_data import SequenceData
-    from enhancerdesigner.models.base import BaseModel
+    from regrex.data.sequence_data import SequenceData
+    from regrex.models.base import BaseModel
 
 logger = setup_logger(__name__)
 
@@ -94,7 +94,7 @@ class GenomicData(BaseSequenceData):
     flanking genomic context up to *input_length*.
 
     The class exposes the same encoded-tensor interface as
-    :class:`~enhancerdesigner.data.sequence_data.SequenceData`:
+    :class:`~regrex.data.sequence_data.SequenceData`:
     :attr:`integer_encoded`, :attr:`one_hot`, :attr:`padding_mask`, and
     :meth:`metadata`.
 
@@ -350,7 +350,7 @@ class GenomicData(BaseSequenceData):
         ``SequenceData`` object.  The genomic metadata is preserved in
         the returned object's ``metadata_df``.
         """
-        from enhancerdesigner.data.sequence_data import SequenceData
+        from regrex.data.sequence_data import SequenceData
 
         return SequenceData.from_integer_encoded(
             integer_encoded=self._integer_encoded.clone(),

@@ -1,13 +1,13 @@
 """
 Motif marginalization for testing motif effects on model predictions.
 
-Wraps tangermeme's marginalization methods for use with enhancer-designer models.
+Wraps tangermeme's marginalization methods for use with RegRex models.
 """
 
 import torch
 from tangermeme.marginalize import marginalize as _tangermeme_marginalize
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 from .model_attribution_utils import SingleSpeciesWrapper
 
@@ -52,7 +52,7 @@ def marginalize(
             N is allowed and treated as a wildcard (all-zeros in one-hot encoding).
 
     Examples:
-        >>> from enhancerdesigner.interpretation import marginalize
+        >>> from regrex.interpretation import marginalize
         >>>
         >>> # Test GATA motif effect
         >>> y_before, y_after = marginalize(model, X, "GATAA")

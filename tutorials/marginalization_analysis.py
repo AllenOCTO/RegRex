@@ -7,7 +7,7 @@
 #       format_version: '1.3'
 #       jupytext_version: 1.19.1
 #   kernelspec:
-#     display_name: enhancerdesigner
+#     display_name: regrex
 #     language: python
 #     name: python3
 # ---
@@ -16,7 +16,7 @@
 # # Motif marginalization analysis
 #
 # This tutorial demonstrates the high-level marginalization utilities in
-# `enhancerdesigner.interpretation.marginalization_analysis`, using the
+# `regrex.interpretation.marginalization_analysis`, using the
 # **pretrained Enformer** model and fully **synthetic sequences**
 # (no genome files required).
 #
@@ -37,10 +37,10 @@
 #
 # | Function | Source | Type |
 # |---|---|---|
-# | `run_marginalization_analysis` | `enhancerdesigner.interpretation` | **Library** |
-# | `compare_motif_effects` | `enhancerdesigner.interpretation` | **Library** |
-# | `generate_synthetic_sequence` | `enhancerdesigner.data` | **Library** |
-# | `SequenceData` | `enhancerdesigner.data` | **Library** |
+# | `run_marginalization_analysis` | `regrex.interpretation` | **Library** |
+# | `compare_motif_effects` | `regrex.interpretation` | **Library** |
+# | `generate_synthetic_sequence` | `regrex.data` | **Library** |
+# | `SequenceData` | `regrex.data` | **Library** |
 # | Position effect bar chart | This notebook | Ad-hoc matplotlib |
 # | Per-track delta bar chart | This notebook | Ad-hoc matplotlib |
 
@@ -51,10 +51,10 @@
 import matplotlib.pyplot as plt
 import torch
 
-from enhancerdesigner.data import SequenceData, generate_synthetic_sequence
-from enhancerdesigner.interpretation import compare_motif_effects, run_marginalization_analysis
-from enhancerdesigner.models.enformer import EnformerWrapper
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.data import SequenceData, generate_synthetic_sequence
+from regrex.interpretation import compare_motif_effects, run_marginalization_analysis
+from regrex.models.enformer import EnformerWrapper
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger("marginalization_tutorial")
 
@@ -157,7 +157,7 @@ MOTIFS = [
 # ## Run marginalization analysis
 #
 # **Library function:** `run_marginalization_analysis`
-# (`enhancerdesigner.interpretation.marginalization_analysis`)
+# (`regrex.interpretation.marginalization_analysis`)
 #
 # For each motif the function:
 # 1. Substitutes the motif at `position = input_length // 2` in every sequence.
@@ -251,7 +251,7 @@ for pos_name, pos_data in pos_effects.items():
 # **Ad-hoc tutorial plot — not a library function.**
 # This is plain matplotlib code written for this notebook to visualise the
 # `position_effects` dict returned by `run_marginalization_analysis`.  There is
-# no `plot_position_effects` function in `enhancerdesigner.interpretation`.
+# no `plot_position_effects` function in `regrex.interpretation`.
 #
 # Bars above zero (green) mean the motif increases predicted activity at that
 # position; bars below zero (red) mean it decreases it.
@@ -275,7 +275,7 @@ if pos_effects:
 # ## Compare all motif effects
 #
 # **Library function:** `compare_motif_effects`
-# (`enhancerdesigner.interpretation.marginalization_analysis`)
+# (`regrex.interpretation.marginalization_analysis`)
 #
 # Creates a horizontal bar chart ranking all tested motifs by absolute mean
 # effect — the canonical library visualisation for a marginalization run.

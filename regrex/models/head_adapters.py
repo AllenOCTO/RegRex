@@ -19,8 +19,8 @@ from typing import Any, cast
 import torch
 import torch.nn as nn
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.models.base import BaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -29,7 +29,7 @@ class BaseAdapter(BaseModel):
     """
     Abstract base class for model adapters.
 
-    Inherits from :class:`~enhancerdesigner.models.base.BaseModel`, so all
+    Inherits from :class:`~regrex.models.base.BaseModel`, so all
     adapters are valid :class:`BaseModel` instances.  The full BaseModel API
     (``spec``, ``output_length_bp``, ``list_layers()``, ``predict_on_design()``,
     etc.) is available on every concrete adapter without any extra code.
@@ -116,7 +116,7 @@ class EnformerAdapter(BaseAdapter):
     Handles one-hot conversion internally so that forward() accepts integer input.
 
     Example:
-        >>> from enhancerdesigner.models.enformer import EnformerWrapper
+        >>> from regrex.models.enformer import EnformerWrapper
         >>> pretrained = EnformerWrapper.from_pretrained("EleutherAI/enformer-official-rough")
         >>> adapter = EnformerAdapter(pretrained, num_tracks=50)
         >>> # Now adapter implements BaseModel and can be used for finetuning
@@ -140,7 +140,7 @@ class EnformerAdapter(BaseAdapter):
 
         from enformer_pytorch.finetune import HeadAdapterWrapper
 
-        from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+        from regrex.utils.sequence_encoding import indices_to_onehot
 
         self.indices_to_onehot = indices_to_onehot
 
@@ -235,7 +235,7 @@ class BorzoiAdapter(BaseAdapter):
     directly manipulating the model's _heads ModuleDict.
 
     Example:
-        >>> from enhancerdesigner.models.borzoi import BorzoiWrapper
+        >>> from regrex.models.borzoi import BorzoiWrapper
         >>> pretrained = BorzoiWrapper.from_pretrained("johahi/borzoi-replicate-0")
         >>> adapter = BorzoiAdapter(pretrained, num_tracks=50, species="human")
         >>> # Now adapter implements BaseModel and can be used for finetuning
@@ -264,7 +264,7 @@ class BorzoiAdapter(BaseAdapter):
         if kwargs:
             logger.debug(f"Ignoring unused kwargs for BorzoiAdapter: {list(kwargs.keys())}")
 
-        from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+        from regrex.utils.sequence_encoding import indices_to_onehot
 
         self.indices_to_onehot = indices_to_onehot
 
@@ -390,7 +390,7 @@ class AlphaGenomeAdapter(BaseAdapter):
     or one-hot sequences and return ``(B, output_bins, num_tracks)``.
 
     Example:
-        >>> from enhancerdesigner.models.alphagenome import AlphaGenomeWrapper
+        >>> from regrex.models.alphagenome import AlphaGenomeWrapper
         >>> pretrained = AlphaGenomeWrapper.from_pretrained()
         >>> adapter = AlphaGenomeAdapter(pretrained, num_tracks=50, modality="atac")
         >>> # Now adapter implements BaseModel and can be used for finetuning
@@ -408,7 +408,7 @@ class AlphaGenomeAdapter(BaseAdapter):
         Initialize AlphaGenome adapter.
 
         Args:
-            model: Pretrained :class:`~enhancerdesigner.models.alphagenome.AlphaGenomeWrapper`.
+            model: Pretrained :class:`~regrex.models.alphagenome.AlphaGenomeWrapper`.
             num_tracks: Number of output tracks for the new head.
             modality: Assay modality whose head to replace
                 (``"atac"`` | ``"dnase"`` | ``"rna_seq"`` | ``"procap"`` |
@@ -424,7 +424,7 @@ class AlphaGenomeAdapter(BaseAdapter):
 
         from alphagenome_pytorch.heads import GenomeTracksHead
 
-        from enhancerdesigner.models.alphagenome import AlphaGenomeWrapper
+        from regrex.models.alphagenome import AlphaGenomeWrapper
 
         if not isinstance(model, AlphaGenomeWrapper):
             raise ValueError(f"AlphaGenomeAdapter expects an AlphaGenomeWrapper instance, got {type(model).__name__}")
@@ -529,7 +529,7 @@ class DilatedCNNAdapter(BaseAdapter):
     in the config.
 
     Example:
-        >>> from enhancerdesigner.models.dilated_cnn import DilatedCNN
+        >>> from regrex.models.dilated_cnn import DilatedCNN
         >>> pretrained = DilatedCNN.from_pretrained("your-org/dilated-cnn-human")
         >>> adapter = DilatedCNNAdapter(pretrained, num_tracks=50)
     """
@@ -581,7 +581,7 @@ class GenericHeadAdapter(BaseAdapter):
     For more complex output heads, use model-specific adapters.
 
     Example:
-        >>> from enhancerdesigner.models.dilated_cnn import DilatedCNN
+        >>> from regrex.models.dilated_cnn import DilatedCNN
         >>> pretrained = load_dilated_cnn_from_lightning_checkpoint("checkpoint.ckpt")
         >>> adapter = GenericHeadAdapter(pretrained, num_tracks=50, head_attr_name="output_linear")
     """

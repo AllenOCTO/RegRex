@@ -9,7 +9,7 @@ For variant effect prediction, use ``variant_effects.py``.
 Usage examples::
 
     # Embeddings with UMAP coloured by two metadata columns
-    uv run python enhancerdesigner/inference.py \\
+    uv run python regrex/inference.py \\
         model=enformer_pretrained \\
         data.file_path=my_enhancers.tsv \\
         data.sequence_column=enhancer_sequence \\
@@ -19,7 +19,7 @@ Usage examples::
         embeddings.umap.color_by=[class,primary_tcp]
 
     # Embeddings from a FASTA file
-    uv run python enhancerdesigner/inference.py \\
+    uv run python regrex/inference.py \\
         model=enformer_pretrained \\
         data=inference/fasta \\
         data.file_path=my_sequences.fa \\
@@ -39,9 +39,9 @@ from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
-from enhancerdesigner.data.sequence_data import SequenceData
-from enhancerdesigner.inference_tasks import run_embeddings
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.data.sequence_data import SequenceData
+from regrex.inference_tasks import run_embeddings
+from regrex.utils.logger import setup_logger
 
 matplotlib.use("Agg")
 
@@ -139,7 +139,7 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
     """
     from pathlib import Path as _Path
 
-    from enhancerdesigner.data.zarr_dataset import SingleSpecieDataset
+    from regrex.data.zarr_dataset import SingleSpecieDataset
 
     split = cfg_data.get("split", "test")
     species = cfg_data.get("species", "Homo_sapiens")
@@ -196,8 +196,8 @@ def load_sequences_from_synthetic(cfg_data: DictConfig, target_length: int) -> t
     Returns:
         Tuple of integer-encoded sequences (N, L) and metadata DataFrame.
     """
-    from enhancerdesigner.data.synthetic import generate_synthetic_sequence
-    from enhancerdesigner.utils.sequence_encoding import seq_to_indices
+    from regrex.data.synthetic import generate_synthetic_sequence
+    from regrex.utils.sequence_encoding import seq_to_indices
 
     n_sequences = cfg_data.get("n_sequences", 1)
     motifs = cfg_data.get("motifs", None)

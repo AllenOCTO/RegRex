@@ -12,24 +12,24 @@ Runs one interpretation task per invocation. Available tasks:
 Usage examples::
 
     # Gradient-based contribution scores
-    uv run python enhancerdesigner/interpret.py \\
+    uv run python regrex/interpret.py \\
         task=contributions \\
         data.file_path=my_enhancers.tsv \\
         contributions.n_sequences=10
 
     # Seqlet discovery with tangermeme
-    uv run python enhancerdesigner/interpret.py \\
+    uv run python regrex/interpret.py \\
         task=seqlets \\
         data.file_path=my_enhancers.tsv \\
         seqlets.motifs_file=data/motifs/JASPAR2024.meme
 
     # Saturation mutagenesis
-    uv run python enhancerdesigner/interpret.py \\
+    uv run python regrex/interpret.py \\
         task=saturation_mutagenesis \\
         data.file_path=my_enhancers.tsv
 
     # Contribution scores from a FASTA file
-    uv run python enhancerdesigner/interpret.py \\
+    uv run python regrex/interpret.py \\
         task=contributions \\
         data=inference/fasta \\
         data.file_path=my_sequences.fa
@@ -44,15 +44,15 @@ from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
-from enhancerdesigner.inference import _load_seq_data
-from enhancerdesigner.inference_tasks import (
+from regrex.inference import _load_seq_data
+from regrex.inference_tasks import (
     run_contributions,
     run_genomic_region,
     run_marginalization,
     run_saturation_mutagenesis,
     run_seqlets,
 )
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 matplotlib.use("Agg")
 

@@ -3,8 +3,8 @@
 !!! tip "TL;DR"
     ```bash
     curl -LsSf https://astral.sh/uv/install.sh | sh
-    git clone git@github.com:AllenOCTO/enhancer-designer.git
-    cd enhancer-designer
+    git clone git@github.com:AllenOCTO/RegRex.git
+    cd RegRex
     uv sync
     ```
 
@@ -21,9 +21,9 @@
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # Clone and install core dependencies
-git clone git@github.com:AllenOCTO/enhancer-designer.git
-# or: git clone https://github.com/AllenOCTO/enhancer-designer.git
-cd enhancer-designer
+git clone git@github.com:AllenOCTO/RegRex.git
+# or: git clone https://github.com/AllenOCTO/RegRex.git
+cd RegRex
 uv sync
 ```
 
@@ -49,7 +49,7 @@ uv sync --group dev --group notebooks
 ```
 
 !!! note "No need for `crested` group"
-    The `crested` group is used for porting CREsted models to enhancer-designer. It requires TensorFlow and is not needed for training or inference with the built-in PyTorch models, so most users can skip it.
+    The `crested` group is used for porting CREsted models to RegRex. It requires TensorFlow and is not needed for training or inference with the built-in PyTorch models, so most users can skip it.
 
 You can install all but crested with:
 
@@ -60,7 +60,7 @@ uv sync --all-groups --no-group crested
 ## Verify installation
 
 ```bash
-uv run python -c "import torch; import enhancerdesigner; print(f'v{enhancerdesigner.__version__}, CUDA: {torch.cuda.is_available()}')"
+uv run python -c "import torch; import regrex; print(f'v{regrex.__version__}, CUDA: {torch.cuda.is_available()}')"
 ```
 
 ## Troubleshooting

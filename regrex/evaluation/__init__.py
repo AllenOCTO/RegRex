@@ -1,20 +1,20 @@
 """Evaluation / benchmarking harness for trained sequence-to-function models."""
 
-from enhancerdesigner.evaluation.evaluator import EvaluationResults, run_evaluation
-from enhancerdesigner.evaluation.manifest import (
+from regrex.evaluation.evaluator import EvaluationResults, run_evaluation
+from regrex.evaluation.manifest import (
     EvalEntry,
     EvaluationManifest,
     ValidatedEnhancerEntry,
     load_validated_enhancer_entry,
 )
-from enhancerdesigner.evaluation.metrics_registry import METRIC_REGISTRY
-from enhancerdesigner.evaluation.predictor import PredBundle, predict_and_cache
-from enhancerdesigner.evaluation.prepare_manifest import (
+from regrex.evaluation.metrics_registry import METRIC_REGISTRY
+from regrex.evaluation.predictor import PredBundle, predict_and_cache
+from regrex.evaluation.prepare_manifest import (
     prepare_evaluation_manifest,
     prepare_validated_enhancer_eval,
 )
-from enhancerdesigner.evaluation.reporter import write_validated_enhancer_summary
-from enhancerdesigner.evaluation.validated_enhancers import ValidatedEnhancerResult, run_validated_enhancer_eval
+from regrex.evaluation.reporter import write_validated_enhancer_summary
+from regrex.evaluation.validated_enhancers import ValidatedEnhancerResult, run_validated_enhancer_eval
 
 __all__ = [
     "EvalEntry",

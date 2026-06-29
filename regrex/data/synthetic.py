@@ -10,8 +10,8 @@ from typing import Literal
 
 import torch
 
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import NUC_TO_IDX, seq_to_one_hot_torch
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import NUC_TO_IDX, seq_to_one_hot_torch
 
 logger = setup_logger(__name__)
 

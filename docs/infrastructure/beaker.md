@@ -1,6 +1,6 @@
 # OCTO Infrastructure (Beaker)
 
-The general Allen Institute AI Hub and OCTO AI use [Beaker](https://beaker-docs.apps.allenai.org/) for managing compute resources, running experiments, and storing data. This page provides an overview of how to set up and use Beaker for enhancer-designer development and experimentation.
+The general Allen Institute AI Hub and OCTO AI use [Beaker](https://beaker-docs.apps.allenai.org/) for managing compute resources, running experiments, and storing data. This page provides an overview of how to set up and use Beaker for RegRex development and experimentation.
 
 !!! note "Related documentation"
     - For more information on how to use Allen Institute AI Hub resources, see the [AI Hub documentation](https://beaker-docs.alleninstitute.org/).
@@ -8,7 +8,7 @@ The general Allen Institute AI Hub and OCTO AI use [Beaker](https://beaker-docs.
     - For OCTO AI related questions, ask in the #compute-chat on Slack.
 
 !!! info "OCTO-specific reference, not part of the package"
-    Beaker is internal Allen Institute / OCTO infrastructure, and the `enhancer-designer` codebase is intentionally [infrastructure-independent](index.md). The Beaker images, the `beaker-py` submission script, and the Dockerfiles on this page are therefore **not shipped with the package** — they live here as a copy-paste reference for OCTO users. If you run elsewhere, the same `uv run python enhancerdesigner/...` commands apply. The collapsible blocks below hold the full, OCTO-specific contents.
+    Beaker is internal Allen Institute / OCTO infrastructure, and the `RegRex` codebase is intentionally [infrastructure-independent](index.md). The Beaker images, the `beaker-py` submission script, and the Dockerfiles on this page are therefore **not shipped with the package** — they live here as a copy-paste reference for OCTO users. If you run elsewhere, the same `uv run python regrex/...` commands apply. The collapsible blocks below hold the full, OCTO-specific contents.
 
 ## Overview
 
@@ -20,7 +20,7 @@ We maintain two Docker images, both built on `ai1-fab/cuda12.8-dev-ubuntu22.04-n
 | `ed-experiment` | Experiments | Yes (`main` branch, `uv sync` pre-run) | Training runs, generation, evaluation |
 
 !!! note
-    `ed-session` is intentionally minimal — install your Python environment via `uv sync` inside the container and keep it persistent across sessions in your home directory. `ed-experiment` ships with the repo and dependencies pre-installed at `/work/enhancer-designer`, and supports `git pull` out of the box (read-only PAT baked in).
+    `ed-session` is intentionally minimal — install your Python environment via `uv sync` inside the container and keep it persistent across sessions in your home directory. `ed-experiment` ships with the repo and dependencies pre-installed at `/work/RegRex`, and supports `git pull` out of the box (read-only PAT baked in).
 
 **Default configuration:**
 
@@ -62,7 +62,7 @@ Authenticate once by setting `beaker config set user_token YOUR_TOKEN` in your e
 
 #### Compose and submit, step by step
 
-The steps below build and submit a single generation task on the `ed-experiment` image (repo pre-cloned at `/work/enhancer-designer`). Run them in a Python shell or notebook so you can inspect the spec as you go, then submit.
+The steps below build and submit a single generation task on the `ed-experiment` image (repo pre-cloned at `/work/RegRex`). Run them in a Python shell or notebook so you can inspect the spec as you go, then submit.
 
 **1. Import the spec builders and the client:**
 
@@ -102,7 +102,7 @@ wandb_secret = BeakerEnvVar(name="WANDB_API_KEY", secret="<SECRET_NAME>")
 
 ```python
 setup_script = """\
-cd /work/enhancer-designer
+cd /work/RegRex
 export HYDRA_FULL_ERROR=1
 export HYDRA_OUTPUT_DIR=/output
 
@@ -120,7 +120,7 @@ uv run wandb login --relogin ${WANDB_API_KEY}
 
 ```python
 command = (
-    "uv run python enhancerdesigner/generate.py "
+    "uv run python regrex/generate.py "
     "model=enformer_pretrained "
     "name=example_generation_run "
     "logger.project=nautilex"
@@ -168,7 +168,7 @@ Once you have a spec you are happy with, collect these steps into a `submit_expe
 **Beaker experiments (`ed-experiment`):**
 
 - Environment is ephemeral and recreated for each run
-- Repo and deps are pre-installed at `/work/enhancer-designer`
+- Repo and deps are pre-installed at `/work/RegRex`
 - Optionally update to a different branch at runtime (see the setup script above)
 
 ## Building your own images
@@ -254,11 +254,11 @@ The experiment image needs a `GITHUB_TOKEN` (read-only PAT) baked in so that `gi
 
     RUN --mount=type=secret,id=github_token \
       mkdir -p /work && \
-      git clone "https://$(cat /run/secrets/github_token)@github.com/AllenOCTO/enhancer-designer.git" /work/enhancer-designer && \
-      cd /work/enhancer-designer && \
+      git clone "https://$(cat /run/secrets/github_token)@github.com/AllenOCTO/RegRex.git" /work/RegRex && \
+      cd /work/RegRex && \
       uv sync
 
-    WORKDIR /work/enhancer-designer
+    WORKDIR /work/RegRex
     ```
 
 ```bash

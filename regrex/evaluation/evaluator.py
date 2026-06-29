@@ -14,30 +14,30 @@ import torch
 from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 
-from enhancerdesigner.evaluation._config_helpers import get_config_dir
-from enhancerdesigner.evaluation.manifest import (
+from regrex.evaluation._config_helpers import get_config_dir
+from regrex.evaluation.manifest import (
     EvalEntry,
     EvaluationManifest,
     ValidatedEnhancerEntry,
     load_table,
     validate_validated_enhancer_entry,
 )
-from enhancerdesigner.evaluation.metrics_registry import (
+from regrex.evaluation.metrics_registry import (
     METRIC_REGISTRY,
     compute_numpy_metric,
     compute_torchmetrics_metric,
 )
-from enhancerdesigner.evaluation.predictor import PredBundle, predict_and_cache
-from enhancerdesigner.evaluation.validated_enhancers import (
+from regrex.evaluation.predictor import PredBundle, predict_and_cache
+from regrex.evaluation.validated_enhancers import (
     ValidatedEnhancerResult,
     finalize_validated_enhancer_entry,
     score_validated_enhancer_entry,
     supported_labels,
 )
-from enhancerdesigner.models import load_model
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.models import load_model
+from regrex.models.base import BaseModel
+from regrex.models.checkpoint_utils import load_model_from_lightning_checkpoint
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -278,7 +278,7 @@ def _load_eval_model(model_ref: str, device: str | None) -> BaseModel:
     The ``model`` field of an eval manifest entry may be:
 
     - A registered model-zoo name (e.g. ``"BG-human-enformer"``) — looked up
-      via :func:`enhancerdesigner.models.load_model`.
+      via :func:`regrex.models.load_model`.
     - A HuggingFace repo ID (contains ``/`` but no path separators that point
       to a real local file) — also handled by :func:`load_model`.
     - A local Lightning checkpoint path (``.ckpt``) — architecture is
@@ -294,8 +294,8 @@ def _load_eval_model(model_ref: str, device: str | None) -> BaseModel:
     """
     candidate = Path(model_ref).expanduser()
     if candidate.is_file():
-        from enhancerdesigner.hub.model_card import _get_architecture
-        from enhancerdesigner.models.model_zoo import _load_from_checkpoint
+        from regrex.hub.model_card import _get_architecture
+        from regrex.models.model_zoo import _load_from_checkpoint
 
         logger.info("Loading local checkpoint '%s'", candidate)
         checkpoint = torch.load(candidate, map_location="cpu", weights_only=False)
