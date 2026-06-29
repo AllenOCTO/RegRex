@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
 import torch
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 from enhancerdesigner.data.base import BaseSequenceData
 from enhancerdesigner.models.base import BaseModel
@@ -81,25 +81,33 @@ def run_embeddings(
     elif emb_cfg.umap.enabled:
         logger.warning(f"Skipping UMAP: only {len(meta)} sequences but n_neighbors={emb_cfg.umap.n_neighbors}")
 
-    # t-SNE
-    if emb_cfg.tsne.enabled:
+    # t-SNE — OmegaConf.select handles configs that predate the tsne section
+    tsne_cfg = OmegaConf.select(emb_cfg, "tsne")
+    if tsne_cfg is not None and tsne_cfg.enabled and len(meta) > tsne_cfg.perplexity:
         from sklearn.manifold import TSNE
 
         tsne = TSNE(
             n_components=2,
             random_state=cfg.seed,
-            perplexity=emb_cfg.tsne.perplexity,
+            perplexity=tsne_cfg.perplexity,
         )
         coords = tsne.fit_transform(emb_np)
         meta["tSNE1"] = coords[:, 0]
         meta["tSNE2"] = coords[:, 1]
 
-        color_cols = [c for c in (emb_cfg.tsne.color_by or []) if c in meta.columns]
+        color_cols = [c for c in (tsne_cfg.color_by or []) if c in meta.columns]
         if color_cols:
             _plot_scatter(meta, "tSNE1", "tSNE2", color_cols, output_dir, "tsne.png", dpi=cfg.plot.dpi)
+    elif tsne_cfg is not None and tsne_cfg.enabled:
+        logger.warning(
+            "Skipping t-SNE: only %d sequences but perplexity=%d (requires n_samples > perplexity)",
+            len(meta),
+            tsne_cfg.perplexity,
+        )
 
-    # PCA
-    if emb_cfg.pca.enabled:
+    # PCA — OmegaConf.select handles configs that predate the pca section
+    pca_cfg = OmegaConf.select(emb_cfg, "pca")
+    if pca_cfg is not None and pca_cfg.enabled and len(meta) >= 2:
         from sklearn.decomposition import PCA
 
         pca = PCA(n_components=2)
@@ -112,9 +120,11 @@ def run_embeddings(
             pca.explained_variance_ratio_[1] * 100,
         )
 
-        color_cols = [c for c in (emb_cfg.pca.color_by or []) if c in meta.columns]
+        color_cols = [c for c in (pca_cfg.color_by or []) if c in meta.columns]
         if color_cols:
             _plot_scatter(meta, "PC1", "PC2", color_cols, output_dir, "pca.png", dpi=cfg.plot.dpi)
+    elif pca_cfg is not None and pca_cfg.enabled:
+        logger.warning("Skipping PCA: need >= 2 samples, got n_samples=%d", len(meta))
 
     meta.to_csv(output_dir / "metadata_with_embeddings.tsv", sep="\t", index=False)
     return embeddings

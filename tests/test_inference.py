@@ -442,6 +442,63 @@ class TestRunEmbeddings:
         assert "PC2" in saved.columns
         assert (tmp_path / "pca.png").exists()
 
+    def test_tsne_skipped_when_perplexity_too_high(self, conv_model, tmp_path: Path):
+        """t-SNE is skipped (with a warning) when perplexity >= n_samples."""
+        from omegaconf import OmegaConf
+
+        # 3 samples, perplexity=5 — scikit-learn would raise without the guard
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 3
+        meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": ["sequence"]},
+                "embeddings": {
+                    "layer": "conv",
+                    "batch_size": 2,
+                    "umap": {"enabled": False, "n_neighbors": 2, "min_dist": 0.1, "color_by": []},
+                    "tsne": {"enabled": True, "perplexity": 5, "color_by": []},
+                    "pca": {"enabled": False, "color_by": []},
+                },
+                "save_embeddings": False,
+                "seed": 0,
+                "plot": {"dpi": 72},
+            }
+        )
+
+        run_embeddings(conv_model, seq_data, cfg, tmp_path)
+        saved = pd.read_csv(tmp_path / "metadata_with_embeddings.tsv", sep="\t")
+        assert "tSNE1" not in saved.columns
+        assert "tSNE2" not in saved.columns
+
+    def test_embeddings_backward_compat_no_tsne_pca_sections(self, conv_model, tmp_path: Path):
+        """Configs without tsne/pca keys don't raise (backward compatibility)."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 3
+        meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": ["sequence"]},
+                "embeddings": {
+                    "layer": "conv",
+                    "batch_size": 2,
+                    "umap": {"enabled": False, "n_neighbors": 2, "min_dist": 0.1, "color_by": []},
+                    # no tsne or pca keys
+                },
+                "save_embeddings": False,
+                "seed": 0,
+            }
+        )
+
+        emb = run_embeddings(conv_model, seq_data, cfg, tmp_path)
+        assert emb.shape[0] == 3
+
 
 # ---------------------------------------------------------------------------
 # run_contributions
