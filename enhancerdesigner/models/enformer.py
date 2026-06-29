@@ -565,7 +565,7 @@ def load_enformer_from_lightning_checkpoint(
     """
     Load Enformer model from a Lightning checkpoint (.ckpt file).
 
-    Returns an EnformerWrapper with loaded weights and metadata.
+    Returns a model implementing BaseModel with loaded weights and metadata.
 
     Args:
         checkpoint_path: Path to the Lightning .ckpt file
@@ -573,7 +573,7 @@ def load_enformer_from_lightning_checkpoint(
                      If None, loads to same device as when saved.
 
     Returns:
-        EnformerWrapper with loaded weights
+        Model implementing BaseModel (e.g., EnformerWrapper or EnformerAdapter) with loaded weights
 
     Raises:
         FileNotFoundError: If the checkpoint file does not exist.
