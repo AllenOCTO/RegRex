@@ -62,7 +62,7 @@ def run_embeddings(
     emb_np = embeddings.numpy()
 
     # UMAP
-    if emb_cfg.umap.enabled and len(meta) >= emb_cfg.umap.n_neighbors:
+    if emb_cfg.umap.enabled and len(meta) > emb_cfg.umap.n_neighbors:
         from umap import UMAP
 
         reducer = UMAP(
