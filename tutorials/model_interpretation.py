@@ -427,8 +427,8 @@ y_before, y_after = marginalize(
     species="human",
 )
 
-# Summarise effect: mean prediction change across positions and output bins
-effect = (y_after - y_before).mean(dim=(1, 2))  # (batch, num_tracks)
+# Summarise effect: mean prediction change across output bins, keep tracks dim
+effect = (y_after - y_before).mean(dim=1)  # (batch, num_tracks)
 k562_effect = effect[:, target_idx].cpu()
 
 logger.info(f"Mean prediction change for {TEST_MOTIF} on K562 track:")
