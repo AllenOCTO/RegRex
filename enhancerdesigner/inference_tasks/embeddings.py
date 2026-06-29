@@ -59,7 +59,7 @@ def run_embeddings(
         torch.save(embeddings, output_dir / "embeddings.pt")
         logger.info(f"Saved embeddings to {output_dir / 'embeddings.pt'}")
 
-    emb_np = embeddings.numpy()
+    emb_np = embeddings.detach().cpu().numpy()
 
     # UMAP
     if emb_cfg.umap.enabled and len(meta) > emb_cfg.umap.n_neighbors:
