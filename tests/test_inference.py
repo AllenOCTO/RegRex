@@ -394,7 +394,18 @@ class TestRunEmbeddings:
             }
         )
 
-        run_embeddings(conv_model, seq_data, cfg, tmp_path)
+        # sklearn's Barnes-Hut t-SNE uses OpenMP, which segfaults in forked xdist
+        # worker processes (fork() invalidates the parent's OpenMP mutex state).
+        # threadpoolctl does not fix this. Mock fit_transform to skip the C extension
+        # while still exercising the metadata/plot pipeline around it.
+        # Do not remove without confirming `pytest -n 16 --dist=loadscope` passes.
+        from unittest.mock import patch
+
+        import numpy as np
+
+        fake_coords = np.zeros((len(seqs), 2), dtype=np.float32)
+        with patch("sklearn.manifold.TSNE.fit_transform", return_value=fake_coords):
+            run_embeddings(conv_model, seq_data, cfg, tmp_path)
         saved = pd.read_csv(tmp_path / "metadata_with_embeddings.tsv", sep="\t")
         assert "tSNE1" in saved.columns
         assert "tSNE2" in saved.columns
