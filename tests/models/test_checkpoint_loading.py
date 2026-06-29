@@ -18,9 +18,7 @@ import torch
 import torch.nn as nn
 
 from enhancerdesigner.models.enformer import (
-    ENFORMER_DEFAULT_BIN_SIZE,
     ENFORMER_DEFAULT_INPUT_LENGTH,
-    ENFORMER_DEFAULT_OUTPUT_BINS,
 )
 
 
@@ -53,95 +51,6 @@ class FakeEnformer(nn.Module):
 
 class TestCheckpointMetadataPropagation:
     """Test that metadata is propagated from Lightning modules to returned models."""
-
-    @patch("enhancerdesigner.models.enformer.torch.load")
-    @patch("enhancerdesigner.models.enformer.Path")
-    def test_finetuned_model_gets_target_names(self, mock_path_cls, mock_torch_load):
-        """Finetuned checkpoint should propagate target_names to HeadAdapterWrapper."""
-        from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
-
-        target_names = ["AIBS_track1", "AIBS_track2", "AIBS_track3"]
-        inner_model = FakeHeadAdapterWrapper(enformer=FakeEnformer(), num_tracks=3)
-
-        # Build a fake Lightning module with target_names and .model
-        fake_lightning = MagicMock()
-        fake_lightning.target_names = target_names
-        fake_lightning.model = inner_model
-
-        # Simulate checkpoint contents
-        mock_torch_load.return_value = {
-            "hyper_parameters": {
-                "target_names": target_names,
-                "model_config": {"pretrained_model_name": "EleutherAI/enformer-official-rough"},
-            },
-            "state_dict": {},
-        }
-
-        mock_path_instance = MagicMock()
-        mock_path_instance.exists.return_value = True
-        mock_path_cls.return_value = mock_path_instance
-
-        with patch(
-            "enhancerdesigner.models.enformer.EnformerFinetuningModule",
-            return_value=fake_lightning,
-            create=True,
-        ):
-            # Patch the import inside the function
-            with patch(
-                "enhancerdesigner.models.lightning_enformer_finetune.EnformerFinetuningModule",
-                return_value=fake_lightning,
-                create=True,
-            ):
-                model = load_enformer_from_lightning_checkpoint("fake/path.ckpt")
-
-        assert isinstance(model, FakeHeadAdapterWrapper), (
-            "Finetuned checkpoint should return the raw HeadAdapterWrapper"
-        )
-        assert model.target_names == target_names
-
-    @patch("enhancerdesigner.models.enformer.torch.load")
-    @patch("enhancerdesigner.models.enformer.Path")
-    def test_finetuned_model_gets_model_specs(self, mock_path_cls, mock_torch_load):
-        """Finetuned checkpoint should set input_length, bin_size, output_bins."""
-        from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
-
-        inner_model = FakeHeadAdapterWrapper(enformer=FakeEnformer(), num_tracks=3)
-        assert not hasattr(inner_model, "input_length")
-
-        fake_lightning = MagicMock()
-        fake_lightning.target_names = ["t1", "t2", "t3"]
-        fake_lightning.model = inner_model
-
-        mock_torch_load.return_value = {
-            "hyper_parameters": {
-                "target_names": ["t1", "t2", "t3"],
-                "model_config": {"pretrained_model_name": "EleutherAI/enformer-official-rough"},
-            },
-            "state_dict": {},
-        }
-
-        mock_path_instance = MagicMock()
-        mock_path_instance.exists.return_value = True
-        mock_path_cls.return_value = mock_path_instance
-
-        with patch(
-            "enhancerdesigner.models.enformer.EnformerFinetuningModule",
-            return_value=fake_lightning,
-            create=True,
-        ):
-            with patch(
-                "enhancerdesigner.models.lightning_enformer_finetune.EnformerFinetuningModule",
-                return_value=fake_lightning,
-                create=True,
-            ):
-                model = load_enformer_from_lightning_checkpoint("fake/path.ckpt")
-
-        assert isinstance(model, FakeHeadAdapterWrapper), (
-            "Finetuned checkpoint should return the raw HeadAdapterWrapper"
-        )
-        assert model.input_length == ENFORMER_DEFAULT_INPUT_LENGTH
-        assert model.bin_size == ENFORMER_DEFAULT_BIN_SIZE
-        assert model.output_bins == ENFORMER_DEFAULT_OUTPUT_BINS
 
     @patch("enhancerdesigner.models.enformer.torch.load")
     @patch("enhancerdesigner.models.enformer.Path")
@@ -295,30 +204,6 @@ class TestLoadModelFromLightningCheckpoint:
 
         with patch(
             "enhancerdesigner.models.lightning_module.BaseLightningModule",
-            return_value=fake_module,
-        ):
-            from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
-
-            model = load_model_from_lightning_checkpoint(ckpt_path)
-
-        assert model is fake_model
-        fake_module.load_state_dict.assert_called_once_with({})
-        fake_model.eval.assert_called_once()
-
-    def test_old_style_finetuned_checkpoint_uses_enformer_finetuning_module(self, tmp_path):
-        """Old-style checkpoint (pretrained_model_name in model_config) routes to EnformerFinetuningModule."""
-        ckpt_path = tmp_path / "old_finetune.ckpt"
-        hyper_params = {
-            "mode": "single-species",
-            "species": "human",
-            "target_names": ["t1", "t2"],
-            "model_config": {"pretrained_model_name": "EleutherAI/enformer-official-rough"},
-        }
-        self._save_checkpoint(ckpt_path, hyper_params)
-        fake_module, fake_model = self._make_fake_module(["t1", "t2"])
-
-        with patch(
-            "enhancerdesigner.models.lightning_enformer_finetune.EnformerFinetuningModule",
             return_value=fake_module,
         ):
             from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint

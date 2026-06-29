@@ -4,11 +4,10 @@ from pathlib import Path
 import numpy as np
 import pyBigWig
 import torch
-from omegaconf import OmegaConf
 from pyfaidx import Fasta
 
 from enhancerdesigner.data.zarr_build import bigwig_bins_intervals
-from enhancerdesigner.models.lightning_enformer_finetune import EnformerFinetuningModule
+from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
 from enhancerdesigner.utils.logger import setup_logger
 from enhancerdesigner.utils.sequence_encoding import seq_to_one_hot_torch
 from enhancerdesigner.utils.visualize_tracks import create_track_plot
@@ -107,36 +106,12 @@ if __name__ == "__main__":
     logger.info("Loading model from checkpoint: %s", checkpoint_path)
     logger.info("Device: %s", device)
 
-    # Load checkpoint manually to fix hyperparameter conflicts
-    checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
-
-    # Get hyperparameters and convert to regular dict to allow modifications
-    hparams = checkpoint.get("hyper_parameters", {})
-    if isinstance(hparams, dict):
-        hparams = OmegaConf.to_container(OmegaConf.create(hparams), resolve=True)
-
-    # Remove conflicting keys from model_config to avoid duplicate arguments
-    # The __init__ method passes these explicitly, so they shouldn't be in model_config
-    if "model_config" in hparams and isinstance(hparams["model_config"], dict):
-        model_config = hparams["model_config"]
-        for key in ["target_names", "species_list", "species"]:
-            if key in model_config:
-                del model_config[key]
-
-    # Create model with fixed hyperparameters
-    # model = BaseLightningModule(**hparams)
-    # fine tuned model
-    model = EnformerFinetuningModule(**hparams)
-
-    # Load state dict
-    model.load_state_dict(checkpoint["state_dict"])
-    model.eval()
+    model = load_model_from_lightning_checkpoint(checkpoint_path, map_location=str(device))
     model.to(device)
 
-    # Get model configuration
-    model_bin_size = int(hparams.get("model_config", {}).get("bin_size", 128))
-    model_output_bins = int(hparams.get("model_config", {}).get("output_bins", 896))
-    seq_length = int(hparams.get("model_config", {}).get("input_length", 196608))
+    model_bin_size = getattr(model, "bin_size", 128)
+    model_output_bins = getattr(model, "output_bins", 896)
+    seq_length = getattr(model, "input_length", 196608)
 
     # Calculate the output length in bp (central region that model predicts)
     output_length_bp = model_output_bins * model_bin_size
@@ -149,12 +124,8 @@ if __name__ == "__main__":
 
     # Get target names from model
     model_target_names = None
-    if hasattr(model.model, "target_names"):
-        model_target_names = model.model.target_names
-    elif hasattr(model, "target_names"):
+    if hasattr(model, "target_names"):
         model_target_names = model.target_names
-    elif "target_names" in hparams:
-        model_target_names = hparams["target_names"]
 
     if model_target_names:
         logger.info("Model has %d target tracks", len(model_target_names))
