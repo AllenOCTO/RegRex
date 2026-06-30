@@ -1,29 +1,28 @@
-"""Unified model zoo for loading pretrained and fine-tuned models.
+"""Unified model zoo: a single entry point for loading any model.
 
-Provides a single entry point (:func:`load_model`) to fetch any registered
-model by name.  The registry lives in ``enhancerdesigner/models/model_zoo.yaml``; checkpoints
-hosted on S3 are downloaded and cached locally on first use.
+:func:`load_model` resolves a reference to a :class:`BaseModel`, dispatching on
+what the reference is:
 
-There are two model-loading paths in this codebase:
+- a **registered name** (see :func:`list_models`) — the registry lives in
+  ``enhancerdesigner/models/model_zoo.yaml`` and each entry declares its
+  ``source`` (``pretrained`` or ``checkpoint``);
+- an **S3 URI** (``s3://bucket/key.ckpt``);
+- a **local Lightning checkpoint** (``path/to/my.ckpt``);
+- a **HuggingFace repo ID** (``org/model``) not in the registry.
 
-1. **Model zoo** (this module) — look up a published model by name.
-   Used by tutorials and interactive notebooks::
+All checkpoint-based paths share one primitive — :func:`_load_local_checkpoint`
+auto-detects the architecture from the checkpoint and dispatches to the matching
+``load_<arch>_from_lightning_checkpoint`` loader — so the resolution logic lives
+in exactly one place::
 
-       from enhancerdesigner.models import load_model
-       model = load_model("BG-human-enformer")
+    from enhancerdesigner.models import load_model
+    model = load_model("BG-human-dilatedCNN")          # registry name
+    model = load_model("path/to/my.ckpt")              # local checkpoint
+    model = load_model("AllenInstitute/BG-human")      # HuggingFace repo ID
 
-2. **Architecture-specific loaders** — load from a local checkpoint when
-   you know the architecture (e.g. you trained the model yourself)::
-
-       from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
-       model = load_enformer_from_lightning_checkpoint("path/to/my.ckpt")
-
-       from enhancerdesigner.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
-       model = load_dilated_cnn_from_lightning_checkpoint("path/to/my.ckpt")
-
-To share a new model via the zoo, add an entry to ``conf/model_zoo.yaml``.
-The train/finetune/inference entrypoints use a separate Hydra-based loading
-path (``hydra.utils.instantiate(cfg.model)`` with configs under ``conf/model/``).
+To share a new model via the zoo, add an entry to ``model_zoo.yaml``. The
+train/finetune entrypoints use a separate Hydra-based construction path
+(``hydra.utils.instantiate(cfg.model)`` with configs under ``conf/model/``).
 """
 
 from importlib.resources import files
@@ -96,18 +95,25 @@ def load_model(
     s3_kwargs: dict | None = None,
     hf_token: str | None = None,
 ) -> BaseModel:
-    """Load a model from the zoo by name, or directly from a HuggingFace Hub repo.
+    """Load a model from any source through a single entry point.
 
-    If *name* matches a registered model, loads from the registry. Otherwise,
-    if *name* looks like a HuggingFace repo ID (contains ``/``), downloads the
-    checkpoint from that repo and auto-detects the architecture. This enables
-    loading private models that are not in the public registry.
+    *name* is resolved in this order:
+
+    1. **Registered model** (see :func:`list_models`) — dispatched by the
+       entry's ``source`` (``pretrained`` or ``checkpoint``).
+    2. **S3 URI** (``s3://bucket/key.ckpt``) — downloaded, then loaded with the
+       architecture auto-detected from the checkpoint.
+    3. **Local checkpoint** (an existing ``.ckpt`` file) — loaded with the
+       architecture auto-detected from the checkpoint.
+    4. **HuggingFace repo ID** (``org/model``) — the repo's ``.ckpt`` is
+       downloaded and loaded with the architecture auto-detected. Enables
+       loading private models that are not in the public registry.
 
     Parameters
     ----------
     name
-        Registered model name (see :func:`list_models`) **or** a HuggingFace
-        repo ID (e.g. ``"AllenInstitute/BG-human"``).
+        Registered model name, ``s3://`` URI, local ``.ckpt`` path, or
+        HuggingFace repo ID (e.g. ``"AllenInstitute/BG-human-dilatedCNN"``).
     device
         Map checkpoint weights to this device (e.g. ``"cpu"``, ``"cuda:0"``).
     cache_dir
@@ -125,46 +131,32 @@ def load_model(
 
     Returns
     -------
-    BaseModel in eval mode.
+    BaseModel in eval mode, moved to *device* when given.
     """
     registry = _load_registry(registry_path)
+    cache = Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR
 
-    if name not in registry:
-        # If it looks like a HuggingFace repo ID, try loading directly
-        if "/" in name:
-            logger.info(f"Model '{name}' not in registry, attempting HuggingFace Hub download")
-            model = _load_from_hub_repo(
-                name,
-                hf_token=hf_token,
-                cache_dir=Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR,
-                device=device,
-            )
-            model.eval()
-            if device is not None:
-                model.to(device)
-            return model
-
-        available = ", ".join(sorted(registry))
-        raise ValueError(f"Unknown model '{name}'. Available models: {available}")
-
-    entry = registry[name]
-    source = entry["source"]
-    architecture = entry["architecture"]
-    path = entry["path"]
-
-    if source == "huggingface":
-        model = _load_from_huggingface(architecture, path, hf_token=hf_token)
-
-    elif source == "s3":
-        local_path = _download_from_s3(
-            path,
-            cache_dir=Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR,
-            s3_kwargs=s3_kwargs,
+    if name in registry:
+        model = _load_registered(
+            registry[name], name, cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
         )
-        model = _load_from_checkpoint(architecture, local_path, device)
-
+    elif name.startswith("s3://"):
+        model = _load_local_checkpoint(_download_from_s3(name, cache_dir=cache, s3_kwargs=s3_kwargs), device=device)
+    elif Path(name).expanduser().is_file():
+        model = _load_local_checkpoint(Path(name).expanduser(), device=device)
+    elif name.endswith(".ckpt"):
+        msg = f"Local checkpoint '{name}' does not exist."
+        logger.error(msg)
+        raise FileNotFoundError(msg)
+    elif "/" in name:
+        logger.info(f"Model '{name}' not in registry; treating as a HuggingFace repo ID")
+        model = _load_from_hf_repo(name, hf_token=hf_token, cache_dir=cache, device=device)
     else:
-        msg = f"Unsupported source '{source}' for model '{name}' in registry."
+        available = ", ".join(sorted(registry))
+        msg = (
+            f"Unknown model '{name}'. Not a registered name, S3 URI, local .ckpt path, "
+            f"or HuggingFace repo ID. Available models: {available}"
+        )
         logger.error(msg)
         raise ValueError(msg)
 
@@ -175,25 +167,64 @@ def load_model(
 
 
 # ---------------------------------------------------------------------------
-# Internal helpers
+# Internal helpers — one place for each loading concern
 # ---------------------------------------------------------------------------
-def _load_from_huggingface(
+def _load_registered(
+    entry: dict,
+    name: str,
+    *,
+    cache: Path,
+    device: str | None,
+    s3_kwargs: dict | None,
+    hf_token: str | None,
+) -> BaseModel:
+    """Dispatch a registry entry to the loader matching its ``source``.
+
+    ``source`` values describe the artifact format:
+
+    - ``pretrained`` — native foundation weights loaded via the architecture
+      wrapper's ``from_pretrained`` (e.g. the public Enformer/Borzoi models).
+    - ``checkpoint`` — a Lightning ``.ckpt`` (what
+      :func:`~enhancerdesigner.hub.push.push_to_hub` produces). Its location is
+      inferred from ``path``: an ``s3://`` URI is downloaded from S3, otherwise
+      ``path`` is treated as a HuggingFace repo ID.
+    """
+    source = entry["source"]
+    architecture = entry["architecture"]
+    path = entry["path"]
+
+    if source == "pretrained":
+        return _load_pretrained_weights(architecture, path, hf_token=hf_token)
+    if source == "checkpoint":
+        if path.startswith("s3://"):
+            return _load_local_checkpoint(_download_from_s3(path, cache_dir=cache, s3_kwargs=s3_kwargs), device=device)
+        return _load_from_hf_repo(path, hf_token=hf_token, cache_dir=cache, device=device)
+
+    msg = f"Unsupported source '{source}' for model '{name}' in registry. Expected 'pretrained' or 'checkpoint'."
+    logger.error(msg)
+    raise ValueError(msg)
+
+
+def _load_pretrained_weights(
     architecture: str,
-    model_name: str,
+    repo_id: str,
     *,
     hf_token: str | None = None,
 ) -> BaseModel:
-    """Load a model from HuggingFace.
+    """Load native foundation weights via the architecture wrapper.
+
+    Used for externally published models stored in HuggingFace's native format
+    (config + weights), not as a Lightning checkpoint.
 
     Parameters
     ----------
     architecture
-        Model architecture identifier.
-    model_name
-        HuggingFace model name or repository ID.
+        ``"enformer"`` or ``"borzoi"``.
+    repo_id
+        HuggingFace repository ID.
     hf_token
-        HuggingFace token for private model access.
-        Resolved via :func:`~enhancerdesigner.hub.auth.get_hf_token`.
+        Token for private model access, resolved via
+        :func:`~enhancerdesigner.hub.auth.get_hf_token`.
     """
     from enhancerdesigner.hub.auth import get_hf_token
 
@@ -202,59 +233,43 @@ def _load_from_huggingface(
     if architecture == "enformer":
         from enhancerdesigner.models.enformer import EnformerWrapper
 
-        return EnformerWrapper.from_pretrained(model_name, token=token)
-
-    elif architecture == "borzoi":
+        return EnformerWrapper.from_pretrained(repo_id, token=token)
+    if architecture == "borzoi":
         from enhancerdesigner.models.borzoi import BorzoiWrapper
 
-        return BorzoiWrapper.from_pretrained(model_name, token=token)
+        return BorzoiWrapper.from_pretrained(repo_id, token=token)
 
-    msg = f"HuggingFace loading not supported for architecture '{architecture}'"
+    msg = (
+        f"Pretrained-weight loading not supported for architecture '{architecture}'. "
+        "Supported architectures: 'enformer', 'borzoi'."
+    )
     logger.error(msg)
     raise ValueError(msg)
 
 
-def _load_from_hub_repo(
+def _load_from_hf_repo(
     repo_id: str,
     *,
     hf_token: str | None = None,
     cache_dir: Path = DEFAULT_CACHE_DIR,
     device: str | None = None,
 ) -> BaseModel:
-    """Download a Lightning checkpoint from a HuggingFace Hub repo and load it.
+    """Download a Lightning ``.ckpt`` from a HuggingFace repo and load it.
 
-    Auto-detects the architecture from the checkpoint's
-    ``hyper_parameters.model_config._target_``.
-
-    Parameters
-    ----------
-    repo_id
-        HuggingFace repository ID (e.g. ``"org/model-name"``).
-    hf_token
-        Token for private repo access.
-    cache_dir
-        Local directory for caching downloaded files.
-    device
-        Map checkpoint weights to this device.
-
-    Returns
-    -------
-    BaseModel loaded from the checkpoint.
+    The architecture is auto-detected from the checkpoint (see
+    :func:`_load_local_checkpoint`).
 
     Raises
     ------
     ValueError
-        If no ``.ckpt`` file is found in the repo, or architecture cannot
-        be determined from the checkpoint.
+        If listing the repo fails or it contains no ``.ckpt`` file.
     """
     from huggingface_hub import hf_hub_download, list_repo_files
 
     from enhancerdesigner.hub.auth import get_hf_token
-    from enhancerdesigner.hub.model_card import _get_architecture
 
     token = get_hf_token(hf_token)
 
-    # Find the .ckpt file in the repo
     try:
         files = list_repo_files(repo_id, token=token)
     except Exception as e:
@@ -268,12 +283,10 @@ def _load_from_hub_repo(
         logger.error(msg)
         raise ValueError(msg)
 
-    # Use the first .ckpt file found
     ckpt_filename = ckpt_files[0]
     if len(ckpt_files) > 1:
         logger.warning(f"Multiple .ckpt files in '{repo_id}', using: {ckpt_filename}")
 
-    # Download to cache
     logger.info(f"Downloading {ckpt_filename} from {repo_id}")
     local_path = Path(
         hf_hub_download(
@@ -283,32 +296,53 @@ def _load_from_hub_repo(
             cache_dir=str(cache_dir / "huggingface"),
         )
     )
+    return _load_local_checkpoint(local_path, device=device)
 
-    # Auto-detect architecture from checkpoint
+
+def _load_local_checkpoint(checkpoint_path: Path, *, device: str | None = None) -> BaseModel:
+    """Load a local Lightning ``.ckpt``, auto-detecting its architecture.
+
+    This is the single place that maps a checkpoint file to a model. It reads
+    the architecture from ``hyper_parameters.model_config._target_`` and
+    dispatches to the matching loader via :func:`_build_from_architecture`.
+    Finetuning-format checkpoints store a ``finetuning_config`` and an empty
+    ``model_config`` (no ``_target_``), so the architecture is undetectable; for
+    those, the model is rebuilt generically from the LightningModule.
+
+    Raises
+    ------
+    FileNotFoundError
+        If *checkpoint_path* does not exist.
+    ValueError
+        If the model can be neither identified by architecture nor
+        reconstructed from the checkpoint (see :func:`_load_via_lightning_module`).
+    """
     import torch
 
-    checkpoint = torch.load(local_path, map_location="cpu", weights_only=False)
-    hparams = checkpoint.get("hyper_parameters", {})
-    architecture = _get_architecture(hparams)
+    from enhancerdesigner.hub.model_card import _get_architecture
 
-    if architecture is None:
-        msg = (
-            f"Cannot determine architecture from checkpoint in '{repo_id}'. "
-            f"hyper_parameters.model_config._target_ not found."
-        )
+    checkpoint_path = Path(checkpoint_path)
+    if not checkpoint_path.is_file():
+        msg = f"Checkpoint not found: {checkpoint_path}"
         logger.error(msg)
-        raise ValueError(msg)
+        raise FileNotFoundError(msg)
+
+    checkpoint = torch.load(str(checkpoint_path), map_location=device, weights_only=False)
+    architecture = _get_architecture(checkpoint.get("hyper_parameters", {}))
+    if architecture is None:
+        logger.info("Architecture not declared in checkpoint; using generic LightningModule reconstruction")
+        return _load_via_lightning_module(checkpoint_path, device)
 
     logger.info(f"Detected architecture: {architecture}")
-    return _load_from_checkpoint(architecture, local_path, device)
+    return _build_from_architecture(architecture, checkpoint_path, device)
 
 
-def _load_from_checkpoint(
+def _build_from_architecture(
     architecture: str,
     checkpoint_path: Path,
     device: str | None,
 ) -> BaseModel:
-    """Load a model from a local Lightning checkpoint."""
+    """Dispatch an auto-detected architecture to its checkpoint loader."""
     if architecture == "enformer":
         from enhancerdesigner.models.enformer import load_enformer_from_lightning_checkpoint
 
@@ -326,9 +360,43 @@ def _load_from_checkpoint(
 
         return load_dilated_cnn_from_lightning_checkpoint(checkpoint_path, map_location=device)
 
-    msg = f"Checkpoint loading not supported for architecture '{architecture}'"
-    logger.error(msg)
-    raise ValueError(msg)
+    # AlphaGenome (no dedicated loader) and any other architecture: reconstruct
+    # generically from the Lightning module.
+    return _load_via_lightning_module(checkpoint_path, device)
+
+
+def _load_via_lightning_module(checkpoint_path: Path, device: str | None) -> BaseModel:
+    """Generic fallback: rebuild a model from a Lightning checkpoint.
+
+    Handles architectures without a dedicated ``load_<arch>_from_lightning_checkpoint``
+    loader by reconstructing
+    :class:`~enhancerdesigner.models.lightning_module.BaseLightningModule` from the
+    saved ``hyper_parameters`` and extracting its ``model``.
+
+    Raises
+    ------
+    ValueError
+        If the checkpoint has neither ``model_config._target_`` nor a
+        ``finetuning_config`` to reconstruct the model from.
+    """
+    import torch
+
+    from enhancerdesigner.models.lightning_module import BaseLightningModule
+
+    checkpoint = torch.load(str(checkpoint_path), map_location=device, weights_only=False)
+    hyper_parameters = checkpoint.get("hyper_parameters", {})
+    model_config = hyper_parameters.get("model_config", {})
+    has_finetuning_config = bool(hyper_parameters.get("finetuning_config"))
+    if "_target_" not in model_config and not has_finetuning_config:
+        msg = "Checkpoint model_config missing _target_ and no finetuning_config present; cannot reconstruct model."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    module = BaseLightningModule(**hyper_parameters)
+    module.load_state_dict(checkpoint["state_dict"])
+    model = module.model
+    model.eval()
+    return cast(BaseModel, model)
 
 
 def _download_from_s3(
