@@ -54,6 +54,12 @@ model = load_model("/data/zoo/V1_human_DCNN_2048.ckpt")
 model = load_model("s3://my-bucket/checkpoints/best.ckpt")
 ```
 
+!!! note "S3 needs the `s3` group"
+    Loading from `s3://` requires the optional `s3` dependency group
+    (`uv sync --group s3`); otherwise `load_model` raises a clear error.
+    Credentials use the standard AWS chain (env vars, `~/.aws/credentials`,
+    `AWS_PROFILE`, or an IAM role).
+
 By default the model is returned in eval mode. Pass `mode="train"` to continue
 training, and `device=` to place it (e.g. `load_model(name, device="cuda:0")`):
 
