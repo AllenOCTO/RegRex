@@ -1,5 +1,6 @@
 """Tests for the model zoo registry and the unified load_model dispatcher."""
 
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -264,12 +265,29 @@ class TestDownloadFromS3:
 
         expected = tmp_path / "enformer" / "bg" / "checkpoint.ckpt"
         assert result == expected
+        assert expected.exists()  # temp file was renamed into place
         mock_boto3_client.assert_called_once_with("s3")
-        mock_client.download_file.assert_called_once_with(
-            "bucket",
-            "enformer/bg/checkpoint.ckpt",
-            str(expected),
-        )
+        bucket_arg, key_arg, dest_arg = mock_client.download_file.call_args.args
+        assert (bucket_arg, key_arg) == ("bucket", "enformer/bg/checkpoint.ckpt")
+        assert dest_arg.endswith(".tmp")  # downloaded to a temp file, then renamed
+
+    @patch("boto3.client")
+    def test_failed_download_leaves_no_cached_file(self, mock_boto3_client, tmp_path):
+        """An interrupted download must not poison the cache."""
+        mock_client = MagicMock()
+        mock_client.download_file.side_effect = OSError("connection reset")
+        mock_boto3_client.return_value = mock_client
+
+        with pytest.raises(OSError, match="connection reset"):
+            _download_from_s3("s3://bucket/test/checkpoint.ckpt", cache_dir=tmp_path)
+
+        assert not (tmp_path / "test" / "checkpoint.ckpt").exists()
+        assert list((tmp_path / "test").glob("*.tmp")) == []  # temp file cleaned up
+
+    def test_missing_boto3_raises_clear_error(self, tmp_path, monkeypatch):
+        monkeypatch.setitem(sys.modules, "boto3", None)
+        with pytest.raises(ImportError, match="requires boto3"):
+            _download_from_s3("s3://bucket/test/checkpoint.ckpt", cache_dir=tmp_path)
 
     @patch("boto3.client")
     def test_forwards_s3_kwargs(self, mock_boto3_client, tmp_path):

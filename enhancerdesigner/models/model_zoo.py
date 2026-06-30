@@ -25,6 +25,8 @@ train/finetune entrypoints use a separate Hydra-based construction path
 (``hydra.utils.instantiate(cfg.model)`` with configs under ``conf/model/``).
 """
 
+import os
+import tempfile
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
@@ -429,8 +431,9 @@ def _download_from_s3(
     ----------
     s3_kwargs
         Extra keyword arguments forwarded to ``boto3.client("s3", ...)``.
-        Useful for passing credentials, e.g.
-        ``{"aws_access_key_id": "...", "aws_secret_access_key": "..."}``.
+        Credentials are normally resolved from the standard AWS chain
+        (environment variables, ``~/.aws/credentials``, ``AWS_PROFILE``, or an
+        IAM role); prefer that over passing keys here.
 
     Returns the local ``Path`` to the cached file.
 
@@ -440,7 +443,12 @@ def _download_from_s3(
         If *s3_path* is not a valid ``s3://bucket/key`` URI or the derived
         key would escape *cache_dir*.
     """
-    import boto3
+    try:
+        import boto3
+    except ImportError as exc:
+        msg = "Loading from S3 requires boto3, which is in the optional 's3' group. Install it with `uv sync --group s3` (or `pip install boto3`)."
+        logger.error(msg)
+        raise ImportError(msg) from exc
 
     if not s3_path.startswith("s3://"):
         msg = f"S3 path must start with 's3://', got: {s3_path!r}"
@@ -475,7 +483,16 @@ def _download_from_s3(
     local_path.parent.mkdir(parents=True, exist_ok=True)
 
     s3 = boto3.client("s3", **(s3_kwargs or {}))
-    s3.download_file(bucket, key, str(local_path))
+    # Download to a unique temp file and atomically rename, so an interrupted
+    # transfer never leaves a corrupt checkpoint that the cache check trusts.
+    fd, tmp_name = tempfile.mkstemp(dir=local_path.parent, suffix=".tmp")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        s3.download_file(bucket, key, str(tmp_path))
+        tmp_path.replace(local_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
     logger.info(f"Cached checkpoint at {local_path}")
     return local_path
