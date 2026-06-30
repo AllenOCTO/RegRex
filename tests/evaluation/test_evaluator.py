@@ -17,7 +17,6 @@ from omegaconf import OmegaConf
 from enhancerdesigner.evaluation.evaluator import (
     EvaluationResults,
     _compute_metrics_for_bundle,
-    _load_eval_model,
     _resolve_shared_labels,
     run_evaluation,
 )
@@ -106,7 +105,7 @@ class TestRunEvaluation:
             }
         )
 
-    @patch("enhancerdesigner.evaluation.evaluator.load_model_from_lightning_checkpoint")
+    @patch("enhancerdesigner.evaluation.evaluator.load_model")
     @patch("enhancerdesigner.evaluation.evaluator._resolve_data_config")
     @patch("enhancerdesigner.evaluation.evaluator.predict_and_cache")
     def test_produces_tidy_dataframe(
@@ -260,12 +259,3 @@ class TestResolveSharedLabels:
         scored = [self._scored(a, ["t0"]), self._scored(b, ["t1"])]
         with pytest.raises(ValueError, match="no target label is shared"):
             _resolve_shared_labels(scored, [a, b])
-
-
-class TestLoadEvalModel:
-    def test_missing_ckpt_raises_without_falling_back(self, tmp_path: Path) -> None:
-        missing = tmp_path / "model.ckpt"
-        with patch("enhancerdesigner.evaluation.evaluator.load_model") as load_model_mock:
-            with pytest.raises(FileNotFoundError, match="does not exist"):
-                _load_eval_model(str(missing), device=None)
-        load_model_mock.assert_not_called()
