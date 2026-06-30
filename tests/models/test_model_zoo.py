@@ -1,5 +1,6 @@
-"""Tests for the model zoo registry and load_model dispatcher."""
+"""Tests for the model zoo registry and the unified load_model dispatcher."""
 
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -8,11 +9,13 @@ import torch.nn as nn
 import yaml
 
 from enhancerdesigner.models.model_zoo import (
+    _build_from_architecture,
     _download_from_s3,
-    _load_from_checkpoint,
-    _load_from_hub_repo,
-    _load_from_huggingface,
+    _load_from_hf_repo,
+    _load_local_checkpoint,
+    _load_pretrained_weights,
     _load_registry,
+    _load_via_lightning_module,
     list_models,
     load_model,
 )
@@ -20,18 +23,30 @@ from enhancerdesigner.models.model_zoo import (
 
 @pytest.fixture()
 def sample_registry(tmp_path):
-    """Write a minimal YAML registry and return its path."""
+    """Write a minimal YAML registry covering all three source types."""
     data = {
-        "test-hf-model": {
-            "description": "A test HuggingFace model",
+        "test-pretrained-model": {
+            "description": "Native pretrained foundation weights",
             "architecture": "enformer",
-            "source": "huggingface",
+            "source": "pretrained",
             "path": "EleutherAI/enformer-official-rough",
+        },
+        "test-hf-model": {
+            "description": "A Lightning .ckpt hosted on HuggingFace",
+            "architecture": "enformer",
+            "source": "checkpoint",
+            "path": "org/bg-enformer",
+        },
+        "test-hf-dilated-cnn": {
+            "description": "A dilated CNN .ckpt hosted on HuggingFace",
+            "architecture": "dilated_cnn",
+            "source": "checkpoint",
+            "path": "org/bg-dilated-cnn",
         },
         "test-s3-model": {
             "description": "A test S3 model",
             "architecture": "dilated_cnn",
-            "source": "s3",
+            "source": "checkpoint",
             "path": "s3://bucket/test/checkpoint.ckpt",
         },
     }
@@ -87,7 +102,12 @@ class TestListModels:
 
     def test_all_registry_entries_present(self, sample_registry):
         result = list_models(registry_path=sample_registry)
-        assert set(result.keys()) == {"test-hf-model", "test-s3-model"}
+        assert set(result.keys()) == {
+            "test-pretrained-model",
+            "test-hf-model",
+            "test-hf-dilated-cnn",
+            "test-s3-model",
+        }
 
     def test_values_are_strings(self, sample_registry):
         for desc in list_models(registry_path=sample_registry).values():
@@ -105,34 +125,95 @@ class TestLoadModelValidation:
         with pytest.raises(ValueError, match="Available models:"):
             load_model("no-such-model", registry_path=sample_registry)
 
+    def test_missing_local_ckpt_raises(self, sample_registry, tmp_path):
+        missing = tmp_path / "does-not-exist.ckpt"
+        with pytest.raises(FileNotFoundError, match="does not exist"):
+            load_model(str(missing), registry_path=sample_registry)
 
-class TestLoadModelHuggingFace:
-    """Tests for HuggingFace source dispatching."""
+    def test_invalid_mode_raises(self, sample_registry):
+        with pytest.raises(ValueError, match="Invalid mode"):
+            load_model("test-pretrained-model", mode="inference", registry_path=sample_registry)
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_huggingface")
-    def test_dispatches_to_huggingface(self, mock_hf, sample_registry):
+
+class TestLoadModelMode:
+    """Tests that load_model puts the model in the requested mode."""
+
+    @patch("enhancerdesigner.models.model_zoo._load_pretrained_weights")
+    def test_eval_mode_is_default(self, mock_pretrained, sample_registry):
+        model = nn.Linear(1, 1).train()
+        mock_pretrained.return_value = model
+        load_model("test-pretrained-model", registry_path=sample_registry)
+        assert not model.training
+
+    @patch("enhancerdesigner.models.model_zoo._load_pretrained_weights")
+    def test_train_mode_requested(self, mock_pretrained, sample_registry):
+        model = nn.Linear(1, 1).eval()
+        mock_pretrained.return_value = model
+        load_model("test-pretrained-model", mode="train", registry_path=sample_registry)
+        assert model.training
+
+
+class TestLoadModelPretrained:
+    """Tests for the 'pretrained' source (native foundation weights)."""
+
+    @patch("enhancerdesigner.models.model_zoo._load_pretrained_weights")
+    def test_dispatches_to_pretrained(self, mock_pretrained, sample_registry):
         mock_model = MagicMock(spec=nn.Module)
-        mock_hf.return_value = mock_model
+        mock_pretrained.return_value = mock_model
+
+        result = load_model("test-pretrained-model", registry_path=sample_registry)
+
+        mock_pretrained.assert_called_once_with("enformer", "EleutherAI/enformer-official-rough", hf_token=None)
+        assert result is mock_model
+
+    @patch("enhancerdesigner.models.model_zoo._load_pretrained_weights")
+    def test_passes_hf_token(self, mock_pretrained, sample_registry):
+        mock_pretrained.return_value = MagicMock(spec=nn.Module)
+
+        load_model("test-pretrained-model", registry_path=sample_registry, hf_token="my-secret-token")
+
+        mock_pretrained.assert_called_once_with(
+            "enformer", "EleutherAI/enformer-official-rough", hf_token="my-secret-token"
+        )
+
+
+class TestLoadModelHuggingFaceCheckpoint:
+    """Tests for the 'huggingface' source (Lightning .ckpt in an HF repo)."""
+
+    @patch("enhancerdesigner.models.model_zoo._load_from_hf_repo")
+    def test_dispatches_to_hf_repo(self, mock_hf_repo, sample_registry):
+        mock_model = MagicMock(spec=nn.Module)
+        mock_hf_repo.return_value = mock_model
 
         result = load_model("test-hf-model", registry_path=sample_registry)
 
-        mock_hf.assert_called_once_with("enformer", "EleutherAI/enformer-official-rough", hf_token=None)
+        mock_hf_repo.assert_called_once()
+        assert mock_hf_repo.call_args[0][0] == "org/bg-enformer"
+        assert mock_hf_repo.call_args[1]["hf_token"] is None
         assert result is mock_model
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_huggingface")
-    def test_passes_hf_token_to_huggingface_loader(self, mock_hf, sample_registry):
-        mock_model = MagicMock(spec=nn.Module)
-        mock_hf.return_value = mock_model
+    @patch("enhancerdesigner.models.model_zoo._load_pretrained_weights")
+    @patch("enhancerdesigner.models.model_zoo._load_from_hf_repo")
+    def test_dilated_cnn_routes_to_ckpt_not_pretrained(self, mock_hf_repo, mock_pretrained, sample_registry):
+        """Regression test for #241: a dilated_cnn HF entry must load its .ckpt.
 
-        load_model("test-hf-model", registry_path=sample_registry, hf_token="my-secret-token")
+        Before the fix, ``source: huggingface`` routed through the native
+        ``from_pretrained`` path, which raised
+        ``ValueError: HuggingFace loading not supported for architecture 'dilated_cnn'``.
+        """
+        mock_hf_repo.return_value = MagicMock(spec=nn.Module)
 
-        mock_hf.assert_called_once_with("enformer", "EleutherAI/enformer-official-rough", hf_token="my-secret-token")
+        load_model("test-hf-dilated-cnn", registry_path=sample_registry)
+
+        mock_hf_repo.assert_called_once()
+        assert mock_hf_repo.call_args[0][0] == "org/bg-dilated-cnn"
+        mock_pretrained.assert_not_called()
 
 
 class TestLoadModelS3:
     """Tests for S3 source dispatching."""
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_checkpoint")
+    @patch("enhancerdesigner.models.model_zoo._load_local_checkpoint")
     @patch("enhancerdesigner.models.model_zoo._download_from_s3")
     def test_dispatches_to_s3(self, mock_download, mock_load_ckpt, sample_registry):
         mock_download.return_value = Path("/tmp/cached.ckpt")
@@ -142,14 +223,10 @@ class TestLoadModelS3:
         result = load_model("test-s3-model", device="cpu", registry_path=sample_registry)
 
         mock_download.assert_called_once()
-        mock_load_ckpt.assert_called_once_with(
-            "dilated_cnn",
-            Path("/tmp/cached.ckpt"),
-            "cpu",
-        )
+        mock_load_ckpt.assert_called_once_with(Path("/tmp/cached.ckpt"), device="cpu")
         assert result is mock_model
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_checkpoint")
+    @patch("enhancerdesigner.models.model_zoo._load_local_checkpoint")
     @patch("enhancerdesigner.models.model_zoo._download_from_s3")
     def test_custom_cache_dir(self, mock_download, mock_load_ckpt, sample_registry):
         mock_download.return_value = Path("/custom/cached.ckpt")
@@ -157,8 +234,7 @@ class TestLoadModelS3:
 
         load_model("test-s3-model", cache_dir="/custom/cache", registry_path=sample_registry)
 
-        call_args = mock_download.call_args
-        assert call_args[1].get("cache_dir") == Path("/custom/cache")
+        assert mock_download.call_args[1].get("cache_dir") == Path("/custom/cache")
 
 
 class TestDownloadFromS3:
@@ -189,12 +265,29 @@ class TestDownloadFromS3:
 
         expected = tmp_path / "enformer" / "bg" / "checkpoint.ckpt"
         assert result == expected
+        assert expected.exists()  # temp file was renamed into place
         mock_boto3_client.assert_called_once_with("s3")
-        mock_client.download_file.assert_called_once_with(
-            "bucket",
-            "enformer/bg/checkpoint.ckpt",
-            str(expected),
-        )
+        bucket_arg, key_arg, dest_arg = mock_client.download_file.call_args.args
+        assert (bucket_arg, key_arg) == ("bucket", "enformer/bg/checkpoint.ckpt")
+        assert dest_arg.endswith(".tmp")  # downloaded to a temp file, then renamed
+
+    @patch("boto3.client")
+    def test_failed_download_leaves_no_cached_file(self, mock_boto3_client, tmp_path):
+        """An interrupted download must not poison the cache."""
+        mock_client = MagicMock()
+        mock_client.download_file.side_effect = OSError("connection reset")
+        mock_boto3_client.return_value = mock_client
+
+        with pytest.raises(OSError, match="connection reset"):
+            _download_from_s3("s3://bucket/test/checkpoint.ckpt", cache_dir=tmp_path)
+
+        assert not (tmp_path / "test" / "checkpoint.ckpt").exists()
+        assert list((tmp_path / "test").glob("*.tmp")) == []  # temp file cleaned up
+
+    def test_missing_boto3_raises_clear_error(self, tmp_path, monkeypatch):
+        monkeypatch.setitem(sys.modules, "boto3", None)
+        with pytest.raises(ImportError, match="requires boto3"):
+            _download_from_s3("s3://bucket/test/checkpoint.ckpt", cache_dir=tmp_path)
 
     @patch("boto3.client")
     def test_forwards_s3_kwargs(self, mock_boto3_client, tmp_path):
@@ -226,36 +319,42 @@ class TestDownloadFromS3:
             _download_from_s3("s3://bucket/../../etc/passwd", cache_dir=tmp_path)
 
 
-class TestLoadFromHuggingFace:
-    """Tests for the HuggingFace loader helper."""
+class TestLoadPretrainedWeights:
+    """Tests for the native pretrained-weight loader helper."""
 
     def test_unsupported_architecture_raises(self):
-        with pytest.raises(ValueError, match="HuggingFace loading not supported"):
-            _load_from_huggingface("unknown_arch", "some/model")
+        with pytest.raises(ValueError, match="Pretrained-weight loading not supported"):
+            _load_pretrained_weights("dilated_cnn", "some/model")
 
 
-class TestLoadFromCheckpoint:
-    """Tests for the checkpoint loader helper."""
-
-    def test_unsupported_architecture_raises(self):
-        with pytest.raises(ValueError, match="Checkpoint loading not supported"):
-            _load_from_checkpoint("unknown_arch", Path("/fake.ckpt"), None)
+class TestBuildFromArchitecture:
+    """Tests for dispatching an auto-detected architecture to its loader."""
 
     @patch("enhancerdesigner.models.enformer.load_enformer_from_lightning_checkpoint")
     def test_enformer_dispatches_correctly(self, mock_loader):
         mock_loader.return_value = MagicMock(spec=nn.Module)
-        _load_from_checkpoint("enformer", Path("/fake.ckpt"), "cpu")
+        _build_from_architecture("enformer", Path("/fake.ckpt"), "cpu")
         mock_loader.assert_called_once_with(Path("/fake.ckpt"), map_location="cpu")
 
     @patch("enhancerdesigner.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint")
     def test_dilated_cnn_dispatches_correctly(self, mock_loader):
         mock_loader.return_value = MagicMock(spec=nn.Module)
-        _load_from_checkpoint("dilated_cnn", Path("/fake.ckpt"), "cuda:0")
+        _build_from_architecture("dilated_cnn", Path("/fake.ckpt"), "cuda:0")
         mock_loader.assert_called_once_with(Path("/fake.ckpt"), map_location="cuda:0")
+
+    @pytest.mark.parametrize("architecture", ["alphagenome", "mystery_arch"])
+    @patch("enhancerdesigner.models.model_zoo._load_via_lightning_module")
+    def test_architecture_without_dedicated_loader_falls_back(self, mock_fallback, architecture):
+        """AlphaGenome (no dedicated loader) and unknown archs reconstruct generically."""
+        mock_model = MagicMock(spec=nn.Module)
+        mock_fallback.return_value = mock_model
+        result = _build_from_architecture(architecture, Path("/fake.ckpt"), None)
+        mock_fallback.assert_called_once_with(Path("/fake.ckpt"))
+        assert result is mock_model
 
 
 class TestDefaultRegistryIntegrity:
-    """Validate that the shipped conf/model_zoo.yaml has valid entries."""
+    """Validate that the shipped model_zoo.yaml has valid entries."""
 
     @pytest.fixture()
     def registry(self):
@@ -276,41 +375,33 @@ class TestDefaultRegistryIntegrity:
 
     def test_sources_are_valid(self, registry):
         for name, entry in registry.items():
-            assert entry["source"] in ("huggingface", "s3"), f"{name} has unknown source: {entry['source']}"
-
-    def test_s3_entries_have_s3_path(self, registry):
-        for name, entry in registry.items():
-            if entry["source"] == "s3":
-                assert entry["path"].startswith("s3://"), f"{name} S3 path doesn't start with s3://"
+            assert entry["source"] in ("pretrained", "checkpoint"), f"{name} has unknown source: {entry['source']}"
 
 
 class TestLoadModelDirectHubRepo:
     """Tests for loading models directly from HuggingFace Hub by repo ID."""
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_hub_repo")
-    def test_repo_id_with_slash_triggers_hub_download(self, mock_hub, sample_registry):
+    @patch("enhancerdesigner.models.model_zoo._load_from_hf_repo")
+    def test_repo_id_with_slash_triggers_hub_download(self, mock_hf_repo, sample_registry):
         mock_model = MagicMock(spec=nn.Module)
-        mock_hub.return_value = mock_model
+        mock_hf_repo.return_value = mock_model
 
         result = load_model("org/my-private-model", registry_path=sample_registry)
 
-        mock_hub.assert_called_once()
+        mock_hf_repo.assert_called_once()
         assert result is mock_model
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_hub_repo")
-    def test_passes_hf_token_to_hub_repo_loader(self, mock_hub, sample_registry):
-        mock_model = MagicMock(spec=nn.Module)
-        mock_hub.return_value = mock_model
+    @patch("enhancerdesigner.models.model_zoo._load_from_hf_repo")
+    def test_passes_hf_token_to_hub_repo_loader(self, mock_hf_repo, sample_registry):
+        mock_hf_repo.return_value = MagicMock(spec=nn.Module)
 
         load_model("org/my-model", registry_path=sample_registry, hf_token="secret")
 
-        call_kwargs = mock_hub.call_args[1]
-        assert call_kwargs["hf_token"] == "secret"
+        assert mock_hf_repo.call_args[1]["hf_token"] == "secret"
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_hub_repo")
-    def test_passes_device_and_cache_dir(self, mock_hub, sample_registry):
-        mock_model = MagicMock(spec=nn.Module)
-        mock_hub.return_value = mock_model
+    @patch("enhancerdesigner.models.model_zoo._load_from_hf_repo")
+    def test_passes_device_and_cache_dir(self, mock_hf_repo, sample_registry):
+        mock_hf_repo.return_value = MagicMock(spec=nn.Module)
 
         load_model(
             "org/my-model",
@@ -319,7 +410,7 @@ class TestLoadModelDirectHubRepo:
             cache_dir="/tmp/cache",
         )
 
-        call_kwargs = mock_hub.call_args[1]
+        call_kwargs = mock_hf_repo.call_args[1]
         assert call_kwargs["device"] == "cuda:0"
         assert call_kwargs["cache_dir"] == Path("/tmp/cache")
 
@@ -329,39 +420,104 @@ class TestLoadModelDirectHubRepo:
             load_model("not-a-repo-id", registry_path=sample_registry)
 
 
-class TestLoadFromHubRepo:
-    """Tests for _load_from_hub_repo internal helper."""
+class TestLoadFromHfRepo:
+    """Tests for the _load_from_hf_repo internal helper."""
 
-    @patch("enhancerdesigner.models.model_zoo._load_from_checkpoint")
-    @patch("torch.load")
+    @patch("enhancerdesigner.hub.auth.get_hf_token", return_value="token")
+    @patch("enhancerdesigner.models.model_zoo._load_local_checkpoint")
     @patch("huggingface_hub.hf_hub_download")
     @patch("huggingface_hub.list_repo_files")
-    def test_downloads_and_loads_ckpt(self, mock_list, mock_download, mock_torch_load, mock_load_ckpt):
+    def test_downloads_and_loads_ckpt(self, mock_list, mock_download, mock_load_ckpt, _mock_token):
         mock_list.return_value = ["model.ckpt", "README.md"]
         mock_download.return_value = "/tmp/cached/model.ckpt"
-        mock_torch_load.return_value = {
-            "hyper_parameters": {"model_config": {"_target_": "enhancerdesigner.models.dilated_cnn.create_dilated_cnn"}}
-        }
         mock_model = MagicMock(spec=nn.Module)
         mock_load_ckpt.return_value = mock_model
 
-        result = _load_from_hub_repo("org/model", hf_token="token")
+        result = _load_from_hf_repo("org/model", hf_token="token")
 
         mock_list.assert_called_once_with("org/model", token="token")
         mock_download.assert_called_once()
-        mock_load_ckpt.assert_called_once_with("dilated_cnn", Path("/tmp/cached/model.ckpt"), None)
+        mock_load_ckpt.assert_called_once_with(Path("/tmp/cached/model.ckpt"), device=None)
         assert result is mock_model
 
+    @patch("enhancerdesigner.hub.auth.get_hf_token", return_value="token")
     @patch("huggingface_hub.list_repo_files")
-    def test_no_ckpt_file_raises(self, mock_list):
+    def test_no_ckpt_file_raises(self, mock_list, _mock_token):
         mock_list.return_value = ["README.md", "config.json"]
 
         with pytest.raises(ValueError, match="No .ckpt file found"):
-            _load_from_hub_repo("org/model", hf_token="token")
+            _load_from_hf_repo("org/model", hf_token="token")
 
+    @patch("enhancerdesigner.hub.auth.get_hf_token", return_value="token")
     @patch("huggingface_hub.list_repo_files")
-    def test_failed_repo_access_raises(self, mock_list):
+    def test_failed_repo_access_raises(self, mock_list, _mock_token):
         mock_list.side_effect = Exception("404 Not Found")
 
         with pytest.raises(ValueError, match="Failed to list files"):
-            _load_from_hub_repo("org/nonexistent", hf_token="token")
+            _load_from_hf_repo("org/nonexistent", hf_token="token")
+
+
+class TestLoadLocalCheckpoint:
+    """Tests for the shared local-checkpoint loading primitive."""
+
+    def test_missing_file_raises(self, tmp_path):
+        with pytest.raises(FileNotFoundError, match="Checkpoint not found"):
+            _load_local_checkpoint(tmp_path / "missing.ckpt")
+
+    @patch("enhancerdesigner.models.model_zoo._build_from_architecture")
+    @patch("enhancerdesigner.hub.model_card._get_architecture", return_value="dilated_cnn")
+    @patch("torch.load")
+    def test_auto_detects_and_dispatches(self, mock_torch_load, _mock_arch, mock_build, tmp_path):
+        ckpt = tmp_path / "model.ckpt"
+        ckpt.write_text("fake")
+        mock_torch_load.return_value = {"hyper_parameters": {}}
+        mock_model = MagicMock(spec=nn.Module)
+        mock_build.return_value = mock_model
+
+        result = _load_local_checkpoint(ckpt, device="cpu")
+
+        mock_build.assert_called_once_with("dilated_cnn", ckpt, "cpu")
+        assert result is mock_model
+
+    @patch("enhancerdesigner.models.model_zoo._load_via_lightning_module")
+    @patch("enhancerdesigner.hub.model_card._get_architecture", return_value=None)
+    @patch("torch.load")
+    def test_undetectable_architecture_falls_back(self, mock_torch_load, _mock_arch, mock_fallback, tmp_path):
+        ckpt = tmp_path / "model.ckpt"
+        ckpt.write_text("fake")
+        mock_torch_load.return_value = {"hyper_parameters": {"finetuning_config": {"adapter": {}}}}
+        mock_model = MagicMock(spec=nn.Module)
+        mock_fallback.return_value = mock_model
+
+        result = _load_local_checkpoint(ckpt, device="cpu")
+
+        mock_fallback.assert_called_once_with(ckpt)
+        assert result is mock_model
+
+
+class TestLoadViaLightningModule:
+    """Tests for the generic LightningModule reconstruction fallback."""
+
+    def _save_checkpoint(self, path, hyper_parameters):
+        import torch
+
+        torch.save({"hyper_parameters": hyper_parameters, "state_dict": {}}, path)
+
+    def test_finetuning_config_checkpoint_reconstructs(self, tmp_path):
+        ckpt = tmp_path / "finetune.ckpt"
+        self._save_checkpoint(ckpt, {"model_config": {}, "finetuning_config": {"adapter": {}}})
+        fake_model = MagicMock(spec=nn.Module)
+        fake_module = MagicMock()
+        fake_module.model = fake_model
+
+        with patch("enhancerdesigner.models.lightning_module.BaseLightningModule", return_value=fake_module):
+            result = _load_via_lightning_module(ckpt)
+
+        assert result is fake_model
+        fake_module.load_state_dict.assert_called_once_with({})
+
+    def test_missing_target_and_finetuning_config_raises(self, tmp_path):
+        ckpt = tmp_path / "broken.ckpt"
+        self._save_checkpoint(ckpt, {"model_config": {}, "finetuning_config": None})
+        with pytest.raises(ValueError, match="cannot reconstruct model"):
+            _load_via_lightning_module(ckpt)

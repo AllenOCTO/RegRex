@@ -279,15 +279,15 @@ for method_name, per_motif in results.items():
 # %% [markdown]
 # ## Loading a finetuned Enformer checkpoint
 #
-# Use `load_model_from_lightning_checkpoint` to load a checkpoint saved by
-# `BaseLightningModule` (the unified finetuning path).  No separate config
-# file is required — the checkpoint stores everything needed.
+# Use `load_model` to load a checkpoint saved by `BaseLightningModule` (the
+# unified finetuning path).  No separate config file is required — the
+# checkpoint stores everything needed.
 #
 # ```python
-# from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
-# finetuned = load_model_from_lightning_checkpoint(
+# from enhancerdesigner.models import load_model
+# finetuned = load_model(
 #     "/path/to/checkpoint.ckpt",
-#     map_location=DEVICE,
+#     device=DEVICE,
 # )
 # # Ready for saliency_map / integrated_gradients without further configuration.
 # ```

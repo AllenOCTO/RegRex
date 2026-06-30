@@ -35,8 +35,6 @@ from enhancerdesigner.evaluation.validated_enhancers import (
     supported_labels,
 )
 from enhancerdesigner.models import load_model
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.models.checkpoint_utils import load_model_from_lightning_checkpoint
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -215,9 +213,7 @@ def _run_stage1_evaluation(
         logger.info("  Metrics: %s", entry.metrics)
 
         # Load model
-        model = load_model_from_lightning_checkpoint(entry.model, map_location=str(device))
-        model = model.to(device)
-        model.eval()
+        model = load_model(entry.model, device=str(device))
 
         # Instantiate datamodule
         data_cfg = _resolve_data_config(entry.dataset, seed)
@@ -270,56 +266,6 @@ def _run_stage1_evaluation(
     results_df = pd.DataFrame(all_rows)
     logger.info("Evaluation complete: %d result rows", len(results_df))
     return results_df
-
-
-def _load_eval_model(model_ref: str, device: str | None) -> BaseModel:
-    """Load a model for evaluation from either the model zoo or a local checkpoint.
-
-    The ``model`` field of an eval manifest entry may be:
-
-    - A registered model-zoo name (e.g. ``"BG-human-enformer"``) — looked up
-      via :func:`enhancerdesigner.models.load_model`.
-    - A HuggingFace repo ID (contains ``/`` but no path separators that point
-      to a real local file) — also handled by :func:`load_model`.
-    - A local Lightning checkpoint path (``.ckpt``) — architecture is
-      auto-detected from ``hyper_parameters.model_config._target_`` and the
-      matching ``load_<arch>_from_lightning_checkpoint`` loader is used.
-
-    Args:
-        model_ref: Model-zoo name, HuggingFace repo ID, or local checkpoint path.
-        device: Device to map the loaded weights to.
-
-    Returns:
-        Loaded :class:`BaseModel` in eval mode.
-    """
-    candidate = Path(model_ref).expanduser()
-    if candidate.is_file():
-        from enhancerdesigner.hub.model_card import _get_architecture
-        from enhancerdesigner.models.model_zoo import _load_from_checkpoint
-
-        logger.info("Loading local checkpoint '%s'", candidate)
-        checkpoint = torch.load(candidate, map_location="cpu", weights_only=False)
-        architecture = _get_architecture(checkpoint.get("hyper_parameters", {}))
-        if architecture is None:
-            msg = (
-                f"Cannot determine architecture from checkpoint '{candidate}'. "
-                "hyper_parameters.model_config._target_ not found."
-            )
-            logger.error(msg)
-            raise ValueError(msg)
-        logger.info("Detected architecture: %s", architecture)
-        model = _load_from_checkpoint(architecture=architecture, checkpoint_path=candidate, device=device)
-        model.eval()
-        if device is not None:
-            model.to(device)
-        return model
-
-    if candidate.suffix == ".ckpt":
-        msg = f"Local checkpoint '{candidate}' does not exist."
-        logger.error(msg)
-        raise FileNotFoundError(msg)
-
-    return load_model(model_ref, device=device)
 
 
 def _resolve_shared_labels(scored_entries: list, entries: list[ValidatedEnhancerEntry]) -> set[str] | None:
@@ -378,7 +324,7 @@ def _run_validated_enhancer_evaluation(
     for entry in entries:
         logger.info("=" * 60)
         logger.info("Validated-enhancer evaluation: %s (model '%s')", entry.name, entry.model)
-        model = _load_eval_model(entry.model, device=device)
+        model = load_model(entry.model, device=device)
         table = load_table(entry.enhancer_table)
         validate_validated_enhancer_entry(entry=entry, model=model, table=table)
         scored_entries.append(score_validated_enhancer_entry(entry=entry, model=model, table=table))
