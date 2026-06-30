@@ -45,6 +45,22 @@ This will:
 
 For private repos, ensure `HF_TOKEN` is set or pass `hf_token=` explicitly.
 
+### From a local checkpoint or S3
+
+`load_model` also accepts a local `.ckpt` path or an `s3://` uri:
+
+```python
+model = load_model("/data/zoo/V1_human_DCNN_2048.ckpt")
+model = load_model("s3://my-bucket/checkpoints/best.ckpt")
+```
+
+By default the model is returned in eval mode. Pass `mode="train"` to continue
+training, and `device=` to place it (e.g. `load_model(name, device="cuda:0")`):
+
+```python
+model = load_model("BG-human-enformer", mode="train", device="cuda:0")
+```
+
 ## Pushing models
 
 ### Python API
