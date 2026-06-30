@@ -107,7 +107,6 @@ if __name__ == "__main__":
     logger.info("Device: %s", device)
 
     model = load_model(checkpoint_path, device=str(device))
-    model.to(device)
 
     model_bin_size = getattr(model, "bin_size", 128)
     model_output_bins = getattr(model, "output_bins", 896)

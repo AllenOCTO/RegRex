@@ -129,6 +129,28 @@ class TestLoadModelValidation:
         with pytest.raises(FileNotFoundError, match="does not exist"):
             load_model(str(missing), registry_path=sample_registry)
 
+    def test_invalid_mode_raises(self, sample_registry):
+        with pytest.raises(ValueError, match="Invalid mode"):
+            load_model("test-pretrained-model", mode="inference", registry_path=sample_registry)
+
+
+class TestLoadModelMode:
+    """Tests that load_model puts the model in the requested mode."""
+
+    @patch("enhancerdesigner.models.model_zoo._load_pretrained_weights")
+    def test_eval_mode_is_default(self, mock_pretrained, sample_registry):
+        model = nn.Linear(1, 1).train()
+        mock_pretrained.return_value = model
+        load_model("test-pretrained-model", registry_path=sample_registry)
+        assert not model.training
+
+    @patch("enhancerdesigner.models.model_zoo._load_pretrained_weights")
+    def test_train_mode_requested(self, mock_pretrained, sample_registry):
+        model = nn.Linear(1, 1).eval()
+        mock_pretrained.return_value = model
+        load_model("test-pretrained-model", mode="train", registry_path=sample_registry)
+        assert model.training
+
 
 class TestLoadModelPretrained:
     """Tests for the 'pretrained' source (native foundation weights)."""

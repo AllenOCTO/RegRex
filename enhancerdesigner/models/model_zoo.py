@@ -27,7 +27,7 @@ train/finetune entrypoints use a separate Hydra-based construction path
 
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
-from typing import cast
+from typing import Literal, cast
 
 import yaml
 
@@ -90,6 +90,7 @@ def load_model(
     name: str,
     *,
     device: str | None = None,
+    mode: Literal["eval", "train"] = "eval",
     cache_dir: str | Path | None = None,
     registry_path: Path | None = None,
     s3_kwargs: dict | None = None,
@@ -116,6 +117,10 @@ def load_model(
         HuggingFace repo ID (e.g. ``"AllenInstitute/BG-human-dilatedCNN"``).
     device
         Map checkpoint weights to this device (e.g. ``"cpu"``, ``"cuda:0"``).
+    mode
+        Mode the returned model is put in: ``"eval"`` (default) for
+        inference, or ``"train"`` when loading a model to continue training.
+        Explicit so callers don't silently get eval mode.
     cache_dir
         Local directory for caching downloaded checkpoints.
         Defaults to ``~/.cache/enhancerdesigner/model_zoo/``.
@@ -131,8 +136,13 @@ def load_model(
 
     Returns
     -------
-    BaseModel in eval mode, moved to *device* when given.
+    BaseModel in the requested *mode* (eval by default), moved to *device* when given.
     """
+    if mode not in ("eval", "train"):
+        msg = f"Invalid mode {mode!r}. Expected 'eval' or 'train'."
+        logger.error(msg)
+        raise ValueError(msg)
+
     registry = _load_registry(registry_path)
     cache = Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR
 
@@ -160,7 +170,7 @@ def load_model(
         logger.error(msg)
         raise ValueError(msg)
 
-    model.eval()
+    model.train(mode == "train")
     if device is not None:
         model.to(device)
     return model
