@@ -396,7 +396,7 @@ def _load_via_lightning_module(checkpoint_path: Path, device: str | None) -> Bas
     module.load_state_dict(checkpoint["state_dict"])
     model = module.model
     model.eval()
-    return cast(BaseModel, model)
+    return model
 
 
 def _download_from_s3(
