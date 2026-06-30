@@ -390,7 +390,7 @@ class TestRunEmbeddings:
                 },
                 "save_embeddings": False,
                 "seed": 0,
-                "plot": {"dpi": 72},
+                "plot": {"dpi": 300},
             }
         )
 

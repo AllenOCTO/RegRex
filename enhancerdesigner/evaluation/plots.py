@@ -504,7 +504,7 @@ def plot_prediction_heatmap(
     title: str,
     normalize: NormalizeMode = "none",
     cmap: str | None = None,
-    dpi: int = 200,
+    dpi: int = 300,
     max_xticklabels: int = 60,
 ) -> Path:
     """Render a cell-type x enhancer heatmap to ``output_path``.
