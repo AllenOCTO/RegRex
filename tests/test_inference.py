@@ -499,6 +499,36 @@ class TestRunEmbeddings:
         emb = run_embeddings(conv_model, seq_data, cfg, tmp_path)
         assert emb.shape[0] == 3
 
+    def test_embeddings_custom_filenames(self, conv_model, tmp_path: Path):
+        """Output filenames can be overridden via the embeddings config."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 5
+        meta = pd.DataFrame({"sequence": seqs, "label": ["a", "b", "c", "d", "e"]})
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": ["label"]},
+                "embeddings": {
+                    "layer": "conv",
+                    "batch_size": 2,
+                    "embeddings_filename": "run1_embeddings.pt",
+                    "metadata_filename": "run1_metadata.tsv",
+                    "umap": {"enabled": False, "n_neighbors": 5, "min_dist": 0.3, "color_by": []},
+                },
+                "save_embeddings": True,
+                "seed": 42,
+            }
+        )
+
+        run_embeddings(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "run1_embeddings.pt").exists()
+        assert (tmp_path / "run1_metadata.tsv").exists()
+        assert not (tmp_path / "embeddings.pt").exists()
+        assert not (tmp_path / "metadata_with_embeddings.tsv").exists()
+
 
 # ---------------------------------------------------------------------------
 # run_contributions

@@ -23,6 +23,11 @@ def run_embeddings(
 ) -> torch.Tensor:
     """Extract layer embeddings. Optionally run UMAP, t-SNE, and/or PCA and save plots.
 
+    Output filenames default to ``embeddings.pt``, ``metadata_with_embeddings.tsv``,
+    and ``{umap,tsne,pca}.png`` but can be overridden via the config:
+    ``embeddings.embeddings_filename``, ``embeddings.metadata_filename``, and
+    ``embeddings.{umap,tsne,pca}.filename``.
+
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
@@ -56,8 +61,9 @@ def run_embeddings(
     logger.info(f"Embedding matrix: {embeddings.shape}")
 
     if cfg.save_embeddings:
-        torch.save(embeddings, output_dir / "embeddings.pt")
-        logger.info(f"Saved embeddings to {output_dir / 'embeddings.pt'}")
+        embeddings_path = output_dir / emb_cfg.get("embeddings_filename", "embeddings.pt")
+        torch.save(embeddings, embeddings_path)
+        logger.info(f"Saved embeddings to {embeddings_path}")
 
     emb_np = embeddings.detach().cpu().numpy()
 
@@ -77,7 +83,15 @@ def run_embeddings(
 
         color_cols = [c for c in (emb_cfg.umap.color_by or []) if c in meta.columns]
         if color_cols:
-            _plot_scatter(meta, "UMAP1", "UMAP2", color_cols, output_dir, "umap.png", dpi=cfg.plot.dpi)
+            _plot_scatter(
+                meta,
+                "UMAP1",
+                "UMAP2",
+                color_cols,
+                output_dir,
+                emb_cfg.umap.get("filename", "umap.png"),
+                dpi=cfg.plot.dpi,
+            )
     elif emb_cfg.umap.enabled:
         logger.warning(f"Skipping UMAP: only {len(meta)} sequences but n_neighbors={emb_cfg.umap.n_neighbors}")
 
@@ -97,7 +111,15 @@ def run_embeddings(
 
         color_cols = [c for c in (tsne_cfg.color_by or []) if c in meta.columns]
         if color_cols:
-            _plot_scatter(meta, "tSNE1", "tSNE2", color_cols, output_dir, "tsne.png", dpi=cfg.plot.dpi)
+            _plot_scatter(
+                meta,
+                "tSNE1",
+                "tSNE2",
+                color_cols,
+                output_dir,
+                tsne_cfg.get("filename", "tsne.png"),
+                dpi=cfg.plot.dpi,
+            )
     elif tsne_cfg is not None and tsne_cfg.enabled:
         logger.warning(
             "Skipping t-SNE: only %d sequences but perplexity=%d (requires n_samples > perplexity)",
@@ -122,11 +144,19 @@ def run_embeddings(
 
         color_cols = [c for c in (pca_cfg.color_by or []) if c in meta.columns]
         if color_cols:
-            _plot_scatter(meta, "PC1", "PC2", color_cols, output_dir, "pca.png", dpi=cfg.plot.dpi)
+            _plot_scatter(
+                meta,
+                "PC1",
+                "PC2",
+                color_cols,
+                output_dir,
+                pca_cfg.get("filename", "pca.png"),
+                dpi=cfg.plot.dpi,
+            )
     elif pca_cfg is not None and pca_cfg.enabled:
         logger.warning("Skipping PCA: need >= 2 samples, got n_samples=%d", len(meta))
 
-    meta.to_csv(output_dir / "metadata_with_embeddings.tsv", sep="\t", index=False)
+    meta.to_csv(output_dir / emb_cfg.get("metadata_filename", "metadata_with_embeddings.tsv"), sep="\t", index=False)
     return embeddings
 
 
