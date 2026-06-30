@@ -1,7 +1,8 @@
 # Load Borzoi (or Borzoi-finetuned) from a local Lightning checkpoint (.ckpt file).
-# Uses the generic loader which auto-detects trained-from-scratch vs finetuned checkpoints.
-# Override checkpoint_path on the command line:
-#   model=borzoi_from_checkpoint model.checkpoint_path=/path/to/last.ckpt
-_target_: enhancerdesigner.models.checkpoint_utils.load_model_from_lightning_checkpoint
-checkpoint_path: ???  # Required: path to a .ckpt file
-map_location: null    # Optional: 'cpu', 'cuda', etc.
+# Uses the unified load_model entry point, which auto-detects trained-from-scratch
+# vs finetuned checkpoints.
+# Override the checkpoint path on the command line:
+#   model=borzoi_from_checkpoint model.name=/path/to/last.ckpt
+_target_: enhancerdesigner.models.load_model
+name: ???       # Required: path to a .ckpt file
+device: null    # Optional: 'cpu', 'cuda', etc.
