@@ -327,11 +327,15 @@ def _load_local_checkpoint(checkpoint_path: Path, *, device: str | None = None) 
         logger.error(msg)
         raise FileNotFoundError(msg)
 
-    checkpoint = torch.load(str(checkpoint_path), map_location=device, weights_only=False)
+    # Read on CPU: this load is only to detect the architecture from
+    # hyper_parameters. A checkpoint saved on CUDA would otherwise fail to load
+    # on a CPU-only host when device is None. The downstream loader handles
+    # weight placement, and load_model() moves the final model to device.
+    checkpoint = torch.load(str(checkpoint_path), map_location="cpu", weights_only=False)
     architecture = _get_architecture(checkpoint.get("hyper_parameters", {}))
     if architecture is None:
         logger.info("Architecture not declared in checkpoint; using generic LightningModule reconstruction")
-        return _load_via_lightning_module(checkpoint_path, device)
+        return _load_via_lightning_module(checkpoint_path)
 
     logger.info(f"Detected architecture: {architecture}")
     return _build_from_architecture(architecture, checkpoint_path, device)
@@ -362,10 +366,10 @@ def _build_from_architecture(
 
     # AlphaGenome (no dedicated loader) and any other architecture: reconstruct
     # generically from the Lightning module.
-    return _load_via_lightning_module(checkpoint_path, device)
+    return _load_via_lightning_module(checkpoint_path)
 
 
-def _load_via_lightning_module(checkpoint_path: Path, device: str | None) -> BaseModel:
+def _load_via_lightning_module(checkpoint_path: Path) -> BaseModel:
     """Generic fallback: rebuild a model from a Lightning checkpoint.
 
     Handles architectures without a dedicated ``load_<arch>_from_lightning_checkpoint``
@@ -383,7 +387,9 @@ def _load_via_lightning_module(checkpoint_path: Path, device: str | None) -> Bas
 
     from enhancerdesigner.models.lightning_module import BaseLightningModule
 
-    checkpoint = torch.load(str(checkpoint_path), map_location=device, weights_only=False)
+    # Reconstruct on CPU for robustness (a CUDA-saved checkpoint must load on a
+    # CPU-only host); load_model() moves the returned model to device.
+    checkpoint = torch.load(str(checkpoint_path), map_location="cpu", weights_only=False)
     hyper_parameters = checkpoint.get("hyper_parameters", {})
     model_config = hyper_parameters.get("model_config", {})
     has_finetuning_config = bool(hyper_parameters.get("finetuning_config"))

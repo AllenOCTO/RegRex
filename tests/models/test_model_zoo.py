@@ -309,7 +309,7 @@ class TestBuildFromArchitecture:
         mock_model = MagicMock(spec=nn.Module)
         mock_fallback.return_value = mock_model
         result = _build_from_architecture(architecture, Path("/fake.ckpt"), None)
-        mock_fallback.assert_called_once_with(Path("/fake.ckpt"), None)
+        mock_fallback.assert_called_once_with(Path("/fake.ckpt"))
         assert result is mock_model
 
 
@@ -451,7 +451,7 @@ class TestLoadLocalCheckpoint:
 
         result = _load_local_checkpoint(ckpt, device="cpu")
 
-        mock_fallback.assert_called_once_with(ckpt, "cpu")
+        mock_fallback.assert_called_once_with(ckpt)
         assert result is mock_model
 
 
@@ -471,7 +471,7 @@ class TestLoadViaLightningModule:
         fake_module.model = fake_model
 
         with patch("enhancerdesigner.models.lightning_module.BaseLightningModule", return_value=fake_module):
-            result = _load_via_lightning_module(ckpt, None)
+            result = _load_via_lightning_module(ckpt)
 
         assert result is fake_model
         fake_module.load_state_dict.assert_called_once_with({})
@@ -480,4 +480,4 @@ class TestLoadViaLightningModule:
         ckpt = tmp_path / "broken.ckpt"
         self._save_checkpoint(ckpt, {"model_config": {}, "finetuning_config": None})
         with pytest.raises(ValueError, match="cannot reconstruct model"):
-            _load_via_lightning_module(ckpt, None)
+            _load_via_lightning_module(ckpt)
