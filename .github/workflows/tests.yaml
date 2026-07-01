@@ -9,6 +9,8 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
     - uses: actions/checkout@v6
@@ -46,19 +48,30 @@ jobs:
 
         uv run pytest "${PYTEST_ARGS[@]}"
 
-    - name: Generate and commit badges
+    - name: Generate and publish badges
       if: github.ref == 'refs/heads/main' && github.event_name == 'push' && always()
       run: |
-        mkdir -p badges
-        uv run coverage-badge -o badges/coverage.svg -f
+        uv run coverage-badge -o coverage.svg -f
 
         if [ "${{ steps.tests.outcome }}" == "success" ]; then
-          curl -o badges/tests.svg "https://img.shields.io/badge/tests-passing-brightgreen"
+          curl -o tests.svg "https://img.shields.io/badge/tests-passing-darkgreen"
         else
-          curl -o badges/tests.svg "https://img.shields.io/badge/tests-failing-red"
+          curl -o tests.svg "https://img.shields.io/badge/tests-failing-red"
         fi
 
-        git config --local user.email "github-actions[bot]@users.noreply.github.com"
-        git config --local user.name "github-actions[bot]"
-        git add badges/
-        git diff --staged --quiet || git commit -m "Update badges [skip ci]" && git push
+        # Publish SVGs to a dedicated, unprotected `badges` branch via a clean
+        # temp clone so nothing touches the protected `main` checkout.
+        tmp=$(mktemp -d)
+        cp coverage.svg tests.svg "$tmp/"
+        cd "$tmp"
+        git init -q
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+        git config user.name "github-actions[bot]"
+        git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+        if git fetch --depth=1 origin badges:badges 2>/dev/null; then
+          git checkout -q badges
+        else
+          git checkout -q --orphan badges
+        fi
+        git add coverage.svg tests.svg
+        git diff --staged --quiet || { git commit -q -m "Update badges [skip ci]"; git push -q origin badges; }
