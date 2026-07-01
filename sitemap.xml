@@ -1,99 +1,115 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/api/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/api/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/api/data/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/api/data/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/api/generating/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/api/evaluation/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/api/interpretation/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/api/generating/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/api/models/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/api/interpretation/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/api/training/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/api/models/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/api/utils/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/api/training/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/contributing/development/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/api/utils/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/contributing/editing-docs/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/contributing/development/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/getting-started/installation/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/contributing/editing-docs/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/getting-started/quick-start/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/getting-started/installation/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/guides/finetuning/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/getting-started/quick-start/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/guides/generation/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/guides/evaluation/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/guides/huggingface-hub/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/guides/finetuning/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/guides/inference/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/guides/generation/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/guides/sequence-containers/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/guides/huggingface-hub/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/guides/training/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/guides/inference/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/guides/data-preparation/multi-species/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/guides/sequence-containers/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/guides/data-preparation/overview/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/guides/training/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/guides/data-preparation/single-species/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/guides/validated_enhancers/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/infrastructure/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/guides/data-preparation/multi-species/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/infrastructure/beaker/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/guides/data-preparation/overview/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
     <url>
-         <loc>https://AllenOCTO.github.io/enhancer-designer/infrastructure/code-ocean/</loc>
-         <lastmod>2026-06-26</lastmod>
+         <loc>https://AllenOCTO.github.io/RegRex/guides/data-preparation/single-species/</loc>
+         <lastmod>2026-07-01</lastmod>
+    </url>
+    <url>
+         <loc>https://AllenOCTO.github.io/RegRex/infrastructure/</loc>
+         <lastmod>2026-07-01</lastmod>
+    </url>
+    <url>
+         <loc>https://AllenOCTO.github.io/RegRex/infrastructure/beaker/</loc>
+         <lastmod>2026-07-01</lastmod>
+    </url>
+    <url>
+         <loc>https://AllenOCTO.github.io/RegRex/infrastructure/code-ocean/</loc>
+         <lastmod>2026-07-01</lastmod>
+    </url>
+    <url>
+         <loc>https://AllenOCTO.github.io/RegRex/infrastructure/docker/</loc>
+         <lastmod>2026-07-01</lastmod>
     </url>
 </urlset>
