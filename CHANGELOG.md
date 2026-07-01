@@ -2,7 +2,6 @@
 
 ## [0.3.0](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.2.0...regrex-bio-v0.3.0) (2026-07-01)
 
-
 ### ⚠ BREAKING CHANGES
 
 * Add Base and Sequence/GenomicData classes for simplified data handling for analysis/inference ([#118](https://github.com/AllenOCTO/RegRex/issues/118))
@@ -83,7 +82,6 @@
 * update CI workflow to cache Python environment and generate badges ([170aa88](https://github.com/AllenOCTO/RegRex/commit/170aa884c512a0e373e48f1a73e847da721a5b0f)), closes [#5](https://github.com/AllenOCTO/RegRex/issues/5)
 * Update dataset handling and add synthetic bigWig creation script ([88e2542](https://github.com/AllenOCTO/RegRex/commit/88e2542285f0331f7589ba880ecccbd0adb826ca))
 * update Dockerfile and dependencies for boto3 and type stubs ([c2df32d](https://github.com/AllenOCTO/RegRex/commit/c2df32d3e4d5bd60d02f2f90081cb0137220bb1d))
-
 
 ### Bug Fixes
 
@@ -195,7 +193,6 @@
 * updated trainer tests ([b27b373](https://github.com/AllenOCTO/RegRex/commit/b27b373eee9b96b9ae57e28ba62423a41c11780d))
 * w&b logging & add callbacks ([#9](https://github.com/AllenOCTO/RegRex/issues/9)) ([e7a89d5](https://github.com/AllenOCTO/RegRex/commit/e7a89d5294f583f9d325d17f88508414204762dc))
 
-
 ### Documentation
 
 * add docstring for max_grad_norm ([76b55da](https://github.com/AllenOCTO/RegRex/commit/76b55da86d4ffc49065ded7186a5707a35185869))
@@ -212,7 +209,6 @@
 * update README for clarity and consistency & update experiments and defaults ([4ed4415](https://github.com/AllenOCTO/RegRex/commit/4ed4415898e95aff8c837afdc088498eef565672))
 * update README with installation instructions and usage details ([6170781](https://github.com/AllenOCTO/RegRex/commit/617078135dfc8146bc394d54965f588dba71f1d1))
 * updated README ([928c42d](https://github.com/AllenOCTO/RegRex/commit/928c42dfe7a51a400dc0a781bcafc6bbb9a67d89))
-
 
 ### Code Refactoring
 
@@ -245,7 +241,6 @@
 * restructured training with passing (sic!) tests ([c8b92fb](https://github.com/AllenOCTO/RegRex/commit/c8b92fb53645eb49126af275ffb5207d24e26482))
 * shut down mypy errors ([95d267f](https://github.com/AllenOCTO/RegRex/commit/95d267fdb68d2da119dc520150f39bbb5c012761))
 
-
 ### Tests
 
 * add passing callback tests ([599a07d](https://github.com/AllenOCTO/RegRex/commit/599a07d24256c52d1ae19d8f3a796b8fb754a9cc))
@@ -256,13 +251,11 @@
 * test badges generation ([3fdb7f8](https://github.com/AllenOCTO/RegRex/commit/3fdb7f840d967170653ebb01c1673bdec0a6b1ca))
 * train model before merging ([96e3a66](https://github.com/AllenOCTO/RegRex/commit/96e3a66bbe460297f39b7cf2623700387932ad6f))
 
-
 ### CI/CD
 
 * add GitHub Action to label PRs based on size ([#214](https://github.com/AllenOCTO/RegRex/issues/214)) ([444bb46](https://github.com/AllenOCTO/RegRex/commit/444bb4664c92a09e289ae2feac6e97bbc1b4ac21))
 * add workflow to close issues on merge to dev ([#205](https://github.com/AllenOCTO/RegRex/issues/205)) ([930e689](https://github.com/AllenOCTO/RegRex/commit/930e689d809b38a5cfc81e1e99f52eeb0d10533d))
 * added caching to github actions ([741d637](https://github.com/AllenOCTO/RegRex/commit/741d6376d85ce6a9d889773cc0f96cf337a59e40))
-
 
 ### Miscellaneous
 
