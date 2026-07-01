@@ -1,4 +1,4 @@
-"""Port a CRESTED Keras model to an RegRex PyTorch Lightning checkpoint.
+"""Port a CRESTED Keras model to a RegRex PyTorch Lightning checkpoint.
 
 Both the architecture *and* its hyperparameters (filter counts, kernel sizes,
 layer counts, BatchNorm eps/momentum, dropout rate) are *derived by introspecting
@@ -40,7 +40,7 @@ DEFAULT_DROPOUT = 0.1  # CRESTED zoo default; used when no Dropout layer is pres
 # ---------------------------------------------------------------------------
 @dataclass
 class PortedModel:
-    """An RegRex model built and populated from a Keras model."""
+    """A RegRex model built and populated from a Keras model."""
 
     model: BaseModel
     model_config: dict[str, Any]
