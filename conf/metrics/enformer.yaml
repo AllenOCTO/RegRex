@@ -4,10 +4,10 @@
 # val_metrics: full epoch-level metrics.
 
 train_metrics:
-  - _target_: enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget
+  - _target_: regrex.training.metrics.PearsonCorrPerSequencePerTarget
 
 val_metrics:
-  - _target_: enhancerdesigner.training.metrics.MaskedMeanAbsoluteError
-  - _target_: enhancerdesigner.training.metrics.MaskedMeanSquaredError
-  - _target_: enhancerdesigner.training.metrics.MaskedCosineSimilarity
-  - _target_: enhancerdesigner.training.metrics.PearsonCorrPerSamplePerTarget
+  - _target_: regrex.training.metrics.MaskedMeanAbsoluteError
+  - _target_: regrex.training.metrics.MaskedMeanSquaredError
+  - _target_: regrex.training.metrics.MaskedCosineSimilarity
+  - _target_: regrex.training.metrics.PearsonCorrPerSequencePerTarget

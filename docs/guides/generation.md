@@ -2,7 +2,7 @@
 
 !!! tip "TL;DR"
     ```bash
-    uv run python enhancerdesigner/generate.py \
+    uv run python regrex/generate.py \
         generator=ledidi_example \
         model=enformer_pretrained \
         loss@generator.ledidi_params.output_loss=poisson \
@@ -29,7 +29,7 @@ Sequence Provider → Padding → Oracle (Model) → Ledidi Optimization → Des
 Design a 256 bp sequence that maximizes DNASE in HepG2 and minimizes it in HCT116:
 
 ```bash
-uv run python enhancerdesigner/generate.py \
+uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.ledidi_params.output_loss=poisson \
@@ -43,7 +43,7 @@ uv run python enhancerdesigner/generate.py \
 Use top-level `model=...` and any generator config without embedded `models`.
 
 ```bash
-uv run python enhancerdesigner/generate.py \
+uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.ledidi_params.output_loss=poisson \
@@ -56,7 +56,7 @@ Multi-model generation uses multiple oracle models simultaneously. An included e
 uses two DilatedCNN models (human and macaque Basal Ganglia) from HuggingFace Hub:
 
 ```bash
-uv run python enhancerdesigner/generate.py \
+uv run python regrex/generate.py \
     generator=ledidi_multi_model_example \
     loss@generator.ledidi_params.input_loss=l1 \
     loss@generator.ledidi_params.output_loss=poisson \
@@ -71,7 +71,7 @@ To create your own multi-model config, define a `models` list and a matching `ta
 directly from architecture-specific classes. For custom configs, use `hydra.searchpath`:
 
 ```bash
-uv run python enhancerdesigner/generate.py \
+uv run python regrex/generate.py \
     hydra.searchpath=[file:///path/to/my/configs] \
     generator=my_multi_model_generator \
     loss@generator.ledidi_params.output_loss=mse \
@@ -85,7 +85,7 @@ For single-model configs, see `conf/generator/ledidi_example.yaml`.
 The example config (`conf/generator/ledidi_example.yaml`) targets two DNASE tracks. You can design for any of Enformer's 5,313 human output tracks:
 
 ```bash
-uv run python enhancerdesigner/generate.py \
+uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.ledidi_params.output_loss=poisson \
@@ -127,12 +127,12 @@ Control the starting sequence with the `data` config group:
 | `data=generate/fasta` | Load from a FASTA file |
 | `data=generate/region`| Extract from reference genome + BED coordinates |
 
-Sequence providers are defined in `enhancerdesigner.data.sequences`. See the [Data API reference](../api/data.md) for details.
+Sequence providers are defined in `regrex.data.sequences`. See the [Data API reference](../api/data.md) for details.
 
 ### Sequence from a fasta file
 
 ```bash
-uv run python enhancerdesigner/generate.py \
+uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     data=generate/fasta \
@@ -147,7 +147,7 @@ uv run python enhancerdesigner/generate.py \
 ### From a training checkpoint
 
 ```bash
-uv run python enhancerdesigner/generate.py \
+uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_from_checkpoint \
     model.checkpoint_path=/path/to/checkpoint.ckpt \
@@ -158,7 +158,7 @@ uv run python enhancerdesigner/generate.py \
 ### Pretrained Enformer (default)
 
 ```bash
-uv run python enhancerdesigner/generate.py \
+uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.ledidi_params.output_loss=poisson \
@@ -178,7 +178,7 @@ Results are saved to `hydraruns/<name>/generated_sequences/`:
 Use `parse_design_fasta` to load designed sequences into a DataFrame for analysis:
 
 ```python
-from enhancerdesigner.utils.generation_output_utils import parse_design_fasta
+from regrex.utils.generation_output_utils import parse_design_fasta
 
 df = parse_design_fasta("hydraruns/my_design/generated_sequences/sequences.fasta")
 df[["design_id", "edits", "designed_sequence"]].head()
@@ -208,4 +208,4 @@ The generation pipeline uses these components:
 - **`LedidiWithCallback`** — extends Ledidi with callback support and configurable early stopping
 - **`LoggingWrapper`** — optional wrapper for real-time W&B logging during optimization
 
-All are defined in `enhancerdesigner.generating.generator`.
+All are defined in `regrex.generating.generator`.

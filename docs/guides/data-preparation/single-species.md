@@ -218,7 +218,7 @@ species:
 Run the preprocessing script with your configuration:
 
 ```bash
-uv run python -m enhancerdesigner.data.zarr_build preprocess=single_species
+uv run python -m regrex.data.zarr_build preprocess=single_species
 ```
 
 This will:
@@ -257,7 +257,7 @@ Use the data module to load batches during training:
 ```python
 from omegaconf import OmegaConf
 import hydra
-from enhancerdesigner.utils import setup_logger
+from regrex.utils import setup_logger
 
 # Setup
 logger = setup_logger("data_loader")
@@ -311,7 +311,7 @@ docker run --rm -v /data/:/data \
   > tests/fixtures/toy_dataset/chr20-22_subset.fa
 
 # Build toy dataset
-uv run python -m enhancerdesigner.data.zarr_build preprocess=toy_single_species
+uv run python -m regrex.data.zarr_build preprocess=toy_single_species
 ```
 
 See `tests/fixtures/toy_dataset/` for the complete example.

@@ -1,5 +1,5 @@
 # Create a fresh AlphaGenome model (not pretrained)
-_target_: enhancerdesigner.models.alphagenome.create_alphagenome
+_target_: regrex.models.alphagenome.create_alphagenome
 
 # target_names / species_list: null means injected at runtime from the data module.
 target_names: null

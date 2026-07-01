@@ -8,7 +8,7 @@
 # for private repos — see docs/getting-started/installation.md.
 #
 # Usage:
-#   uv run python enhancerdesigner/generate.py \
+#   uv run python regrex/generate.py \
 #       generator=ledidi_multi_model_example \
 #       loss@generator.ledidi_params.input_loss=l1 \
 #       loss@generator.ledidi_params.output_loss=poisson
@@ -16,11 +16,11 @@
 # Note: top-level model= is ignored in multi-model mode. Models are defined
 # below under `models:`.
 
-_target_: enhancerdesigner.generating.generator.LedidiGenerator
+_target_: regrex.generating.generator.LedidiGenerator
 models:
-  - _target_: enhancerdesigner.models.model_zoo.load_model
+  - _target_: regrex.models.model_zoo.load_model
     name: "AllenInstitute/BG-human-dilatedCNN"
-  - _target_: enhancerdesigner.models.model_zoo.load_model
+  - _target_: regrex.models.model_zoo.load_model
     name: "AllenInstitute/BG-macaque-dilatedCNN"
 
 target_configs:

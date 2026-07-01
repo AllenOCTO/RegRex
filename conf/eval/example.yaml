@@ -1,0 +1,23 @@
+# Example evaluation manifest — uses the toy dataset for CI/testing.
+# NOTE: eval manifests are not Hydra-instantiated; see docs/guides/evaluation.md
+# `manifest` holds optional shared fields plus an `entries` list. Each entry
+# names a `model` (checkpoint path) + `dataset` + `splits` + `metrics`, and an
+# optional `name` label (defaults to `model`).
+#
+# To run:
+#   uv run python regrex/evaluate.py eval=example
+#
+# For real evaluations, create a new YAML under conf/eval/ with actual
+# checkpoint paths and datasets.
+
+manifest:
+  entries:
+    - name: toy_model
+      model: ${oc.env:EVAL_CHECKPOINT,checkpoints/toy_model.ckpt}
+      dataset: single_species_toy
+      splits: [test]
+      metrics:
+        - pearson_per_target
+        - mae
+        - mse
+        - cosine

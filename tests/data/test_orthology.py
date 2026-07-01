@@ -1,5 +1,5 @@
 """
-Tests for enhancerdesigner.data.orthology module.
+Tests for regrex.data.orthology module.
 """
 
 import networkx as nx
@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from enhancerdesigner.data.orthology import (
+from regrex.data.orthology import (
     build_orthology_index,
     create_component_splits,
     get_split_indices,

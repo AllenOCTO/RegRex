@@ -1,8 +1,8 @@
-site_name: Enhancer Designer
-site_description: Framework for designing cell-type specific enhancers using deep learning
-site_url: https://AllenOCTO.github.io/enhancer-designer/
-repo_url: https://github.com/AllenOCTO/enhancer-designer
-repo_name: AllenOCTO/enhancer-designer
+site_name: RegRex
+site_description: Decoding the regex of regulatory DNA - train and evaluate sequence-to-function models, interpret their predictions, design synthetic cell-type-specific enhancers, and predict non-coding variant effects
+site_url: https://AllenOCTO.github.io/RegRex/
+repo_url: https://github.com/AllenOCTO/RegRex
+repo_name: AllenOCTO/RegRex
 edit_uri: edit/main/docs/
 
 theme:
@@ -56,7 +56,7 @@ plugins:
             heading_level: 2
   - git-committers:
       enabled: !ENV [ENABLE_GIT_COMMITTERS, true]
-      repository: AllenOCTO/enhancer-designer
+      repository: AllenOCTO/RegRex
       branch: main
       token: !ENV MKDOCS_GIT_COMMITTERS_APIKEY
   - git-revision-date-localized:
@@ -107,6 +107,8 @@ nav:
       - Training: guides/training.md
       - Finetuning: guides/finetuning.md
       - Inference: guides/inference.md
+      - Evaluation: guides/evaluation.md
+      - Validated Enhancers: guides/validated_enhancers.md
       - Generation: guides/generation.md
       - HuggingFace Hub: guides/huggingface-hub.md
       - Sequence Containers: guides/sequence-containers.md
@@ -116,6 +118,7 @@ nav:
           - Multi-Species: guides/data-preparation/multi-species.md
   - Infrastructure:
       - infrastructure/index.md
+      - Docker: infrastructure/docker.md
       - Beaker: infrastructure/beaker.md
       - CodeOcean: infrastructure/code-ocean.md
   - Contributing:
@@ -126,6 +129,7 @@ nav:
       - Data: api/data.md
       - Models: api/models.md
       - Training: api/training.md
+      - Evaluation: api/evaluation.md
       - Generating: api/generating.md
       - Interpretation: api/interpretation.md
       - Utils: api/utils.md
@@ -133,7 +137,7 @@ nav:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/AllenOCTO/enhancer-designer
+      link: https://github.com/AllenOCTO/RegRex
   version:
     provider: mike
 

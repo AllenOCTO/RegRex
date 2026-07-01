@@ -1,4 +1,4 @@
-# Project context: Enhancer Designer
+# Project context: RegRex
 
 ## What this is
 
@@ -9,7 +9,7 @@ Scientific goals include:
 * Documenting cis-regulatory elements specific to different cell types and conditions
 * Designing synthetic enhancers that have cell type specific activity
 * General framework for interpreting s2f models, focusing on sequence features that drive predictions
-* Multiple model architectures: CNNs, transformer-based models (Enformer, Borzoi, etc.), and generative models (Ledidi, Diffusion, etc.)
+* Multiple model architectures: CNNs (DilatedCNN), transformer-based models (Enformer, Borzoi, AlphaGenome), and generative models (Ledidi, Diffusion, etc.)
 
 ## Key technical goals
 
@@ -29,12 +29,12 @@ Scientific goals include:
 * MkDocs (Material theme) for documentation
 * pre-commit for CI hooks (ruff, trailing whitespace, YAML, markdown, nb-clean)
 
-Key ML dependencies: `enformer-pytorch`, `borzoi-pytorch`, `ledidi`, `tangermeme`, `alphagenome`, `tfmindi`
+Key ML dependencies: `enformer-pytorch`, `borzoi-pytorch`, `alphagenome-pytorch`, `ledidi`, `tangermeme`, `alphagenome`, `tfmindi`
 
 ## Directory structure
 
 ```text
-enhancerdesigner/
+regrex/
   models/           # Model architectures (Enformer, Borzoi, DilatedCNN) and Lightning wrappers
     base.py         # BaseModel ABC: defines forward(), forward_onehot(), predict_on_design()
     model_zoo.py    # Registry/factory for loading pretrained models by name
@@ -42,6 +42,7 @@ enhancerdesigner/
   training/         # Callbacks, schedulers, metrics, batch utilities
   interpretation/   # Feature attribution methods, in silico mutagenesis, etc.
   generating/       # Sequence generation and optimization code (Ledidi, etc.)
+  evaluation/       # Model benchmarking: manifest-driven eval, metrics, predictors, reporting
   losses/           # Loss functions (Poisson, etc.)
   hub/              # Model hub integration (HuggingFace, model cards)
   utils/            # Logger, sequence encoding, versioning, visualization
@@ -56,7 +57,12 @@ conf/               # Experiment configs (YAML, Hydra-structured)
   trainer/          # Trainer configs
   callbacks/        # Callback configs
   generator/        # Generation configs (Ledidi parameters)
-tests/              # Mirrors enhancerdesigner/ structure; pytest with fixtures
+  eval/             # Evaluation configs (manifests, metric selection)
+  metrics/          # Metric-set configs (per-model metric definitions)
+  preprocess/       # Data preprocessing configs
+  logger/           # Logger configs (W&B, etc.)
+  hydra/            # Hydra runtime configs (run/sweep output dirs)
+tests/              # Mirrors regrex/ structure; pytest with fixtures
 scripts/            # Utility scripts (zarr config generation, checkpoint inspection, etc.)
 data/               # Helper target files, enformer target metadata
 docs/               # MkDocs documentation site
@@ -72,11 +78,11 @@ tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 * Encoding: A=0, C=1, G=2, T=3, N=4, padding=-1.
 * One-hot encoding is applied on the fly via `indices_to_onehot()`.
 * One-hot N = `[0, 0, 0, 0]`, one-hot padding = `[0.25, 0.25, 0.25, 0.25]`.
-* Always import constants from `enhancerdesigner.utils.sequence_encoding` — never hardcode these values.
+* Always import constants from `regrex.utils.sequence_encoding` — never hardcode these values.
 
 ### Model interface
 
-* All models implement `enhancerdesigner.models.base.BaseModel`.
+* All models implement `regrex.models.base.BaseModel`.
 * Two forward paths: `forward(x)` for integer input (training), `forward_onehot(x)` for differentiable one-hot input (design/optimization).
 * Output shape is always `(B, output_bins, num_tracks)`.
 * Required properties: `target_names`, `input_length`, `bin_size`, `output_bins`.
@@ -89,7 +95,7 @@ tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 
 ### Logging and tracking
 
-* Use the project logger (`from enhancerdesigner.utils.logger import setup_logger; logger = setup_logger(__name__)`), never `print`.
+* Use the project logger (`from regrex.utils.logger import setup_logger; logger = setup_logger(__name__)`), never `print`.
 * Before raising exceptions, call `logger.error(msg)` — this produces readable log output with the location of the error.
 * W&B metric keys use double underscores to separate groups: `train__loss`, `eval__corr__{track_name}`.
 
@@ -115,6 +121,7 @@ tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 * Lint rules: E, W, F, I (isort), B (bugbear), C4 (comprehensions), UP (pyupgrade).
 * `snake_case` for functions/variables, `PascalCase` for classes, `UPPER_SNAKE_CASE` for constants.
 * Type hints on public functions and non-trivial internal logic.
+* Default to pre-defined functions instead of hand-rolling code. For example, scipy implements pearson and spearman correlation, we don't need to reinvent the wheel.
 * **Function interfaces**: Pass what the function needs, not more. Don't pass a full config *and* values extracted from it — pick one. Prefer explicit parameters for testability; accept a config sub-object only when the function genuinely configures many things.
 
 ## Gotchas
@@ -147,19 +154,46 @@ uv run ruff check .                        # lint only
 uv run ruff format .                       # format only
 
 # Training and inference
-uv run python enhancerdesigner/train.py    # defaults to conf/config_train.yaml
-uv run python enhancerdesigner/generate.py # defaults to conf/config_generate.yaml
-uv run python enhancerdesigner/finetune.py # defaults to conf/config_finetune.yaml
-uv run python enhancerdesigner/inference.py # defaults to conf/config_inference.yaml
+uv run python regrex/train.py    # defaults to conf/config_train.yaml
+uv run python regrex/train.py --config-name config_finetune  # fine-tune (also config_finetune_borzoi, _alphagenome, _dilated_cnn)
+uv run python regrex/evaluate.py # benchmarking; defaults to conf/config_evaluate.yaml
+uv run python regrex/inference.py # embeddings/predictions; defaults to conf/config_inference.yaml
+uv run python regrex/generate.py # sequence generation (Ledidi); defaults to conf/config_generate.yaml
 
 # Hydra overrides:
-#   uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5
+#   uv run python regrex/train.py data=single_species_toy trainer.max_epochs=5
 
 # Documentation
 uv sync --group docs
 ENABLE_GIT_COMMITTERS=false uv run mkdocs build   # build docs locally
 ENABLE_GIT_COMMITTERS=false uv run mkdocs serve   # serve docs locally
 ```
+
+## Scope and design
+
+* **Assess scope before non-trivial work.** Name what the change touches. If it spans unrelated concerns — data *and* loss *and* model — split it: these layers are reviewed independently and usually belong in separate PRs.
+* **Design before build for large or cross-cutting changes.** For new interfaces, architecture changes, or anything touching many modules, write a short design note (problem, proposed approach, alternatives) and get alignment *before* implementing. Flag it `needs-design` and open an issue or draft PR to discuss — see [CONTRIBUTING.md](CONTRIBUTING.md).
+* **Right-size PRs.** Prefer small, focused, independently-reviewable changes. State the scope up front in the PR description and flag anything deferred. If you spot adjacent work, open an issue — do not fold it in.
+
+## Reuse over reinvention
+
+* **Search before writing.** Look for an existing model, loss, metric, data util, or helper that already does the job; extend or parameterize it instead of reimplementing.
+* **Wire into existing structure.** New code connects to established patterns — `BaseModel`, the model registry (`model_zoo.yaml`), Hydra config composition, the project logger. Leave behind no disconnected duplicates or one-off fragments.
+* **Config variant, not new class.** If a variant differs only in configuration, add a config preset — do not add a new class (e.g. CRESTED-style models are `DilatedCNN` presets, not a separate model).
+* **Prefer vetted library implementations** over hand-rolled versions for standard tasks (metrics, validation, config parsing). Add a dependency only when it earns its place; state why in one line.
+
+## Review checklist
+
+Apply to your own diff before requesting review, and when reviewing others' (human, Copilot, or agent):
+
+* **Quality** — follows the conventions in this file; clear, tested, no leftover debug code.
+* **Duplication** — does this reimplement an existing model, loss, metric, or helper? Reuse or extend instead.
+* **Disjointedness** — is the new code wired into existing structure, or bolted on as an isolated fragment?
+* **Scope** — appropriately sized, or should it be split? Are deferred items flagged?
+
+These checks are the PR checklist in [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md) — fill it out, request a Copilot review, and disclose any AI/agent tools used. They are also enforced in automated review via [.github/instructions/code-review.instructions.md](.github/instructions/code-review.instructions.md) (the itemized code-review checks) and condensed in [.github/copilot-instructions.md](.github/copilot-instructions.md).
+
+> Keep these four surfaces aligned when the guidance changes: this file, the PR template, `code-review.instructions.md`, and `copilot-instructions.md`. They need not be identical — Copilot's PR review reads only the first ~4k characters of `copilot-instructions.md`.
 
 ## Behavioral guidelines for agents
 
@@ -176,6 +210,7 @@ ENABLE_GIT_COMMITTERS=false uv run mkdocs serve   # serve docs locally
 * **Small changes.** Prefer small, focused modifications. Do not refactor code unrelated to the task at hand.
 * **Respect existing patterns.** Follow the conventions already present in the codebase rather than introducing new ones.
 * **Conventional Commits.** Format: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`. Subject under 72 chars, informative but not an essay. Add body only when the *why* isn't obvious from the diff.
+* **Disclose agent assistance.** When opening or updating a PR, note in the description which AI/agent tools were used (the PR template has a slot) so reviewers can calibrate scrutiny, and complete the scope/reuse/review checklist.
 
 ## Documentation policy
 

@@ -1,0 +1,42 @@
+# Keep the build context small and never copy a host virtualenv into the image
+# (it would clobber the env built by `uv sync`).
+.git
+.gitignore
+.venv
+venv/
+env/
+
+# Python caches / build artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+
+# Test / coverage / lint caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local run outputs (not part of the package)
+hydraruns/
+outputs/
+wandb/
+generated_sequences/
+scratch/
+badges/
+
+# Built docs
+site/
+
+# Editor / OS cruft
+.vscode/
+.DS_Store
+
+# Secrets
+.env
+dotenv

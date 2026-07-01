@@ -5,11 +5,12 @@ test batch_utils.py functions.
 import pytest
 import torch
 
-from enhancerdesigner.training.batch_utils import (
+from regrex.training.batch_utils import (
     center_crop_target,
     process_multi_batch,
     process_multi_batch_cross_species,
     process_single_batch,
+    select_valid_bins,
 )
 
 
@@ -587,7 +588,7 @@ class TestProcessFinetuneBatch:
 
     def test_process_finetune_batch_basic(self, finetune_model, finetune_loss, finetune_batch, device):
         """Test basic process_finetune_batch functionality."""
-        from enhancerdesigner.training.batch_utils import process_finetune_batch
+        from regrex.training.batch_utils import process_finetune_batch
 
         loss, output, target, mask = process_finetune_batch(finetune_batch, finetune_model, finetune_loss, device)
 
@@ -610,7 +611,7 @@ class TestProcessFinetuneBatch:
 
     def test_process_finetune_batch_with_padding(self, finetune_model, finetune_loss, device):
         """Test process_finetune_batch with sequence padding."""
-        from enhancerdesigner.training.batch_utils import process_finetune_batch
+        from regrex.training.batch_utils import process_finetune_batch
 
         # Create batch with padding (-1 values)
         B = 2
@@ -633,7 +634,7 @@ class TestProcessFinetuneBatch:
 
     def test_process_finetune_batch_one_hot_conversion(self, finetune_model, finetune_loss, finetune_batch, device):
         """Test that integer sequences are properly converted to one-hot."""
-        from enhancerdesigner.training.batch_utils import process_finetune_batch
+        from regrex.training.batch_utils import process_finetune_batch
 
         # Ensure we have valid integer-encoded sequences
         finetune_batch["seq"] = torch.randint(0, 4, (2, 196608))
@@ -646,7 +647,7 @@ class TestProcessFinetuneBatch:
 
     def test_process_finetune_batch_large_target(self, finetune_model, finetune_loss, device):
         """Test process_finetune_batch with target larger than output."""
-        from enhancerdesigner.training.batch_utils import process_finetune_batch
+        from regrex.training.batch_utils import process_finetune_batch
 
         B = 2
         batch = {
@@ -663,7 +664,7 @@ class TestProcessFinetuneBatch:
 
     def test_process_finetune_batch_values_above_4(self, finetune_model, finetune_loss, device):
         """Test handling of sequence values > 4 (should be replaced with -1)."""
-        from enhancerdesigner.training.batch_utils import process_finetune_batch
+        from regrex.training.batch_utils import process_finetune_batch
 
         B = 2
         batch = {
@@ -680,7 +681,7 @@ class TestProcessFinetuneBatch:
 
     def test_process_finetune_batch_all_valid_seq(self, finetune_model, finetune_loss, device):
         """Test with all valid sequence positions (no padding)."""
-        from enhancerdesigner.training.batch_utils import process_finetune_batch
+        from regrex.training.batch_utils import process_finetune_batch
 
         B = 2
         batch = {
@@ -696,7 +697,7 @@ class TestProcessFinetuneBatch:
 
     def test_process_finetune_batch_different_num_tracks(self, finetune_loss, device):
         """Test process_finetune_batch with different number of output tracks."""
-        from enhancerdesigner.training.batch_utils import process_finetune_batch
+        from regrex.training.batch_utils import process_finetune_batch
 
         # Create model with 5 tracks instead of 3
         model = MockHeadAdapterWrapper(num_tracks=5)
@@ -720,7 +721,7 @@ class TestCreateBinMask:
 
     def test_exact_division_uses_reshape(self):
         """Test that exact division (L % n_bins == 0) uses efficient reshape."""
-        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+        from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # 524288 / 16384 = 32 (exact division)
         seq = torch.randint(0, 4, (2, 524288))
@@ -737,7 +738,7 @@ class TestCreateBinMask:
 
     def test_exact_division_with_padding(self):
         """Test reshape path with actual padding (-1 values)."""
-        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+        from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # Create sequence with padding at the end
         seq = torch.randint(0, 4, (2, 1024))
@@ -757,7 +758,7 @@ class TestCreateBinMask:
 
     def test_non_exact_division_uses_adaptive_pooling(self):
         """Test that non-exact division falls back to adaptive pooling."""
-        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+        from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # 196608 / 896 = 219.5 (non-exact)
         seq = torch.randint(0, 4, (2, 196608))
@@ -776,7 +777,7 @@ class TestCreateBinMask:
         """Test that reshape and adaptive pooling produce same results for exact division."""
         import torch.nn.functional as F
 
-        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+        from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # Create test sequence
         seq = torch.randint(0, 4, (3, 2048))
@@ -799,7 +800,7 @@ class TestCreateBinMask:
 
     def test_large_pooling_ratio(self):
         """Test very large pooling ratios that could cause CUDA errors with adaptive pooling."""
-        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+        from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # 524288 / 16384 = 32x reduction
         seq = torch.randint(0, 4, (4, 524288))
@@ -815,7 +816,7 @@ class TestCreateBinMask:
 
     def test_partial_bin_masking(self):
         """Test that bins with partial padding are masked conservatively."""
-        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+        from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # Create sequence where padding doesn't align with bin boundaries
         seq = torch.randint(0, 4, (1, 1024))
@@ -836,7 +837,7 @@ class TestCreateBinMask:
 
     def test_base_pair_resolution(self):
         """Test base-pair resolution models (bin_size=1, L==n_bins)."""
-        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+        from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         seq = torch.randint(0, 4, (2, 1000))
         seq[:, 800:] = -1  # Last 200 bp are padding
@@ -853,7 +854,7 @@ class TestCreateBinMask:
 
     def test_cuda_compatibility(self):
         """Test that masking works on CUDA if available."""
-        from enhancerdesigner.training.batch_utils import create_bin_mask_from_sequence
+        from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         if not torch.cuda.is_available():
             pytest.skip("CUDA not available")
@@ -867,3 +868,59 @@ class TestCreateBinMask:
 
         assert mask.device.type == "cuda"
         assert mask.shape == (2, 16384, 41)
+
+
+class TestSelectValidBins:
+    """select_valid_bins preserves the track axis for profile losses."""
+
+    def test_preserves_track_axis(self):
+        output = torch.randn(2, 3, 5)  # [B, L, C]
+        target = torch.randn(2, 3, 5)
+        mask = torch.ones(2, 3, 5, dtype=torch.bool)
+        mask[0, 1, :] = False  # drop one whole bin
+        out_v, tgt_v = select_valid_bins(output, target, mask)
+        assert out_v.shape == (5, 5)  # 6 bins - 1 dropped = 5, C kept
+        assert tgt_v.shape == (5, 5)
+
+    def test_elementwise_loss_matches_flattened(self):
+        """For element-wise losses, bin-selection == old flatten (uniform mask)."""
+        torch.manual_seed(0)
+        output = torch.rand(4, 1, 8) + 0.1
+        target = torch.rand(4, 1, 8) + 0.1
+        mask = torch.ones(4, 1, 8, dtype=torch.bool)
+        loss_fn = torch.nn.PoissonNLLLoss(log_input=False, full=False, reduction="mean")
+        out_v, tgt_v = select_valid_bins(output, target, mask)
+        new = loss_fn(out_v, tgt_v)
+        old = loss_fn(output[mask], target[mask])  # legacy flattened form
+        torch.testing.assert_close(new, old)
+
+    def test_cosine_loss_sees_celltype_axis(self):
+        """CosineMSELogLoss on selected bins == manual call on [N, C]; not degenerate."""
+        from regrex.losses import CosineMSELogLoss
+
+        torch.manual_seed(1)
+        output = torch.rand(4, 1, 6) + 0.1
+        target = torch.rand(4, 1, 6) + 0.1
+        mask = torch.ones(4, 1, 6, dtype=torch.bool)
+        loss_fn = CosineMSELogLoss()
+
+        out_v, tgt_v = select_valid_bins(output, target, mask)  # [4, 6]
+        via_helper = loss_fn(out_v, tgt_v)
+        manual = loss_fn(output.squeeze(1), target.squeeze(1))  # [4, 6]
+        torch.testing.assert_close(via_helper, manual)
+
+        # Flattening (the old path) collapses C -> a different, degenerate value.
+        flattened = loss_fn(output[mask], target[mask])  # 1-D, single cosine
+        assert not torch.allclose(via_helper, flattened)
+
+
+class TestProcessSingleBatchCosineLoss:
+    """process_single_batch wires CosineMSELogLoss with the track axis intact."""
+
+    def test_cosine_loss_runs_and_is_finite(self, single_model, device):
+        from regrex.losses import CosineMSELogLoss
+
+        batch = create_batch(target_length=896, batch_size=4)
+        loss, output, target, mask = process_single_batch(batch, single_model, CosineMSELogLoss(), device)
+        assert torch.isfinite(loss)
+        assert loss.requires_grad

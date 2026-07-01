@@ -1,10 +1,11 @@
-"""Tests for enhancerdesigner.hub.model_card module."""
+"""Tests for regrex.hub.model_card module."""
 
 import pytest
 import torch
 
-from enhancerdesigner.hub.model_card import (
+from regrex.hub.model_card import (
     _extract_hyperparameters,
+    _format_metric_value,
     _get_architecture,
     generate_model_card,
 )
@@ -17,7 +18,7 @@ def checkpoint_path(tmp_path):
     torch.save(
         {
             "hyper_parameters": {
-                "model_config": {"_target_": "enhancerdesigner.models.enformer.create_enformer"},
+                "model_config": {"_target_": "regrex.models.enformer.create_enformer"},
                 "target_names": ["DNASE:K562", "H3K27ac:HepG2"],
                 "species": "Homo_sapiens",
             }
@@ -52,15 +53,15 @@ class TestGetArchitecture:
     """Tests for _get_architecture()."""
 
     def test_extracts_enformer(self):
-        hparams = {"model_config": {"_target_": "enhancerdesigner.models.enformer.create_enformer"}}
+        hparams = {"model_config": {"_target_": "regrex.models.enformer.create_enformer"}}
         assert _get_architecture(hparams) == "enformer"
 
     def test_extracts_borzoi(self):
-        hparams = {"model_config": {"_target_": "enhancerdesigner.models.borzoi.create_borzoi"}}
+        hparams = {"model_config": {"_target_": "regrex.models.borzoi.create_borzoi"}}
         assert _get_architecture(hparams) == "borzoi"
 
     def test_extracts_dilated_cnn(self):
-        hparams = {"model_config": {"_target_": "enhancerdesigner.models.dilated_cnn.create_dilated_cnn"}}
+        hparams = {"model_config": {"_target_": "regrex.models.dilated_cnn.create_dilated_cnn"}}
         assert _get_architecture(hparams) == "dilated_cnn"
 
     def test_returns_none_when_no_model_config(self):
@@ -74,7 +75,7 @@ class TestGetArchitecture:
         """DictConfig-like objects with attribute access."""
 
         class FakeConfig:
-            _target_ = "enhancerdesigner.models.enformer.create_enformer"
+            _target_ = "regrex.models.enformer.create_enformer"
 
         hparams = {"model_config": FakeConfig()}
         assert _get_architecture(hparams) == "enformer"
@@ -86,7 +87,7 @@ class TestGenerateModelCard:
     def test_contains_yaml_frontmatter(self, checkpoint_path):
         card = generate_model_card(checkpoint_path, "org/my-model")
         assert card.startswith("---\n")
-        assert "library_name: enhancer-designer" in card
+        assert "library_name: regrex" in card
         assert "---" in card.split("\n", 1)[1]
 
     def test_contains_repo_id_header(self, checkpoint_path):
@@ -186,3 +187,49 @@ class TestGenerateModelCard:
         card = generate_model_card(checkpoint_path, "org/my-model", metrics=metrics)
         assert "## Metrics" not in card
         assert "<details>" in card
+
+    def test_tags_rendered_as_yaml_list_items(self, checkpoint_path):
+        # Template renders tags as a YAML list (one item per line with leading dash),
+        # not as an inline Python list like ["pytorch", "lightning"].
+        card = generate_model_card(checkpoint_path, "org/my-model")
+        assert "- pytorch" in card
+        assert "- lightning" in card
+        assert "- regrex" in card
+        # Should NOT contain the old inline-list format
+        assert "tags: [" not in card
+
+    def test_metrics_are_sorted_alphabetically(self, checkpoint_path):
+        # Template uses dictsort, so aggregate metrics appear in key-sorted order.
+        metrics = {"val/loss": 0.2, "train/loss_epoch": 0.1, "epoch": 5}
+        card = generate_model_card(checkpoint_path, "org/my-model", metrics=metrics)
+        epoch_pos = card.index("| epoch |")
+        train_pos = card.index("| train/loss_epoch |")
+        val_pos = card.index("| val/loss |")
+        assert epoch_pos < train_pos < val_pos
+
+    def test_no_description_omits_description_block(self, checkpoint_path):
+        card = generate_model_card(checkpoint_path, "org/my-model", description=None)
+        # Only the header line should follow the frontmatter; no extra paragraph.
+        assert "None" not in card
+
+
+class TestFormatMetricValue:
+    """Tests for _format_metric_value()."""
+
+    def test_float_formatted_to_four_decimal_places(self):
+        assert _format_metric_value(0.123456789) == "0.1235"
+
+    def test_float_zero(self):
+        assert _format_metric_value(0.0) == "0.0000"
+
+    def test_float_negative(self):
+        assert _format_metric_value(-0.5) == "-0.5000"
+
+    def test_integer_returned_as_string(self):
+        assert _format_metric_value(42) == "42"
+
+    def test_integer_zero(self):
+        assert _format_metric_value(0) == "0"
+
+    def test_integer_large(self):
+        assert _format_metric_value(100000) == "100000"

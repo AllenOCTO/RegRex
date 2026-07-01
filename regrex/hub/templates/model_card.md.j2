@@ -1,0 +1,69 @@
+---
+library_name: regrex
+tags:
+{% for tag in all_tags %}
+- {{ tag }}
+{% endfor %}
+---
+
+# {{ repo_id }}
+{% if description %}
+
+{{ description }}
+{% endif %}
+
+## Model Details
+
+{% if architecture %}
+- **Architecture:** {{ architecture }}
+{% endif %}
+- **Species:** {{ species }}
+- **Number of tracks:** {{ target_names | length }}
+- **Framework:** PyTorch Lightning
+- **Checkpoint format:** Lightning .ckpt
+{% if target_names %}
+
+## Target Tracks
+
+{% if target_names | length <= 20 %}
+{% for name in target_names %}
+- {{ name }}
+{% endfor %}
+{% else %}
+{% for name in target_names[:10] %}
+- {{ name }}
+{% endfor %}
+- ... ({{ target_names | length - 10 }} more)
+{% endif %}
+{% endif %}
+{% if aggregate_metrics %}
+
+## Metrics
+
+| Metric | Value |
+|--------|-------|
+{% for key, value in aggregate_metrics | dictsort %}
+| {{ key }} | {{ value | format_metric_value }} |
+{% endfor %}
+{% endif %}
+{% if per_track_metrics %}
+
+<details>
+<summary>Per-track metrics</summary>
+
+| Metric | Value |
+|--------|-------|
+{% for key, value in per_track_metrics | dictsort %}
+| {{ key }} | {{ value | format_metric_value }} |
+{% endfor %}
+
+</details>
+{% endif %}
+
+## Usage
+
+```python
+from regrex.models import load_model
+
+model = load_model("{{ repo_id }}")
+```

@@ -1245,177 +1245,6 @@ wheels = [
 ]
 
 [[package]]
-name = "enhancerdesigner"
-version = "0.1.1"
-source = { editable = "." }
-dependencies = [
-    { name = "alphagenome" },
-    { name = "alphagenome-pytorch" },
-    { name = "biopython" },
-    { name = "borzoi-pytorch" },
-    { name = "boto3" },
-    { name = "coloredlogs" },
-    { name = "deprecated" },
-    { name = "enformer-pytorch" },
-    { name = "gputil" },
-    { name = "huggingface-hub" },
-    { name = "hydra-core" },
-    { name = "kipoiseq" },
-    { name = "ledidi" },
-    { name = "lightning" },
-    { name = "logomaker" },
-    { name = "memelite" },
-    { name = "numcodecs" },
-    { name = "numpy" },
-    { name = "pandas" },
-    { name = "psutil" },
-    { name = "pybigwig" },
-    { name = "pyfaidx" },
-    { name = "pysam" },
-    { name = "python-dotenv" },
-    { name = "pyyaml" },
-    { name = "ruamel-yaml" },
-    { name = "s3fs" },
-    { name = "tangermeme" },
-    { name = "tfmindi" },
-    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
-    { name = "torch", version = "2.12.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
-    { name = "tqdm" },
-    { name = "wandb" },
-    { name = "zarr" },
-]
-
-[package.dev-dependencies]
-crested = [
-    { name = "crested" },
-    { name = "tensorflow", extra = ["and-cuda"] },
-]
-dev = [
-    { name = "autopep8" },
-    { name = "coverage-badge" },
-    { name = "ipython" },
-    { name = "mypy" },
-    { name = "nb-clean" },
-    { name = "nbformat" },
-    { name = "nvitop" },
-    { name = "pandas-stubs" },
-    { name = "pre-commit" },
-    { name = "pylint" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "pytest-mock" },
-    { name = "pytest-xdist" },
-    { name = "ruff" },
-    { name = "types-networkx" },
-    { name = "types-psutil" },
-    { name = "types-pyyaml" },
-]
-docs = [
-    { name = "mkdocs" },
-    { name = "mkdocs-awesome-pages-plugin" },
-    { name = "mkdocs-git-committers-plugin-2" },
-    { name = "mkdocs-git-revision-date-localized-plugin" },
-    { name = "mkdocs-glightbox" },
-    { name = "mkdocs-jupyter" },
-    { name = "mkdocs-material" },
-    { name = "mkdocs-minify-plugin" },
-    { name = "mkdocstrings", extra = ["python"] },
-    { name = "pymdown-extensions" },
-]
-notebooks = [
-    { name = "ipykernel" },
-    { name = "ipynbname" },
-    { name = "ipywidgets" },
-    { name = "jupyter" },
-    { name = "jupytext" },
-    { name = "notebook" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "alphagenome", git = "https://github.com/google-deepmind/alphagenome.git" },
-    { name = "alphagenome-pytorch", specifier = ">=0.3.1" },
-    { name = "biopython", specifier = ">=1.86" },
-    { name = "borzoi-pytorch", git = "https://github.com/alandenadel-aifi/borzoi-pytorch.git?rev=e15b289" },
-    { name = "boto3", specifier = ">=1.42.19" },
-    { name = "coloredlogs", specifier = ">=15.0.1" },
-    { name = "deprecated", specifier = ">=1.3.1" },
-    { name = "enformer-pytorch", specifier = ">=0.8.11" },
-    { name = "gputil", specifier = ">=1.4.0" },
-    { name = "huggingface-hub", specifier = ">=0.36.2" },
-    { name = "hydra-core", specifier = ">=1.3.2" },
-    { name = "kipoiseq", specifier = ">=0.7.1" },
-    { name = "ledidi", specifier = ">=2.1.0" },
-    { name = "lightning", specifier = ">=2.5.5,!=2.6.2,!=2.6.3" },
-    { name = "logomaker", specifier = ">=0.8.7" },
-    { name = "memelite", git = "https://github.com/jmschrei/memesuite-lite.git" },
-    { name = "numcodecs", specifier = ">=0.16.3" },
-    { name = "numpy", specifier = ">=2.3.2" },
-    { name = "pandas", specifier = ">=2.3.2" },
-    { name = "psutil", specifier = ">=7.0.0" },
-    { name = "pybigwig", specifier = ">=0.3.24" },
-    { name = "pyfaidx", specifier = ">=0.9.0.3" },
-    { name = "pysam", specifier = ">=0.23.3" },
-    { name = "python-dotenv", specifier = ">=1.1.1" },
-    { name = "pyyaml", specifier = ">=6.0.2" },
-    { name = "ruamel-yaml", specifier = ">=0.18.16" },
-    { name = "s3fs", specifier = ">=2025.10.0" },
-    { name = "tangermeme", specifier = ">=0.4.0" },
-    { name = "tfmindi", specifier = ">=1.2.0" },
-    { name = "torch", marker = "sys_platform != 'linux' and sys_platform != 'win32'", specifier = ">=2.8.0" },
-    { name = "torch", marker = "sys_platform == 'linux' or sys_platform == 'win32'", specifier = ">=2.8.0", index = "https://download.pytorch.org/whl/cu128" },
-    { name = "tqdm", specifier = ">=4.67.3" },
-    { name = "wandb", specifier = ">=0.21.1" },
-    { name = "zarr", specifier = ">=3.1.3" },
-]
-
-[package.metadata.requires-dev]
-crested = [
-    { name = "crested", specifier = ">=1.6.1" },
-    { name = "tensorflow", extras = ["and-cuda"], specifier = ">=2.20.0" },
-]
-dev = [
-    { name = "autopep8", specifier = ">=2.3.2" },
-    { name = "coverage-badge", specifier = ">=1.1.2" },
-    { name = "ipython", specifier = ">=9.6.0" },
-    { name = "mypy", specifier = ">=1.18.2" },
-    { name = "nb-clean", specifier = ">=4.0.1" },
-    { name = "nbformat", specifier = ">=5.10.4" },
-    { name = "nvitop", specifier = ">=1.6.2" },
-    { name = "pandas-stubs", specifier = ">=2.3.2.250926" },
-    { name = "pre-commit", specifier = ">=4.5.1" },
-    { name = "pylint", specifier = ">=4.0.4" },
-    { name = "pytest", specifier = ">=8.4.2" },
-    { name = "pytest-cov", specifier = ">=7.0.0" },
-    { name = "pytest-mock", specifier = ">=3.15.1" },
-    { name = "pytest-xdist", specifier = ">=3.8.0" },
-    { name = "ruff", specifier = "==0.15.1" },
-    { name = "types-networkx", specifier = ">=3.5.0.20251001" },
-    { name = "types-psutil", specifier = ">=7.0.0.20251001" },
-    { name = "types-pyyaml", specifier = ">=6.0.12.20250915" },
-]
-docs = [
-    { name = "mkdocs", specifier = ">=1.5.3" },
-    { name = "mkdocs-awesome-pages-plugin", specifier = ">=2.9.2" },
-    { name = "mkdocs-git-committers-plugin-2", specifier = ">=2.4.1" },
-    { name = "mkdocs-git-revision-date-localized-plugin", specifier = ">=1.2.4" },
-    { name = "mkdocs-glightbox", specifier = ">=0.4.0" },
-    { name = "mkdocs-jupyter", specifier = ">=0.24.6" },
-    { name = "mkdocs-material", specifier = ">=9.5.0" },
-    { name = "mkdocs-minify-plugin", specifier = ">=0.8.0" },
-    { name = "mkdocstrings", extras = ["python"], specifier = ">=0.24.0" },
-    { name = "pymdown-extensions", specifier = ">=10.7" },
-]
-notebooks = [
-    { name = "ipykernel", specifier = ">=6.30.1" },
-    { name = "ipynbname", specifier = ">=2025.8.0.0" },
-    { name = "ipywidgets", specifier = ">=8.1.7" },
-    { name = "jupyter", specifier = ">=1.1.1" },
-    { name = "jupytext", specifier = ">=1.19.1" },
-    { name = "notebook", specifier = ">=7.4.7" },
-]
-
-[[package]]
 name = "execnet"
 version = "2.1.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1802,6 +1631,19 @@ wheels = [
 ]
 
 [[package]]
+name = "gtfreader"
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pandas" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b4/d0/94d7c3a8140d6d8df281b22ed91283c2f2797d390c0d3af2425d6c1b69b5/gtfreader-0.2.0.tar.gz", hash = "sha256:59c0dece31c8fcb2b398beb247fd6b6214d0a20bd6122987ed5fd67efb11b61d", size = 7422, upload-time = "2026-03-18T21:28:57.284Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/de/ba/08a7e384c2e33074e4bbd948e275e2a391eb9ced2aa65609e2708f81059e/gtfreader-0.2.0-cp312-cp312-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:77a112f972ed52ac7d37fe5dd13df2cb954a23905ad1f31a50a96a09bf50d839", size = 150016, upload-time = "2026-03-18T21:28:55.216Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/56/239b5706022121ddee92b036fe51fd93d0f482c7efe386cf08b4ec894a66/gtfreader-0.2.0-cp313-cp313-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:e98c7c4e5c2e2d44341261ab3bd8bb47846b4cf6b494c97fc57e0b6a886e9b5d", size = 215090, upload-time = "2026-03-18T21:28:56.176Z" },
+]
+
+[[package]]
 name = "h11"
 version = "0.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1829,6 +1671,22 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/0d/ce/3a21d87896bc7e3e9255e0ad5583ae31ae9e6b4b00e0bcb2a67e2b6acdbc/h5py-3.14.0-cp313-cp313-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:e8cbaf6910fa3983c46172666b0b8da7b7bd90d764399ca983236f2400436eeb", size = 4700675, upload-time = "2025-06-06T14:05:37.38Z" },
     { url = "https://files.pythonhosted.org/packages/e7/ec/86f59025306dcc6deee5fda54d980d077075b8d9889aac80f158bd585f1b/h5py-3.14.0-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:d90e6445ab7c146d7f7981b11895d70bc1dd91278a4f9f9028bc0c95e4a53f13", size = 4921632, upload-time = "2025-06-06T14:05:43.464Z" },
     { url = "https://files.pythonhosted.org/packages/3f/6d/0084ed0b78d4fd3e7530c32491f2884140d9b06365dac8a08de726421d4a/h5py-3.14.0-cp313-cp313-win_amd64.whl", hash = "sha256:ae18e3de237a7a830adb76aaa68ad438d85fe6e19e0d99944a3ce46b772c69b3", size = 2852929, upload-time = "2025-06-06T14:05:47.659Z" },
+]
+
+[[package]]
+name = "hdf5plugin"
+version = "6.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "h5py" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a1/4f/9130151e3aa475b3e4e9a611bf608107fe5c72d277d74c4cf36f164b7c81/hdf5plugin-6.0.0.tar.gz", hash = "sha256:847ed9e96b451367a110f0ba64a3b260d38d64bbf3f25751858d3b56e094cfe0", size = 66372085, upload-time = "2025-10-08T18:16:28.423Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9c/13/15017f6210bfea843316d62f0f121e364e17bb129444ed803a256a213036/hdf5plugin-6.0.0-py3-none-macosx_10_13_universal2.whl", hash = "sha256:a59fbd5d4290a8a5334d82ccb4c6b9bfc7aaf586de7fedb88762e8601bc05fd4", size = 13339413, upload-time = "2025-10-08T18:16:10.656Z" },
+    { url = "https://files.pythonhosted.org/packages/40/bf/d1f3765fb879820d7331e30e860b684f5b78d3ec17324e8f54130cbe560b/hdf5plugin-6.0.0-py3-none-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:d301f4b9295872bacf277c70628d4c5e965ee47db762d8fde2d4849f201b9897", size = 42858563, upload-time = "2025-10-08T18:16:14.106Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/67/37d0b84fbbf26bf0d6a99a8f98bcd82bb6d437dc8cabee259fb3d7506ec7/hdf5plugin-6.0.0-py3-none-manylinux_2_24_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:78b082ea355fe46bf5b396024de1fb662a1aaf9a5e11861ad61a5a2a6316d59d", size = 45126124, upload-time = "2025-10-08T18:16:17.992Z" },
+    { url = "https://files.pythonhosted.org/packages/ed/2f/1046d464ad1db29a4f6c70ba4e19b39baa8a6542c719eaa4e765108f07f1/hdf5plugin-6.0.0-py3-none-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:79e0524d18ddc41c0cf2e1bb2e529d4e154c286f6a1bd85f3d44019d2a17574a", size = 44857273, upload-time = "2025-10-08T18:16:22.007Z" },
+    { url = "https://files.pythonhosted.org/packages/61/b3/75478bdfee85533777de4204373f563aa7a1074355300743c3aedc33cac5/hdf5plugin-6.0.0-py3-none-win_amd64.whl", hash = "sha256:99866f90be1ceac5519e6e038669564be326c233618d59ba1f38c9dd8c32099e", size = 3379316, upload-time = "2025-10-08T18:16:25.007Z" },
 ]
 
 [[package]]
@@ -2717,6 +2575,26 @@ wheels = [
 ]
 
 [[package]]
+name = "leidenalg"
+version = "0.11.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "igraph" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5d/a5/853e93441aed7f82b0389f86f37e19413e817ba0c54cc790895935256968/leidenalg-0.11.0.tar.gz", hash = "sha256:f454be96bbc8089ea2a90ca853d8d389ab646de964a03bd58417f8b29ff8ef5d", size = 452850, upload-time = "2025-10-31T17:14:48.684Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/28/a9/4ab4e244215db0c8b626e4bed0d3e0fbd191c52d2d5f5cb9d160139ecc7e/leidenalg-0.11.0-cp38-abi3-macosx_10_9_x86_64.whl", hash = "sha256:5607589050bfc1926e657b4d8a3b5341fe1eb81018c22cf4a3d3a39e368d1fcb", size = 2256514, upload-time = "2025-10-31T17:14:27.574Z" },
+    { url = "https://files.pythonhosted.org/packages/98/f4/98db342d603671ae0a233f0a624939a47161044a2716cbd62a50440a1132/leidenalg-0.11.0-cp38-abi3-macosx_11_0_arm64.whl", hash = "sha256:9b5781876b1f1faed72a4f9926ff52de286843556b9d6791fe25a2acb33b7a5c", size = 1926003, upload-time = "2025-10-31T17:14:29.521Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/38/fd6ac21af10b12828b472eada4fce0edf2a212581238ad0c8d1afebc6f98/leidenalg-0.11.0-cp38-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:a80f49477f8e793f27d8e08949177f19e3834cd878af50a662b4f87335d06549", size = 2545535, upload-time = "2025-10-31T17:14:31.102Z" },
+    { url = "https://files.pythonhosted.org/packages/77/87/b087584750a788535b4a8d56ddeb82a175d32b472aa5338a4e2cc593a42c/leidenalg-0.11.0-cp38-abi3-manylinux_2_26_i686.manylinux_2_28_i686.whl", hash = "sha256:2143be3e80485584ccbdf927323fce65345da17facd0f8b438f11015f5dc6c27", size = 2845029, upload-time = "2025-10-31T17:14:32.815Z" },
+    { url = "https://files.pythonhosted.org/packages/b0/a4/a89e2ce16a580f7bea066ed49364f0b3e04a6412f0c3692975bee8515141/leidenalg-0.11.0-cp38-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:571a0934f831a69442d82889d319bdba93de924bd9e09b720cd8cbe6fdc08c17", size = 2738084, upload-time = "2025-10-31T17:14:35.246Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/fe/8923cac6cd7c9e0ac5f38aaa69a4744c93d025575763d05f7a3baae8020d/leidenalg-0.11.0-cp38-abi3-musllinux_1_2_i686.whl", hash = "sha256:aec03e7178b19102dd271b453a39b9865cf283b4113151ba60514e5681046294", size = 4070307, upload-time = "2025-10-31T17:14:36.796Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/94/beaab5ee9968f9389f705532c31ffb868bad8a5ce68fb699ddde5ddc5409/leidenalg-0.11.0-cp38-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:310b9269a11fd1e960590c1a2b6ff685a2cc42aa3234ce67bc2a623ab61f26a9", size = 3797863, upload-time = "2025-10-31T17:14:38.124Z" },
+    { url = "https://files.pythonhosted.org/packages/6e/8e/8caf4ba38fd7d8e6197348b348a4ab666b1b3117225ea2f0934a98a93176/leidenalg-0.11.0-cp38-abi3-win32.whl", hash = "sha256:5ea4cd7ee054540112b28f7e2d64658dcccd59f61a5d6a08a41df808645f96e9", size = 1643351, upload-time = "2025-10-31T17:14:39.385Z" },
+    { url = "https://files.pythonhosted.org/packages/47/15/7d459a8e2a43f17c1db129b997b7bb7aa7f000a0967bab87c28b8c5cf448/leidenalg-0.11.0-cp38-abi3-win_amd64.whl", hash = "sha256:5e789c0960008d185413344a402d0587580c441644d4d20bf57c96f25d4d1710", size = 1990321, upload-time = "2025-10-31T17:14:40.892Z" },
+]
+
+[[package]]
 name = "libclang"
 version = "18.1.1"
 source = { registry = "https://pypi.org/simple" }
@@ -3328,6 +3206,30 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/79/2b/a826ba18d2179a56e144aef69e57fb2ab7c464ef0b2111940ee8a3a223a2/ml_dtypes-0.5.4-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:0d2ffd05a2575b1519dc928c0b93c06339eb67173ff53acb00724502cda231cf", size = 5366332, upload-time = "2025-11-17T22:32:21.193Z" },
     { url = "https://files.pythonhosted.org/packages/84/44/f4d18446eacb20ea11e82f133ea8f86e2bf2891785b67d9da8d0ab0ef525/ml_dtypes-0.5.4-cp314-cp314t-win_amd64.whl", hash = "sha256:4381fe2f2452a2d7589689693d3162e876b3ddb0a832cde7a414f8e1adf7eab1", size = 236612, upload-time = "2025-11-17T22:32:22.579Z" },
     { url = "https://files.pythonhosted.org/packages/ad/3f/3d42e9a78fe5edf792a83c074b13b9b770092a4fbf3462872f4303135f09/ml_dtypes-0.5.4-cp314-cp314t-win_arm64.whl", hash = "sha256:11942cbf2cf92157db91e5022633c0d9474d4dfd813a909383bd23ce828a4b7d", size = 168825, upload-time = "2025-11-17T22:32:23.766Z" },
+]
+
+[[package]]
+name = "modisco"
+version = "2.5.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "h5py" },
+    { name = "hdf5plugin" },
+    { name = "igraph" },
+    { name = "jinja2" },
+    { name = "leidenalg" },
+    { name = "logomaker" },
+    { name = "memelite" },
+    { name = "numba" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "scikit-learn" },
+    { name = "scipy" },
+    { name = "tqdm" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e1/d7/c020b17d3f55437b887b623e6a3036f18fd1f6fd9e11d7b6056bda584c97/modisco-2.5.2.tar.gz", hash = "sha256:820433d842803b66bcc8f29ef760edd2e62182a598bcfded6009f679dbbb53d5", size = 48474, upload-time = "2025-10-12T13:50:18.961Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5f/83/4d22985f0f847778ef863e913eb75ea05c57c349e147cb69b2c0e566efeb/modisco-2.5.2-py3-none-any.whl", hash = "sha256:8689b0a4626898b91112e240aec665ec4433df4c147d9f1c6ce3dce73a753f39", size = 52024, upload-time = "2025-10-12T13:50:17.762Z" },
 ]
 
 [[package]]
@@ -4775,6 +4677,22 @@ wheels = [
 ]
 
 [[package]]
+name = "pyranges1"
+version = "1.3.9"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "gtfreader" },
+    { name = "natsort" },
+    { name = "pandas" },
+    { name = "ruranges" },
+    { name = "tabulate" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/70/f0/bac94e5f9760286800918e170df9b12e1859fbec58545aa2da1bda229955/pyranges1-1.3.9.tar.gz", hash = "sha256:d09a203b18b78f560b8c147c7de6bfa61ca29984ae53b2a4fcbaf8812d189ede", size = 901271, upload-time = "2026-05-30T06:21:27.161Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/72/f7/a6051210625e44a930b5933fa1e7c32cf4ca1d0b17beb90a87be07ac2f6c/pyranges1-1.3.9-py3-none-any.whl", hash = "sha256:0d73ce027c2cd4d9d5db83c4eb935d883ee24c51f449a3acf29acbd6f7198b9a", size = 927578, upload-time = "2026-05-30T06:21:25.647Z" },
+]
+
+[[package]]
 name = "pyreadline3"
 version = "3.5.4"
 source = { registry = "https://pypi.org/simple" }
@@ -5170,6 +5088,189 @@ wheels = [
 ]
 
 [[package]]
+name = "regrex-bio"
+version = "0.2.0"
+source = { editable = "." }
+dependencies = [
+    { name = "alphagenome" },
+    { name = "alphagenome-pytorch" },
+    { name = "biopython" },
+    { name = "borzoi-pytorch" },
+    { name = "coloredlogs" },
+    { name = "deprecated" },
+    { name = "enformer-pytorch" },
+    { name = "gputil" },
+    { name = "huggingface-hub" },
+    { name = "hydra-core" },
+    { name = "jinja2" },
+    { name = "kipoiseq" },
+    { name = "ledidi" },
+    { name = "lightning" },
+    { name = "logomaker" },
+    { name = "memelite" },
+    { name = "modisco" },
+    { name = "numcodecs" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "psutil" },
+    { name = "pybigwig" },
+    { name = "pyfaidx" },
+    { name = "pyranges1" },
+    { name = "pysam" },
+    { name = "python-dotenv" },
+    { name = "pyyaml" },
+    { name = "ruamel-yaml" },
+    { name = "scikit-learn" },
+    { name = "tangermeme" },
+    { name = "tfmindi" },
+    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+    { name = "torch", version = "2.12.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "tqdm" },
+    { name = "wandb" },
+    { name = "zarr" },
+]
+
+[package.dev-dependencies]
+crested = [
+    { name = "crested" },
+    { name = "tensorflow", extra = ["and-cuda"] },
+]
+dev = [
+    { name = "autopep8" },
+    { name = "coverage-badge" },
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "nb-clean" },
+    { name = "nbformat" },
+    { name = "nvitop" },
+    { name = "pandas-stubs" },
+    { name = "pre-commit" },
+    { name = "pylint" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "pytest-mock" },
+    { name = "pytest-xdist" },
+    { name = "ruff" },
+    { name = "types-networkx" },
+    { name = "types-psutil" },
+    { name = "types-pyyaml" },
+]
+docs = [
+    { name = "mkdocs" },
+    { name = "mkdocs-awesome-pages-plugin" },
+    { name = "mkdocs-git-committers-plugin-2" },
+    { name = "mkdocs-git-revision-date-localized-plugin" },
+    { name = "mkdocs-glightbox" },
+    { name = "mkdocs-jupyter" },
+    { name = "mkdocs-material" },
+    { name = "mkdocs-minify-plugin" },
+    { name = "mkdocstrings", extra = ["python"] },
+    { name = "pymdown-extensions" },
+]
+notebooks = [
+    { name = "ipykernel" },
+    { name = "ipynbname" },
+    { name = "ipywidgets" },
+    { name = "jupyter" },
+    { name = "jupytext" },
+    { name = "notebook" },
+]
+s3 = [
+    { name = "boto3" },
+    { name = "s3fs" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alphagenome", git = "https://github.com/google-deepmind/alphagenome.git" },
+    { name = "alphagenome-pytorch", specifier = ">=0.3.1" },
+    { name = "biopython", specifier = ">=1.86" },
+    { name = "borzoi-pytorch", git = "https://github.com/alandenadel-aifi/borzoi-pytorch.git?rev=e15b289" },
+    { name = "coloredlogs", specifier = ">=15.0.1" },
+    { name = "deprecated", specifier = ">=1.3.1" },
+    { name = "enformer-pytorch", specifier = ">=0.8.11" },
+    { name = "gputil", specifier = ">=1.4.0" },
+    { name = "huggingface-hub", specifier = ">=0.36.2" },
+    { name = "hydra-core", specifier = ">=1.3.2" },
+    { name = "jinja2", specifier = ">=3.1.2" },
+    { name = "kipoiseq", specifier = ">=0.7.1" },
+    { name = "ledidi", specifier = ">=2.1.0" },
+    { name = "lightning", specifier = ">=2.5.5,!=2.6.2,!=2.6.3" },
+    { name = "logomaker", specifier = ">=0.8.7" },
+    { name = "memelite", git = "https://github.com/jmschrei/memesuite-lite.git" },
+    { name = "modisco", specifier = ">=0.5.16.4.1" },
+    { name = "numcodecs", specifier = ">=0.16.3" },
+    { name = "numpy", specifier = ">=2.3.2" },
+    { name = "pandas", specifier = ">=2.3.2" },
+    { name = "psutil", specifier = ">=7.0.0" },
+    { name = "pybigwig", specifier = ">=0.3.24" },
+    { name = "pyfaidx", specifier = ">=0.9.0.3" },
+    { name = "pyranges1", specifier = ">=1.3.9" },
+    { name = "pysam", specifier = ">=0.23.3" },
+    { name = "python-dotenv", specifier = ">=1.1.1" },
+    { name = "pyyaml", specifier = ">=6.0.2" },
+    { name = "ruamel-yaml", specifier = ">=0.18.16" },
+    { name = "scikit-learn", specifier = ">=1.6.0" },
+    { name = "tangermeme", specifier = ">=0.4.0" },
+    { name = "tfmindi", specifier = ">=1.2.0" },
+    { name = "torch", marker = "sys_platform != 'linux' and sys_platform != 'win32'", specifier = ">=2.8.0" },
+    { name = "torch", marker = "sys_platform == 'linux' or sys_platform == 'win32'", specifier = ">=2.8.0", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "tqdm", specifier = ">=4.67.3" },
+    { name = "wandb", specifier = ">=0.21.1" },
+    { name = "zarr", specifier = ">=3.1.3" },
+]
+
+[package.metadata.requires-dev]
+crested = [
+    { name = "crested", specifier = ">=1.6.1" },
+    { name = "tensorflow", extras = ["and-cuda"], specifier = ">=2.20.0" },
+]
+dev = [
+    { name = "autopep8", specifier = ">=2.3.2" },
+    { name = "coverage-badge", specifier = ">=1.1.2" },
+    { name = "ipython", specifier = ">=9.6.0" },
+    { name = "mypy", specifier = ">=1.18.2" },
+    { name = "nb-clean", specifier = ">=4.0.1" },
+    { name = "nbformat", specifier = ">=5.10.4" },
+    { name = "nvitop", specifier = ">=1.6.2" },
+    { name = "pandas-stubs", specifier = ">=2.3.2.250926" },
+    { name = "pre-commit", specifier = ">=4.5.1" },
+    { name = "pylint", specifier = ">=4.0.4" },
+    { name = "pytest", specifier = ">=8.4.2" },
+    { name = "pytest-cov", specifier = ">=7.0.0" },
+    { name = "pytest-mock", specifier = ">=3.15.1" },
+    { name = "pytest-xdist", specifier = ">=3.8.0" },
+    { name = "ruff", specifier = "==0.15.1" },
+    { name = "types-networkx", specifier = ">=3.5.0.20251001" },
+    { name = "types-psutil", specifier = ">=7.0.0.20251001" },
+    { name = "types-pyyaml", specifier = ">=6.0.12.20250915" },
+]
+docs = [
+    { name = "mkdocs", specifier = ">=1.5.3" },
+    { name = "mkdocs-awesome-pages-plugin", specifier = ">=2.9.2" },
+    { name = "mkdocs-git-committers-plugin-2", specifier = ">=2.4.1" },
+    { name = "mkdocs-git-revision-date-localized-plugin", specifier = ">=1.2.4" },
+    { name = "mkdocs-glightbox", specifier = ">=0.4.0" },
+    { name = "mkdocs-jupyter", specifier = ">=0.24.6" },
+    { name = "mkdocs-material", specifier = ">=9.5.0" },
+    { name = "mkdocs-minify-plugin", specifier = ">=0.8.0" },
+    { name = "mkdocstrings", extras = ["python"], specifier = ">=0.24.0" },
+    { name = "pymdown-extensions", specifier = ">=10.7" },
+]
+notebooks = [
+    { name = "ipykernel", specifier = ">=6.30.1" },
+    { name = "ipynbname", specifier = ">=2025.8.0.0" },
+    { name = "ipywidgets", specifier = ">=8.1.7" },
+    { name = "jupyter", specifier = ">=1.1.1" },
+    { name = "jupytext", specifier = ">=1.19.1" },
+    { name = "notebook", specifier = ">=7.4.7" },
+]
+s3 = [
+    { name = "boto3", specifier = ">=1.42.19" },
+    { name = "s3fs", specifier = ">=2025.10.0" },
+]
+
+[[package]]
 name = "related"
 version = "0.7.3"
 source = { registry = "https://pypi.org/simple" }
@@ -5358,6 +5459,21 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/f6/58/ac864a75067dcbd3b95be5ab4eb2b601d7fbc3d3d736a27e391a4f92a5c1/ruff-0.15.1-py3-none-win32.whl", hash = "sha256:660975d9cb49b5d5278b12b03bb9951d554543a90b74ed5d366b20e2c57c2098", size = 10462555, upload-time = "2026-02-12T23:09:29.899Z" },
     { url = "https://files.pythonhosted.org/packages/e0/5e/d4ccc8a27ecdb78116feac4935dfc39d1304536f4296168f91ed3ec00cd2/ruff-0.15.1-py3-none-win_amd64.whl", hash = "sha256:c820fef9dd5d4172a6570e5721704a96c6679b80cf7be41659ed439653f62336", size = 11599956, upload-time = "2026-02-12T23:09:01.157Z" },
     { url = "https://files.pythonhosted.org/packages/2a/07/5bda6a85b220c64c65686bc85bd0bbb23b29c62b3a9f9433fa55f17cda93/ruff-0.15.1-py3-none-win_arm64.whl", hash = "sha256:5ff7d5f0f88567850f45081fac8f4ec212be8d0b963e385c3f7d0d2eb4899416", size = 10874604, upload-time = "2026-02-12T23:09:05.515Z" },
+]
+
+[[package]]
+name = "ruranges"
+version = "0.1.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/25/d0/5d63cfaec2416a7b3bf6253e6c397727a851486a3b71cfb797102b80969b/ruranges-0.1.4.tar.gz", hash = "sha256:b5d8710a0fb36ab364f2543dff4eb450d38360539bd58ec7ecdc5405acdfb5f1", size = 24647, upload-time = "2026-04-16T07:00:51.245Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d1/15/0453f74e6e9853aa03789e0b915287ec63187959a032924429d71f533b56/ruranges-0.1.4-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:2fc7ff8257ce22656d747724382da7b92450c29e6fa9196b912081e9d9dcf1dc", size = 394049, upload-time = "2026-04-16T07:00:46.169Z" },
+    { url = "https://files.pythonhosted.org/packages/10/dc/723056a5b38480f964a9cf1cf2e7a746c8455c70e0702c206c654020d1d5/ruranges-0.1.4-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:8b6af7012856416abe1e0acfc3974a8595d6eb04eaee3a6c1ad2d2e3ad9f6da4", size = 433703, upload-time = "2026-04-16T07:00:47.696Z" },
+    { url = "https://files.pythonhosted.org/packages/4c/ab/cdd6bf95cd7db58e7ff88d66fa27674e439e22a93212aee190b3e230197f/ruranges-0.1.4-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:5d76c13f65b8ecc134d0a3433ecf46b488850b735cf6b010b3146f7fa9653fde", size = 393598, upload-time = "2026-04-16T07:00:48.845Z" },
+    { url = "https://files.pythonhosted.org/packages/61/31/ba5d48533f1ad8fd18fb459357ad849ad9701adbe6813dfdb4852fa42410/ruranges-0.1.4-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:5835045ce5b594cf9ac69ba1d08dfc847a05f2efb0d8cdc3419dc913ef5e2c2c", size = 432999, upload-time = "2026-04-16T07:00:50.081Z" },
 ]
 
 [[package]]

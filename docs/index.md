@@ -1,6 +1,6 @@
-# Enhancer Designer
+# RegRex
 
-Enhancer Designer is a modular framework for training sequence-to-function models and designing cell-type-specific enhancer sequences.
+RegRex is a modular framework for training sequence-to-function models and designing cell-type-specific enhancer sequences.
 
 !!! warning "Work in progress (beta)"
     This codebase is actively evolving.
@@ -13,8 +13,8 @@ Install once:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
-git clone git@github.com:AllenOCTO/enhancer-designer.git
-cd enhancer-designer
+git clone git@github.com:AllenOCTO/RegRex.git
+cd RegRex
 uv sync
 ```
 
@@ -23,7 +23,7 @@ Choose your workflow:
 === "Train a model"
 
     ```bash
-    uv run python enhancerdesigner/train.py \
+    uv run python regrex/train.py \
         data=single_species_toy \
         trainer.max_epochs=5 \
         name=my_first_train_run
@@ -32,18 +32,18 @@ Choose your workflow:
 === "Run inference"
 
     ```bash
-    uv run python enhancerdesigner/inference.py \
+    uv run python regrex/inference.py \
         model=enformer_pretrained \
         data.file_path=/path/to/sequences.tsv \
         data.sequence_column=sequence \
-        tasks=[embeddings] \
+        task=embeddings \
         name=my_first_inference_run
     ```
 
 === "Generate sequences"
 
     ```bash
-    uv run python enhancerdesigner/generate.py \
+    uv run python regrex/generate.py \
         generator=ledidi_example \
         model=enformer_pretrained \
         loss@generator.ledidi_params.output_loss=poisson \
@@ -54,10 +54,10 @@ Choose your workflow:
 
 | Workflow | Entry point | Primary guide |
 |---|---|---|
-| Train | `enhancerdesigner/train.py` | [Training](guides/training.md) |
-| Inference | `enhancerdesigner/inference.py` | [Inference](guides/inference.md) |
-| Generation | `enhancerdesigner/generate.py` | [Generation](guides/generation.md) |
-| Finetune (secondary, in refactor) | `enhancerdesigner/finetune.py` | [Finetuning](guides/finetuning.md) |
+| Train | `regrex/train.py` | [Training](guides/training.md) |
+| Inference | `regrex/inference.py` | [Inference](guides/inference.md) |
+| Generation | `regrex/generate.py` | [Generation](guides/generation.md) |
+| Finetune | `regrex/train.py --config-name config_finetune` | [Finetuning](guides/finetuning.md) |
 
 ## If you want to add a model
 
@@ -80,7 +80,7 @@ For registry-based loading, update `conf/model_zoo.yaml` so `load_model()` and `
 ## Architecture
 
 ```console
-enhancerdesigner/
+regrex/
 ├── models/        # Model architectures (Enformer, Borzoi, AlphaGenome, DilatedCNN)
 ├── data/          # Data loading, zarr datasets, sequence providers
 ├── training/      # Callbacks, schedulers, metrics

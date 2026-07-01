@@ -1,11 +1,11 @@
-"""Tests for enhancerdesigner.hub.push module."""
+"""Tests for regrex.hub.push module."""
 
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from enhancerdesigner.hub.auth import AuthenticationError
-from enhancerdesigner.hub.push import push_to_hub
+from regrex.hub.auth import AuthenticationError
+from regrex.hub.push import push_to_hub
 
 
 @pytest.fixture()
@@ -18,7 +18,7 @@ def fake_checkpoint(tmp_path):
     torch.save(
         {
             "hyper_parameters": {
-                "model_config": {"_target_": "enhancerdesigner.models.enformer.create_enformer"},
+                "model_config": {"_target_": "regrex.models.enformer.create_enformer"},
                 "target_names": ["track_a", "track_b"],
                 "species": "Homo_sapiens",
             }

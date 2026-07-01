@@ -20,7 +20,7 @@ Token resolution order: explicit argument → `HF_TOKEN` env var → `.env` file
 ### From the registry
 
 ```python
-from enhancerdesigner.models import load_model
+from regrex.models import load_model
 
 # Public model (no token needed)
 model = load_model("enformer-pretrained")
@@ -45,19 +45,41 @@ This will:
 
 For private repos, ensure `HF_TOKEN` is set or pass `hf_token=` explicitly.
 
+### From a local checkpoint or S3
+
+`load_model` also accepts a local `.ckpt` path or an `s3://` uri:
+
+```python
+model = load_model("/data/zoo/V1_human_DCNN_2048.ckpt")
+model = load_model("s3://my-bucket/checkpoints/best.ckpt")
+```
+
+!!! note "S3 needs the `s3` group"
+    Loading from `s3://` requires the optional `s3` dependency group
+    (`uv sync --group s3`); otherwise `load_model` raises a clear error.
+    Credentials use the standard AWS chain (env vars, `~/.aws/credentials`,
+    `AWS_PROFILE`, or an IAM role).
+
+By default the model is returned in eval mode. Pass `mode="train"` to continue
+training, and `device=` to place it (e.g. `load_model(name, device="cuda:0")`):
+
+```python
+model = load_model("BG-human-enformer", mode="train", device="cuda:0")
+```
+
 ## Pushing models
 
 ### Python API
 
 ```python
-from enhancerdesigner.hub import push_to_hub
+from regrex.hub import push_to_hub
 
 url = push_to_hub(
     "outputs/checkpoints/best.ckpt",
     repo_id="AllenInstitute/my-new-model",
     private=True,
     description="Dilated CNN trained on human brain enhancers",
-    tags=["brain", "enhancer"],
+    tags=["brain", "enhancer"],  # use alphanumeric strings; avoid [, {, &, *, !, leading #
 )
 ```
 
@@ -79,7 +101,7 @@ best checkpoint at the end of training:
 # In your training config or via Hydra override
 callbacks:
   huggingface:
-    _target_: enhancerdesigner.training.callbacks.HuggingFaceHubCallback
+    _target_: regrex.training.callbacks.HuggingFaceHubCallback
     repo_id: "AllenInstitute/my-model"
     private: true
 ```
@@ -87,7 +109,7 @@ callbacks:
 Or via command line:
 
 ```bash
-uv run python enhancerdesigner/train.py \
+uv run python regrex/train.py \
     +callbacks=huggingface \
     callbacks.huggingface.repo_id="AllenInstitute/my-model"
 ```
@@ -101,3 +123,7 @@ metadata including:
 - Species
 - Number and names of target tracks
 - Usage example
+
+The card is rendered from the Jinja2 template at
+`regrex/hub/templates/model_card.md.j2`. To customise the format,
+edit that template directly.

@@ -1,4 +1,4 @@
-# Contributing to Enhancer Designer
+# Contributing to RegRex
 
 Thank you for your interest in contributing! Whether you're fixing a bug, improving documentation, adding a test, or building a new feature — we appreciate it.
 
@@ -13,8 +13,8 @@ Thank you for your interest in contributing! Whether you're fixing a bug, improv
 ## Getting started
 
 ```bash
-git clone git@github.com:AllenOCTO/enhancer-designer.git
-cd enhancer-designer
+git clone git@github.com:AllenOCTO/RegRex.git
+cd RegRex
 uv sync --group dev
 uv run pre-commit install
 ```
@@ -85,7 +85,7 @@ Small PRs get reviewed faster and reviewed better. If a PR grows large, consider
 - Formatting and linting are handled by **ruff** (configured in `pyproject.toml`)
 - Type hints on public functions and non-trivial internal logic
 - `snake_case` for functions/variables, `PascalCase` for classes, `UPPER_SNAKE_CASE` for constants
-- Use the project logger (`enhancerdesigner.utils.logger.setup_logger`), never `print`
+- Use the project logger (`regrex.utils.logger.setup_logger`), never `print`
 - Docstrings follow [Google style](https://google.github.io/styleguide/pyguide.html#38-comments-and-docstrings)
 
 ## Testing
@@ -122,7 +122,7 @@ See [Editing Docs](https://reimagined-lamp-kznyv6q.pages.github.io/contributing/
 
 ## Adding a new model
 
-All models implement the `BaseModel` interface in `enhancerdesigner/models/base.py`. The full walkthrough (implementation, config, tests, docs) is in the [development guide](https://reimagined-lamp-kznyv6q.pages.github.io/contributing/development/#adding-a-new-model).
+All models implement the `BaseModel` interface in `regrex/models/base.py`. The full walkthrough (implementation, config, tests, docs) is in the [development guide](https://reimagined-lamp-kznyv6q.pages.github.io/contributing/development/#adding-a-new-model).
 
 ## Questions?
 

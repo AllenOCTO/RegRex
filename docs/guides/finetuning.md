@@ -3,19 +3,19 @@
 !!! tip "TL;DR"
     ```bash
     # Enformer
-    uv run python enhancerdesigner/train.py --config-name config_finetune \
+    uv run python regrex/train.py --config-name config_finetune \
         data.zarr_root=/path/to/data.zarr name=finetuned_enformer
     # Borzoi
-    uv run python enhancerdesigner/train.py --config-name config_finetune_borzoi \
+    uv run python regrex/train.py --config-name config_finetune_borzoi \
         data.zarr_root=/path/to/data.zarr name=finetuned_borzoi
     # AlphaGenome
-    uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenome \
+    uv run python regrex/train.py --config-name config_finetune_alphagenome \
         data.zarr_root=/path/to/data.zarr data.split_config.tables_dir=/path/to/tables name=finetuned_alphagenome
     ```
 
 ## How finetuning works
 
-`enhancerdesigner/train.py` (with a finetune config) loads a pretrained model from HuggingFace, replaces the output head with a new one sized to match your dataset's output tracks, and trains with most layers frozen.
+`regrex/train.py` (with a finetune config) loads a pretrained model from HuggingFace, replaces the output head with a new one sized to match your dataset's output tracks, and trains with most layers frozen.
 
 The three-step process configured in each `config_finetune_*.yaml`:
 
@@ -34,7 +34,7 @@ The three-step process configured in each `config_finetune_*.yaml`:
 ## Enformer finetuning
 
 ```bash
-uv run python enhancerdesigner/train.py --config-name config_finetune \
+uv run python regrex/train.py --config-name config_finetune \
     data=single_species \
     data.zarr_root=/path/to/data.zarr \
     trainer.max_epochs=10 \
@@ -52,7 +52,7 @@ Key `finetuning` options in `conf/config_finetune.yaml`:
 ## Borzoi finetuning
 
 ```bash
-uv run python enhancerdesigner/train.py --config-name config_finetune_borzoi \
+uv run python regrex/train.py --config-name config_finetune_borzoi \
     data.zarr_root=/path/to/data.zarr \
     data.split_config.tables_dir=/path/to/borzoi_tables \
     trainer.max_epochs=10 \
@@ -64,7 +64,7 @@ uv run python enhancerdesigner/train.py --config-name config_finetune_borzoi \
 AlphaGenome uses 1 Mbp input windows and is pretrained on multiple assay modalities (ATAC, DNase, RNA-seq, CAGE, etc.). The default config replaces the ATAC head.
 
 ```bash
-uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenome \
+uv run python regrex/train.py --config-name config_finetune_alphagenome \
     data.zarr_root=/path/to/alphagenome_data.zarr \
     data.split_config.tables_dir=/path/to/alphagenome_tables \
     trainer.max_epochs=10 \
@@ -84,7 +84,7 @@ Key `finetuning` options in `conf/config_finetune_alphagenome.yaml`:
 To finetune with a different modality (e.g. RNA-seq):
 
 ```bash
-uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenome \
+uv run python regrex/train.py --config-name config_finetune_alphagenome \
     finetuning.pretrained_model.primary_modality=rna_seq \
     finetuning.adapter.modality=rna_seq \
     data.zarr_root=/path/to/data.zarr \
@@ -95,7 +95,7 @@ uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenom
 To partially unfreeze (embedders + head, transformer stays frozen):
 
 ```bash
-uv run python enhancerdesigner/train.py --config-name config_finetune_alphagenome \
+uv run python regrex/train.py --config-name config_finetune_alphagenome \
     'finetuning.freezing.unfreeze_groups=[embedders,head]' \
     data.zarr_root=/path/to/data.zarr \
     data.split_config.tables_dir=/path/to/tables \
@@ -108,7 +108,7 @@ The default configs use `unfreeze_groups` (freeze everything except listed group
 
 ```bash
 # Freeze only the conv_tower; everything else (transformer + head) stays trainable
-uv run python enhancerdesigner/train.py --config-name config_finetune \
+uv run python regrex/train.py --config-name config_finetune \
     '~finetuning.freezing.unfreeze_groups' \
     '+finetuning.freezing.freeze_groups=[conv_tower]' \
     data=single_species data.zarr_root=/path/to/data.zarr \

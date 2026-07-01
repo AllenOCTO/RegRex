@@ -1,35 +1,65 @@
 # Interpretation API
 
-## Attribution methods
+## Gradient-based attribution
 
-::: enhancerdesigner.interpretation.attribution.contribution_scores
+::: regrex.interpretation.gradient.attribution
     options:
       show_source: true
 
-::: enhancerdesigner.interpretation.attribution.saliency_map
+## DeepLIFT/SHAP attribution (tangermeme)
+
+::: regrex.interpretation.tangermeme.attribution
     options:
       show_source: true
 
-::: enhancerdesigner.interpretation.attribution.integrated_gradients
+## Seqlet discovery (tangermeme)
+
+::: regrex.interpretation.tangermeme.seqlets
     options:
       show_source: true
 
-::: enhancerdesigner.interpretation.attribution.in_silico_mutagenesis
+## Motif marginalization (tangermeme)
+
+::: regrex.interpretation.tangermeme.marginalization
+    options:
+      show_source: true
+
+## Tangermeme model wrappers
+
+::: regrex.interpretation.tangermeme.wrappers
+    options:
+      show_source: true
+
+## Marginalization analysis
+
+::: regrex.interpretation.marginalization_analysis
+    options:
+      show_source: true
+
+## Genomic region analysis
+
+::: regrex.interpretation.genomic.annotations
+    options:
+      show_source: true
+
+::: regrex.interpretation.genomic.visualization
+    options:
+      show_source: true
+
+## Target utilities
+
+::: regrex.interpretation.target_utils
     options:
       show_source: true
 
 ## Embeddings
 
-::: enhancerdesigner.interpretation.embeddings.extract_layer_embeddings
+::: regrex.interpretation.embeddings
     options:
       show_source: true
 
 ## Utilities
 
-::: enhancerdesigner.interpretation.utils.reduce_output
-    options:
-      show_source: true
-
-::: enhancerdesigner.interpretation.utils.make_baselines
+::: regrex.interpretation.utils
     options:
       show_source: true

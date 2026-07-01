@@ -1,5 +1,5 @@
 _target_: lightning.pytorch.loggers.WandbLogger
 project: setting_up_enformer_retrain
-entity: EnhancerDesigner
+entity: RegRex
 save_dir: ${hydra:runtime.output_dir}
 name: ${name}

@@ -2,12 +2,12 @@
 
 !!! tip "TL;DR"
     ```bash
-    uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5 name=test
+    uv run python regrex/train.py data=single_species_toy trainer.max_epochs=5 name=test
     ```
 
 ## How training works
 
-`enhancerdesigner/train.py` uses Hydra to assemble a training pipeline:
+`regrex/train.py` uses Hydra to assemble a training pipeline:
 
 1. Instantiates a data module (zarr dataset + dataloaders)
 2. Builds a model via `BaseLightningModule` (wraps any `BaseModel` architecture)
@@ -21,7 +21,7 @@ All parameters come from `conf/config_train.yaml` and its referenced config grou
 ### Enformer (default)
 
 ```bash
-uv run python enhancerdesigner/train.py \
+uv run python regrex/train.py \
     data=single_species_toy \
     trainer.max_epochs=5 \
     name=enformer_test
@@ -30,7 +30,7 @@ uv run python enhancerdesigner/train.py \
 ### DilatedCNN
 
 ```bash
-uv run python enhancerdesigner/train.py \
+uv run python regrex/train.py \
     model=dilated_cnn \
     data=single_species_toy \
     trainer.max_epochs=5 \
@@ -41,7 +41,7 @@ uv run python enhancerdesigner/train.py \
 ### Borzoi
 
 ```bash
-uv run python enhancerdesigner/train.py \
+uv run python regrex/train.py \
     model=borzoi \
     data=single_species \
     trainer.max_epochs=5 \
@@ -51,7 +51,7 @@ uv run python enhancerdesigner/train.py \
 ### AlphaGenome
 
 ```bash
-uv run python enhancerdesigner/train.py \
+uv run python regrex/train.py \
     model=alphagenome \
     data=single_species_tables \
     data.zarr_root=/path/to/alphagenome_data.zarr \
@@ -103,7 +103,7 @@ Multi-species mode trains a shared encoder with species-specific output heads.
 Create your own data config following the [multi-species data preparation guide](data-preparation/multi-species.md) and pass it via `hydra.searchpath`:
 
 ```bash
-uv run python enhancerdesigner/train.py \
+uv run python regrex/train.py \
     hydra.searchpath=[file:///path/to/my/configs] \
     data=my_multi_species \
     trainer.max_epochs=20 \
@@ -113,7 +113,7 @@ uv run python enhancerdesigner/train.py \
 ## Resume from checkpoint
 
 ```bash
-uv run python enhancerdesigner/train.py \
+uv run python regrex/train.py \
     data=single_species \
     resume_from_checkpoint=/path/to/checkpoint.ckpt \
     name=resumed_run
@@ -151,7 +151,7 @@ logs in a single run across restarts.
 Lightning automatically uses all available GPUs. To control GPU count:
 
 ```bash
-uv run python enhancerdesigner/train.py \
+uv run python regrex/train.py \
     data=single_species \
     trainer.devices=2 \
     name=multi_gpu_run
@@ -183,7 +183,7 @@ Default callbacks (configured in `conf/config_train.yaml`):
 Disable a callback by setting it to null:
 
 ```bash
-uv run python enhancerdesigner/train.py callbacks.early_stopping=null
+uv run python regrex/train.py callbacks.early_stopping=null
 ```
 
 ## W&B logging
@@ -197,5 +197,5 @@ Metrics are logged with double-underscore grouping:
 To disable W&B:
 
 ```bash
-uv run python enhancerdesigner/train.py logger=null
+uv run python regrex/train.py logger=null
 ```

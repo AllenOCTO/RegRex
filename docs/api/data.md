@@ -9,71 +9,71 @@ usage patterns.
 
 ### Base interface
 
-::: enhancerdesigner.data.base
+::: regrex.data.base
     options:
       show_source: true
       members_order: source
 
 ### SequenceData
 
-::: enhancerdesigner.data.sequence_data
+::: regrex.data.sequence_data
     options:
       show_source: true
       members_order: source
 
 ### GenomicData
 
-::: enhancerdesigner.data.genomic_data
+::: regrex.data.genomic_data
     options:
       show_source: true
       members_order: source
 
 ## DataModule
 
-::: enhancerdesigner.data.lightning_datamodule
+::: regrex.data.lightning_datamodule
     options:
       show_source: true
       members_order: source
 
 ## Zarr dataset
 
-::: enhancerdesigner.data.zarr_dataset
+::: regrex.data.zarr_dataset
     options:
       show_source: true
       members_order: source
 
 ## Zarr build
 
-::: enhancerdesigner.data.zarr_build
+::: regrex.data.zarr_build
     options:
       show_source: true
       members_order: source
 
 ## Sequence providers
 
-::: enhancerdesigner.data.sequences.SequenceProvider
+::: regrex.data.sequences.SequenceProvider
     options:
       show_source: true
 
-::: enhancerdesigner.data.sequences.RandomSequenceProvider
+::: regrex.data.sequences.RandomSequenceProvider
     options:
       show_source: true
 
-::: enhancerdesigner.data.sequences.FileSequenceProvider
+::: regrex.data.sequences.FileSequenceProvider
     options:
       show_source: true
 
-::: enhancerdesigner.data.sequences.YamlSequenceProvider
+::: regrex.data.sequences.YamlSequenceProvider
     options:
       show_source: true
 
-::: enhancerdesigner.data.sequences.GenomicRegionProvider
+::: regrex.data.sequences.GenomicRegionProvider
     options:
       show_source: true
 
 ## Orthology
 
-::: enhancerdesigner.data.orthology
+::: regrex.data.orthology
     options:
       show_source: true
       members_order: source

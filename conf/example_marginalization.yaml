@@ -1,0 +1,54 @@
+# Example: Marginalization analysis with synthetic sequences
+#
+# This demonstrates the new marginalization task with synthetic sequence generation.
+# These features were migrated from scripts/interpret_model.py
+#
+# Usage:
+#   uv run python regrex/inference.py --config-name=example_marginalization
+
+defaults:
+  - data: inference/synthetic
+  - model: enformer_pretrained
+  - override hydra/job_logging: custom
+  - _self_
+
+# Override default motif positions for the model input length
+data:
+  motifs:
+    GATAA: [50000, 98000, 146000]      # GATA motifs at left, center, right
+    CACGTG: [60000, 108000, 136000]    # E-box motifs
+    CANNTG: [70000, 118000, 126000]    # Generic E-box
+  n_sequences: 5
+
+# Run marginalization analysis (one task per invocation)
+task: marginalization
+# Marginalization configuration
+marginalization:
+  motifs:
+    - GATAA
+    - CACGTG
+    - CANNTG
+    - TATAAA
+    - CAAT
+  batch_size: 16
+  position_testing:
+    enabled: true
+    motif_index: 0  # Test first motif (GATAA) at different positions
+    positions:
+      - name: promoter_region
+        fraction: 0.4
+      - name: center
+        fraction: 0.5
+      - name: enhancer_region
+        fraction: 0.6
+
+# Multi-target contributions
+contributions:
+  backend: tangermeme
+  targets: [0, 10, 20]  # Analyze multiple tracks
+  n_sequences: 3
+  n_shuffles: 20
+  multi_target:
+    save_individual: true
+    aggregate: false
+    output_subdir: by_target

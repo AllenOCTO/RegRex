@@ -1,4 +1,4 @@
-_target_: enhancerdesigner.data.lightning_datamodule.EnformerDataModule
+_target_: regrex.data.lightning_datamodule.ZarrDataModule
 zarr_root: ??? # path to the zarr dataset, e.g., /work/basal_ganglia_toy/dataset.zarr
 mode: multi-species
 species:

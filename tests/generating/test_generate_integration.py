@@ -18,7 +18,7 @@ import yaml
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 
-from enhancerdesigner.generate import main
+from regrex.generate import main
 
 
 class MockEnformerModel(torch.nn.Module):
@@ -69,12 +69,12 @@ def temp_config_dir():
                 "_target_": "tests.generating.test_generate_integration.MockEnformerModel",
             },
             "data": {
-                "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                "_target_": "regrex.data.sequences.RandomSequenceProvider",
                 "length": 2048,
                 "random_state": 42,
             },
             "generator": {
-                "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                "_target_": "regrex.generating.generator.LedidiGenerator",
                 "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                 "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
             },
@@ -90,7 +90,7 @@ def temp_config_dir():
 class TestGenerateMainFunction:
     """Test the main generate function with various configurations."""
 
-    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating.generator.ledidi_with_callback")
     def test_main_basic_workflow(self, mock_ledidi_with_callback, temp_config_dir):
         """Test basic generation workflow without W&B."""
         # Mock ledidi optimization
@@ -114,7 +114,7 @@ class TestGenerateMainFunction:
 
             assert success
 
-    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating.generator.ledidi_with_callback")
     def test_main_with_wandb_logging(self, mock_ledidi_with_callback, temp_config_dir):
         """Test generation workflow with W&B logging enabled."""
         X_optimized = torch.randn(1, 4, 2048)
@@ -127,7 +127,7 @@ class TestGenerateMainFunction:
             cfg.logger = {"project": "test-project", "name": "test-run"}
 
             # Mock wandb at the module level
-            with patch("enhancerdesigner.generate.wandb") as mock_wandb:
+            with patch("regrex.generate.wandb") as mock_wandb:
                 mock_run = MagicMock()
                 mock_wandb.init.return_value = mock_run
                 mock_wandb.run = mock_run
@@ -142,7 +142,7 @@ class TestGenerateMainFunction:
                 # Should have attempted W&B initialization
                 assert mock_wandb.init.called or success
 
-    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating.generator.ledidi_with_callback")
     def test_main_error_handling(self, mock_ledidi_with_callback):
         """Test error handling in main function."""
         mock_ledidi_with_callback.side_effect = RuntimeError("Optimization failed")
@@ -152,11 +152,11 @@ class TestGenerateMainFunction:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.LedidiGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                     "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
                 },
@@ -166,7 +166,7 @@ class TestGenerateMainFunction:
         with pytest.raises(RuntimeError):
             main.__wrapped__(cfg)
 
-    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating.generator.ledidi_with_callback")
     def test_cuda_device_selection(self, mock_ledidi_with_callback):
         """Test that CUDA device is selected when available."""
         X_optimized = torch.randn(1, 4, 2048)
@@ -177,11 +177,11 @@ class TestGenerateMainFunction:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.LedidiGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                     "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
                 },
@@ -216,7 +216,7 @@ class TestConfigurationValidation:
         """Test that sequence provider can be instantiated from config."""
         cfg = OmegaConf.create(
             {
-                "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                "_target_": "regrex.data.sequences.RandomSequenceProvider",
                 "length": 2048,
                 "random_state": 42,
             }
@@ -230,8 +230,8 @@ class TestConfigurationValidation:
 
     def test_generator_instantiation(self):
         """Test that generator can be instantiated from config."""
-        from enhancerdesigner.data.sequences import RandomSequenceProvider
-        from enhancerdesigner.generating.generator import LedidiGenerator
+        from regrex.data.sequences import RandomSequenceProvider
+        from regrex.generating.generator import LedidiGenerator
 
         # Test direct instantiation without OmegaConf (it doesn't support non-primitive objects)
         model = MockEnformerModel()
@@ -248,8 +248,8 @@ class TestConfigurationValidation:
 class TestEndToEndWorkflow:
     """Test complete end-to-end workflows."""
 
-    @patch("enhancerdesigner.generate.wandb")
-    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    @patch("regrex.generate.wandb")
+    @patch("regrex.generating.generator.ledidi_with_callback")
     def test_full_workflow_random_sequences(self, mock_ledidi_with_callback, mock_wandb):
         """Test full workflow with random sequence generation."""
         # Mock optimization
@@ -264,12 +264,12 @@ class TestEndToEndWorkflow:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
                     "length": 2048,
                     "random_state": 42,
                 },
                 "generator": {
-                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.LedidiGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                     "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
                 },
@@ -286,8 +286,8 @@ class TestEndToEndWorkflow:
         # Should complete successfully
         assert success or mock_ledidi_with_callback.called
 
-    @patch("enhancerdesigner.generate.wandb")
-    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    @patch("regrex.generate.wandb")
+    @patch("regrex.generating.generator.ledidi_with_callback")
     def test_full_workflow_yaml_sequences(self, mock_ledidi_with_callback, mock_wandb):
         """Test full workflow with YAML-defined sequences."""
         X_optimized = torch.randn(1, 4, 2048)
@@ -299,11 +299,11 @@ class TestEndToEndWorkflow:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.data.sequences.YamlSequenceProvider",
+                    "_target_": "regrex.data.sequences.YamlSequenceProvider",
                     "sequences": ["A" * 2048, "C" * 2048],
                 },
                 "generator": {
-                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.LedidiGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                     "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
                 },
@@ -322,8 +322,8 @@ class TestEndToEndWorkflow:
 class TestLoggingAndOutput:
     """Test logging and output functionality."""
 
-    @patch("enhancerdesigner.generate.wandb")
-    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    @patch("regrex.generate.wandb")
+    @patch("regrex.generating.generator.ledidi_with_callback")
     def test_results_logging(self, mock_ledidi_with_callback, mock_wandb):
         """Test that results are logged correctly."""
         X_optimized = torch.randn(1, 4, 2048)
@@ -339,11 +339,11 @@ class TestLoggingAndOutput:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.LedidiGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                     "ledidi_params": {"return_history": True},
                 },
@@ -360,8 +360,8 @@ class TestLoggingAndOutput:
         if mock_wandb.log.called:
             assert True
 
-    @patch("enhancerdesigner.generate.wandb")
-    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    @patch("regrex.generate.wandb")
+    @patch("regrex.generating.generator.ledidi_with_callback")
     def test_config_printing(self, mock_ledidi_with_callback, mock_wandb, capsys):
         """Test that configuration is printed."""
         X_optimized = torch.randn(1, 4, 2048)
@@ -373,11 +373,11 @@ class TestLoggingAndOutput:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.LedidiGenerator",
                     "target_improvement": 2.0,
                 },
             }
@@ -397,7 +397,7 @@ class TestLoggingAndOutput:
 class TestEdgeCasesAndErrors:
     """Test edge cases and error conditions in integration."""
 
-    @patch("enhancerdesigner.generate.wandb")
+    @patch("regrex.generate.wandb")
     def test_missing_model_config(self, mock_wandb):
         """Test error handling when model config is missing."""
         mock_wandb.init.return_value = None
@@ -406,11 +406,11 @@ class TestEdgeCasesAndErrors:
             {
                 # Missing model
                 "data": {
-                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.LedidiGenerator",
                     "target_improvement": 2.0,
                 },
             }
@@ -419,7 +419,7 @@ class TestEdgeCasesAndErrors:
         with pytest.raises((KeyError, AttributeError, ValueError, RuntimeError)):  # Should raise some error
             main.__wrapped__(cfg)
 
-    @patch("enhancerdesigner.generate.wandb")
+    @patch("regrex.generate.wandb")
     def test_missing_data_config(self, mock_wandb):
         """Test error handling when data config is missing."""
         mock_wandb.init.return_value = None
@@ -429,7 +429,7 @@ class TestEdgeCasesAndErrors:
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 # Missing data
                 "generator": {
-                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.LedidiGenerator",
                     "target_improvement": 2.0,
                 },
             }
@@ -438,7 +438,7 @@ class TestEdgeCasesAndErrors:
         with pytest.raises((KeyError, AttributeError, ValueError, RuntimeError)):
             main.__wrapped__(cfg)
 
-    @patch("enhancerdesigner.generate.wandb")
+    @patch("regrex.generate.wandb")
     def test_missing_generator_config(self, mock_wandb):
         """Test error handling when generator config is missing."""
         mock_wandb.init.return_value = None
@@ -447,7 +447,7 @@ class TestEdgeCasesAndErrors:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 # Missing generator
@@ -457,8 +457,8 @@ class TestEdgeCasesAndErrors:
         with pytest.raises((KeyError, AttributeError, ValueError, RuntimeError)):
             main.__wrapped__(cfg)
 
-    @patch("enhancerdesigner.generate.wandb")
-    @patch("enhancerdesigner.generating.generator.ledidi_with_callback")
+    @patch("regrex.generate.wandb")
+    @patch("regrex.generating.generator.ledidi_with_callback")
     def test_wandb_cleanup_on_error(self, mock_ledidi_with_callback, mock_wandb):
         """Test that W&B is cleaned up properly on error."""
         mock_ledidi_with_callback.side_effect = RuntimeError("Test error")
@@ -470,11 +470,11 @@ class TestEdgeCasesAndErrors:
             {
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "enhancerdesigner.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "enhancerdesigner.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.LedidiGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                     "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
                 },

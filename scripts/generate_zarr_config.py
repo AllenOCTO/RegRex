@@ -7,7 +7,7 @@ from typing import Any, Literal
 import pandas as pd
 import yaml
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -28,6 +28,7 @@ def generate_config(
     bed_file_suffix: str = "_windows",
     n_workers: int = 4,
     batch_size: int = 64,
+    chunk_size: int = 8,
     sequence_length: int = 196_608,
     bin_size: int = 128,
     chrom_mapping: dict[str, Path] | None = None,
@@ -49,6 +50,7 @@ def generate_config(
         "sequence_length": sequence_length,
         "bin_size": bin_size,
         "batch_size": batch_size,
+        "chunk_size": chunk_size,
         "n_workers": n_workers,
         "aggregation_method": agg_name,
         "store_seq_onehot": False,

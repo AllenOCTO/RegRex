@@ -1,0 +1,92 @@
+# Validated-enhancer evaluation manifest.
+#
+# Scores models on user-supplied validated enhancers using an explicit
+# label -> model-track mapping. Fields under `manifest:` are SHARED across every
+# entry in `manifest.entries`; an entry may override any of them.
+#
+# Run:
+#   uv run python regrex/evaluate.py eval=example_validated_enhancer
+#
+# Scaffold a single-entry stub from a CSV (fills target_to_track with nulls to edit),
+# then set `model` and add more entries by hand to compare models:
+#   uv run python -m regrex.evaluation.prepare_manifest \
+#     --csv data/enhancers/motor_cortex_enhancers.csv --target-column "Primary TCP" \
+#     --fasta hg38=/path/to/hg38.fa --fasta mm10=/path/to/mm10.fa \
+#     --output-yaml conf/eval/<name>.manifest.yaml
+
+manifest:
+  entry_type: validated_enhancer_eval
+
+  # One or more models, shared across the entry below. A list runs the entry once
+  # per model (model x eval-method) for a head-to-head comparison. Each value may
+  # be a checkpoint path, a model-zoo name, or a HuggingFace id.
+  model:
+    - your_human_model.ckpt
+    - your_mouse_model.ckpt
+
+  enhancer_table: data/enhancers/motor_cortex_enhancers.csv
+  coord_column: Coordinates       # chr:start-end, used to fetch sequences from `fasta`
+  species_column: Species         # assembly key into `fasta` (required for >1 assembly)
+  enhancer_id_column: Enhancer ID
+  target_column: Primary TCP      # cell-type label keyed in `target_to_track`
+
+  # Sequence source: fetch from genome FASTA(s) at eval time (one per assembly)...
+  fasta:
+    hg38: /path/to/hg38.fa
+    mm10: /path/to/mm10.fa
+  # ...or read pre-extracted sequences from a column instead of `fasta`:
+  # sequence_column: enhancer_sequence
+
+  # Compare models fairly when they predict different cell-type sets: score every
+  # model only on the intersection of cell types it has, restricting both the
+  # scored rows and the ranking candidate set so metrics are comparable. A mapped
+  # track a model lacks is dropped (warning) instead of raising.
+  restrict_to_shared_targets: true
+
+  # Experimental hit class -> enables the per-row `is_positive` flag and AUROC.
+  # A row is positive when its class value starts with any of these prefixes.
+  class_column: Class
+  positive_class_prefixes: [On_Target]
+
+  batch_size: 16
+  topk: 5
+  metrics:
+    - validated_enhancer_top1_accuracy
+    - validated_enhancer_topk_accuracy
+    - validated_enhancer_target_rank
+    - validated_enhancer_specificity_ratio
+
+  entries:
+    # `target_to_track` maps each label in `target_column` to model track name(s):
+    #   - a single track name string (one-to-one)
+    #   - a list of track names (one label spans several model tracks)
+    #   - null or [] to skip rows with that label
+    # Every label present in `target_column` must appear here (fill the rest in).
+    - target_to_track:
+        L2-3_IT: L2_3_IT
+        L4_IT: L4_IT
+        L5-6_NP: L5_6_NP
+        L5_ET: L5_ET
+        L5_IT: L5_IT
+        L6_CT: L6_CT
+        L6_IT: L6_IT
+        L6_IT_Car3: L6_IT_Car3
+        L6b: L6b
+        Pvalb: Pvalb
+        Sst: Sst
+        Vip: Vip
+        # Higher-order label -> list of tracks: a pan-GABAergic enhancer counts as
+        # correct if the model's top prediction lands on ANY of these subtypes.
+        GABAergic: [Pvalb, Sst, Vip, Lamp5]
+        # null -> skip: this model has no track for the cell type, so drop its rows.
+        Sncg: null
+
+# Models with DIFFERENT track names (not just different subsets) can't share one
+# mapping. Drop `model` + `target_to_track` and give each group its own mapping:
+#
+#   entries:
+#     - model_groups:
+#         - models: [enformer_a, enformer_b]
+#           target_to_track: { L5_ET: ENFORMER_TRACK_X, Pvalb: ENFORMER_TRACK_Y }
+#         - models: [cnn_1, cnn_2]
+#           target_to_track: { L5_ET: L5_ET, Pvalb: Pvalb }

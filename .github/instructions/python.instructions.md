@@ -2,7 +2,7 @@
 applyTo: "**/*.py"
 ---
 
-# Python conventions — Enhancer Designer
+# Python conventions — RegRex
 
 ## Naming
 
@@ -54,7 +54,7 @@ def predict(self, sequences: torch.Tensor, track_indices: list[int] | None = Non
 ```python
 import pytest
 import torch
-from enhancerdesigner.utils.sequence_encoding import (
+from regrex.utils.sequence_encoding import (
     NUC_TO_IDX, N_INDEX, PADDING_INDEX, NUM_BASES,
     indices_to_onehot,
 )
@@ -87,7 +87,7 @@ class TestMyFunction:
 - **B007**: Unused loop variable — prefix with `_`
 - **UP**: Use modern Python syntax (3.10+ patterns, `|` union types, etc.)
 - **C4**: Unnecessary list/dict comprehension wrapping (use generator directly)
-- **I001**: Import sorting — stdlib, third-party, first-party (`enhancerdesigner`)
+- **I001**: Import sorting — stdlib, third-party, first-party (`regrex`)
 
 ## Patterns specific to this codebase
 
@@ -95,7 +95,7 @@ class TestMyFunction:
 
 ```python
 # Correct
-from enhancerdesigner.utils.sequence_encoding import NUC_TO_IDX, PADDING_INDEX
+from regrex.utils.sequence_encoding import NUC_TO_IDX, PADDING_INDEX
 if base_idx == NUC_TO_IDX["A"]: ...
 
 # Wrong — never hardcode
@@ -105,7 +105,7 @@ if base_idx == 0: ...
 ### Logger — never print
 
 ```python
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 # Correct

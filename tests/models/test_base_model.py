@@ -7,7 +7,7 @@ Uses a minimal concrete subclass to test the abstract interface.
 import pytest
 import torch
 
-from enhancerdesigner.models.base import BaseModel
+from regrex.models.base import BaseModel
 
 
 class SimpleScalarModel(BaseModel):
@@ -280,7 +280,7 @@ class TestModelSpec:
     """Test the .spec property and ModelSpec dataclass."""
 
     def test_spec_returns_model_spec(self):
-        from enhancerdesigner.models.base import ModelSpec
+        from regrex.models.base import ModelSpec
 
         model = SimpleScalarModel(seq_len=256, num_tracks=3)
         spec = model.spec
@@ -289,7 +289,7 @@ class TestModelSpec:
         assert spec.bin_size == 1
 
     def test_spec_binned_model(self):
-        from enhancerdesigner.models.base import ModelSpec
+        from regrex.models.base import ModelSpec
 
         model = SimpleBinnedModel(seq_len=1024, bin_size=128, output_bins=8)
         spec = model.spec
@@ -300,14 +300,14 @@ class TestModelSpec:
     def test_spec_is_frozen(self):
         from dataclasses import FrozenInstanceError
 
-        from enhancerdesigner.models.base import ModelSpec
+        from regrex.models.base import ModelSpec
 
         spec = ModelSpec(input_length=100, bin_size=1)
         with pytest.raises(FrozenInstanceError):
             spec.input_length = 200
 
     def test_spec_equality(self):
-        from enhancerdesigner.models.base import ModelSpec
+        from regrex.models.base import ModelSpec
 
         s1 = ModelSpec(input_length=100, bin_size=1)
         s2 = ModelSpec(input_length=100, bin_size=1)

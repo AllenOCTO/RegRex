@@ -1,0 +1,6 @@
+# Load Enformer from a local Lightning checkpoint (.ckpt file).
+# Override checkpoint_path on the command line:
+#   model=enformer_from_checkpoint model.checkpoint_path=/path/to/last.ckpt
+_target_: regrex.models.enformer.load_enformer_from_lightning_checkpoint
+checkpoint_path: ???  # Required: path to a .ckpt file
+map_location: null    # Optional: 'cpu', 'cuda', etc.

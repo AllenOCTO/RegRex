@@ -1,0 +1,24 @@
+defaults:
+  - eval: example
+  - data: single_species_toy
+  - override hydra/job_logging: custom
+  - _self_
+
+seed: 42
+device: cpu
+output_dir: eval_output
+cache_dir: cache/eval
+use_cache: true
+# Chunk size for Stage 1 torchmetrics updates; lower it to bound peak memory on big models.
+metric_batch_size: 64
+
+wandb:
+  enabled: false
+  project: regrex-eval
+  run_name: null
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: hydraruns/eval

@@ -12,7 +12,7 @@ import argparse
 
 from dotenv import load_dotenv
 
-from enhancerdesigner.hub.push import push_to_hub
+from regrex.hub.push import push_to_hub
 
 
 def main() -> None:

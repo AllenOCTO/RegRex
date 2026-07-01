@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from omegaconf import OmegaConf
 
-from enhancerdesigner.training.checkpoint_utils import (
+from regrex.training.checkpoint_utils import (
     get_wandb_run_id,
     resolve_ckpt_path,
     save_wandb_run_id,
@@ -19,7 +19,7 @@ def run_dir(tmp_path):
     """Patch ``_get_run_dir`` to return ``tmp_path`` so the helpers run without
     a real Hydra context."""
     with patch(
-        "enhancerdesigner.training.checkpoint_utils._get_run_dir",
+        "regrex.training.checkpoint_utils._get_run_dir",
         return_value=tmp_path,
     ):
         yield tmp_path
@@ -76,6 +76,82 @@ def test_resolve_ckpt_path_returns_absolute_path(run_dir):
     result = resolve_ckpt_path(cfg)
     assert result is not None
     assert Path(result).is_absolute()
+
+
+def test_auto_resume_from_custom_dirpath(run_dir, tmp_path):
+    """resolve_ckpt_path finds last.ckpt in callbacks.model_checkpoint.dirpath."""
+    custom_dir = tmp_path / "custom_checkpoints"
+    custom_dir.mkdir()
+    last_ckpt = custom_dir / "last.ckpt"
+    last_ckpt.touch()
+
+    cfg = OmegaConf.create(
+        {
+            "resume_from_checkpoint": None,
+            "callbacks": {"model_checkpoint": {"dirpath": str(custom_dir)}},
+        }
+    )
+    result = resolve_ckpt_path(cfg)
+    assert result == str(last_ckpt.resolve())
+
+
+def test_custom_dirpath_no_last_ckpt_falls_through(run_dir, tmp_path):
+    """When custom dirpath has no last.ckpt, falls through to hydra dir."""
+    custom_dir = tmp_path / "custom_checkpoints"
+    custom_dir.mkdir()
+
+    ckpt_dir = run_dir / "checkpoints"
+    ckpt_dir.mkdir()
+    hydra_last = ckpt_dir / "last.ckpt"
+    hydra_last.touch()
+
+    cfg = OmegaConf.create(
+        {
+            "resume_from_checkpoint": None,
+            "callbacks": {"model_checkpoint": {"dirpath": str(custom_dir)}},
+        }
+    )
+    result = resolve_ckpt_path(cfg)
+    assert result == str(hydra_last.resolve())
+
+
+@pytest.mark.parametrize("blank_dirpath", ["", "   ", "\n\t"])
+def test_custom_dirpath_ignores_blank_value(run_dir, blank_dirpath):
+    """Blank custom dirpath is ignored to avoid resolving from current directory."""
+    ckpt_dir = run_dir / "checkpoints"
+    ckpt_dir.mkdir()
+    hydra_last = ckpt_dir / "last.ckpt"
+    hydra_last.touch()
+
+    cfg = OmegaConf.create(
+        {
+            "resume_from_checkpoint": None,
+            "callbacks": {"model_checkpoint": {"dirpath": blank_dirpath}},
+        }
+    )
+    result = resolve_ckpt_path(cfg)
+    assert result == str(hydra_last.resolve())
+
+
+def test_custom_dirpath_expands_user_home(run_dir, tmp_path, monkeypatch):
+    """Tilde custom dirpath is expanded before looking for last.ckpt."""
+    home_dir = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home_dir))
+    monkeypatch.setenv("USERPROFILE", str(home_dir))
+
+    custom_dir = home_dir / "custom_checkpoints"
+    custom_dir.mkdir(parents=True)
+    last_ckpt = custom_dir / "last.ckpt"
+    last_ckpt.touch()
+
+    cfg = OmegaConf.create(
+        {
+            "resume_from_checkpoint": None,
+            "callbacks": {"model_checkpoint": {"dirpath": "~/custom_checkpoints"}},
+        }
+    )
+    result = resolve_ckpt_path(cfg)
+    assert result == str(last_ckpt.resolve())
 
 
 # ---------------------------------------------------------------------------
@@ -138,9 +214,7 @@ def test_setup_logger_resumes_wandb_run(run_dir):
     mock_logger = MagicMock()
     mock_logger.experiment.id = run_id
 
-    with patch(
-        "enhancerdesigner.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger
-    ) as mock_inst:
+    with patch("regrex.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger) as mock_inst:
         result = setup_logger_with_wandb_resume(cfg)
 
     # Verify instantiate was called with resume kwargs
@@ -164,7 +238,7 @@ def test_setup_logger_saves_run_id_for_new_run(run_dir):
     mock_logger = MagicMock()
     mock_logger.experiment.id = new_run_id
 
-    with patch("enhancerdesigner.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger):
+    with patch("regrex.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger):
         setup_logger_with_wandb_resume(cfg)
 
     assert get_wandb_run_id(run_dir) == new_run_id
@@ -183,9 +257,7 @@ def test_setup_logger_no_resume_args_for_fresh_run(run_dir):
     mock_logger = MagicMock()
     mock_logger.experiment.id = "brand_new"
 
-    with patch(
-        "enhancerdesigner.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger
-    ) as mock_inst:
+    with patch("regrex.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger) as mock_inst:
         setup_logger_with_wandb_resume(cfg)
 
     call_kwargs = mock_inst.call_args
@@ -209,9 +281,7 @@ def test_setup_logger_non_wandb_ignores_run_id_file(run_dir):
 
     mock_logger = MagicMock()
 
-    with patch(
-        "enhancerdesigner.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger
-    ) as mock_inst:
+    with patch("regrex.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger) as mock_inst:
         result = setup_logger_with_wandb_resume(cfg)
 
     # id/resume must not be forwarded to a non-W&B logger

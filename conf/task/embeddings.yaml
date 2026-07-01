@@ -1,0 +1,22 @@
+# @package _global_
+embeddings:
+  layer: model.transformer
+  batch_size: 4
+  # Output filenames (override to avoid overwriting across runs)
+  embeddings_filename: embeddings.pt
+  metadata_filename: metadata_with_embeddings.tsv
+  umap:
+    enabled: true
+    n_neighbors: 30
+    min_dist: 0.3
+    color_by: ${data.metadata_columns}
+    filename: umap.png
+  tsne:
+    enabled: false
+    perplexity: 30
+    color_by: ${data.metadata_columns}
+    filename: tsne.png
+  pca:
+    enabled: false
+    color_by: ${data.metadata_columns}
+    filename: pca.png

@@ -3,7 +3,7 @@
 import torch
 import torch.nn as nn
 
-from enhancerdesigner.models.base import BaseModel
+from regrex.models.base import BaseModel
 
 
 class _StubModel(BaseModel):

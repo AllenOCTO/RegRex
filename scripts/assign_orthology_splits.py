@@ -34,8 +34,8 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
-from enhancerdesigner.data.orthology import build_orthology_index, create_component_splits
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.data.orthology import build_orthology_index, create_component_splits
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__, show_stats=False, level="INFO")
 

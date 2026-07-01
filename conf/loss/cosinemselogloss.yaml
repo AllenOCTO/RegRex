@@ -1,1 +1,7 @@
-_target_: enhancerdesigner.losses.CosineMSELogLoss
+_target_: regrex.losses.CosineMSELogLoss
+# Dynamic range of the cosine weight, anchored at 1.0. 1.0 => fixed equal
+# contribution; >1 lets high MSE amplify the cosine term up to max_weight.
+max_weight: 1.0
+# Pre-log scaling: loss uses log(1 + multiplier * x). Amplifies small target
+# values so the log compression gives useful gradient near zero (CREsted: 1000).
+multiplier: 1000.0

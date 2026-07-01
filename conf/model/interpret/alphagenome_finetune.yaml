@@ -1,0 +1,14 @@
+# AlphaGenome finetuned model configuration for interpretability
+
+model_class: regrex.models.lightning_module.BaseLightningModule
+
+seq_length: 1048576
+bin_size: 128
+output_bins: 8192
+
+# tangermeme expects (batch, 4, length); AlphaGenome expects (batch, length, 4)
+requires_wrapper: true
+
+wrapper:
+  transpose_input: true
+  disable_checkpointing: true  # Gradient checkpointing incompatible with DeepLIFT

@@ -7,7 +7,7 @@ import torch
 from omegaconf import DictConfig, ListConfig
 from torch import Tensor
 
-from enhancerdesigner.models.lightning_module import BaseLightningModule
+from regrex.models.lightning_module import BaseLightningModule
 
 # ---------------------------------------------------------------------------
 # Mock model – replaces DilatedCNN during tests to avoid slow computation
@@ -71,7 +71,7 @@ def _mock_create_dilated_cnn(target_names, *, species_list=None, **model_config)
 def patch_create(monkeypatch):
     """Patch create_dilated_cnn so tests don't build the real model."""
     monkeypatch.setattr(
-        "enhancerdesigner.models.dilated_cnn.create_dilated_cnn",
+        "regrex.models.dilated_cnn.create_dilated_cnn",
         _mock_create_dilated_cnn,
     )
 
@@ -88,7 +88,7 @@ def single_species_config():
         "species": "human",
         "target_names": [f"track_{i}" for i in range(10)],
         "model_config": {
-            "_target_": "enhancerdesigner.models.dilated_cnn.create_dilated_cnn",
+            "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
             "seq_len": 1024,
             "output_length": 1,
         },
@@ -100,11 +100,11 @@ def single_species_config():
         },
         "loss_fn_config": {"_target_": "torch.nn.MSELoss"},
         "learning_rate": 1e-4,
-        "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrMeanAcrossBatchPerTarget"}],
+        "train_metrics_config": [{"_target_": "regrex.training.metrics.PearsonCorrMeanAcrossBatchPerTarget"}],
         "val_metrics_config": [
-            {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
-            {"_target_": "enhancerdesigner.training.metrics.MaskedMeanSquaredError"},
-            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget"},
+            {"_target_": "regrex.training.metrics.MaskedMeanAbsoluteError"},
+            {"_target_": "regrex.training.metrics.MaskedMeanSquaredError"},
+            {"_target_": "regrex.training.metrics.PearsonCorrAcrossBatchPerTarget"},
         ],
     }
 
@@ -119,7 +119,7 @@ def multi_species_config():
             "mouse": [f"mouse_track_{i}" for i in range(8)],
         },
         "model_config": {
-            "_target_": "enhancerdesigner.models.dilated_cnn.create_dilated_cnn",
+            "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
             "seq_len": 1024,
             "output_length": 1,
         },
@@ -131,10 +131,10 @@ def multi_species_config():
         },
         "loss_fn_config": {"_target_": "torch.nn.MSELoss"},
         "learning_rate": 1e-4,
-        "train_metrics_config": [{"_target_": "enhancerdesigner.training.metrics.PearsonCorrMeanAcrossBatchPerTarget"}],
+        "train_metrics_config": [{"_target_": "regrex.training.metrics.PearsonCorrMeanAcrossBatchPerTarget"}],
         "val_metrics_config": [
-            {"_target_": "enhancerdesigner.training.metrics.MaskedMeanAbsoluteError"},
-            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget"},
+            {"_target_": "regrex.training.metrics.MaskedMeanAbsoluteError"},
+            {"_target_": "regrex.training.metrics.PearsonCorrAcrossBatchPerTarget"},
         ],
     }
 
@@ -367,7 +367,7 @@ class TestMultiSpeciesSpecific:
         """Per-target metrics should include species and target name in key."""
         # Use the per-target metric for train
         multi_species_config["train_metrics_config"] = [
-            {"_target_": "enhancerdesigner.training.metrics.PearsonCorrAcrossBatchPerTarget"},
+            {"_target_": "regrex.training.metrics.PearsonCorrAcrossBatchPerTarget"},
         ]
         module = BaseLightningModule(**multi_species_config)
         logged = {}

@@ -1,3 +1,8 @@
+# Inference: run model predictions and extract embeddings.
+#
+# Usage:
+#   uv run python regrex/inference.py task=embeddings
+#   uv run python regrex/inference.py task=embeddings embeddings.layer=model.transformer
 defaults:
   - data: inference/tsv
   - model: enformer_pretrained
@@ -8,32 +13,29 @@ seed: 42
 device: auto  # auto | cuda | cpu
 
 # Species head for multi-species models (e.g. human, mouse).
-# Used when data.species_column is not set.  Leave null for single-species models.
-species: null
-
-# Tasks to run (list of: embeddings, contributions)
-tasks:
-  - embeddings
+# Leave null for single-species models.
+species: human
 
 # --- Embedding extraction ---
 embeddings:
   layer: model.transformer
   batch_size: 4
+  # Output filenames (override to avoid overwriting across runs)
+  embeddings_filename: embeddings.pt
+  metadata_filename: metadata_with_embeddings.tsv
   umap:
     enabled: true
     n_neighbors: 30
     min_dist: 0.3
     color_by: ${data.metadata_columns}
-
-# --- Contribution scores ---
-contributions:
-  method: saliency_map      # saliency_map | integrated_grad | expected_integrated_grad | mutagenesis
-  target_idx: null           # track index to explain (null = all tracks summed)
-  style: logo                # logo | bar
-  n_sequences: 5             # compute for the first N sequences
-  batch_size: 4
+    filename: umap.png
 
 save_embeddings: true  # save embeddings tensor (.pt) and metadata TSV
+
+# Plot defaults
+plot:
+  dpi: 300
+  max_plot_points: 50000
 
 name: inference
 hydra:

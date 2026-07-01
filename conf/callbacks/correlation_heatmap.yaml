@@ -1,2 +1,2 @@
-_target_: enhancerdesigner.training.callbacks.CorrelationHeatmapCallback
+_target_: regrex.training.callbacks.CorrelationHeatmapCallback
 log_every_n_epochs: 1

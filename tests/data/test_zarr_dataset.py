@@ -1,5 +1,5 @@
 """
-Tests for datasets in enhancerdesigner.data.zarr_dataset
+Tests for datasets in regrex.data.zarr_dataset
 """
 
 import numpy as np
@@ -9,7 +9,7 @@ import torch
 import zarr
 from torch.utils.data import DataLoader
 
-from enhancerdesigner.data.zarr_dataset import (
+from regrex.data.zarr_dataset import (
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
     SingleSpecieDataset,
@@ -340,6 +340,40 @@ def test_reverse_complement_disabled_for_val_test(toy_zarr_data):
         for i in range(min(10, len(dataset))):
             sample = dataset[i]
             assert sample["reverse_complemented"] is False, f"reverse_complemented should be False for {split} split"
+
+
+def test_empty_chrom_list_returns_empty_dataset(toy_zarr_data):
+    """Explicitly empty chromosome list yields a zero-length dataset (no error)."""
+    split_config = {
+        "method": "chromosome",
+        "train_chroms": ["chr1"],
+        "val_chroms": [],
+        "test_chroms": ["chr3"],
+    }
+    dataset = SingleSpecieDataset(
+        zarr_root=toy_zarr_data["zarr_root"],
+        split_config=split_config,
+        split="val",
+        species="human",
+    )
+    assert len(dataset) == 0
+
+
+def test_unknown_chrom_list_still_raises(toy_zarr_data):
+    """A non-empty chrom list that matches nothing is still an error (likely typo)."""
+    split_config = {
+        "method": "chromosome",
+        "train_chroms": ["chr1"],
+        "val_chroms": ["chr99"],
+        "test_chroms": ["chr3"],
+    }
+    with pytest.raises(ValueError, match="No windows found"):
+        SingleSpecieDataset(
+            zarr_root=toy_zarr_data["zarr_root"],
+            split_config=split_config,
+            split="val",
+            species="human",
+        )
 
 
 def test_single_specie_dataloader_no_shuffle(toy_zarr_data):

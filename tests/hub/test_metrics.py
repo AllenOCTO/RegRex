@@ -1,8 +1,8 @@
-"""Tests for enhancerdesigner.hub.metrics module."""
+"""Tests for regrex.hub.metrics module."""
 
 import json
 
-from enhancerdesigner.hub.metrics import (
+from regrex.hub.metrics import (
     _find_wandb_summary,
     _split_metric_key,
     classify_metrics,

@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 import zarr
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__, level="DEBUG")
 

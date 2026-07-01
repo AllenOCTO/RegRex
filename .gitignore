@@ -1,3 +1,9 @@
+*.png
+prediction_visualizations/
+interpretability_plots/
+run_inference_tests*.sh
+test_seqs.tsv
+
 # vscode settings
 .vscode/
 
@@ -104,3 +110,9 @@ generated_sequences/
 .cache/
 .mypy_cache/
 .ruff_cache/
+cache/
+
+# Evaluation outputs
+eval_output/
+
+multi-species-comparison/*

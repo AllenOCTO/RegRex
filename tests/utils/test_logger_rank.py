@@ -4,7 +4,7 @@ import logging
 
 import pytest
 
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.utils.logger import setup_logger
 
 
 @pytest.fixture(autouse=True)
