@@ -2,21 +2,21 @@ name: Tests
 
 on:
   push:
-    branches: [ main, dev ]
+    branches: [ main ]
   pull_request:
     types: [opened, synchronize, reopened]
+
+# Cancel superseded runs on the same ref (e.g. rapid pushes to a PR branch).
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
 
     steps:
     - uses: actions/checkout@v6
-      with:
-        ref: ${{ github.head_ref }}  # Checkout the actual PR branch
-        token: ${{ secrets.GITHUB_TOKEN }}
 
     - name: Install uv
       uses: astral-sh/setup-uv@v7
@@ -35,43 +35,17 @@ jobs:
         uv sync --group dev --group s3
 
     - name: Run tests
-      id: tests
       run: |
-        PYTEST_ARGS=(tests/ -v --cov=regrex --cov-report=xml --cov-report=term-missing)
+        # Quick suite on every PR/branch; full suite (slow + integration) only
+        # when landing on main (PR targeting main, or push to main itself).
+        PYTEST_ARGS=(tests/)
 
         if [[ "${{ github.ref }}" == "refs/heads/main" || "${{ github.base_ref }}" == "main" ]]; then
-          echo "Running full test suite including slow tests."
+          echo "Landing on main: running full suite including slow and integration tests."
         else
-          echo "Running non-slow test suite."
-          PYTEST_ARGS+=(-m "not slow")
+          # Quick suite is a subset, so don't enforce the global coverage floor here.
+          echo "Running quick suite (excluding slow and integration tests)."
+          PYTEST_ARGS+=(-m "not slow and not integration" --cov-fail-under=0)
         fi
 
         uv run pytest "${PYTEST_ARGS[@]}"
-
-    - name: Generate and publish badges
-      if: github.ref == 'refs/heads/main' && github.event_name == 'push' && always()
-      run: |
-        uv run coverage-badge -o coverage.svg -f
-
-        if [ "${{ steps.tests.outcome }}" == "success" ]; then
-          curl -o tests.svg "https://img.shields.io/badge/tests-passing-darkgreen"
-        else
-          curl -o tests.svg "https://img.shields.io/badge/tests-failing-red"
-        fi
-
-        # Publish SVGs to a dedicated, unprotected `badges` branch via a clean
-        # temp clone so nothing touches the protected `main` checkout.
-        tmp=$(mktemp -d)
-        cp coverage.svg tests.svg "$tmp/"
-        cd "$tmp"
-        git init -q
-        git config user.email "github-actions[bot]@users.noreply.github.com"
-        git config user.name "github-actions[bot]"
-        git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
-        if git fetch --depth=1 origin badges:badges 2>/dev/null; then
-          git checkout -q badges
-        else
-          git checkout -q --orphan badges
-        fi
-        git add coverage.svg tests.svg
-        git diff --staged --quiet || { git commit -q -m "Update badges [skip ci]"; git push -q origin badges; }
