@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
 import torch
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 from regrex.data.base import BaseSequenceData
 from regrex.models.base import BaseModel
@@ -21,7 +21,12 @@ def run_embeddings(
     cfg: DictConfig,
     output_dir: Path,
 ) -> torch.Tensor:
-    """Extract layer embeddings. Optionally run UMAP and save plots.
+    """Extract layer embeddings. Optionally run UMAP, t-SNE, and/or PCA and save plots.
+
+    Output filenames default to ``embeddings.pt``, ``metadata_with_embeddings.tsv``,
+    and ``{umap,tsne,pca}.png`` but can be overridden via the config:
+    ``embeddings.embeddings_filename``, ``embeddings.metadata_filename``, and
+    ``embeddings.{umap,tsne,pca}.filename``.
 
     Args:
         model: Model implementing BaseModel.
@@ -56,11 +61,14 @@ def run_embeddings(
     logger.info(f"Embedding matrix: {embeddings.shape}")
 
     if cfg.save_embeddings:
-        torch.save(embeddings, output_dir / "embeddings.pt")
-        logger.info(f"Saved embeddings to {output_dir / 'embeddings.pt'}")
+        embeddings_path = output_dir / emb_cfg.get("embeddings_filename", "embeddings.pt")
+        torch.save(embeddings, embeddings_path)
+        logger.info(f"Saved embeddings to {embeddings_path}")
+
+    emb_np = embeddings.detach().cpu().numpy()
 
     # UMAP
-    if emb_cfg.umap.enabled and len(meta) >= emb_cfg.umap.n_neighbors:
+    if emb_cfg.umap.enabled and len(meta) > emb_cfg.umap.n_neighbors:
         from umap import UMAP
 
         reducer = UMAP(
@@ -69,17 +77,86 @@ def run_embeddings(
             n_neighbors=emb_cfg.umap.n_neighbors,
             min_dist=emb_cfg.umap.min_dist,
         )
-        coords = reducer.fit_transform(embeddings.numpy())
+        coords = reducer.fit_transform(emb_np)
         meta["UMAP1"] = coords[:, 0]
         meta["UMAP2"] = coords[:, 1]
 
         color_cols = [c for c in (emb_cfg.umap.color_by or []) if c in meta.columns]
         if color_cols:
-            _plot_umap(meta, color_cols, output_dir, dpi=cfg.plot.dpi)
+            _plot_scatter(
+                meta,
+                "UMAP1",
+                "UMAP2",
+                color_cols,
+                output_dir,
+                emb_cfg.umap.get("filename", "umap.png"),
+                dpi=cfg.plot.dpi,
+            )
     elif emb_cfg.umap.enabled:
         logger.warning(f"Skipping UMAP: only {len(meta)} sequences but n_neighbors={emb_cfg.umap.n_neighbors}")
 
-    meta.to_csv(output_dir / "metadata_with_embeddings.tsv", sep="\t", index=False)
+    # t-SNE — OmegaConf.select handles configs that predate the tsne section
+    tsne_cfg = OmegaConf.select(emb_cfg, "tsne")
+    if tsne_cfg is not None and tsne_cfg.enabled and len(meta) > tsne_cfg.perplexity:
+        from sklearn.manifold import TSNE
+
+        tsne = TSNE(
+            n_components=2,
+            random_state=cfg.seed,
+            perplexity=tsne_cfg.perplexity,
+        )
+        coords = tsne.fit_transform(emb_np)
+        meta["tSNE1"] = coords[:, 0]
+        meta["tSNE2"] = coords[:, 1]
+
+        color_cols = [c for c in (tsne_cfg.color_by or []) if c in meta.columns]
+        if color_cols:
+            _plot_scatter(
+                meta,
+                "tSNE1",
+                "tSNE2",
+                color_cols,
+                output_dir,
+                tsne_cfg.get("filename", "tsne.png"),
+                dpi=cfg.plot.dpi,
+            )
+    elif tsne_cfg is not None and tsne_cfg.enabled:
+        logger.warning(
+            "Skipping t-SNE: only %d sequences but perplexity=%d (requires n_samples > perplexity)",
+            len(meta),
+            tsne_cfg.perplexity,
+        )
+
+    # PCA — OmegaConf.select handles configs that predate the pca section
+    pca_cfg = OmegaConf.select(emb_cfg, "pca")
+    if pca_cfg is not None and pca_cfg.enabled and len(meta) >= 2:
+        from sklearn.decomposition import PCA
+
+        pca = PCA(n_components=2)
+        coords = pca.fit_transform(emb_np)
+        meta["PC1"] = coords[:, 0]
+        meta["PC2"] = coords[:, 1]
+        logger.info(
+            "PCA explained variance: PC1=%.1f%%, PC2=%.1f%%",
+            pca.explained_variance_ratio_[0] * 100,
+            pca.explained_variance_ratio_[1] * 100,
+        )
+
+        color_cols = [c for c in (pca_cfg.color_by or []) if c in meta.columns]
+        if color_cols:
+            _plot_scatter(
+                meta,
+                "PC1",
+                "PC2",
+                color_cols,
+                output_dir,
+                pca_cfg.get("filename", "pca.png"),
+                dpi=cfg.plot.dpi,
+            )
+    elif pca_cfg is not None and pca_cfg.enabled:
+        logger.warning("Skipping PCA: need >= 2 samples, got n_samples=%d", len(meta))
+
+    meta.to_csv(output_dir / emb_cfg.get("metadata_filename", "metadata_with_embeddings.tsv"), sep="\t", index=False)
     return embeddings
 
 
@@ -123,14 +200,17 @@ def _extract_per_species(
     return embeddings
 
 
-def _plot_umap(
+def _plot_scatter(
     meta: pd.DataFrame,
+    x_col: str,
+    y_col: str,
     color_cols: list[str],
     output_dir: Path,
+    filename: str,
     *,
     dpi: int = 300,
 ) -> None:
-    """Save a UMAP scatter plot with one panel per colour column."""
+    """Save a scatter plot with one panel per colour column."""
     sns.set_theme(style="whitegrid", context="paper", font_scale=1.2)
     fig, axes = plt.subplots(1, len(color_cols), figsize=(7 * len(color_cols), 6))
     if len(color_cols) == 1:
@@ -140,8 +220,8 @@ def _plot_umap(
         palette = "tab20" if n_unique > 10 else "Set2"
         sns.scatterplot(
             data=meta,
-            x="UMAP1",
-            y="UMAP2",
+            x=x_col,
+            y=y_col,
             hue=col,
             ax=ax,
             s=15,
@@ -158,6 +238,6 @@ def _plot_umap(
             fontsize=9,
         )
     plt.tight_layout()
-    fig.savefig(output_dir / "umap.png", dpi=dpi, bbox_inches="tight")
+    fig.savefig(output_dir / filename, dpi=dpi, bbox_inches="tight")
     plt.close(fig)
-    logger.info(f"Saved UMAP plot to {output_dir / 'umap.png'}")
+    logger.info(f"Saved plot to {output_dir / filename}")

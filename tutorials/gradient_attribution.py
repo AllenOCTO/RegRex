@@ -279,20 +279,17 @@ for method_name, per_motif in results.items():
 # %% [markdown]
 # ## Loading a finetuned Enformer checkpoint
 #
-# `load_model_for_tangermeme` wraps a saved checkpoint in `EnformerWrapper`
-# and disables gradient checkpointing so that DeepLIFT/SHAP works correctly.
-# Replace the path and config with your own files:
+# Use `load_model_from_lightning_checkpoint` to load a checkpoint saved by
+# `BaseLightningModule` (the unified finetuning path).  No separate config
+# file is required — the checkpoint stores everything needed.
 #
 # ```python
-# from omegaconf import OmegaConf
-# from regrex.interpretation.tangermeme import load_model_for_tangermeme
-# model_cfg = OmegaConf.load("../conf/model/enformer_finetuned.yaml")
-# finetuned = load_model_for_tangermeme(
-#     checkpoint_path="/path/to/checkpoint.ckpt",
-#     model_config=model_cfg,
-#     device=DEVICE,
+# from regrex.models.checkpoint_utils import load_model_from_lightning_checkpoint
+# finetuned = load_model_from_lightning_checkpoint(
+#     "/path/to/checkpoint.ckpt",
+#     map_location=DEVICE,
 # )
-# # Ready for saliency_map / deep_lift_shap without further configuration.
+# # Ready for saliency_map / integrated_gradients without further configuration.
 # ```
 
 logger.info("Tutorial complete.")

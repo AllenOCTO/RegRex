@@ -242,7 +242,7 @@ def _plot_position_effects(motif: str, position_effects: dict, output_dir: Path)
 
     plt.tight_layout()
     plot_path = output_dir / f"marginalization_position_effects_{motif}.png"
-    plt.savefig(plot_path, dpi=150, bbox_inches="tight")
+    plt.savefig(plot_path, dpi=300, bbox_inches="tight")
     plt.close()
 
     logger.info(f"Saved position effects plot to {plot_path}")
@@ -324,7 +324,7 @@ def compare_motif_effects(
     if output_dir:
         output_dir.mkdir(parents=True, exist_ok=True)
         plot_path = output_dir / "motif_effects_comparison.png"
-        plt.savefig(plot_path, dpi=150, bbox_inches="tight")
+        plt.savefig(plot_path, dpi=300, bbox_inches="tight")
         plt.close()
         logger.info(f"Saved motif comparison plot to {plot_path}")
     else:

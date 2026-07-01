@@ -31,20 +31,22 @@
 # ## Setup
 
 # %%
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
 import torch
 import tfmindi as tm
-from umap import UMAP
+from omegaconf import OmegaConf
 
 from regrex.data import GenomicData
+from regrex.inference_tasks.embeddings import run_embeddings
 from regrex.interpretation import (
     analyze_seqlets,
     contribution_scores,
     deep_lift_shap,
-    extract_layer_embeddings,
     marginalize,
     resolve_targets,
     search_targets,
@@ -65,6 +67,8 @@ DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 BATCH_SIZE = 4
 N_CONTRIB_SEQUENCES = 5
 RANDOM_SEED = 42
+OUTPUT_DIR = Path("tutorials/output")
+OUTPUT_DIR.mkdir(exist_ok=True)
 
 # %% [markdown]
 # ## Load model
@@ -156,96 +160,24 @@ layers[-5:]
 # In practice, for most downstream tasks (variant effect prediction, enhancer classification, etc.), `final_pointwise` and `model.transformer` (last block output) are the two worth comparing. The rest are mainly useful for interpretability/probing experiments.
 
 # %%
-EMBED_LAYER = "model.transformer" # the final transformer block output
+EMBED_LAYER = "model.transformer"  # the final transformer block output
 
-logger.info(f"Extracting embeddings from: {EMBED_LAYER}")
-
-embeddings_list = []
-
-for species_assembly, species_name in ASSEMBLY_TO_SPECIES.items():
-    mask = meta["Species"] == species_assembly
-    if not mask.any():
-        continue
-    # Slice the GenomicData directly: returns a new GenomicData bound
-    # to the same model, with metadata preserved.
-    species_data = genomic_data[torch.from_numpy(mask.values)]
-    logger.info(f"  {species_name}: {len(species_data)} sequences")
-    emb = extract_layer_embeddings(
-        model,
-        species_data,
-        layer_name=EMBED_LAYER,
-        species=species_name,
-        batch_size=BATCH_SIZE,
-    )
-    embeddings_list.append((mask, emb.cpu()))
-
-# Assemble into a single matrix — pool over the sequence/bin dimension
-# to get one vector per sequence.
-all_embeddings = torch.zeros(len(meta), embeddings_list[0][1].shape[-1])
-for mask, emb in embeddings_list:
-    # emb shape is typically (n, bins, channels) — mean-pool over bins
-    if emb.ndim == 3:
-        emb = emb.mean(dim=1)
-    all_embeddings[mask.values] = emb
-
-del embeddings_list
-logger.info(f"Embedding matrix: {all_embeddings.shape}")
-
-# %% [markdown]
-# ## UMAP visualisation
-#
-# Two panels: coloured by **Primary TCP** (cell-type class) and by
-# **Class** (on-target / off-target labelling status).
-
-# %%
-reducer = UMAP(n_components=2, random_state=RANDOM_SEED, n_neighbors=30, min_dist=0.3)
-umap_coords = reducer.fit_transform(all_embeddings.numpy())
-meta["UMAP1"] = umap_coords[:, 0]
-meta["UMAP2"] = umap_coords[:, 1]
-
-# %%
-sns.set_theme(style="whitegrid", context="paper", font_scale=1.2)
-
-# -- config per column --
-CLASS_ORDER = [
-    "On_Target_strong",
-    "On_Target_weak",
-    "Mixed_Target_strong",
-    "Mixed_Target_weak",
-    "Off_Target_strong",
-    "Off_Target_weak",
-    "No_Labeling_none",
-]
-
-col_configs = {
-    "Primary TCP": {"top_n": 12, "palette": "tab20"},
-    "Class": {"order": CLASS_ORDER, "palette": "Set2"},
-    "enformer_species": {"palette": "Set1"},
-}
-
-fig, axes = plt.subplots(1, len(col_configs), figsize=(8 * len(col_configs), 6))
-
-for ax, (col, cfg) in zip(axes, col_configs.items(), strict=False):
-    df = meta.copy()
-    kw = {"s": 15, "alpha": 0.7, "edgecolor": "none"}
-
-    # collapse rare categories if top_n specified
-    if "top_n" in cfg:
-        top = df[col].value_counts().head(cfg["top_n"]).index
-        df[col] = df[col].where(df[col].isin(top), "Other")
-        cats = top.tolist() + ["Other"]
-        kw["palette"] = dict(zip(cats, sns.color_palette(cfg["palette"], len(top)) + [(0.8, 0.8, 0.8)], strict=True))
-    else:
-        order = cfg.get("order", sorted(df[col].dropna().unique()))
-        kw["hue_order"] = order
-        kw["palette"] = dict(zip(order, sns.color_palette(cfg["palette"], len(order)), strict=True))
-
-    sns.scatterplot(data=df, x="UMAP1", y="UMAP2", hue=col, ax=ax, **kw)
-    ax.set_title(f"Coloured by {col}")
-    ax.legend(bbox_to_anchor=(1.02, 1), loc="upper left", frameon=False, markerscale=2, fontsize=9)
-
-plt.tight_layout()
-plt.show()
+# run_embeddings handles per-species extraction, UMAP/PCA/t-SNE, and saves plots.
+color_cols = ["Primary TCP", "Class", "enformer_species"]
+emb_cfg = OmegaConf.create({
+    "embeddings": {
+        "layer": EMBED_LAYER,
+        "batch_size": BATCH_SIZE,
+        "umap": {"enabled": True, "n_neighbors": 30, "min_dist": 0.3, "color_by": color_cols},
+        "tsne": {"enabled": True, "perplexity": 30, "color_by": color_cols},
+        "pca": {"enabled": True, "color_by": color_cols},
+    },
+    "data": {"species_column": "enformer_species"},
+    "save_embeddings": False,
+    "seed": RANDOM_SEED,
+    "plot": {"dpi": 150},
+})
+all_embeddings = run_embeddings(model, genomic_data, emb_cfg, OUTPUT_DIR)
 
 # %% [markdown]
 # ## Contribution scores for the first sequences
@@ -495,8 +427,8 @@ y_before, y_after = marginalize(
     species="human",
 )
 
-# Summarise effect: mean prediction change across positions and output bins
-effect = (y_after - y_before).mean(dim=(1, 2))  # (batch, num_tracks)
+# Summarise effect: mean prediction change across output bins, keep tracks dim
+effect = (y_after - y_before).mean(dim=1)  # (batch, num_tracks)
 k562_effect = effect[:, target_idx].cpu()
 
 logger.info(f"Mean prediction change for {TEST_MOTIF} on K562 track:")
