@@ -24,7 +24,6 @@ jobs:
         version: "latest"
         enable-cache: true
         cache-dependency-glob: "uv.lock"
-        prune-cache: false  # keep large pre-built wheels (torch, ...) cached
 
     - name: Set up Python
       uses: actions/setup-python@v6
