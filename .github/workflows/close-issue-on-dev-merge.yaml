@@ -1,29 +1,24 @@
 name: Close issues on merge to dev
 on:
-  push:
-    branches:
-      - dev
+  pull_request:
+    types: [closed]
+    branches: [dev]
 jobs:
   close_linked_issue:
+    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     permissions:
       issues: write
-      contents: read
-      pull-requests: read
     steps:
       - uses: actions/github-script@v8
         with:
           script: |
             const { owner, repo } = context.repo;
-
-            // GitHub's closingIssuesReferences / native auto-close only fire for
-            // PRs targeting the default branch (main). These PRs target dev, so
-            // we parse the merged PR body for closing keywords ourselves.
-            const prs = await github.rest.repos.listPullRequestsAssociatedWithCommit({
-              owner, repo, commit_sha: context.sha,
-            });
-            const pr = prs.data.find(p => p.merged_at && p.base?.ref === 'dev');
-            if (!pr || !pr.body) { console.log('No merged PR targeting dev/body for this commit'); return; }
+            // Read the merged PR body straight from the event payload. (Native
+            // auto-close only fires for the default branch; a push-triggered
+            // commit->PR lookup races with GitHub's indexing right after merge.)
+            const pr = context.payload.pull_request;
+            if (!pr.body) { console.log('Merged PR has no body'); return; }
 
             const KW = '(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)';
             const numbers = new Set();
@@ -35,8 +30,6 @@ jobs:
 
             // Full issue URL, restricted to THIS repo (or its former name, so an
             // old enhancer-designer/issues/N URL still resolves after the rename).
-            // Owner+repo must both match to avoid closing a same-numbered issue in
-            // another repo under the same owner.
             const REPO_ALIASES = new Set([repo.toLowerCase(), 'enhancer-designer']);
             const urlRe = new RegExp(`${KW}\\s*:?\\s+https?://github\\.com/([^\\s/]+)/([^\\s/]+)/issues/(\\d+)`, 'gi');
             for (const m of pr.body.matchAll(urlRe))
