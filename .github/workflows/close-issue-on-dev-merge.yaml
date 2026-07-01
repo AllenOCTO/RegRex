@@ -11,24 +11,40 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/github-script@v7
+      - uses: actions/github-script@v8
         with:
           script: |
             const { owner, repo } = context.repo;
+
+            // Find the PR merged by this push to dev.
             const prs = await github.rest.repos.listPullRequestsAssociatedWithCommit({
               owner, repo, commit_sha: context.sha,
             });
             const pr = prs.data.find(p => p.merged_at && p.base?.ref === 'dev');
-            if (!pr || !pr.body) { console.log('No merged PR targeting dev/body associated with this commit'); return; }
+            if (!pr) { console.log('No merged PR targeting dev associated with this commit'); return; }
 
-            const regex = /(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s*:?\s*((?:#\d+(?:\s*(?:,|and)\s*#\d+)*)+)/gi;
-            const issueNumbers = [
-              ...new Set([...pr.body.matchAll(regex)].flatMap(m => [...m[1].matchAll(/#(\d+)/g)].map(x => parseInt(x[1], 10)))),
-            ];
+            // Use the PR's closingIssuesReferences: GitHub resolves these from
+            // closing keywords (#123, full issue URLs) AND the Development
+            // sidebar links. This catches cases the body-only regex missed.
+            const { resource } = await github.graphql(`
+              query($owner: String!, $repo: String!, $number: Int!) {
+                resource: repository(owner: $owner, name: $repo) {
+                  pullRequest(number: $number) {
+                    closingIssuesReferences(first: 50) {
+                      nodes { number }
+                    }
+                  }
+                }
+              }
+            `, { owner, repo, number: pr.number });
+
+            const issueNumbers = resource.pullRequest.closingIssuesReferences.nodes.map(n => n.number);
+            if (issueNumbers.length === 0) {
+              console.log(`PR #${pr.number} has no linked closing issues`);
+              return;
+            }
 
             for (const n of issueNumbers) {
-              const issue = await github.rest.issues.get({ owner, repo, issue_number: n });
-              if (issue.data.pull_request) { console.log(`Skipping PR #${n}`); continue; }
               console.log(`Closing issue #${n}`);
               await github.rest.issues.update({ owner, repo, issue_number: n, state: 'closed', state_reason: 'completed' });
             }
