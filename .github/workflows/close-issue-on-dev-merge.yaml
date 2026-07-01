@@ -16,35 +16,32 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
 
-            // Find the PR merged by this push to dev.
+            // GitHub's closingIssuesReferences / native auto-close only fire for
+            // PRs targeting the default branch (main). These PRs target dev, so
+            // we parse the merged PR body for closing keywords ourselves.
             const prs = await github.rest.repos.listPullRequestsAssociatedWithCommit({
               owner, repo, commit_sha: context.sha,
             });
             const pr = prs.data.find(p => p.merged_at && p.base?.ref === 'dev');
-            if (!pr) { console.log('No merged PR targeting dev associated with this commit'); return; }
+            if (!pr || !pr.body) { console.log('No merged PR targeting dev/body for this commit'); return; }
 
-            // Use the PR's closingIssuesReferences: GitHub resolves these from
-            // closing keywords (#123, full issue URLs) AND the Development
-            // sidebar links. This catches cases the body-only regex missed.
-            const { resource } = await github.graphql(`
-              query($owner: String!, $repo: String!, $number: Int!) {
-                resource: repository(owner: $owner, name: $repo) {
-                  pullRequest(number: $number) {
-                    closingIssuesReferences(first: 50) {
-                      nodes { number }
-                    }
-                  }
-                }
-              }
-            `, { owner, repo, number: pr.number });
+            const KW = '(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)';
+            const numbers = new Set();
 
-            const issueNumbers = resource.pullRequest.closingIssuesReferences.nodes.map(n => n.number);
-            if (issueNumbers.length === 0) {
-              console.log(`PR #${pr.number} has no linked closing issues`);
-              return;
-            }
+            // Short form: "Closes #1", "Fixes #1, #2 and #3".
+            const shortRe = new RegExp(`${KW}\\s*:?\\s+((?:#\\d+(?:\\s*(?:,|and)\\s*#\\d+)*)+)`, 'gi');
+            for (const m of pr.body.matchAll(shortRe))
+              for (const x of m[1].matchAll(/#(\d+)/g)) numbers.add(parseInt(x[1], 10));
 
-            for (const n of issueNumbers) {
+            // Full issue URL, restricted to this owner (covers repo renames, e.g.
+            // an old enhancer-designer/issues/N URL still resolves to this repo).
+            const urlRe = new RegExp(`${KW}\\s*:?\\s+https?://github\\.com/([^\\s/]+)/[^\\s/]+/issues/(\\d+)`, 'gi');
+            for (const m of pr.body.matchAll(urlRe))
+              if (m[1].toLowerCase() === owner.toLowerCase()) numbers.add(parseInt(m[2], 10));
+
+            for (const n of numbers) {
+              const issue = await github.rest.issues.get({ owner, repo, issue_number: n });
+              if (issue.data.pull_request) { console.log(`Skipping PR #${n}`); continue; }
               console.log(`Closing issue #${n}`);
               await github.rest.issues.update({ owner, repo, issue_number: n, state: 'closed', state_reason: 'completed' });
             }
