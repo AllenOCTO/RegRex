@@ -33,11 +33,15 @@ jobs:
             for (const m of pr.body.matchAll(shortRe))
               for (const x of m[1].matchAll(/#(\d+)/g)) numbers.add(parseInt(x[1], 10));
 
-            // Full issue URL, restricted to this owner (covers repo renames, e.g.
-            // an old enhancer-designer/issues/N URL still resolves to this repo).
-            const urlRe = new RegExp(`${KW}\\s*:?\\s+https?://github\\.com/([^\\s/]+)/[^\\s/]+/issues/(\\d+)`, 'gi');
+            // Full issue URL, restricted to THIS repo (or its former name, so an
+            // old enhancer-designer/issues/N URL still resolves after the rename).
+            // Owner+repo must both match to avoid closing a same-numbered issue in
+            // another repo under the same owner.
+            const REPO_ALIASES = new Set([repo.toLowerCase(), 'enhancer-designer']);
+            const urlRe = new RegExp(`${KW}\\s*:?\\s+https?://github\\.com/([^\\s/]+)/([^\\s/]+)/issues/(\\d+)`, 'gi');
             for (const m of pr.body.matchAll(urlRe))
-              if (m[1].toLowerCase() === owner.toLowerCase()) numbers.add(parseInt(m[2], 10));
+              if (m[1].toLowerCase() === owner.toLowerCase() && REPO_ALIASES.has(m[2].toLowerCase()))
+                numbers.add(parseInt(m[3], 10));
 
             for (const n of numbers) {
               const issue = await github.rest.issues.get({ owner, repo, issue_number: n });

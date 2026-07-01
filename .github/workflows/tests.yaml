@@ -56,6 +56,7 @@ jobs:
       # test set. Writes a shields.io endpoint JSON to a public gist so the
       # README badge works despite this being an internal repo.
       if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      continue-on-error: true  # badge publishing is best-effort; never fail the push
       env:
         GH_TOKEN: ${{ secrets.GIST_TOKEN }}
         GIST_ID: ${{ secrets.COVERAGE_GIST_ID }}
