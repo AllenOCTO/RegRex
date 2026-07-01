@@ -213,11 +213,18 @@ If you want your model to be loadable via `load_model("...")`, add an entry to `
 my-model-name:
     description: "Short model summary"
     architecture: my_model_arch
-    source: s3
+    source: checkpoint
     path: "s3://your-bucket/path/to/checkpoint.ckpt"
 ```
 
-Use `source: huggingface` when `path` is a HuggingFace model identifier.
+`source` describes the **artifact format**, not its provenance:
+
+- `pretrained` — weights in HuggingFace's native layout (config + weights file),
+  loaded via the architecture wrapper's `from_pretrained`. Used for externally
+  published foundation models (Enformer, Borzoi).
+- `checkpoint` — a single Lightning `.ckpt` (`state_dict` + `hyper_parameters`)
+  as produced by `push_to_hub`. The location is inferred from `path`: an
+  `s3://` URI is fetched from S3, anything else is treated as a HuggingFace repo ID.
 
 ### Required interface
 

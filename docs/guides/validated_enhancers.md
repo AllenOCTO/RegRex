@@ -13,9 +13,9 @@
       --fasta mm10=/path/to/mm10.fa \
       --output-yaml conf/eval/motor_cortex.manifest.yaml
 
-    # 2. Find the model's track names to fill target_to_track. For a local .ckpt
-    #    use the architecture loader (load_model() resolves registry/HF names only):
-    uv run python -c "from regrex.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint as L; print(L('/data/zoo/V1_human_DCNN_2048.ckpt', map_location='cpu').target_names)"
+    # 2. Find the model's track names to fill target_to_track. load_model accepts a
+    #    registry name, HuggingFace id, local .ckpt path, or s3:// uri:
+    uv run python -c "from regrex.models import load_model; print(load_model('/data/zoo/V1_human_DCNN_2048.ckpt').target_names)"
 
     # 3. Edit conf/eval/motor_cortex.manifest.yaml: set `model` and replace each
     #    `null` in target_to_track with the matching track name (or a list, or
@@ -108,12 +108,11 @@ from regrex.models import load_model
 load_model("BG-human-dilatedCNN").target_names  # list, or {species: list}
 ```
 
-`load_model` only resolves registry/HF names — for a **local `.ckpt`** use the
-architecture-specific loader instead (otherwise the path is misread as an HF id):
+`load_model` resolves a registry name, a HuggingFace id, a local `.ckpt` path,
+or an `s3://` uri:
 
 ```python
-from regrex.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
-load_dilated_cnn_from_lightning_checkpoint("/data/zoo/V1_human_DCNN_2048.ckpt", map_location="cpu").target_names
+load_model("/data/zoo/V1_human_DCNN_2048.ckpt").target_names  # local checkpoint
 ```
 
 ### 3. Fill the manifest

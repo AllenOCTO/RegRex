@@ -40,6 +40,7 @@ Dependencies are organized into groups so you only install what you need:
 | `dev` | `uv sync --group dev` | pytest, ruff, mypy, pre-commit |
 | `notebooks` | `uv sync --group notebooks` | Jupyter, ipykernel, jupytext |
 | `docs` | `uv sync --group docs` | MkDocs, mkdocstrings |
+| `s3` | `uv sync --group s3` | boto3 + s3fs, for loading checkpoints from `s3://` |
 | `crested` | `uv sync --group crested` | CREsted + TensorFlow |
 
 Install multiple groups at once:
@@ -47,6 +48,12 @@ Install multiple groups at once:
 ```bash
 uv sync --group dev --group notebooks
 ```
+
+!!! note "Only needed for S3"
+    The `s3` group is required to load checkpoints from `s3://` URIs (via
+    `load_model`) or to read zarr datasets hosted on S3. Without it, those paths
+    raise an error telling you to install the group. Loading from HuggingFace
+    or local files needs no extra group.
 
 !!! note "No need for `crested` group"
     The `crested` group is used for porting CREsted models to RegRex. It requires TensorFlow and is not needed for training or inference with the built-in PyTorch models, so most users can skip it.

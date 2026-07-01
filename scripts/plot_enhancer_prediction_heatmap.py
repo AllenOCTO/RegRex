@@ -25,7 +25,6 @@ from pathlib import Path
 import torch
 from omegaconf import OmegaConf
 
-from regrex.evaluation.evaluator import _load_eval_model
 from regrex.evaluation.manifest import (
     EvaluationManifest,
     ValidatedEnhancerEntry,
@@ -43,6 +42,7 @@ from regrex.evaluation.validated_enhancers import (
     model_output_subdir,
     score_validated_enhancer_entry,
 )
+from regrex.models import load_model
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -63,7 +63,7 @@ def _heatmap_for_entry(
 ) -> None:
     """Score one manifest entry's enhancers and write its heatmap + score table."""
     logger.info("Loading model '%s'", entry.name)
-    model = _load_eval_model(entry.model, device=device)
+    model = load_model(entry.model, device=device)
     try:
         validate_validated_enhancer_entry(entry=entry, model=model)
         scored = score_validated_enhancer_entry(entry=entry, model=model)

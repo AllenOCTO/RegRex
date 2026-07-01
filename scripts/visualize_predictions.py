@@ -7,7 +7,7 @@ import torch
 from pyfaidx import Fasta
 
 from regrex.data.zarr_build import bigwig_bins_intervals
-from regrex.models.checkpoint_utils import load_model_from_lightning_checkpoint
+from regrex.models import load_model
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_one_hot_torch
 from regrex.utils.visualize_tracks import create_track_plot
@@ -106,8 +106,7 @@ if __name__ == "__main__":
     logger.info("Loading model from checkpoint: %s", checkpoint_path)
     logger.info("Device: %s", device)
 
-    model = load_model_from_lightning_checkpoint(checkpoint_path, map_location=str(device))
-    model.to(device)
+    model = load_model(checkpoint_path, device=str(device))
 
     model_bin_size = getattr(model, "bin_size", 128)
     model_output_bins = getattr(model, "output_bins", 896)
