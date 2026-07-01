@@ -1,6 +1,6 @@
 # RegRex
 
-![Tests](https://raw.githubusercontent.com/AllenOCTO/RegRex/badges/tests.svg)  ![Coverage](https://raw.githubusercontent.com/AllenOCTO/RegRex/badges/coverage.svg) [![Pre-commit checks](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml)
+[![Tests](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml) [![Pre-commit checks](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml)
 
 Decoding the regex of regulatory DNA. A modular framework for regulatory genomics: train and evaluate sequence-to-function models (Enformer, Borzoi, AlphaGenome, DilatedCNN), interpret their predictions (attribution, in silico mutagenesis, motif analysis), design synthetic cell-type-specific enhancers via gradient-based optimization, and predict the effects of non-coding variants.
 
