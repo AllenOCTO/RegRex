@@ -21,9 +21,10 @@ jobs:
             const { owner, repo } = context.repo;
             const number = context.payload.pull_request.number;
 
-            // Generated / non-review files: excluded so lockfile churn, notebook
-            // JSON, and binary assets don't inflate PR size. Additions only are
-            // counted, so PRs that remove code are rewarded, not penalized.
+            // Size = added non-test lines. Generated/binary files and test files
+            // are excluded so lockfile churn, notebook JSON, assets, and thorough
+            // test suites don't inflate the label; additions only, so removals are
+            // rewarded, not penalized.
             const IGNORED_NAMES = new Set([
               'uv.lock', 'poetry.lock', 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml',
             ]);
@@ -35,12 +36,16 @@ jobs:
               const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
               return IGNORED_NAMES.has(name) || IGNORED_EXTS.has(ext);
             };
+            const isTest = (path) => {
+              const name = path.split('/').pop();
+              return /(^|\/)tests?\//.test(path) || /^test_.*\.py$/.test(name) || name === 'conftest.py';
+            };
 
-            // Buckets on added (non-ignored) lines. Ordered small -> large.
+            // Buckets on added non-test lines. Ordered small -> large.
             const BUCKETS = [
-              { max: 100, label: '😇 Small' },
-              { max: 300, label: '🙂 Medium' },
-              { max: 800, label: '😵 Huge' },
+              { max: 150, label: '😇 Small' },
+              { max: 500, label: '🙂 Medium' },
+              { max: 1500, label: '😵 Huge' },
               { max: Infinity, label: '🤯 Insane' },
             ];
             const ALL_LABELS = BUCKETS.map(b => b.label);
@@ -49,11 +54,11 @@ jobs:
               owner, repo, pull_number: number, per_page: 100,
             });
             const additions = files
-              .filter(f => !isIgnored(f.filename))
+              .filter(f => !isIgnored(f.filename) && !isTest(f.filename))
               .reduce((sum, f) => sum + f.additions, 0);
 
             const target = BUCKETS.find(b => additions <= b.max).label;
-            console.log(`Counted ${additions} added lines (ignored files excluded) -> ${target}`);
+            console.log(`Counted ${additions} added non-test lines (generated/binary/test files excluded) -> ${target}`);
 
             const current = (await github.rest.issues.listLabelsOnIssue({
               owner, repo, issue_number: number,
