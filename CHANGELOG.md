@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.3.0...regrex-bio-v0.3.1) (2026-07-01)
+
+
+### CI/CD
+
+* fix close-issue association race ([#247](https://github.com/AllenOCTO/RegRex/issues/247)) ([89e5c12](https://github.com/AllenOCTO/RegRex/commit/89e5c125862765e84ae8219b363ffa48b1eee557))
+* workflow cleanup (dedup tests, size labels, close-issue, release, badges) ([#246](https://github.com/AllenOCTO/RegRex/issues/246)) ([5b04bea](https://github.com/AllenOCTO/RegRex/commit/5b04bea003d43f952f5c33ac155b1b9d2c461d26))
+
 ## [0.3.0](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.2.0...regrex-bio-v0.3.0) (2026-07-01)
 
 ### ⚠ BREAKING CHANGES
