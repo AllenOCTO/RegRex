@@ -40,7 +40,7 @@ def main() -> None:
     torch.save(porting.build_lightning_checkpoint(ported, target_names), str(ckpt_path))
     logger.info(f"Saved checkpoint to {ckpt_path}")
 
-    # 4. Load it back with Enhancer Designer and run a forward pass.
+    # 4. Load it back with RegRex and run a forward pass.
     model = load_model(str(ckpt_path), device="cpu")
     seq = torch.randint(0, NUM_BASES, (1, model.input_length))  # integer-encoded DNA (B, L)
     with torch.no_grad():
