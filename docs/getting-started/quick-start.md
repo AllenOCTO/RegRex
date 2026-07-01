@@ -9,19 +9,19 @@
 
 ## Configuration system
 
-Enhancer Designer uses [Hydra](https://hydra.cc/) for configuration. Each entry point has a default config:
+RegRex uses [Hydra](https://hydra.cc/) for configuration. Each entry point has a default config:
 
 | Entry point | Default config | Purpose |
 |-------------|---------------|---------|
-| `enhancerdesigner/train.py` | `conf/config_train.yaml` | Train from scratch |
-| `enhancerdesigner/train.py --config-name config_finetune` | `conf/config_finetune.yaml` | Finetune pretrained models |
-| `enhancerdesigner/inference.py` | `conf/config_inference.yaml` | Run embeddings/contributions on tabular sequences |
-| `enhancerdesigner/generate.py` | `conf/config_generate.yaml` | Generate sequences |
+| `regrex/train.py` | `conf/config_train.yaml` | Train from scratch |
+| `regrex/train.py --config-name config_finetune` | `conf/config_finetune.yaml` | Finetune pretrained models |
+| `regrex/inference.py` | `conf/config_inference.yaml` | Run embeddings/contributions on tabular sequences |
+| `regrex/generate.py` | `conf/config_generate.yaml` | Generate sequences |
 
 Override any parameter on the command line:
 
 ```bash
-uv run python enhancerdesigner/train.py \
+uv run python regrex/train.py \
     data=single_species_toy \
     trainer.max_epochs=5 \
     learning_rate=1e-4 \
@@ -34,13 +34,13 @@ Switch entire config sections using group overrides:
 
 ```bash
 # Switch model architecture
-uv run python enhancerdesigner/train.py model=dilated_cnn
+uv run python regrex/train.py model=dilated_cnn
 
 # Switch dataset
-uv run python enhancerdesigner/train.py data=single_species_toy
+uv run python regrex/train.py data=single_species_toy
 
 # Switch scheduler
-uv run python enhancerdesigner/train.py scheduler=linear_warmup_linear_decay
+uv run python regrex/train.py scheduler=linear_warmup_linear_decay
 ```
 
 Available configs are in subdirectories of `conf/` (e.g., `conf/model/`, `conf/data/`, `conf/scheduler/`).
@@ -51,7 +51,7 @@ The `conf/` directory in this repo contains only example and generic configs.
 For your experiments, maintain your own config directory and point Hydra to it:
 
 ```bash
-uv run python enhancerdesigner/train.py \
+uv run python regrex/train.py \
     hydra.searchpath=[file:///path/to/my/configs] \
     data=my_dataset \
     model=my_model \
@@ -83,7 +83,7 @@ Output directory pattern depends on the entry point:
 ### 1) Training
 
 ```bash
-uv run python enhancerdesigner/train.py \
+uv run python regrex/train.py \
     data=single_species_toy \
     trainer.max_epochs=5 \
     name=quick_train
@@ -92,7 +92,7 @@ uv run python enhancerdesigner/train.py \
 ### 2) Inference
 
 ```bash
-uv run python enhancerdesigner/inference.py \
+uv run python regrex/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     data.sequence_column=sequence \
@@ -103,7 +103,7 @@ uv run python enhancerdesigner/inference.py \
 ### 3) Generation (single model)
 
 ```bash
-uv run python enhancerdesigner/generate.py \
+uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.ledidi_params.output_loss=poisson \
@@ -116,7 +116,7 @@ Multi-model generation uses multiple oracle models simultaneously.
 An included example uses two DilatedCNN models from HuggingFace Hub:
 
 ```bash
-uv run python enhancerdesigner/generate.py \
+uv run python regrex/generate.py \
     generator=ledidi_multi_model_example \
     loss@generator.ledidi_params.input_loss=l1 \
     loss@generator.ledidi_params.output_loss=poisson \

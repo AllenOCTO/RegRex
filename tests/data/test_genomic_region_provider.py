@@ -17,7 +17,7 @@ from tempfile import NamedTemporaryFile
 import pytest
 import torch
 
-from enhancerdesigner.data.sequences import GenomicRegionProvider
+from regrex.data.sequences import GenomicRegionProvider
 
 
 @pytest.fixture
@@ -388,7 +388,7 @@ class TestIntegrationWithEnformer:
 
     def test_bin_mapping_calculation(self, test_genome):
         """Test that bin mapping can be calculated from metadata."""
-        from enhancerdesigner.utils.sequence_utils import compute_output_bin_mapping
+        from regrex.utils.sequence_utils import compute_output_bin_mapping
 
         provider = GenomicRegionProvider(
             genome_path=test_genome,

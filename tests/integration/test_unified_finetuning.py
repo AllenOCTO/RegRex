@@ -10,9 +10,9 @@ import pytest
 import torch
 import torch.nn as nn
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.models.head_adapters import GenericHeadAdapter, get_adapter_for_model
-from enhancerdesigner.training.freezing import (
+from regrex.models.base import BaseModel
+from regrex.models.head_adapters import GenericHeadAdapter, get_adapter_for_model
+from regrex.training.freezing import (
     apply_freezing_config,
     freeze_all_except_groups,
     freeze_named_groups,
@@ -34,7 +34,7 @@ class MockModel(BaseModel):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         # x: [B, L] integer encoded
-        from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+        from regrex.utils.sequence_encoding import indices_to_onehot
 
         x = indices_to_onehot(x)  # [B, L, 4]
         x = x.transpose(1, 2)  # [B, 4, L]
@@ -163,7 +163,7 @@ class TestAdapterRegistry:
         assert isinstance(adapter, BaseModel)
 
         # spec is used by assert_compatible_with() in BaseSequenceData
-        from enhancerdesigner.models.base import ModelSpec
+        from regrex.models.base import ModelSpec
 
         spec = adapter.spec
         assert isinstance(spec, ModelSpec)
@@ -279,8 +279,8 @@ class TestFreezingStructureWithRealModels:
 
     @pytest.mark.slow
     def test_enformer_adapter_freezing_structure_names_are_valid(self):
-        from enhancerdesigner.models.enformer import EnformerWrapper
-        from enhancerdesigner.models.head_adapters import EnformerAdapter
+        from regrex.models.enformer import EnformerWrapper
+        from regrex.models.head_adapters import EnformerAdapter
 
         wrapper = EnformerWrapper.from_pretrained()
         adapter = EnformerAdapter(wrapper, num_tracks=10)
@@ -293,8 +293,8 @@ class TestFreezingStructureWithRealModels:
 
     @pytest.mark.slow
     def test_borzoi_adapter_freezing_structure_names_are_valid(self):
-        from enhancerdesigner.models.borzoi import BorzoiWrapper
-        from enhancerdesigner.models.head_adapters import BorzoiAdapter
+        from regrex.models.borzoi import BorzoiWrapper
+        from regrex.models.head_adapters import BorzoiAdapter
 
         wrapper = BorzoiWrapper.from_pretrained()
         adapter = BorzoiAdapter(wrapper, num_tracks=10)
@@ -311,7 +311,7 @@ class TestAlphaGenomeAdapterFreezingStructure:
 
     def _make_adapter(self, modality: str = "atac"):
         """Construct an AlphaGenomeAdapter bypassing __init__ to avoid HF download."""
-        from enhancerdesigner.models.head_adapters import AlphaGenomeAdapter
+        from regrex.models.head_adapters import AlphaGenomeAdapter
 
         adapter = object.__new__(AlphaGenomeAdapter)
         # BaseAdapter stores base_model via nn.Module; set the minimal state needed.
@@ -350,8 +350,8 @@ class TestAlphaGenomeAdapterFreezingStructure:
     @pytest.mark.slow
     def test_alphagenome_adapter_freezing_structure_names_are_valid(self):
         """All freezing_structure paths must match real named modules (requires download)."""
-        from enhancerdesigner.models.alphagenome import AlphaGenomeWrapper
-        from enhancerdesigner.models.head_adapters import AlphaGenomeAdapter
+        from regrex.models.alphagenome import AlphaGenomeWrapper
+        from regrex.models.head_adapters import AlphaGenomeAdapter
 
         wrapper = AlphaGenomeWrapper.from_pretrained()
         adapter = AlphaGenomeAdapter(wrapper, num_tracks=10, modality="atac")
@@ -379,7 +379,7 @@ class TestDilatedCNNAdapter:
                 self.output_linear = nn.Linear(32, num_tracks)
 
             def forward(self, x: torch.Tensor) -> torch.Tensor:
-                from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+                from regrex.utils.sequence_encoding import indices_to_onehot
 
                 x = indices_to_onehot(x).transpose(1, 2)
                 x = self.first_conv(x)
@@ -420,7 +420,7 @@ class TestDilatedCNNAdapter:
 
     def test_dilated_cnn_adapter_replaces_output_linear(self):
         """DilatedCNNAdapter should replace output_linear with a new head."""
-        from enhancerdesigner.models.head_adapters import DilatedCNNAdapter
+        from regrex.models.head_adapters import DilatedCNNAdapter
 
         model = self._make_dilated_cnn_mock(num_tracks=10)
         adapter = DilatedCNNAdapter(model, num_tracks=50)
@@ -430,7 +430,7 @@ class TestDilatedCNNAdapter:
 
     def test_dilated_cnn_adapter_forward_shape(self):
         """DilatedCNNAdapter.forward should return (B, 1, num_tracks)."""
-        from enhancerdesigner.models.head_adapters import DilatedCNNAdapter
+        from regrex.models.head_adapters import DilatedCNNAdapter
 
         model = self._make_dilated_cnn_mock(num_tracks=10)
         adapter = DilatedCNNAdapter(model, num_tracks=25)
@@ -441,7 +441,7 @@ class TestDilatedCNNAdapter:
 
     def test_dilated_cnn_adapter_freezing_structure(self):
         """DilatedCNNAdapter.freezing_structure should prefix base model paths."""
-        from enhancerdesigner.models.head_adapters import DilatedCNNAdapter
+        from regrex.models.head_adapters import DilatedCNNAdapter
 
         model = self._make_dilated_cnn_mock()
         adapter = DilatedCNNAdapter(model, num_tracks=20)
@@ -454,7 +454,7 @@ class TestDilatedCNNAdapter:
 
     def test_dilated_cnn_adapter_in_registry(self):
         """get_adapter_for_model should return a DilatedCNNAdapter for model_type='dilated_cnn'."""
-        from enhancerdesigner.models.head_adapters import DilatedCNNAdapter
+        from regrex.models.head_adapters import DilatedCNNAdapter
 
         model = self._make_dilated_cnn_mock()
         adapter = get_adapter_for_model(model=model, model_type="dilated_cnn", num_tracks=30)
@@ -464,7 +464,7 @@ class TestDilatedCNNAdapter:
 
     def test_dilated_cnn_adapter_ignores_extra_kwargs(self):
         """DilatedCNNAdapter should silently ignore unrecognised kwargs."""
-        from enhancerdesigner.models.head_adapters import DilatedCNNAdapter
+        from regrex.models.head_adapters import DilatedCNNAdapter
 
         model = self._make_dilated_cnn_mock()
         # Should not raise despite unrecognised kwarg
@@ -475,10 +475,10 @@ class TestDilatedCNNAdapter:
 class TestDilatedCNNFromPretrained:
     """Tests for DilatedCNN.from_pretrained classmethod."""
 
-    @patch("enhancerdesigner.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint")
+    @patch("regrex.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint")
     def test_from_pretrained_calls_hf_download_and_checkpoint_loader(self, mock_load_ckpt):
         """from_pretrained should download from HF Hub then delegate to the checkpoint loader."""
-        from enhancerdesigner.models.dilated_cnn import DilatedCNN
+        from regrex.models.dilated_cnn import DilatedCNN
 
         fake_model = MagicMock()
         mock_load_ckpt.return_value = fake_model
@@ -505,7 +505,7 @@ class TestMultiSpeciesFinetuningGuard:
         """_build_finetuning_model raises NotImplementedError when target_names is a dict."""
         from unittest.mock import patch
 
-        from enhancerdesigner.models.lightning_module import BaseLightningModule
+        from regrex.models.lightning_module import BaseLightningModule
 
         model = MockModel(num_tracks=5)
 
@@ -519,7 +519,7 @@ class TestMultiSpeciesFinetuningGuard:
         dict_target_names = {"human": ["track_0", "track_1"], "mouse": ["track_2"]}
 
         with patch(
-            "enhancerdesigner.models.lightning_module.hydra.utils.instantiate",
+            "regrex.models.lightning_module.hydra.utils.instantiate",
             return_value=model,
         ):
             with pytest.raises(NotImplementedError, match="multi-species"):

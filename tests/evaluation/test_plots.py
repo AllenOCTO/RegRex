@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 import torch
 
-from enhancerdesigner.evaluation.plots import (
+from regrex.evaluation.plots import (
     build_prediction_matrix,
     matrix_to_dataframe,
     normalize_scores,
@@ -39,7 +39,7 @@ def test_roc_overall_legend_uses_model_basename(tmp_path: Path) -> None:
     mock_ax = MagicMock()
     mock_ax.plot.side_effect = lambda *args, **kwargs: labels.append(kwargs["label"]) if kwargs.get("label") else None
 
-    with patch("enhancerdesigner.evaluation.plots.plt") as mock_plt:
+    with patch("regrex.evaluation.plots.plt") as mock_plt:
         mock_plt.subplots.return_value = (MagicMock(), mock_ax)
         plot_roc_overall(_roc_df(), tmp_path / "roc_overall.png")
 

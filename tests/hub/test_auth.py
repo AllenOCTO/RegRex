@@ -1,11 +1,11 @@
-"""Tests for enhancerdesigner.hub.auth module."""
+"""Tests for regrex.hub.auth module."""
 
 import os
 from unittest.mock import patch
 
 import pytest
 
-from enhancerdesigner.hub.auth import AuthenticationError, get_hf_token
+from regrex.hub.auth import AuthenticationError, get_hf_token
 
 
 class TestGetHfToken:
@@ -28,14 +28,14 @@ class TestGetHfToken:
     def test_returns_none_when_no_token_available(self):
         with patch.dict(os.environ, {}, clear=True):
             os.environ.pop("HF_TOKEN", None)
-            with patch("enhancerdesigner.hub.auth.load_dotenv"):
+            with patch("regrex.hub.auth.load_dotenv"):
                 result = get_hf_token(None)
                 assert result is None
 
     def test_required_raises_when_no_token(self):
         with patch.dict(os.environ, {}, clear=True):
             os.environ.pop("HF_TOKEN", None)
-            with patch("enhancerdesigner.hub.auth.load_dotenv"):
+            with patch("regrex.hub.auth.load_dotenv"):
                 with pytest.raises(AuthenticationError, match="HuggingFace token is required"):
                     get_hf_token(None, required=True)
 
@@ -49,7 +49,7 @@ class TestGetHfToken:
             assert result == "env-token"
 
     def test_empty_string_token_treated_as_no_token(self):
-        with patch("enhancerdesigner.hub.auth.load_dotenv"):
+        with patch("regrex.hub.auth.load_dotenv"):
             result = get_hf_token("")
             # Empty string is falsy, should fall through to env
             assert result is None or result == ""

@@ -14,14 +14,14 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from enhancerdesigner.evaluation.evaluator import (
+from regrex.evaluation.evaluator import (
     EvaluationResults,
     _compute_metrics_for_bundle,
     _resolve_shared_labels,
     run_evaluation,
 )
-from enhancerdesigner.evaluation.manifest import EvaluationManifest, ValidatedEnhancerEntry
-from enhancerdesigner.evaluation.predictor import PredBundle
+from regrex.evaluation.manifest import EvaluationManifest, ValidatedEnhancerEntry
+from regrex.evaluation.predictor import PredBundle
 
 
 class TestComputeMetricsForBundle:
@@ -105,9 +105,9 @@ class TestRunEvaluation:
             }
         )
 
-    @patch("enhancerdesigner.evaluation.evaluator.load_model")
-    @patch("enhancerdesigner.evaluation.evaluator._resolve_data_config")
-    @patch("enhancerdesigner.evaluation.evaluator.predict_and_cache")
+    @patch("regrex.evaluation.evaluator.load_model")
+    @patch("regrex.evaluation.evaluator._resolve_data_config")
+    @patch("regrex.evaluation.evaluator.predict_and_cache")
     def test_produces_tidy_dataframe(
         self,
         mock_predict: MagicMock,
@@ -137,7 +137,7 @@ class TestRunEvaluation:
         )
         mock_predict.return_value = {"test": bundle}
 
-        with patch("enhancerdesigner.evaluation.evaluator.instantiate") as mock_inst:
+        with patch("regrex.evaluation.evaluator.instantiate") as mock_inst:
             mock_dm = MagicMock()
             mock_inst.return_value = mock_dm
 
@@ -198,11 +198,9 @@ class TestRunEvaluationCombined:
         ve_result = MagicMock()
 
         with (
+            patch("regrex.evaluation.evaluator._run_stage1_evaluation", return_value=stage1_df) as mock_stage1,
             patch(
-                "enhancerdesigner.evaluation.evaluator._run_stage1_evaluation", return_value=stage1_df
-            ) as mock_stage1,
-            patch(
-                "enhancerdesigner.evaluation.evaluator._run_validated_enhancer_evaluation", return_value=ve_result
+                "regrex.evaluation.evaluator._run_validated_enhancer_evaluation", return_value=ve_result
             ) as mock_validated,
         ):
             result = run_evaluation(manifest, cfg)
@@ -218,10 +216,10 @@ class TestRunEvaluationCombined:
         manifest = self._manifest(tmp_path, stage1=True, validated=False)
         with (
             patch(
-                "enhancerdesigner.evaluation.evaluator._run_stage1_evaluation",
+                "regrex.evaluation.evaluator._run_stage1_evaluation",
                 return_value=pd.DataFrame([{"model": "m"}]),
             ),
-            patch("enhancerdesigner.evaluation.evaluator._run_validated_enhancer_evaluation") as mock_validated,
+            patch("regrex.evaluation.evaluator._run_validated_enhancer_evaluation") as mock_validated,
         ):
             result = run_evaluation(manifest, cfg)
 

@@ -1,4 +1,4 @@
-# General-purpose GPU image for enhancer-designer.
+# General-purpose GPU image for RegRex.
 #
 # Infrastructure-agnostic: build it from a checkout of this repo and run it
 # anywhere Docker and an NVIDIA runtime are available. It is NOT tied to any
@@ -6,10 +6,10 @@
 # with a baked-in PAT) see docs/infrastructure/beaker.md.
 #
 # Build:
-#   docker build -t enhancer-designer:latest .
+#   docker build -t regrex:latest .
 #
 # Run (needs the NVIDIA Container Toolkit on the host):
-#   docker run --rm --gpus all enhancer-designer:latest \
+#   docker run --rm --gpus all regrex:latest \
 #     uv run python -c "import torch; print(torch.cuda.is_available())"
 #
 # A lighter image is possible with the `runtime` base
@@ -41,7 +41,7 @@ ENV PATH="/root/.local/bin:$PATH"
 ENV UV_PYTHON=3.12
 RUN uv python install 3.12
 
-WORKDIR /work/enhancer-designer
+WORKDIR /work/RegRex
 
 # Install dependencies first so this layer is cached unless the manifests
 # change. `--frozen` pins to uv.lock exactly; `--no-install-project` skips the

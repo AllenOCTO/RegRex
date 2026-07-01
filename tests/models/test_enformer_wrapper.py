@@ -14,14 +14,14 @@ from unittest.mock import Mock, patch
 import pytest
 import torch
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.models.enformer import EnformerWrapper
+from regrex.models.base import BaseModel
+from regrex.models.enformer import EnformerWrapper
 
 
 @pytest.fixture
 def mock_enformer_from_hparams():
     """Mock Enformer.from_hparams to avoid loading actual model."""
-    with patch("enhancerdesigner.models.enformer.Enformer.from_hparams") as mock:
+    with patch("regrex.models.enformer.Enformer.from_hparams") as mock:
         # Create a mock model that returns predictable outputs
         mock_model = Mock()
         mock_model.use_checkpointing = False
@@ -36,7 +36,7 @@ def mock_enformer_from_hparams():
 @pytest.fixture
 def mock_enformer_multi_species():
     """Mock Enformer for multi-species models."""
-    with patch("enhancerdesigner.models.enformer.Enformer.from_hparams") as mock:
+    with patch("regrex.models.enformer.Enformer.from_hparams") as mock:
         mock_model = Mock()
         mock_model.use_checkpointing = False
 
@@ -622,7 +622,7 @@ class TestLoadPretrainedTargetNames:
 
     def test_enformer_format(self, tmp_path):
         """Standard format with named index column (Enformer targets)."""
-        from enhancerdesigner.models.enformer import load_pretrained_target_names
+        from regrex.models.enformer import load_pretrained_target_names
 
         tsv = tmp_path / "targets.txt"
         tsv.write_text(
@@ -639,7 +639,7 @@ class TestLoadPretrainedTargetNames:
         Regression test: strip() used to remove the leading tab, shifting
         column indices by 1, so 'description' resolved to 'strand_pair'.
         """
-        from enhancerdesigner.models.enformer import load_pretrained_target_names
+        from regrex.models.enformer import load_pretrained_target_names
 
         tsv = tmp_path / "targets.txt"
         tsv.write_text(
@@ -651,7 +651,7 @@ class TestLoadPretrainedTargetNames:
         assert result == ["CAGE_sample_one__CNhs10608+", "CAGE_sample_two__CNhs10608-"]
 
     def test_missing_description_column_raises(self, tmp_path):
-        from enhancerdesigner.models.enformer import load_pretrained_target_names
+        from regrex.models.enformer import load_pretrained_target_names
 
         tsv = tmp_path / "bad.txt"
         tsv.write_text("identifier\tfile\n0\t/path\n")
@@ -659,7 +659,7 @@ class TestLoadPretrainedTargetNames:
             load_pretrained_target_names(tsv)
 
     def test_missing_identifier_column_raises(self, tmp_path):
-        from enhancerdesigner.models.enformer import load_pretrained_target_names
+        from regrex.models.enformer import load_pretrained_target_names
 
         tsv = tmp_path / "bad.txt"
         tsv.write_text("description\tfile\nDNASE:brain\t/path\n")

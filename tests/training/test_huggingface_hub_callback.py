@@ -6,7 +6,7 @@ import pytest
 import torch
 from lightning.pytorch.callbacks import ModelCheckpoint
 
-from enhancerdesigner.training.callbacks.huggingface_hub import HuggingFaceHubCallback
+from regrex.training.callbacks.huggingface_hub import HuggingFaceHubCallback
 
 
 @pytest.fixture()
@@ -42,7 +42,7 @@ def trainer_with_checkpoint(tmp_path):
 class TestHuggingFaceHubCallback:
     """Tests for HuggingFaceHubCallback.on_train_end()."""
 
-    @patch("enhancerdesigner.hub.push.push_to_hub")
+    @patch("regrex.hub.push.push_to_hub")
     def test_on_train_end_pushes_best_checkpoint(self, mock_push, callback, trainer_with_checkpoint):
         mock_push.return_value = "https://huggingface.co/org/test-model"
 
@@ -60,7 +60,7 @@ class TestHuggingFaceHubCallback:
         assert abs(call_kwargs["metrics"]["train__loss"] - 0.1234) < 1e-4
         assert abs(call_kwargs["metrics"]["eval__loss"] - 0.2345) < 1e-4
 
-    @patch("enhancerdesigner.hub.push.push_to_hub")
+    @patch("regrex.hub.push.push_to_hub")
     def test_on_train_end_passes_none_metrics_when_empty(self, mock_push, callback, tmp_path):
         mock_push.return_value = "https://huggingface.co/org/test-model"
 
@@ -94,7 +94,7 @@ class TestHuggingFaceHubCallback:
         callback.on_train_end(trainer, MagicMock())
         assert "No best model path available" in caplog.text
 
-    @patch("enhancerdesigner.hub.push.push_to_hub", side_effect=RuntimeError("API error"))
+    @patch("regrex.hub.push.push_to_hub", side_effect=RuntimeError("API error"))
     def test_raises_on_push_failure(self, mock_push, callback, trainer_with_checkpoint):
         with pytest.raises(RuntimeError, match="API error"):
             callback.on_train_end(trainer_with_checkpoint, MagicMock())

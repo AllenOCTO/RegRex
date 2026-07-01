@@ -10,15 +10,15 @@
 - Create a capsule with a Python 3.12+ environment and GPU support
 - Install dependencies with `uv sync` in the capsule's setup script
 - Mount datasets as CodeOcean data assets
-- Use the standard `uv run python enhancerdesigner/train.py ...` entry points
+- Use the standard `uv run python regrex/train.py ...` entry points
 
 ## Ready-to-go capsule
 
-A baseline capsule for enhancer-designer can be found on [CodeOcean](https://codeocean.allenneuraldynamics.org/capsule/1055434/tree).
+A baseline capsule for RegRex can be found on [CodeOcean](https://codeocean.allenneuraldynamics.org/capsule/1055434/tree).
 
 ## Environment setup
 
-The enhancer-designer cannot be setup interactively due to the complexity and size of dependencies. Add the following to your capsules Dockerfile:
+The RegRex cannot be setup interactively due to the complexity and size of dependencies. Add the following to your capsules Dockerfile:
 
 ```bash
 RUN apt-get update \
@@ -33,8 +33,8 @@ RUN pip install uv
 
 RUN mkdir /repos && cd /repos \
     && uv venv /repos/venv \
-    && git clone https://github.com/AllenOCTO/enhancer-designer.git \
-    && cd enhancer-designer \
+    && git clone https://github.com/AllenOCTO/RegRex.git \
+    && cd RegRex \
     && uv sync
 ```
 
@@ -42,7 +42,7 @@ RUN mkdir /repos && cd /repos \
 
 ```bash
 # Run training
-uv run python enhancerdesigner/train.py \
+uv run python regrex/train.py \
     data=your_config \
     name=codeocean_run
 ```

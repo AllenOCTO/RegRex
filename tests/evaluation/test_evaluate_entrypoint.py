@@ -8,9 +8,9 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 from omegaconf import OmegaConf
 
-from enhancerdesigner.evaluate import _build_manifest, _report_results
-from enhancerdesigner.evaluation.evaluator import EvaluationResults
-from enhancerdesigner.evaluation.manifest import EvalEntry, EvaluationManifest, ValidatedEnhancerEntry
+from regrex.evaluate import _build_manifest, _report_results
+from regrex.evaluation.evaluator import EvaluationResults
+from regrex.evaluation.manifest import EvalEntry, EvaluationManifest, ValidatedEnhancerEntry
 
 
 def test_build_manifest_returns_unified_mixed_manifest() -> None:
@@ -47,8 +47,8 @@ def test_report_results_writes_both_artifact_sets(tmp_path: Path) -> None:
         validated_enhancer=MagicMock(),
     )
     with (
-        patch("enhancerdesigner.evaluate.write_summary") as mock_summary,
-        patch("enhancerdesigner.evaluate.write_validated_enhancer_summary") as mock_ve_summary,
+        patch("regrex.evaluate.write_summary") as mock_summary,
+        patch("regrex.evaluate.write_validated_enhancer_summary") as mock_ve_summary,
     ):
         _report_results(result, cfg)
     mock_summary.assert_called_once()
@@ -59,8 +59,8 @@ def test_report_results_no_output_skips_writers(tmp_path: Path) -> None:
     cfg = OmegaConf.create({"output_dir": str(tmp_path), "wandb": {"enabled": False}})
     result = EvaluationResults(stage1=pd.DataFrame(), validated_enhancer=None)
     with (
-        patch("enhancerdesigner.evaluate.write_summary") as mock_summary,
-        patch("enhancerdesigner.evaluate.write_validated_enhancer_summary") as mock_ve_summary,
+        patch("regrex.evaluate.write_summary") as mock_summary,
+        patch("regrex.evaluate.write_validated_enhancer_summary") as mock_ve_summary,
     ):
         _report_results(result, cfg)
     mock_summary.assert_not_called()

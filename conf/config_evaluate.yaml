@@ -14,7 +14,7 @@ metric_batch_size: 64
 
 wandb:
   enabled: false
-  project: enhancer-designer-eval
+  project: regrex-eval
   run_name: null
 
 hydra:

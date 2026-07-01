@@ -8,7 +8,7 @@ import torch
 import torch.nn as nn
 from omegaconf import OmegaConf
 
-from enhancerdesigner.interpretation.tangermeme.wrappers import (
+from regrex.interpretation.tangermeme.wrappers import (
     TangermemeWrapper,
     load_model_for_tangermeme,
 )
@@ -112,7 +112,7 @@ class TestEnformerWrapper:
 
     def test_no_error_when_model_lacks_disable_method(self) -> None:
         """Wrapper must not raise for models that don't override disable_gradient_checkpointing()."""
-        from enhancerdesigner.models.base import BaseModel
+        from regrex.models.base import BaseModel
 
         class _MinimalModel(BaseModel):
             """Minimal BaseModel that inherits the no-op disable_gradient_checkpointing."""

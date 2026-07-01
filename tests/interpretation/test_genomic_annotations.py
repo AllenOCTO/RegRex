@@ -9,11 +9,11 @@ import textwrap
 
 import pytest
 
-from enhancerdesigner.interpretation.genomic.annotations import (
+from regrex.interpretation.genomic.annotations import (
     load_enhancers_from_tsv,
     load_genes_from_gtf,
 )
-from enhancerdesigner.interpretation.genomic.visualization import load_ccres_from_bed
+from regrex.interpretation.genomic.visualization import load_ccres_from_bed
 
 # ---------------------------------------------------------------------------
 # Shared test data

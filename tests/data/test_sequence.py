@@ -14,9 +14,9 @@ import pandas as pd
 import pytest
 import torch
 
-from enhancerdesigner.data.base import BaseSequenceData
-from enhancerdesigner.data.sequence_data import SequenceData
-from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
+from regrex.data.base import BaseSequenceData
+from regrex.data.sequence_data import SequenceData
+from regrex.utils.sequence_encoding import PADDING_INDEX
 
 # ---------------------------------------------------------------------------
 # Construction

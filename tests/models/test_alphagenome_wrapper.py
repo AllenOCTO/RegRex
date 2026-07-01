@@ -17,7 +17,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
-from enhancerdesigner.models.alphagenome import (
+from regrex.models.alphagenome import (
     ALPHAGENOME_DEFAULT_BIN_SIZE,
     ALPHAGENOME_DEFAULT_INPUT_LENGTH,
     ALPHAGENOME_DEFAULT_OUTPUT_BINS,
@@ -31,7 +31,7 @@ from enhancerdesigner.models.alphagenome import (
     create_alphagenome,
     load_alphagenome_pretrained,
 )
-from enhancerdesigner.models.base import BaseModel
+from regrex.models.base import BaseModel
 
 _INPUT_LENGTH = 64  # small value for fast tests
 _BIN_SIZE = 128
@@ -65,7 +65,7 @@ def _make_mock_alphagenome(input_length: int = _TEST_INPUT, num_tracks: int = 3,
 @pytest.fixture
 def mock_alphagenome_cls():
     """Patch alphagenome_pytorch.AlphaGenome so no real model is loaded."""
-    with patch("enhancerdesigner.models.alphagenome.AlphaGenome") as mock_cls:
+    with patch("regrex.models.alphagenome.AlphaGenome") as mock_cls:
         mock_instance = _make_mock_alphagenome(input_length=_TEST_INPUT)
         mock_cls.return_value = mock_instance
         mock_cls.from_pretrained.return_value = mock_instance

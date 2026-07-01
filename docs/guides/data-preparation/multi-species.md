@@ -86,7 +86,7 @@ bigwigs/
 Use the provided script to automatically generate the configuration file:
 
 ```bash
-cd ~/github/enhancer-designer
+cd ~/github/RegRex
 
 # Edit scripts/generate_zarr_config.py to set your paths
 uv run python scripts/generate_zarr_config.py
@@ -216,7 +216,7 @@ species:
 Run the preprocessing script:
 
 ```bash
-uv run python -m enhancerdesigner.data.zarr_build preprocess=overlap
+uv run python -m regrex.data.zarr_build preprocess=overlap
 ```
 
 This creates:
@@ -286,45 +286,45 @@ uv run python scripts/assign_orthology_splits.py \
 2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | Loading orthology graph...
 2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | Loaded graph: 82,122 nodes, 87,174 edges
 2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | Building orthology index...
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Building orthology index for 3 species
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 31426 windows
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 29739 windows
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 28643 windows
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Adding within-species overlap edges (threshold ≥30.0%)...
-2025-11-21 19:52:19 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: added 31,402 overlap edges
-2025-11-21 19:52:21 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: added 29,119 overlap edges
-2025-11-21 19:52:23 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: added 28,618 overlap edges
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Orthology mapping statistics:
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 31426/31426 (100.0%) mapped, 0 unmapped
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 29173/29739 (98.1%) mapped, 566 unmapped
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 28643/28643 (100.0%) mapped, 0 unmapped
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Found 37 orthology groups
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Size range: 2.0-83218.0
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Median size: 2.0
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Component composition:
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 31 groups
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus, Homo_sapiens, Macaca_mulatta: 4 groups
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 2 groups
+2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Building orthology index for 3 species
+2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Homo_sapiens: 31426 windows
+2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: 29739 windows
+2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: 28643 windows
+2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |
+2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Adding within-species overlap edges (threshold ≥30.0%)...
+2025-11-21 19:52:19 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Homo_sapiens: added 31,402 overlap edges
+2025-11-21 19:52:21 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: added 29,119 overlap edges
+2025-11-21 19:52:23 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: added 28,618 overlap edges
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Orthology mapping statistics:
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Homo_sapiens: 31426/31426 (100.0%) mapped, 0 unmapped
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: 29173/29739 (98.1%) mapped, 566 unmapped
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: 28643/28643 (100.0%) mapped, 0 unmapped
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Found 37 orthology groups
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Size range: 2.0-83218.0
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Median size: 2.0
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Component composition:
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: 31 groups
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus, Homo_sapiens, Macaca_mulatta: 4 groups
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: 2 groups
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     | Creating component-based splits...
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Creating splits with ratios (0.8, 0.1, 0.1), seed=42
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Found 37 components (min_size=1)
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Total sequences: 89233
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Component size distribution: min=2, max=83218, median=2.0
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Split into 1 train, 1 val, 35 test components
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | Sequence counts: train=83218 (93.3%), val=4062 (4.6%), test=1953 (2.2%)
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | train:
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 29473 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 27095 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 26634 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | val:
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 1356 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 1354 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 1352 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     | test:
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Homo_sapiens: 597 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Macaca_mulatta: 724 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | enhancerdesigner.data.orthology | INFO     |   Callithrix_jacchus: 628 sequences
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Creating splits with ratios (0.8, 0.1, 0.1), seed=42
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Found 37 components (min_size=1)
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Total sequences: 89233
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Component size distribution: min=2, max=83218, median=2.0
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Split into 1 train, 1 val, 35 test components
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Sequence counts: train=83218 (93.3%), val=4062 (4.6%), test=1953 (2.2%)
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | train:
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Homo_sapiens: 29473 sequences
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: 27095 sequences
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: 26634 sequences
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | val:
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Homo_sapiens: 1356 sequences
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: 1354 sequences
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: 1352 sequences
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | test:
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Homo_sapiens: 597 sequences
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: 724 sequences
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: 628 sequences
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     | Saving splits to parquet files...
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     | [Homo_sapiens] Loaded 31426 windows from /scratch1/basal_ganglia_overlap/tables/Homo_sapiens_coords.parquet
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     | [Homo_sapiens] Saved to /scratch1/basal_ganglia_overlap/split/Homo_sapiens_coords_split.parquet
@@ -386,7 +386,7 @@ split/
 Create a data module configuration file (e.g., in your own config directory):
 
 ```yaml
-_target_: enhancerdesigner.data.lightning_datamodule.ZarrDataModule
+_target_: regrex.data.lightning_datamodule.ZarrDataModule
 zarr_root: "/scratch1/basal_ganglia_overlap/dataset.zarr"
 mode: multi-species
 species:
@@ -447,7 +447,7 @@ Use the multi-species data module with your own config (created in the step abov
 ```python
 from omegaconf import OmegaConf
 import hydra
-from enhancerdesigner.utils import setup_logger
+from regrex.utils import setup_logger
 
 # Setup
 logger = setup_logger("data_loader")

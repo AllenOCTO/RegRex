@@ -61,7 +61,7 @@ docs/
 API pages use `mkdocstrings` directives to pull documentation from Python docstrings:
 
 ```markdown
-::: enhancerdesigner.models.base.BaseModel
+::: regrex.models.base.BaseModel
     options:
       show_source: true
 ```

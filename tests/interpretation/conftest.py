@@ -3,8 +3,8 @@
 import torch
 import torch.nn as nn
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+from regrex.models.base import BaseModel
+from regrex.utils.sequence_encoding import indices_to_onehot
 
 
 class LinearScalarModel(BaseModel):

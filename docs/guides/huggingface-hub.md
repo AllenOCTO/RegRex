@@ -20,7 +20,7 @@ Token resolution order: explicit argument → `HF_TOKEN` env var → `.env` file
 ### From the registry
 
 ```python
-from enhancerdesigner.models import load_model
+from regrex.models import load_model
 
 # Public model (no token needed)
 model = load_model("enformer-pretrained")
@@ -72,7 +72,7 @@ model = load_model("BG-human-enformer", mode="train", device="cuda:0")
 ### Python API
 
 ```python
-from enhancerdesigner.hub import push_to_hub
+from regrex.hub import push_to_hub
 
 url = push_to_hub(
     "outputs/checkpoints/best.ckpt",
@@ -101,7 +101,7 @@ best checkpoint at the end of training:
 # In your training config or via Hydra override
 callbacks:
   huggingface:
-    _target_: enhancerdesigner.training.callbacks.HuggingFaceHubCallback
+    _target_: regrex.training.callbacks.HuggingFaceHubCallback
     repo_id: "AllenInstitute/my-model"
     private: true
 ```
@@ -109,7 +109,7 @@ callbacks:
 Or via command line:
 
 ```bash
-uv run python enhancerdesigner/train.py \
+uv run python regrex/train.py \
     +callbacks=huggingface \
     callbacks.huggingface.repo_id="AllenInstitute/my-model"
 ```
@@ -125,5 +125,5 @@ metadata including:
 - Usage example
 
 The card is rendered from the Jinja2 template at
-`enhancerdesigner/hub/templates/model_card.md.j2`. To customise the format,
+`regrex/hub/templates/model_card.md.j2`. To customise the format,
 edit that template directly.

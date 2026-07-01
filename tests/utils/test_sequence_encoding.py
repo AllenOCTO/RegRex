@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import torch
 
-from enhancerdesigner.utils.sequence_encoding import (
+from regrex.utils.sequence_encoding import (
     N_INDEX,
     NUM_BASES,
     ONEHOT_N,
@@ -161,7 +161,7 @@ class TestReverseComplement:
 
     def test_index_encoded_standard_bases(self):
         """AACG (0012) → rev GCAA (2100) → complement CGTT (1233)."""
-        from enhancerdesigner.utils.sequence_encoding import reverse_complement
+        from regrex.utils.sequence_encoding import reverse_complement
 
         seq = torch.tensor([0, 0, 1, 2])  # AACG
         rc = reverse_complement(seq)
@@ -169,7 +169,7 @@ class TestReverseComplement:
 
     def test_index_encoded_preserves_special(self):
         """N (4) and padding (-1) must not be complemented."""
-        from enhancerdesigner.utils.sequence_encoding import reverse_complement
+        from regrex.utils.sequence_encoding import reverse_complement
 
         seq = torch.tensor([0, 4, -1, 3])  # A, N, pad, T
         rc = reverse_complement(seq)
@@ -178,7 +178,7 @@ class TestReverseComplement:
 
     def test_onehot_single(self):
         """One-hot (L, 4): ACG → reverse GCA → complement CGT."""
-        from enhancerdesigner.utils.sequence_encoding import reverse_complement
+        from regrex.utils.sequence_encoding import reverse_complement
 
         # A=[1,0,0,0] C=[0,1,0,0] G=[0,0,1,0]
         seq = torch.tensor([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]], dtype=torch.float)
@@ -189,7 +189,7 @@ class TestReverseComplement:
 
     def test_index_encoded_batch(self):
         """Batched index-encoded (B, L) reverse complement with L != 4."""
-        from enhancerdesigner.utils.sequence_encoding import reverse_complement
+        from regrex.utils.sequence_encoding import reverse_complement
 
         # Use L=5 to avoid shape ambiguity with one-hot (L, 4)
         seq = torch.tensor([[0, 1, 2, 3, 0], [3, 2, 1, 0, 1]])
@@ -202,7 +202,7 @@ class TestReverseComplement:
 
     def test_index_encoded_batch_l4(self):
         """Batched index-encoded (B, L) with L=4 is not misclassified as one-hot."""
-        from enhancerdesigner.utils.sequence_encoding import reverse_complement
+        from regrex.utils.sequence_encoding import reverse_complement
 
         # AACT → rev TCAA → comp AGTT = [0,2,3,3]
         seq = torch.tensor([[0, 0, 1, 3]])
@@ -212,7 +212,7 @@ class TestReverseComplement:
 
     def test_onehot_batch(self):
         """Batched one-hot (B, L, 4) reverse complement."""
-        from enhancerdesigner.utils.sequence_encoding import reverse_complement
+        from regrex.utils.sequence_encoding import reverse_complement
 
         seq = torch.eye(4).unsqueeze(0).expand(2, -1, -1).clone()  # (2, 4, 4) = ACGT
         rc = reverse_complement(seq)
@@ -222,7 +222,7 @@ class TestReverseComplement:
 
     def test_unsupported_shape_raises(self):
         """4-D tensor should raise ValueError."""
-        from enhancerdesigner.utils.sequence_encoding import reverse_complement
+        from regrex.utils.sequence_encoding import reverse_complement
 
         with pytest.raises(ValueError, match="Unsupported shape"):
             reverse_complement(torch.randn(2, 3, 4, 5))

@@ -1,8 +1,8 @@
-# Enhancer Designer
+# RegRex
 
-![Tests](badges/tests.svg)  ![Coverage](badges/coverage.svg) [![Pre-commit checks](https://github.com/AllenOCTO/enhancer-designer/actions/workflows/style_and_format_checks.yaml/badge.svg)](https://github.com/AllenOCTO/enhancer-designer/actions/workflows/style_and_format_checks.yaml)
+![Tests](badges/tests.svg)  ![Coverage](badges/coverage.svg) [![Pre-commit checks](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml)
 
-Modular framework for training sequence-to-function models (Enformer, Borzoi, DilatedCNN) and designing cell-type-specific enhancer sequences using gradient-based optimization.
+Decoding the regex of regulatory DNA. A modular framework for regulatory genomics: train and evaluate sequence-to-function models (Enformer, Borzoi, AlphaGenome, DilatedCNN), interpret their predictions (attribution, in silico mutagenesis, motif analysis), design synthetic cell-type-specific enhancers via gradient-based optimization, and predict the effects of non-coding variants.
 
 > [!WARNING]
 > This project is in beta and under active development. Expect potential breaking changes between versions.
@@ -15,24 +15,24 @@ Modular framework for training sequence-to-function models (Enformer, Borzoi, Di
 Requires [uv](https://docs.astral.sh/uv/). Install with `curl -LsSf https://astral.sh/uv/install.sh | sh`.
 
 ```bash
-git clone git@github.com:AllenOCTO/enhancer-designer.git
-cd enhancer-designer
+git clone git@github.com:AllenOCTO/RegRex.git
+cd RegRex
 uv sync
 ```
 
 | Workflow | Command |
 |---|---|
-| Train | `uv run python enhancerdesigner/train.py data=single_species_toy trainer.max_epochs=5 name=quick_train` |
-| Fine-tune | `uv run python enhancerdesigner/train.py --config-name config_finetune data=your_data trainer.max_epochs=10 name=finetuned` |
-| Inference | `uv run python enhancerdesigner/inference.py model=enformer_pretrained data.file_path=seqs.tsv task=embeddings name=infer` |
-| Generate | `uv run python enhancerdesigner/generate.py generator=ledidi_example model=enformer_pretrained loss@generator.ledidi_params.output_loss=poisson name=gen` |
+| Train | `uv run python regrex/train.py data=single_species_toy trainer.max_epochs=5 name=quick_train` |
+| Fine-tune | `uv run python regrex/train.py --config-name config_finetune data=your_data trainer.max_epochs=10 name=finetuned` |
+| Inference | `uv run python regrex/inference.py model=enformer_pretrained data.file_path=seqs.tsv task=embeddings name=infer` |
+| Generate | `uv run python regrex/generate.py generator=ledidi_example model=enformer_pretrained loss@generator.ledidi_params.output_loss=poisson name=gen` |
 
 All commands accept [Hydra overrides](https://hydra.cc/docs/advanced/override_grammar/basic/). Configs live in `conf/`.
 
 ## Model zoo
 
 ```python
-from enhancerdesigner.models import load_model, list_models
+from regrex.models import load_model, list_models
 
 list_models()  # see all available models
 model = load_model("enformer-pretrained")
@@ -48,7 +48,7 @@ model = load_model("enformer-pretrained")
 
 All models are hosted on HuggingFace Hub. Private models require a HuggingFace token with access to the `AllenInstitute` organization.
 
-Basal Ganglia models will be made public as soon as we make the EnhancerDesigner repository public since they rely on `enhancer-designer`'s `load_model` function for authentication and loading.
+Basal Ganglia models will be made public as soon as we make the RegRex repository public since they rely on `RegRex`'s `load_model` function for authentication and loading.
 
 ## Documentation
 

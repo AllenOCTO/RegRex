@@ -1,10 +1,10 @@
-"""Tests for :mod:`enhancerdesigner.utils.generation_output_utils`."""
+"""Tests for :mod:`regrex.utils.generation_output_utils`."""
 
 from pathlib import Path
 
 import pytest
 
-from enhancerdesigner.utils.generation_output_utils import (
+from regrex.utils.generation_output_utils import (
     DesignRecord,
     _parse_optimized_predictions,
     parse_design_fasta,

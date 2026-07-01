@@ -8,7 +8,7 @@ import argparse
 import numpy as np
 import pyBigWig
 
-from enhancerdesigner.utils import setup_logger
+from regrex.utils import setup_logger
 
 logger = setup_logger(__name__)
 

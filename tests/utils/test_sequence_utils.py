@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 import torch
 
-from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
-from enhancerdesigner.utils.sequence_utils import (
+from regrex.utils.sequence_encoding import PADDING_INDEX
+from regrex.utils.sequence_utils import (
     calculate_output_bins,
     calculate_padding,
     center_pad_or_crop,
@@ -341,7 +341,7 @@ class TestAdjustSequenceToLength:
 
     def test_no_adjustment_needed(self):
         """Test when sequence is already correct length."""
-        from enhancerdesigner.utils.sequence_utils import adjust_sequence_to_length
+        from regrex.utils.sequence_utils import adjust_sequence_to_length
 
         new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
             chrom="chr1", start=100, end=200, target_length=100, chrom_length=1000
@@ -355,7 +355,7 @@ class TestAdjustSequenceToLength:
 
     def test_extend_centered(self):
         """Test extending sequence centered on original."""
-        from enhancerdesigner.utils.sequence_utils import adjust_sequence_to_length
+        from regrex.utils.sequence_utils import adjust_sequence_to_length
 
         # 100bp region at 400-500, extend to 200bp
         new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
@@ -371,7 +371,7 @@ class TestAdjustSequenceToLength:
 
     def test_left_boundary_padding(self):
         """Test padding when hitting left chromosome boundary."""
-        from enhancerdesigner.utils.sequence_utils import adjust_sequence_to_length
+        from regrex.utils.sequence_utils import adjust_sequence_to_length
 
         # Region at start, need to pad left
         new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
@@ -385,7 +385,7 @@ class TestAdjustSequenceToLength:
 
     def test_right_boundary_padding(self):
         """Test padding when hitting right chromosome boundary."""
-        from enhancerdesigner.utils.sequence_utils import adjust_sequence_to_length
+        from regrex.utils.sequence_utils import adjust_sequence_to_length
 
         # Region near end
         new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
@@ -399,7 +399,7 @@ class TestAdjustSequenceToLength:
 
     def test_both_boundaries_padding(self):
         """Test padding when chromosome is shorter than target."""
-        from enhancerdesigner.utils.sequence_utils import adjust_sequence_to_length
+        from regrex.utils.sequence_utils import adjust_sequence_to_length
 
         # Small chromosome
         new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
@@ -539,7 +539,7 @@ class TestBackwardCompatibility:
 
     def test_extract_design_signal_alias(self):
         """Test that extract_design_signal is an alias for extract_sequence_signal."""
-        from enhancerdesigner.utils.sequence_utils import extract_design_signal, extract_sequence_signal
+        from regrex.utils.sequence_utils import extract_design_signal, extract_sequence_signal
 
         assert extract_design_signal is extract_sequence_signal
 

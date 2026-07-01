@@ -2,30 +2,30 @@
 
 ## Manifest
 
-::: enhancerdesigner.evaluation.manifest
+::: regrex.evaluation.manifest
     options:
       show_source: true
 
 ## Metrics Registry
 
-::: enhancerdesigner.evaluation.metrics_registry
+::: regrex.evaluation.metrics_registry
     options:
       show_source: true
 
 ## Predictor
 
-::: enhancerdesigner.evaluation.predictor
+::: regrex.evaluation.predictor
     options:
       show_source: true
 
 ## Evaluator
 
-::: enhancerdesigner.evaluation.evaluator
+::: regrex.evaluation.evaluator
     options:
       show_source: true
 
 ## Reporter
 
-::: enhancerdesigner.evaluation.reporter
+::: regrex.evaluation.reporter
     options:
       show_source: true

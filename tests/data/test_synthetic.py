@@ -2,7 +2,7 @@
 
 import torch
 
-from enhancerdesigner.data.synthetic import (
+from regrex.data.synthetic import (
     generate_synthetic_sequence,
     generate_synthetic_sequences_batch,
     load_synthetic_sequences,
@@ -99,7 +99,7 @@ class TestBatchGeneration:
 
         # Convert back to sequences and check motif
         for i in range(4):
-            from enhancerdesigner.utils.sequence_encoding import NUC_TO_IDX
+            from regrex.utils.sequence_encoding import NUC_TO_IDX
 
             assert batch[i, NUC_TO_IDX["G"], 100].item() == 1  # G
             assert batch[i, NUC_TO_IDX["A"], 101].item() == 1  # A
@@ -138,7 +138,7 @@ class TestLoadSyntheticSequences:
 
         # Convert first sequence back and compare
         # One-hot to sequence: argmax over channel dimension
-        from enhancerdesigner.utils.sequence_encoding import IDX_TO_NUC
+        from regrex.utils.sequence_encoding import IDX_TO_NUC
 
         indices = sequences[0].argmax(dim=0).numpy()
         reconstructed = "".join(IDX_TO_NUC[int(i)] for i in indices)

@@ -1,5 +1,5 @@
 """
-Tests for datasets in enhancerdesigner.data.zarr_dataset
+Tests for datasets in regrex.data.zarr_dataset
 """
 
 import numpy as np
@@ -9,7 +9,7 @@ import torch
 import zarr
 from torch.utils.data import DataLoader
 
-from enhancerdesigner.data.zarr_dataset import (
+from regrex.data.zarr_dataset import (
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
     SingleSpecieDataset,

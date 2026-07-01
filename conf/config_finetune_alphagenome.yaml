@@ -31,7 +31,7 @@ finetuning:
   # 1. Load pretrained AlphaGenome trunk from HuggingFace Hub.
   #    Set model_name to a local .safetensors path to skip the download.
   pretrained_model:
-    _target_: enhancerdesigner.models.checkpoint_utils.load_model_from_pretrained
+    _target_: regrex.models.checkpoint_utils.load_model_from_pretrained
     model_name: gtca/alphagenome_pytorch
     source: alphagenome
     # HF Hub kwargs (used when model_name is a repo ID, not a local path):

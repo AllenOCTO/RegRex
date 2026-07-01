@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
-from enhancerdesigner.utils.visualize_contributions import plot_contribution_scores
+from regrex.utils.visualize_contributions import plot_contribution_scores
 
 plt.switch_backend("Agg")  # non-interactive backend for CI
 

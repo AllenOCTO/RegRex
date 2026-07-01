@@ -4,7 +4,7 @@
 # These features were migrated from scripts/interpret_model.py
 #
 # Usage:
-#   uv run python enhancerdesigner/inference.py --config-name=example_marginalization
+#   uv run python regrex/inference.py --config-name=example_marginalization
 
 defaults:
   - data: inference/synthetic

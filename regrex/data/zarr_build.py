@@ -1,0 +1,836 @@
+import multiprocessing as mp
+import time
+from pathlib import Path
+from typing import Literal
+
+import hydra
+import numpy as np
+import pandas as pd
+import pyBigWig
+import zarr
+from deprecated import deprecated
+from omegaconf import DictConfig, OmegaConf
+from pyfaidx import Fasta
+from zarr.codecs import Blosc
+
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
+from regrex.utils.sequence_utils import adjust_sequence_to_length
+
+logger = setup_logger(__name__, show_stats=False, level="DEBUG")
+
+logger.info("zarr_build starting...")
+
+
+__all__ = [
+    "seq_to_indices",
+    "to_one_hot",
+    "bigwig_bins_strict",
+    "bigwig_bins_intervals",
+    "read_bigwig_for_windows",
+    "load_chromosome_mapping",
+    "translate_chromosome_name",
+    "write_species",
+    "build_from_cfg",
+]
+
+
+def load_chromosome_mapping(mapping_file: str | None) -> dict:
+    """
+    Load chromosome name mapping from a TSV file. This is a workaround for
+    inconsistent chromosome naming conventions across different data sources.
+
+    Args:
+        mapping_file: Path to TSV file with columns: old_name, new_name
+
+    Returns:
+        dict: Mapping from old chromosome names to new names
+    """
+    if mapping_file is None:
+        return {}
+
+    mapping_path = Path(mapping_file)
+    if not mapping_path.exists():
+        logger.warning(f"Chromosome mapping file not found: {mapping_file}")
+        return {}
+
+    logger.info(f"Loading chromosome mapping from: {mapping_file}")
+    mapping_df = pd.read_csv(mapping_path, sep="\t", header=None, names=["old_name", "new_name"])
+
+    # Create bidirectional mapping (old->new and new->old)
+    mapping = {}
+    for _, row in mapping_df.iterrows():
+        old_name = str(row["old_name"]).strip()
+        new_name = str(row["new_name"]).strip()
+        mapping[old_name] = new_name
+        # Also add reverse mapping for flexibility
+        mapping[new_name] = new_name  # Identity mapping for already-translated names
+
+    logger.info(f"Loaded {len(mapping_df)} chromosome name mappings")
+    return mapping
+
+
+def translate_chromosome_name(chrom: str, mapping: dict, try_variants: bool = True) -> str:
+    """
+    Translate chromosome name using provided mapping.
+    Also tries chr/nochr variants if direct lookup fails.
+
+    Args:
+        chrom: Original chromosome name
+        mapping: Dictionary mapping old names to new names
+        try_variants: If True, try chr/nochr variants
+
+    Returns:
+        str: Translated chromosome name, or original if no mapping found
+    """
+    if not mapping:
+        return chrom
+
+    # Direct lookup
+    if chrom in mapping:
+        return mapping[chrom]
+
+    # Try chr/nochr variants
+    if try_variants:
+        if chrom.startswith("chr"):
+            alt = chrom[3:]
+            if alt in mapping:
+                return mapping[alt]
+        else:
+            alt = f"chr{chrom}"
+            if alt in mapping:
+                return mapping[alt]
+
+    # No mapping found, return original
+    return chrom
+
+
+def compute_target_window(
+    new_start: int,
+    new_end: int,
+    left_pad: int,
+    right_pad: int,
+    seq_length: int,
+    target_length: int,
+) -> tuple[int, int, int, int]:
+    """Central ``target_length`` sub-window of a padded ``seq_length`` window.
+
+    The stored sequence spans ``seq_length`` bases centered on the original
+    window, where ``left_pad``/``right_pad`` are synthetic padding beyond the
+    chromosome ends and ``[new_start, new_end)`` are the real genomic bases.
+    This returns the central ``target_length`` slice in genomic coordinates,
+    clamped to the real bases, plus the number of padded bases on each side
+    (the portion of the target slice falling outside the chromosome).
+
+    When ``target_length == seq_length`` the result equals the full window
+    ``(new_start, new_end, left_pad, right_pad)``, so the default binning is
+    unchanged.
+
+    Args:
+        new_start: Real-base start (0-based) of the stored window.
+        new_end: Real-base end (exclusive) of the stored window.
+        left_pad: Synthetic padding bases on the left.
+        right_pad: Synthetic padding bases on the right.
+        seq_length: Full stored sequence length (``new_end - new_start + pads``).
+        target_length: Width of the central region to score (``<= seq_length``).
+
+    Returns:
+        ``(tgt_start, tgt_end, tgt_left_pad, tgt_right_pad)``.
+    """
+    full_start = new_start - left_pad  # genomic coord of stored-seq index 0
+    full_end = full_start + seq_length
+    assert full_end == new_end + right_pad, (
+        f"Inconsistent window geometry: full_start({full_start}) + seq_length({seq_length}) "
+        f"!= new_end({new_end}) + right_pad({right_pad})"
+    )
+    center = (full_start + full_end) // 2
+    t0 = center - target_length // 2
+    t1 = t0 + target_length
+    tgt_start = max(t0, new_start)
+    tgt_end = min(t1, new_end)
+    tgt_left_pad = max(0, tgt_start - t0)
+    tgt_right_pad = max(0, t1 - tgt_end)
+    return tgt_start, tgt_end, tgt_left_pad, tgt_right_pad
+
+
+def bigwig_bins_intervals(
+    bw: pyBigWig.pyBigWig,
+    chrom: str,
+    start: int,
+    end: int,
+    T: int,
+    agg_name: Literal["mean", "sum"],
+    require_chrom: bool = True,
+) -> np.ndarray:
+    """
+    Bin sparse bigWig signal into T equal-width bins over [start, end).
+
+    Key semantics (designed for ML targets):
+      - Missing data is treated as 0 (gaps in bigWig contribute 0).
+      - Uses bw.intervals(...) instead of bw.stats(...), avoiding None-heavy behavior on sparse tracks.
+      - Accumulates area under the curve (value * bp overlap):
+        * sum: returns area per bin (value * bp)
+        * mean: returns average value per base in bin (area / bin_size)
+
+    Args:
+      bw: open pyBigWig handle
+      chrom: contig name
+      start: 0-based start position of the genomic window.
+      end: 0-based exclusive end position of the genomic window.
+      T: number of bins (must evenly divide window length)
+      agg_name: "mean" | "sum"
+      require_chrom: if False, missing contig returns zeros
+
+    Returns:
+      np.ndarray: shape (T,), dtype float32
+
+    Note:
+      Currently only mean and sum are supported. Additional aggregations
+      (max, min, coverage) can be added if needed in the future.
+    """
+    if agg_name not in ("mean", "sum"):
+        msg = f"Unsupported agg_name '{agg_name}'. Only 'mean' and 'sum' are currently supported."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    # Validate contig present, with chr<->nochr fallback
+    chroms = bw.chroms()
+    if chrom not in chroms:
+        alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
+        if alt in chroms:
+            chrom = alt
+        elif require_chrom:
+            msg = f"bigWig missing contig '{chrom}' (and alt '{alt}')"
+            logger.error(msg)
+            raise ValueError(msg)
+        else:
+            logger.warning(
+                f"bigWig missing contig '{chrom}' (and alt '{alt}') - returning zeros for {T} bins. "
+                "This may indicate a chromosome name mismatch or missing data."
+            )
+            return np.zeros(T, dtype=np.float32)
+
+    chrom_len = chroms[chrom]
+    if not (0 <= start < end <= chrom_len):
+        msg = (
+            f"Invalid interval for {chrom}: start={start}, end={end}, chromLen={chrom_len} "
+            "(must satisfy 0 <= start < end <= chromLen)"
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+    L = end - start
+    if L % T != 0:
+        msg = f"Window length {L} not divisible by T={T}"
+        logger.error(msg)
+        raise ValueError(msg)
+    bin_size = L // T
+
+    # Fast path: if no intervals at all, return zeros
+    ivals = bw.intervals(chrom, start, end)
+    if ivals is None:
+        return np.zeros(T, dtype=np.float32)
+
+    # Sum/mean aggregation: accumulate area under curve
+    out = np.zeros(T, dtype=np.float32)
+
+    for s, e, v in ivals:
+        # Clamp to [start,end)
+        s = max(int(s), start)
+        e = min(int(e), end)
+        if e <= s:
+            continue
+        v = float(v)
+
+        b0 = (s - start) // bin_size
+        b1 = (e - start - 1) // bin_size
+
+        if b0 == b1:
+            # Interval fully within one bin
+            out[b0] += v * (e - s)
+        else:
+            # Interval spans multiple bins
+            # Left partial bin
+            left_end = start + (b0 + 1) * bin_size
+            out[b0] += v * (left_end - s)
+
+            # Middle full bins (if any)
+            if b1 > b0 + 1:
+                out[b0 + 1 : b1] += v * bin_size
+
+            # Right partial bin
+            right_start = start + b1 * bin_size
+            out[b1] += v * (e - right_start)
+
+    if agg_name == "mean":
+        out /= float(bin_size)
+
+    return out.astype(np.float32)
+
+
+@deprecated(
+    version="1.2.1",
+    reason="bigwig_bins_strict() is deprecated. Use bigwig_bins_intervals() instead for reliable sparse bigWig handling.",
+)
+def bigwig_bins_strict(
+    bw: pyBigWig.pyBigWig,
+    chrom: str,
+    start: int,
+    end: int,
+    T: int,
+    agg_name: Literal["mean", "sum"],
+    require_chrom=True,
+) -> np.ndarray:
+    """
+    DEPRECATED: Use bigwig_bins_intervals() instead for reliable sparse bigWig handling.
+
+    This function is kept for backward compatibility but now delegates to
+    bigwig_bins_intervals() which uses interval-based binning instead of bw.stats().
+
+    Note: Only mean and sum aggregations are currently supported.
+    """
+    return bigwig_bins_intervals(bw, chrom, start, end, T, agg_name, require_chrom)
+
+
+def read_bigwig_for_windows(
+    bw_path: Path | str,
+    chroms: list[str],
+    starts: list[int],
+    ends: list[int],
+    left_pads: list[int],
+    right_pads: list[int],
+    T: int,
+    L: int,
+    agg_name: Literal["mean", "sum"],
+) -> np.ndarray:
+    """
+    Read a single bigwig file for a batch of windows.
+    Designed to be called in parallel via multiprocessing.
+
+    Args:
+        bw_path: Path to the bigwig file.
+        chroms: List of chromosome names.
+        starts: List of start positions.
+        ends: List of end positions.
+        left_pads: List of left padding values.
+        right_pads: List of right padding values.
+        T: Number of bins.
+        L: Length of the window.
+        agg_name: Aggregation method ("mean" or "sum").
+
+    Returns:
+        np.ndarray: targets of shape (n_windows, T)
+    """
+
+    # Open bigwig
+    bw = pyBigWig.open(bw_path)
+
+    n_windows = len(chroms)
+    targets = np.zeros((n_windows, T), dtype=np.float32)
+
+    for k in range(n_windows):
+        c = chroms[k]
+        s = int(starts[k])
+        e = int(ends[k])
+        lpad = int(left_pads[k])
+        rpad = int(right_pads[k])
+
+        try:
+            vals = bigwig_bins_intervals(bw, c, s, e, T, agg_name=agg_name, require_chrom=False)
+
+            # If we have padding, zero out bins for padded regions
+            if lpad > 0 or rpad > 0:
+                left_frac = lpad / L
+                right_frac = rpad / L
+
+                left_bins = int(np.round(left_frac * T))
+                right_bins = int(np.round(right_frac * T))
+
+                if left_bins > 0:
+                    vals[:left_bins] = 0
+                if right_bins > 0:
+                    vals[-right_bins:] = 0
+
+            targets[k] = vals
+
+        except Exception as e:
+            msg = f"Error reading bigwig '{bw_path}' for window {c}:{s}-{e}: {e}"
+            logger.error(msg)
+            pass
+
+    bw.close()
+    return targets
+
+
+def write_species(
+    root: zarr.Group,
+    name: str,
+    fasta_path: str,
+    bed_path: str,
+    bigwigs: dict,
+    L: int,  # length of the stored sequence window
+    bin_size: int | None,  # size of each target bin; None (with target_length None) -> one bin per BED region
+    B: int,  # batch size
+    tables_dir: Path,
+    target_length: int | None = None,  # central region to score; None -> full window L (or BED region, see below)
+    chunk_size: int | None = None,
+    agg_name: Literal["mean", "sum"] = "mean",
+    store_seq_onehot: bool = False,
+    n_workers: int = 1,
+    chrom_mapping: dict | None = None,
+    alignment_dir: Path | None = None,
+    other_species: list[str] | None = None,
+):
+    logger.debug(f"[{name}] loading BED: {bed_path}")
+    # use only first 3 columns
+    windows = pd.read_csv(bed_path, sep="\t", header=None, usecols=[0, 1, 2], names=["chrom", "start", "end"])
+    if windows.empty:
+        msg = f"[{name}] no windows in {bed_path}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    # Open FASTA to get chromosome lengths
+    logger.debug(f"[{name}] opening FASTA: {fasta_path}")
+    fa = Fasta(fasta_path)
+
+    # Build chromosome length dict (handling chr/nochr variants)
+    chrom_lengths = {}
+    for chrom_name in fa.keys():
+        chrom_lengths[chrom_name] = len(fa[chrom_name])
+
+    # Adjust windows and track which are valid
+    adjusted_windows = []
+    filtered_count = 0
+
+    # Target region resolution. Three cases:
+    #   1. Neither bin_size nor target_length given -> BED-region mode: score
+    #      accessibility over each original BED region as a single bin (T=1).
+    #      The stored sequence is still the full L window.
+    #   2. bin_size given, target_length omitted -> central full-window binning
+    #      (target_length defaults to L), unchanged from before.
+    #   3. both given -> central target_length sub-window binned at bin_size.
+    bed_region_mode = bin_size is None and target_length is None
+    if bed_region_mode:
+        T = 1
+        logger.info(f"[{name}] No bin_size/target_length given - scoring accessibility per BED region (T=1)")
+    else:
+        if bin_size is None:
+            msg = f"[{name}] bin_size is required when target_length={target_length} is set"
+            logger.error(msg)
+            raise ValueError(msg)
+        if target_length is None:
+            target_length = L
+        if not (0 < target_length <= L):
+            msg = f"[{name}] target_length={target_length} must satisfy 0 < target_length <= L={L}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if target_length % bin_size != 0:
+            msg = f"[{name}] target_length={target_length} is not divisible by bin_size={bin_size}"
+            logger.error(msg)
+            raise ValueError(msg)
+        T = target_length // bin_size
+
+    chunk_size = 8 if chunk_size is None else chunk_size
+
+    for _, row in windows.iterrows():
+        chrom, start, end = str(row["chrom"]), int(row["start"]), int(row["end"])
+
+        # Get chromosome length (try direct name and chr/nochr variants)
+        chrom_len = None
+        actual_chrom = chrom
+        if chrom in chrom_lengths:
+            chrom_len = chrom_lengths[chrom]
+        else:
+            alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
+            if alt in chrom_lengths:
+                chrom_len = chrom_lengths[alt]
+                actual_chrom = alt
+
+        if chrom_len is None:
+            logger.warning(f"[{name}] Skipping window {chrom}:{start}-{end} - chromosome not in FASTA")
+            filtered_count += 1
+            continue
+
+        # Adjust window to exact length L
+        new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
+            actual_chrom, start, end, L, chrom_len
+        )
+
+        if not success:
+            filtered_count += 1
+            continue
+
+        adjusted_windows.append(
+            {
+                "chrom": actual_chrom,
+                "start": new_start,
+                "end": new_end,
+                "left_pad": left_pad,
+                "right_pad": right_pad,
+                # Original BED coordinates, used as the scoring region in BED-region mode.
+                "orig_start": start,
+                "orig_end": end,
+            }
+        )
+
+    if filtered_count > 0:
+        logger.info(f"[{name}] Filtered out {filtered_count} windows that couldn't be adjusted")
+
+    if not adjusted_windows:
+        msg = f"[{name}] no valid windows after adjustment"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    # Create adjusted dataframe
+    windows_df = pd.DataFrame(adjusted_windows)
+    chroms = windows_df["chrom"].tolist()
+    starts = windows_df["start"].values
+    ends = windows_df["end"].values
+    left_pads = windows_df["left_pad"].values
+    right_pads = windows_df["right_pad"].values
+
+    # Target coordinates: the genomic region whose bigWig signal is binned.
+    # The sequence is always stored over the full L window; only the target
+    # region differs by mode.
+    if bed_region_mode:
+        # Score the original BED region exactly (one bin, no synthetic padding).
+        tgt_starts = windows_df["orig_start"].values
+        tgt_ends = windows_df["orig_end"].values
+        tgt_left_pads = np.zeros(len(windows_df), dtype=int)
+        tgt_right_pads = np.zeros(len(windows_df), dtype=int)
+    else:
+        # Central `target_length` slice of each stored window. When
+        # target_length == L these equal the full-window coords, leaving the
+        # default binning unchanged.
+        tgt_coords = [
+            compute_target_window(s, e, lp, rp, L, target_length)
+            for s, e, lp, rp in zip(starts, ends, left_pads, right_pads, strict=True)
+        ]
+        tgt_starts = np.array([c[0] for c in tgt_coords])
+        tgt_ends = np.array([c[1] for c in tgt_coords])
+        tgt_left_pads = np.array([c[2] for c in tgt_coords])
+        tgt_right_pads = np.array([c[3] for c in tgt_coords])
+
+    N, F = len(windows_df), len(bigwigs)
+    logger.debug(
+        f"[{name}] N={N} windows, L={L}, T={T}, F={F}, batch={B}, chunk_size={chunk_size}, "
+        f"workers={n_workers}, agg={agg_name}"
+    )
+
+    celltype_names = list(bigwigs.keys())  # Preserves dict order (Python 3.7+)
+    logger.debug(f"[{name}] Cell types (n={F}): {', '.join(celltype_names)}")
+
+    # zarr v3 arrays
+    g = root.require_group(name)
+    comp = Blosc(cname="zstd", clevel=5, shuffle=2)
+
+    seq_shape: tuple[int, ...] = (N, L, 4) if store_seq_onehot else (N, L)
+    seq_chunks: tuple[int, ...] = (chunk_size, L, 4) if store_seq_onehot else (chunk_size, L)
+    seq_dtype = "float32" if store_seq_onehot else "int8"  # signed 8-bit for indices to allow -1 padding
+
+    # Remove existing datasets if present
+    if "seq" in g:
+        del g["seq"]
+    if "target" in g:
+        del g["target"]
+    if "similarity" in g:
+        del g["similarity"]
+    if "id" in g:
+        del g["id"]
+
+    # Apply chromosome name mapping for stored IDs (e.g., NCBI accessions → UCSC names)
+    id_chroms = [translate_chromosome_name(c, chrom_mapping or {}) for c in chroms]
+    id_list = [f"{c}_{s}_{e}" for c, s, e in zip(id_chroms, starts, ends, strict=False)]
+    max_len_id = 100
+    # check if max_len_id is sufficient
+    actual_max_len_id = max(len(id_str) for id_str in id_list)
+    if actual_max_len_id > max_len_id:
+        max_len_id = actual_max_len_id
+        logger.warning(f"[{name}] Increasing max_len_id to {max_len_id} to accommodate longest ID")
+
+    seq_arr = g.create_array("seq", shape=seq_shape, chunks=seq_chunks, dtype=seq_dtype, compressor=comp)
+    tgt_arr = g.create_array(
+        "target", shape=(N, T, F), chunks=(chunk_size, T, min(512, F)), dtype="float32", compressor=comp
+    )
+
+    tgt_arr.attrs["celltype_names"] = celltype_names
+    tgt_arr.attrs["n_celltypes"] = F
+    tgt_arr.attrs["target_mode"] = "bed_region" if bed_region_mode else "central_window"
+    tgt_arr.attrs["target_length"] = target_length  # None in BED-region mode (per-region widths)
+    tgt_arr.attrs["bin_size"] = bin_size  # None in BED-region mode (one bin per region)
+
+    g.attrs["celltype_names"] = celltype_names
+    g.attrs["n_celltypes"] = len(celltype_names)
+
+    logger.debug(f"[{name}] Starting processing with {n_workers} workers")
+
+    try:
+        for i in range(0, N, B):
+            batch_start = time.time()
+            j = min(i + B, N)
+            b = j - i
+
+            # Sequences (single-threaded, fast enough)
+            seq_time_start = time.time()
+            if store_seq_onehot:
+                seq_batch = np.zeros((b, L, 4), dtype=np.float32)
+            else:
+                seq_batch = np.zeros((b, L), dtype=np.uint8)
+
+            for k in range(b):
+                c = chroms[i + k]
+                s = int(starts[i + k])
+                e = int(ends[i + k])
+                lpad = int(left_pads[i + k])
+                rpad = int(right_pads[i + k])
+
+                try:
+                    sseq = str(fa[c][s:e].seq)
+                except KeyError as err:
+                    msg = f"[{name}] FASTA missing contig '{c}'"
+                    logger.error(msg)
+                    raise ValueError(msg) from err
+
+                chrom_len = chrom_lengths[c]
+                # when chromosome is shorter than L, use N padding
+                # otherwise use . padding (i.e., when window is at chrom ends)
+                use_n_padding = s == 0 and e == chrom_len and (lpad > 0 or rpad > 0)
+                pad_char = "N" if use_n_padding else "."
+
+                if lpad > 0 or rpad > 0:
+                    sseq = (pad_char * lpad) + sseq + (pad_char * rpad)
+
+                if len(sseq) != L:
+                    msg = f"[{name}] Length mismatch for {c}:{s}-{e}: got {len(sseq)}, expected {L}"
+                    logger.error(msg)
+                    raise ValueError(msg)
+
+                if store_seq_onehot:
+                    seq_indices = seq_to_indices(sseq)
+                    seq_batch[k] = to_one_hot(seq_indices)
+                else:
+                    seq_batch[k] = seq_to_indices(sseq)
+
+            seq_time = time.time() - seq_time_start
+
+            # BigWigs (parallelized)
+            bw_time_start = time.time()
+
+            # BigWig signal is binned over the central target region, not the
+            # full stored window (which may include flanking context / padding).
+            batch_chroms = chroms[i:j]
+            batch_starts = tgt_starts[i:j]
+            batch_ends = tgt_ends[i:j]
+            batch_lpads = tgt_left_pads[i:j]
+            batch_rpads = tgt_right_pads[i:j]
+
+            # Prepare args for parallel workers. The worker's `L` argument is only
+            # used to zero padded bins; in BED-region mode there is no synthetic
+            # padding (pads are 0), so the stored L is a harmless placeholder.
+            worker_target_len = L if bed_region_mode else target_length
+            bw_paths = list(bigwigs.values())
+            worker_args = [
+                (
+                    bw_path,
+                    batch_chroms,
+                    batch_starts,
+                    batch_ends,
+                    batch_lpads,
+                    batch_rpads,
+                    T,
+                    worker_target_len,
+                    agg_name,
+                )
+                for bw_path in bw_paths
+            ]
+
+            # Read all bigwigs in parallel
+            if n_workers > 1:
+                with mp.Pool(processes=n_workers) as pool:
+                    results = pool.starmap(read_bigwig_for_windows, worker_args)
+            else:
+                # Single-threaded fallback
+                results = [read_bigwig_for_windows(*args) for args in worker_args]
+
+            # Assemble results
+            tgt_batch = np.zeros((b, T, F), dtype=np.float32)
+
+            for f_idx, targets in enumerate(results):
+                tgt_batch[:, :, f_idx] = targets
+
+            bw_time = time.time() - bw_time_start
+
+            # Write
+            write_time_start = time.time()
+            seq_arr[i:j] = seq_batch
+            tgt_arr[i:j] = tgt_batch
+            write_time = time.time() - write_time_start
+
+            batch_time = time.time() - batch_start
+
+            if ((i // B) % 1) == 0:  # Log every batch
+                logger.debug(
+                    f"[{name}] wrote {j}/{N} "
+                    f"(total:{batch_time:.1f}s = seq:{seq_time:.1f}s + bw:{bw_time:.1f}s + write:{write_time:.1f}s)"
+                )
+    finally:
+        fa.close()
+
+    # coords/ids parquet
+    tables_dir.mkdir(parents=True, exist_ok=True)
+    coords = pd.DataFrame(
+        {
+            "chrom": id_chroms,
+            "start": starts,
+            "end": ends,
+            "id": id_list,
+            "left_pad": left_pads,
+            "right_pad": right_pads,
+        }
+    )
+    output_coords = tables_dir / f"{name}_coords.parquet"
+    coords.to_parquet(output_coords, index=False)
+    logger.info(f"[{name}] wrote {output_coords}")
+
+    # Add ID array to zarr to match coords for data verification whenever subsetting & potentially plotting
+    id_arr = g.create_array(
+        "id",
+        shape=(N,),
+        chunks=(chunk_size,),
+        dtype=f"U{max_len_id}",
+        compressor=comp,
+    )
+    id_arr[:] = np.array(id_list, dtype=f"U{max_len_id}")
+    id_arr.attrs["description"] = "Window identifiers matching coords.parquet"
+    logger.info(f"[{name}] Added id array: shape={id_arr.shape}")
+
+    if alignment_dir and other_species:
+        logger.info(f"[{name}] Adding cross-species similarity...")
+
+        # Initialize similarity matrix
+        n_other = len(other_species)
+        similarity_matrix = np.zeros((N, n_other), dtype=np.float32)
+
+        # Build mapping from window_id to zarr index
+        window_to_idx = {row["id"]: idx for idx, row in coords.iterrows()}
+
+        # Load alignment CSVs for each target species
+        for target_idx, target_sp in enumerate(other_species):
+            csv_file = alignment_dir / f"{name}_to_{target_sp}_paired_aligned_bp_best_only.csv"
+
+            if not csv_file.exists():
+                logger.warning(f"[{name}] Missing alignment CSV: {csv_file}")
+                continue
+
+            logger.debug(f"[{name}]   Loading {csv_file.name}...")
+            align_df = pd.read_csv(csv_file)
+
+            matched = 0
+            for _, row in align_df.iterrows():
+                source_window = row["source_window"]
+
+                # If this species has chromosome mapping, the source_window
+                # will have HAL names but coords has FASTA names
+                # So we need to remap source_window to match coords
+                if chrom_mapping:
+                    parts = source_window.rsplit("_", 2)
+                    if len(parts) == 3:
+                        chrom, start, end = parts[0], parts[1], parts[2]
+                        mapped_chrom = translate_chromosome_name(chrom, chrom_mapping)
+                        source_window = f"{mapped_chrom}_{start}_{end}"
+
+                # Look up zarr index
+                if source_window in window_to_idx:
+                    zarr_idx = window_to_idx[source_window]
+                    similarity_matrix[zarr_idx, target_idx] = row["aligned_percent"]
+                    matched += 1
+
+            # Log statistics
+            n_aligned = (similarity_matrix[:, target_idx] > 0).sum()
+            mean_sim = (
+                similarity_matrix[similarity_matrix[:, target_idx] > 0, target_idx].mean() if n_aligned > 0 else 0
+            )
+            logger.info(f"[{name}]   → {target_sp}: {n_aligned:,}/{N:,} aligned (mean: {mean_sim:.2f}%)")
+
+        # Create similarity array in zarr
+        sim_arr = g.create_array(
+            "similarity",
+            shape=(N, n_other),
+            chunks=(chunk_size, n_other),
+            dtype="float32",
+            compressor=comp,
+        )
+        sim_arr[:] = similarity_matrix
+        sim_arr.attrs["target_species"] = other_species
+        sim_arr.attrs["description"] = "Cross-species similarity percentages (aligned_percent from alignments)"
+        logger.info(f"[{name}] Added similarity array: shape={sim_arr.shape}")
+
+
+def build_from_cfg(cfg: dict):
+    out_root = Path(cfg["out_zarr"])
+    alignment_dir = cfg.get("alignment_dir", None)
+    if alignment_dir:
+        alignment_dir = Path(alignment_dir)
+
+    root = zarr.open_group(str(out_root), mode="a")
+    L = int(cfg["sequence_length"])  # TODO: add validation
+    # bin_size and target_length are both optional. When neither is given, the
+    # bigWig signal is scored as a single bin over each original BED region
+    # (sequence length is still controlled by sequence_length). When only
+    # bin_size is given, target_length defaults to the full window L.
+    bin_size = cfg.get("bin_size", None)
+    bin_size = int(bin_size) if bin_size is not None else None
+    target_length = cfg.get("target_length", None)
+    target_length = int(target_length) if target_length is not None else None
+    B = int(cfg.get("batch_size", 64))
+    chunk_size = int(cfg.get("chunk_size", 8))
+    agg_name = str(cfg.get("aggregation_method", "mean"))  # type: ignore
+    if agg_name not in ["mean", "sum"]:
+        msg = f"Invalid aggregation_method: {agg_name}. Only 'mean' and 'sum' are currently supported."
+        logger.error(msg)
+        raise ValueError(msg)
+    store_seq_onehot = bool(cfg.get("store_seq_onehot", False))
+    n_workers = int(cfg.get("n_workers", 1))
+
+    tables_dir = out_root.parent / "tables"
+
+    for sp, spec in cfg["species"].items():
+        # Load species-specific chromosome mapping if provided
+        chrom_mapping_file = spec.get("chrom_mapping")
+        chrom_mapping = load_chromosome_mapping(chrom_mapping_file)
+
+        other_species = [s for s in cfg["species"] if s != sp] if alignment_dir else None
+
+        write_species(
+            root=root,
+            name=sp,
+            alignment_dir=alignment_dir,
+            other_species=other_species,
+            fasta_path=spec["fasta"],
+            bed_path=spec["bed"],
+            bigwigs=spec["bigwigs"],
+            L=L,
+            bin_size=bin_size,
+            target_length=target_length,
+            B=B,
+            chunk_size=chunk_size,
+            tables_dir=tables_dir,
+            agg_name=agg_name,  # type: ignore
+            store_seq_onehot=store_seq_onehot,
+            n_workers=n_workers,
+            chrom_mapping=chrom_mapping,
+        )
+
+
+@hydra.main(version_base=None, config_path="../../conf", config_name="data_preprocess")
+def main(cfg: DictConfig):
+    # Access the preprocess config
+    preprocess_cfg = cfg.preprocess
+
+    # Convert to dict if needed (OmegaConf -> dict)
+    build_from_cfg(OmegaConf.to_container(preprocess_cfg, resolve=True))
+    logger.info("Done.")
+
+
+if __name__ == "__main__":
+    main()

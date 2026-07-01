@@ -3,7 +3,7 @@
 import matplotlib.pyplot as plt
 import numpy as np
 
-from enhancerdesigner.utils.visualize_tracks import create_track_plot
+from regrex.utils.visualize_tracks import create_track_plot
 
 
 class TestCreateTrackPlot:

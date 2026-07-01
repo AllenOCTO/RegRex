@@ -25,12 +25,12 @@ from pathlib import Path
 import torch
 from omegaconf import OmegaConf
 
-from enhancerdesigner.evaluation.manifest import (
+from regrex.evaluation.manifest import (
     EvaluationManifest,
     ValidatedEnhancerEntry,
     validate_validated_enhancer_entry,
 )
-from enhancerdesigner.evaluation.plots import (
+from regrex.evaluation.plots import (
     NORMALIZE_MODES,
     build_prediction_matrix,
     matrix_to_dataframe,
@@ -38,12 +38,12 @@ from enhancerdesigner.evaluation.plots import (
     plot_prediction_heatmap,
     sort_celltypes,
 )
-from enhancerdesigner.evaluation.validated_enhancers import (
+from regrex.evaluation.validated_enhancers import (
     model_output_subdir,
     score_validated_enhancer_entry,
 )
-from enhancerdesigner.models import load_model
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.models import load_model
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

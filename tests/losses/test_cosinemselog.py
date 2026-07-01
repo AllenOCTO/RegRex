@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from enhancerdesigner.losses.cosinemselog import CosineMSELogLoss
+from regrex.losses.cosinemselog import CosineMSELogLoss
 
 
 class TestCosineMSELogLoss:

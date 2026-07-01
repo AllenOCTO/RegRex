@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import torch
 
-from enhancerdesigner.evaluation.metrics_registry import (
+from regrex.evaluation.metrics_registry import (
     METRIC_REGISTRY,
     _pearson_per_locus,
     _pearson_qn_centered_per_target,
@@ -18,7 +18,7 @@ from enhancerdesigner.evaluation.metrics_registry import (
     compute_numpy_metric,
     compute_torchmetrics_metric,
 )
-from enhancerdesigner.training.metrics import (
+from regrex.training.metrics import (
     MaskedCosineSimilarity,
     MaskedMeanAbsoluteError,
     MaskedMeanSquaredError,
@@ -149,7 +149,7 @@ class TestNumpyMetrics:
         # log_mse requires non-negative inputs
         preds_pos = np.abs(preds)
         targets_pos = np.abs(targets)
-        from enhancerdesigner.evaluation.metrics_registry import _log_mse_per_target
+        from regrex.evaluation.metrics_registry import _log_mse_per_target
 
         result = _log_mse_per_target(preds_pos, targets_pos)
         assert result.shape == (5,)
@@ -204,7 +204,7 @@ class TestValidatedEnhancerMetricRegistry:
     """The validated-enhancer registry carries higher_is_better and dispatches by name."""
 
     def test_specs_carry_higher_is_better(self) -> None:
-        from enhancerdesigner.evaluation.metrics_registry import (
+        from regrex.evaluation.metrics_registry import (
             _VALIDATED_ENHANCER_METRICS,
             ValidatedEnhancerMetricSpec,
         )
@@ -216,7 +216,7 @@ class TestValidatedEnhancerMetricRegistry:
             assert callable(spec.fn), f"{name}: fn not callable"
 
     def test_compute_validated_enhancer_metric_dispatches(self) -> None:
-        from enhancerdesigner.evaluation.metrics_registry import (
+        from regrex.evaluation.metrics_registry import (
             compute_validated_enhancer_metric,
             compute_validated_enhancer_per_row,
         )
@@ -228,7 +228,7 @@ class TestValidatedEnhancerMetricRegistry:
         assert result == {"validated_enhancer_top1_accuracy": pytest.approx(1.0)}
 
     def test_unknown_metric_raises(self) -> None:
-        from enhancerdesigner.evaluation.metrics_registry import (
+        from regrex.evaluation.metrics_registry import (
             compute_validated_enhancer_metric,
             compute_validated_enhancer_per_row,
         )

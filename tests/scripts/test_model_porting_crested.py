@@ -1,4 +1,4 @@
-"""Tests for the CRESTED -> Enhancer Designer porting script.
+"""Tests for the CRESTED -> RegRex porting script.
 
 Covers the TensorFlow/crested-free logic: target-name loading, the architecture
 porter registry, and dilated_cnn config derivation + weight transfer driven by a

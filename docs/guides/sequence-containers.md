@@ -6,7 +6,7 @@
     device juggling.
 
     ```python
-    from enhancerdesigner.data import SequenceData, GenomicData
+    from regrex.data import SequenceData, GenomicData
 
     seqs = SequenceData.from_model(["ACGT...", "TTGCA..."], model=model)
     regions = GenomicData.from_model(df, genome_path="hg38.fa", model=model)
@@ -23,14 +23,14 @@ optional one-hot expansion, the right device, and per-sequence metadata.
 Doing this by hand at every call site is repetitive and a frequent source of
 shape/device bugs.
 
-The [enhancerdesigner.data](../api/data.md) package provides three classes
+The [regrex.data](../api/data.md) package provides three classes
 that centralise this logic:
 
 | Class | Source of sequences | Typical use |
 | --- | --- | --- |
-| [`BaseSequenceData`](../api/data.md#enhancerdesigner.data.base) | abstract | Type-hint for functions that accept either concrete container |
-| [`SequenceData`](../api/data.md#enhancerdesigner.data.sequence_data) | raw DNA strings or pre-encoded integer tensors | Custom / synthetic / generated sequences |
-| [`GenomicData`](../api/data.md#enhancerdesigner.data.genomic_data) | genomic coordinates + FASTA | Real genomic regions, single- or multi-genome |
+| [`BaseSequenceData`](../api/data.md#regrex.data.base) | abstract | Type-hint for functions that accept either concrete container |
+| [`SequenceData`](../api/data.md#regrex.data.sequence_data) | raw DNA strings or pre-encoded integer tensors | Custom / synthetic / generated sequences |
+| [`GenomicData`](../api/data.md#regrex.data.genomic_data) | genomic coordinates + FASTA | Real genomic regions, single- or multi-genome |
 
 All containers share a common, read-only interface — see
 [Common interface](#common-interface) below.
@@ -52,8 +52,8 @@ graph LR
 ### From DNA strings
 
 ```python
-from enhancerdesigner.data import SequenceData
-from enhancerdesigner.models import load_model
+from regrex.data import SequenceData
+from regrex.models import load_model
 
 model = load_model("BG-human-dilatedCNN")
 
@@ -72,7 +72,7 @@ preds = model.forward_onehot(x)        # (N, output_bins, num_tracks)
 
 ```python
 import pandas as pd
-from enhancerdesigner.data import GenomicData
+from regrex.data import GenomicData
 
 regions = pd.DataFrame({
     "Coordinates": ["chr1:1000-2000", "chr2:5000-5500"],
@@ -119,7 +119,7 @@ also skipped.
 ## Common interface
 
 Both `SequenceData` and `GenomicData` expose the same read-only API
-inherited from [`BaseSequenceData`](../api/data.md#enhancerdesigner.data.base).
+inherited from [`BaseSequenceData`](../api/data.md#regrex.data.base).
 Type-hint against the base class so functions accept either container.
 
 ### Encoded views
@@ -226,7 +226,7 @@ scores over the input region instead of the full padded window.
 ## End-to-end examples
 
 Complete worked examples live in the
-[tutorials](https://github.com/AllenOCTO/enhancer-designer/tree/main/tutorials):
+[tutorials](https://github.com/AllenOCTO/RegRex/tree/main/tutorials):
 
 - `tutorials/dilated_cnn_inference.py` — `GenomicData.from_model` driving
   batched inference of a brain-cell-type DilatedCNN over ~1k regions, with

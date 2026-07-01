@@ -14,7 +14,7 @@
 # %% [markdown]
 # # Pushing a Model to HuggingFace Hub
 #
-# This tutorial shows how to share a trained enhancer-designer model on
+# This tutorial shows how to share a trained RegRex model on
 # [HuggingFace Hub](https://huggingface.co/). Pushing uploads the Lightning
 # checkpoint and auto-generates a model card from checkpoint metadata.
 
@@ -26,8 +26,8 @@ import tempfile
 
 import torch
 
-from enhancerdesigner.hub import generate_model_card, push_to_hub
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.hub import generate_model_card, push_to_hub
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger("push_model_to_hub")
 
@@ -52,7 +52,7 @@ _tmp = tempfile.NamedTemporaryFile(suffix=".ckpt", delete=False)
 torch.save(
     {
         "hyper_parameters": {
-            "model_config": {"_target_": "enhancerdesigner.models.dilated_cnn.create_dilated_cnn"},
+            "model_config": {"_target_": "regrex.models.dilated_cnn.create_dilated_cnn"},
             "target_names": ["Microglia", "Astrocytes", "Excitatory_neurons", "Inhibitory_neurons"],
             "species": "human",
         }
@@ -133,7 +133,7 @@ logger.info(f"Model available at: {url}")
 # Once pushed, anyone with access can load the model in one line:
 
 # %%
-from enhancerdesigner.models import load_model
+from regrex.models import load_model
 
 model = load_model(REPO_ID)
 logger.info(f"Loaded model with {len(model.target_names)} tracks, input_length={model.input_length}")

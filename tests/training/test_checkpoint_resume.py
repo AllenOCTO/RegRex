@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from omegaconf import OmegaConf
 
-from enhancerdesigner.training.checkpoint_utils import (
+from regrex.training.checkpoint_utils import (
     get_wandb_run_id,
     resolve_ckpt_path,
     save_wandb_run_id,
@@ -19,7 +19,7 @@ def run_dir(tmp_path):
     """Patch ``_get_run_dir`` to return ``tmp_path`` so the helpers run without
     a real Hydra context."""
     with patch(
-        "enhancerdesigner.training.checkpoint_utils._get_run_dir",
+        "regrex.training.checkpoint_utils._get_run_dir",
         return_value=tmp_path,
     ):
         yield tmp_path
@@ -214,9 +214,7 @@ def test_setup_logger_resumes_wandb_run(run_dir):
     mock_logger = MagicMock()
     mock_logger.experiment.id = run_id
 
-    with patch(
-        "enhancerdesigner.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger
-    ) as mock_inst:
+    with patch("regrex.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger) as mock_inst:
         result = setup_logger_with_wandb_resume(cfg)
 
     # Verify instantiate was called with resume kwargs
@@ -240,7 +238,7 @@ def test_setup_logger_saves_run_id_for_new_run(run_dir):
     mock_logger = MagicMock()
     mock_logger.experiment.id = new_run_id
 
-    with patch("enhancerdesigner.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger):
+    with patch("regrex.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger):
         setup_logger_with_wandb_resume(cfg)
 
     assert get_wandb_run_id(run_dir) == new_run_id
@@ -259,9 +257,7 @@ def test_setup_logger_no_resume_args_for_fresh_run(run_dir):
     mock_logger = MagicMock()
     mock_logger.experiment.id = "brand_new"
 
-    with patch(
-        "enhancerdesigner.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger
-    ) as mock_inst:
+    with patch("regrex.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger) as mock_inst:
         setup_logger_with_wandb_resume(cfg)
 
     call_kwargs = mock_inst.call_args
@@ -285,9 +281,7 @@ def test_setup_logger_non_wandb_ignores_run_id_file(run_dir):
 
     mock_logger = MagicMock()
 
-    with patch(
-        "enhancerdesigner.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger
-    ) as mock_inst:
+    with patch("regrex.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger) as mock_inst:
         result = setup_logger_with_wandb_resume(cfg)
 
     # id/resume must not be forwarded to a non-W&B logger

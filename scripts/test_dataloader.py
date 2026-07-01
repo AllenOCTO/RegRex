@@ -18,8 +18,8 @@ import hydra
 import torch
 from omegaconf import DictConfig, OmegaConf
 
-from enhancerdesigner.data.zarr_dataset import create_dataloader
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.data.zarr_dataset import create_dataloader
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 

@@ -8,12 +8,12 @@ import pandas as pd
 import pytest
 from omegaconf import OmegaConf
 
-from enhancerdesigner.evaluation.manifest import (
+from regrex.evaluation.manifest import (
     EvalEntry,
     EvaluationManifest,
     ValidatedEnhancerEntry,
 )
-from enhancerdesigner.evaluation.prepare_manifest import (
+from regrex.evaluation.prepare_manifest import (
     _parse_fasta_arg,
     build_stage1_entry,
     build_validated_enhancer_entry,
@@ -52,7 +52,7 @@ def _isolate_default_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     """
     import importlib
 
-    mod = importlib.import_module("enhancerdesigner.evaluation.prepare_manifest")
+    mod = importlib.import_module("regrex.evaluation.prepare_manifest")
 
     original = mod.prepare_validated_enhancer_eval
 
@@ -92,7 +92,7 @@ class TestManifestGeneration:
     def test_default_output_path_is_conf_eval(self, tmp_path: Path, fasta: Path) -> None:
         import importlib
 
-        ppe_module = importlib.import_module("enhancerdesigner.evaluation.prepare_manifest")
+        ppe_module = importlib.import_module("regrex.evaluation.prepare_manifest")
 
         csv = _write_csv(tmp_path, [{"Primary TCP": "Sst"}])
         manifest = ppe_module.prepare_validated_enhancer_eval(

@@ -10,8 +10,8 @@
 ## Setup
 
 ```bash
-git clone git@github.com:AllenOCTO/enhancer-designer.git
-cd enhancer-designer
+git clone git@github.com:AllenOCTO/RegRex.git
+cd RegRex
 uv sync --group dev
 uv run pre-commit install
 ```
@@ -42,7 +42,7 @@ Pre-commit runs automatically on `git commit`. You can also run manually:
 uv run pre-commit run --all-files
 
 # Run on specific files
-uv run pre-commit run --files enhancerdesigner/models/my_model.py
+uv run pre-commit run --files regrex/models/my_model.py
 
 # Update hook versions
 uv run pre-commit autoupdate
@@ -112,16 +112,16 @@ A few-sentence description is fine, but an empty PR puts the burden on the revie
 - Follow `pyproject.toml` — ruff handles formatting and linting
 - Type hints on public functions and non-trivial internal logic
 - `snake_case` for functions/variables, `PascalCase` for classes, `UPPER_SNAKE_CASE` for constants
-- Use the project logger (`enhancerdesigner.utils.logger.setup_logger`), never `print`
+- Use the project logger (`regrex.utils.logger.setup_logger`), never `print`
 - Concise docstrings, Google style
 
 ## Adding a new model
 
-All models must implement the `BaseModel` interface defined in `enhancerdesigner/models/base.py`.
+All models must implement the `BaseModel` interface defined in `regrex/models/base.py`.
 
 ### Step 1: Implement the model
 
-Create `enhancerdesigner/models/my_model.py`:
+Create `regrex/models/my_model.py`:
 
 ```python
 """My custom sequence-to-function model."""
@@ -129,8 +129,8 @@ Create `enhancerdesigner/models/my_model.py`:
 import torch
 import torch.nn as nn
 
-from enhancerdesigner.models.base import BaseModel
-from enhancerdesigner.utils.sequence_encoding import indices_to_onehot
+from regrex.models.base import BaseModel
+from regrex.utils.sequence_encoding import indices_to_onehot
 
 
 class MyModel(BaseModel):
@@ -194,7 +194,7 @@ def create_my_model(target_names: list[str], seq_len: int = 1000, **kwargs) -> M
 Create `conf/model/my_model.yaml`:
 
 ```yaml
-_target_: enhancerdesigner.models.my_model.create_my_model
+_target_: regrex.models.my_model.create_my_model
 seq_len: 1000
 # target_names is passed automatically from the data module
 ```
@@ -202,7 +202,7 @@ seq_len: 1000
 ### Step 4: Use it
 
 ```bash
-uv run python enhancerdesigner/train.py model=my_model data=your_data name=test
+uv run python regrex/train.py model=my_model data=your_data name=test
 ```
 
 ### Step 4b: Register in the model zoo (optional, recommended)
@@ -277,7 +277,7 @@ Create `tests/models/test_my_model.py` with at minimum:
 API reference is auto-generated from docstrings by [mkdocstrings](https://mkdocstrings.github.io/). When you add a new public module, class, or function, add a `:::` directive to the corresponding page in `docs/api/`:
 
 ```markdown
-::: enhancerdesigner.models.my_model.MyModel
+::: regrex.models.my_model.MyModel
     options:
       show_source: true
 ```
@@ -314,7 +314,7 @@ Heavy dependencies (GPU-specific builds, optional frameworks) should go in separ
 
 ## Sequence encoding conventions
 
-All tensor-manipulating code must follow the encoding defined in `enhancerdesigner.utils.sequence_encoding`:
+All tensor-manipulating code must follow the encoding defined in `regrex.utils.sequence_encoding`:
 
 | Representation | A | C | G | T | N | Padding |
 |---------------|---|---|---|---|---|---------|
