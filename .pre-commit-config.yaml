@@ -41,7 +41,8 @@ repos:
     hooks:
       - id: markdownlint
         args: ['--fix']  # Auto-fix issues when possible
-        exclude: '^LICENSE\.md$'  # Exclude LICENSE from linting
+        # LICENSE and the release-please-generated CHANGELOG are not hand-edited.
+        exclude: '^(LICENSE|CHANGELOG)\.md$'
 
   - repo: local
     hooks:
