@@ -74,6 +74,45 @@ class MockModel(BaseModel):
         }
 
 
+class DilatedLikeModel(BaseModel):
+    """Mock model whose head attribute is named ``output_linear`` (like DilatedCNN)."""
+
+    def __init__(self, num_tracks: int = 10):
+        super().__init__()
+        self.conv_tower = nn.Sequential(nn.Conv1d(4, 16, kernel_size=3), nn.ReLU())
+        self.output_linear = nn.Linear(16, num_tracks)
+        self._num_tracks = num_tracks
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        from regrex.utils.sequence_encoding import indices_to_onehot
+
+        return self.forward_onehot(indices_to_onehot(x))
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        h = self.conv_tower(x.transpose(1, 2)).mean(dim=2)  # [B, 16]
+        return self.output_linear(h).unsqueeze(1)  # [B, 1, num_tracks]
+
+    @property
+    def target_names(self) -> list[str]:
+        return [f"track_{i}" for i in range(self._num_tracks)]
+
+    @property
+    def input_length(self) -> int:
+        return 1000
+
+    @property
+    def bin_size(self) -> int:
+        return 1
+
+    @property
+    def output_bins(self) -> int:
+        return 1
+
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        return {"backbone": ["conv_tower"], "head": ["output_linear"]}
+
+
 class TestAdapterRegistry:
     """Test adapter registry and generic adapter."""
 
@@ -247,6 +286,20 @@ class TestGenericHeadFactory:
         )
         assert isinstance(adapter, GenericHeadAdapter)
         assert isinstance(model.classifier, nn.Sequential)
+
+    def test_dilated_cnn_adapter_forwards_head_factory(self):
+        """DilatedCNNAdapter forwards head_factory to its inner GenericHeadAdapter."""
+        from regrex.models.head_adapters import DilatedCNNAdapter
+
+        def mlp_head(in_features: int, num_tracks: int) -> nn.Module:
+            return nn.Sequential(nn.Linear(in_features, 8), nn.ReLU(), nn.Linear(8, num_tracks))
+
+        model = DilatedLikeModel(num_tracks=10)
+        adapter = DilatedCNNAdapter(model, num_tracks=5, head_factory=mlp_head)
+
+        assert isinstance(model.output_linear, nn.Sequential)
+        out = adapter(torch.randint(0, 4, (2, 100)))
+        assert out.shape == (2, 1, 5)
 
 
 class TestFreezingUtilities:

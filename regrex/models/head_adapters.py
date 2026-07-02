@@ -527,7 +527,9 @@ class DilatedCNNAdapter(BaseAdapter):
 
     This is a thin convenience wrapper around :class:`GenericHeadAdapter` that
     hardcodes ``head_attr_name="output_linear"`` so users don't have to specify it
-    in the config.
+    in the config. It forwards ``head_factory`` to the same underlying adapter,
+    so a custom replacement head (e.g. a deeper MLP classifier) is available
+    through this wrapper without diverging from the generic implementation.
 
     Example:
         >>> from regrex.models.dilated_cnn import DilatedCNN
@@ -535,19 +537,29 @@ class DilatedCNNAdapter(BaseAdapter):
         >>> adapter = DilatedCNNAdapter(pretrained, num_tracks=50)
     """
 
-    def __init__(self, model: BaseModel, num_tracks: int, **kwargs):
+    def __init__(
+        self,
+        model: BaseModel,
+        num_tracks: int,
+        head_factory: Callable[[int, int], nn.Module] | None = None,
+        **kwargs,
+    ):
         """
         Initialize DilatedCNN adapter.
 
         Args:
             model: Pretrained DilatedCNN model
             num_tracks: Number of output tracks for the new head
+            head_factory: Optional ``(in_features, num_tracks) -> nn.Module`` callable
+                          forwarded to :class:`GenericHeadAdapter`. When ``None``
+                          (default), the ``output_linear`` layer is replaced by a
+                          fresh ``nn.Linear`` (legacy behavior).
             **kwargs: Additional kwargs (ignored, for interface compatibility)
         """
         if kwargs:
             logger.debug(f"Ignoring unused kwargs for DilatedCNNAdapter: {list(kwargs.keys())}")
         super().__init__(model, num_tracks)
-        self._inner = GenericHeadAdapter(model, num_tracks, head_attr_name="output_linear")
+        self._inner = GenericHeadAdapter(model, num_tracks, head_attr_name="output_linear", head_factory=head_factory)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Forward pass delegates to inner GenericHeadAdapter."""
