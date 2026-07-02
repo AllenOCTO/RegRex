@@ -283,9 +283,9 @@ def _score_from_fasta(
 ) -> tuple[torch.Tensor, pd.DataFrame]:
     """Fetch sequences from FASTA via ``GenomicData`` and run ``model.forward_onehot``.
 
-    Rows whose region cannot be fetched (bad coordinate, missing chromosome,
-    region wider than ``model.input_length``) are recorded as ``fetch_failed``
-    and removed from the returned table.
+    Rows whose region cannot be fetched (bad coordinate, missing chromosome) are
+    recorded as ``fetch_failed`` and removed from the returned table. Regions
+    longer than ``model.input_length`` are centre-cropped (not dropped).
     """
     multi_assembly = not (len(entry.fasta) == 1 and "_default" in entry.fasta)
     assembly_column = entry.species_column if multi_assembly else None
@@ -301,7 +301,7 @@ def _score_from_fasta(
     dropped_positions = sorted(set(range(len(table))) - set(fetched_positions))
     if dropped_positions:
         logger.warning(
-            "GenomicData could not fetch %d rows (bad coordinates, missing chromosome, or region > input_length)",
+            "GenomicData could not fetch %d rows (bad coordinates or missing chromosome)",
             len(dropped_positions),
         )
         _record_skip(

@@ -251,14 +251,16 @@ class TestEdgeCases:
         )
         assert len(gd) == 1
 
-    def test_region_exceeds_target_length_skipped(self, single_genome):
-        """Regions longer than target_length are skipped."""
+    def test_region_exceeds_target_length_cropped(self, single_genome):
+        """Regions longer than target_length are centre-cropped, not skipped."""
         gd = GenomicData(
             ["chr1:10-20", "chr1:0-100"],
             single_genome,
             input_length=50,
         )
-        assert len(gd) == 1
+        assert len(gd) == 2
+        # Every fetched sequence is exactly input_length after centre-cropping.
+        assert gd.integer_encoded.shape == (2, 50)
 
     def test_all_invalid_raises(self, single_genome):
         """If all rows are invalid, ValueError is raised."""

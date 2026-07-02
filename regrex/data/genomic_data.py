@@ -46,12 +46,13 @@ def _centre_and_fetch(
     end: int,
     target_length: int,
 ) -> np.ndarray:
-    """Centre a short region within *target_length* and fetch from genome.
+    """Centre a region within *target_length* and fetch from genome.
 
-    The region is centred within a window of *target_length* bp by
-    extending equally on both sides with flanking genomic sequence.
-    Chromosome boundaries are respected: if the window extends past an
-    edge the window is shifted to stay within [0, chrom_len).
+    The region is centred within a window of *target_length* bp. Regions
+    shorter than the window are extended equally on both sides with flanking
+    genomic sequence; regions longer than the window are centre-cropped to
+    *target_length*. Chromosome boundaries are respected: if the window extends
+    past an edge the window is shifted to stay within [0, chrom_len).
 
     Parameters
     ----------
@@ -467,9 +468,6 @@ class GenomicData(BaseSequenceData):
                 continue
 
             region_length = end - start
-            if region_length > target_length:
-                logger.warning(f"Skipping row {i}: region length {region_length} exceeds target_length {target_length}")
-                continue
 
             try:
                 seq = _centre_and_fetch(genome, chrom, start, end, target_length)
