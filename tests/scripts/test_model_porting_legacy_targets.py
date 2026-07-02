@@ -219,6 +219,19 @@ class TestMainCLI:
         assert rc == 0
         assert not (tmp_path / "model.regrex.ckpt").exists()
 
+    def test_output_matching_input_errors_without_in_place(self, tmp_path, capsys):
+        src = tmp_path / "model.ckpt"
+        torch.save(_make_checkpoint(), src)
+
+        rc = porting.main([str(src), "-o", str(src)])
+
+        assert rc == 1
+        assert "Error" in capsys.readouterr().err
+        # Original checkpoint is left untouched (still legacy, no backup written).
+        original = torch.load(src, map_location="cpu", weights_only=False)
+        assert original["hyper_parameters"]["model_config"]["_target_"].startswith("enhancerdesigner.")
+        assert not src.with_suffix(".ckpt.bak").exists()
+
     def test_missing_file_returns_error_code(self, tmp_path, capsys):
         rc = porting.main([str(tmp_path / "nope.ckpt")])
 

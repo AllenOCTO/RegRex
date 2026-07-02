@@ -103,7 +103,16 @@ def port_checkpoint(input_path: Path, output_path: Path, *, in_place: bool, dry_
     checkpoint = torch.load(str(input_path), map_location="cpu", weights_only=False)
 
     counter = [0]
-    ported = port_value(checkpoint, counter)
+    # Skip recursion into ``state_dict``: weights are never rewritten and walking
+    # them would needlessly traverse thousands of tensors on real checkpoints.
+    if isinstance(checkpoint, dict):
+        ported = dict(checkpoint)
+        for key, value in checkpoint.items():
+            if key == "state_dict":
+                continue
+            ported[key] = port_value(value, counter)
+    else:
+        ported = port_value(checkpoint, counter)
     n = counter[0]
 
     if n == 0:
@@ -162,6 +171,14 @@ def main(argv: list[str] | None = None) -> int:
         output_path = args.output.expanduser()
     else:
         output_path = _default_output(input_path)
+
+    if not args.in_place and output_path.resolve() == input_path.resolve():
+        print(
+            "Error: output path matches the input checkpoint; use --in-place to "
+            "overwrite it (a .bak backup is kept).",
+            file=sys.stderr,
+        )
+        return 1
 
     try:
         port_checkpoint(input_path, output_path, in_place=args.in_place, dry_run=args.dry_run)
