@@ -52,16 +52,25 @@ def port_value(obj, counter: list[int]):
         DictConfig = ListConfig = None  # type: ignore[assignment]
 
     if DictConfig is not None and isinstance(obj, (DictConfig, ListConfig)):
-        # Traverse OmegaConf containers with struct/readonly relaxed so we can
-        # overwrite existing keys in place while preserving the container type.
+        # Temporarily relax struct/readonly so existing keys can be overwritten,
+        # then restore the original flags so the ported config is byte-for-byte
+        # equivalent (aside from the rewritten strings) to the original. The
+        # flags may be None (inherited from the parent node); restoring None
+        # preserves that inheritance.
+        orig_struct = OmegaConf.is_struct(obj)
+        orig_readonly = OmegaConf.is_readonly(obj)
         OmegaConf.set_struct(obj, False)
         OmegaConf.set_readonly(obj, False)
-        if isinstance(obj, DictConfig):
-            for key in list(obj.keys()):
-                obj[key] = port_value(obj[key], counter)
-        else:
-            for i in range(len(obj)):
-                obj[i] = port_value(obj[i], counter)
+        try:
+            if isinstance(obj, DictConfig):
+                for key in list(obj.keys()):
+                    obj[key] = port_value(obj[key], counter)
+            else:
+                for i in range(len(obj)):
+                    obj[i] = port_value(obj[i], counter)
+        finally:
+            OmegaConf.set_struct(obj, orig_struct)
+            OmegaConf.set_readonly(obj, orig_readonly)
         return obj
 
     if isinstance(obj, dict):
