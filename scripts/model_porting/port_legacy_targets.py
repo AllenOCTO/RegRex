@@ -54,11 +54,15 @@ def port_value(obj, counter: list[int]):
     if DictConfig is not None and isinstance(obj, (DictConfig, ListConfig)):
         # Temporarily relax struct/readonly so existing keys can be overwritten,
         # then restore the original flags so the ported config is byte-for-byte
-        # equivalent (aside from the rewritten strings) to the original. The
-        # flags may be None (inherited from the parent node); restoring None
-        # preserves that inheritance.
-        orig_struct = OmegaConf.is_struct(obj)
-        orig_readonly = OmegaConf.is_readonly(obj)
+        # equivalent (aside from the rewritten strings) to the original.
+        #
+        # Read each node's *own* flag (``_get_node_flag``) rather than the
+        # effective flag (``OmegaConf.is_struct``): a child inherits its parent's
+        # flag, and since we relax the parent first, the effective value would be
+        # polluted. The own flag may be None (inherited); restoring None keeps
+        # that inheritance intact.
+        orig_struct = obj._get_node_flag("struct")
+        orig_readonly = obj._get_node_flag("readonly")
         OmegaConf.set_struct(obj, False)
         OmegaConf.set_readonly(obj, False)
         try:
