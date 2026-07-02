@@ -1,0 +1,4 @@
+# Multiclass, single-label classification (e.g. enhancer strength: none/weak/.../very strong).
+# Expects logits and class-probability (one-hot) targets, both shaped (N, C) with C = num classes.
+_target_: torch.nn.CrossEntropyLoss
+reduction: mean
