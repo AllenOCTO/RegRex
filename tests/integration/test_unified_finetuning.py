@@ -17,6 +17,7 @@ from regrex.training.freezing import (
     freeze_all_except_groups,
     freeze_named_groups,
 )
+from regrex.utils.sequence_encoding import NUM_BASES
 
 
 class MockModel(BaseModel):
@@ -132,7 +133,7 @@ class TestAdapterRegistry:
         adapter = GenericHeadAdapter(model, num_tracks=20, head_attr_name="classifier")
 
         # Test integer input
-        x = torch.randint(0, 4, (2, 100))
+        x = torch.randint(0, NUM_BASES, (2, 100))
         out = adapter(x)
         assert out.shape == (2, 1, 20)
 
@@ -245,7 +246,7 @@ class TestGenericHeadFactory:
         assert received == {"in_features": 128, "num_tracks": 20}
         assert isinstance(model.classifier, nn.Sequential)
 
-        out = adapter(torch.randint(0, 4, (2, 100)))
+        out = adapter(torch.randint(0, NUM_BASES, (2, 100)))
         assert out.shape == (2, 1, 20)
 
     def test_head_factory_output_width_mismatch_raises(self):
@@ -298,7 +299,7 @@ class TestGenericHeadFactory:
         adapter = DilatedCNNAdapter(model, num_tracks=5, head_factory=mlp_head)
 
         assert isinstance(model.output_linear, nn.Sequential)
-        out = adapter(torch.randint(0, 4, (2, 100)))
+        out = adapter(torch.randint(0, NUM_BASES, (2, 100)))
         assert out.shape == (2, 1, 5)
 
 
@@ -392,7 +393,7 @@ class TestAdapterWithFreezing:
             assert param.requires_grad
 
         # Forward pass should work
-        x = torch.randint(0, 4, (2, 100))
+        x = torch.randint(0, NUM_BASES, (2, 100))
         out = adapter(x)
         assert out.shape == (2, 1, 20)
 
@@ -558,7 +559,7 @@ class TestDilatedCNNAdapter:
         model = self._make_dilated_cnn_mock(num_tracks=10)
         adapter = DilatedCNNAdapter(model, num_tracks=25)
 
-        x = torch.randint(0, 4, (2, 1000))
+        x = torch.randint(0, NUM_BASES, (2, 1000))
         out = adapter(x)
         assert out.shape == (2, 1, 25)
 

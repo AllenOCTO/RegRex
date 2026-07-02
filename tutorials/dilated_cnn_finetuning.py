@@ -48,6 +48,7 @@ from regrex.models.dilated_cnn import create_dilated_cnn
 from regrex.models.head_adapters import DilatedCNNAdapter, get_adapter_for_model
 from regrex.training.freezing import apply_freezing_config
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import NUM_BASES
 
 logger = setup_logger("dilated_cnn_finetuning")
 
@@ -111,7 +112,7 @@ logger.info(f"Source head: {pretrained.output_linear}")
 NEW_TRACKS = ["new_task_a", "new_task_b", "new_task_c"]
 N_SAMPLES = 256
 
-seqs = torch.randint(0, 4, (N_SAMPLES, SEQ_LEN), device=DEVICE)
+seqs = torch.randint(0, NUM_BASES, (N_SAMPLES, SEQ_LEN), device=DEVICE)
 
 pretrained.eval()
 with torch.no_grad():
@@ -202,14 +203,16 @@ logger.info(f"Full finetune   : {full_trainable:>7,} / {full_total:,} params tra
 # %% [markdown]
 # ## 4. Train the head on the synthetic targets
 #
-# A short training loop over the head-only (frozen) adapter. The frozen backbone
-# is kept in `eval()` mode so its BatchNorm running statistics don't drift while
-# only the head learns. Loss should drop as the MLP head fits the teacher signal —
-# confirming gradients flow to the new head.
+# A short training loop over the head-only (frozen) adapter. We put the whole
+# adapter in `eval()` mode so the frozen backbone's BatchNorm running statistics
+# don't drift, then flip only the trainable head back to `train()` so its Dropout
+# stays active while it learns. Loss should drop as the MLP head fits the teacher
+# signal — confirming gradients flow to the new head.
 
 # %%
 model = frozen
-model.eval()  # frozen backbone: keep BatchNorm/Dropout in inference mode
+model.eval()  # freeze backbone stats: BatchNorm/Dropout in inference mode
+model.base_model.output_linear.train()  # re-enable the trainable head's Dropout
 loss_fn = nn.MSELoss()
 optimizer = torch.optim.Adam((p for p in model.parameters() if p.requires_grad), lr=1e-2)
 

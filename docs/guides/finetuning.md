@@ -111,8 +111,8 @@ The same argument flows through the model-agnostic entry point `get_adapter_for_
 For a runnable, fully synthetic walkthrough (linear probe vs. custom MLP head, freezing vs. full finetune, and a short training loop) see `tutorials/dilated_cnn_finetuning.py`:
 
 ```bash
-uv run --group notebooks python -m jupytext --to notebook tutorials/dilated_cnn_finetuning.py
-uv run jupyter notebook tutorials/dilated_cnn_finetuning.ipynb
+uv sync --group notebooks
+uv run jupytext --to notebook tutorials/dilated_cnn_finetuning.py
 ```
 
 ## Switching between `unfreeze_groups` and `freeze_groups`
