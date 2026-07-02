@@ -102,6 +102,19 @@ uv run python regrex/train.py --config-name config_finetune_alphagenome \
     name=finetuned_alphagenome_partial
 ```
 
+## Custom heads
+
+By default the adapter replaces the pretrained head with a single linear layer sized to your tracks (a linear probe). To install a richer head — e.g. a deeper MLP for a new regression or classification task — pass a `head_factory(in_features, num_tracks) -> nn.Module`. The factory builds the head directly; `in_features` is inferred from the pretrained head so it slots in cleanly, and the `(B, output_bins, num_tracks)` output contract is unchanged.
+
+The same argument flows through the model-agnostic entry point `get_adapter_for_model(...)`, so it is reachable from a Hydra `finetuning.adapter` config (`_partial_: true`) without any model-specific code.
+
+For a runnable, fully synthetic walkthrough (linear probe vs. custom MLP head, freezing vs. full finetune, and a short training loop) see `tutorials/dilated_cnn_finetuning.py`:
+
+```bash
+uv run --group notebooks python -m jupytext --to notebook tutorials/dilated_cnn_finetuning.py
+uv run jupyter notebook tutorials/dilated_cnn_finetuning.ipynb
+```
+
 ## Switching between `unfreeze_groups` and `freeze_groups`
 
 The default configs use `unfreeze_groups` (freeze everything except listed groups). To use `freeze_groups` instead (keep everything trainable except listed groups), you must remove the existing key with `~` and add the new one with `+`:
