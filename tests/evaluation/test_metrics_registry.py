@@ -105,6 +105,43 @@ class TestRegistryConsistency:
         )
 
 
+class TestClassificationRegistry:
+    """Classification metrics computed via the registry match the training class."""
+
+    @pytest.fixture()
+    def classification_data(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """(N, 1, C) logits + one-hot targets + mask, the eval torchmetrics view."""
+        torch.manual_seed(7)
+        preds = torch.randn(12, 1, 4)
+        target = torch.nn.functional.one_hot(torch.tensor([0, 1, 2, 3] * 3), 4).unsqueeze(1).float()
+        mask = torch.ones(12, 1, 4)
+        return preds, target, mask
+
+    @pytest.mark.parametrize("name", ["multiclass_auroc", "multiclass_auprc", "multiclass_f1", "multiclass_mcc"])
+    def test_registry_matches_training_class(
+        self, name: str, classification_data: tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+    ) -> None:
+        preds, target, mask = classification_data
+        spec = METRIC_REGISTRY[name]
+        registry_result = compute_torchmetrics_metric(spec, preds, target, mask)
+
+        metric = spec.torchmetrics_class()
+        metric.update(preds, target, mask)
+        torch.testing.assert_close(registry_result, metric.compute())
+
+    def test_num_classes_inferred_and_chunk_invariant(
+        self, classification_data: tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+    ) -> None:
+        """Chunk size is a memory knob only; num_classes is inferred from C, kwargs stay empty."""
+        preds, target, mask = classification_data
+        spec = METRIC_REGISTRY["multiclass_auroc"]
+        assert spec.kwargs == {}
+        torch.testing.assert_close(
+            compute_torchmetrics_metric(spec, preds, target, mask, batch_size=3),
+            compute_torchmetrics_metric(spec, preds, target, mask, batch_size=64),
+        )
+
+
 class TestNumpyMetrics:
     """Test NumPy-based metrics produce valid, finite results."""
 
