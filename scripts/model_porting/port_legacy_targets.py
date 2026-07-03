@@ -174,8 +174,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.in_place and output_path.resolve() == input_path.resolve():
         print(
-            "Error: output path matches the input checkpoint; use --in-place to "
-            "overwrite it (a .bak backup is kept).",
+            "Error: output path matches the input checkpoint; use --in-place to overwrite it (a .bak backup is kept).",
             file=sys.stderr,
         )
         return 1
