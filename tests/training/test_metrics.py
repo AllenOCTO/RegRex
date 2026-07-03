@@ -11,6 +11,14 @@ from regrex.training.metrics import (
     MaskedCosineSimilarity,
     MaskedMeanAbsoluteError,
     MaskedMeanSquaredError,
+    MulticlassAUROCMetric,
+    MulticlassAveragePrecisionMetric,
+    MulticlassBalancedAccuracyMetric,
+    MulticlassF1Metric,
+    MulticlassMCCMetric,
+    MultilabelAUROCMetric,
+    MultilabelAveragePrecisionMetric,
+    MultilabelF1Metric,
     PearsonCorrAcrossBatchPerTarget,
     PearsonCorrMeanAcrossBatchPerTarget,
     PearsonCorrMeanPerTarget,
@@ -19,6 +27,11 @@ from regrex.training.metrics import (
     pearson_correlation_across_batch,
     pearson_correlation_per_sequence_per_target,
 )
+
+
+def _onehot(indices: list[int], num_classes: int) -> torch.Tensor:
+    """One-hot targets in the [B, 1, C] classification shape."""
+    return torch.nn.functional.one_hot(torch.tensor(indices), num_classes).unsqueeze(1).float()
 
 
 class TestPearsonCorrelationPerSamplePerCelltype:
@@ -674,3 +687,99 @@ class TestPearsonCorrLogOption:
         raw.update(pred.unsqueeze(1), target.unsqueeze(1))
         log.update(pred.unsqueeze(1), target.unsqueeze(1))
         assert not torch.allclose(raw.compute(), log.compute(), atol=1e-3)
+
+
+class TestClassificationMetrics:
+    """torchmetrics.classification wrappers under the update(preds, target, mask) contract."""
+
+    # Class 2 is absent from targets; classes 0 and 1 are perfectly separable by the logits.
+    LOGITS = torch.tensor([[2.0, 0.0, -1.0], [0.0, 1.0, -1.0], [-1.0, 2.0, 0.0], [3.0, 0.0, -2.0]]).unsqueeze(
+        1
+    )  # [4, 1, 3]
+    TARGET = _onehot([0, 1, 1, 0], 3)  # [4, 1, 3]
+
+    def test_accepts_squeezed_and_binned_shapes(self):
+        binned = MulticlassAUROCMetric()
+        binned.update(self.LOGITS, self.TARGET)
+        squeezed = MulticlassAUROCMetric()
+        squeezed.update(self.LOGITS.squeeze(1), self.TARGET.squeeze(1))
+        assert squeezed.compute().item() == pytest.approx(binned.compute().item())
+
+    def test_absent_class_excluded_from_macro(self):
+        """Perfect on classes 0/1, class 2 absent -> macro is 1.0, not (1+1+0)/3."""
+        m = MulticlassAUROCMetric()
+        m.update(self.LOGITS, self.TARGET)
+        assert m.compute().item() == pytest.approx(1.0)
+
+    def test_per_class_variant_marks_absent_nan(self):
+        m = MulticlassAUROCMetric(average=None)
+        m.update(self.LOGITS, self.TARGET)
+        per_class = m.compute()
+        assert per_class.shape == (3,)
+        assert per_class[0].item() == pytest.approx(1.0)
+        assert per_class[1].item() == pytest.approx(1.0)
+        assert torch.isnan(per_class[2])
+        assert m.is_per_target is True
+
+    def test_single_class_batch_is_nan(self):
+        """AUROC and MCC are undefined when only one class is present."""
+        target = _onehot([0, 0, 0, 0], 3)
+        for cls in (MulticlassAUROCMetric, MulticlassMCCMetric):
+            m = cls()
+            m.update(self.LOGITS, target)
+            assert torch.isnan(m.compute()), cls.__name__
+
+    def test_empty_state_is_nan(self):
+        assert torch.isnan(MulticlassAUROCMetric().compute())
+
+    def test_streaming_matches_one_shot(self):
+        streamed = MulticlassAUROCMetric(num_classes=3)
+        streamed.update(self.LOGITS[:2], self.TARGET[:2])
+        streamed.update(self.LOGITS[2:], self.TARGET[2:])
+        one_shot = MulticlassAUROCMetric(num_classes=3)
+        one_shot.update(self.LOGITS, self.TARGET)
+        torch.testing.assert_close(torch.nan_to_num(streamed.compute()), torch.nan_to_num(one_shot.compute()))
+
+    def test_reset_clears_inner_and_allows_reuse(self):
+        m = MulticlassAUROCMetric(num_classes=3)
+        m.update(self.LOGITS, self.TARGET)
+        m.reset()
+        assert float(m.total) == 0
+        assert torch.isnan(m.compute())  # no crash from the emptied inner metric
+        m.update(self.LOGITS, self.TARGET)
+        assert m.compute().item() == pytest.approx(1.0)
+
+    def test_all_multiclass_metrics_finite_on_valid_data(self):
+        target = _onehot([0, 1, 2, 0, 1, 2], 3)
+        logits = torch.randn(6, 1, 3, generator=torch.Generator().manual_seed(0))
+        for cls in (
+            MulticlassAUROCMetric,
+            MulticlassAveragePrecisionMetric,
+            MulticlassF1Metric,
+            MulticlassMCCMetric,
+            MulticlassBalancedAccuracyMetric,
+        ):
+            m = cls()
+            m.update(logits, target)
+            assert torch.isfinite(m.compute()), cls.__name__
+            assert m.is_per_target is False
+
+    def test_multilabel_metrics(self):
+        logits = torch.tensor([[2.0, -1.0, 0.0], [-1.0, 2.0, 1.0], [1.0, -2.0, -1.0], [0.0, 3.0, 2.0]]).unsqueeze(1)
+        target = torch.tensor([[1, 0, 0], [0, 1, 1], [1, 0, 0], [0, 1, 1]]).unsqueeze(1).float()
+        for cls in (MultilabelAUROCMetric, MultilabelAveragePrecisionMetric, MultilabelF1Metric):
+            m = cls()
+            m.update(logits, target)
+            assert torch.isfinite(m.compute()), cls.__name__
+
+    def test_invalid_average_raises(self):
+        with pytest.raises(ValueError, match="average must be"):
+            MulticlassAUROCMetric(average="micro")
+
+    def test_class_attrs(self):
+        assert MulticlassAUROCMetric.log_key == "auroc"
+        assert MulticlassAveragePrecisionMetric.log_key == "auprc"
+        assert MulticlassF1Metric.log_key == "f1"
+        assert MulticlassMCCMetric.log_key == "mcc"
+        assert MulticlassBalancedAccuracyMetric.log_key == "balanced_acc"
+        assert MulticlassAUROCMetric.higher_is_better is True

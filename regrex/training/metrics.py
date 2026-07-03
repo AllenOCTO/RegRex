@@ -34,6 +34,20 @@ making them interchangeable inside a single ``nn.ModuleList``.
 
 import torch
 import torchmetrics
+from torchmetrics.classification import (
+    MulticlassAUROC,
+    MulticlassAveragePrecision,
+    MulticlassF1Score,
+    MulticlassMatthewsCorrCoef,
+    MulticlassRecall,
+    MultilabelAUROC,
+    MultilabelAveragePrecision,
+    MultilabelF1Score,
+)
+
+from regrex.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 
 def pearson_correlation_across_batch(
@@ -631,3 +645,232 @@ class ZeroPenaltyMetric(torchmetrics.Metric):
     def compute(self) -> torch.Tensor:
         """Return scalar mean prediction for silent target positions."""
         return self.sum_pred / self.count.clamp(min=1)
+
+
+# ---------------------------------------------------------------------------
+# Classification metrics — thin wrappers over torchmetrics.classification that
+# fit the update(preds, target, mask=None) contract used by the regression
+# metrics above, so both families are interchangeable inside a single
+# nn.ModuleList and reusable via the evaluation metrics registry.
+# ---------------------------------------------------------------------------
+
+
+class _ClassificationMetric(torchmetrics.Metric):
+    """Base for torchmetrics.classification wrappers under the project metric contract.
+
+    Shapes (C = number of classes/labels):
+        preds: logits ``[B, 1, C]`` or ``[B, C]`` (the leading bin dim is squeezed).
+        target: one-hot (multiclass) / multi-hot (multilabel) ``[B, 1, C]`` or ``[B, C]``.
+        mask: ignored — classification models are scalar/GAP with no bin-level padding.
+
+    Activation (softmax/sigmoid) and one-hot to index conversion happen here so subclasses
+    only pick the backing torchmetrics class. The inner metric is always built with
+    ``average=None`` so this wrapper can decide per-class validity itself:
+
+    A class is *valid* iff it has both positives and negatives in the accumulated targets
+    (``0 < support < total``); AUROC / average-precision are undefined otherwise. Invalid
+    classes are set to NaN and macro reduction is ``nanmean`` over the valid classes only,
+    mirroring ``_safe_auroc`` in ``validated_enhancers``. torchmetrics' own
+    ``average="macro"`` is deliberately not used: it scores an absent class 0 and drags the
+    mean down (and is inconsistent across metrics — AUROC returns 0, average-precision NaN).
+
+    Pass ``num_classes`` for DDP training (states are allocated eagerly). Omit it for
+    single-process evaluation, where C is inferred from the first batch.
+    """
+
+    higher_is_better: bool = True
+    full_state_update: bool = True
+    task: str  # "multiclass" | "multilabel"; set by subclass
+    log_key: str  # set by subclass
+
+    support: torch.Tensor
+    total: torch.Tensor
+
+    def __init__(self, num_classes: int | None = None, average: str | None = "macro") -> None:
+        """Initialize the metric.
+
+        Args:
+            num_classes: Number of classes/labels. If given, states are allocated now
+                (required for DDP). If ``None``, inferred from ``C`` on first ``update``.
+            average: ``"macro"`` (scalar nanmean over valid classes) or ``None`` (per-class
+                ``[C]`` vector). ``None`` sets ``is_per_target=True``.
+        """
+        super().__init__()
+        if average not in ("macro", None):
+            msg = f"average must be 'macro' or None, got {average!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+        self.average = average
+        self.is_per_target = average is None
+        self._num_classes: int | None = None
+        self._inner: torchmetrics.Metric | None = None
+        if num_classes is not None:
+            self._build(int(num_classes))
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        """Build the backing torchmetrics metric with ``average=None`` (subclass hook)."""
+        raise NotImplementedError
+
+    def _build(self, num_classes: int) -> None:
+        self._num_classes = num_classes
+        self._inner = self._make_inner(num_classes)
+        self.add_state("support", default=torch.zeros(num_classes), dist_reduce_fx="sum")
+        self.add_state("total", default=torch.tensor(0.0), dist_reduce_fx="sum")
+
+    @staticmethod
+    def _squeeze(x: torch.Tensor) -> torch.Tensor:
+        """Squeeze the singleton bin dim: ``[B, 1, C]`` to ``[B, C]``."""
+        return x.squeeze(1) if x.dim() == 3 else x
+
+    def _probs(self, logits: torch.Tensor) -> torch.Tensor:
+        """Convert logits to probabilities (softmax for multiclass, sigmoid for multilabel)."""
+        return torch.softmax(logits, dim=-1) if self.task == "multiclass" else torch.sigmoid(logits)
+
+    def _labels(self, target: torch.Tensor) -> torch.Tensor:
+        """Convert one-hot/multi-hot ``[B, C]`` targets to torchmetrics' expected label form."""
+        return target.argmax(dim=-1) if self.task == "multiclass" else (target > 0.5).long()
+
+    def _accumulate_support(self, labels: torch.Tensor, num_classes: int) -> None:
+        if self.task == "multiclass":
+            self.support += torch.bincount(labels, minlength=num_classes).to(self.support)
+        else:
+            self.support += (labels > 0).sum(dim=0).to(self.support)
+
+    def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Accumulate one batch.
+
+        Args:
+            preds: ``[B, 1, C]`` or ``[B, C]`` logits.
+            target: ``[B, 1, C]`` or ``[B, C]`` one-hot / multi-hot targets.
+            mask: Ignored.
+        """
+        preds = self._squeeze(preds).float()
+        target = self._squeeze(target)
+        num_classes = preds.shape[-1]
+        if self._inner is None:
+            self._build(num_classes)
+        elif num_classes != self._num_classes:
+            msg = f"Expected {self._num_classes} classes, got {num_classes}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        probs = self._probs(preds)
+        labels = self._labels(target)
+        self._inner.update(probs, labels)
+        self._accumulate_support(labels, num_classes)
+        self.total += preds.shape[0]
+
+    def _valid_mask(self) -> torch.Tensor:
+        """Per-class validity: has both positives and negatives in the accumulated targets."""
+        return (self.support > 0) & (self.support < self.total)
+
+    def _reduce(self, per_class: torch.Tensor) -> torch.Tensor:
+        """Mask invalid classes to NaN, then return the per-class vector or macro nanmean."""
+        nan = torch.tensor(float("nan"), device=per_class.device)
+        per_class = torch.where(self._valid_mask(), per_class.to(torch.float32), nan)
+        if self.average is None:
+            return per_class
+        valid = per_class[~torch.isnan(per_class)]
+        return valid.mean() if valid.numel() > 0 else nan
+
+    def compute(self) -> torch.Tensor:
+        """Return the macro scalar (or ``[C]`` per-class) metric, NaN where undefined."""
+        if self._inner is None or float(self.total) == 0:
+            return torch.tensor(float("nan"), device=self.device)
+        return self._reduce(self._inner.compute())
+
+    def reset(self) -> None:
+        """Reset wrapper state and the nested torchmetrics metric."""
+        super().reset()
+        if self._inner is not None:
+            self._inner.reset()
+
+
+class MulticlassAUROCMetric(_ClassificationMetric):
+    """Macro AUROC for softmax multiclass heads (NaN over classes lacking both signs)."""
+
+    task = "multiclass"
+    log_key = "auroc"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MulticlassAUROC(num_classes=num_classes, average=None)
+
+
+class MulticlassAveragePrecisionMetric(_ClassificationMetric):
+    """Macro average precision (AUPRC) for softmax multiclass heads."""
+
+    task = "multiclass"
+    log_key = "auprc"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MulticlassAveragePrecision(num_classes=num_classes, average=None)
+
+
+class MulticlassF1Metric(_ClassificationMetric):
+    """Macro F1 for softmax multiclass heads."""
+
+    task = "multiclass"
+    log_key = "f1"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MulticlassF1Score(num_classes=num_classes, average=None)
+
+
+class MulticlassBalancedAccuracyMetric(_ClassificationMetric):
+    """Balanced accuracy (macro recall over present classes) for multiclass heads."""
+
+    task = "multiclass"
+    log_key = "balanced_acc"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MulticlassRecall(num_classes=num_classes, average=None)
+
+
+class MulticlassMCCMetric(_ClassificationMetric):
+    """Matthews correlation coefficient for multiclass heads (single scalar).
+
+    MCC is not a per-class average, so it bypasses the base per-class reduction and
+    returns the backing scalar directly — NaN when fewer than two classes are present.
+    """
+
+    task = "multiclass"
+    log_key = "mcc"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MulticlassMatthewsCorrCoef(num_classes=num_classes)
+
+    def compute(self) -> torch.Tensor:
+        """Return scalar MCC, NaN when fewer than two classes are present."""
+        if self._inner is None or float(self.total) == 0 or int((self.support > 0).sum()) < 2:
+            return torch.tensor(float("nan"), device=self.device)
+        return self._inner.compute().to(torch.float32)
+
+
+class MultilabelAUROCMetric(_ClassificationMetric):
+    """Macro AUROC for sigmoid multilabel heads (multi-hot targets)."""
+
+    task = "multilabel"
+    log_key = "auroc"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MultilabelAUROC(num_labels=num_classes, average=None)
+
+
+class MultilabelAveragePrecisionMetric(_ClassificationMetric):
+    """Macro average precision (AUPRC) for sigmoid multilabel heads."""
+
+    task = "multilabel"
+    log_key = "auprc"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MultilabelAveragePrecision(num_labels=num_classes, average=None)
+
+
+class MultilabelF1Metric(_ClassificationMetric):
+    """Macro F1 for sigmoid multilabel heads."""
+
+    task = "multilabel"
+    log_key = "f1"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MultilabelF1Score(num_labels=num_classes, average=None)
