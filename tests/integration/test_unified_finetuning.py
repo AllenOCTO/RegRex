@@ -17,6 +17,7 @@ from regrex.training.freezing import (
     freeze_all_except_groups,
     freeze_named_groups,
 )
+from regrex.utils.sequence_encoding import NUM_BASES
 
 
 class MockModel(BaseModel):
@@ -74,6 +75,45 @@ class MockModel(BaseModel):
         }
 
 
+class DilatedLikeModel(BaseModel):
+    """Mock model whose head attribute is named ``output_linear`` (like DilatedCNN)."""
+
+    def __init__(self, num_tracks: int = 10):
+        super().__init__()
+        self.conv_tower = nn.Sequential(nn.Conv1d(4, 16, kernel_size=3), nn.ReLU())
+        self.output_linear = nn.Linear(16, num_tracks)
+        self._num_tracks = num_tracks
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        from regrex.utils.sequence_encoding import indices_to_onehot
+
+        return self.forward_onehot(indices_to_onehot(x))
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        h = self.conv_tower(x.transpose(1, 2)).mean(dim=2)  # [B, 16]
+        return self.output_linear(h).unsqueeze(1)  # [B, 1, num_tracks]
+
+    @property
+    def target_names(self) -> list[str]:
+        return [f"track_{i}" for i in range(self._num_tracks)]
+
+    @property
+    def input_length(self) -> int:
+        return 1000
+
+    @property
+    def bin_size(self) -> int:
+        return 1
+
+    @property
+    def output_bins(self) -> int:
+        return 1
+
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        return {"backbone": ["conv_tower"], "head": ["output_linear"]}
+
+
 class TestAdapterRegistry:
     """Test adapter registry and generic adapter."""
 
@@ -93,7 +133,7 @@ class TestAdapterRegistry:
         adapter = GenericHeadAdapter(model, num_tracks=20, head_attr_name="classifier")
 
         # Test integer input
-        x = torch.randint(0, 4, (2, 100))
+        x = torch.randint(0, NUM_BASES, (2, 100))
         out = adapter(x)
         assert out.shape == (2, 1, 20)
 
@@ -177,6 +217,90 @@ class TestAdapterRegistry:
         layers = adapter.list_layers()
         assert isinstance(layers, list)
         assert len(layers) > 0
+
+
+class TestGenericHeadFactory:
+    """Test the optional head_factory argument of GenericHeadAdapter (#159)."""
+
+    def test_default_none_mirrors_old_head_type(self):
+        """Without head_factory, a Linear head is mirrored as a Linear head (legacy behavior)."""
+        model = MockModel(num_tracks=10)
+        GenericHeadAdapter(model, num_tracks=20, head_attr_name="classifier")
+
+        assert isinstance(model.classifier, nn.Linear)
+        assert model.classifier.in_features == 128
+        assert model.classifier.out_features == 20
+
+    def test_head_factory_builds_custom_head(self):
+        """A provided head_factory is used directly and receives (in_features, num_tracks)."""
+        received: dict[str, int] = {}
+
+        def mlp_head(in_features: int, num_tracks: int) -> nn.Module:
+            received["in_features"] = in_features
+            received["num_tracks"] = num_tracks
+            return nn.Sequential(nn.Linear(in_features, 32), nn.ReLU(), nn.Linear(32, num_tracks))
+
+        model = MockModel(num_tracks=10)
+        adapter = GenericHeadAdapter(model, num_tracks=20, head_attr_name="classifier", head_factory=mlp_head)
+
+        assert received == {"in_features": 128, "num_tracks": 20}
+        assert isinstance(model.classifier, nn.Sequential)
+
+        out = adapter(torch.randint(0, NUM_BASES, (2, 100)))
+        assert out.shape == (2, 1, 20)
+
+    def test_head_factory_output_width_mismatch_raises(self):
+        """A factory head whose output width != num_tracks raises ValueError."""
+        model = MockModel(num_tracks=10)
+
+        def wrong_width_head(in_features: int, num_tracks: int) -> nn.Module:
+            return nn.Linear(in_features, num_tracks + 1)
+
+        with pytest.raises(ValueError, match="output width"):
+            GenericHeadAdapter(model, num_tracks=20, head_attr_name="classifier", head_factory=wrong_width_head)
+
+    def test_head_factory_non_module_raises(self):
+        """A factory that does not return an nn.Module raises TypeError."""
+        model = MockModel(num_tracks=10)
+
+        with pytest.raises(TypeError, match="nn.Module"):
+            GenericHeadAdapter(
+                model,
+                num_tracks=20,
+                head_attr_name="classifier",
+                head_factory=lambda in_features, num_tracks: (in_features, num_tracks),
+            )
+
+    def test_head_factory_flows_through_registry(self):
+        """head_factory passes through get_adapter_for_model kwargs."""
+        model = MockModel(num_tracks=10)
+
+        def mlp_head(in_features: int, num_tracks: int) -> nn.Module:
+            return nn.Sequential(nn.Linear(in_features, 16), nn.ReLU(), nn.Linear(16, num_tracks))
+
+        adapter = get_adapter_for_model(
+            model=model,
+            model_type="generic",
+            num_tracks=20,
+            head_attr_name="classifier",
+            head_factory=mlp_head,
+        )
+        assert isinstance(adapter, GenericHeadAdapter)
+        assert isinstance(model.classifier, nn.Sequential)
+
+    def test_dilated_cnn_adapter_forwards_head_factory(self):
+        """DilatedCNNAdapter forwards head_factory to its inner GenericHeadAdapter."""
+        from regrex.models.head_adapters import DilatedCNNAdapter
+
+        def mlp_head(in_features: int, num_tracks: int) -> nn.Module:
+            return nn.Sequential(nn.Linear(in_features, 8), nn.ReLU(), nn.Linear(8, num_tracks))
+
+        model = DilatedLikeModel(num_tracks=10)
+        adapter = DilatedCNNAdapter(model, num_tracks=5, head_factory=mlp_head)
+
+        assert isinstance(model.output_linear, nn.Sequential)
+        out = adapter(torch.randint(0, NUM_BASES, (2, 100)))
+        assert out.shape == (2, 1, 5)
 
 
 class TestFreezingUtilities:
@@ -269,7 +393,7 @@ class TestAdapterWithFreezing:
             assert param.requires_grad
 
         # Forward pass should work
-        x = torch.randint(0, 4, (2, 100))
+        x = torch.randint(0, NUM_BASES, (2, 100))
         out = adapter(x)
         assert out.shape == (2, 1, 20)
 
@@ -435,7 +559,7 @@ class TestDilatedCNNAdapter:
         model = self._make_dilated_cnn_mock(num_tracks=10)
         adapter = DilatedCNNAdapter(model, num_tracks=25)
 
-        x = torch.randint(0, 4, (2, 1000))
+        x = torch.randint(0, NUM_BASES, (2, 1000))
         out = adapter(x)
         assert out.shape == (2, 1, 25)
 
