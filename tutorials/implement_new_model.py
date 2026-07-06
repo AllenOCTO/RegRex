@@ -286,7 +286,7 @@ model = SimpleCNN(
 model.eval()
 
 # Integer-encoded input (values 0–3)
-x_int = torch.randint(0, 4, (BATCH, SEQ_LEN))
+x_int = torch.randint(0, NUM_BASES, (BATCH, SEQ_LEN))
 with torch.no_grad():
     out_int = model(x_int)
 
