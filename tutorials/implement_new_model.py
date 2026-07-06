@@ -327,7 +327,7 @@ x_design = torch.zeros(1, SEQ_LEN, NUM_BASES, requires_grad=True)
 with torch.no_grad():
     x_design[:, :, NUC_TO_IDX["A"]] = 1.0  # all-A sequence
 
-model.train()  # ensure BatchNorm runs in training mode during design optimisation
+model.eval()  # keep BatchNorm/Dropout in inference mode during design optimisation (gradients still flow)
 predictions = model.forward_onehot(x_design)  # (1, 1, num_tracks)
 loss = predictions.sum()
 loss.backward()
