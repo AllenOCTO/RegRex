@@ -321,10 +321,10 @@ print(f"  num_tracks    : {model.num_tracks}")
 # after `backward()`.
 
 # %%
-x_design = torch.zeros(1, SEQ_LEN, 4, requires_grad=True)
+x_design = torch.zeros(1, SEQ_LEN, NUM_BASES, requires_grad=True)
 # Initialise with a valid one-hot sequence.
 with torch.no_grad():
-    x_design[:, :, 0] = 1.0  # all-A sequence
+    x_design[:, :, NUC_TO_IDX["A"]] = 1.0  # all-A sequence
 
 model.train()  # ensure BatchNorm runs in training mode during design optimisation
 predictions = model.forward_onehot(x_design)  # (1, 1, num_tracks)
