@@ -349,7 +349,7 @@ print("Gradient flow: OK")
 # %%
 model.eval()
 
-x_int_single = torch.randint(0, 4, (2, SEQ_LEN))
+x_int_single = torch.randint(0, NUM_BASES, (2, SEQ_LEN))
 x_oh_single = indices_to_onehot(x_int_single)  # (2, L, 4) using canonical encoding
 
 with torch.no_grad():
