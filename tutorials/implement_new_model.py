@@ -220,10 +220,11 @@ class SimpleCNN(BaseModel):
         # Output is (B, L, 4) channels-last.
         x_onehot = indices_to_onehot(x)
 
-        assert x_onehot.shape == (x.size(0), self._seq_len, NUM_BASES), (
-            f"Expected one-hot shape ({x.size(0)}, {self._seq_len}, {NUM_BASES}), "
-            f"got {x_onehot.shape}"
-        )
+        expected_shape = (x.size(0), self._seq_len, NUM_BASES)
+        if x_onehot.shape != expected_shape:
+            msg = f"Expected one-hot shape {expected_shape}, got {tuple(x_onehot.shape)}"
+            logger.error(msg)
+            raise ValueError(msg)
 
         # Transpose to channels-first (B, 4, L) for Conv1d, then run the shared
         # conv stack.
