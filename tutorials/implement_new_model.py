@@ -295,8 +295,7 @@ print(f"forward()        output shape: {out_int.shape}")
 assert out_int.shape == (BATCH, 1, NUM_TRACKS)
 
 # One-hot input (B, L, 4) float
-x_onehot = torch.zeros(BATCH, SEQ_LEN, 4)
-x_onehot.scatter_(-1, x_int.unsqueeze(-1), 1.0)
+x_onehot = indices_to_onehot(x_int)
 with torch.no_grad():
     out_onehot = model.forward_onehot(x_onehot)
 
