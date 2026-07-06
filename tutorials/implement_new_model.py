@@ -119,7 +119,7 @@ print(f"Output: {onehot}")
 # %%
 import torch.nn as nn
 
-from regrex.models.base import BaseModel
+from regrex.models import BaseModel
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import NUM_BASES, indices_to_onehot
 
