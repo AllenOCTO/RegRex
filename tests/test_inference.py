@@ -848,6 +848,7 @@ class TestRunSeqlets:
         with patch("regrex.interpretation.deep_lift_shap") as mock_dls:
             mock_dls.return_value = torch.zeros(1, 4, SEQ_LEN)
             run_seqlets(conv_model, seq_data, cfg, tmp_path)
+            mock_dls.assert_called()
             assert mock_dls.call_args.kwargs["device"] == "cpu"
 
     def test_seqlets_auto_device_resolves(self, conv_model, tmp_path: Path):
@@ -886,6 +887,7 @@ class TestRunSeqlets:
         with patch("regrex.interpretation.deep_lift_shap") as mock_dls:
             mock_dls.return_value = torch.zeros(1, 4, SEQ_LEN)
             run_seqlets(conv_model, seq_data, cfg, tmp_path)
+            mock_dls.assert_called()
             resolved_device = mock_dls.call_args.kwargs["device"]
             assert resolved_device in ("cpu", "cuda"), f"Expected resolved device, got {resolved_device!r}"
 
