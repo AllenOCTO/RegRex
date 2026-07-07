@@ -812,6 +812,83 @@ class TestRunSeqlets:
         for png in pngs:
             assert "track_2" in png.name, f"Expected 'track_2' in filename: {png.name}"
 
+    def test_seqlets_respects_cfg_device(self, conv_model, tmp_path: Path):
+        """cfg.device='cpu' must be used instead of seq_data.device (regression for #274)."""
+        from unittest.mock import patch
+
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "device": "cpu",
+                "species": None,
+                "plot": {"dpi": 300, "max_plot_points": 50000},
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "seqlets": {
+                    "target_idx": 0,
+                    "n_sequences": 1,
+                    "n_shuffles": 2,
+                    "batch_size": 1,
+                    "random_state": 42,
+                    "motifs_file": None,
+                    "visualize": False,
+                    "plot_top_n": 5,
+                },
+            }
+        )
+
+        with patch("regrex.interpretation.deep_lift_shap") as mock_dls:
+            mock_dls.return_value = torch.zeros(1, 4, SEQ_LEN)
+            run_seqlets(conv_model, seq_data, cfg, tmp_path)
+            assert mock_dls.call_args.kwargs["device"] == "cpu"
+
+    def test_seqlets_auto_device_resolves(self, conv_model, tmp_path: Path):
+        """cfg.device='auto' must resolve to 'cuda' or 'cpu' (never stay as 'auto')."""
+        from unittest.mock import patch
+
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        meta = pd.DataFrame({"sequence": seqs})
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
+
+        cfg = OmegaConf.create(
+            {
+                "device": "auto",
+                "species": None,
+                "plot": {"dpi": 300, "max_plot_points": 50000},
+                "data": {
+                    "sequence_column": "sequence",
+                    "species_column": None,
+                    "metadata_columns": [],
+                },
+                "seqlets": {
+                    "target_idx": 0,
+                    "n_sequences": 1,
+                    "n_shuffles": 2,
+                    "batch_size": 1,
+                    "random_state": 42,
+                    "motifs_file": None,
+                    "visualize": False,
+                    "plot_top_n": 5,
+                },
+            }
+        )
+
+        with patch("regrex.interpretation.deep_lift_shap") as mock_dls:
+            mock_dls.return_value = torch.zeros(1, 4, SEQ_LEN)
+            run_seqlets(conv_model, seq_data, cfg, tmp_path)
+            resolved_device = mock_dls.call_args.kwargs["device"]
+            assert resolved_device in ("cpu", "cuda"), f"Expected resolved device, got {resolved_device!r}"
+
 
 # ---------------------------------------------------------------------------
 # run_genomic_region
