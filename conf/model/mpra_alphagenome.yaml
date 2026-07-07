@@ -1,0 +1,24 @@
+# Build an MPRABaseModel from the AlphaGenome encoder.
+# Weights (model_all_folds.safetensors) are downloaded from gtca/alphagenome_pytorch
+# on first run (may require a Hugging Face token if the repo is gated).
+#
+# target_names is injected at runtime from the data module.
+_target_: regrex.mpra.mpra_model.create_mpra_model
+
+feature_extractor_name: alphagenome
+
+# lentiMPRA construct = CRE(230) + promoter(36) + barcode(15) = 281 bp -> encoder emits 3 bins.
+input_length: 281
+
+# Pooling of the encoder's (B, 1536, T) output:
+#   flatten -> center-crop/pad to n_bins bins and flatten -> (B, 1536*n_bins), keeping
+#              positional resolution (matches the paper; far better for probing).
+#   mean    -> global average -> (B, 1536).
+pooling: flatten
+n_bins: 3
+
+# false -> full fine-tuning (encoder + head); true -> probing (train head only).
+freeze_backbone: false
+
+# target_names: injected at runtime from the data module
+target_names: null

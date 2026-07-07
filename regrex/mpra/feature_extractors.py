@@ -1,9 +1,50 @@
+import torch
 from alphagenome_pytorch import AlphaGenome
 from borzoi_pytorch import Borzoi
 from einops.layers.torch import Rearrange
 from enformer_pytorch import from_pretrained
 from huggingface_hub import hf_hub_download  # for AlphaGenome download
 from torch import nn
+
+ALPHAGENOME_DIM = 1536  # AlphaGenome encoder channel dim
+
+
+class AlphaGenomeFeatureExtractor(nn.Module):
+    """Wrap the AlphaGenome encoder to return a fixed-size embedding.
+
+    The encoder maps ``(B, L, 4)`` one-hot input to ``(B, C, T)`` (channels-first,
+    ``C=1536``, ``T`` positional bins at ~128 bp resolution) plus intermediates.
+
+    Pooling:
+        ``"mean"``    global average over bins -> ``(B, C)``; ``output_dim = C``.
+        ``"flatten"`` keep positional resolution: center-crop/pad to ``n_bins`` bins
+                      and flatten -> ``(B, C * n_bins)``; ``output_dim = C * n_bins``.
+                      Matches the paper's flatten pooling (lentiMPRA 230 bp -> T=2).
+    """
+
+    def __init__(self, encoder: nn.Module, pooling: str = "mean", n_bins: int = 2) -> None:
+        super().__init__()
+        if pooling not in ("mean", "flatten"):
+            raise ValueError(f"pooling must be 'mean' or 'flatten', got {pooling!r}")
+        self.encoder = encoder
+        self.pooling = pooling
+        self.n_bins = n_bins
+        self.output_dim = ALPHAGENOME_DIM if pooling == "mean" else ALPHAGENOME_DIM * n_bins
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        trunk, _ = self.encoder(x)  # (B, C, T)
+        if self.pooling == "mean":
+            return trunk.mean(dim=-1)  # (B, C)
+        # flatten: center-crop or pad the bin axis to a fixed n_bins, then flatten
+        b, c, t = trunk.shape
+        n = self.n_bins
+        if t > n:
+            start = (t - n) // 2
+            trunk = trunk[..., start : start + n]
+        elif t < n:
+            left = (n - t) // 2
+            trunk = nn.functional.pad(trunk, (left, n - t - left))
+        return trunk.reshape(b, c * n)  # (B, C * n_bins)
 
 
 def get_feature_extractor(name: str, **kwargs) -> nn.Module:
@@ -22,7 +63,9 @@ def get_feature_extractor(name: str, **kwargs) -> nn.Module:
     ``"borzoi"``
         johahi/borzoi-replicate-0 — conv_dna + res_tower + unet1, output_dim=config.dim (1536 for johahi/borzoi-replicate-0)
     ``"alphagenome"``
-        gtca/alphagenome_pytorch — encoder (dna_embedder + down_blocks), output_dim=1536
+        gtca/alphagenome_pytorch — encoder (dna_embedder + down_blocks). Accepts
+        ``pooling`` ("mean" | "flatten") and ``n_bins`` kwargs; output_dim is 1536
+        (mean) or ``1536 * n_bins`` (flatten).
     """
     if name == "enformer":
         enformer = from_pretrained("EleutherAI/enformer-official-rough")
@@ -65,26 +108,11 @@ def get_feature_extractor(name: str, **kwargs) -> nn.Module:
             filename="model_all_folds.safetensors",
         )
         alphagenome = AlphaGenome.from_pretrained(weights_path)
-
-        class AlphaGenomeFeatureExtractorWrapper(nn.Module):
-            """
-            AlphaGenome encoder returns (tensor, intermediates), so we need a wrapper to extract just tensor
-            """
-
-            def __init__(self, encoder):
-                super().__init__()
-                self.encoder = encoder
-                self.pool = nn.AdaptiveAvgPool1d(1)
-                self.flatten = Rearrange("b c 1 -> b c")
-                self.output_dim = 1536
-
-            def forward(self, x):
-                # Encoder expects (B, L, 4), returns (tensor, intermediates)
-                trunk, _ = self.encoder(x)  # trunk: (B, 1536, L/128) in NCL format
-                pooled = self.pool(trunk)  # (B, 1536, 1)
-                return self.flatten(pooled)  # (B, 1536)
-
-        feature_extractor = AlphaGenomeFeatureExtractorWrapper(alphagenome.encoder)
+        feature_extractor = AlphaGenomeFeatureExtractor(
+            alphagenome.encoder,
+            pooling=kwargs.get("pooling", "mean"),
+            n_bins=kwargs.get("n_bins", 2),
+        )
     else:
         raise ValueError(f"Unsupported feature extractor name: {name}")
 

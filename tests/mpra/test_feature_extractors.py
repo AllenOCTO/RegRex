@@ -9,6 +9,7 @@ Test coverage includes:
 from unittest.mock import MagicMock, patch
 
 import pytest
+import torch
 from torch import nn
 
 
@@ -108,6 +109,49 @@ class TestGetFeatureExtractorAlphagenome:
 
         extractor = get_feature_extractor("alphagenome")
         assert isinstance(extractor, nn.Module)
+
+
+class TestAlphaGenomeFeatureExtractor:
+    """Pooling behaviour of the AlphaGenome wrapper (dummy encoder, no download)."""
+
+    class _DummyEncoder(nn.Module):
+        """Returns (trunk, intermediates) with trunk of shape (B, 1536, t)."""
+
+        def __init__(self, t: int = 2):
+            super().__init__()
+            self.t = t
+
+        def forward(self, x):
+            b = x.shape[0]
+            trunk = torch.randn(b, 1536, self.t)
+            return trunk, {}
+
+    def _make(self, pooling, n_bins=2, t=2):
+        from regrex.mpra.feature_extractors import AlphaGenomeFeatureExtractor
+
+        return AlphaGenomeFeatureExtractor(self._DummyEncoder(t=t), pooling=pooling, n_bins=n_bins)
+
+    def test_mean_pooling_shape_and_dim(self):
+        ex = self._make("mean")
+        assert ex.output_dim == 1536
+        assert ex(torch.zeros(2, 230, 4)).shape == (2, 1536)
+
+    def test_flatten_pooling_shape_and_dim(self):
+        ex = self._make("flatten", n_bins=2, t=2)
+        assert ex.output_dim == 1536 * 2
+        assert ex(torch.zeros(2, 230, 4)).shape == (2, 3072)
+
+    def test_flatten_center_crops_when_more_bins(self):
+        ex = self._make("flatten", n_bins=2, t=5)
+        assert ex(torch.zeros(1, 230, 4)).shape == (1, 3072)
+
+    def test_flatten_pads_when_fewer_bins(self):
+        ex = self._make("flatten", n_bins=2, t=1)
+        assert ex(torch.zeros(1, 230, 4)).shape == (1, 3072)
+
+    def test_invalid_pooling_raises(self):
+        with pytest.raises(ValueError, match="pooling"):
+            self._make("bad")
 
 
 class TestGetFeatureExtractorUnsupported:
