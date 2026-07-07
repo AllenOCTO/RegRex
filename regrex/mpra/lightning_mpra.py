@@ -189,6 +189,9 @@ class MPRALightningModule(L.LightningModule):
             params=self.parameters(),
             lr=self.learning_rate,
         )
+        # `scheduler=none` (empty group option, no _target_) means no LR schedule.
+        if not self.scheduler_config or not self.scheduler_config.get("_target_"):
+            return optimizer
         scheduler = hydra.utils.instantiate(
             self.scheduler_config,
             optimizer=optimizer,

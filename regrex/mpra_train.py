@@ -19,12 +19,26 @@ Usage::
 
 import hydra
 import lightning as L
+import torch
 from omegaconf import DictConfig, OmegaConf
 
 from enhancerdesigner.mpra.lightning_mpra import MPRALightningModule
 from enhancerdesigner.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+def _build_callbacks(cfg: DictConfig, ckpt_subdir: str | None = None) -> list:
+    """Instantiate callbacks; optionally nest the checkpoint dir in a per-stage subdir."""
+    callbacks = []
+    for name, cb_cfg in (cfg.get("callbacks") or {}).items():
+        if cb_cfg is None:
+            continue
+        if ckpt_subdir and name == "model_checkpoint" and cb_cfg.get("dirpath"):
+            cb_cfg = OmegaConf.merge(cb_cfg, {"dirpath": f"{cb_cfg.dirpath}/{ckpt_subdir}"})
+        callbacks.append(hydra.utils.instantiate(cb_cfg))
+        logger.info(f"  Added callback: {name}{f' (-> {ckpt_subdir})' if ckpt_subdir else ''}")
+    return callbacks
 
 
 @hydra.main(
@@ -60,27 +74,24 @@ def main(cfg: DictConfig) -> None:
         logger.info(f"  Test size  : {len(datamodule.test_dataset)}")
 
     # ------------------------------------------------------------------
-    # Model
+    # Two-stage? Stage 1 freezes the backbone (probe the head), Stage 2 loads the
+    # best Stage-1 weights, unfreezes the encoder, and fine-tunes at second_stage_lr.
     # ------------------------------------------------------------------
+    ts_cfg = cfg.get("two_stage")
+    two_stage = ts_cfg is not None and ts_cfg.get("enabled", False)
+
+    # For Stage 1 (or a probing single-stage run) the backbone is frozen.
+    model_cfg = OmegaConf.merge(cfg.model, {"freeze_backbone": True}) if two_stage else cfg.model
+
     logger.info("Initializing model...")
     model = MPRALightningModule(
         target_names=target_names,
-        model_config=cfg.model,
+        model_config=model_cfg,
         optimizer_config=cfg.optimizer,
         scheduler_config=cfg.scheduler,
         loss_fn_config=cfg.loss,
         learning_rate=cfg.learning_rate,
     )
-
-    # ------------------------------------------------------------------
-    # Callbacks
-    # ------------------------------------------------------------------
-    callbacks = []
-    if "callbacks" in cfg:
-        for name, cb_cfg in cfg.callbacks.items():
-            if cb_cfg is not None:
-                callbacks.append(hydra.utils.instantiate(cb_cfg))
-                logger.info(f"  Added callback: {name}")
 
     # ------------------------------------------------------------------
     # Logger
@@ -93,26 +104,43 @@ def main(cfg: DictConfig) -> None:
             lightning_logger.log_hyperparams(OmegaConf.to_container(cfg, resolve=True))
 
     # ------------------------------------------------------------------
-    # Trainer
+    # Stage 1 (or the only stage)
     # ------------------------------------------------------------------
-    logger.info("Initializing trainer...")
+    stage1_subdir = "stage1" if two_stage else None
     trainer = hydra.utils.instantiate(
         cfg.trainer,
-        callbacks=callbacks,
+        callbacks=_build_callbacks(cfg, ckpt_subdir=stage1_subdir),
         logger=lightning_logger,
     )
-
-    logger.info(f"Training: max_epochs={trainer.max_epochs}, lr={cfg.learning_rate}, batch_size={cfg.data.batch_size}")
-
-    # ------------------------------------------------------------------
-    # Fit
-    # ------------------------------------------------------------------
-    logger.info("Starting training...")
-    trainer.fit(
-        model=model,
-        datamodule=datamodule,
-        ckpt_path=cfg.get("resume_from_checkpoint", None),
+    logger.info(
+        f"{'Stage 1 (frozen backbone)' if two_stage else 'Training'}: "
+        f"max_epochs={trainer.max_epochs}, lr={cfg.learning_rate}, batch_size={cfg.data.batch_size}"
     )
+    trainer.fit(model=model, datamodule=datamodule, ckpt_path=cfg.get("resume_from_checkpoint", None))
+
+    # ------------------------------------------------------------------
+    # Stage 2: load best Stage-1 weights, unfreeze the encoder, fine-tune
+    # ------------------------------------------------------------------
+    if two_stage:
+        best_ckpt = trainer.checkpoint_callback.best_model_path if trainer.checkpoint_callback else ""
+        if best_ckpt:
+            logger.info(f"Loading best Stage-1 checkpoint: {best_ckpt}")
+            state = torch.load(best_ckpt, map_location="cpu", weights_only=False)["state_dict"]
+            model.load_state_dict(state)
+        model.model.unfreeze_backbone()
+        model.learning_rate = ts_cfg.get("second_stage_lr", cfg.learning_rate)
+        second_stage_epochs = ts_cfg.get("second_stage_epochs", 50)
+
+        trainer = hydra.utils.instantiate(
+            cfg.trainer,
+            max_epochs=second_stage_epochs,
+            callbacks=_build_callbacks(cfg, ckpt_subdir="stage2"),
+            logger=lightning_logger,
+        )
+        logger.info(
+            f"Stage 2 (unfrozen encoder): max_epochs={second_stage_epochs}, lr={model.learning_rate}"
+        )
+        trainer.fit(model=model, datamodule=datamodule)
 
     # ------------------------------------------------------------------
     # Test

@@ -1,0 +1,4 @@
+# No LR scheduler.
+#
+# Select with `scheduler=none`. Contributes no `_target_`, so
+# MPRALightningModule.configure_optimizers returns the optimizer alone.

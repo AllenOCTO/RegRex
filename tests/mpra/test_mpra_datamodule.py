@@ -33,8 +33,8 @@ import pandas as pd
 import pytest
 import torch
 
-from enhancerdesigner.mpra.lightning_datamodule import MPRADataModule, collate_mpra
-from enhancerdesigner.mpra.mpra_dataset import MPRADataset
+from regrex.mpra.lightning_datamodule import MPRADataModule, collate_mpra
+from regrex.mpra.mpra_dataset import MPRADataset
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -330,3 +330,82 @@ class TestMPRADataModuleDataLoaders:
         seqs, _ = next(iter(dm.train_dataloader()))
         # At least one row should contain a -1 since sequences have variable length
         assert (seqs == -1).any()
+
+
+class TestMPRADataModuleSeparator:
+    """Separator handling, incl. an escaped tab passed on the CLI (``data.sep="\\t"``)."""
+
+    def _make_tsv(self, tmp_path):
+        rows = (
+            [{"sequence": "ACGT", "brain": 1.0, "split": "train"}] * 12
+            + [{"sequence": "TGCA", "brain": 2.0, "split": "val"}] * 4
+            + [{"sequence": "GCGC", "brain": 3.0, "split": "test"}] * 4
+        )
+        path = tmp_path / "data.tsv"
+        pd.DataFrame(rows).to_csv(path, sep="\t", index=False)
+        return str(path)
+
+    def test_literal_backslash_t_is_decoded_to_tab(self, tmp_path):
+        # A literal two-char "\t" (what the shell passes for data.sep="\t") must be
+        # decoded to a real tab so pandas' c-engine parses the TSV correctly.
+        dm = MPRADataModule(self._make_tsv(tmp_path), sep="\\t", split_col="split", target_cols=["brain"])
+        dm.setup()
+        assert len(dm.train_dataset) == 12
+        assert len(dm.val_dataset) == 4
+        assert dm.train_dataset.target_names == ["brain"]
+
+    def test_real_tab_separator_still_works(self, tmp_path):
+        dm = MPRADataModule(self._make_tsv(tmp_path), sep="\t", split_col="split", target_cols=["brain"])
+        dm.setup()
+        assert len(dm.train_dataset) == 12
+
+    def test_default_comma_separator_unaffected(self, tmp_path):
+        rows = [{"sequence": "ACGT", "brain": 1.0, "split": "train"}] * 10
+        path = _make_csv(tmp_path, rows)
+        dm = MPRADataModule(path, split_col="split", target_cols=["brain"])
+        dm.setup()
+        assert len(dm.train_dataset) == 10
+
+
+class TestMPRADatasetAugmentation:
+    """Train-time reverse-complement + random-shift augmentation (integer-encoded)."""
+
+    def test_reverse_complement_deterministic(self):
+        # AACG = [0,0,1,2]; complement [3,3,2,1]; reverse -> [1,2,3,3] = CGTT.
+        ds = MPRADataset(["AACG"], np.array([[1.0]], dtype=np.float32), ["y"],
+                         reverse_complement=True, augment_p=1.0)
+        seq, _ = ds[0]
+        assert seq.tolist() == [1, 2, 3, 3]
+
+    def test_reverse_complement_preserves_N_and_shape(self):
+        # ANGT = [0,4,2,3]; complement [3,4,1,0] (N unchanged); reverse -> [0,1,4,3].
+        ds = MPRADataset(["ANGT"], np.array([[1.0]], dtype=np.float32), ["y"],
+                         reverse_complement=True, augment_p=1.0)
+        seq, _ = ds[0]
+        assert seq.tolist() == [0, 1, 4, 3]
+
+    def test_random_shift_is_a_rotation(self):
+        ds = MPRADataset(["ACGTACGT"], np.array([[1.0]], dtype=np.float32), ["y"],
+                         random_shift=True, max_shift=3, augment_p=1.0)
+        orig = [0, 1, 2, 3, 0, 1, 2, 3]
+        seq, _ = ds[0]
+        assert len(seq) == len(orig)
+        assert sorted(seq.tolist()) == sorted(orig)  # roll preserves the multiset
+
+    def test_no_augmentation_by_default(self):
+        ds = MPRADataset(["AACG"], np.array([[1.0]], dtype=np.float32), ["y"])
+        assert ds[0][0].tolist() == [0, 0, 1, 2]  # unchanged
+
+    def test_datamodule_augments_train_only(self, tmp_path):
+        rows = (
+            [{"sequence": "ACGT", "brain": 1.0, "split": "train"}] * 8
+            + [{"sequence": "TGCA", "brain": 2.0, "split": "val"}] * 4
+            + [{"sequence": "GCGC", "brain": 3.0, "split": "test"}] * 4
+        )
+        path = _make_csv(tmp_path, rows)
+        dm = MPRADataModule(path, split_col="split", target_cols=["brain"],
+                            reverse_complement=True, random_shift=True)
+        dm.setup()
+        assert dm.train_dataset.reverse_complement and dm.train_dataset.random_shift
+        assert not dm.val_dataset.reverse_complement and not dm.val_dataset.random_shift
+        assert not dm.test_dataset.reverse_complement and not dm.test_dataset.random_shift

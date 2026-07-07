@@ -15,7 +15,7 @@ import pytest
 import torch
 import torch.nn as nn
 
-from enhancerdesigner.mpra.mpra_model import MPRABaseModel
+from regrex.mpra.mpra_model import MPRABaseModel
 
 OUTPUT_DIM = 32
 NUM_OUTPUTS = 3
@@ -110,3 +110,83 @@ class TestMPRABaseModelForward:
         out = model.forward_onehot(x_oh)
         out.sum().backward()
         assert x_oh.grad is not None
+
+
+class TestMPRABaseModelFreezeBackbone:
+    def _build(self, freeze: bool) -> MPRABaseModel:
+        return MPRABaseModel(
+            feature_extractor=FakeExtractor(OUTPUT_DIM),
+            num_outputs=NUM_OUTPUTS,
+            target_names=TARGET_NAMES,
+            input_length=INPUT_LENGTH,
+            freeze_backbone=freeze,
+        )
+
+    def test_default_is_full_finetune(self):
+        model = self._build(freeze=False)
+        assert model.freeze_backbone is False
+        assert all(p.requires_grad for p in model.feature_extractor.parameters())
+        assert all(p.requires_grad for p in model.mpra_head.parameters())
+
+    def test_freeze_backbone_freezes_extractor_only(self):
+        model = self._build(freeze=True)
+        assert model.freeze_backbone is True
+        # Backbone frozen, head still trainable (head-only probing)
+        assert not any(p.requires_grad for p in model.feature_extractor.parameters())
+        assert all(p.requires_grad for p in model.mpra_head.parameters())
+
+    def test_frozen_backbone_stays_in_eval_after_train(self):
+        model = self._build(freeze=True)
+        model.train()  # Lightning calls this at each epoch start
+        assert model.feature_extractor.training is False
+        assert model.mpra_head.training is True
+
+    def test_unfrozen_backbone_follows_train_mode(self):
+        model = self._build(freeze=False)
+        model.train()
+        assert model.feature_extractor.training is True
+
+    def test_frozen_backbone_gets_no_gradients(self):
+        model = self._build(freeze=True)
+        x = torch.randint(0, 4, (BATCH_SIZE, INPUT_LENGTH))
+        model(x).sum().backward()
+        assert all(p.grad is None for p in model.feature_extractor.parameters())
+        assert any(p.grad is not None for p in model.mpra_head.parameters())
+
+    def test_unfreeze_backbone(self):
+        model = self._build(freeze=True)
+        assert not any(p.requires_grad for p in model.feature_extractor.parameters())
+        model.unfreeze_backbone()
+        assert model.freeze_backbone is False
+        assert all(p.requires_grad for p in model.feature_extractor.parameters())
+        model.train()  # backbone now follows train mode (not forced eval)
+        assert model.feature_extractor.training is True
+
+
+class TestMPRABaseModelHead:
+    def _build(self, **kw):
+        return MPRABaseModel(
+            feature_extractor=FakeExtractor(OUTPUT_DIM),
+            num_outputs=NUM_OUTPUTS,
+            target_names=TARGET_NAMES,
+            input_length=INPUT_LENGTH,
+            **kw,
+        )
+
+    def test_default_head_is_single_linear(self):
+        model = self._build()
+        assert isinstance(model.mpra_head, nn.Linear)
+        assert model.mpra_head.in_features == OUTPUT_DIM and model.mpra_head.out_features == NUM_OUTPUTS
+        assert model(torch.randint(0, 4, (BATCH_SIZE, INPUT_LENGTH))).shape == (BATCH_SIZE, 1, NUM_OUTPUTS)
+
+    def test_mlp_head_layers_and_shape(self):
+        model = self._build(hidden_sizes=[16, 8], dropout=0.1, activation="relu")
+        linears = [m for m in model.mpra_head if isinstance(m, nn.Linear)]
+        assert [lin.in_features for lin in linears] == [OUTPUT_DIM, 16, 8]
+        assert linears[-1].out_features == NUM_OUTPUTS
+        assert any(isinstance(m, nn.Dropout) for m in model.mpra_head)
+        assert model(torch.randint(0, 4, (BATCH_SIZE, INPUT_LENGTH))).shape == (BATCH_SIZE, 1, NUM_OUTPUTS)
+
+    def test_invalid_activation_raises(self):
+        with pytest.raises(ValueError, match="activation"):
+            self._build(hidden_sizes=[8], activation="silu")

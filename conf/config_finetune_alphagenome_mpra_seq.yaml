@@ -1,0 +1,62 @@
+# Finetune AlphaGenome on lentiMPRA (sequence path), matching the standalone
+# alphagenome_FT_MPRA HepG2 recipe: 281 bp construct, flatten pooling, MLP head,
+# reverse-complement + random-shift augmentation, Adam (wd 1e-6, no scheduler),
+# two-stage training (probe frozen head -> unfreeze encoder), effective batch 1024.
+defaults:
+  - data: mpra
+  - model: mpra_alphagenome
+  - logger: wandb
+  - trainer: default
+  - loss: mse
+  - optimizer: adam
+  - scheduler: none
+  - callbacks@callbacks.model_checkpoint: model_checkpoint
+  - callbacks@callbacks.early_stopping: early_stopping
+  - override hydra/job_logging: custom
+  - _self_
+
+seed: 2137
+name: ag-mpra-hepg2
+learning_rate: 3e-4
+
+matmul_precision:
+  _target_: torch.set_float32_matmul_precision
+  precision: medium
+
+logger:
+  name: ${name}
+
+# Adam with weight decay 1e-6 (standalone default).
+optimizer:
+  weight_decay: 1e-6
+
+# Data: HepG2 construct CSV; column mapping + train-only augmentation. csv_path is required
+# (pass on the CLI). Effective batch 1024 = batch_size 64 x accumulate_grad_batches 16.
+data:
+  sequence_col: seq
+  target_cols: [mean_value]
+  split_col: split
+  batch_size: 64
+  num_workers: 8
+  reverse_complement: true
+  random_shift: true
+
+# Stage 1 = 100 epochs; validate 4x/epoch so early_stopping (patience 20 checks = 5 epochs)
+# matches the standalone. Effective batch 1024 via gradient accumulation.
+trainer:
+  max_epochs: 100
+  val_check_interval: 0.25
+  accumulate_grad_batches: 16
+
+# Two-stage: Stage 1 trains the head with the encoder frozen; Stage 2 loads the best
+# Stage-1 weights, unfreezes the encoder, and fine-tunes for second_stage_epochs.
+two_stage:
+  enabled: true
+  second_stage_lr: 3e-4
+  second_stage_epochs: 50
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/ag_mpra/${now:%Y-%m-%d}/${now:%H-%M-%S}

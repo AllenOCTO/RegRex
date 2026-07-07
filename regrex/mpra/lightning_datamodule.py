@@ -122,6 +122,9 @@ class MPRADataModule(L.LightningDataModule):
         pin_memory: bool = True,
         seed: int = 42,
         sep: str = ",",
+        reverse_complement: bool = False,
+        random_shift: bool = False,
+        max_shift: int = 15,
     ) -> None:
         super().__init__()
         self.save_hyperparameters()
@@ -137,6 +140,10 @@ class MPRADataModule(L.LightningDataModule):
         self.pin_memory = pin_memory
         self.seed = seed
         self.sep = sep
+        # Train-only augmentation (val/test never augmented).
+        self.reverse_complement = reverse_complement
+        self.random_shift = random_shift
+        self.max_shift = max_shift
 
         self.train_dataset: MPRADataset | None = None
         self.val_dataset: MPRADataset | None = None
@@ -201,7 +208,7 @@ class MPRADataModule(L.LightningDataModule):
 
         logger.info(f"Split sizes — train: {train_mask.sum()}, val: {val_mask.sum()}, test: {test_mask.sum()}")
 
-        def _make(mask) -> MPRADataset | None:
+        def _make(mask, augment: bool = False) -> MPRADataset | None:
             sub = df[mask]
             if len(sub) == 0:
                 return None
@@ -209,10 +216,14 @@ class MPRADataModule(L.LightningDataModule):
                 sequences=sub[self.sequence_col].tolist(),
                 targets=sub[target_cols].to_numpy(dtype=np.float32),
                 target_names=target_cols,
+                # Augment the train split only; val/test stay deterministic.
+                reverse_complement=augment and self.reverse_complement,
+                random_shift=augment and self.random_shift,
+                max_shift=self.max_shift,
             )
 
         if stage in ("train", None):
-            self.train_dataset = _make(train_mask)
+            self.train_dataset = _make(train_mask, augment=True)
             self.val_dataset = _make(val_mask)
         if stage in ("test", None):
             self.test_dataset = _make(test_mask)

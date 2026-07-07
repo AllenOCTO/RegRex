@@ -7,8 +7,10 @@ set -euo pipefail
 
 REGIME="${1:-}"
 case "${REGIME}" in
-  probing)  FREEZE=true;  BS=256 ;;
-  finetune) FREEZE=false; BS=64  ;;
+  # probing  = Stage 1 only (encoder frozen, head trained).
+  probing)  REGIME_OVERRIDES=(two_stage.enabled=false model.freeze_backbone=true) ;;
+  # finetune = two-stage (probe frozen head -> unfreeze encoder), per the config default.
+  finetune) REGIME_OVERRIDES=(two_stage.enabled=true) ;;
   *) echo "usage: $0 <probing|finetune>" >&2; exit 1 ;;
 esac
 
@@ -44,15 +46,13 @@ df.to_csv("/output/HepG2_split.csv", index=False)
 print("rows:", len(df), "| seq_len:", int(df["seq"].str.len().iloc[0]), "| splits:", df["split"].value_counts().to_dict())
 PY
 
-# W&B: use the key's default entity (override the repo's team entity) + a clear project.
+# Full recipe lives in config_finetune_alphagenome_mpra_seq (Adam wd 1e-6, no scheduler,
+# flatten+MLP head, revcomp+random_shift aug, effective batch 1024, two-stage). The launcher
+# only supplies the data path, run naming/output, W&B target, and the per-regime toggle.
 uv run --frozen python regrex/mpra_train.py \
-  data=mpra model=mpra_alphagenome \
+  --config-name config_finetune_alphagenome_mpra_seq \
   data.csv_path=/output/HepG2_split.csv \
-  data.sequence_col=seq "data.target_cols=[mean_value]" data.split_col=split \
-  data.batch_size=${BS} data.num_workers=8 \
-  model.freeze_backbone=${FREEZE} \
   name=ag-mpra-hepg2-${REGIME} \
   logger.project=alphagenome-mpra-regrex logger.entity=null \
-  matmul_precision.precision=medium \
-  learning_rate=3e-4 trainer.max_epochs=100 \
-  hydra.run.dir=/output/${REGIME}
+  hydra.run.dir=/output/${REGIME} \
+  "${REGIME_OVERRIDES[@]}"

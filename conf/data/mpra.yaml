@@ -22,3 +22,8 @@ seed: ${seed}
 
 # File format
 sep: ","   # use "\t" for TSV
+
+# Train-only augmentation (val/test never augmented). Each fires with p=0.5 per sample.
+reverse_complement: false   # reverse + complement (A<->T, C<->G)
+random_shift: false         # circular roll by +/- max_shift bp
+max_shift: 15

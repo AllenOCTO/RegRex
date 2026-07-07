@@ -17,6 +17,12 @@ input_length: 281
 pooling: flatten
 n_bins: 3
 
+# MLP head on the flattened embedding: Linear -> Dropout -> ReLU -> Linear (matches the
+# standalone alphagenome_FT_MPRA head: nl_size=1024, dropout=0.1, relu). [] = single linear.
+hidden_sizes: [1024]
+dropout: 0.1
+activation: relu
+
 # false -> full fine-tuning (encoder + head); true -> probing (train head only).
 freeze_backbone: false
 

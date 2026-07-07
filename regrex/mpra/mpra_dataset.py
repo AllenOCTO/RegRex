@@ -55,6 +55,10 @@ class MPRADataset(Dataset):
         sequences: list[str],
         targets: np.ndarray,
         target_names: list[str],
+        reverse_complement: bool = False,
+        random_shift: bool = False,
+        max_shift: int = 15,
+        augment_p: float = 0.5,
     ) -> None:
         targets = np.asarray(targets, dtype=np.float32)
 
@@ -68,6 +72,11 @@ class MPRADataset(Dataset):
         self._seqs: list[torch.Tensor] = [torch.from_numpy(seq_to_indices(s).astype(np.int64)) for s in sequences]
         self._targets = torch.from_numpy(np.array(targets, dtype=np.float32))
         self._target_names = list(target_names)
+        # Train-time augmentation (leave off for val/test).
+        self.reverse_complement = reverse_complement
+        self.random_shift = random_shift
+        self.max_shift = max_shift
+        self.augment_p = augment_p
 
     # ------------------------------------------------------------------
     # Dataset interface
@@ -89,7 +98,27 @@ class MPRADataset(Dataset):
             ``torch.float32``, with the leading ``1`` representing the single
             output bin.
         """
-        return self._seqs[idx], self._targets[idx].unsqueeze(0)  # (L,), (1, C)
+        seq = self._seqs[idx]
+        if self.random_shift or self.reverse_complement:
+            seq = self._augment(seq)
+        return seq, self._targets[idx].unsqueeze(0)  # (L,), (1, C)
+
+    def _augment(self, seq: torch.Tensor) -> torch.Tensor:
+        """Apply train-time augmentations to one integer-encoded sequence ``(L,)``.
+
+        random_shift: circular roll by ``shift ∈ [-max_shift, max_shift]``.
+        reverse_complement: reverse along L + complement (A<->T, C<->G; N and padding
+        unchanged). Each fires independently with probability ``augment_p``.
+        """
+        if self.random_shift and torch.rand(()) < self.augment_p:
+            shift = int(torch.randint(-self.max_shift, self.max_shift + 1, ()).item())
+            seq = torch.roll(seq, shifts=shift, dims=0)
+        if self.reverse_complement and torch.rand(()) < self.augment_p:
+            comp = seq.clone()
+            bases = (seq >= 0) & (seq <= 3)  # exclude N (4) and padding (-1)
+            comp[bases] = 3 - seq[bases]  # 0<->3 (A<->T), 1<->2 (C<->G)
+            seq = torch.flip(comp, dims=[0])
+        return seq
 
     # ------------------------------------------------------------------
     # Properties
