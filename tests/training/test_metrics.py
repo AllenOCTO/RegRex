@@ -783,3 +783,19 @@ class TestClassificationMetrics:
         assert MulticlassMCCMetric.log_key == "mcc"
         assert MulticlassBalancedAccuracyMetric.log_key == "balanced_acc"
         assert MulticlassAUROCMetric.higher_is_better is True
+
+    def test_rejects_multi_bin_and_bad_rank(self):
+        """L != 1 or an unexpected rank raises rather than feeding bad shapes downstream."""
+        m = MulticlassAUROCMetric()
+        with pytest.raises(ValueError, match="single bin"):
+            m.update(torch.randn(4, 3, 3), self.TARGET)  # L=3
+        with pytest.raises(ValueError, match="rank 2"):
+            m.update(torch.randn(4), self.TARGET)  # rank 1
+
+    def test_support_counters_are_integer(self):
+        """support/total are integer counters (exact over long runs)."""
+        m = MulticlassAUROCMetric(num_classes=3)
+        m.update(self.LOGITS, self.TARGET)
+        assert m.support.dtype == torch.long
+        assert m.total.dtype == torch.long
+        assert int(m.total) == self.TARGET.shape[0]

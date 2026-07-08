@@ -719,13 +719,31 @@ class _ClassificationMetric(torchmetrics.Metric):
         self._inner = self._make_inner(num_classes)
         if device is not None:
             self._inner = self._inner.to(device)
-        self.add_state("support", default=torch.zeros(num_classes, device=device), dist_reduce_fx="sum")
-        self.add_state("total", default=torch.tensor(0.0, device=device), dist_reduce_fx="sum")
+        # Integer counters: exact over long runs (float32 loses precision past ~1.6e7).
+        self.add_state(
+            "support", default=torch.zeros(num_classes, dtype=torch.long, device=device), dist_reduce_fx="sum"
+        )
+        self.add_state("total", default=torch.tensor(0, dtype=torch.long, device=device), dist_reduce_fx="sum")
 
     @staticmethod
     def _squeeze(x: torch.Tensor) -> torch.Tensor:
-        """Squeeze the singleton bin dim: ``[B, 1, C]`` to ``[B, C]``."""
-        return x.squeeze(1) if x.dim() == 3 else x
+        """Squeeze the singleton bin dim: ``[B, 1, C]`` to ``[B, C]``.
+
+        Classification wrappers operate on scalar / bin-collapsed outputs (``L == 1``);
+        an unexpected rank or ``L != 1`` is a hard error, not a silent passthrough that
+        would surface later as an obscure torchmetrics shape error.
+        """
+        if x.dim() == 2:
+            return x
+        if x.dim() == 3:
+            if x.shape[1] != 1:
+                msg = f"Classification metrics expect a single bin (L=1); got L={x.shape[1]} in shape {tuple(x.shape)}"
+                logger.error(msg)
+                raise ValueError(msg)
+            return x.squeeze(1)
+        msg = f"Expected preds/target of rank 2 [B, C] or 3 [B, 1, C]; got shape {tuple(x.shape)}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     def _probs(self, logits: torch.Tensor) -> torch.Tensor:
         """Convert logits to probabilities (softmax for multiclass, sigmoid for multilabel)."""
