@@ -192,8 +192,9 @@ Logged each validation epoch (see `regrex/mpra/lightning_mpra.py`):
 |-----|-------------|
 | `train__loss` | Training MSE |
 | `val__loss` | Validation MSE (monitored for checkpointing / early stopping) |
-| `val__corr__mean_value` | Per-track Pearson correlation |
-| `test__loss` | Test MSE |
+| `val__corr__mean_value` | Per-track validation Pearson correlation |
+| `test__loss` | Test MSE (logged by the final `trainer.test` on the best checkpoint) |
+| `test__corr__mean_value` | Per-track **test** Pearson correlation — the metric to compare against the paper's test numbers |
 
 ## Outputs
 
@@ -223,7 +224,10 @@ What each ingredient contributed (HepG2, our runs):
 
 The remaining ~0.02 is expected: the PyTorch `gtca/alphagenome_pytorch` encoder is a port of
 the JAX AlphaGenome weights (not bit-identical), and `random_shift` here rolls the fixed
-construct rather than shifting within genomic flanks. Compare via `val__corr__mean_value`.
+construct rather than shifting within genomic flanks. The figures above are
+`val__corr__mean_value`; the final `trainer.test` on the best checkpoint also logs
+**`test__corr__mean_value`**, which is the direct apples-to-apples metric against the paper's
+test Pearson.
 
 ## Probing vs fine-tuning
 

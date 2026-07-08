@@ -6,7 +6,8 @@ training / validation loop, per-track Pearson-correlation logging, and
 optimizer / LR-scheduler configuration via Hydra configs.
 
 Metric key convention (matches the rest of the codebase):
-    ``train__loss``, ``val__loss``, ``val__corr__{track_name}``
+    ``train__loss``, ``val__loss``, ``val__corr__{track_name}``,
+    ``test__loss``, ``test__corr__{track_name}``
 """
 
 import copy
@@ -49,7 +50,8 @@ class MPRALightningModule(L.LightningModule):
     ------------------------
     * ``train__loss`` — training loss (e.g. MSE).
     * ``val__loss``   — validation loss.
-    * ``val__corr__{name}`` — Pearson correlation for each output track.
+    * ``val__corr__{name}`` — validation Pearson correlation for each output track.
+    * ``test__loss`` / ``test__corr__{name}`` — test loss and Pearson (test phase).
 
     Parameters
     ----------
@@ -167,11 +169,19 @@ class MPRALightningModule(L.LightningModule):
             )
 
     def test_step(self, batch: tuple, batch_idx: int) -> None:
-        """Run one test step and log ``test__loss``."""
-        seqs, targets = batch
-        preds = self.model(seqs)
+        """Run one test step; log ``test__loss`` and ``test__corr__{name}`` per track."""
+        seqs, targets = batch  # (B, L), (B, 1, C)
+        preds = self.model(seqs)  # (B, 1, C)
+
         loss = self.loss_fn(preds, targets)
         self.log("test__loss", loss, on_epoch=True)
+
+        # Per-track Pearson correlation — squeeze the single-bin dimension
+        preds_flat = preds.squeeze(1)  # (B, C)
+        targets_flat = targets.squeeze(1)  # (B, C)
+        for k, name in enumerate(self.target_names):
+            corr = _pearson(preds_flat[:, k], targets_flat[:, k])
+            self.log(f"test__corr__{name}", corr, on_epoch=True, prog_bar=False, reduce_fx="mean")
 
     # ------------------------------------------------------------------
     # Optimizer / scheduler
