@@ -212,6 +212,39 @@ class TestGenerateModelCard:
         # Only the header line should follow the frontmatter; no extra paragraph.
         assert "None" not in card
 
+    def test_species_list_rendered_as_joined_string(self, tmp_path):
+        # DilatedCNN checkpoints store species as a list; render it readably,
+        # not as a Python list repr like ['macaque'].
+        ckpt = tmp_path / "list_species.ckpt"
+        torch.save({"hyper_parameters": {"target_names": ["t"], "species": ["macaque"]}}, ckpt)
+        card = generate_model_card(ckpt, "org/m")
+        assert "**Species:** macaque" in card
+        assert "['macaque']" not in card
+
+    def test_no_license_by_default(self, checkpoint_path):
+        card = generate_model_card(checkpoint_path, "org/my-model")
+        assert "license:" not in card
+
+    def test_includes_spdx_license(self, checkpoint_path):
+        card = generate_model_card(checkpoint_path, "org/my-model", license="mit")
+        assert "license: mit" in card
+        assert "license_name:" not in card
+        assert "license_link:" not in card
+
+    def test_includes_custom_license_with_name_and_link(self, checkpoint_path):
+        card = generate_model_card(
+            checkpoint_path,
+            "org/my-model",
+            license="other",
+            license_name="allen-institute-software-license",
+            license_link="LICENSE",
+        )
+        # License metadata must sit inside the YAML front-matter, before the H1.
+        frontmatter = card.split("---", 2)[1]
+        assert "license: other" in frontmatter
+        assert "license_name: allen-institute-software-license" in frontmatter
+        assert "license_link: LICENSE" in frontmatter
+
 
 class TestFormatMetricValue:
     """Tests for _format_metric_value()."""

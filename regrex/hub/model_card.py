@@ -34,6 +34,9 @@ def generate_model_card(
     description: str | None = None,
     tags: list[str] | None = None,
     metrics: dict[str, float] | None = None,
+    license: str | None = None,  # noqa: A002 — matches the HuggingFace card-metadata field name
+    license_name: str | None = None,
+    license_link: str | None = None,
 ) -> str:
     """Generate a minimal HuggingFace model card from checkpoint hyperparameters.
 
@@ -56,6 +59,16 @@ def generate_model_card(
         strings and ``language:en``-style colon tags are safe.
     metrics : dict of str to float or None
         Training/validation metrics to include in the card.
+    license : str or None
+        SPDX identifier or ``"other"`` for a custom license, emitted as the
+        ``license`` card-metadata field. For a custom license, set this to
+        ``"other"`` and provide ``license_name``/``license_link``.
+    license_name : str or None
+        Human-readable license name, required by HuggingFace when
+        ``license="other"``.
+    license_link : str or None
+        Link to the license text (a repo-relative filename such as ``"LICENSE"``
+        or a URL), used with ``license="other"``.
 
     Returns
     -------
@@ -67,7 +80,11 @@ def generate_model_card(
 
     architecture = _get_architecture(hparams)
     target_names = hparams.get("target_names", [])
+    # ``species`` may be stored as a scalar (Enformer checkpoints) or a list
+    # (DilatedCNN checkpoints); render it as a readable comma-joined string either way.
     species = hparams.get("species", "unknown")
+    if isinstance(species, (list, tuple)):
+        species = ", ".join(str(s) for s in species) or "unknown"
 
     all_tags = ["pytorch", "lightning", "genomics", "regrex"]
     if tags:
@@ -98,6 +115,9 @@ def generate_model_card(
         repo_id=repo_id,
         all_tags=all_tags,
         description=description,
+        license=license,
+        license_name=license_name,
+        license_link=license_link,
         architecture=architecture,
         species=species,
         target_names=target_names,
