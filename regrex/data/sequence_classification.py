@@ -34,7 +34,7 @@ from sklearn.model_selection import StratifiedKFold
 from torch.utils.data import DataLoader, Dataset
 
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import N_INDEX, seq_to_indices
+from regrex.utils.sequence_encoding import N_INDEX, seq_to_indices, validate_dna_sequence
 
 logger = setup_logger(__name__)
 
@@ -47,13 +47,23 @@ def encode_to_length(seq: str, input_length: int) -> np.ndarray:
     :func:`regrex.training.batch_utils.create_bin_mask_from_sequence`.
 
     Args:
-        seq: DNA string (``ACGTN``); case-insensitive.
+        seq: DNA string, ``A/C/G/T/N`` only (case-insensitive). Padding (``.``) and
+            other IUPAC codes are rejected: a ``.`` encodes to ``-1`` and would
+            silently mask out the sole bin of a short sequence.
         input_length: Target length ``L`` after crop/pad.
 
     Returns:
         ``int64`` array of shape ``(input_length,)`` with values in ``{0..4}``.
+
+    Raises:
+        ValueError: If ``seq`` contains characters other than ``A/C/G/T/N``.
     """
-    idx = seq_to_indices(seq.upper()).astype(np.int64)
+    seq = seq.upper()
+    if not validate_dna_sequence(seq, allow_n=True, allow_padding=False):
+        msg = f"Invalid DNA sequence (allowed A/C/G/T/N, case-insensitive): {seq[:50]!r}"
+        logger.error(msg)
+        raise ValueError(msg)
+    idx = seq_to_indices(seq).astype(np.int64)
     length = idx.shape[0]
     if length == input_length:
         return idx
@@ -271,6 +281,6 @@ class SequenceClassificationDataModule(L.LightningDataModule):
             drop_last=False,
         )
 
-    def test_dataloader(self) -> None:
+    def test_dataloader(self) -> DataLoader | None:
         """No dedicated test split — use out-of-fold validation across all folds."""
         return None

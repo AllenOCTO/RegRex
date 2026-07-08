@@ -9,22 +9,31 @@ from regrex.data.sequence_classification import (
     SequenceClassificationDataset,
     encode_to_length,
 )
-from regrex.utils.sequence_encoding import N_INDEX
+from regrex.utils.sequence_encoding import N_INDEX, NUC_TO_IDX
+
+A, C, G, T = (NUC_TO_IDX[b] for b in "ACGT")
 
 
 def test_encode_pads_with_n_centered():
     out = encode_to_length("ACGT", input_length=8)
-    assert out.tolist() == [N_INDEX, N_INDEX, 0, 1, 2, 3, N_INDEX, N_INDEX]
+    assert out.tolist() == [N_INDEX, N_INDEX, A, C, G, T, N_INDEX, N_INDEX]
 
 
 def test_encode_crops_centered():
     out = encode_to_length("AACGTT", input_length=2)
-    assert out.tolist() == [1, 2]  # center 2 of AACGTT -> CG
+    assert out.tolist() == [C, G]  # center 2 of AACGTT -> CG
 
 
 def test_encode_exact_length_unchanged():
     out = encode_to_length("ACGTACGT", input_length=8)
-    assert out.tolist() == [0, 1, 2, 3, 0, 1, 2, 3]
+    assert out.tolist() == [A, C, G, T, A, C, G, T]
+
+
+def test_encode_rejects_invalid_characters():
+    """Padding '.' and non-ACGTN characters raise (a '.' would encode to -1)."""
+    for bad in ("ACG.T", "ACGTX", "ACRYT"):
+        with pytest.raises(ValueError, match="Invalid DNA sequence"):
+            encode_to_length(bad, input_length=8)
 
 
 def test_dataset_item_shapes_and_onehot():
