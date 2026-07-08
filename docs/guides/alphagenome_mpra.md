@@ -209,30 +209,35 @@ hydraruns/mpra/2026-07-07/12-00-00/
 
 ## Expected result
 
-Target (published "AG MPRA"): **probing ≈ 0.864**, **fine-tuned ≈ 0.887** test Pearson.
-Reproducing these depends on two things this guide sets up:
+Published "AG MPRA" HepG2 targets: **probing ≈ 0.864**, **fine-tuned ≈ 0.887** Pearson. Using
+`config_finetune_alphagenome_mpra_seq` (this guide's full recipe) our RegRex runs reach
+**≈ 0.844 (probing)** and **≈ 0.863 (fine-tuned)** `val__corr__mean_value` — within ~0.02.
 
-- **The 281 bp construct** (CRE + promoter + barcode). Training on the bare 230 bp CRE loses
-  the promoter context the assay depends on.
-- **`pooling: flatten`** (keep the 3 positional bins). Global mean pooling collapses position
-  and caps performance — an early mean-pool + bare-CRE run scored only ~0.69 (probing) / ~0.84
-  (fine-tuned).
+What each ingredient contributed (HepG2, our runs):
 
-Compare via `val__corr__mean_value` on the test split. A remaining difference from the
-standalone run is reverse-complement augmentation (applied there during training, not here).
+| Setup | Probing | Fine-tuned |
+|---|---|---|
+| bare 230 bp CRE, mean-pool, single-stage, linear head | 0.69 | 0.84 |
+| + 281 bp construct + `pooling: flatten` | 0.79 | 0.83 |
+| + MLP head + two-stage + revcomp/shift aug + Adam (this config) | **0.84** | **0.86** |
+
+The remaining ~0.02 is expected: the PyTorch `gtca/alphagenome_pytorch` encoder is a port of
+the JAX AlphaGenome weights (not bit-identical), and `random_shift` here rolls the fixed
+construct rather than shifting within genomic flanks. Compare via `val__corr__mean_value`.
 
 ## Probing vs fine-tuning
 
-The `freeze_backbone` toggle selects the two regimes from the paper:
+The two regimes from the paper (full recipe = `config_finetune_alphagenome_mpra_seq`, which
+sets `two_stage.enabled=true` for fine-tuning). For a standalone probing run, disable two-stage
+and freeze the encoder:
 
 ```bash
-# Fine-tuned (default) — encoder + head trained end-to-end  ->  test Pearson ≈ 0.889
-uv run python regrex/mpra_train.py model=mpra_alphagenome ... \
-    model.freeze_backbone=false
+# Fine-tuned (two-stage: probe head, then unfreeze)  ->  ~0.86 (target 0.887)
+uv run python regrex/mpra_train.py --config-name config_finetune_alphagenome_mpra_seq ...
 
-# Probing — encoder frozen, linear head only  ->  test Pearson ≈ 0.864
-uv run python regrex/mpra_train.py model=mpra_alphagenome ... \
-    model.freeze_backbone=true
+# Probing — encoder frozen, head only  ->  ~0.84 (target 0.864)
+uv run python regrex/mpra_train.py --config-name config_finetune_alphagenome_mpra_seq ... \
+    two_stage.enabled=false model.freeze_backbone=true
 ```
 
 When `freeze_backbone=true`, `MPRABaseModel` sets `requires_grad=False` on all encoder
