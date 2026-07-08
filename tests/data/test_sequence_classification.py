@@ -194,3 +194,37 @@ def test_literal_none_label_kept_as_class(tmp_path):
     dm.setup()
     assert "None" in dm.train_dataset.celltype_names
     assert len(dm.train_dataset) + len(dm.val_dataset) == 4
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"input_length": 0}, "input_length"),
+        ({"n_splits": 1}, "n_splits"),
+        ({"batch_size": 0}, "batch_size"),
+    ],
+)
+def test_invalid_constructor_params_raise(tmp_path, kwargs, match):
+    path = tmp_path / "t.csv"
+    path.write_text("seq,label\nACGT,a\n")
+    base = {"table_path": path, "sequence_column": "seq", "label_column": "label", "input_length": 4, "num_workers": 0}
+    with pytest.raises(ValueError, match=match):
+        SequenceClassificationDataModule(**{**base, **kwargs})
+
+
+def test_whitespace_stripped_no_duplicate_classes(tmp_path):
+    """Whitespace-padded labels/sequences are stripped, so ' Weak' and 'Weak' merge."""
+    path = tmp_path / "ws.csv"
+    path.write_text("seq,label\n ACGT , Weak\nAACC,Weak\nGGGG, Strong \nTTGG,Strong\n")
+    dm = SequenceClassificationDataModule(
+        table_path=path,
+        sequence_column="seq",
+        label_column="label",
+        input_length=4,
+        n_splits=2,
+        num_workers=0,
+        drop_last=False,
+    )
+    dm.setup()
+    assert dm.train_dataset.celltype_names == ["Strong", "Weak"]  # not [' Strong', ' Weak', ...]
+    assert len(dm.train_dataset) + len(dm.val_dataset) == 4

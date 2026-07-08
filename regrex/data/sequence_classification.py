@@ -107,11 +107,16 @@ class SequenceClassificationDataset(Dataset):
         self.celltype_names = self.class_names
         self.num_classes = len(self.class_names)
         self.input_length = input_length
-        self.seqs = [torch.from_numpy(encode_to_length(s, input_length)) for s in sequences]
+        # All rows share input_length, so store one contiguous (N, L) tensor rather
+        # than a list of 1-D tensors: less per-item overhead, faster collation.
+        if sequences:
+            self.seqs = torch.stack([torch.from_numpy(encode_to_length(s, input_length)) for s in sequences])
+        else:
+            self.seqs = torch.empty((0, input_length), dtype=torch.long)
         self.labels = torch.as_tensor(np.asarray(labels), dtype=torch.long)
 
     def __len__(self) -> int:
-        return len(self.seqs)
+        return self.seqs.shape[0]
 
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
         target = torch.zeros(1, self.num_classes, dtype=torch.float32)
@@ -167,6 +172,22 @@ class SequenceClassificationDataModule(L.LightningDataModule):
                 training path. Accepted so ``cfg.mode = ${data.mode}`` resolves.
         """
         super().__init__()
+        if input_length <= 0:
+            msg = f"input_length must be positive, got {input_length}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if n_splits < 2:
+            msg = f"n_splits must be >= 2 for stratified K-fold, got {n_splits}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if batch_size <= 0:
+            msg = f"batch_size must be positive, got {batch_size}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if num_workers < 0:
+            msg = f"num_workers must be non-negative, got {num_workers}"
+            logger.error(msg)
+            raise ValueError(msg)
         self.save_hyperparameters()
         self.table_path = Path(table_path)
         self.sequence_column = sequence_column
@@ -207,7 +228,12 @@ class SequenceClassificationDataModule(L.LightningDataModule):
                 logger.error(msg)
                 raise ValueError(msg)
         df = df[[self.sequence_column, self.label_column]].copy()
-        blank = df[self.sequence_column].str.strip().eq("") | df[self.label_column].str.strip().eq("")
+        # Strip once up front so whitespace-padded values (" ACGT ", " Weak ") don't
+        # slip past the blank check and later fail validation or split into duplicate
+        # class names.
+        df[self.sequence_column] = df[self.sequence_column].str.strip()
+        df[self.label_column] = df[self.label_column].str.strip()
+        blank = df[self.sequence_column].eq("") | df[self.label_column].eq("")
         n_blank = int(blank.sum())
         if n_blank:
             logger.info("Dropping %d rows with blank sequence or label", n_blank)
@@ -269,6 +295,7 @@ class SequenceClassificationDataModule(L.LightningDataModule):
             num_workers=self.num_workers,
             pin_memory=self.pin_memory,
             drop_last=self.drop_last,
+            persistent_workers=self.num_workers > 0,
         )
 
     def val_dataloader(self) -> DataLoader:
@@ -279,6 +306,7 @@ class SequenceClassificationDataModule(L.LightningDataModule):
             num_workers=self.num_workers,
             pin_memory=self.pin_memory,
             drop_last=False,
+            persistent_workers=self.num_workers > 0,
         )
 
     def test_dataloader(self) -> DataLoader | None:
