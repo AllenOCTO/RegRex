@@ -434,6 +434,8 @@ class GenomicData(BaseSequenceData):
         ends: list[int] = []
         original_lengths: list[int] = []
         target_length = self._input_length
+        warned_padded = False
+        warned_cropped = False
 
         for i in range(len(df)):
             row = df.iloc[i]
@@ -468,6 +470,18 @@ class GenomicData(BaseSequenceData):
                 continue
 
             region_length = end - start
+            if region_length < target_length and not warned_padded:
+                logger.warning(
+                    f"One or more regions are shorter than input_length ({target_length} bp) and will be "
+                    f"extended with flanking genomic sequence (this warning is shown once per run)."
+                )
+                warned_padded = True
+            elif region_length > target_length and not warned_cropped:
+                logger.warning(
+                    f"One or more regions are longer than input_length ({target_length} bp) and will be "
+                    f"centre-cropped (this warning is shown once per run)."
+                )
+                warned_cropped = True
 
             try:
                 seq = _centre_and_fetch(genome, chrom, start, end, target_length)
