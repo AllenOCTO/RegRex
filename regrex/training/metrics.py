@@ -711,11 +711,16 @@ class _ClassificationMetric(torchmetrics.Metric):
         """Build the backing torchmetrics metric with ``average=None`` (subclass hook)."""
         raise NotImplementedError
 
-    def _build(self, num_classes: int) -> None:
+    def _build(self, num_classes: int, device: torch.device | None = None) -> None:
+        # When built lazily inside update() (num_classes inferred), Lightning has
+        # already moved the metric to its device, so add_state defaults created on
+        # CPU would mismatch. Allocate them on the batch device to stay consistent.
         self._num_classes = num_classes
         self._inner = self._make_inner(num_classes)
-        self.add_state("support", default=torch.zeros(num_classes), dist_reduce_fx="sum")
-        self.add_state("total", default=torch.tensor(0.0), dist_reduce_fx="sum")
+        if device is not None:
+            self._inner = self._inner.to(device)
+        self.add_state("support", default=torch.zeros(num_classes, device=device), dist_reduce_fx="sum")
+        self.add_state("total", default=torch.tensor(0.0, device=device), dist_reduce_fx="sum")
 
     @staticmethod
     def _squeeze(x: torch.Tensor) -> torch.Tensor:
@@ -748,7 +753,7 @@ class _ClassificationMetric(torchmetrics.Metric):
         target = self._squeeze(target)
         num_classes = preds.shape[-1]
         if self._inner is None:
-            self._build(num_classes)
+            self._build(num_classes, device=preds.device)
         elif num_classes != self._num_classes:
             msg = f"Expected {self._num_classes} classes, got {num_classes}"
             logger.error(msg)
