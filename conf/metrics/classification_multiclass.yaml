@@ -1,0 +1,19 @@
+# Metrics for multiclass classification heads (softmax; one true class per example,
+# e.g. enhancer Strength = 5 classes, Specificity = 3 classes).
+# Predictions are logits [B, 1, C]; targets are one-hot [B, 1, C].
+# Macro metrics are nanmean over classes that have both positives and negatives in
+# the batch/epoch (single-class -> NaN, mirroring the validated-enhancer AUROC).
+#
+# num_classes is inferred from the head width on the first batch. For multi-GPU (DDP)
+# training, set num_classes explicitly on each metric so states are allocated eagerly,
+# e.g. `- _target_: ...MulticlassAUROCMetric` with `num_classes: 5`.
+
+train_metrics:
+  - _target_: regrex.training.metrics.MulticlassAUROCMetric
+
+val_metrics:
+  - _target_: regrex.training.metrics.MulticlassAUROCMetric
+  - _target_: regrex.training.metrics.MulticlassAveragePrecisionMetric
+  - _target_: regrex.training.metrics.MulticlassF1Metric
+  - _target_: regrex.training.metrics.MulticlassMCCMetric
+  - _target_: regrex.training.metrics.MulticlassBalancedAccuracyMetric
