@@ -361,10 +361,8 @@ def adjust_sequence_to_length(
     return new_start, new_end, left_pad, right_pad, True
 
 
-def center_pad_or_crop(indices: np.ndarray, target_length: int) -> np.ndarray:
+def center_pad_or_crop(indices: np.ndarray, target_length: int, pad_value: int | None = None) -> np.ndarray:
     """Centre-pad or centre-crop an integer-encoded sequence to *target_length*.
-
-    When padding, uses :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`.
 
     Parameters
     ----------
@@ -372,6 +370,14 @@ def center_pad_or_crop(indices: np.ndarray, target_length: int) -> np.ndarray:
         1-D integer-encoded sequence (any NumPy integer dtype).
     target_length
         Desired output length.  Must be a positive integer.
+    pad_value
+        Integer used to fill padded positions when the sequence is shorter than
+        *target_length*.  Defaults to
+        :data:`~regrex.utils.sequence_encoding.PADDING_INDEX` (``-1``), which
+        :func:`~regrex.utils.sequence_encoding.indices_to_onehot` renders as
+        ``ONEHOT_PAD`` and downstream masking treats as padding.  Pass
+        :data:`~regrex.utils.sequence_encoding.N_INDEX` to fill with ``N`` instead
+        (e.g. so a single-bin GAP output is not masked away for short sequences).
 
     Returns
     -------
@@ -393,6 +399,9 @@ def center_pad_or_crop(indices: np.ndarray, target_length: int) -> np.ndarray:
 
     from regrex.utils.sequence_encoding import PADDING_INDEX
 
+    if pad_value is None:
+        pad_value = PADDING_INDEX
+
     seq_len = len(indices)
     indices = indices.astype(np.int64)
     if seq_len == target_length:
@@ -405,9 +414,9 @@ def center_pad_or_crop(indices: np.ndarray, target_length: int) -> np.ndarray:
     pad_right = pad_total - pad_left
     return np.concatenate(
         [
-            np.full(pad_left, PADDING_INDEX, dtype=np.int64),
+            np.full(pad_left, pad_value, dtype=np.int64),
             indices,
-            np.full(pad_right, PADDING_INDEX, dtype=np.int64),
+            np.full(pad_right, pad_value, dtype=np.int64),
         ]
     )
 
