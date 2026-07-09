@@ -34,7 +34,7 @@ class LabeledSequenceData(SequenceData):
     def __init__(
         self,
         sequences: str | list[str],
-        labels: np.ndarray | list[int],
+        labels: np.ndarray | list[int] | torch.Tensor,
         class_names: list[str],
         *,
         input_length: int,
