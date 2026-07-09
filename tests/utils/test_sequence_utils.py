@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import torch
 
-from regrex.utils.sequence_encoding import PADDING_INDEX
+from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
 from regrex.utils.sequence_utils import (
     calculate_output_bins,
     calculate_padding,
@@ -804,6 +804,12 @@ class TestCenterPadOrCrop:
         arr = np.array([0, 4, 2, 4], dtype=np.int8)
         result = center_pad_or_crop(arr, 4)
         assert list(result) == [0, 4, 2, 4]
+
+    def test_pad_value_n(self):
+        """pad_value=N_INDEX fills padding with N instead of PADDING_INDEX."""
+        arr = np.array([0, 1], dtype=np.int8)
+        result = center_pad_or_crop(arr, 6, pad_value=N_INDEX)
+        assert list(result) == [N_INDEX, N_INDEX, 0, 1, N_INDEX, N_INDEX]
 
     def test_2d_input_raises(self):
         arr = np.array([[0, 1], [2, 3]], dtype=np.int8)
