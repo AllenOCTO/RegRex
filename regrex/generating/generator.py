@@ -867,9 +867,17 @@ class LedidiGenerator:
 
         logger.info(f"Optimized sequence shape: {X_bar.shape}")
 
-        # Get final predictions (for all kept sequences)
+        # Get final predictions in batches to avoid OOM for large models/many sequences
+        inference_batch_size = self.ledidi_params.get("batch_size", 16)
         with torch.no_grad():
-            y_hat = oracle(X_bar).to(device)  # All kept sequences
+            y_hat = torch.cat(
+                [
+                    oracle(X_bar[i : i + inference_batch_size]).to(device)
+                    for i in range(0, X_bar.shape[0], inference_batch_size)
+                ],
+                dim=0,
+            )
+
         logger.info(f"Final predictions (best): {y_hat[0].squeeze().cpu().numpy()}")
         if y_hat.shape[0] > 1:
             logger.info(f"All {y_hat.shape[0]} final predictions:")
