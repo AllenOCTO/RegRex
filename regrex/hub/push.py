@@ -20,6 +20,10 @@ def push_to_hub(
     metrics: dict[str, float] | None = None,
     wandb_run_dir: str | Path | None = None,
     create_model_card: bool = True,
+    license: str | None = None,  # noqa: A002 — matches the HuggingFace card-metadata field name
+    license_name: str | None = None,
+    license_link: str | None = None,
+    license_file: str | Path | None = None,
 ) -> str:
     """Upload a Lightning checkpoint to HuggingFace Hub.
 
@@ -49,6 +53,19 @@ def push_to_hub(
         Only used if ``metrics`` is None.
     create_model_card : bool
         Whether to generate and upload a model card.
+    license : str or None
+        License identifier for the model card metadata (e.g. an SPDX id, or
+        ``"other"`` for a custom license). Forwarded to
+        :func:`~regrex.hub.model_card.generate_model_card`.
+    license_name : str or None
+        Human-readable license name, required by HuggingFace when
+        ``license="other"``.
+    license_link : str or None
+        Link to the license text. If not provided and ``license_file`` is given,
+        it defaults to the uploaded file's name (e.g. ``"LICENSE"``).
+    license_file : str or Path or None
+        Path to a license text file to upload to the repo (as its basename,
+        e.g. ``LICENSE``).
 
     Returns
     -------
@@ -88,6 +105,21 @@ def push_to_hub(
         repo_id=repo_id,
     )
 
+    # Upload the license file, if given, and link the card to it by default.
+    resolved_license_link = license_link
+    if license_file is not None:
+        license_file = Path(license_file)
+        if not license_file.exists():
+            raise FileNotFoundError(f"License file not found: {license_file}")
+        logger.info(f"Uploading license file: {license_file.name}")
+        api.upload_file(
+            path_or_fileobj=str(license_file),
+            path_in_repo=license_file.name,
+            repo_id=repo_id,
+        )
+        if resolved_license_link is None:
+            resolved_license_link = license_file.name
+
     # Generate and upload model card
     if create_model_card:
         # Auto-discover metrics from W&B if not explicitly provided
@@ -104,6 +136,9 @@ def push_to_hub(
             description=description,
             tags=tags,
             metrics=resolved_metrics,
+            license=license,
+            license_name=license_name,
+            license_link=resolved_license_link,
         )
         api.upload_file(
             path_or_fileobj=card_content.encode("utf-8"),

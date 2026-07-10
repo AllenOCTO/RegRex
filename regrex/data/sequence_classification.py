@@ -4,14 +4,17 @@ Loads a table (CSV/TSV) of DNA sequences paired with a categorical label column 
 serves integer-encoded sequences with one-hot targets for finetuning a GAP/scalar
 classifier (e.g. DilatedCNN) with ``CrossEntropyLoss`` and the classification metrics.
 
-Two conventions make this work with the existing training pipeline unchanged:
+Encoding is delegated to :class:`~regrex.data.labeled_sequence_data.LabeledSequenceData`
+(a :class:`~regrex.data.sequence_data.SequenceData` subclass), so the datamodule reuses
+the shared crop/pad/validate path. Two conventions keep it compatible with the existing
+training pipeline unchanged:
 
-* Sequences are center cropped/padded to the model ``input_length``; padding uses
-  ``N`` (index 4, one-hot ``[0, 0, 0, 0]``) rather than ``-1``. A GAP model has a
-  single output bin spanning the whole input, and
-  :func:`regrex.training.batch_utils.create_bin_mask_from_sequence` drops any bin
-  that is majority ``-1`` padding — so ``-1`` padding would silently discard every
-  short sequence. ``N`` padding keeps every sample valid.
+* Padding uses ``N`` (``pad_value=N_INDEX``, one-hot ``[0, 0, 0, 0]``) rather than
+  ``-1``. A GAP model has a single output bin spanning the whole input, and
+  :func:`regrex.training.batch_utils.create_bin_mask_from_sequence` drops any bin that
+  is majority ``-1`` padding — so ``-1`` padding would silently discard every short
+  sequence. ``N`` padding keeps every sample valid (at the cost of diluting the GAP for
+  short sequences — an interim behaviour until masked pooling lands).
 * Targets are shaped ``(1, C)`` (one bin, C classes) so ``process_single_batch``'s
   crop/mask path is a no-op and ``select_valid_bins`` yields ``(B, C)`` logits and
   one-hot targets — exactly what ``CrossEntropyLoss`` (class-probability targets)
@@ -33,95 +36,36 @@ import torch
 from sklearn.model_selection import StratifiedKFold
 from torch.utils.data import DataLoader, Dataset
 
+from regrex.data.labeled_sequence_data import LabeledSequenceData
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import N_INDEX, seq_to_indices, validate_dna_sequence
+from regrex.utils.sequence_encoding import N_INDEX
 
 logger = setup_logger(__name__)
 
 
-def encode_to_length(seq: str, input_length: int) -> np.ndarray:
-    """Integer-encode a DNA string and center crop/pad to ``input_length``.
-
-    Padding uses ``N`` (:data:`N_INDEX`, one-hot ``[0, 0, 0, 0]``) so a GAP model's
-    single output bin stays valid under
-    :func:`regrex.training.batch_utils.create_bin_mask_from_sequence`.
-
-    Args:
-        seq: DNA string, ``A/C/G/T/N`` only (case-insensitive). Padding (``.``) and
-            other IUPAC codes are rejected: a ``.`` encodes to ``-1`` and would
-            silently mask out the sole bin of a short sequence.
-        input_length: Target length ``L`` after crop/pad.
-
-    Returns:
-        ``int64`` array of shape ``(input_length,)`` with values in ``{0..4}``.
-
-    Raises:
-        ValueError: If ``seq`` contains characters other than ``A/C/G/T/N``.
-    """
-    seq = seq.upper()
-    if not validate_dna_sequence(seq, allow_n=True, allow_padding=False):
-        msg = f"Invalid DNA sequence (allowed A/C/G/T/N, case-insensitive): {seq[:50]!r}"
-        logger.error(msg)
-        raise ValueError(msg)
-    idx = seq_to_indices(seq).astype(np.int64)
-    length = idx.shape[0]
-    if length == input_length:
-        return idx
-    if length > input_length:
-        start = (length - input_length) // 2
-        return idx[start : start + input_length]
-    pad_total = input_length - length
-    left = pad_total // 2
-    right = pad_total - left
-    return np.concatenate([np.full(left, N_INDEX, dtype=np.int64), idx, np.full(right, N_INDEX, dtype=np.int64)])
-
-
 class SequenceClassificationDataset(Dataset):
-    """One split of (sequence, one-hot label) pairs.
+    """Thin adapter serving per-item ``{"seq", "target"}`` from a ``LabeledSequenceData``.
 
     ``__getitem__`` returns ``{"seq": LongTensor[input_length], "target": FloatTensor[1, C]}``.
-    Exposes ``celltype_names`` (the class names, ``C`` entries) — the name
-    ``train.py`` reads to size the finetuning head and label per-class logging.
+    Exposes ``celltype_names`` (the class names, ``C`` entries) — the name ``train.py``
+    reads to size the finetuning head and label per-class logging.
     """
 
-    def __init__(
-        self,
-        sequences: list[str],
-        labels: np.ndarray,
-        class_names: list[str],
-        input_length: int,
-    ) -> None:
-        """Initialize the dataset.
+    def __init__(self, data: LabeledSequenceData) -> None:
+        """Wrap a ``LabeledSequenceData``; one-hot targets are precomputed once."""
+        self._data = data
+        self._seqs = data.integer_encoded
+        self._targets = data.one_hot_targets()
 
-        Args:
-            sequences: DNA strings for this split.
-            labels: Integer class indices ``(N,)`` into ``class_names``.
-            class_names: Ordered class names; index ``i`` is class ``class_names[i]``.
-            input_length: Sequence length after crop/pad.
-        """
-        if len(sequences) != len(labels):
-            msg = f"sequences ({len(sequences)}) and labels ({len(labels)}) length mismatch"
-            logger.error(msg)
-            raise ValueError(msg)
-        self.class_names = list(class_names)
-        self.celltype_names = self.class_names
-        self.num_classes = len(self.class_names)
-        self.input_length = input_length
-        # All rows share input_length, so store one contiguous (N, L) tensor rather
-        # than a list of 1-D tensors: less per-item overhead, faster collation.
-        if sequences:
-            self.seqs = torch.stack([torch.from_numpy(encode_to_length(s, input_length)) for s in sequences])
-        else:
-            self.seqs = torch.empty((0, input_length), dtype=torch.long)
-        self.labels = torch.as_tensor(np.asarray(labels), dtype=torch.long)
+    @property
+    def celltype_names(self) -> list[str]:
+        return self._data.celltype_names
 
     def __len__(self) -> int:
-        return self.seqs.shape[0]
+        return len(self._data)
 
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
-        target = torch.zeros(1, self.num_classes, dtype=torch.float32)
-        target[0, self.labels[idx]] = 1.0
-        return {"seq": self.seqs[idx], "target": target}
+        return {"seq": self._seqs[idx], "target": self._targets[idx]}
 
 
 class SequenceClassificationDataModule(L.LightningDataModule):
@@ -271,12 +215,18 @@ class SequenceClassificationDataModule(L.LightningDataModule):
         skf = StratifiedKFold(n_splits=self.n_splits, shuffle=True, random_state=self.seed)
         train_idx, val_idx = list(skf.split(np.zeros(len(y)), y))[self.fold]
 
-        self.train_dataset = SequenceClassificationDataset(
-            [sequences[i] for i in train_idx], y[train_idx], class_names, self.input_length
-        )
-        self.val_dataset = SequenceClassificationDataset(
-            [sequences[i] for i in val_idx], y[val_idx], class_names, self.input_length
-        )
+        def build(indices: np.ndarray) -> SequenceClassificationDataset:
+            data = LabeledSequenceData(
+                sequences=[sequences[i] for i in indices],
+                labels=y[indices],
+                class_names=class_names,
+                input_length=self.input_length,
+                pad_value=N_INDEX,
+            )
+            return SequenceClassificationDataset(data)
+
+        self.train_dataset = build(train_idx)
+        self.val_dataset = build(val_idx)
         logger.info(
             "Fold %d/%d: %d train / %d val, %d classes: %s",
             self.fold,

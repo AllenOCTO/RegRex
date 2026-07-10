@@ -4,6 +4,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import pandas as pd
+import torch
 from omegaconf import DictConfig
 
 from regrex.data.base import BaseSequenceData
@@ -37,7 +38,9 @@ def run_seqlets(
     from regrex.utils.sequence_encoding import indices_to_onehot
 
     sequences = seq_data.integer_encoded
-    device = str(seq_data.device)
+    device = cfg.get("device", str(seq_data.device))
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
 
     seqlets_cfg = cfg.seqlets
     n = min(seqlets_cfg.get("n_sequences", len(sequences)), len(sequences))
