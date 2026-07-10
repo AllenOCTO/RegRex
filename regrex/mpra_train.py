@@ -62,7 +62,9 @@ def main(cfg: DictConfig) -> None:
     # ------------------------------------------------------------------
     logger.info("Initializing data module...")
     datamodule = hydra.utils.instantiate(cfg.data)
-    datamodule.setup(stage="train")
+    # stage=None builds every split, including test — the test phase below is gated on
+    # datamodule.test_dataset, so setup(stage="train") would silently skip test evaluation.
+    datamodule.setup()
 
     target_names = datamodule.train_dataset.target_names
     logger.info(
