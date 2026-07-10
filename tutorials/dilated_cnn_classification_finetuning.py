@@ -129,9 +129,10 @@ logger.info(f"Trainable params: {sum(p.numel() for p in trainable)}")
 loss_fn = nn.CrossEntropyLoss()  # accepts one-hot (class-probability) targets
 optimizer = torch.optim.Adam(trainable, lr=1e-4)
 
+train_loader = datamodule.train_dataloader()
 for epoch in range(EPOCHS):
     epoch_loss = 0.0
-    for batch in datamodule.train_dataloader():
+    for batch in train_loader:
         seq = batch["seq"].to(DEVICE)
         target = batch["target"].squeeze(1).to(DEVICE)  # [B, C] one-hot
         logits = adapter(seq).squeeze(1)  # [B, C]
@@ -141,7 +142,7 @@ for epoch in range(EPOCHS):
         optimizer.step()
         epoch_loss += loss.item()
     if epoch % 10 == 0 or epoch == EPOCHS - 1:
-        logger.info(f"epoch {epoch:3d}  train_loss={epoch_loss / len(datamodule.train_dataloader()):.4f}")
+        logger.info(f"epoch {epoch:3d}  train_loss={epoch_loss / len(train_loader):.4f}")
 
 # %% [markdown]
 # ## Evaluate — classification metrics on the held-out fold
