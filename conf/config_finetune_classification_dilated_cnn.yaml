@@ -31,7 +31,11 @@ matmul_precision:
   precision: medium
 
 mode: ${data.mode}
-name: finetune_classification_dilated_cnn_${data.label_column}
+# Output dir is hydraruns/${name}; auto-resume picks up <output_dir>/checkpoints/last.ckpt
+# so a preempted job resumes cleanly. IMPORTANT: keep `name` unique per run — include
+# data.fold (and label_column) so separate folds/labels don't share a checkpoint dir and
+# silently resume from (or crash on) each other's weights.
+name: finetune_${finetuning.pretrained_model.name}_${data.label_column}_fold${data.fold}
 
 finetuning:
   pretrained_model:
@@ -53,3 +57,7 @@ hydra:
     chdir: false
   run:
     dir: hydraruns/${name}
+
+# overwrite the default logger configuration with the project name for wandb to group the runs into logical splits
+logger:
+  project: finetune_classification
