@@ -1,0 +1,5 @@
+# Disables experiment logging.
+#
+# Select with `logger=none`. This contributes no `_target_`, so mpra_train.py /
+# train.py skip logger setup. Use this instead of `logger=null`, which Hydra 1.3
+# rejects at override-parse time ("Config group override must be a string or a list").
