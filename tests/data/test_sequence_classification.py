@@ -188,6 +188,24 @@ def test_invalid_constructor_params_raise(tmp_path, kwargs, match):
         SequenceClassificationDataModule(**{**base, **kwargs})
 
 
+def test_sequence_internal_whitespace_removed(tmp_path):
+    """Sequences with embedded newlines/spaces (wrapped/copy-pasted cells) are cleaned, not rejected."""
+    path = tmp_path / "wrapped.csv"
+    # First cell is a quoted, line-wrapped sequence; second has an internal space.
+    path.write_text('seq,label\n"ACGT\nACGT",a\nAC GT,a\nTTTTTTTT,b\nGGGGGGGG,b\n')
+    dm = SequenceClassificationDataModule(
+        table_path=path,
+        sequence_column="seq",
+        label_column="label",
+        input_length=8,
+        n_splits=2,
+        num_workers=0,
+        drop_last=False,
+    )
+    dm.setup()  # would raise "Invalid DNA sequence" before the fix
+    assert len(dm.train_dataset) + len(dm.val_dataset) == 4
+
+
 def test_whitespace_stripped_no_duplicate_classes(tmp_path):
     """Whitespace-padded labels/sequences are stripped, so ' Weak' and 'Weak' merge."""
     path = tmp_path / "ws.csv"

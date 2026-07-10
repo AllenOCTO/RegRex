@@ -174,8 +174,14 @@ class SequenceClassificationDataModule(L.LightningDataModule):
         df = df[[self.sequence_column, self.label_column]].copy()
         # Strip once up front so whitespace-padded values (" ACGT ", " Weak ") don't
         # slip past the blank check and later fail validation or split into duplicate
-        # class names.
-        df[self.sequence_column] = df[self.sequence_column].str.strip()
+        # class names. Sequences drop *all* whitespace (internal newlines/spaces from
+        # wrapped or copy-pasted cells are not biological); labels only trim edges so a
+        # legitimate internal space (e.g. "No activity") is preserved.
+        raw_seq = df[self.sequence_column]
+        df[self.sequence_column] = raw_seq.str.replace(r"\s+", "", regex=True)
+        n_internal_ws = int((df[self.sequence_column] != raw_seq.str.strip()).sum())
+        if n_internal_ws:
+            logger.warning("Removed internal whitespace (e.g. newlines) from %d sequence(s)", n_internal_ws)
         df[self.label_column] = df[self.label_column].str.strip()
         blank = df[self.sequence_column].eq("") | df[self.label_column].eq("")
         n_blank = int(blank.sum())
