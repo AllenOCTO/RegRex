@@ -2,17 +2,17 @@
 Main training script for MPRA activity prediction.
 
 Uses PyTorch Lightning and Hydra.  Data is loaded from a CSV file via
-:class:`~enhancerdesigner.mpra.lightning_datamodule.MPRADataModule`; the model
+:class:`~regrex.mpra.lightning_datamodule.MPRADataModule`; the model
 is assembled inside
-:class:`~enhancerdesigner.mpra.lightning_mpra.MPRALightningModule` using a
+:class:`~regrex.mpra.lightning_mpra.MPRALightningModule` using a
 pretrained sequence feature extractor.
 
 Default config: ``conf/config_mpra_train.yaml``
 
 Usage::
 
-    uv run python enhancerdesigner/mpra_train.py
-    uv run python enhancerdesigner/mpra_train.py \\
+    uv run python regrex/mpra_train.py
+    uv run python regrex/mpra_train.py \\
         data.csv_path=/path/to/mpra.csv \\
         learning_rate=5e-4
 """
@@ -22,8 +22,8 @@ import lightning as L
 import torch
 from omegaconf import DictConfig, OmegaConf
 
-from enhancerdesigner.mpra.lightning_mpra import MPRALightningModule
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.mpra.lightning_mpra import MPRALightningModule
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -97,9 +97,13 @@ def main(cfg: DictConfig) -> None:
     # Logger
     # ------------------------------------------------------------------
     lightning_logger = None
-    if cfg.get("logger"):
+    # Only build a logger when an instantiable config is present. Selecting
+    # `logger=none` (empty group option) leaves only the inline `logger.name`
+    # override — no ``_target_`` — which means "disable logging".
+    logger_cfg = cfg.get("logger")
+    if logger_cfg is not None and logger_cfg.get("_target_"):
         logger.info("Setting up experiment logger...")
-        lightning_logger = hydra.utils.instantiate(cfg.logger)
+        lightning_logger = hydra.utils.instantiate(logger_cfg)
         if lightning_logger:
             lightning_logger.log_hyperparams(OmegaConf.to_container(cfg, resolve=True))
 
@@ -137,9 +141,7 @@ def main(cfg: DictConfig) -> None:
             callbacks=_build_callbacks(cfg, ckpt_subdir="stage2"),
             logger=lightning_logger,
         )
-        logger.info(
-            f"Stage 2 (unfrozen encoder): max_epochs={second_stage_epochs}, lr={model.learning_rate}"
-        )
+        logger.info(f"Stage 2 (unfrozen encoder): max_epochs={second_stage_epochs}, lr={model.learning_rate}")
         trainer.fit(model=model, datamodule=datamodule)
 
     # ------------------------------------------------------------------

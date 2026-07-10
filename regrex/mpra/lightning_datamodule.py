@@ -7,7 +7,7 @@ padded mini-batches.
 
 Variable-length sequences are padded to the longest sequence in each batch
 using the project padding value of ``-1`` (``PADDING_INDEX``), which
-:func:`~enhancerdesigner.utils.sequence_encoding.indices_to_onehot` maps to
+:func:`~regrex.utils.sequence_encoding.indices_to_onehot` maps to
 ``ONEHOT_PAD = [0.25, 0.25, 0.25, 0.25]``.
 """
 
@@ -19,9 +19,9 @@ import pandas as pd
 import torch
 from torch.utils.data import DataLoader
 
-from enhancerdesigner.mpra.mpra_dataset import MPRADataset
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX
+from regrex.mpra.mpra_dataset import MPRADataset
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import PADDING_INDEX
 
 logger = setup_logger(__name__)
 
@@ -164,7 +164,12 @@ class MPRADataModule(L.LightningDataModule):
         stage:
             ``"train"``, ``"test"``, or ``None`` (both).
         """
-        df = pd.read_csv(self.csv_path, sep=self.sep, low_memory=False)
+        # Decode escape sequences so a literal ``"\t"`` passed on the command line
+        # (e.g. ``data.sep="\t"``) becomes a real tab. Otherwise pandas sees a 2-char
+        # separator, treats it as a regex, falls back to the python engine, and errors
+        # because low_memory isn't supported there.
+        sep = self.sep.encode().decode("unicode_escape") if self.sep else self.sep
+        df = pd.read_csv(self.csv_path, sep=sep, low_memory=False)
 
         # Determine target columns
         exclude = {self.sequence_col}

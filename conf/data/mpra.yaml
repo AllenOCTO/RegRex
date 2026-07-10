@@ -1,4 +1,4 @@
-_target_: enhancerdesigner.mpra.lightning_datamodule.MPRADataModule
+_target_: regrex.mpra.lightning_datamodule.MPRADataModule
 
 # Path to CSV/TSV file with a sequence column and activity columns.
 # Required — override on the command line or in an experiment config.

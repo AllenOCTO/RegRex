@@ -1,4 +1,4 @@
-_target_: enhancerdesigner.mpra.lightning_datamodule.MPRADataModule
+_target_: regrex.mpra.lightning_datamodule.MPRADataModule
 
 csv_path: data/mpra/gosai_2024/41586_2024_8070_MOESM4_ESM.txt
 sep: "\t"

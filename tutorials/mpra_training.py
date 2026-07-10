@@ -34,11 +34,11 @@ import pandas as pd
 import torch
 from scipy.stats import pearsonr
 
-from enhancerdesigner.mpra import MPRADataModule, MPRABaseModel, MPRALightningModule
-from enhancerdesigner.mpra.lightning_datamodule import collate_mpra
-from enhancerdesigner.mpra.mpra_dataset import MPRADataset
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import seq_to_indices, indices_to_onehot
+from regrex.mpra import MPRADataModule, MPRABaseModel, MPRALightningModule
+from regrex.mpra.lightning_datamodule import collate_mpra
+from regrex.mpra.mpra_dataset import MPRADataset
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import seq_to_indices, indices_to_onehot
 
 logger = setup_logger("mpra_training_tutorial")
 
@@ -82,7 +82,7 @@ plt.show()
 # The Gosai 2024 dataset and Enformer backbone are the defaults.
 #
 # ```bash
-# uv run python enhancerdesigner/mpra_train.py \
+# uv run python regrex/mpra_train.py \
 #     data.csv_path=data/mpra/gosai_2024/41586_2024_8070_MOESM4_ESM.txt \
 #     trainer.max_epochs=10
 # ```
@@ -90,7 +90,7 @@ plt.show()
 # To use Borzoi as the backbone instead:
 #
 # ```bash
-# uv run python enhancerdesigner/mpra_train.py \
+# uv run python regrex/mpra_train.py \
 #     model.feature_extractor_name=borzoi \
 #     trainer.max_epochs=10
 # ```
@@ -98,7 +98,7 @@ plt.show()
 # To disable W&B logging during experimentation:
 #
 # ```bash
-# uv run python enhancerdesigner/mpra_train.py logger=null
+# uv run python regrex/mpra_train.py logger=null
 # ```
 #
 # Checkpoints are saved to `hydraruns/mpra/<date>/<time>/checkpoints/`.
@@ -111,7 +111,7 @@ plt.show()
 if CHECKPOINT_PATH is None:
     raise RuntimeError(
         "Set CHECKPOINT_PATH to a trained .ckpt file before running inference. "
-        "Train with: uv run python enhancerdesigner/mpra_train.py"
+        "Train with: uv run python regrex/mpra_train.py"
     )
 
 module = MPRALightningModule.load_from_checkpoint(CHECKPOINT_PATH, map_location=DEVICE, weights_only=False)

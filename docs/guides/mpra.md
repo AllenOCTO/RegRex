@@ -2,13 +2,13 @@
 
 !!! tip "TL;DR"
     ```bash
-    uv run python enhancerdesigner/mpra_train.py \
+    uv run python regrex/mpra_train.py \
         data.csv_path=/path/to/mpra.csv
     ```
 
 ## How it works
 
-`enhancerdesigner/mpra_train.py` trains a sequence-to-activity model on MPRA
+`regrex/mpra_train.py` trains a sequence-to-activity model on MPRA
 (Massively Parallel Reporter Assay) data:
 
 1. Loads sequences and activity measurements from a CSV / TSV file
@@ -49,7 +49,7 @@ The default config points at the Gosai *et al.* 2024 MPRA dataset
 ~798k enhancer sequences (~200 bp) tested across three cell lines:
 
 ```bash
-uv run python enhancerdesigner/mpra_train.py
+uv run python regrex/mpra_train.py
 ```
 
 This uses:
@@ -63,7 +63,7 @@ This uses:
 Point at any CSV/TSV that follows the format above:
 
 ```bash
-uv run python enhancerdesigner/mpra_train.py \
+uv run python regrex/mpra_train.py \
     data.csv_path=/path/to/my_mpra.csv \
     "data.target_cols=[K562,GM12878]"
 ```
@@ -71,7 +71,7 @@ uv run python enhancerdesigner/mpra_train.py \
 For a TSV with a pre-defined split column:
 
 ```bash
-uv run python enhancerdesigner/mpra_train.py \
+uv run python regrex/mpra_train.py \
     data.csv_path=/path/to/my_mpra.tsv \
     data.sep="\t" \
     data.split_col=split \
@@ -137,12 +137,12 @@ hydraruns/mpra/2026-03-27/04-50-00/
 To disable W&B logging:
 
 ```bash
-uv run python enhancerdesigner/mpra_train.py logger=null
+uv run python regrex/mpra_train.py logger=none
 ```
 
 ## Resume from checkpoint
 
 ```bash
-uv run python enhancerdesigner/mpra_train.py \
+uv run python regrex/mpra_train.py \
     resume_from_checkpoint=/path/to/checkpoint.ckpt
 ```

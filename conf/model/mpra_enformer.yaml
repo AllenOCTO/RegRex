@@ -2,13 +2,16 @@
 # The pretrained Enformer weights are loaded from HuggingFace.
 #
 # target_names is injected at runtime from the data module.
-_target_: enhancerdesigner.mpra.mpra_model.create_mpra_model
+_target_: regrex.mpra.mpra_model.create_mpra_model
 
-feature_extractor_name: enformer   # "enformer" | "borzoi"
+feature_extractor_name: enformer   # "enformer" | "borzoi" | "alphagenome"
 
 # Input length in base pairs.  Gosai 2024 sequences are ~200 bp.
 # Enformer's conv tower uses AdaptiveAvgPool1d so any length is accepted.
 input_length: 200
+
+# false -> full fine-tuning (backbone + head); true -> probing (train head only).
+freeze_backbone: false
 
 # target_names: injected at runtime from the data module
 target_names: null

@@ -10,8 +10,8 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from enhancerdesigner.utils.logger import setup_logger
-from enhancerdesigner.utils.sequence_encoding import seq_to_indices
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import seq_to_indices
 
 logger = setup_logger(__name__)
 
@@ -27,7 +27,7 @@ class MPRADataset(Dataset):
       per sample; batches are padded by :func:`collate_mpra`).
     * ``target`` has shape ``(1, num_outputs)`` and dtype ``torch.float32``,
       matching the ``(B, 1, num_outputs)`` convention used by
-      :class:`~enhancerdesigner.mpra.mpra_model.MPRABaseModel`.
+      :class:`~regrex.mpra.mpra_model.MPRABaseModel`.
 
     Parameters
     ----------

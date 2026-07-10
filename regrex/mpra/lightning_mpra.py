@@ -1,7 +1,7 @@
 """
 Lightning module for MPRA activity prediction training.
 
-Wraps :class:`~enhancerdesigner.mpra.mpra_model.MPRABaseModel` and handles the
+Wraps :class:`~regrex.mpra.mpra_model.MPRABaseModel` and handles the
 training / validation loop, per-track Pearson-correlation logging, and
 optimizer / LR-scheduler configuration via Hydra configs.
 
@@ -17,8 +17,8 @@ import lightning as L
 import torch
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
-from enhancerdesigner.mpra.mpra_model import MPRABaseModel
-from enhancerdesigner.utils.logger import setup_logger
+from regrex.mpra.mpra_model import MPRABaseModel
+from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -40,11 +40,11 @@ class MPRALightningModule(L.LightningModule):
     """
     Lightning module for MPRA activity prediction.
 
-    The underlying :class:`~enhancerdesigner.mpra.mpra_model.MPRABaseModel`
+    The underlying :class:`~regrex.mpra.mpra_model.MPRABaseModel`
     is built via Hydra's ``instantiate`` on the ``model_config`` dict, which
     must contain a ``_target_`` key pointing to a factory function that
     accepts a ``target_names`` keyword argument (e.g.
-    :func:`~enhancerdesigner.mpra.mpra_model.create_mpra_model`).
+    :func:`~regrex.mpra.mpra_model.create_mpra_model`).
 
     Metrics logged per epoch
     ------------------------
@@ -194,9 +194,12 @@ class MPRALightningModule(L.LightningModule):
         ``ReduceLROnPlateau`` schedulers are automatically configured to
         monitor ``val__loss``.
         """
+        # Only optimize trainable params so a frozen backbone (freeze_backbone=True,
+        # i.e. probing) doesn't carry dead optimizer state. No-op when nothing is frozen.
+        trainable_params = [p for p in self.parameters() if p.requires_grad]
         optimizer = hydra.utils.instantiate(
             self.optimizer_config,
-            params=self.parameters(),
+            params=trainable_params,
             lr=self.learning_rate,
         )
         # `scheduler=none` (empty group option, no _target_) means no LR schedule.

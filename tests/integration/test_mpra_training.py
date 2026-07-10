@@ -25,7 +25,7 @@ from torch.utils.data import DataLoader, Dataset, TensorDataset
 matplotlib.use("Agg")  # non-interactive backend, safe in test environments
 import matplotlib.pyplot as plt
 
-from enhancerdesigner.mpra.mpra_model import MPRABaseModel
+from regrex.mpra.mpra_model import MPRABaseModel
 
 # ---------------------------------------------------------------------------
 # Simulated-data constants
@@ -411,7 +411,7 @@ class TestMPRAWithRealEnformerExtractor:
     @pytest.fixture(scope="class")
     def extractor(self):
         """Load the real Enformer feature extractor once per class."""
-        from enhancerdesigner.mpra.feature_extractors import get_feature_extractor
+        from regrex.mpra.feature_extractors import get_feature_extractor
 
         return get_feature_extractor("enformer")
 
@@ -474,7 +474,7 @@ class TestMPRAWithRealBorzoiExtractor:
     @pytest.fixture(scope="class")
     def extractor(self):
         """Load the real Borzoi feature extractor once per class."""
-        from enhancerdesigner.mpra.feature_extractors import get_feature_extractor
+        from regrex.mpra.feature_extractors import get_feature_extractor
 
         return get_feature_extractor("borzoi")
 
