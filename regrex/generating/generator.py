@@ -245,6 +245,12 @@ def ledidi_with_callback(
         X_bar = X_bar[:, 0]  # type: ignore[call-overload]
         designers = [d[0] for d in designers]
         histories = None if not return_history else [h[0] for h in histories]
+    else:
+        # Flatten (n_repeats, n_samples, ...) → (n_repeats * n_samples, ...) so downstream code
+        # always receives a 3D tensor (ny, n_samples_total, 4, L) regardless of n_repeats.
+        X_bar_t: torch.Tensor = X_bar  # type: ignore[assignment]
+        ny_, nr, ns, nc, nL = X_bar_t.shape
+        X_bar = X_bar_t.reshape(ny_, nr * ns, nc, nL)  # type: ignore[assignment]
 
     if len(y_bar) == 1:
         X_bar = X_bar[0]

@@ -1659,6 +1659,30 @@ class TestLedidiWithCallbackFunction:
         with pytest.raises(ValueError, match="n_samples"):
             ledidi_with_callback(Mock(), torch.zeros(1, 4, 10), torch.tensor([[1.0]]), n_samples=-5)
 
+    @patch("regrex.generating.generator.LedidiWithCallback")
+    def test_n_repeats_greater_than_one_returns_3d(self, MockLedidi):
+        """Regression: n_repeats > 1 must not produce a 4D output tensor.
+
+        Previously, the repeat dimension was not flattened, so the returned
+        tensor had shape (n_repeats, n_samples, 4, L) instead of
+        (n_repeats * n_samples, 4, L), crashing DesignOracle.forward().
+        """
+        L = 10
+        n_repeats = 3
+        per_run_shape = (1, 4, L)  # batch_size=1 per fit_transform call
+
+        mock_designer = Mock()
+        mock_designer.fit_transform.return_value = torch.ones(per_run_shape)
+        mock_designer.to.return_value = mock_designer  # .to(device) must return self
+        MockLedidi.return_value = mock_designer
+
+        X = torch.zeros(1, 4, L)
+        y_bar = torch.tensor([[1.0]])
+        result = ledidi_with_callback(Mock(), X, y_bar, n_repeats=n_repeats, device="cpu")
+
+        assert result.dim() == 3, f"Expected 3D tensor, got {result.dim()}D with shape {result.shape}"
+        assert result.shape == (n_repeats * per_run_shape[0], 4, L)
+
 
 class TestSaveSequences:
     """Test _save_sequences output file contents."""
