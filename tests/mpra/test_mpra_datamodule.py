@@ -372,21 +372,20 @@ class TestMPRADatasetAugmentation:
 
     def test_reverse_complement_deterministic(self):
         # AACG = [0,0,1,2]; complement [3,3,2,1]; reverse -> [1,2,3,3] = CGTT.
-        ds = MPRADataset(["AACG"], np.array([[1.0]], dtype=np.float32), ["y"],
-                         reverse_complement=True, augment_p=1.0)
+        ds = MPRADataset(["AACG"], np.array([[1.0]], dtype=np.float32), ["y"], reverse_complement=True, augment_p=1.0)
         seq, _ = ds[0]
         assert seq.tolist() == [1, 2, 3, 3]
 
     def test_reverse_complement_preserves_N_and_shape(self):
         # ANGT = [0,4,2,3]; complement [3,4,1,0] (N unchanged); reverse -> [0,1,4,3].
-        ds = MPRADataset(["ANGT"], np.array([[1.0]], dtype=np.float32), ["y"],
-                         reverse_complement=True, augment_p=1.0)
+        ds = MPRADataset(["ANGT"], np.array([[1.0]], dtype=np.float32), ["y"], reverse_complement=True, augment_p=1.0)
         seq, _ = ds[0]
         assert seq.tolist() == [0, 1, 4, 3]
 
     def test_random_shift_is_a_rotation(self):
-        ds = MPRADataset(["ACGTACGT"], np.array([[1.0]], dtype=np.float32), ["y"],
-                         random_shift=True, max_shift=3, augment_p=1.0)
+        ds = MPRADataset(
+            ["ACGTACGT"], np.array([[1.0]], dtype=np.float32), ["y"], random_shift=True, max_shift=3, augment_p=1.0
+        )
         orig = [0, 1, 2, 3, 0, 1, 2, 3]
         seq, _ = ds[0]
         assert len(seq) == len(orig)
@@ -403,8 +402,7 @@ class TestMPRADatasetAugmentation:
             + [{"sequence": "GCGC", "brain": 3.0, "split": "test"}] * 4
         )
         path = _make_csv(tmp_path, rows)
-        dm = MPRADataModule(path, split_col="split", target_cols=["brain"],
-                            reverse_complement=True, random_shift=True)
+        dm = MPRADataModule(path, split_col="split", target_cols=["brain"], reverse_complement=True, random_shift=True)
         dm.setup()
         assert dm.train_dataset.reverse_complement and dm.train_dataset.random_shift
         assert not dm.val_dataset.reverse_complement and not dm.val_dataset.random_shift

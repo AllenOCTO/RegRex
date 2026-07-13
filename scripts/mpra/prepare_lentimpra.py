@@ -24,7 +24,7 @@ RAW_URL = "https://raw.githubusercontent.com/autosome-ru/human_legnet/main/datas
 # lentiMPRA reporter construct appended to each CRE (matches the assay). The 230 bp CRE
 # plus these two segments gives the 281 bp sequence the encoder actually scores.
 PROMOTER_SEQ = "TCCATTATATACCCTCTAGTGTCGGTTCACGCAATG"  # 36 bp minimal promoter
-BARCODE_SEQ = "AGAGACTGAGGCCAC"                        # 15 bp barcode
+BARCODE_SEQ = "AGAGACTGAGGCCAC"  # 15 bp barcode
 
 TEST_FOLD = 10
 VAL_FOLD = 1

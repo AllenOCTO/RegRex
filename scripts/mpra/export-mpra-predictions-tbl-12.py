@@ -15,11 +15,10 @@ from tqdm import tqdm
 # allow importing from scripts/eval.py
 sys.path.insert(0, str(Path(__file__).parent))
 
-from eval import INPUT_LENGTH, NUM_OUTPUTS, TARGET_NAMES  # noqa: E402
-
 from enhancerdesigner.mpra.feature_extractors import get_feature_extractor
 from enhancerdesigner.mpra.mpra_model import MPRABaseModel
 from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
+from eval import INPUT_LENGTH, NUM_OUTPUTS, TARGET_NAMES  # noqa: E402
 
 DATA_FILE = Path(__file__).parent / "41586_2024_8070_MOESM14_ESM.txt"
 OUTPUT_FILE = Path(__file__).parent / "mpra_predictions.parquet"

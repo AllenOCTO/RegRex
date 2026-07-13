@@ -1,5 +1,4 @@
 import torch
-
 from enhancerdesigner.mpra.feature_extractors import get_feature_extractor
 from enhancerdesigner.mpra.mpra_model import MPRABaseModel
 from enhancerdesigner.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
