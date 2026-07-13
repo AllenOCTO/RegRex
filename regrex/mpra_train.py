@@ -151,7 +151,15 @@ def main(cfg: DictConfig) -> None:
     # ------------------------------------------------------------------
     if datamodule.test_dataset is not None:
         logger.info("Running test with best checkpoint...")
-        trainer.test(model=model, datamodule=datamodule, ckpt_path="best")
+        # Load best weights explicitly (weights_only=False) rather than via
+        # trainer.test(ckpt_path="best"): the checkpoint carries OmegaConf configs in its
+        # hyperparameters, which Lightning's restore path (torch>=2.6 weights_only=True)
+        # refuses to unpickle. Mirrors the Stage-2 reload above.
+        best_ckpt = trainer.checkpoint_callback.best_model_path if trainer.checkpoint_callback else ""
+        if best_ckpt:
+            state = torch.load(best_ckpt, map_location="cpu", weights_only=False)["state_dict"]
+            model.load_state_dict(state)
+        trainer.test(model=model, datamodule=datamodule)
 
     logger.info("Training complete!")
     if trainer.checkpoint_callback:
