@@ -1,0 +1,10 @@
+# Poisson-multinomial loss WITH the cross-cell-type specificity term enabled.
+# Adds a signal-weighted per-bin cross-entropy over the cell-type axis on top of
+# the Borzoi core, supervising how signal is split across cell types.
+_target_: regrex.losses.PoissonMultinomial
+# Borzoi magnitude-term weight (unchanged from parity config).
+total_weight: 0.2
+# Weight of the cell-type multinomial term. HYPERPARAMETER TO SWEEP: the right
+# value depends on the relative scale of the position vs cell-type cross-entropies
+# on the actual data. 1.0 is a starting point, not a tuned default.
+celltype_weight: 1.0
