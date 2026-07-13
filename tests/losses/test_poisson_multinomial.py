@@ -185,6 +185,10 @@ class TestGuards:
         with pytest.raises(ValueError, match="weight_range"):
             PoissonMultinomial(weight_range=0.5)
 
+    def test_negative_celltype_weight_raises(self):
+        with pytest.raises(ValueError, match="celltype_weight"):
+            PoissonMultinomial(celltype_weight=-1.0)
+
     def test_gradients_flow(self, signal):
         y_pred, y_true = signal
         y_pred = y_pred.clone().requires_grad_(True)

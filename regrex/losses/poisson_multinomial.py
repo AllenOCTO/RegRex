@@ -19,6 +19,8 @@ With ``celltype_weight == 0`` (default) the loss reduces bit-for-bit to the
 baskerville reference on an unpadded window.
 """
 
+import math
+
 import torch
 import torch.nn as nn
 
@@ -94,9 +96,13 @@ class PoissonMultinomial(nn.Module):
     ):
         super().__init__()
         if weight_range < 1:
-            raise ValueError(f"weight_range must be >= 1, got {weight_range}")
+            msg = f"weight_range must be >= 1, got {weight_range}"
+            logger.error(msg)
+            raise ValueError(msg)
         if celltype_weight < 0:
-            raise ValueError(f"celltype_weight must be non-negative, got {celltype_weight}")
+            msg = f"celltype_weight must be non-negative, got {celltype_weight}"
+            logger.error(msg)
+            raise ValueError(msg)
         self.total_weight = total_weight
         self.celltype_weight = celltype_weight
         self.epsilon = epsilon
@@ -113,7 +119,7 @@ class PoissonMultinomial(nn.Module):
             return torch.ones((1, seq_len, 1), device=device, dtype=dtype)
         pos_start = -(seq_len / 2 - 0.5)
         positions = torch.arange(pos_start, seq_len / 2 + 0.5, device=device, dtype=dtype)
-        sigma = -pos_start / (torch.log(torch.tensor(self.weight_range, dtype=dtype)) ** (1.0 / self.weight_exp))
+        sigma = -pos_start / (math.log(self.weight_range) ** (1.0 / self.weight_exp))
         weights = torch.exp(-((positions / sigma) ** self.weight_exp))
         weights = weights / weights.max()
         return weights.view(1, seq_len, 1)
