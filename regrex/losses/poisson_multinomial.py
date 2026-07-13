@@ -122,8 +122,9 @@ class PoissonMultinomial(nn.Module):
         if y_pred.dim() != 3:
             msg = (
                 f"PoissonMultinomial expects 3-D (B, bins, C) input, got {tuple(y_pred.shape)}. "
-                "This loss needs per-window position structure; pass the unflattened "
-                "(B, bins, C) tensors with mask= (do not flatten batch and positions)."
+                "This loss needs per-window position structure: pass the unflattened "
+                "(B, bins, C) predictions and targets (plus an optional (B, bins, C) "
+                "validity mask via mask=), not flattened [N_valid, C] tensors."
             )
             logger.error(msg)
             raise ValueError(msg)
@@ -151,7 +152,15 @@ class PoissonMultinomial(nn.Module):
         s_pred = yp_w.sum(dim=-2)  # (B, C)
         denom = w.sum(dim=-2)  # (B, 1); valid-weight per window, replaces fixed seq_len
 
-        poisson_term = (s_pred - s_true * torch.log(s_pred + self.epsilon)) / denom  # (B, C)
+        # A fully-masked window (denom == 0, and s_pred == 0) must contribute exactly
+        # zero, not NaN/Inf. Replace its denominators with 1 so the (all-zero)
+        # numerators divide cleanly, then exclude it from the final reduction. Windows
+        # with >= 1 valid bin are untouched, so parity is preserved.
+        window_valid = denom > 0  # (B, 1)
+        denom_safe = torch.where(window_valid, denom, torch.ones_like(denom))  # (B, 1)
+        s_pred_safe = torch.where(window_valid, s_pred, torch.ones_like(s_pred))  # (B, C)
+
+        poisson_term = (s_pred - s_true * torch.log(s_pred + self.epsilon)) / denom_safe  # (B, C)
 
         # Epsilon only on valid bins; padded bins stay exactly 0.
         yt_e = yt_w + self.epsilon * v
@@ -160,11 +169,15 @@ class PoissonMultinomial(nn.Module):
         # Distribution over positions. p_pred uses the pre-epsilon s_pred denominator
         # (reference behaviour). Padded bins have yp_e == 0 -> p_pred == 0; the
         # (1 - v) shift makes log(p_pred) finite there while y_true == 0 zeroes the term.
-        p_pred = yp_e / s_pred.unsqueeze(-2)  # (B, bins, C)
+        p_pred = yp_e / s_pred_safe.unsqueeze(-2)  # (B, bins, C)
         log_p = torch.log(p_pred + (1.0 - v))
-        multinomial_pos = -(yt_e * log_p).sum(dim=-2) / denom  # (B, C)
+        multinomial_pos = -(yt_e * log_p).sum(dim=-2) / denom_safe  # (B, C)
 
         core = multinomial_pos + self.total_weight * poisson_term  # (B, C)
         if self.rescale:
             core = core * 2.0 / (1.0 + self.total_weight)
-        return core.mean()
+
+        # Mean over valid windows and channels. Fully-masked windows are exactly zero
+        # above, so they drop out of the sum and are excluded from the count.
+        num_valid = window_valid.sum() * core.shape[-1]
+        return core.sum() / num_valid.clamp(min=1)

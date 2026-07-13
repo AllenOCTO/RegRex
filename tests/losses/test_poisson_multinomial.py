@@ -119,6 +119,20 @@ class TestMaskNeutrality:
         extended = loss_fn(y_pred_ext, y_true_ext, mask=mask_ext)
         torch.testing.assert_close(base, extended, atol=1e-5, rtol=1e-5)
 
+    def test_fully_masked_window_excluded_and_finite(self, signal):
+        """A fully-masked window contributes nothing and yields no NaN/Inf."""
+        y_pred, y_true = signal  # (3, 16, 4)
+        loss_fn = PoissonMultinomial()
+
+        mask = torch.ones_like(y_pred, dtype=torch.bool)
+        mask[0] = False  # window 0 fully masked
+
+        loss_full = loss_fn(y_pred, y_true, mask=mask)
+        loss_rest = loss_fn(y_pred[1:], y_true[1:])  # only the valid windows
+
+        assert torch.isfinite(loss_full)
+        torch.testing.assert_close(loss_full, loss_rest, atol=1e-5, rtol=1e-5)
+
 
 class TestGuards:
     def test_2d_input_raises(self):
