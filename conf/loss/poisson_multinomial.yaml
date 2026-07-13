@@ -1,9 +1,5 @@
 # Borzoi Poisson-multinomial loss (exact parity with baskerville).
-# celltype_weight: 0.0 disables the cross-cell-type term entirely (not computed),
-# so this is pure Borzoi behaviour. See poisson_multinomial_ct.yaml to opt in.
 _target_: regrex.losses.PoissonMultinomial
 # Weight of the Poisson total (magnitude) term. Borzoi trains at 0.2; up-weighting
 # the position-shape term is the point (at 1.0 the loss equals plain Poisson NLL).
 total_weight: 0.2
-# 0.0 => exact Borzoi parity; the cell-type specificity term is short-circuited.
-celltype_weight: 0.0
