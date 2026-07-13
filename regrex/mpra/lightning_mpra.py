@@ -15,6 +15,7 @@ import copy
 import hydra
 import lightning as L
 import torch
+from omegaconf import DictConfig
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from regrex.mpra.mpra_model import MPRABaseModel
@@ -73,10 +74,10 @@ class MPRALightningModule(L.LightningModule):
     def __init__(
         self,
         target_names: list[str],
-        model_config: dict,
-        optimizer_config: dict,
-        scheduler_config: dict,
-        loss_fn_config: dict,
+        model_config: dict | DictConfig,
+        optimizer_config: dict | DictConfig,
+        scheduler_config: dict | DictConfig,
+        loss_fn_config: dict | DictConfig,
         learning_rate: float = 1e-3,
     ) -> None:
         super().__init__()
