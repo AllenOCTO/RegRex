@@ -59,6 +59,11 @@ uv run python regrex/train.py --config-name config_finetune_borzoi \
     name=finetuned_borzoi
 ```
 
+This config defaults to `loss=poisson_multinomial` (`total_weight=0.2`) to match
+Borzoi's published training objective — a Poisson term on the per-track total plus a
+multinomial term on the per-bin profile shape (see the [Loss](training.md#loss) section
+in the training guide). Override with `loss=poisson` for a per-element Poisson NLL.
+
 ## AlphaGenome finetuning
 
 AlphaGenome uses 1 Mbp input windows and is pretrained on multiple assay modalities (ATAC, DNase, RNA-seq, CAGE, etc.). The default config replaces the ATAC head.

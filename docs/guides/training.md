@@ -97,6 +97,25 @@ uv run python regrex/train.py \
 | `scheduler=linear_warmup_linear_decay` | Linear warmup + linear decay |
 | `scheduler=linear_warmup_cosine_annealing` | Linear warmup + cosine decay |
 
+### Loss
+
+| Override | Description |
+|----------|-------------|
+| `loss=poisson` | Per-element Poisson NLL (default). Matches Enformer's training objective. |
+| `loss=poisson_multinomial` | Borzoi's Poisson-multinomial: a Poisson term on the per-track total plus a multinomial term on the per-bin profile shape. |
+
+`poisson` treats every `(bin, track)` element as an independent Poisson regression.
+Enformer trains exactly this way, so `loss=poisson` reproduces its objective.
+
+`poisson_multinomial` (Borzoi) splits the profile into **magnitude** (Poisson on the
+per-track sum over bins) and **shape** (a multinomial over the bin/position axis),
+combined as `multinomial + total_weight * poisson_total`. At `total_weight=1` the two
+formulations are algebraically identical to `poisson`; Borzoi trains at `total_weight=0.2`
+(the default here), which up-weights the shape term and sharpens the predicted profile
+along the genome. Use it to reproduce Borzoi-style training or whenever profile shape
+along the bin axis matters. It does **not** supervise cross-cell-type specificity — the
+multinomial is over positions, not tracks.
+
 ## Multi-species training
 
 Multi-species mode trains a shared encoder with species-specific output heads.
