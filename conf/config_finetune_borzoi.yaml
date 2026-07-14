@@ -3,7 +3,7 @@ defaults:
   - metrics: enformer  # Multi-bin metrics (same for Borzoi and Enformer)
   - logger: wandb
   - trainer: default
-  - loss: poisson
+  - loss: poisson_multinomial  # Borzoi's published objective (total_weight=0.2); override with loss=poisson
   - optimizer: adam
   - scheduler: warmup
   - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
