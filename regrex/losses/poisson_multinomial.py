@@ -45,9 +45,7 @@ class PoissonMultinomial(nn.Module):
 
     * **poisson_total** is a Poisson NLL on the per-track sums over bins.
     * **multinomial_pos** normalizes each position by its per-track total to a
-      distribution over positions, scored ``-sum_pos y_true * log p_pred``. It is
-      invariant to per-track magnitude scaling and does **not** supervise how
-      signal is split across cell types.
+      distribution over positions, scored ``-sum_pos y_true * log p_pred``.
 
     Note on ``total_weight``: at ``total_weight == 1`` the ``s_true * log s_pred``
     contributions cancel and the loss is algebraically equal to plain elementwise
