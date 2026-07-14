@@ -155,7 +155,9 @@ def _stem_layer(layers: dict[str, Any], keras_cls: str) -> Any:
     numeric suffix (e.g. ``conv1d_3``) when several models are built in one Keras
     session, so the stem is identified structurally rather than by exact name.
     """
-    matches = [layer for name, layer in layers.items() if type(layer).__name__ == keras_cls and not _BPNET_LAYER_RE.match(name)]
+    matches = [
+        layer for name, layer in layers.items() if type(layer).__name__ == keras_cls and not _BPNET_LAYER_RE.match(name)
+    ]
     if len(matches) != 1:
         found = [layer.name for layer in matches]
         msg = f"Expected exactly one stem {keras_cls} layer (non-bpnet), found {found}"
@@ -168,7 +170,9 @@ def _is_dilated_cnn(keras_model: Any) -> bool:
     """Detect the CRESTED dilated_cnn layout: a stem conv, ``bpnet_<i>conv`` stack, and a dense head."""
     layers = _layers_by_name(keras_model)
     has_dilated_stack = any(_DILATED_CONV_RE.match(name) for name in layers)
-    has_stem_conv = any(type(layer).__name__ == "Conv1D" and not _BPNET_LAYER_RE.match(name) for name, layer in layers.items())
+    has_stem_conv = any(
+        type(layer).__name__ == "Conv1D" and not _BPNET_LAYER_RE.match(name) for name, layer in layers.items()
+    )
     return has_dilated_stack and has_stem_conv and "dense_out" in layers
 
 
