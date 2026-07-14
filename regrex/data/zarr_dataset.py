@@ -76,7 +76,7 @@ class SingleSpecieDataset(Dataset):
     weights for cross-species prediction.
     """
 
-    _max_pad: int = 3
+    _max_pad: int = 0
 
     @property
     def max_pad(cls) -> int:
