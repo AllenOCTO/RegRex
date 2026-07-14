@@ -55,7 +55,11 @@ def _make_fake_dilated_cnn(seq_len=64, fc_filters=8, fc_size=5, num_filters=8, f
         return [rng.standard_normal(n).astype(np.float32) for _ in range(4)]
 
     layers = [
-        FakeLayer("conv1d", weights=[rng.standard_normal((fc_size, 4, fc_filters)).astype(np.float32)]),
+        FakeLayer(
+            "conv1d",
+            weights=[rng.standard_normal((fc_size, 4, fc_filters)).astype(np.float32)],
+            cls_name="Conv1D",
+        ),
         FakeLayer("batch_normalization", weights=bn_weights(fc_filters), config=bn_cfg, cls_name="BatchNormalization"),
         FakeLayer("dropout_0", config={"rate": 0.1}, cls_name="Dropout"),
     ]
@@ -63,7 +67,9 @@ def _make_fake_dilated_cnn(seq_len=64, fc_filters=8, fc_size=5, num_filters=8, f
         in_ch = fc_filters if i == 1 else num_filters
         layers.append(
             FakeLayer(
-                f"bpnet_{i}conv", weights=[rng.standard_normal((filter_size, in_ch, num_filters)).astype(np.float32)]
+                f"bpnet_{i}conv",
+                weights=[rng.standard_normal((filter_size, in_ch, num_filters)).astype(np.float32)],
+                cls_name="Conv1D",
             )
         )
         layers.append(
