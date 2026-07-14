@@ -76,18 +76,43 @@ class SingleSpecieDataset(Dataset):
     weights for cross-species prediction.
     """
 
-    def __init__(self, zarr_root: Path, split: str, species: str, split_config: dict, verify_on_init: bool = True):
+    _max_pad: int = 3
+
+    @property
+    def max_pad(cls) -> int:
+        return cls._max_pad
+
+    @max_pad.setter
+    def max_pad(cls, value: int):
+        cls._max_pad = value
+
+    def __init__(
+        self,
+        zarr_root: Path,
+        split: str,
+        species: str,
+        split_config: dict,
+        augment: bool = False,
+        max_shift: int = 3,
+        verify_on_init: bool = True,
+    ):
         """
         Args:
             zarr_root: Path to zarr root
             split: 'train', 'val', or 'test'
             species: Species name
             split_config: Split configuration (see _compute_split_indices)
+            augment: Do we pad the data to enable random sequence shifts up to max_shift
+            max_shift: Maximum shift for sequence augmentation (used if augment is True) - class wide variable
             verify_on_init: If True and split_config method is 'orthology', verify index correspondence on init
         """
         self.zarr_root = Path(zarr_root)
         self.split = split
         self.species = species
+
+        if augment and max_shift != self.max_pad:
+            logger.info(f"{self.__class__.__name__}::__init__ Setting SingleSpecieDataset._max_pad to {max_shift}")
+            self.max_pad = max_shift
 
         # Compute split indices based on configuration
         self.indices = self._compute_split_indices(split_config)
