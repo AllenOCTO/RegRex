@@ -1,0 +1,76 @@
+# CRESted-style two-stage fine-tuning: pretrain on all peaks, then fine-tune
+# on the subset of cell-type-specific peaks (Gini-based specificity filter).
+#
+# Workflow:
+#   1. Build the zarr in peak-regression (bed_region) mode with `zarr_build.py`.
+#   2. Pretrain on all peaks with `config_train.yaml` (or `config_finetune.yaml`
+#      if starting from a foundation model).
+#   3. Compute the specificity sidecar once:
+#         uv run python scripts/compute_specificity.py \
+#             preprocess=specificity \
+#             preprocess.zarr_root=/path/to/dataset.zarr \
+#             preprocess.species='[Homo_sapiens]'
+#   4. Fine-tune on specific peaks:
+#         uv run python regrex/train.py --config-name config_finetune_specific \
+#             name=my_specific_finetune \
+#             data.zarr_root=/path/to/dataset.zarr \
+#             finetuning.pretrained_model.checkpoint=/path/to/pretrained.ckpt
+#
+# The data preset (single_species_specific) enables split_config.specificity_filter,
+# which intersects each split's indices with the sidecar's `is_specific` mask.
+# Everything else mirrors config_finetune.yaml.
+
+defaults:
+  - data: single_species_specific
+  - metrics: enformer
+  - logger: wandb
+  - trainer: default
+  - loss: poisson
+  - optimizer: adam
+  - scheduler: warmup
+  - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
+  - callbacks@callbacks.model_checkpoint: model_checkpoint
+  - callbacks@callbacks.early_stopping: early_stopping
+  - callbacks@callbacks.correlation_heatmap: correlation_heatmap
+  - callbacks@callbacks.visualize_tracks: visualize_tracks
+  - override hydra/job_logging: custom
+  - _self_
+
+seed: 2301
+
+# Fine-tuning on the specific subset typically uses a lower LR than pretraining.
+learning_rate: 1e-4
+
+matmul_precision:
+  _target_: torch.set_float32_matmul_precision
+  precision: medium
+
+mode: ${data.mode}
+name: ???
+
+# Fine-tuning configuration (three-step: load pretrained -> adapter -> freeze).
+# Defaults mirror config_finetune.yaml; override on the CLI or in a downstream
+# config for a different backbone.
+finetuning:
+  pretrained_model:
+    _target_: regrex.models.checkpoint_utils.load_model_from_pretrained
+    model_name: EleutherAI/enformer-official-rough
+    source: huggingface
+    model_type: enformer
+    use_tf_gamma: true
+
+  adapter:
+    model_type: enformer
+    post_transformer_embed: false
+
+  freezing:
+    unfreeze_groups: [head]
+
+# Model config (unused in fine-tuning, kept for compatibility).
+model_config: {}
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: hydraruns/${name}

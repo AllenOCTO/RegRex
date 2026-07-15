@@ -1,0 +1,42 @@
+# Specificity sidecar for CRESted-style fine-tuning.
+#
+# Computes a per-region scalar (Gini or proportion) across cell types and a
+# boolean `is_specific` flag, written to
+# `<tables_dir>/<species>_specificity.parquet` (default: `<zarr_root>.parent/tables`).
+#
+# Typical invocation:
+#   uv run python scripts/compute_specificity.py \
+#       preprocess=specificity \
+#       preprocess.zarr_root=/path/to/dataset.zarr \
+#       preprocess.species='[Homo_sapiens]'
+
+# Required: path to the built zarr.
+zarr_root: ???
+
+# Species groups inside the zarr to score.
+species: [Homo_sapiens]
+
+# Where to write `<species>_specificity.parquet`. Defaults to
+# `<zarr_root>.parent/tables` when null.
+tables_dir: null
+
+# Score to compute per region across cell types.
+#   gini       - CRESted default; ranges [0, 1], higher = more specific.
+#   proportion - max / sum across cell types.
+method: gini
+
+# Rule to derive `is_specific`. Only `gini_std` is shipped in v1 - a region is
+# flagged when its score exceeds `mean + gini_std_threshold * std`.
+rule: gini_std
+gini_std_threshold: 1.0
+
+# Aggregation across the target's bin (T) axis, used only when T > 1. When
+# T == 1 (BED-region / peak-regression zarr) this is a no-op regardless.
+#   mean_all         - average over all bins.
+#   mean_central_K   - average over the central `central_K` bins; requires central_K.
+#   max              - max across bins.
+aggregator: mean_all
+central_K: null
+
+# Refuse to overwrite an existing sidecar unless true.
+overwrite: false
