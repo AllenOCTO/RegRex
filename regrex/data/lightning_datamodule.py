@@ -38,6 +38,9 @@ class ZarrDataModule(L.LightningDataModule):
         drop_last: bool = False,
         samples_per_specie: int | None = None,  # for multi-species random sampling
         seed: int = 42,  # for multi-species random sampling
+        augment: bool = False,
+        max_shift: int = 3,
+        p_no_shift: float = 0.25,
     ):
         """Initialize the data module.
 
@@ -52,6 +55,11 @@ class ZarrDataModule(L.LightningDataModule):
             drop_last: Drop the last incomplete batch.
             samples_per_specie: Samples per species per epoch (multi-species only).
             seed: Random seed for multi-species sampling.
+            augment: If True, apply stochastic-shift cropping and reverse-complement
+                augmentation to the train dataset only; val/test are never augmented.
+                See ``SingleSpecieDataset`` for details.
+            max_shift: Forwarded to the train dataset when augment=True.
+            p_no_shift: Forwarded to the train dataset when augment=True.
         """
         super().__init__()
         self.save_hyperparameters(ignore=["split_config"])
@@ -70,6 +78,9 @@ class ZarrDataModule(L.LightningDataModule):
         self.seed = seed
         self.pin_memory = pin_memory
         self.drop_last = drop_last
+        self.augment = augment
+        self.max_shift = max_shift
+        self.p_no_shift = p_no_shift
 
         # Normalize species to list
         if isinstance(species, str):
@@ -96,6 +107,9 @@ class ZarrDataModule(L.LightningDataModule):
                     split="train",
                     species=self.species[0],
                     split_config=self.split_config,
+                    augment=self.augment,
+                    max_shift=self.max_shift,
+                    p_no_shift=self.p_no_shift,
                 )
                 self.val_dataset = SingleSpecieDataset(
                     zarr_root=self.zarr_root,
@@ -111,6 +125,9 @@ class ZarrDataModule(L.LightningDataModule):
                     split_config=self.split_config,
                     samples_per_specie=self.samples_per_specie,
                     seed=self.seed,
+                    augment=self.augment,
+                    max_shift=self.max_shift,
+                    p_no_shift=self.p_no_shift,
                 )
                 self.val_dataset = MultiSpecieRandomDataset(
                     zarr_root=self.zarr_root,
