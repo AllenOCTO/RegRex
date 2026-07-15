@@ -869,7 +869,12 @@ class LedidiGenerator:
 
         # Get final predictions in batches to avoid OOM for large models/many sequences
         inference_batch_size = self.ledidi_params.get("batch_size", 16)
-        with torch.no_grad():
+        if not isinstance(inference_batch_size, int) or inference_batch_size <= 0:
+            msg = f"ledidi_params.batch_size must be a positive int, got {inference_batch_size!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        with torch.inference_mode():
             y_hat = torch.cat(
                 [oracle(chunk).to(device) for chunk in torch.split(X_bar, inference_batch_size)],
                 dim=0,
