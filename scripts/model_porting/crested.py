@@ -141,6 +141,35 @@ def _first_dropout_rate(layers: dict[str, Any], default: float = DEFAULT_DROPOUT
     return default
 
 
+# Keras dense-head activation name -> RegRex activation config (None means linear/identity).
+# CRESTED dilated_cnn heads differ only here: softplus for peak-height regression
+# (e.g. DeepBICCN2), linear for raw-count models (e.g. DeepBICCN).
+_KERAS_ACTIVATION_TO_TORCH: dict[str, dict[str, Any] | None] = {
+    "linear": None,
+    "relu": {"_target_": "torch.nn.ReLU"},
+    "gelu": {"_target_": "torch.nn.GELU"},
+    "softplus": {"_target_": "torch.nn.Softplus"},
+    "sigmoid": {"_target_": "torch.nn.Sigmoid"},
+    "tanh": {"_target_": "torch.nn.Tanh"},
+}
+
+
+def _output_activation_config(dense_layer: Any) -> dict[str, Any] | None:
+    """Map the Keras dense-head activation to a RegRex activation config (None = linear).
+
+    The output activation is *derived* rather than assumed: published dilated_cnn
+    models share one topology but differ in the head activation, so hardcoding it
+    silently mis-ports whichever model doesn't match.
+    """
+    name = dense_layer.get_config().get("activation", "linear")
+    if name not in _KERAS_ACTIVATION_TO_TORCH:
+        supported = ", ".join(sorted(_KERAS_ACTIVATION_TO_TORCH))
+        msg = f"Unsupported dense_out activation '{name}'. Add it to _KERAS_ACTIVATION_TO_TORCH (have: {supported})"
+        logger.error(msg)
+        raise ValueError(msg)
+    return _KERAS_ACTIVATION_TO_TORCH[name]
+
+
 # ---------------------------------------------------------------------------
 # dilated_cnn
 # ---------------------------------------------------------------------------
@@ -179,8 +208,9 @@ def _is_dilated_cnn(keras_model: Any) -> bool:
 def _derive_dilated_cnn_config(keras_model: Any) -> dict[str, Any]:
     """Derive a ``create_dilated_cnn`` config by introspecting Keras layers.
 
-    Structural hyperparameters (sizes, counts, BN eps/momentum, dropout) are read
-    from the Keras model; activations follow the CRESTED ``dilated_cnn`` defaults.
+    Structural hyperparameters (sizes, counts, BN eps/momentum, dropout) and the
+    output activation are read from the Keras model; the stem/block activations
+    follow the CRESTED ``dilated_cnn`` defaults (verified by the equivalence check).
     """
     layers = _layers_by_name(keras_model)
 
@@ -219,7 +249,7 @@ def _derive_dilated_cnn_config(keras_model: Any) -> dict[str, Any]:
         "activation": {"_target_": "torch.nn.ReLU"},
         "normalization": dil_normalization,
         "dropout": {"_target_": "torch.nn.Dropout", "p": dropout_p},
-        "output_activation": {"_target_": "torch.nn.Softplus"},
+        "output_activation": _output_activation_config(layers["dense_out"]),
         "dense_bias": bool(layers["dense_out"].get_config().get("use_bias", True)),
     }
 

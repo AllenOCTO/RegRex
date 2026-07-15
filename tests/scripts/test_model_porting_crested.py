@@ -47,7 +47,16 @@ class FakeKerasModel:
         self.output_shape = (None, num_classes)
 
 
-def _make_fake_dilated_cnn(seq_len=64, fc_filters=8, fc_size=5, num_filters=8, filter_size=3, n_dil=2, num_classes=3):
+def _make_fake_dilated_cnn(
+    seq_len=64,
+    fc_filters=8,
+    fc_size=5,
+    num_filters=8,
+    filter_size=3,
+    n_dil=2,
+    num_classes=3,
+    output_activation="softplus",
+):
     rng = np.random.default_rng(0)
     bn_cfg = {"momentum": 0.1, "epsilon": 0.001}
 
@@ -55,7 +64,9 @@ def _make_fake_dilated_cnn(seq_len=64, fc_filters=8, fc_size=5, num_filters=8, f
         return [rng.standard_normal(n).astype(np.float32) for _ in range(4)]
 
     layers = [
-        FakeLayer("conv1d", weights=[rng.standard_normal((fc_size, 4, fc_filters)).astype(np.float32)]),
+        FakeLayer(
+            "conv1d", weights=[rng.standard_normal((fc_size, 4, fc_filters)).astype(np.float32)], cls_name="Conv1D"
+        ),
         FakeLayer("batch_normalization", weights=bn_weights(fc_filters), config=bn_cfg, cls_name="BatchNormalization"),
         FakeLayer("dropout_0", config={"rate": 0.1}, cls_name="Dropout"),
     ]
@@ -63,7 +74,9 @@ def _make_fake_dilated_cnn(seq_len=64, fc_filters=8, fc_size=5, num_filters=8, f
         in_ch = fc_filters if i == 1 else num_filters
         layers.append(
             FakeLayer(
-                f"bpnet_{i}conv", weights=[rng.standard_normal((filter_size, in_ch, num_filters)).astype(np.float32)]
+                f"bpnet_{i}conv",
+                weights=[rng.standard_normal((filter_size, in_ch, num_filters)).astype(np.float32)],
+                cls_name="Conv1D",
             )
         )
         layers.append(
@@ -76,7 +89,7 @@ def _make_fake_dilated_cnn(seq_len=64, fc_filters=8, fc_size=5, num_filters=8, f
                 rng.standard_normal((num_filters, num_classes)).astype(np.float32),
                 rng.standard_normal(num_classes).astype(np.float32),
             ],
-            config={"use_bias": True},
+            config={"use_bias": True, "activation": output_activation},
         )
     )
     return FakeKerasModel(layers, seq_len=seq_len, num_classes=num_classes)
@@ -129,6 +142,39 @@ def test_derive_dilated_cnn_config():
     assert config["normalization"]["_target_"] == "torch.nn.BatchNorm1d"
     assert config["first_conv_dropout"]["p"] == pytest.approx(0.1)
     assert config["dense_bias"] is True
+    assert config["output_activation"] == {"_target_": "torch.nn.Softplus"}
+
+
+def test_output_activation_derived_from_dense_head():
+    """The head activation is read from ``dense_out``, not hardcoded: softplus (DeepBICCN2)
+    vs linear/None (DeepBICCN) are ported distinctly."""
+    softplus_model = _make_fake_dilated_cnn(output_activation="softplus")
+    assert porting._derive_dilated_cnn_config(softplus_model)["output_activation"] == {"_target_": "torch.nn.Softplus"}
+
+    linear_model = _make_fake_dilated_cnn(output_activation="linear")
+    assert porting._derive_dilated_cnn_config(linear_model)["output_activation"] is None
+
+
+def test_unsupported_output_activation_raises():
+    keras_model = _make_fake_dilated_cnn(output_activation="mish")
+    with pytest.raises(ValueError, match="Unsupported dense_out activation"):
+        porting._derive_dilated_cnn_config(keras_model)
+
+
+def test_stem_detection_survives_name_suffixes():
+    """CRESTED suffixes stem layer names (e.g. ``conv1d_3``) when several models share a
+    Keras session; detection and config derivation must find the stem structurally."""
+    keras_model = _make_fake_dilated_cnn(seq_len=64, fc_filters=8, fc_size=5)
+    for layer in keras_model.layers:
+        if layer.name == "conv1d":
+            layer.name = "conv1d_3"
+        elif layer.name == "batch_normalization":
+            layer.name = "batch_normalization_3"
+
+    assert porting.infer_architecture(keras_model) == "dilated_cnn"
+    config = porting._derive_dilated_cnn_config(keras_model)
+    assert config["first_conv_filters"] == 8
+    assert config["first_conv_filter_size"] == 5
 
 
 def test_derive_dilated_cnn_config_no_dilated_bn():
