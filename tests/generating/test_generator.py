@@ -1683,6 +1683,31 @@ class TestLedidiWithCallbackFunction:
         assert result.dim() == 3, f"Expected 3D tensor, got {result.dim()}D with shape {result.shape}"
         assert result.shape == (n_repeats * per_run_shape[0], 4, L)
 
+    @patch("regrex.generating.generator.LedidiWithCallback")
+    def test_ny_greater_than_one_with_n_repeats_greater_than_one(self, MockLedidi):
+        """ny > 1 combined with n_repeats > 1 returns a 4D tensor (ny, n_repeats, 4, L).
+
+        When multiple y_bar targets are provided AND n_repeats > 1, the ny dimension
+        is NOT squeezed (because len(y_bar) > 1) and the repeat dimension IS flattened,
+        yielding shape (ny, n_repeats * per_run_batch_size, 4, L).
+        """
+        L = 10
+        ny = 2
+        n_repeats = 3
+        per_run_shape = (1, 4, L)  # batch_size=1 per fit_transform call
+
+        mock_designer = Mock()
+        mock_designer.fit_transform.return_value = torch.ones(per_run_shape)
+        mock_designer.to.return_value = mock_designer
+        MockLedidi.return_value = mock_designer
+
+        X = torch.zeros(1, 4, L)
+        y_bar = [torch.tensor([[1.0]]), torch.tensor([[2.0]])]
+        result = ledidi_with_callback(Mock(), X, y_bar, n_repeats=n_repeats, device="cpu")
+
+        assert result.dim() == 4, f"Expected 4D tensor, got {result.dim()}D with shape {result.shape}"
+        assert result.shape == (ny, n_repeats * per_run_shape[0], 4, L)
+
 
 class TestSaveSequences:
     """Test _save_sequences output file contents."""
