@@ -76,15 +76,14 @@ class SingleSpecieDataset(Dataset):
     weights for cross-species prediction.
     """
 
-    _max_pad: int = 0
-
-    @property
-    def max_pad(cls) -> int:
-        return cls._max_pad
-
-    @max_pad.setter
-    def max_pad(cls, value: int):
-        cls._max_pad = value
+    # Process-wide max_shift, shared by every augmented instance of this class.
+    # Set by the first augmented SingleSpecieDataset constructed in this process;
+    # every later augmented instance must request the same value, so that
+    # train/val/test (and multi-species) datasets can't silently drift onto
+    # different shift budgets within one run. None until first set. Must be
+    # mutated via the class object (SingleSpecieDataset.max_pad = ...), never via
+    # `self.max_pad = ...`, which would shadow it with an instance attribute.
+    max_pad: int | None = None
 
     def __init__(
         self,
@@ -94,6 +93,7 @@ class SingleSpecieDataset(Dataset):
         split_config: dict,
         augment: bool = False,
         max_shift: int = 3,
+        p_no_shift: float = 0.25,
         verify_on_init: bool = True,
     ):
         """
@@ -102,17 +102,22 @@ class SingleSpecieDataset(Dataset):
             split: 'train', 'val', or 'test'
             species: Species name
             split_config: Split configuration (see _compute_split_indices)
-            augment: Do we pad the data to enable random sequence shifts up to max_shift
-            max_shift: Maximum shift for sequence augmentation (used if augment is True) - class wide variable
+            augment: If True, apply stochastic-shift cropping and reverse-complement
+                augmentation. Both share this single gate.
+            max_shift: Maximum crop offset (bases) sampled when augment=True. Must be
+                <= the `shift_pad` stored on the zarr "seq" array at build time
+                (regrex.data.zarr_build). When augment=True, this is also enforced to
+                be identical across every augmented SingleSpecieDataset built in this
+                process (see `max_pad` class attribute).
+            p_no_shift: Probability of drawing shift=0 (favored over nonzero offsets)
+                when augment=True.
             verify_on_init: If True and split_config method is 'orthology', verify index correspondence on init
         """
         self.zarr_root = Path(zarr_root)
         self.split = split
         self.species = species
-
-        if augment and max_shift != self.max_pad:
-            logger.info(f"{self.__class__.__name__}::__init__ Setting SingleSpecieDataset._max_pad to {max_shift}")
-            self.max_pad = max_shift
+        self.augment = augment
+        self.p_no_shift = p_no_shift
 
         # Compute split indices based on configuration
         self.indices = self._compute_split_indices(split_config)
@@ -124,6 +129,35 @@ class SingleSpecieDataset(Dataset):
         # Get arrays
         self.sequences = self.specie_group["seq"]
         self.targets = self.specie_group["target"]
+
+        # shift_pad is the flank (bases) stored on each side of the model-input
+        # window at build time. Zarr datasets built before stochastic shift was
+        # added lack this attr; their stored window was always exactly the
+        # model-input width, i.e. shift_pad=0.
+        self.shift_pad = int(self.sequences.attrs.get("shift_pad", 0))
+        if augment:
+            if max_shift > self.shift_pad:
+                msg = (
+                    f"[{species}] max_shift={max_shift} exceeds stored shift_pad={self.shift_pad}; "
+                    "rebuild the zarr dataset with a larger shift_pad to use this max_shift"
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+
+            if SingleSpecieDataset.max_pad is None:
+                SingleSpecieDataset.max_pad = max_shift
+                logger.info(f"[{species}] Setting process-wide SingleSpecieDataset.max_pad={max_shift}")
+            elif SingleSpecieDataset.max_pad != max_shift:
+                msg = (
+                    f"[{species}] max_shift={max_shift} conflicts with max_shift="
+                    f"{SingleSpecieDataset.max_pad} already set by an earlier augmented "
+                    "SingleSpecieDataset in this process; all augmented datasets in a run "
+                    "must share the same max_shift"
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+        self.max_shift = max_shift
+        self.input_length = self.sequences.shape[1] - 2 * self.shift_pad
 
         if "celltype_names" in self.specie_group.attrs:
             self.celltype_names = self.specie_group.attrs["celltype_names"]
@@ -380,22 +414,36 @@ class SingleSpecieDataset(Dataset):
     def __len__(self):
         return len(self.indices)
 
+    def _sample_shift(self) -> int:
+        """Draw a crop shift favoring 0; nonzero offsets are otherwise uniform."""
+        if torch.rand(1).item() < self.p_no_shift:
+            return 0
+        offsets = [s for s in range(-self.max_shift, self.max_shift + 1) if s != 0]
+        return offsets[int(torch.randint(len(offsets), (1,)).item())]
+
     def __getitem__(self, idx):
         zarr_idx = self.indices[idx]
 
-        # Load data
+        # Load the full stored window: [input_length + 2 * shift_pad].
         if self.sequences.dtype == np.uint8 or self.sequences.dtype == np.int8:
             # Indices mode - convert to int64 for embedding lookup
-            seq = torch.from_numpy(self.sequences[zarr_idx].astype(np.int64))
+            stored_seq = torch.from_numpy(self.sequences[zarr_idx].astype(np.int64))
         else:
             # One-hot mode - keep as float32
-            seq = torch.from_numpy(self.sequences[zarr_idx])
+            stored_seq = torch.from_numpy(self.sequences[zarr_idx])
 
         target = torch.from_numpy(self.targets[zarr_idx])
 
-        # Random reverse complement augmentation (training only, 50% probability)
+        # Crop the input_length-wide view at a shifted offset. Every base is real
+        # sequence (or the existing chromosome-end pad fill from build), never
+        # zero-padded. Target is not shifted.
+        shift = self._sample_shift() if (self.augment and self.shift_pad > 0) else 0
+        crop_start = self.shift_pad + shift
+        seq = stored_seq[crop_start : crop_start + self.input_length]
+
+        # Random reverse complement augmentation, gated by the same `augment` flag.
         reverse_complemented = False
-        if self.split == "train" and torch.rand(1).item() < 0.5:
+        if self.augment and torch.rand(1).item() < 0.5:
             reverse_complemented = True
             seq = reverse_complement(seq)
             # Flip target bin axis to match strand
@@ -406,6 +454,7 @@ class SingleSpecieDataset(Dataset):
             "target": target,
             "index": zarr_idx,
             "reverse_complemented": reverse_complemented,
+            "shift": shift,
         }
 
         # Add similarity if available
@@ -436,6 +485,9 @@ class MultiSpecieRandomDataset(Dataset):
         split_config: dict,
         samples_per_specie: int | None = None,
         seed: int = 42,
+        augment: bool = False,
+        max_shift: int = 3,
+        p_no_shift: float = 0.25,
     ):
         """
         Args:
@@ -446,6 +498,9 @@ class MultiSpecieRandomDataset(Dataset):
             samples_per_specie: Number of samples per species per epoch.
                               If None, uses the smallest dataset size.
             seed: Random seed for epoch sampling
+            augment: Forwarded to each per-species SingleSpecieDataset (see its docstring).
+            max_shift: Forwarded to each per-species SingleSpecieDataset (see its docstring).
+            p_no_shift: Forwarded to each per-species SingleSpecieDataset (see its docstring).
         """
         self.zarr_root = Path(zarr_root)
         self.split = split
@@ -464,6 +519,9 @@ class MultiSpecieRandomDataset(Dataset):
                 split=split,
                 species=species,
                 split_config=split_config,
+                augment=augment,
+                max_shift=max_shift,
+                p_no_shift=p_no_shift,
             )
 
             self.datasets[species] = dataset
@@ -657,7 +715,7 @@ def collate_multispecies_random(batch_list):
 
         # Stack each field
         for key in specie_samples[0].keys():
-            if key in ["species", "index", "reverse_complemented"]:
+            if key in ["species", "index", "reverse_complemented", "shift"]:
                 # Non-tensor fields: keep as list
                 specie_batch[key] = [s[key] for s in specie_samples]
             elif key == "similarity_species":
