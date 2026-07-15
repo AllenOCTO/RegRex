@@ -184,6 +184,17 @@ def apply_std_rule(scores: np.ndarray, std_threshold: float) -> tuple[np.ndarray
 # ---------------------------------------------------------------------------
 
 
+def _score_matrix(matrix: np.ndarray, method: Literal["gini", "proportion"]) -> np.ndarray:
+    """Dispatch a per-region score over an ``(N, F)`` matrix."""
+    if method == "gini":
+        return compute_gini(matrix)
+    if method == "proportion":
+        return compute_proportion(matrix)
+    msg = f"Unknown method '{method}'. Use 'gini' or 'proportion'."
+    logger.error(msg)
+    raise ValueError(msg)
+
+
 def compute_specificity(
     zarr_root: Path | str,
     species: str,
@@ -191,12 +202,18 @@ def compute_specificity(
     rule: Literal["std"] = "std",
     std_threshold: float = 1.0,
     aggregator: Literal["mean_all", "max"] = "mean_all",
+    chunk_size: int = 8192,
 ) -> tuple[pd.DataFrame, dict]:
     """Compute the specificity table for one species.
 
     Reads ``<zarr_root>/<species>/target`` and ``<zarr_root>/<species>/id`` and
     returns the sidecar dataframe alongside a metadata dict recording the
     exact parameters used (for provenance).
+
+    The target array is streamed over the region (``N``) axis in ``chunk_size``
+    blocks: only the aggregated ``(N, F)`` slice per chunk and the final
+    ``(N,)`` scores are held in memory, never the full ``(N, T, F)`` array. This
+    keeps peak-height zarrs with millions of regions within RAM.
 
     Args:
         zarr_root: Path to the zarr root.
@@ -206,13 +223,24 @@ def compute_specificity(
             (``mean + std_threshold * std``) is shipped in v1.
         std_threshold: Threshold in standard deviations above the mean.
         aggregator: Reduction across the ``T`` axis when ``T > 1``.
+        chunk_size: Number of regions read per streaming block.
 
     Returns:
         Tuple of (dataframe with the sidecar schema, metadata dict).
 
     Raises:
-        ValueError: If the zarr layout is not as expected or the rule is unknown.
+        ValueError: If the zarr layout is not as expected, or the method/rule is
+            unknown.
     """
+    if rule != "std":
+        msg = f"Unknown rule '{rule}'. Only 'std' is supported in v1."
+        logger.error(msg)
+        raise ValueError(msg)
+    if chunk_size < 1:
+        msg = f"chunk_size must be >= 1, got {chunk_size}"
+        logger.error(msg)
+        raise ValueError(msg)
+
     zarr_root = Path(zarr_root)
     grp = cast(zarr.Group, zarr.open_group(str(zarr_root), mode="r")[species])
 
@@ -221,33 +249,26 @@ def compute_specificity(
         logger.error(msg)
         raise ValueError(msg)
 
-    target = cast(np.ndarray, cast(zarr.Array, grp["target"])[:])  # (N, T, F)
+    target_arr = cast(zarr.Array, grp["target"])  # (N, T, F)
     ids = cast(np.ndarray, cast(zarr.Array, grp["id"])[:])
 
-    n, t, f = target.shape
-    logger.info(f"[{species}] target shape=(N={n}, T={t}, F={f}); aggregator={aggregator}")
+    n, t, f = target_arr.shape
+    logger.info(
+        f"[{species}] target shape=(N={n}, T={t}, F={f}); aggregator={aggregator}; streaming in chunks of {chunk_size}"
+    )
 
-    matrix = aggregate_target(target, aggregator=aggregator)
+    # Only the (N,) scores are retained; the (N, T, F) target is never fully loaded.
+    scores = np.empty(n, dtype=np.float32)
+    for start in range(0, n, chunk_size):
+        end = min(start + chunk_size, n)
+        chunk = cast(np.ndarray, target_arr[start:end])  # (b, T, F)
+        matrix = aggregate_target(chunk, aggregator=aggregator)
+        # Zero out negatives so score functions behave (targets are expected
+        # nonnegative but bigwig binning can, in rare cases, produce small negatives).
+        matrix = np.clip(matrix, a_min=0.0, a_max=None)
+        scores[start:end] = _score_matrix(matrix, method)
 
-    # Zero out negatives so score functions behave (targets are expected nonnegative
-    # but bigwig binning can, in rare cases, produce small negatives).
-    matrix = np.clip(matrix, a_min=0.0, a_max=None)
-
-    if method == "gini":
-        scores = compute_gini(matrix)
-    elif method == "proportion":
-        scores = compute_proportion(matrix)
-    else:
-        msg = f"Unknown method '{method}'. Use 'gini' or 'proportion'."
-        logger.error(msg)
-        raise ValueError(msg)
-
-    if rule == "std":
-        mask, stats = apply_std_rule(scores, std_threshold=std_threshold)
-    else:
-        msg = f"Unknown rule '{rule}'. Only 'std' is supported in v1."
-        logger.error(msg)
-        raise ValueError(msg)
+    mask, stats = apply_std_rule(scores, std_threshold=std_threshold)
 
     logger.info(
         f"[{species}] method={method} rule={rule} "
@@ -270,6 +291,7 @@ def compute_specificity(
         "rule": rule,
         "std_threshold": std_threshold,
         "aggregator": aggregator,
+        "chunk_size": chunk_size,
         "zarr_root": str(zarr_root),
         "species": species,
         "n_total": stats["n_total"],

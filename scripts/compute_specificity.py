@@ -43,6 +43,7 @@ def run(cfg: dict) -> None:
     rule = str(cfg.get("rule", "std"))
     std_threshold = float(cfg.get("std_threshold", 1.0))
     aggregator = str(cfg.get("aggregator", "mean_all"))
+    chunk_size = int(cfg.get("chunk_size", 8192))
     overwrite = bool(cfg.get("overwrite", False))
 
     for species in species_list:
@@ -59,6 +60,7 @@ def run(cfg: dict) -> None:
             rule=rule,  # type: ignore[arg-type]
             std_threshold=std_threshold,
             aggregator=aggregator,  # type: ignore[arg-type]
+            chunk_size=chunk_size,
         )
         write_specificity_parquet(df, meta, out_path)
 

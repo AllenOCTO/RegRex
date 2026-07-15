@@ -121,7 +121,7 @@ def specific_zarr(tmp_path):
     tables_dir.mkdir(parents=True, exist_ok=True)
 
     species = "Homo_sapiens"
-    n, t, f = 40, 1, 4
+    n, f = 40, 4
 
     rng = np.random.default_rng(0)
 
@@ -228,6 +228,39 @@ def test_compute_specificity_unknown_method_raises(specific_zarr):
             zarr_root=specific_zarr["zarr_root"],
             species=specific_zarr["species"],
             method="entropy",  # type: ignore[arg-type]
+        )
+
+
+def test_compute_specificity_chunking_matches_full(specific_zarr):
+    """Streaming in small chunks must give identical scores/flags to one big read."""
+    df_full, _ = compute_specificity(
+        zarr_root=specific_zarr["zarr_root"],
+        species=specific_zarr["species"],
+        method="gini",
+        rule="std",
+        std_threshold=0.5,
+        chunk_size=10_000,  # larger than N -> single block
+    )
+    df_chunked, meta = compute_specificity(
+        zarr_root=specific_zarr["zarr_root"],
+        species=specific_zarr["species"],
+        method="gini",
+        rule="std",
+        std_threshold=0.5,
+        chunk_size=7,  # forces many uneven blocks
+    )
+
+    np.testing.assert_allclose(df_full["specificity"].to_numpy(), df_chunked["specificity"].to_numpy(), rtol=0, atol=0)
+    np.testing.assert_array_equal(df_full["is_specific"].to_numpy(), df_chunked["is_specific"].to_numpy())
+    assert meta["chunk_size"] == 7
+
+
+def test_compute_specificity_invalid_chunk_size_raises(specific_zarr):
+    with pytest.raises(ValueError, match="chunk_size"):
+        compute_specificity(
+            zarr_root=specific_zarr["zarr_root"],
+            species=specific_zarr["species"],
+            chunk_size=0,
         )
 
 

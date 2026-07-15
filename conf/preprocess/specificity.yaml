@@ -37,5 +37,9 @@ std_threshold: 1.0
 #   max       - max across bins.
 aggregator: mean_all
 
+# Number of regions read per streaming block. The target array is processed in
+# chunks over the region (N) axis so large peak zarrs never load fully into RAM.
+chunk_size: 8192
+
 # Refuse to overwrite an existing sidecar unless true.
 overwrite: false
