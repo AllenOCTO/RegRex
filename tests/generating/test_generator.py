@@ -2356,7 +2356,7 @@ class TestBatchedInference:
 
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_oracle_called_ceil_n_over_batch_size(self, mock_ledidi_with_callback):
-        """oracle is called ceil(N / batch_size) times for X_bar when N > batch_size."""
+        """Final X_bar inference batches calls to model.predict_on_design()."""
         n_seqs = 5
         batch_size = 2
         model = MockEnformer(track_value=1.0)
@@ -2375,20 +2375,18 @@ class TestBatchedInference:
             ledidi_params={"batch_size": batch_size},
         )
 
-        original_forward = MultiModelDesignOracle.forward
-        chunk_sizes = []
+        original_predict_on_design = model.predict_on_design
+        predict_batch_sizes = []
 
-        def spy_forward(self_inner, x):
-            chunk_sizes.append(x.shape[0])
-            return original_forward(self_inner, x)
+        def spy_predict_on_design(x, **kwargs):
+            predict_batch_sizes.append(x.shape[0])
+            return original_predict_on_design(x, **kwargs)
 
-        with patch.object(MultiModelDesignOracle, "forward", spy_forward):
-            generator.generate()
+        with patch.object(model, "predict_on_design", side_effect=spy_predict_on_design):
+            _ = generator.generate()
 
-        # First call is oracle(X) for y_orig (1 sequence).
-        # Remaining calls are the ceil(n_seqs / batch_size) chunks for X_bar.
         expected_chunks = (n_seqs + batch_size - 1) // batch_size
-        assert len(chunk_sizes) == 1 + expected_chunks
-        assert chunk_sizes[0] == 1  # y_orig: single input sequence
-        for size in chunk_sizes[1:]:
-            assert size <= batch_size
+        expected_tail = [batch_size] * (expected_chunks - 1) + [n_seqs - batch_size * (expected_chunks - 1)]
+        assert predict_batch_sizes[0] == 1  # Initial oracle(X) for y_orig
+        assert len(predict_batch_sizes[1:]) == expected_chunks
+        assert predict_batch_sizes[-expected_chunks:] == expected_tail
