@@ -7,9 +7,13 @@ hyperparameters described for CREsted's ``dilated_cnn`` zoo architecture.
 
 Note on regularization
 ----------------------
-The published architecture applies an L2 kernel regularizer (``1e-5``) on its
-convolutional layers. The PyTorch equivalent is ``weight_decay`` in the
-optimizer: set ``optimizer.weight_decay: 1e-5`` in ``conf/optimizer/*.yaml``.
+The published architecture applies a Keras L2 kernel regularizer (``l2(1e-5)``)
+on its convolutional/dense layers. Keras ``l2(lambda)`` adds
+``lambda * sum(w^2)`` to the loss (gradient ``2 * lambda * w``), whereas PyTorch
+``Adam(weight_decay=wd)`` adds ``wd * w`` to the gradient. To match CREsted
+exactly, use ``weight_decay = 2 * 1e-5 = 2e-5`` with plain ``Adam`` (not
+``AdamW``, whose decoupled decay is not equivalent to Keras L2): set
+``optimizer.weight_decay: 2e-5`` in ``conf/optimizer/*.yaml``.
 """
 
 from pathlib import Path

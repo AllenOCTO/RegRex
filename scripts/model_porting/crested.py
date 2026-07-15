@@ -141,31 +141,89 @@ def _first_dropout_rate(layers: dict[str, Any], default: float = DEFAULT_DROPOUT
     return default
 
 
+# Keras dense-head activation name -> RegRex activation config (None means linear/identity).
+# CRESTED dilated_cnn heads differ only here: softplus for peak-height regression
+# (e.g. DeepBICCN2), linear for raw-count models (e.g. DeepBICCN).
+_KERAS_ACTIVATION_TO_TORCH: dict[str, dict[str, Any] | None] = {
+    "linear": None,
+    "relu": {"_target_": "torch.nn.ReLU"},
+    "gelu": {"_target_": "torch.nn.GELU"},
+    "softplus": {"_target_": "torch.nn.Softplus"},
+    "sigmoid": {"_target_": "torch.nn.Sigmoid"},
+    "tanh": {"_target_": "torch.nn.Tanh"},
+}
+
+
+def _output_activation_config(dense_layer: Any) -> dict[str, Any] | None:
+    """Map the Keras dense-head activation to a RegRex activation config (None = linear).
+
+    The output activation is *derived* rather than assumed: published dilated_cnn
+    models share one topology but differ in the head activation, so hardcoding it
+    silently mis-ports whichever model doesn't match.
+    """
+    name = dense_layer.get_config().get("activation", "linear")
+    if name not in _KERAS_ACTIVATION_TO_TORCH:
+        supported = ", ".join(sorted(_KERAS_ACTIVATION_TO_TORCH))
+        msg = f"Unsupported dense_out activation '{name}'. Add it to _KERAS_ACTIVATION_TO_TORCH (have: {supported})"
+        logger.error(msg)
+        raise ValueError(msg)
+    return _KERAS_ACTIVATION_TO_TORCH[name]
+
+
 # ---------------------------------------------------------------------------
 # dilated_cnn
 # ---------------------------------------------------------------------------
 _DILATED_CONV_RE = re.compile(r"^bpnet_(\d+)conv$")
+_BPNET_LAYER_RE = re.compile(r"^bpnet_\d+")
+
+
+def _stem_layer(layers: dict[str, Any], keras_cls: str) -> Any:
+    """Return the single non-bpnet layer of the given Keras class (the stem conv/BN).
+
+    CRESTED names the stem layers ``conv1d``/``batch_normalization``, but appends a
+    numeric suffix (e.g. ``conv1d_3``) when several models are built in one Keras
+    session, so the stem is identified structurally rather than by exact name.
+    """
+    matches = [
+        layer for name, layer in layers.items() if type(layer).__name__ == keras_cls and not _BPNET_LAYER_RE.match(name)
+    ]
+    if len(matches) != 1:
+        found = [layer.name for layer in matches]
+        msg = f"Expected exactly one stem {keras_cls} layer (non-bpnet), found {found}"
+        logger.error(msg)
+        raise ValueError(msg)
+    return matches[0]
 
 
 def _is_dilated_cnn(keras_model: Any) -> bool:
-    """Detect the CRESTED dilated_cnn layout: a first conv, ``bpnet_<i>conv`` stack, and a dense head."""
+    """Detect the CRESTED dilated_cnn layout: a stem conv, ``bpnet_<i>conv`` stack, and a dense head."""
     layers = _layers_by_name(keras_model)
     has_dilated_stack = any(_DILATED_CONV_RE.match(name) for name in layers)
-    return has_dilated_stack and "conv1d" in layers and "dense_out" in layers
+    has_stem_conv = any(
+        type(layer).__name__ == "Conv1D" and not _BPNET_LAYER_RE.match(name) for name, layer in layers.items()
+    )
+    has_stem_bn = any(
+        type(layer).__name__ == "BatchNormalization" and not _BPNET_LAYER_RE.match(name)
+        for name, layer in layers.items()
+    )
+    return has_dilated_stack and has_stem_conv and has_stem_bn and "dense_out" in layers
 
 
 def _derive_dilated_cnn_config(keras_model: Any) -> dict[str, Any]:
     """Derive a ``create_dilated_cnn`` config by introspecting Keras layers.
 
-    Structural hyperparameters (sizes, counts, BN eps/momentum, dropout) are read
-    from the Keras model; activations follow the CRESTED ``dilated_cnn`` defaults.
+    Structural hyperparameters (sizes, counts, BN eps/momentum, dropout) and the
+    output activation are read from the Keras model; the stem/block activations
+    follow the CRESTED ``dilated_cnn`` defaults (verified by the equivalence check).
     """
     layers = _layers_by_name(keras_model)
 
     seq_len = int(keras_model.input_shape[1])
 
     # First conv kernel: [filter_size, in_channels, filters]
-    first_conv_filter_size, _, first_conv_filters = (int(d) for d in layers["conv1d"].get_weights()[0].shape)
+    stem_conv = _stem_layer(layers, "Conv1D")
+    stem_bn = _stem_layer(layers, "BatchNormalization")
+    first_conv_filter_size, _, first_conv_filters = (int(d) for d in stem_conv.get_weights()[0].shape)
 
     dil_indices = sorted(int(m.group(1)) for name in layers if (m := _DILATED_CONV_RE.match(name)))
     if dil_indices != list(range(1, len(dil_indices) + 1)):
@@ -186,7 +244,7 @@ def _derive_dilated_cnn_config(keras_model: Any) -> dict[str, Any]:
         "first_conv_filters": first_conv_filters,
         "first_conv_filter_size": first_conv_filter_size,
         "first_conv_activation": {"_target_": "torch.nn.GELU"},
-        "first_conv_normalization": _bn_config(layers["batch_normalization"]),
+        "first_conv_normalization": _bn_config(stem_bn),
         "first_conv_pool": None,
         "first_conv_dropout": {"_target_": "torch.nn.Dropout", "p": dropout_p},
         "n_dil_layers": n_dil_layers,
@@ -195,7 +253,7 @@ def _derive_dilated_cnn_config(keras_model: Any) -> dict[str, Any]:
         "activation": {"_target_": "torch.nn.ReLU"},
         "normalization": dil_normalization,
         "dropout": {"_target_": "torch.nn.Dropout", "p": dropout_p},
-        "output_activation": {"_target_": "torch.nn.Softplus"},
+        "output_activation": _output_activation_config(layers["dense_out"]),
         "dense_bias": bool(layers["dense_out"].get_config().get("use_bias", True)),
     }
 
@@ -204,8 +262,8 @@ def _transfer_dilated_cnn_weights(keras_model: Any, pt_model: BaseModel) -> None
     layers = _layers_by_name(keras_model)
 
     # First conv block
-    pt_model.first_conv.weight.data = _conv_kernel_to_torch(layers["conv1d"].get_weights()[0])
-    _load_bn(pt_model.first_bn, layers["batch_normalization"].get_weights())
+    pt_model.first_conv.weight.data = _conv_kernel_to_torch(_stem_layer(layers, "Conv1D").get_weights()[0])
+    _load_bn(pt_model.first_bn, _stem_layer(layers, "BatchNormalization").get_weights())
 
     # Dilated residual blocks
     for i, block in enumerate(pt_model.dil_layers, start=1):
@@ -266,11 +324,11 @@ def verify_transfer(keras_model: Any, ported: PortedModel) -> None:
     layers = _layers_by_name(keras_model)
     model = ported.model
 
-    k_w = layers["conv1d"].get_weights()[0]
+    k_w = _stem_layer(layers, "Conv1D").get_weights()[0]
     pt_w = model.first_conv.weight.data.permute(2, 1, 0).numpy()
     logger.info(f"First conv weight max diff:     {np.max(np.abs(k_w - pt_w)):.2e}")
 
-    k_bn = layers["batch_normalization"].get_weights()
+    k_bn = _stem_layer(layers, "BatchNormalization").get_weights()
     logger.info(f"First BN gamma max diff:        {np.max(np.abs(k_bn[0] - model.first_bn.weight.data.numpy())):.2e}")
     logger.info(
         f"First BN running_mean max diff: {np.max(np.abs(k_bn[2] - model.first_bn.running_mean.data.numpy())):.2e}"
