@@ -25,7 +25,9 @@ Splitting supports two modes:
 
 from __future__ import annotations
 
+from collections.abc import Sized
 from pathlib import Path
+from typing import cast
 
 import lightning as L
 import numpy as np
@@ -234,9 +236,9 @@ class SequenceTableDataModule(L.LightningDataModule):
         logger.info(
             "%s: %d train / %d val / %d test",
             split_desc,
-            len(self.train_dataset) if self.train_dataset else 0,
-            len(self.val_dataset) if self.val_dataset else 0,
-            len(self.test_dataset) if self.test_dataset else 0,
+            len(cast(Sized, self.train_dataset)) if self.train_dataset else 0,
+            len(cast(Sized, self.val_dataset)) if self.val_dataset else 0,
+            len(cast(Sized, self.test_dataset)) if self.test_dataset else 0,
         )
 
     def _loader(self, dataset: Dataset | None, *, shuffle: bool, drop_last: bool) -> DataLoader | None:
