@@ -2349,3 +2349,46 @@ class TestResolveInputMask:
         )
         with pytest.raises(ValueError, match="out-of-range indices"):
             gen.generate()
+
+
+class TestBatchedInference:
+    """Test that X_bar inference is chunked into ceil(N / batch_size) oracle calls."""
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_oracle_called_ceil_n_over_batch_size(self, mock_ledidi_with_callback):
+        """oracle is called ceil(N / batch_size) times for X_bar when N > batch_size."""
+        n_seqs = 5
+        batch_size = 2
+        model = MockEnformer(track_value=1.0)
+        provider = RandomSequenceProvider(length=256, random_state=42)
+
+        X_optimized = torch.randn(n_seqs, 4, 256)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        history = {"input_loss": [1.0], "output_loss": [0.5], "total_loss": [1.5]}
+        mock_ledidi_with_callback.return_value = [X_optimized, history]
+
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs=target_config,
+            ledidi_params={"batch_size": batch_size},
+        )
+
+        original_forward = MultiModelDesignOracle.forward
+        chunk_sizes = []
+
+        def spy_forward(self_inner, x):
+            chunk_sizes.append(x.shape[0])
+            return original_forward(self_inner, x)
+
+        with patch.object(MultiModelDesignOracle, "forward", spy_forward):
+            generator.generate()
+
+        # First call is oracle(X) for y_orig (1 sequence).
+        # Remaining calls are the ceil(n_seqs / batch_size) chunks for X_bar.
+        expected_chunks = (n_seqs + batch_size - 1) // batch_size
+        assert len(chunk_sizes) == 1 + expected_chunks
+        assert chunk_sizes[0] == 1  # y_orig: single input sequence
+        for size in chunk_sizes[1:]:
+            assert size <= batch_size
