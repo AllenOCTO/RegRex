@@ -97,7 +97,7 @@ class SingleSpecieDataset(Dataset):
         self.zarr_group = zarr.open(str(self.zarr_root), mode="r")
         self.specie_group = self.zarr_group[species]
 
-        # Optional CRESted-style specificity filter (applied on top of the base split).
+        # Optional per-region specificity filter (applied on top of the base split).
         self._apply_specificity_filter(split_config)
 
         # Get arrays
@@ -268,7 +268,7 @@ class SingleSpecieDataset(Dataset):
         return indices
 
     def _apply_specificity_filter(self, split_config: dict) -> None:
-        """Optionally restrict ``self.indices`` to CRESted-style specific peaks.
+        """Optionally restrict ``self.indices`` to specific peaks.
 
         Reads ``split_config["specificity_filter"]`` and, when enabled and the
         current split is listed in ``apply_to``, loads the sidecar parquet and

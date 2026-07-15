@@ -1,5 +1,5 @@
 """
-CRESted-style specificity scoring for peak-regression fine-tuning.
+Per-region specificity scoring for peak-regression fine-tuning.
 
 Produces a per-region scalar (Gini or proportion) across cell types and a
 boolean ``is_specific`` flag, stored as a sidecar parquet next to
@@ -55,8 +55,7 @@ __all__ = [
 
 def aggregate_target(
     target: np.ndarray,
-    aggregator: Literal["mean_all", "mean_central_K", "max"],
-    central_K: int | None = None,
+    aggregator: Literal["mean_all", "max"],
 ) -> np.ndarray:
     """Collapse a target array of shape ``(N, T, F)`` to ``(N, F)``.
 
@@ -67,54 +66,35 @@ def aggregate_target(
         target: Target array of shape ``(N, T, F)``.
         aggregator: Reduction to apply across the ``T`` axis:
             - ``"mean_all"``: average over all bins.
-            - ``"mean_central_K"``: average over the central ``central_K`` bins.
             - ``"max"``: max across bins.
-        central_K: Number of central bins for ``mean_central_K``. Required when
-            ``T > 1`` and ``aggregator == "mean_central_K"``.
 
     Returns:
         Array of shape ``(N, F)``.
 
     Raises:
-        ValueError: If ``target`` is not 3D, ``central_K`` is required but not
-            provided, or ``central_K`` exceeds ``T``.
+        ValueError: If ``target`` is not 3D or the aggregator is unknown.
     """
     if target.ndim != 3:
         msg = f"aggregate_target expects (N, T, F); got shape {target.shape}"
         logger.error(msg)
         raise ValueError(msg)
 
-    n, t, f = target.shape
-
-    if t == 1:
+    if target.shape[1] == 1:
         return target[:, 0, :]
 
-    if aggregator == "mean_all":
-        return target.mean(axis=1)
-
-    if aggregator == "max":
-        return target.max(axis=1)
-
-    if aggregator == "mean_central_K":
-        if central_K is None:
-            msg = "aggregator='mean_central_K' requires central_K"
+    match aggregator:
+        case "mean_all":
+            return target.mean(axis=1)
+        case "max":
+            return target.max(axis=1)
+        case _:
+            msg = f"Unknown aggregator '{aggregator}'. Use 'mean_all' or 'max'."
             logger.error(msg)
             raise ValueError(msg)
-        if central_K < 1 or central_K > t:
-            msg = f"central_K={central_K} must be in [1, T={t}]"
-            logger.error(msg)
-            raise ValueError(msg)
-        start = (t - central_K) // 2
-        end = start + central_K
-        return target[:, start:end, :].mean(axis=1)
-
-    msg = f"Unknown aggregator '{aggregator}'. Use 'mean_all', 'mean_central_K', or 'max'."
-    logger.error(msg)
-    raise ValueError(msg)
 
 
 # ---------------------------------------------------------------------------
-# Score functions (port of CRESted's crested.pp._utils)
+# Score functions
 # ---------------------------------------------------------------------------
 
 
@@ -138,9 +118,7 @@ def compute_gini(matrix: np.ndarray) -> np.ndarray:
         matrix: ``(N, F)`` per-region-per-celltype values (nonnegative expected).
 
     Returns:
-        ``(N,)`` array of Gini scores (max column has the score in CRESted; we
-        collapse to the row-wise max to yield one scalar per region, which is
-        the same value).
+        ``(N,)`` array of per-region Gini scores.
     """
     if matrix.ndim != 2:
         msg = f"compute_gini expects (N, F); got shape {matrix.shape}"
@@ -178,8 +156,6 @@ def compute_proportion(matrix: np.ndarray) -> np.ndarray:
 def apply_gini_std_rule(scores: np.ndarray, gini_std_threshold: float) -> tuple[np.ndarray, dict]:
     """Flag rows whose score exceeds ``mean + gini_std_threshold * std``.
 
-    Matches ``crested.pp.filter_regions_on_specificity``.
-
     Args:
         scores: ``(N,)`` per-region scores.
         gini_std_threshold: Number of standard deviations above the mean.
@@ -212,8 +188,7 @@ def compute_specificity(
     method: Literal["gini", "proportion"] = "gini",
     rule: Literal["gini_std"] = "gini_std",
     gini_std_threshold: float = 1.0,
-    aggregator: Literal["mean_all", "mean_central_K", "max"] = "mean_all",
-    central_K: int | None = None,
+    aggregator: Literal["mean_all", "max"] = "mean_all",
 ) -> tuple[pd.DataFrame, dict]:
     """Compute the specificity table for one species.
 
@@ -229,7 +204,6 @@ def compute_specificity(
             is shipped in v1.
         gini_std_threshold: Threshold in standard deviations above the mean.
         aggregator: Reduction across the ``T`` axis when ``T > 1``.
-        central_K: Required for ``aggregator="mean_central_K"``.
 
     Returns:
         Tuple of (dataframe with the sidecar schema, metadata dict).
@@ -249,12 +223,9 @@ def compute_specificity(
     ids = grp["id"][:]
 
     n, t, f = target.shape
-    logger.info(
-        f"[{species}] target shape=(N={n}, T={t}, F={f}); aggregator={aggregator}"
-        + (f", central_K={central_K}" if aggregator == "mean_central_K" else "")
-    )
+    logger.info(f"[{species}] target shape=(N={n}, T={t}, F={f}); aggregator={aggregator}")
 
-    matrix = aggregate_target(target, aggregator=aggregator, central_K=central_K)
+    matrix = aggregate_target(target, aggregator=aggregator)
 
     # Zero out negatives so score functions behave (targets are expected nonnegative
     # but bigwig binning can, in rare cases, produce small negatives).
@@ -297,7 +268,6 @@ def compute_specificity(
         "rule": rule,
         "gini_std_threshold": gini_std_threshold,
         "aggregator": aggregator,
-        "central_K": central_K,
         "zarr_root": str(zarr_root),
         "species": species,
         "n_total": stats["n_total"],

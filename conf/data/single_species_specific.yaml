@@ -1,4 +1,4 @@
-# Single-species data config with CRESted-style specificity filter enabled.
+# Single-species data config with the per-region specificity filter enabled.
 #
 # Mirrors single_species.yaml (chromosome splits for Homo_sapiens) but restricts
 # each split to windows flagged specific in the sidecar

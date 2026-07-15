@@ -1,5 +1,5 @@
-# CRESted-style two-stage fine-tuning: pretrain on all peaks, then fine-tune
-# on the subset of cell-type-specific peaks (Gini-based specificity filter).
+# Two-stage fine-tuning: pretrain on all peaks, then fine-tune on the subset
+# of cell-type-specific peaks (Gini-based specificity filter).
 #
 # Workflow:
 #   1. Build the zarr in peak-regression (bed_region) mode with `zarr_build.py`.

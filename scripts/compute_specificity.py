@@ -42,8 +42,6 @@ def run(cfg: dict) -> None:
     rule = str(cfg.get("rule", "gini_std"))
     gini_std_threshold = float(cfg.get("gini_std_threshold", 1.0))
     aggregator = str(cfg.get("aggregator", "mean_all"))
-    central_K = cfg.get("central_K")
-    central_K = int(central_K) if central_K is not None else None
     overwrite = bool(cfg.get("overwrite", False))
 
     for species in species_list:
@@ -63,7 +61,6 @@ def run(cfg: dict) -> None:
             rule=rule,  # type: ignore[arg-type]
             gini_std_threshold=gini_std_threshold,
             aggregator=aggregator,  # type: ignore[arg-type]
-            central_K=central_K,
         )
         write_specificity_parquet(df, meta, out_path)
 

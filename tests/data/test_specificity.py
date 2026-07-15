@@ -82,20 +82,6 @@ def test_aggregate_target_mean_all():
     np.testing.assert_allclose(out, np.array([[2.0, 3.0]]))
 
 
-def test_aggregate_target_mean_central_k():
-    # T = 5, keep central 3 bins -> indices [1, 2, 3]
-    target = np.arange(5 * 2, dtype=np.float32).reshape(1, 5, 2)
-    out = aggregate_target(target, aggregator="mean_central_K", central_K=3)
-    expected = target[:, 1:4, :].mean(axis=1)
-    np.testing.assert_allclose(out, expected)
-
-
-def test_aggregate_target_central_k_missing_raises():
-    target = np.zeros((1, 4, 2), dtype=np.float32)
-    with pytest.raises(ValueError, match="central_K"):
-        aggregate_target(target, aggregator="mean_central_K")
-
-
 def test_aggregate_target_max():
     target = np.array([[[1.0, 5.0], [3.0, 2.0]]], dtype=np.float32)
     out = aggregate_target(target, aggregator="max")

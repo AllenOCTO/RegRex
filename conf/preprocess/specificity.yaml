@@ -1,4 +1,4 @@
-# Specificity sidecar for CRESted-style fine-tuning.
+# Specificity sidecar for two-stage peak-regression fine-tuning.
 #
 # Computes a per-region scalar (Gini or proportion) across cell types and a
 # boolean `is_specific` flag, written to
@@ -21,7 +21,7 @@ species: [Homo_sapiens]
 tables_dir: null
 
 # Score to compute per region across cell types.
-#   gini       - CRESted default; ranges [0, 1], higher = more specific.
+#   gini       - ranges [0, 1], higher = more specific.
 #   proportion - max / sum across cell types.
 method: gini
 
@@ -32,11 +32,9 @@ gini_std_threshold: 1.0
 
 # Aggregation across the target's bin (T) axis, used only when T > 1. When
 # T == 1 (BED-region / peak-regression zarr) this is a no-op regardless.
-#   mean_all         - average over all bins.
-#   mean_central_K   - average over the central `central_K` bins; requires central_K.
-#   max              - max across bins.
+#   mean_all  - average over all bins.
+#   max       - max across bins.
 aggregator: mean_all
-central_K: null
 
 # Refuse to overwrite an existing sidecar unless true.
 overwrite: false
