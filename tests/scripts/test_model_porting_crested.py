@@ -65,7 +65,9 @@ def _make_fake_dilated_cnn(
 
     layers = [
         FakeLayer(
-            "conv1d", weights=[rng.standard_normal((fc_size, 4, fc_filters)).astype(np.float32)], cls_name="Conv1D"
+            "conv1d",
+            weights=[rng.standard_normal((fc_size, 4, fc_filters)).astype(np.float32)],
+            cls_name="Conv1D",
         ),
         FakeLayer("batch_normalization", weights=bn_weights(fc_filters), config=bn_cfg, cls_name="BatchNormalization"),
         FakeLayer("dropout_0", config={"rate": 0.1}, cls_name="Dropout"),
