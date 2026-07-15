@@ -1,0 +1,5 @@
+# Borzoi Poisson-multinomial loss (exact parity with baskerville).
+_target_: regrex.losses.PoissonMultinomial
+# Weight of the Poisson total (magnitude) term. Borzoi trains at 0.2; up-weighting
+# the position-shape term is the point (at 1.0 the loss equals plain Poisson NLL).
+total_weight: 0.2

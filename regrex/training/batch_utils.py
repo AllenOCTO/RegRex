@@ -119,6 +119,32 @@ def select_valid_bins(
     return output[valid], target[valid]
 
 
+def compute_masked_loss(
+    loss_fn: torch.nn.Module, output: torch.Tensor, target: torch.Tensor, mask: torch.Tensor
+) -> torch.Tensor:
+    """Apply the mask and compute the loss, dispatching on the loss's structure needs.
+
+    Structure-aware losses (``loss_fn.needs_window_structure``) require the intact
+    ``[B, L, C]`` window to reduce over positions per sample; they receive the
+    unflattened tensors plus the mask. Element-wise losses take the existing
+    flattened ``[N_valid_bins, C]`` fast path, which is numerically identical for
+    them (see :func:`select_valid_bins`).
+
+    Args:
+        loss_fn: Loss function.
+        output: Predictions ``[B, L, C]``.
+        target: Targets ``[B, L, C]``.
+        mask: Boolean validity mask ``[B, L, C]``.
+
+    Returns:
+        Scalar loss.
+    """
+    if getattr(loss_fn, "needs_window_structure", False):
+        return loss_fn(output, target, mask=mask)
+    output_valid, target_valid = select_valid_bins(output, target, mask)
+    return loss_fn(output_valid, target_valid)
+
+
 def process_single_batch(
     batch: dict[str, torch.Tensor],
     model: torch.nn.Module,
@@ -176,8 +202,7 @@ def process_single_batch(
     # .contiguous() is required: expand() produces a non-contiguous tensor and
     # boolean indexing on non-contiguous CUDA tensors causes illegal memory access under DDP
     mask = mask.bool().contiguous()
-    output_valid, target_valid = select_valid_bins(output, target, mask)
-    loss = loss_fn(output_valid, target_valid)
+    loss = compute_masked_loss(loss_fn, output, target, mask)
     return loss, output, target, mask
 
 
@@ -233,8 +258,7 @@ def process_multi_batch(
         # .contiguous() is required: expand() produces a non-contiguous tensor and
         # boolean indexing on non-contiguous CUDA tensors causes illegal memory access under DDP
         mask = mask.bool().contiguous()
-        output_valid, target_valid = select_valid_bins(output, target, mask)
-        losses[species] = loss_fn(output_valid, target_valid)
+        losses[species] = compute_masked_loss(loss_fn, output, target, mask)
         outputs[species] = output
         targets[species] = target
         masks[species] = mask

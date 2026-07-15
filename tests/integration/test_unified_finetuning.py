@@ -595,6 +595,22 @@ class TestDilatedCNNAdapter:
         adapter = DilatedCNNAdapter(model, num_tracks=10, post_transformer_embed=False)
         assert adapter.num_tracks == 10
 
+    def test_disable_output_activation_sets_identity(self):
+        """disable_output_activation=True replaces the base model's activation for logits."""
+        from regrex.models.head_adapters import DilatedCNNAdapter
+
+        model = self._make_dilated_cnn_mock(num_tracks=10)
+        model.output_activation = nn.Softplus()
+        DilatedCNNAdapter(model, num_tracks=5, disable_output_activation=True)
+        assert isinstance(model.output_activation, nn.Identity)
+
+    def test_disable_output_activation_missing_attr_raises(self):
+        from regrex.models.head_adapters import DilatedCNNAdapter
+
+        model = self._make_dilated_cnn_mock(num_tracks=10)  # no output_activation attr
+        with pytest.raises(AttributeError, match="output_activation"):
+            DilatedCNNAdapter(model, num_tracks=5, disable_output_activation=True)
+
 
 class TestDilatedCNNFromPretrained:
     """Tests for DilatedCNN.from_pretrained classmethod."""
