@@ -245,6 +245,11 @@ def ledidi_with_callback(
         X_bar = X_bar[:, 0]  # type: ignore[call-overload]
         designers = [d[0] for d in designers]
         histories = None if not return_history else [h[0] for h in histories]
+    else:
+        # Flatten repeat and sample dims: (ny, n_repeats, n_samples, 4, L) -> (ny, n_repeats * n_samples, 4, L).
+        # The block below further squeezes ny to 3D when len(y_bar) == 1.
+        X_bar_t: torch.Tensor = X_bar  # type: ignore[assignment]
+        X_bar = X_bar_t.flatten(1, 2)  # type: ignore[assignment]
 
     if len(y_bar) == 1:
         X_bar = X_bar[0]
