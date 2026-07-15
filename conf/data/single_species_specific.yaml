@@ -1,12 +1,14 @@
-# Single-species data config with the per-region specificity filter enabled.
+# Scalar (peak-regression) data config with the per-region specificity filter,
+# modeled on the DeepBICCN2 setup: mouse (mm10) cortex, dilated_cnn architecture,
+# one scalar accessibility value per cell type per region.
 #
-# Mirrors single_species.yaml (chromosome splits for Homo_sapiens) but restricts
-# each split to windows flagged specific in the sidecar
+# Mirrors single_species_scalar.yaml but for mouse and restricts each split to
+# windows flagged specific in the sidecar
 # `<zarr_root>.parent/tables/<species>_specificity.parquet`.
 #
 # Prerequisites:
-#   1. Zarr built with `zarr_build.py` (peak-regression / bed_region mode
-#      recommended, i.e. T == 1).
+#   1. Zarr built in peak-regression mode with `zarr_build.py` (scalar target,
+#      e.g. target_length over a 2114 bp window => T == 1).
 #   2. Sidecar computed once via `scripts/compute_specificity.py`.
 #
 # See conf/config_finetune_specific.yaml for a matching fine-tune preset.
@@ -14,12 +16,13 @@
 _target_: regrex.data.lightning_datamodule.ZarrDataModule
 zarr_root: ???
 mode: single-species
-species: Homo_sapiens
+species: mouse
 split_config:
   method: chromosome
-  train_chroms: [chr2, chr4, chr5, chr7, chr9, chr10, chr11, chr12, chr13, chr14, chr15, chr16, chr17, chr18, chr19, chr21, chr22, chrX, chrY]
-  val_chroms: [chr8, chr20]
-  test_chroms: [chr1, chr3, chr6]
+  # mm10 chromosome split (DeepBICCN2-style).
+  train_chroms: [chr2, chr3, chr4, chr5, chr6, chr7, chr11, chr12, chr13, chr14, chr15, chr16, chr17, chr19, chrX, chrY]
+  val_chroms: [chr8, chr10]
+  test_chroms: [chr1, chr9, chr18]
 
   specificity_filter:
     enabled: true
@@ -29,7 +32,7 @@ split_config:
     # on the full peak set for comparable metrics.
     apply_to: [train, val, test]
 
-batch_size: 12
+batch_size: 1024
 num_workers: 16
 pin_memory: true
 drop_last: true

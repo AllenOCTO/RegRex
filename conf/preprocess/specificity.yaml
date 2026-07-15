@@ -8,13 +8,13 @@
 #   uv run python scripts/compute_specificity.py \
 #       preprocess=specificity \
 #       preprocess.zarr_root=/path/to/dataset.zarr \
-#       preprocess.species='[Homo_sapiens]'
+#       preprocess.species='[mouse]'
 
 # Required: path to the built zarr.
 zarr_root: ???
 
 # Species groups inside the zarr to score.
-species: [Homo_sapiens]
+species: [mouse]
 
 # Where to write `<species>_specificity.parquet`. Defaults to
 # `<zarr_root>.parent/tables` when null.

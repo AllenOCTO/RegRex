@@ -1,31 +1,35 @@
-# Two-stage fine-tuning: pretrain on all peaks, then fine-tune on the subset
-# of cell-type-specific peaks (Gini-based specificity filter).
+# Two-stage DilatedCNN fine-tuning (DeepBICCN2-style): pretrain on all peaks,
+# then fine-tune on the subset of cell-type-specific peaks (specificity filter).
+#
+# Modeled on DeepBICCN2: mouse (mm10) cortex, dilated_cnn architecture, scalar
+# peak regression over 19 cell types, CosineMSELogLoss. Mirrors
+# config_finetune_dilated_cnn.yaml but swaps the data preset for
+# single_species_specific (which enables split_config.specificity_filter).
 #
 # Workflow:
-#   1. Build the zarr in peak-regression (bed_region) mode with `zarr_build.py`.
-#   2. Pretrain on all peaks with `config_train.yaml` (or `config_finetune.yaml`
-#      if starting from a foundation model).
+#   1. Build the zarr in peak-regression mode with `zarr_build.py` (scalar target).
+#   2. Pretrain a DilatedCNN on all peaks with `config_train.yaml`.
 #   3. Compute the specificity sidecar once:
 #         uv run python scripts/compute_specificity.py \
 #             preprocess=specificity \
 #             preprocess.zarr_root=/path/to/dataset.zarr \
-#             preprocess.species='[Homo_sapiens]'
+#             preprocess.species='[mouse]'
 #   4. Fine-tune on specific peaks:
 #         uv run python regrex/train.py --config-name config_finetune_specific \
 #             name=my_specific_finetune \
 #             data.zarr_root=/path/to/dataset.zarr \
-#             finetuning.pretrained_model.checkpoint=/path/to/pretrained.ckpt
+#             finetuning.pretrained_model.model_name=your-org/dilated-cnn-mouse
 #
-# The data preset (single_species_specific) enables split_config.specificity_filter,
-# which intersects each split's indices with the sidecar's `is_specific` mask.
-# Everything else mirrors config_finetune.yaml.
+# The data preset (single_species_specific) intersects each split's indices with
+# the sidecar's `is_specific` mask. Everything else mirrors
+# config_finetune_dilated_cnn.yaml.
 
 defaults:
-  - data: single_species_specific
-  - metrics: enformer
+  - data: single_species_specific  # scalar (GAP) output — matches DilatedCNN output_length=1
+  - metrics: dilated_cnn           # per-target scalar Pearson / cosine metrics
   - logger: wandb
   - trainer: default
-  - loss: poisson
+  - loss: cosinemselogloss         # DeepBICCN2 / CREsted peak-regression loss
   - optimizer: adam
   - scheduler: warmup
   - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
@@ -48,23 +52,25 @@ matmul_precision:
 mode: ${data.mode}
 name: ???
 
-# Fine-tuning configuration (three-step: load pretrained -> adapter -> freeze).
-# Defaults mirror config_finetune.yaml; override on the CLI or in a downstream
-# config for a different backbone.
+# Fine-tuning configuration for DilatedCNN (three-step: load pretrained ->
+# adapter -> freeze). Mirrors config_finetune_dilated_cnn.yaml.
 finetuning:
+  # 1. Pretrained DilatedCNN (Lightning .ckpt from HuggingFace Hub).
   pretrained_model:
     _target_: regrex.models.checkpoint_utils.load_model_from_pretrained
-    model_name: EleutherAI/enformer-official-rough
-    source: huggingface
-    model_type: enformer
-    use_tf_gamma: true
+    model_name: ???  # HuggingFace repo ID, e.g. "your-org/dilated-cnn-mouse"
+    source: huggingface_checkpoint
+    filename: model.ckpt
+    architecture: dilated_cnn
 
+  # 2. DilatedCNNAdapter replaces output_linear; num_tracks inferred from data.
   adapter:
-    model_type: enformer
-    post_transformer_embed: false
+    model_type: dilated_cnn
 
+  # 3. Freeze nothing — fine-tune the entire model end to end. An empty
+  #    freeze_groups leaves all parameters trainable.
   freezing:
-    unfreeze_groups: [head]
+    freeze_groups: []
 
 # Model config (unused in fine-tuning, kept for compatibility).
 model_config: {}
