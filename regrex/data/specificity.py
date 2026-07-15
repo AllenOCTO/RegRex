@@ -41,7 +41,7 @@ __all__ = [
     "aggregate_target",
     "compute_gini",
     "compute_proportion",
-    "apply_gini_std_rule",
+    "apply_std_rule",
     "compute_specificity",
     "write_specificity_parquet",
     "load_specificity_mask",
@@ -153,19 +153,21 @@ def compute_proportion(matrix: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 
-def apply_gini_std_rule(scores: np.ndarray, gini_std_threshold: float) -> tuple[np.ndarray, dict]:
-    """Flag rows whose score exceeds ``mean + gini_std_threshold * std``.
+def apply_std_rule(scores: np.ndarray, std_threshold: float) -> tuple[np.ndarray, dict]:
+    """Flag rows whose score exceeds ``mean + std_threshold * std``.
+
+    Applies to any per-region score (Gini, proportion, etc.).
 
     Args:
         scores: ``(N,)`` per-region scores.
-        gini_std_threshold: Number of standard deviations above the mean.
+        std_threshold: Number of standard deviations above the mean.
 
     Returns:
         Tuple of (boolean mask of shape ``(N,)``, stats dict for logging).
     """
     mean = float(scores.mean())
     std = float(scores.std())
-    threshold = mean + gini_std_threshold * std
+    threshold = mean + std_threshold * std
     mask = scores > threshold
     stats = {
         "mean": mean,
@@ -186,8 +188,8 @@ def compute_specificity(
     zarr_root: Path | str,
     species: str,
     method: Literal["gini", "proportion"] = "gini",
-    rule: Literal["gini_std"] = "gini_std",
-    gini_std_threshold: float = 1.0,
+    rule: Literal["std"] = "std",
+    std_threshold: float = 1.0,
     aggregator: Literal["mean_all", "max"] = "mean_all",
 ) -> tuple[pd.DataFrame, dict]:
     """Compute the specificity table for one species.
@@ -200,9 +202,9 @@ def compute_specificity(
         zarr_root: Path to the zarr root.
         species: Species group inside the zarr.
         method: Score to compute (``"gini"`` or ``"proportion"``).
-        rule: Rule to derive ``is_specific`` from the score. Only ``"gini_std"``
-            is shipped in v1.
-        gini_std_threshold: Threshold in standard deviations above the mean.
+        rule: Rule to derive ``is_specific`` from the score. Only ``"std"``
+            (``mean + std_threshold * std``) is shipped in v1.
+        std_threshold: Threshold in standard deviations above the mean.
         aggregator: Reduction across the ``T`` axis when ``T > 1``.
 
     Returns:
@@ -240,10 +242,10 @@ def compute_specificity(
         logger.error(msg)
         raise ValueError(msg)
 
-    if rule == "gini_std":
-        mask, stats = apply_gini_std_rule(scores, gini_std_threshold=gini_std_threshold)
+    if rule == "std":
+        mask, stats = apply_std_rule(scores, std_threshold=std_threshold)
     else:
-        msg = f"Unknown rule '{rule}'. Only 'gini_std' is supported in v1."
+        msg = f"Unknown rule '{rule}'. Only 'std' is supported in v1."
         logger.error(msg)
         raise ValueError(msg)
 
@@ -266,7 +268,7 @@ def compute_specificity(
     meta = {
         "method": method,
         "rule": rule,
-        "gini_std_threshold": gini_std_threshold,
+        "std_threshold": std_threshold,
         "aggregator": aggregator,
         "zarr_root": str(zarr_root),
         "species": species,

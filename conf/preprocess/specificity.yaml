@@ -25,10 +25,11 @@ tables_dir: null
 #   proportion - max / sum across cell types.
 method: gini
 
-# Rule to derive `is_specific`. Only `gini_std` is shipped in v1 - a region is
-# flagged when its score exceeds `mean + gini_std_threshold * std`.
-rule: gini_std
-gini_std_threshold: 1.0
+# Rule to derive `is_specific`. Only `std` is shipped in v1 - a region is
+# flagged when its score exceeds `mean + std_threshold * std`. Works with any
+# score (gini or proportion).
+rule: std
+std_threshold: 1.0
 
 # Aggregation across the target's bin (T) axis, used only when T > 1. When
 # T == 1 (BED-region / peak-regression zarr) this is a no-op regardless.

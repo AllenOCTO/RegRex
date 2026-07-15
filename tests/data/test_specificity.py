@@ -13,7 +13,7 @@ import zarr
 from regrex.data.specificity import (
     _gini_1d,
     aggregate_target,
-    apply_gini_std_rule,
+    apply_std_rule,
     compute_gini,
     compute_proportion,
     compute_specificity,
@@ -99,9 +99,9 @@ def test_aggregate_target_unknown_aggregator():
 # ---------------------------------------------------------------------------
 
 
-def test_apply_gini_std_rule_matches_manual():
+def test_apply_std_rule_matches_manual():
     scores = np.array([0.1, 0.2, 0.3, 0.9, 0.95], dtype=np.float32)
-    mask, stats = apply_gini_std_rule(scores, gini_std_threshold=1.0)
+    mask, stats = apply_std_rule(scores, std_threshold=1.0)
     manual_threshold = float(scores.mean() + 1.0 * scores.std())
     assert stats["threshold"] == pytest.approx(manual_threshold)
     np.testing.assert_array_equal(mask, scores > manual_threshold)
@@ -184,8 +184,8 @@ def test_compute_specificity_end_to_end(specific_zarr, tmp_path):
         zarr_root=specific_zarr["zarr_root"],
         species=specific_zarr["species"],
         method="gini",
-        rule="gini_std",
-        gini_std_threshold=0.0,
+        rule="std",
+        std_threshold=0.0,
     )
 
     assert list(df.columns) == ["id", "specificity", "method", "is_specific"]
@@ -206,8 +206,8 @@ def test_compute_specificity_end_to_end(specific_zarr, tmp_path):
 
     # Metadata provenance is populated.
     assert meta["method"] == "gini"
-    assert meta["rule"] == "gini_std"
-    assert meta["gini_std_threshold"] == 0.0
+    assert meta["rule"] == "std"
+    assert meta["std_threshold"] == 0.0
     assert meta["n_total"] == len(df)
 
     # Round-trip through parquet, including custom metadata.
@@ -220,7 +220,7 @@ def test_compute_specificity_end_to_end(specific_zarr, tmp_path):
     assert b"regrex_specificity" in md
     provenance = json.loads(md[b"regrex_specificity"].decode("utf-8"))
     assert provenance["method"] == "gini"
-    assert provenance["rule"] == "gini_std"
+    assert provenance["rule"] == "std"
 
 
 def test_compute_specificity_unknown_method_raises(specific_zarr):
@@ -268,15 +268,15 @@ def test_load_specificity_mask_detects_id_mismatch(specific_zarr, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def _write_sidecar(specific_zarr, gini_std_threshold: float = 0.0):
+def _write_sidecar(specific_zarr, std_threshold: float = 0.0):
     # Threshold 0.0 flags the fixture's specific half deterministically; see
     # test_compute_specificity_end_to_end for rationale.
     df, meta = compute_specificity(
         zarr_root=specific_zarr["zarr_root"],
         species=specific_zarr["species"],
         method="gini",
-        rule="gini_std",
-        gini_std_threshold=gini_std_threshold,
+        rule="std",
+        std_threshold=std_threshold,
     )
     out_path = specific_zarr["tables_dir"] / f"{specific_zarr['species']}_specificity.parquet"
     write_specificity_parquet(df, meta, out_path)
