@@ -34,7 +34,8 @@ def run(cfg: dict) -> None:
         logger.error(msg)
         raise FileNotFoundError(msg)
 
-    species_list = list(cfg["species"])
+    species = cfg["species"]
+    species_list = [species] if isinstance(species, str) else list(species)
     tables_dir = cfg.get("tables_dir")
     tables_dir = Path(tables_dir) if tables_dir is not None else zarr_root.parent / "tables"
 

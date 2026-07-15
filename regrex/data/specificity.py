@@ -300,9 +300,15 @@ def write_specificity_parquet(
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
+    import regrex
+
     table = pa.Table.from_pandas(df, preserve_index=False)
     md = dict(table.schema.metadata or {})
-    md[b"regrex_specificity"] = json.dumps(metadata).encode("utf-8")
+
+    metadata_out = dict(metadata)
+    metadata_out.setdefault("regrex_version", regrex.__version__)
+    md[b"regrex_specificity"] = json.dumps(metadata_out).encode("utf-8")
+
     table = table.replace_schema_metadata(md)
     pq.write_table(table, out_path)
     logger.info(f"Wrote specificity sidecar: {out_path}")
@@ -341,7 +347,7 @@ def load_specificity_mask(
         logger.error(msg)
         raise FileNotFoundError(msg)
 
-    df = pd.read_parquet(table_path)
+    df = pd.read_parquet(table_path, columns=["id", "is_specific"])
 
     zarr_len = int(zarr_id_array.shape[0])
     if len(df) != zarr_len:
