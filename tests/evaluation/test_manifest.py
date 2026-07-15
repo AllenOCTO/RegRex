@@ -305,3 +305,18 @@ class TestModelGroups:
     def test_restrict_to_shared_targets_defaults_false(self) -> None:
         manifest = EvaluationManifest.from_config({"manifest": {"entries": [_validated_entry_cfg()]}})
         assert manifest.validated_enhancer_entries[0].restrict_to_shared_targets is False
+
+    def test_signal_summary_defaults_mean(self) -> None:
+        manifest = EvaluationManifest.from_config({"manifest": {"entries": [_validated_entry_cfg()]}})
+        assert manifest.validated_enhancer_entries[0].signal_summary == "mean"
+
+    def test_signal_summary_parsed(self) -> None:
+        cfg = {"manifest": {"entries": [_validated_entry_cfg(signal_summary="max")]}}
+        manifest = EvaluationManifest.from_config(cfg)
+        assert manifest.validated_enhancer_entries[0].signal_summary == "max"
+
+    def test_signal_summary_invalid_raises(self) -> None:
+        cfg = {"manifest": {"entries": [_validated_entry_cfg(signal_summary="median")]}}
+        with pytest.raises(ValueError, match="signal_summary"):
+            EvaluationManifest.from_config(cfg)
+

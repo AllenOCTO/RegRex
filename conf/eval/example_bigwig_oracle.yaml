@@ -1,0 +1,63 @@
+# Validated-enhancer evaluation with a measured-signal (bigWig) ORACLE baseline.
+#
+# A bigWig-signal "model" reads measured accessibility (e.g. ATAC-seq) directly
+# at each enhancer's coordinate — one value per cell-type track — and drops into
+# the validated-enhancer eval like any checkpoint model. Because it reports the
+# true measured signal, it acts as a ceiling: how well does accessibility alone
+# rank the correct cell type, versus a trained model.
+#
+# The bigWig set behaves exactly like a model's tracks: its cell-type names are
+# the track vocabulary that `target_to_track` maps onto. Listing it alongside
+# checkpoints gives a head-to-head model-vs-oracle comparison.
+#
+# Run:
+#   uv run python regrex/evaluate.py eval=example_bigwig_oracle
+
+manifest:
+  entry_type: validated_enhancer_eval
+
+  # Mix a trained model with the bigWig oracle. A bigWig "model" is referenced
+  # with the `bigwig:` prefix pointing at a track manifest (cell-type -> .bw),
+  # or by a model-zoo name whose registry entry uses `source: bigwig`.
+  model:
+    - BG-human-dilatedCNN
+    - bigwig:conf/eval/example_bigwig_tracks.yaml
+
+  enhancer_table: data/enhancers/motor_cortex_enhancers.csv
+  coord_column: Coordinates          # chr:start-end; used for BOTH FASTA fetch and bigWig lookup
+  enhancer_id_column: Enhancer ID
+  target_column: Primary TCP
+
+  # Checkpoint models fetch sequences from FASTA; the bigWig oracle ignores this
+  # and reads signal by coordinate. Provide it for the checkpoint entries.
+  fasta:
+    hg38: /path/to/hg38.fa
+
+  # Interval summary for bigWig-signal models: "mean" (default) or "max" (peak
+  # height). Ignored by checkpoint/pretrained models.
+  signal_summary: max
+
+  # Score every model on the intersection of tracks it has, so metrics stay
+  # comparable when the model and the bigWig set expose different cell types.
+  restrict_to_shared_targets: true
+
+  batch_size: 16
+  topk: 5
+  metrics:
+    - validated_enhancer_top1_accuracy
+    - validated_enhancer_topk_accuracy
+    - validated_enhancer_target_rank
+    - validated_enhancer_specificity_ratio
+
+  entries:
+    # Track names here must match BOTH the checkpoint model's target_names and
+    # the bigWig track names (the keys in example_bigwig_tracks.yaml).
+    - target_to_track:
+        L2-3_IT: L2_3_IT
+        L4_IT: L4_IT
+        L5_ET: L5_ET
+        L5_IT: L5_IT
+        L6_CT: L6_CT
+        Pvalb: Pvalb
+        Sst: Sst
+        Vip: Vip

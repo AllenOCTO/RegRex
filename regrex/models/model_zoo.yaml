@@ -21,6 +21,12 @@
 #                                  Location is inferred from `path`: an s3:// URI
 #                                  is fetched from S3, anything else is treated as
 #                                  a HuggingFace repo ID.
+#                     "bigwig"     A YAML manifest of per-cell-type bigWig tracks
+#                                  (a `tracks:` mapping of name -> .bw path),
+#                                  loaded into a BigWigSignalModel oracle that
+#                                  scores regions from measured signal by
+#                                  coordinate. `architecture` is unused (set it
+#                                  to "bigwig"); `path` is the manifest file.
 #   path         – HuggingFace repo ID (e.g. "org/model") or s3:// URI
 #
 # Optional fields:

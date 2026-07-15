@@ -34,6 +34,7 @@ from typing import Literal, cast
 import yaml
 
 from regrex.models.base import BaseModel
+from regrex.models.bigwig_signal import BigWigSignalModel
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -152,6 +153,8 @@ def load_model(
         model = _load_registered(
             registry[name], name, cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
         )
+    elif name.startswith("bigwig:"):
+        model = _load_bigwig_manifest(name[len("bigwig:") :])
     elif name.startswith("s3://"):
         model = _load_local_checkpoint(_download_from_s3(name, cache_dir=cache, s3_kwargs=s3_kwargs), device=device)
     elif Path(name).expanduser().is_file():
@@ -200,6 +203,8 @@ def _load_registered(
       :func:`~regrex.hub.push.push_to_hub` produces). Its location is
       inferred from ``path``: an ``s3://`` URI is downloaded from S3, otherwise
       ``path`` is treated as a HuggingFace repo ID.
+    - ``bigwig`` — a YAML manifest of per-cell-type bigWig tracks, loaded into a
+      :class:`~regrex.models.bigwig_signal.BigWigSignalModel` oracle.
     """
     source = entry["source"]
     architecture = entry["architecture"]
@@ -211,10 +216,44 @@ def _load_registered(
         if path.startswith("s3://"):
             return _load_local_checkpoint(_download_from_s3(path, cache_dir=cache, s3_kwargs=s3_kwargs), device=device)
         return _load_from_hf_repo(path, hf_token=hf_token, cache_dir=cache, device=device)
+    if source == "bigwig":
+        return _load_bigwig_manifest(path)
 
-    msg = f"Unsupported source '{source}' for model '{name}' in registry. Expected 'pretrained' or 'checkpoint'."
+    msg = f"Unsupported source '{source}' for model '{name}' in registry. Expected 'pretrained', 'checkpoint', or 'bigwig'."
     logger.error(msg)
     raise ValueError(msg)
+
+
+def _load_bigwig_manifest(path: str) -> BigWigSignalModel:
+    """Build a :class:`BigWigSignalModel` from a YAML bigWig-track manifest.
+
+    The manifest is a YAML file with a ``tracks`` mapping of cell-type name to
+    bigWig file path::
+
+        tracks:
+          Astrocyte: /data/atac/human/Astrocyte.bw
+          Pvalb: /data/atac/human/Pvalb.bw
+
+    Raises
+    ------
+    FileNotFoundError
+        If the manifest file does not exist.
+    ValueError
+        If the manifest has no non-empty ``tracks`` mapping.
+    """
+    manifest_path = Path(path).expanduser()
+    if not manifest_path.is_file():
+        msg = f"bigWig track manifest not found: {manifest_path}"
+        logger.error(msg)
+        raise FileNotFoundError(msg)
+    with open(manifest_path) as f:
+        raw = yaml.safe_load(f)
+    tracks = raw.get("tracks") if isinstance(raw, dict) else None
+    if not isinstance(tracks, dict) or not tracks:
+        msg = f"bigWig track manifest {manifest_path} must contain a non-empty 'tracks' mapping."
+        logger.error(msg)
+        raise ValueError(msg)
+    return BigWigSignalModel({str(name): str(track_path) for name, track_path in tracks.items()})
 
 
 def _load_pretrained_weights(

@@ -26,6 +26,7 @@ from regrex.evaluation.metrics_registry import (
 )
 from regrex.evaluation.plots import plot_validated_enhancer_results
 from regrex.models.base import BaseModel
+from regrex.models.bigwig_signal import BigWigSignalModel
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import validate_dna_sequence
 
@@ -325,6 +326,88 @@ def _score_from_fasta(
     return torch.cat(batch_scores, dim=0), table
 
 
+def _parse_coordinate(coord: object) -> tuple[str, int, int] | None:
+    """Parse a ``chr:start-end`` string into ``(chrom, start, end)``.
+
+    Commas in the coordinate are stripped. Returns ``None`` when the value is
+    not a well-formed coordinate (missing ``:``/``-`` or non-integer bounds).
+    """
+    text = str(coord).replace(",", "").strip()
+    if ":" not in text or "-" not in text:
+        return None
+    chrom, rest = text.split(":", 1)
+    start_str, _, end_str = rest.partition("-")
+    try:
+        return chrom, int(start_str), int(end_str)
+    except ValueError:
+        return None
+
+
+def _score_from_bigwig(
+    table: pd.DataFrame,
+    entry: ValidatedEnhancerEntry,
+    model: BigWigSignalModel,
+    skipped: list[dict[str, object]],
+) -> tuple[torch.Tensor, pd.DataFrame]:
+    """Score each enhancer by reading measured signal from per-cell-type bigWigs.
+
+    For every row, the coordinate in ``entry.coord_column`` is summarized with
+    ``entry.signal_summary`` (``"mean"``/``"max"``) over each track's bigWig,
+    producing a ``(n_kept, num_tracks)`` score tensor. Rows with malformed
+    coordinates are recorded as ``invalid_coordinate``; rows whose chromosome is
+    absent from the bigWigs (or otherwise unqueryable) as ``fetch_failed``.
+
+    Raises:
+        ValueError: If no rows could be scored.
+    """
+    track_names = model.target_names
+    coords = table[entry.coord_column].tolist()
+
+    kept_positions: list[int] = []
+    kept_scores: list[list[float]] = []
+    skip_positions: dict[str, list[int]] = {"invalid_coordinate": [], "fetch_failed": []}
+
+    for pos, coord in enumerate(coords):
+        parsed = _parse_coordinate(coord)
+        if parsed is None:
+            skip_positions["invalid_coordinate"].append(pos)
+            continue
+        chrom, start, end = parsed
+        row_scores: list[float] = []
+        failed = False
+        for name in track_names:
+            value = model.summarize(name, chrom, start, end, entry.signal_summary)
+            if value is None:
+                failed = True
+                break
+            row_scores.append(value)
+        if failed:
+            skip_positions["fetch_failed"].append(pos)
+            continue
+        kept_positions.append(pos)
+        kept_scores.append(row_scores)
+
+    for drop_reason, positions in skip_positions.items():
+        if positions:
+            logger.warning("Dropping %d rows (%s) in bigWig scoring", len(positions), drop_reason)
+            _record_skip(
+                rows=table.iloc[positions],
+                enhancer_id_column=entry.enhancer_id_column,
+                target_column=entry.target_column,
+                drop_reason=drop_reason,
+                skipped=skipped,
+            )
+
+    if not kept_positions:
+        msg = "No enhancer coordinates could be scored from the bigWig tracks."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    table = table.iloc[kept_positions].reset_index(drop=True)
+    scores = torch.tensor(kept_scores, dtype=torch.float32)
+    return scores, table
+
+
 def _build_target_mask(
     labels: list[str],
     label_to_track_indices: dict[str, list[int]],
@@ -466,7 +549,9 @@ def score_validated_enhancer_entry(
 
     track_names = resolve_track_names(model=model, species=entry.species)
     table = table.reset_index(drop=True)
-    if entry.sequence_column is not None:
+    if isinstance(model, BigWigSignalModel):
+        scores, table = _score_from_bigwig(table=table, entry=entry, model=model, skipped=skipped_rows)
+    elif entry.sequence_column is not None:
         scores, table = _score_from_sequence_column(table=table, entry=entry, model=model, skipped=skipped_rows)
     else:
         scores, table = _score_from_fasta(table=table, entry=entry, model=model, skipped=skipped_rows)

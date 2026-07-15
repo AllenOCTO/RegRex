@@ -27,6 +27,7 @@ import pandas as pd
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from regrex.models.base import BaseModel
+from regrex.models.bigwig_signal import BigWigSignalModel
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -306,6 +307,11 @@ class ValidatedEnhancerEntry:
             one of its mapped tracks is in ``model.target_names``; with this flag
             set, mapped tracks absent from a model are dropped (logged) instead of
             raising. Set once at the shared ``manifest`` level.
+        signal_summary: Interval summary (``"mean"`` or ``"max"``) applied when the
+            model is a bigWig-signal oracle
+            (:class:`~regrex.models.bigwig_signal.BigWigSignalModel`); each
+            enhancer's score per track is that statistic over its coordinate
+            span. Ignored by checkpoint/pretrained models. Defaults to ``"mean"``.
     """
 
     entry_type: str
@@ -327,6 +333,7 @@ class ValidatedEnhancerEntry:
     class_column: str | None = None
     positive_class_prefixes: list[str] = field(default_factory=lambda: ["On_Target"])
     restrict_to_shared_targets: bool = False
+    signal_summary: str = "mean"
 
 
 def load_table(table_path: Path) -> pd.DataFrame:
@@ -409,7 +416,11 @@ def validate_validated_enhancer_entry(
         logger.error(msg)
         raise ValueError(msg)
 
-    if entry.sequence_column is None:
+    # bigWig-signal oracle models are scored by genomic-coordinate lookup, so they
+    # need neither a sequence column nor FASTA(s); they only require coord_column
+    # (validated above). Skip the sequence/FASTA requirement checks for them.
+    is_signal_model = isinstance(model, BigWigSignalModel)
+    if entry.sequence_column is None and not is_signal_model:
         if not entry.fasta:
             msg = (
                 "validated_enhancer_eval entry must declare either 'sequence_column' "
@@ -565,6 +576,11 @@ def _build_validated_enhancer_entry(
         logger.error(msg)
         raise ValueError(msg)
     model = str(raw["model"])
+    signal_summary = str(raw.get("signal_summary", "mean"))
+    if signal_summary not in ("mean", "max"):
+        msg = f"'signal_summary' must be 'mean' or 'max'; got {signal_summary!r}"
+        logger.error(msg)
+        raise ValueError(msg)
     entry = ValidatedEnhancerEntry(
         entry_type=str(raw.get("entry_type", "validated_enhancer_eval")),
         model=model,
@@ -585,6 +601,7 @@ def _build_validated_enhancer_entry(
         class_column=str(raw["class_column"]) if raw.get("class_column") is not None else None,
         positive_class_prefixes=_normalize_positive_class_prefixes(raw),
         restrict_to_shared_targets=bool(raw.get("restrict_to_shared_targets", False)),
+        signal_summary=signal_summary,
     )
     return entry
 
