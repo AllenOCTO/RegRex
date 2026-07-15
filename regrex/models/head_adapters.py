@@ -542,6 +542,7 @@ class DilatedCNNAdapter(BaseAdapter):
         model: BaseModel,
         num_tracks: int,
         head_factory: Callable[[int, int], nn.Module] | None = None,
+        disable_output_activation: bool = False,
         **kwargs,
     ):
         """
@@ -554,11 +555,22 @@ class DilatedCNNAdapter(BaseAdapter):
                           forwarded to :class:`GenericHeadAdapter`. When ``None``
                           (default), the ``output_linear`` layer is replaced by a
                           fresh ``nn.Linear`` (legacy behavior).
+            disable_output_activation: Replace the base model's ``output_activation``
+                with :class:`torch.nn.Identity`. Set for classification finetuning so
+                the head emits raw logits (the pretrained regression model applies
+                ``Softplus``, which is invalid for ``CrossEntropyLoss``/``BCEWithLogitsLoss``).
             **kwargs: Additional kwargs (ignored, for interface compatibility)
         """
         if kwargs:
             logger.debug(f"Ignoring unused kwargs for DilatedCNNAdapter: {list(kwargs.keys())}")
         super().__init__(model, num_tracks)
+        if disable_output_activation:
+            if not hasattr(model, "output_activation"):
+                msg = "disable_output_activation=True but model has no 'output_activation' attribute"
+                logger.error(msg)
+                raise AttributeError(msg)
+            model.output_activation = torch.nn.Identity()
+            logger.info("Disabled output_activation (set to Identity) for logit outputs")
         self._inner = GenericHeadAdapter(model, num_tracks, head_attr_name="output_linear", head_factory=head_factory)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
