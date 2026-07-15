@@ -202,7 +202,11 @@ def _is_dilated_cnn(keras_model: Any) -> bool:
     has_stem_conv = any(
         type(layer).__name__ == "Conv1D" and not _BPNET_LAYER_RE.match(name) for name, layer in layers.items()
     )
-    return has_dilated_stack and has_stem_conv and "dense_out" in layers
+    has_stem_bn = any(
+        type(layer).__name__ == "BatchNormalization" and not _BPNET_LAYER_RE.match(name)
+        for name, layer in layers.items()
+    )
+    return has_dilated_stack and has_stem_conv and has_stem_bn and "dense_out" in layers
 
 
 def _derive_dilated_cnn_config(keras_model: Any) -> dict[str, Any]:
