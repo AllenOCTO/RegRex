@@ -68,28 +68,34 @@ def write_validated_enhancer_summary(
     result: "ValidatedEnhancerResult",
     output_dir: Path,
 ) -> None:
-    """Write the combined validated-enhancer tables and an overall ROC plot.
+    """Write the combined validated-enhancer tables and overall comparison plots.
 
     Writes ``validated_enhancers__summary``, ``validated_enhancers__per_row``,
-    and ``validated_enhancers__skipped`` (parquet + CSV each). When the per-row
-    table spans more than one model, also renders an overlay ROC of all models
-    at ``plots/roc_overall.png`` for direct comparison.
+    and ``validated_enhancers__skipped`` (parquet + CSV each), plus a
+    per-cell-type top-1 accuracy bar chart across models at
+    ``plots/accuracy_per_celltype_by_model.png``. When the per-row table spans
+    more than one model, also renders an overlay ROC of all models at
+    ``plots/roc_overall.png`` for direct comparison.
 
     Args:
         result: Combined result from :func:`run_evaluation` for a
             validated-enhancer manifest.
         output_dir: Root directory for eval artifacts.
     """
-    from regrex.evaluation.plots import plot_roc_overall
+    from regrex.evaluation.plots import plot_accuracy_per_celltype_by_model, plot_roc_overall
 
     write_table(result.summary_table, output_dir, "validated_enhancers__summary")
     write_table(result.per_row_table, output_dir, "validated_enhancers__per_row")
     write_table(result.skipped_table, output_dir, "validated_enhancers__skipped")
 
-    if result.per_row_table["model"].nunique() > 1:
+    if not result.per_row_table.empty:
         plots_dir = output_dir / "plots"
         plots_dir.mkdir(parents=True, exist_ok=True)
-        plot_roc_overall(result.per_row_table, plots_dir / "roc_overall.png")
+        plot_accuracy_per_celltype_by_model(
+            result.per_row_table, plots_dir / "accuracy_per_celltype_by_model.png"
+        )
+        if result.per_row_table["model"].nunique() > 1:
+            plot_roc_overall(result.per_row_table, plots_dir / "roc_overall.png")
 
 
 def log_to_wandb(
