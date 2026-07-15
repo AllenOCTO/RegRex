@@ -871,10 +871,7 @@ class LedidiGenerator:
         inference_batch_size = self.ledidi_params.get("batch_size", 16)
         with torch.no_grad():
             y_hat = torch.cat(
-                [
-                    oracle(X_bar[i : i + inference_batch_size]).to(device)
-                    for i in range(0, X_bar.shape[0], inference_batch_size)
-                ],
+                [oracle(chunk).to(device) for chunk in torch.split(X_bar, inference_batch_size)],
                 dim=0,
             )
 
@@ -910,7 +907,10 @@ class LedidiGenerator:
                 )
                 with torch.no_grad():
                     all_predictions_original = oracle_all(X).to(device)
-                    all_predictions_designed = oracle_all(X_bar).to(device)
+                    all_predictions_designed = torch.cat(
+                        [oracle_all(chunk).to(device) for chunk in torch.split(X_bar, inference_batch_size)],
+                        dim=0,
+                    )
                 logger.info(f"Computed all-track predictions: {all_predictions_designed.shape}")
 
         # Compute edit counts vs original
