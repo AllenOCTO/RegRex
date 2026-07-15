@@ -22,7 +22,6 @@ from regrex.data.specificity import (
 )
 from regrex.data.zarr_dataset import SingleSpecieDataset
 
-
 # ---------------------------------------------------------------------------
 # Score functions
 # ---------------------------------------------------------------------------
@@ -237,7 +236,12 @@ def test_load_specificity_mask_detects_length_mismatch(specific_zarr, tmp_path):
     # Sidecar with only half the rows.
     ids = specific_zarr["ids"][:5]
     df = pd.DataFrame(
-        {"id": ids, "specificity": np.zeros(5, dtype=np.float32), "method": "gini", "is_specific": np.zeros(5, dtype=bool)}
+        {
+            "id": ids,
+            "specificity": np.zeros(5, dtype=np.float32),
+            "method": "gini",
+            "is_specific": np.zeros(5, dtype=bool),
+        }
     )
     out = tmp_path / "bad.parquet"
     df.to_parquet(out)
@@ -253,7 +257,12 @@ def test_load_specificity_mask_detects_id_mismatch(specific_zarr, tmp_path):
     # Same length but wrong ids.
     bad_ids = np.array([f"bogus_{i}" for i in range(n)], dtype="U40")
     df = pd.DataFrame(
-        {"id": bad_ids, "specificity": np.zeros(n, dtype=np.float32), "method": "gini", "is_specific": np.zeros(n, dtype=bool)}
+        {
+            "id": bad_ids,
+            "specificity": np.zeros(n, dtype=np.float32),
+            "method": "gini",
+            "is_specific": np.zeros(n, dtype=bool),
+        }
     )
     out = tmp_path / "bad.parquet"
     df.to_parquet(out)

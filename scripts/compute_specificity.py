@@ -47,10 +47,7 @@ def run(cfg: dict) -> None:
     for species in species_list:
         out_path = tables_dir / f"{species}_specificity.parquet"
         if out_path.exists() and not overwrite:
-            msg = (
-                f"[{species}] {out_path} already exists. "
-                f"Pass preprocess.overwrite=true to replace it."
-            )
+            msg = f"[{species}] {out_path} already exists. Pass preprocess.overwrite=true to replace it."
             logger.error(msg)
             raise FileExistsError(msg)
 

@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 import numpy as np
 import pandas as pd
@@ -214,15 +214,15 @@ def compute_specificity(
         ValueError: If the zarr layout is not as expected or the rule is unknown.
     """
     zarr_root = Path(zarr_root)
-    grp = zarr.open(str(zarr_root), mode="r")[species]
+    grp = cast(zarr.Group, zarr.open_group(str(zarr_root), mode="r")[species])
 
     if "target" not in grp or "id" not in grp:
         msg = f"[{species}] zarr group must contain both 'target' and 'id' arrays"
         logger.error(msg)
         raise ValueError(msg)
 
-    target = grp["target"][:]  # (N, T, F)
-    ids = grp["id"][:]
+    target = cast(np.ndarray, cast(zarr.Array, grp["target"])[:])  # (N, T, F)
+    ids = cast(np.ndarray, cast(zarr.Array, grp["id"])[:])
 
     n, t, f = target.shape
     logger.info(f"[{species}] target shape=(N={n}, T={t}, F={f}); aggregator={aggregator}")
