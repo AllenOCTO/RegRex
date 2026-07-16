@@ -323,11 +323,11 @@ def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, m
     cmap = plt.get_cmap("tab10")
     fig, ax = plt.subplots(figsize=(max(8, 0.6 * len(labels) + 2), 5))
     for i, model in enumerate(models):
-        # NaN heights (no rows for this model/label) are simply not drawn.
+        # Skip NaNs (no rows for this model/label) to avoid matplotlib warnings.
         values = accuracy.loc[model].to_numpy(dtype=float)
         offsets = x + (i - (n_models - 1) / 2) * width
-        ax.bar(offsets, values, width, color=cmap(i % 10), label=model_output_subdir(model))
-
+        finite = np.isfinite(values)
+        ax.bar(offsets[finite], values[finite], width, color=cmap(i % 10), label=model_output_subdir(model))
     ax.set_xticks(x)
     ax.set_xticklabels(
         [f"{label}\n(n={n})" for label, n in zip(labels, n_per_label.tolist(), strict=True)], rotation=45, ha="right"
