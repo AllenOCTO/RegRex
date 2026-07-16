@@ -15,6 +15,7 @@ from regrex.evaluation.plots import (
     matrix_to_dataframe,
     normalize_scores,
     order_enhancers_by_target,
+    plot_accuracy_per_celltype_by_model,
     plot_prediction_heatmap,
     plot_roc_overall,
     sort_celltypes,
@@ -47,6 +48,41 @@ def test_roc_overall_legend_uses_model_basename(tmp_path: Path) -> None:
     assert all("/" not in label for label in labels)
     assert any(label.startswith("V1_human_DCNN_2048 ") for label in labels)
     assert any(label.startswith("V1_mouse_DCNN_2048 ") for label in labels)
+
+
+def _accuracy_df() -> pd.DataFrame:
+    """Two models over two cell types; model_a is perfect, model_b misses one."""
+    rows: list[dict] = []
+    specs = {
+        "/z/model_a.ckpt": {"CellA": ["tA", "tA"], "CellB": ["tB"]},
+        "/z/model_b.ckpt": {"CellA": ["tA", "tB"], "CellB": ["tB"]},
+    }
+    target_track = {"CellA": "tA", "CellB": "tB"}
+    for model, per_label in specs.items():
+        for label, predictions in per_label.items():
+            for predicted in predictions:
+                rows.append(
+                    {
+                        "model": model,
+                        "target_label": label,
+                        "predicted_top1_track": predicted,
+                        "target_tracks": [target_track[label]],
+                    }
+                )
+    return pd.DataFrame(rows)
+
+
+def test_accuracy_per_celltype_by_model_writes_png(tmp_path: Path) -> None:
+    out = tmp_path / "accuracy_per_celltype_by_model.png"
+    plot_accuracy_per_celltype_by_model(_accuracy_df(), out)
+    assert out.exists()
+    assert out.stat().st_size > 0
+
+
+def test_accuracy_per_celltype_by_model_skips_when_columns_missing(tmp_path: Path) -> None:
+    out = tmp_path / "accuracy_per_celltype_by_model.png"
+    plot_accuracy_per_celltype_by_model(pd.DataFrame({"model": ["m"]}), out)
+    assert not out.exists()
 
 
 # ---------------------------------------------------------------------------
