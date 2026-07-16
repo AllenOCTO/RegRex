@@ -10,12 +10,15 @@ import torch
 from torch.utils.data import DataLoader
 
 from regrex.data.lightning_datamodule import EnformerDataModule, ZarrDataModule
+from regrex.data.zarr_dataset import AugmentationType
 
 
 class MockSingleSpecieDataset:
     """Mock single-species dataset."""
 
-    def __init__(self, zarr_root, split, species, split_config, augment=False, max_shift=3, p_no_shift=0.25):
+    def __init__(
+        self, zarr_root, split, species, split_config, augment=AugmentationType.NONE, max_shift=3, p_no_shift=0.25
+    ):
         self.zarr_root = zarr_root
         self.split = split
         self.species = species
@@ -46,7 +49,7 @@ class MockMultiSpecieRandomDataset:
         split_config,
         samples_per_specie=None,
         seed=42,
-        augment=False,
+        augment=AugmentationType.NONE,
         max_shift=3,
         p_no_shift=0.25,
     ):
@@ -288,17 +291,17 @@ class TestSetup:
             species="Homo_sapiens",
             batch_size=16,
             num_workers=0,
-            augment=True,
+            augment=AugmentationType.SHIFT | AugmentationType.REVERSE_COMPLEMENT,
             max_shift=5,
             p_no_shift=0.4,
         )
 
         datamodule.setup(stage="train")
 
-        assert datamodule.train_dataset.augment is True
+        assert datamodule.train_dataset.augment == (AugmentationType.SHIFT | AugmentationType.REVERSE_COMPLEMENT)
         assert datamodule.train_dataset.max_shift == 5
         assert datamodule.train_dataset.p_no_shift == 0.4
-        assert datamodule.val_dataset.augment is False
+        assert datamodule.val_dataset.augment == AugmentationType.NONE
 
     def test_augment_reaches_train_only_multi_species(self, temp_paths, split_config):
         """augment/max_shift/p_no_shift are forwarded to the train dataset, never val."""
@@ -311,20 +314,20 @@ class TestSetup:
             species=["human", "mouse"],
             batch_size=8,
             num_workers=0,
-            augment=True,
+            augment=AugmentationType.SHIFT | AugmentationType.REVERSE_COMPLEMENT,
             max_shift=5,
             p_no_shift=0.4,
         )
 
         datamodule.setup(stage="train")
 
-        assert datamodule.train_dataset.augment is True
+        assert datamodule.train_dataset.augment == (AugmentationType.SHIFT | AugmentationType.REVERSE_COMPLEMENT)
         assert datamodule.train_dataset.max_shift == 5
         assert datamodule.train_dataset.p_no_shift == 0.4
-        assert datamodule.val_dataset.augment is False
+        assert datamodule.val_dataset.augment == AugmentationType.NONE
 
     def test_augment_defaults_off(self, temp_paths, split_config):
-        """Without explicit augment=True, train dataset stays unaugmented (backward compatible)."""
+        """Without explicit augment, train dataset stays unaugmented (backward compatible)."""
         zarr_root = temp_paths
 
         datamodule = ZarrDataModule(
@@ -338,9 +341,27 @@ class TestSetup:
 
         datamodule.setup(stage="train")
 
-        assert datamodule.train_dataset.augment is False
+        assert datamodule.train_dataset.augment == AugmentationType.NONE
         assert datamodule.train_dataset.max_shift == 3
         assert datamodule.train_dataset.p_no_shift == 0.25
+
+    def test_augment_accepts_config_friendly_string_list(self, temp_paths, split_config):
+        """YAML/Hydra configs pass augment as member name(s); no native Flag type exists there."""
+        zarr_root = temp_paths
+
+        datamodule = ZarrDataModule(
+            zarr_root=zarr_root,
+            split_config=split_config,
+            mode="single-species",
+            species="Homo_sapiens",
+            batch_size=16,
+            num_workers=0,
+            augment=["shift", "reverse_complement"],
+        )
+
+        datamodule.setup(stage="train")
+
+        assert datamodule.train_dataset.augment == (AugmentationType.SHIFT | AugmentationType.REVERSE_COMPLEMENT)
 
     def test_single_species_setup_test(self, temp_paths, split_config):
         """Test single-species setup for testing."""
@@ -672,7 +693,7 @@ class TestHyperparameters:
             drop_last=True,
             samples_per_specie=100,
             seed=999,
-            augment=True,
+            augment=AugmentationType.SHIFT | AugmentationType.REVERSE_COMPLEMENT,
             max_shift=5,
             p_no_shift=0.4,
         )
@@ -686,7 +707,7 @@ class TestHyperparameters:
         assert hparams.drop_last is True
         assert hparams.samples_per_specie == 100
         assert hparams.seed == 999
-        assert hparams.augment is True
+        assert hparams.augment == (AugmentationType.SHIFT | AugmentationType.REVERSE_COMPLEMENT)
         assert hparams.max_shift == 5
         assert hparams.p_no_shift == 0.4
 

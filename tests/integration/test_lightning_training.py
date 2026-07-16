@@ -12,6 +12,7 @@ import torch
 from omegaconf import OmegaConf
 
 from regrex.data.lightning_datamodule import ZarrDataModule
+from regrex.data.zarr_dataset import AugmentationType
 from regrex.models.lightning_module import BaseLightningModule
 
 LEARNING_RATE = 1e-4
@@ -68,7 +69,9 @@ class MockEnformerModel(torch.nn.Module):
 
 
 class MockSingleSpecieDataset:
-    def __init__(self, zarr_root, split, species, split_config, augment=False, max_shift=3, p_no_shift=0.25):
+    def __init__(
+        self, zarr_root, split, species, split_config, augment=AugmentationType.NONE, max_shift=3, p_no_shift=0.25
+    ):
         self.zarr_root = zarr_root
         self.split_config = split_config
         self.split = split
@@ -98,7 +101,7 @@ class MockMultiSpecieRandomDataset:
         split_config,
         samples_per_specie=None,
         seed=42,
-        augment=False,
+        augment=AugmentationType.NONE,
         max_shift=3,
         p_no_shift=0.25,
     ):

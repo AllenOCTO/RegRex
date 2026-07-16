@@ -2,6 +2,8 @@
 Multi-mode datasets for single and multi-species Enformer training.
 """
 
+from collections.abc import Sequence
+from enum import Flag, auto
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +17,44 @@ from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import reverse_complement
 
 logger = setup_logger(__name__)
+
+
+class AugmentationType(Flag):
+    """Bitmask of augmentations to apply. Combine with `|`, e.g. ``SHIFT | REVERSE_COMPLEMENT``."""
+
+    NONE = 0
+    SHIFT = auto()
+    REVERSE_COMPLEMENT = auto()
+
+
+def parse_augmentation_type(augment: "AugmentationType | str | Sequence[str]") -> AugmentationType:
+    """Normalize a config-friendly value into an `AugmentationType` bitmask.
+
+    Hydra/YAML has no native `Flag` type, so configs express augmentations as a member
+    name or list of member names (e.g. ``"shift"`` or ``["shift", "reverse_complement"]``,
+    case-insensitive) rather than the enum itself.
+
+    Args:
+        augment: An `AugmentationType` (returned as-is), a single member name, or a
+            sequence of member names.
+
+    Returns:
+        The combined `AugmentationType` bitmask.
+    """
+    if isinstance(augment, AugmentationType):
+        return augment
+
+    names = [augment] if isinstance(augment, str) else list(augment)
+    result = AugmentationType.NONE
+    for name in names:
+        try:
+            result |= AugmentationType[name.upper()]
+        except KeyError as e:
+            valid = [member.name for member in AugmentationType if member != AugmentationType.NONE]
+            msg = f"Unknown augmentation type {name!r}; valid options: {valid}"
+            logger.error(msg)
+            raise ValueError(msg) from e
+    return result
 
 
 def build_celltype_union_mapping(zarr_root: Path, species_list: list[str]) -> dict:
@@ -91,7 +131,7 @@ class SingleSpecieDataset(Dataset):
         split: str,
         species: str,
         split_config: dict,
-        augment: bool = False,
+        augment: AugmentationType = AugmentationType.NONE,
         max_shift: int = 3,
         p_no_shift: float = 0.25,
         verify_on_init: bool = True,
@@ -102,15 +142,20 @@ class SingleSpecieDataset(Dataset):
             split: 'train', 'val', or 'test'
             species: Species name
             split_config: Split configuration (see _compute_split_indices)
-            augment: If True, apply stochastic-shift cropping and reverse-complement
-                augmentation. Both share this single gate.
-            max_shift: Maximum crop offset (bases) sampled when augment=True. Must be
-                <= the `shift_pad` stored on the zarr "seq" array at build time
-                (regrex.data.zarr_build). When augment=True, this is also enforced to
-                be identical across every augmented SingleSpecieDataset built in this
-                process (see `max_pad` class attribute).
-            p_no_shift: Probability of drawing shift=0 (favored over nonzero offsets)
-                when augment=True.
+            augment: Bitmask of augmentations to apply, e.g.
+                ``AugmentationType.SHIFT | AugmentationType.REVERSE_COMPLEMENT``.
+                ``AugmentationType.SHIFT`` enables stochastic-shift cropping;
+                ``AugmentationType.REVERSE_COMPLEMENT`` enables reverse-complement
+                augmentation. Each can be enabled independently.
+            max_shift: Maximum crop offset (bases) sampled when AugmentationType.SHIFT
+                is set. Must be >= 0 and <= the `shift_pad` stored on the zarr "seq"
+                array at build time (regrex.data.zarr_build), unless shift_pad=0, in
+                which case shift augmentation is disabled with a warning rather than
+                raising. When enabled with a positive effective max_shift, this is also
+                enforced to be identical across every shift-augmented SingleSpecieDataset
+                built in this process (see `max_pad` class attribute).
+            p_no_shift: Probability (in [0, 1]) of drawing shift=0 (favored over nonzero
+                offsets) when AugmentationType.SHIFT is set.
             verify_on_init: If True and split_config method is 'orthology', verify index correspondence on init
         """
         self.zarr_root = Path(zarr_root)
@@ -135,7 +180,7 @@ class SingleSpecieDataset(Dataset):
         # added lack this attr; their stored window was always exactly the
         # model-input width, i.e. shift_pad=0.
         self.shift_pad = int(self.sequences.attrs.get("shift_pad", 0))
-        if augment:
+        if AugmentationType.SHIFT in augment:
             if max_shift < 0:
                 msg = f"[{species}] max_shift={max_shift} must be >= 0"
                 logger.error(msg)
@@ -168,8 +213,8 @@ class SingleSpecieDataset(Dataset):
                 elif SingleSpecieDataset.max_pad != max_shift:
                     msg = (
                         f"[{species}] max_shift={max_shift} conflicts with max_shift="
-                        f"{SingleSpecieDataset.max_pad} already set by an earlier augmented "
-                        "SingleSpecieDataset in this process; all augmented datasets in a run "
+                        f"{SingleSpecieDataset.max_pad} already set by an earlier shift-augmented "
+                        "SingleSpecieDataset in this process; all shift-augmented datasets in a run "
                         "must share the same max_shift"
                     )
                     logger.error(msg)
@@ -455,13 +500,13 @@ class SingleSpecieDataset(Dataset):
         # Crop the input_length-wide view at a shifted offset. Every base is real
         # sequence (or the existing chromosome-end pad fill from build), never
         # zero-padded. Target is not shifted.
-        shift = self._sample_shift() if (self.augment and self.shift_pad > 0) else 0
+        shift = self._sample_shift() if (AugmentationType.SHIFT in self.augment and self.shift_pad > 0) else 0
         crop_start = self.shift_pad + shift
         seq = stored_seq[crop_start : crop_start + self.input_length]
 
-        # Random reverse complement augmentation, gated by the same `augment` flag.
+        # Random reverse complement augmentation, gated independently of shift.
         reverse_complemented = False
-        if self.augment and torch.rand(1).item() < 0.5:
+        if AugmentationType.REVERSE_COMPLEMENT in self.augment and torch.rand(1).item() < 0.5:
             reverse_complemented = True
             seq = reverse_complement(seq)
             # Flip target bin axis to match strand
@@ -503,7 +548,7 @@ class MultiSpecieRandomDataset(Dataset):
         split_config: dict,
         samples_per_specie: int | None = None,
         seed: int = 42,
-        augment: bool = False,
+        augment: AugmentationType = AugmentationType.NONE,
         max_shift: int = 3,
         p_no_shift: float = 0.25,
     ):

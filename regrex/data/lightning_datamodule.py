@@ -3,6 +3,7 @@ LightningDataModule for single-species and multi-species sequence-to-function tr
 """
 
 import warnings
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -11,10 +12,12 @@ from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
 from regrex.data.zarr_dataset import (
+    AugmentationType,
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
     SingleSpecieDataset,
     collate_multispecies_random,
+    parse_augmentation_type,
 )
 from regrex.utils.logger import setup_logger
 
@@ -38,7 +41,7 @@ class ZarrDataModule(L.LightningDataModule):
         drop_last: bool = False,
         samples_per_specie: int | None = None,  # for multi-species random sampling
         seed: int = 42,  # for multi-species random sampling
-        augment: bool = False,
+        augment: AugmentationType | str | Sequence[str] = AugmentationType.NONE,
         max_shift: int = 3,
         p_no_shift: float = 0.25,
     ):
@@ -55,11 +58,15 @@ class ZarrDataModule(L.LightningDataModule):
             drop_last: Drop the last incomplete batch.
             samples_per_specie: Samples per species per epoch (multi-species only).
             seed: Random seed for multi-species sampling.
-            augment: If True, apply stochastic-shift cropping and reverse-complement
-                augmentation to the train dataset only; val/test are never augmented.
-                See ``SingleSpecieDataset`` for details.
-            max_shift: Forwarded to the train dataset when augment=True.
-            p_no_shift: Forwarded to the train dataset when augment=True.
+            augment: Bitmask of augmentations (``AugmentationType.SHIFT``,
+                ``AugmentationType.REVERSE_COMPLEMENT``) applied to the train dataset
+                only; val/test are never augmented. See ``SingleSpecieDataset`` for
+                details. Since Hydra/YAML has no native `Flag` type, configs may instead
+                pass a member name or list of member names, e.g. ``"shift"`` or
+                ``["shift", "reverse_complement"]`` (case-insensitive) — see
+                `parse_augmentation_type`.
+            max_shift: Forwarded to the train dataset when AugmentationType.SHIFT is set.
+            p_no_shift: Forwarded to the train dataset when AugmentationType.SHIFT is set.
         """
         super().__init__()
         self.save_hyperparameters(ignore=["split_config"])
@@ -78,7 +85,7 @@ class ZarrDataModule(L.LightningDataModule):
         self.seed = seed
         self.pin_memory = pin_memory
         self.drop_last = drop_last
-        self.augment = augment
+        self.augment = parse_augmentation_type(augment)
         self.max_shift = max_shift
         self.p_no_shift = p_no_shift
 
