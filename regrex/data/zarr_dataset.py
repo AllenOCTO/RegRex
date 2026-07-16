@@ -136,26 +136,44 @@ class SingleSpecieDataset(Dataset):
         # model-input width, i.e. shift_pad=0.
         self.shift_pad = int(self.sequences.attrs.get("shift_pad", 0))
         if augment:
-            if max_shift > self.shift_pad:
-                msg = (
-                    f"[{species}] max_shift={max_shift} exceeds stored shift_pad={self.shift_pad}; "
-                    "rebuild the zarr dataset with a larger shift_pad to use this max_shift"
-                )
+            if max_shift < 0:
+                msg = f"[{species}] max_shift={max_shift} must be >= 0"
+                logger.error(msg)
+                raise ValueError(msg)
+            if not (0.0 <= p_no_shift <= 1.0):
+                msg = f"[{species}] p_no_shift={p_no_shift} must be in [0, 1]"
                 logger.error(msg)
                 raise ValueError(msg)
 
-            if SingleSpecieDataset.max_pad is None:
-                SingleSpecieDataset.max_pad = max_shift
-                logger.info(f"[{species}] Setting process-wide SingleSpecieDataset.max_pad={max_shift}")
-            elif SingleSpecieDataset.max_pad != max_shift:
-                msg = (
-                    f"[{species}] max_shift={max_shift} conflicts with max_shift="
-                    f"{SingleSpecieDataset.max_pad} already set by an earlier augmented "
-                    "SingleSpecieDataset in this process; all augmented datasets in a run "
-                    "must share the same max_shift"
-                )
-                logger.error(msg)
-                raise ValueError(msg)
+            if max_shift > self.shift_pad:
+                if self.shift_pad == 0:
+                    logger.warning(
+                        f"[{species}] Requested max_shift={max_shift} but stored shift_pad=0; "
+                        "disabling shift augmentation (max_shift=0). Rebuild the zarr dataset with shift_pad>0 "
+                        "to enable stochastic shifting."
+                    )
+                    max_shift = 0
+                else:
+                    msg = (
+                        f"[{species}] max_shift={max_shift} exceeds stored shift_pad={self.shift_pad}; "
+                        "rebuild the zarr dataset with a larger shift_pad to use this max_shift"
+                    )
+                    logger.error(msg)
+                    raise ValueError(msg)
+
+            if max_shift > 0:
+                if SingleSpecieDataset.max_pad is None:
+                    SingleSpecieDataset.max_pad = max_shift
+                    logger.info(f"[{species}] Setting process-wide SingleSpecieDataset.max_pad={max_shift}")
+                elif SingleSpecieDataset.max_pad != max_shift:
+                    msg = (
+                        f"[{species}] max_shift={max_shift} conflicts with max_shift="
+                        f"{SingleSpecieDataset.max_pad} already set by an earlier augmented "
+                        "SingleSpecieDataset in this process; all augmented datasets in a run "
+                        "must share the same max_shift"
+                    )
+                    logger.error(msg)
+                    raise ValueError(msg)
         self.max_shift = max_shift
         self.input_length = self.sequences.shape[1] - 2 * self.shift_pad
 
