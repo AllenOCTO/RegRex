@@ -498,6 +498,38 @@ class TestValidatedEnhancerEval:
             "roc_per_celltype.png",
         }
 
+    def test_auroc_score_selects_roc_column(self, tmp_path) -> None:
+        """`auroc_score` picks which per-row score feeds `roc_score` and AUROC."""
+        from sklearn.metrics import roc_auc_score
+
+        fasta = _write_fasta(tmp_path)
+        table_path = _write_table(
+            tmp_path,
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "A", "Class": "On_Target_strong"},
+                {"Enhancer ID": "e2", "Primary TCP": "A", "Class": "Off_Target_weak"},
+                {"Enhancer ID": "e3", "Primary TCP": "B", "Class": "On_Target_weak"},
+                {"Enhancer ID": "e4", "Primary TCP": "B", "Class": "Off_Target_none"},
+            ],
+        )
+        # Absolute target score and specificity ratio rank the rows differently.
+        scores = torch.tensor([[0.9, 0.8], [0.2, 0.1], [0.3, 0.9], [0.1, 0.7]])
+        for choice in ("best_target_score", "specificity_ratio"):
+            model = _PresetScoreModel(scores=scores.clone(), target_names=["track_a", "track_b"], input_length=8)
+            cfg = _build_entry(table_path, {"A": "track_a", "B": "track_b"}, fasta)
+            cfg["class_column"] = "Class"
+            cfg["auroc_score"] = choice
+            entry = load_validated_enhancer_entry(cfg, model=model)
+            result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+
+            per_row = result.per_row_table
+            assert (per_row["roc_score"] == per_row[choice]).all()
+            expected = roc_auc_score(per_row["is_positive"].astype(int), per_row["roc_score"])
+            auroc = result.summary_table.loc[
+                result.summary_table["metric"] == "validated_enhancer_auroc", "value"
+            ].iloc[0]
+            assert auroc == pytest.approx(expected)
+
 
 class TestManifestSharedFieldsMerge:
     def test_shared_fields_merge_into_each_model(self, tmp_path) -> None:

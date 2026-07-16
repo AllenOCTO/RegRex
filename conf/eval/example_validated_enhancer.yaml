@@ -48,6 +48,13 @@ manifest:
   class_column: Class
   positive_class_prefixes: [On_Target]
 
+  # Which per-row score AUROC and the ROC plots rank On_Target vs Off_Target
+  # enhancers by. "best_target_score" (default) uses the absolute signal at the
+  # target track; scale-relative alternatives measure target-vs-off-target
+  # separation and are comparable across models with different score ranges:
+  #   best_target_score | specificity_ratio | top1_top2_gap | target_rank_normalized
+  auroc_score: best_target_score
+
   batch_size: 16
   topk: 5
   metrics:

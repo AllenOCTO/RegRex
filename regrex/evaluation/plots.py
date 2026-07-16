@@ -40,6 +40,15 @@ def _both_classes(y: np.ndarray) -> bool:
     return y.size > 0 and y.min() == 0 and y.max() == 1
 
 
+def _roc_score_col(per_row: pd.DataFrame) -> str:
+    """Column the ROC/AUROC ranks by: ``roc_score`` when present, else the default.
+
+    ``roc_score`` is materialized from the entry's ``auroc_score`` choice; older
+    tables (and callers that only supply ``best_target_score``) fall back to it.
+    """
+    return "roc_score" if "roc_score" in per_row.columns else "best_target_score"
+
+
 def plot_confusion(per_row: pd.DataFrame, out: Path) -> None:
     """Row-normalized confusion heatmap: target label vs predicted target label.
 
@@ -117,6 +126,7 @@ def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "mo
         logger.warning("Skipping roc_overall: 'is_positive' column missing")
         return
 
+    score_col = _roc_score_col(per_row_full)
     has_models = model_col in per_row_full.columns and per_row_full[model_col].dropna().nunique() > 1
 
     if has_models:
@@ -126,7 +136,7 @@ def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "mo
         plotted = 0
         for i, name in enumerate(models):
             sub = per_row_full[per_row_full[model_col] == name]
-            scores = sub["best_target_score"].to_numpy(dtype=float)
+            scores = sub[score_col].to_numpy(dtype=float)
             is_pos = sub["is_positive"].to_numpy(dtype=bool).astype(int)
             if not _both_classes(is_pos):
                 logger.warning("Skipping %s in roc_overall: only one class present", name)
@@ -145,9 +155,9 @@ def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "mo
             logger.warning("Skipping roc_overall: no model had both classes")
             plt.close(fig)
             return
-        title = f"Overall ROC by {model_col} ({plotted} {model_col}{'s' if plotted != 1 else ''})"
+        title = f"Overall ROC by {model_col} ({plotted} {model_col}{'s' if plotted != 1 else ''})\nscore: {score_col}"
     else:
-        scores = per_row_full["best_target_score"].to_numpy(dtype=float)
+        scores = per_row_full[score_col].to_numpy(dtype=float)
         is_pos = per_row_full["is_positive"].to_numpy(dtype=bool).astype(int)
         if not _both_classes(is_pos):
             logger.warning("Skipping roc_overall: only one class present in is_positive")
@@ -158,7 +168,7 @@ def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "mo
         ax.plot(fpr, tpr, color="purple", linewidth=2.0, label=f"AUC = {roc_auc:.3f}")
         n_pos = int(is_pos.sum())
         n_neg = int(len(is_pos) - n_pos)
-        title = f"Overall ROC (n+={n_pos}, n-={n_neg})"
+        title = f"Overall ROC (n+={n_pos}, n-={n_neg})\nscore: {score_col}"
 
     ax.plot([0, 1], [0, 1], color="gray", linestyle="--", linewidth=0.8)
     ax.set_xlim(0, 1)
@@ -174,9 +184,10 @@ def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "mo
 
 
 def plot_roc_per_celltype(per_row_full: pd.DataFrame, out: Path) -> None:
-    """Per cell type ROC curves of best_target_score vs is_positive, with overall."""
+    """Per cell type ROC curves of the selected ROC score vs is_positive, with overall."""
+    score_col = _roc_score_col(per_row_full)
     labels = _ordered_labels(per_row_full)
-    scores = per_row_full["best_target_score"].to_numpy(dtype=float)
+    scores = per_row_full[score_col].to_numpy(dtype=float)
     is_pos = per_row_full["is_positive"].to_numpy(dtype=bool).astype(int)
     target_label = per_row_full["target_label"].to_numpy(dtype=object)
 
@@ -211,7 +222,7 @@ def plot_roc_per_celltype(per_row_full: pd.DataFrame, out: Path) -> None:
     ax.set_ylim(0, 1.001)
     ax.set_xlabel("False positive rate")
     ax.set_ylabel("True positive rate")
-    ax.set_title(f"ROC per cell type (best_target_score vs is_positive)\n{plotted} cell types with both classes")
+    ax.set_title(f"ROC per cell type ({score_col} vs is_positive)\n{plotted} cell types with both classes")
     ax.legend(loc="lower right", fontsize=7, ncol=2)
     ax.set_aspect("equal")
     fig.tight_layout()

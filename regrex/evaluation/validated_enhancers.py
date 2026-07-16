@@ -381,18 +381,24 @@ def _build_per_row_table(
         prefixes = tuple(entry.positive_class_prefixes)
         per_row_data["enhancer_class"] = class_values
         per_row_data["is_positive"] = [value.startswith(prefixes) for value in class_values]
+    # Stable column the AUROC summary and ROC plots rank by; selected from the
+    # per-row scores via the entry's `auroc_score` (default `best_target_score`).
+    per_row_data["roc_score"] = per_row_data[entry.auroc_score]
     return pd.DataFrame(per_row_data)
 
 
 def _compute_auroc_summary(per_row_df: pd.DataFrame, summary: dict[str, float]) -> None:
     """Append overall and per-cell-type AUROC entries to ``summary`` (mutates in place).
 
-    Requires ``per_row_df`` to contain ``is_positive``, ``best_target_score``,
-    and ``target_label`` columns. Single-class per-cell-type AUROCs are NaN
-    and excluded from the per-cell-type mean.
+    Requires ``per_row_df`` to contain ``is_positive`` and ``target_label``, plus
+    the score column to rank by: ``roc_score`` (selected via the entry's
+    ``auroc_score``) when present, else ``best_target_score`` for back-compat.
+    Single-class per-cell-type AUROCs are NaN and excluded from the per-cell-type
+    mean.
     """
+    score_col = "roc_score" if "roc_score" in per_row_df.columns else "best_target_score"
     labels_arr = per_row_df["is_positive"].to_numpy(dtype=bool)
-    scores_arr = per_row_df["best_target_score"].to_numpy(dtype=float)
+    scores_arr = per_row_df[score_col].to_numpy(dtype=float)
     target_labels = per_row_df["target_label"].tolist()
 
     summary["validated_enhancer_auroc"] = _safe_auroc(scores_arr, labels_arr)

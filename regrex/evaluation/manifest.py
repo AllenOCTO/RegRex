@@ -45,6 +45,19 @@ DEFAULT_METRICS: list[str] = [
 STAGE1_ENTRY_TYPE = "stage1"
 VALIDATED_ENHANCER_ENTRY_TYPE = "validated_enhancer_eval"
 
+# Per-row score a validated-enhancer entry may rank On_Target vs Off_Target
+# enhancers by for AUROC / the ROC plots. Each maps to a column produced in the
+# per-row results table. ``best_target_score`` is the absolute signal at the
+# target track (default, back-compatible); the others are scale-relative
+# specificity measures that are comparable across models with different score
+# ranges (see :func:`regrex.evaluation.metrics_registry.compute_validated_enhancer_per_row`).
+AUROC_SCORE_CHOICES = (
+    "best_target_score",
+    "specificity_ratio",
+    "top1_top2_gap",
+    "target_rank_normalized",
+)
+
 
 def _require_entry_fields(raw: Mapping[str, object], required: tuple[str, ...], index: int) -> None:
     """Raise a consistent error if any ``required`` field is absent or null in ``raw``."""
@@ -306,6 +319,14 @@ class ValidatedEnhancerEntry:
             one of its mapped tracks is in ``model.target_names``; with this flag
             set, mapped tracks absent from a model are dropped (logged) instead of
             raising. Set once at the shared ``manifest`` level.
+        auroc_score: Which per-row score AUROC and the ROC plots rank On_Target
+            vs Off_Target enhancers by (one of :data:`AUROC_SCORE_CHOICES`).
+            ``"best_target_score"`` (default) uses the absolute signal at the
+            target track; the scale-relative alternatives (``"specificity_ratio"``,
+            ``"top1_top2_gap"``, ``"target_rank_normalized"``) measure target-vs-
+            off-target separation and are comparable across models whose raw score
+            ranges differ. AUROC is rank-based, so this changes *what* is ranked,
+            not the scale sensitivity.
     """
 
     entry_type: str
@@ -327,6 +348,7 @@ class ValidatedEnhancerEntry:
     class_column: str | None = None
     positive_class_prefixes: list[str] = field(default_factory=lambda: ["On_Target"])
     restrict_to_shared_targets: bool = False
+    auroc_score: str = "best_target_score"
 
 
 def load_table(table_path: Path) -> pd.DataFrame:
@@ -565,6 +587,11 @@ def _build_validated_enhancer_entry(
         logger.error(msg)
         raise ValueError(msg)
     model = str(raw["model"])
+    auroc_score = str(raw.get("auroc_score", "best_target_score"))
+    if auroc_score not in AUROC_SCORE_CHOICES:
+        msg = f"'auroc_score' must be one of {AUROC_SCORE_CHOICES}; got {auroc_score!r}"
+        logger.error(msg)
+        raise ValueError(msg)
     entry = ValidatedEnhancerEntry(
         entry_type=str(raw.get("entry_type", "validated_enhancer_eval")),
         model=model,
@@ -585,6 +612,7 @@ def _build_validated_enhancer_entry(
         class_column=str(raw["class_column"]) if raw.get("class_column") is not None else None,
         positive_class_prefixes=_normalize_positive_class_prefixes(raw),
         restrict_to_shared_targets=bool(raw.get("restrict_to_shared_targets", False)),
+        auroc_score=auroc_score,
     )
     return entry
 

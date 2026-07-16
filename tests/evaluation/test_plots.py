@@ -49,6 +49,34 @@ def test_roc_overall_legend_uses_model_basename(tmp_path: Path) -> None:
     assert any(label.startswith("V1_mouse_DCNN_2048 ") for label in labels)
 
 
+def test_roc_score_col_prefers_roc_score() -> None:
+    """The ROC score column is `roc_score` when present, else `best_target_score`."""
+    from regrex.evaluation.plots import _roc_score_col
+
+    assert _roc_score_col(pd.DataFrame({"roc_score": [1.0], "best_target_score": [2.0]})) == "roc_score"
+    assert _roc_score_col(pd.DataFrame({"best_target_score": [2.0]})) == "best_target_score"
+
+
+def test_roc_overall_uses_roc_score_column(tmp_path: Path) -> None:
+    """When `roc_score` is present the ROC ranks by it, not `best_target_score`."""
+    # roc_score perfectly separates classes (AUC=1); best_target_score is inverted.
+    df = pd.DataFrame(
+        {
+            "model": ["m"] * 4,
+            "is_positive": [True, True, False, False],
+            "best_target_score": [0.1, 0.2, 0.9, 0.8],
+            "roc_score": [0.9, 0.8, 0.1, 0.2],
+        }
+    )
+    labels: list[str] = []
+    mock_ax = MagicMock()
+    mock_ax.plot.side_effect = lambda *a, **k: labels.append(k["label"]) if k.get("label") else None
+    with patch("regrex.evaluation.plots.plt") as mock_plt:
+        mock_plt.subplots.return_value = (MagicMock(), mock_ax)
+        plot_roc_overall(df, tmp_path / "roc.png")
+    assert any("AUC = 1.000" in label for label in labels)
+
+
 # ---------------------------------------------------------------------------
 # Cell-type x enhancer prediction heatmap helpers
 # ---------------------------------------------------------------------------

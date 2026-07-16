@@ -305,3 +305,17 @@ class TestModelGroups:
     def test_restrict_to_shared_targets_defaults_false(self) -> None:
         manifest = EvaluationManifest.from_config({"manifest": {"entries": [_validated_entry_cfg()]}})
         assert manifest.validated_enhancer_entries[0].restrict_to_shared_targets is False
+
+    def test_auroc_score_defaults_best_target(self) -> None:
+        manifest = EvaluationManifest.from_config({"manifest": {"entries": [_validated_entry_cfg()]}})
+        assert manifest.validated_enhancer_entries[0].auroc_score == "best_target_score"
+
+    def test_auroc_score_parsed(self) -> None:
+        cfg = {"manifest": {"entries": [_validated_entry_cfg(auroc_score="specificity_ratio")]}}
+        manifest = EvaluationManifest.from_config(cfg)
+        assert manifest.validated_enhancer_entries[0].auroc_score == "specificity_ratio"
+
+    def test_auroc_score_invalid_raises(self) -> None:
+        cfg = {"manifest": {"entries": [_validated_entry_cfg(auroc_score="bogus")]}}
+        with pytest.raises(ValueError, match="auroc_score"):
+            EvaluationManifest.from_config(cfg)
