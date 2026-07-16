@@ -319,4 +319,3 @@ class TestModelGroups:
         cfg = {"manifest": {"entries": [_validated_entry_cfg(signal_summary="median")]}}
         with pytest.raises(ValueError, match="signal_summary"):
             EvaluationManifest.from_config(cfg)
-

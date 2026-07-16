@@ -957,4 +957,3 @@ class TestBigWigSignalScoring:
         assert result.per_row_table["enhancer_id"].tolist() == ["e1"]
         assert result.skipped_table["drop_reason"].tolist() == ["fetch_failed"]
         assert result.skipped_table["enhancer_id"].tolist() == ["e2"]
-
