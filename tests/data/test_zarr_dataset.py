@@ -494,6 +494,53 @@ def test_max_shift_exceeds_shift_pad_raises(shift_zarr_data):
         )
 
 
+def test_negative_max_shift_raises(shift_zarr_data):
+    """max_shift < 0 is invalid regardless of stored shift_pad."""
+    with pytest.raises(ValueError, match="max_shift=-1 must be >= 0"):
+        SingleSpecieDataset(
+            zarr_root=shift_zarr_data["zarr_root"],
+            split_config=shift_zarr_data["split_config"],
+            split="train",
+            species="human",
+            augment=AugmentationType.SHIFT,
+            max_shift=-1,
+        )
+
+
+@pytest.mark.parametrize("p_no_shift", [-0.1, 1.1])
+def test_p_no_shift_out_of_range_raises(shift_zarr_data, p_no_shift):
+    """p_no_shift must be a probability in [0, 1]."""
+    with pytest.raises(ValueError, match=r"p_no_shift=.* must be in \[0, 1\]"):
+        SingleSpecieDataset(
+            zarr_root=shift_zarr_data["zarr_root"],
+            split_config=shift_zarr_data["split_config"],
+            split="train",
+            species="human",
+            augment=AugmentationType.SHIFT,
+            max_shift=shift_zarr_data["shift_pad"],
+            p_no_shift=p_no_shift,
+        )
+
+
+def test_shift_pad_zero_disables_shift_with_warning(toy_zarr_data, caplog):
+    """AugmentationType.SHIFT with a zero-shift_pad zarr store warns and disables shift, rather than raising."""
+    with caplog.at_level("WARNING"):
+        dataset = SingleSpecieDataset(
+            zarr_root=toy_zarr_data["zarr_root"],
+            split_config=toy_zarr_data["split_config"],
+            split="train",
+            species="human",
+            augment=AugmentationType.SHIFT,
+            max_shift=3,
+        )
+    assert "disabling shift augmentation" in caplog.text
+    assert dataset.max_shift == 0
+    assert SingleSpecieDataset.max_pad is None  # never claimed since effective max_shift is 0
+
+    sample = dataset[0]
+    assert sample["shift"] == 0
+
+
 def test_max_pad_set_by_first_augmented_instance(shift_zarr_data):
     """The first shift-augmented dataset in a process sets the shared max_pad."""
     assert SingleSpecieDataset.max_pad is None
