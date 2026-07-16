@@ -299,13 +299,22 @@ def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, m
         logger.warning("Skipping accuracy_per_celltype_by_model: no cell-type labels or models")
         return
 
-    accuracy = df.groupby([model_col, "target_label"])["hit"].mean().unstack("target_label").reindex(
-        index=models, columns=labels
+    accuracy = (
+        df.groupby([model_col, "target_label"])["hit"]
+        .mean()
+        .unstack("target_label")
+        .reindex(index=models, columns=labels)
     )
     # Representative per-cell-type count for the x-axis annotation (max across
     # models; equal for all when models share the same scored rows).
     n_per_label = (
-        df.groupby([model_col, "target_label"]).size().groupby("target_label").max().reindex(labels).fillna(0).astype(int)
+        df.groupby([model_col, "target_label"])
+        .size()
+        .groupby("target_label")
+        .max()
+        .reindex(labels)
+        .fillna(0)
+        .astype(int)
     )
 
     x = np.arange(len(labels))
@@ -331,7 +340,6 @@ def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, m
     fig.tight_layout()
     fig.savefig(out, dpi=300)
     plt.close(fig)
-
 
 
 def plot_validated_enhancer_results(per_row: pd.DataFrame, output_dir: Path) -> list[Path]:

@@ -91,9 +91,7 @@ def write_validated_enhancer_summary(
     if not result.per_row_table.empty:
         plots_dir = output_dir / "plots"
         plots_dir.mkdir(parents=True, exist_ok=True)
-        plot_accuracy_per_celltype_by_model(
-            result.per_row_table, plots_dir / "accuracy_per_celltype_by_model.png"
-        )
+        plot_accuracy_per_celltype_by_model(result.per_row_table, plots_dir / "accuracy_per_celltype_by_model.png")
         if result.per_row_table["model"].nunique() > 1:
             plot_roc_overall(result.per_row_table, plots_dir / "roc_overall.png")
 
