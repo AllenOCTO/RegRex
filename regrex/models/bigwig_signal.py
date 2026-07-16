@@ -46,8 +46,16 @@ class BigWigSignalModel(BaseModel):
             logger.error(msg)
             raise ValueError(msg)
         self._track_names = list(tracks.keys())
-        self._paths = {name: str(Path(path).expanduser()) for name, path in tracks.items()}
+        self._paths: dict[str, str] = {}
+        for name, path in tracks.items():
+            resolved = Path(path).expanduser()
+            if not resolved.is_file():
+                msg = f"bigWig track '{name}' path does not exist: {resolved}"
+                logger.error(msg)
+                raise FileNotFoundError(msg)
+            self._paths[name] = str(resolved)
         self._handles: dict[str, object] = {}
+        self._chroms: dict[str, dict[str, int]] = {}
 
     # -- signal lookup -----------------------------------------------------
     def _handle(self, name: str) -> object:
@@ -57,6 +65,14 @@ class BigWigSignalModel(BaseModel):
             handle = pyBigWig.open(self._paths[name])
             self._handles[name] = handle
         return handle
+
+    def _chrom_sizes(self, name: str) -> dict[str, int]:
+        """Return ``name``'s chromosome sizes, caching the static per-file map."""
+        chroms = self._chroms.get(name)
+        if chroms is None:
+            chroms = self._handle(name).chroms()  # type: ignore[attr-defined]
+            self._chroms[name] = chroms
+        return chroms
 
     def summarize(self, name: str, chrom: str, start: int, end: int, summary: str) -> float | None:
         """Summarize one track's signal over ``chrom:start-end``.
@@ -72,7 +88,7 @@ class BigWigSignalModel(BaseModel):
             logger.error(msg)
             raise ValueError(msg)
         bw = self._handle(name)
-        chroms = bw.chroms()  # type: ignore[attr-defined]
+        chroms = self._chrom_sizes(name)
         query_chrom = chrom
         if chrom not in chroms:
             alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"

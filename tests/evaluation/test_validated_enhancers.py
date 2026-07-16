@@ -957,3 +957,13 @@ class TestBigWigSignalScoring:
         assert result.per_row_table["enhancer_id"].tolist() == ["e1"]
         assert result.skipped_table["drop_reason"].tolist() == ["fetch_failed"]
         assert result.skipped_table["enhancer_id"].tolist() == ["e2"]
+
+    def test_coord_column_required_even_with_sequence_column(self, tmp_path: Path) -> None:
+        # A bigWig oracle is always scored by coordinate lookup, so coord_column
+        # must be validated even when sequence_column is set.
+        model = self._model(tmp_path)
+        path = tmp_path / "enhancers.csv"
+        pd.DataFrame([{"Enhancer ID": "e1", "Primary TCP": "CellA", "Sequence": "ACGT"}]).to_csv(path, index=False)
+        cfg = self._cfg(str(path), sequence_column="Sequence")
+        with pytest.raises(ValueError, match="Coordinates"):
+            load_validated_enhancer_entry(cfg, model=model)

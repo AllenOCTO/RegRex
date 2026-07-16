@@ -72,6 +72,16 @@ class TestBigWigSignalModel:
         with pytest.raises(ValueError, match="at least one"):
             BigWigSignalModel({})
 
+    def test_missing_path_raises(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError, match="track_a"):
+            BigWigSignalModel({"track_a": str(tmp_path / "does_not_exist.bw")})
+
+    def test_close_clears_handles(self, two_track_model: BigWigSignalModel) -> None:
+        two_track_model.summarize("track_a", "chr1", 0, 10, "mean")
+        assert two_track_model._handles
+        two_track_model.close()
+        assert not two_track_model._handles
+
 
 class TestBigWigManifestLoading:
     def test_load_bigwig_manifest(self, tmp_path: Path) -> None:

@@ -550,7 +550,10 @@ def score_validated_enhancer_entry(
     track_names = resolve_track_names(model=model, species=entry.species)
     table = table.reset_index(drop=True)
     if isinstance(model, BigWigSignalModel):
-        scores, table = _score_from_bigwig(table=table, entry=entry, model=model, skipped=skipped_rows)
+        try:
+            scores, table = _score_from_bigwig(table=table, entry=entry, model=model, skipped=skipped_rows)
+        finally:
+            model.close()
     elif entry.sequence_column is not None:
         scores, table = _score_from_sequence_column(table=table, entry=entry, model=model, skipped=skipped_rows)
     else:

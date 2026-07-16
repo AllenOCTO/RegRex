@@ -405,8 +405,12 @@ def validate_validated_enhancer_entry(
     """
     table = load_table(entry.enhancer_table) if table is None else table
 
+    # bigWig-signal oracle models are scored by genomic-coordinate lookup, so they
+    # always require coord_column regardless of sequence_column.
+    is_signal_model = isinstance(model, BigWigSignalModel)
+
     required_columns = [entry.enhancer_id_column, entry.target_column]
-    if entry.sequence_column is None:
+    if is_signal_model or entry.sequence_column is None:
         required_columns.append(entry.coord_column)
     else:
         required_columns.append(entry.sequence_column)
@@ -416,10 +420,9 @@ def validate_validated_enhancer_entry(
         logger.error(msg)
         raise ValueError(msg)
 
-    # bigWig-signal oracle models are scored by genomic-coordinate lookup, so they
-    # need neither a sequence column nor FASTA(s); they only require coord_column
-    # (validated above). Skip the sequence/FASTA requirement checks for them.
-    is_signal_model = isinstance(model, BigWigSignalModel)
+    # bigWig-signal oracle models need neither a sequence column nor FASTA(s);
+    # they only require coord_column (validated above). Skip the sequence/FASTA
+    # requirement checks for them.
     if entry.sequence_column is None and not is_signal_model:
         if not entry.fasta:
             msg = (
