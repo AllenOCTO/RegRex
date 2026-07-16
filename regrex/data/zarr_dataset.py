@@ -416,10 +416,10 @@ class SingleSpecieDataset(Dataset):
 
     def _sample_shift(self) -> int:
         """Draw a crop shift favoring 0; nonzero offsets are otherwise uniform."""
-        if torch.rand(1).item() < self.p_no_shift:
+        if self.max_shift == 0 or torch.rand(1).item() < self.p_no_shift:
             return 0
-        offsets = [s for s in range(-self.max_shift, self.max_shift + 1) if s != 0]
-        return offsets[int(torch.randint(len(offsets), (1,)).item())]
+        offset = int(torch.randint(1, self.max_shift + 1, (1,)).item())
+        return offset if torch.rand(1).item() < 0.5 else -offset
 
     def __getitem__(self, idx):
         zarr_idx = self.indices[idx]
