@@ -162,9 +162,11 @@ class SingleSpecieDataset(Dataset):
                 An empty ``train_chroms`` is a catch-all: train takes every
                 chromosome present in the data that is not listed in
                 ``val_chroms`` or ``test_chroms``. This lets users declare only
-                val/test and let train take the remainder. An empty
-                ``val_chroms``/``test_chroms`` keeps its meaning of "no windows
-                for this split" (e.g. skip validation/test).
+                val/test and let train take the remainder. At least one of
+                ``val_chroms``/``test_chroms`` must be present (a missing key is
+                distinct from an explicit empty list); either one alone is fine.
+                An empty ``val_chroms``/``test_chroms`` keeps its meaning of "no
+                windows for this split" (e.g. skip validation/test).
 
         Returns:
             List of indices for windows on specified chromosomes
@@ -200,7 +202,20 @@ class SingleSpecieDataset(Dataset):
         # data not reserved for val/test". val/test keep the empty-means-skip
         # behavior handled below.
         if self.split == "train" and len(chr_list) == 0:
-            reserved = set(split_config.get("val_chroms") or []) | set(split_config.get("test_chroms") or [])
+            # Distinguish a missing key (None) from an explicit empty list ([]).
+            # The catch-all needs somewhere to hold data out, so require at least
+            # one of val_chroms/test_chroms to be present; either one alone is
+            # fine (the other may be omitted or an explicit []).
+            val_chroms = split_config.get("val_chroms")
+            test_chroms = split_config.get("test_chroms")
+            if val_chroms is None and test_chroms is None:
+                msg = (
+                    f"[{self.species}] Empty train_chroms is a catch-all and requires at least one of "
+                    f"'val_chroms' or 'test_chroms' in split_config to reserve held-out chromosomes."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            reserved = set(val_chroms or []) | set(test_chroms or [])
             chr_list = sorted(set(coords["chrom"].unique()) - reserved)
             if len(chr_list) == 0:
                 msg = (

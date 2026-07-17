@@ -406,6 +406,38 @@ def test_empty_train_chroms_raises_when_all_reserved(toy_zarr_data):
         )
 
 
+def test_empty_train_chroms_only_one_of_val_test_defined(toy_zarr_data):
+    """Catch-all train works when only one of val_chroms/test_chroms is defined."""
+    # Only test defined (val_chroms key omitted entirely); train = all but chr3.
+    split_config = {
+        "method": "chromosome",
+        "train_chroms": [],
+        "test_chroms": ["chr3"],
+    }
+    dataset = SingleSpecieDataset(
+        zarr_root=toy_zarr_data["zarr_root"],
+        split_config=split_config,
+        split="train",
+        species="human",
+    )
+    assert len(dataset) > 0
+
+
+def test_empty_train_chroms_requires_val_or_test(toy_zarr_data):
+    """Catch-all train needs at least one of val_chroms/test_chroms present."""
+    split_config = {
+        "method": "chromosome",
+        "train_chroms": [],
+    }
+    with pytest.raises(ValueError, match="at least one of"):
+        SingleSpecieDataset(
+            zarr_root=toy_zarr_data["zarr_root"],
+            split_config=split_config,
+            split="train",
+            species="human",
+        )
+
+
 def test_unknown_chrom_list_still_raises(toy_zarr_data):
     """A non-empty chrom list that matches nothing is still an error (likely typo)."""
     split_config = {
