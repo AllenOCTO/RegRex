@@ -9,43 +9,13 @@ import torch
 import zarr
 from torch.utils.data import DataLoader
 
+from regrex.data.augmentations import ReverseComplement, StochasticShift
 from regrex.data.zarr_dataset import (
-    AugmentationType,
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
     SingleSpecieDataset,
     collate_multispecies_random,
-    parse_augmentation_type,
 )
-
-
-@pytest.mark.parametrize(
-    ("augment", "expected"),
-    [
-        (AugmentationType.NONE, AugmentationType.NONE),
-        (AugmentationType.SHIFT, AugmentationType.SHIFT),
-        ("shift", AugmentationType.SHIFT),
-        ("SHIFT", AugmentationType.SHIFT),
-        (["shift", "reverse_complement"], AugmentationType.SHIFT | AugmentationType.REVERSE_COMPLEMENT),
-        ([], AugmentationType.NONE),
-    ],
-)
-def test_parse_augmentation_type(augment, expected):
-    """Accepts an AugmentationType directly, or config-friendly member name(s)."""
-    assert parse_augmentation_type(augment) == expected
-
-
-def test_parse_augmentation_type_rejects_unknown_name():
-    with pytest.raises(ValueError, match="Unknown augmentation type"):
-        parse_augmentation_type("n_mask")
-
-
-@pytest.fixture(autouse=True)
-def _reset_max_pad():
-    """SingleSpecieDataset.process_max_shift is process-wide state; isolate tests from each other."""
-    SingleSpecieDataset.process_max_shift = None
-    yield
-    SingleSpecieDataset.process_max_shift = None
 
 
 @pytest.fixture
@@ -174,7 +144,7 @@ def test_reverse_complement_index_mode(toy_zarr_data):
         split_config=toy_zarr_data["split_config"],
         split="train",
         species="human",
-        augment=AugmentationType.REVERSE_COMPLEMENT,
+        augmentations=["reverse_complement"],
     )
 
     # Collect samples until we see both augmented and non-augmented
@@ -201,7 +171,7 @@ def test_reverse_complement_index_mode_correctness(toy_zarr_data):
         split_config=toy_zarr_data["split_config"],
         split="train",
         species="human",
-        augment=AugmentationType.REVERSE_COMPLEMENT,
+        augmentations=["reverse_complement"],
     )
 
     # Get the raw sequence and target for the first sample
@@ -270,7 +240,7 @@ def test_reverse_complement_index_mode_preserves_n_and_padding(tmp_path):
         split_config=split_config,
         split="train",
         species="human",
-        augment=AugmentationType.REVERSE_COMPLEMENT,
+        augmentations=["reverse_complement"],
     )
 
     # Expected RC: reverse [0,1,2,3,4,0,1,2,3,4] → [4,3,2,1,0,4,3,2,1,0]
@@ -339,7 +309,7 @@ def test_reverse_complement_onehot_mode(toy_zarr_data, tmp_path):
         split_config=split_config,
         split="train",
         species="human",
-        augment=AugmentationType.REVERSE_COMPLEMENT,
+        augmentations=["reverse_complement"],
     )
 
     # Get raw data
@@ -363,7 +333,7 @@ def test_reverse_complement_onehot_mode(toy_zarr_data, tmp_path):
 
 
 def test_reverse_complement_disabled_for_val_test(toy_zarr_data):
-    """Reverse complement is gated by `augment` (default AugmentationType.NONE), not by split."""
+    """Reverse complement is gated by `augmentations` (default none), not by split."""
     for split in ["val", "test"]:
         dataset = SingleSpecieDataset(
             zarr_root=toy_zarr_data["zarr_root"],
@@ -413,14 +383,13 @@ def shift_zarr_data(tmp_path):
     return {"zarr_root": zarr_root, "split_config": split_config, "shift_pad": shift_pad, "L": L}
 
 
-def test_augment_false_is_centered_crop_noop(shift_zarr_data):
-    """augment=AugmentationType.NONE always serves the centered crop with shift=0."""
+def test_no_augmentations_is_centered_crop_noop(shift_zarr_data):
+    """With no augmentations configured, the dataset always serves the centered crop with shift=0."""
     dataset = SingleSpecieDataset(
         zarr_root=shift_zarr_data["zarr_root"],
         split_config=shift_zarr_data["split_config"],
         split="train",
         species="human",
-        augment=AugmentationType.NONE,
     )
     zarr_idx = dataset.indices[0]
     stored = dataset.sequences[zarr_idx].astype(np.int64)
@@ -434,15 +403,14 @@ def test_augment_false_is_centered_crop_noop(shift_zarr_data):
     torch.testing.assert_close(sample["seq"], expected)
 
 
-def test_augment_true_crops_at_sampled_shift(shift_zarr_data):
-    """With AugmentationType.SHIFT, the served seq is exactly stored_seq[shift_pad+shift : ...+L]."""
+def test_stochastic_shift_crops_at_sampled_shift(shift_zarr_data):
+    """With a StochasticShift augmentation, the served seq is exactly stored_seq[shift_pad+shift : ...+L]."""
     dataset = SingleSpecieDataset(
         zarr_root=shift_zarr_data["zarr_root"],
         split_config=shift_zarr_data["split_config"],
         split="train",
         species="human",
-        augment=AugmentationType.SHIFT,
-        max_shift=shift_zarr_data["shift_pad"],
+        augmentations=[StochasticShift(max_shift=shift_zarr_data["shift_pad"])],
     )
     zarr_idx = dataset.indices[0]
     stored = dataset.sequences[zarr_idx].astype(np.int64)
@@ -462,25 +430,6 @@ def test_augment_true_crops_at_sampled_shift(shift_zarr_data):
     assert found_nonzero_shift, "Expected at least one nonzero shift over many draws"
 
 
-def test_shift_zero_is_favored(shift_zarr_data):
-    """shift=0 is drawn with probability p_no_shift, favored over nonzero offsets."""
-    dataset = SingleSpecieDataset(
-        zarr_root=shift_zarr_data["zarr_root"],
-        split_config=shift_zarr_data["split_config"],
-        split="train",
-        species="human",
-        augment=AugmentationType.SHIFT,
-        max_shift=shift_zarr_data["shift_pad"],
-        p_no_shift=0.5,
-    )
-    torch.manual_seed(0)
-    shifts = [dataset._sample_shift() for _ in range(2000)]
-    zero_frac = np.mean(np.array(shifts) == 0)
-    # Uniform sampling over {-5,...,5} would give 0 only ~1/11 ~= 0.09; p_no_shift=0.5
-    # should push the observed fraction well above that baseline.
-    assert 0.4 < zero_frac < 0.6
-
-
 def test_max_shift_exceeds_shift_pad_raises(shift_zarr_data):
     """Dataset cannot shift beyond the stored flank."""
     with pytest.raises(ValueError, match="exceeds stored shift_pad"):
@@ -489,8 +438,7 @@ def test_max_shift_exceeds_shift_pad_raises(shift_zarr_data):
             split_config=shift_zarr_data["split_config"],
             split="train",
             species="human",
-            augment=AugmentationType.SHIFT,
-            max_shift=shift_zarr_data["shift_pad"] + 1,
+            augmentations=[StochasticShift(max_shift=shift_zarr_data["shift_pad"] + 1)],
         )
 
 
@@ -502,8 +450,7 @@ def test_negative_max_shift_raises(shift_zarr_data):
             split_config=shift_zarr_data["split_config"],
             split="train",
             species="human",
-            augment=AugmentationType.SHIFT,
-            max_shift=-1,
+            augmentations=[StochasticShift(max_shift=-1)],
         )
 
 
@@ -516,77 +463,46 @@ def test_p_no_shift_out_of_range_raises(shift_zarr_data, p_no_shift):
             split_config=shift_zarr_data["split_config"],
             split="train",
             species="human",
-            augment=AugmentationType.SHIFT,
-            max_shift=shift_zarr_data["shift_pad"],
-            p_no_shift=p_no_shift,
+            augmentations=[StochasticShift(max_shift=shift_zarr_data["shift_pad"], p_no_shift=p_no_shift)],
         )
 
 
 def test_shift_pad_zero_disables_shift_with_warning(toy_zarr_data, caplog):
-    """AugmentationType.SHIFT with a zero-shift_pad zarr store warns and disables shift, rather than raising."""
+    """StochasticShift on a zero-shift_pad zarr store warns and disables shift, rather than raising."""
+    stochastic_shift = StochasticShift(max_shift=3)
     with caplog.at_level("WARNING"):
         dataset = SingleSpecieDataset(
             zarr_root=toy_zarr_data["zarr_root"],
             split_config=toy_zarr_data["split_config"],
             split="train",
             species="human",
-            augment=AugmentationType.SHIFT,
-            max_shift=3,
+            augmentations=[stochastic_shift],
         )
     assert "disabling shift augmentation" in caplog.text
-    assert dataset.max_shift == 0
-    assert SingleSpecieDataset.process_max_shift is None  # never claimed since effective max_shift is 0
+    assert stochastic_shift.max_shift == 0
 
     sample = dataset[0]
     assert sample["shift"] == 0
 
 
-def test_max_pad_set_by_first_augmented_instance(shift_zarr_data):
-    """The first shift-augmented dataset in a process sets the shared process_max_shift."""
-    assert SingleSpecieDataset.process_max_shift is None
-    SingleSpecieDataset(
+def test_independent_datasets_can_have_different_max_shift(shift_zarr_data):
+    """Each dataset's StochasticShift owns its own max_shift; no cross-instance coordination needed."""
+    dataset_a = SingleSpecieDataset(
         zarr_root=shift_zarr_data["zarr_root"],
         split_config=shift_zarr_data["split_config"],
         split="train",
         species="human",
-        augment=AugmentationType.SHIFT,
-        max_shift=3,
+        augmentations=[StochasticShift(max_shift=1)],
     )
-    assert SingleSpecieDataset.process_max_shift == 3
-
-
-def test_max_pad_conflict_across_instances_raises(shift_zarr_data):
-    """A second shift-augmented dataset requesting a different max_shift conflicts with the first."""
-    SingleSpecieDataset(
+    dataset_b = SingleSpecieDataset(
         zarr_root=shift_zarr_data["zarr_root"],
         split_config=shift_zarr_data["split_config"],
         split="train",
         species="human",
-        augment=AugmentationType.SHIFT,
-        max_shift=3,
+        augmentations=[StochasticShift(max_shift=shift_zarr_data["shift_pad"])],
     )
-
-    with pytest.raises(ValueError, match="conflicts with max_shift"):
-        SingleSpecieDataset(
-            zarr_root=shift_zarr_data["zarr_root"],
-            split_config=shift_zarr_data["split_config"],
-            split="train",
-            species="human",
-            augment=AugmentationType.SHIFT,
-            max_shift=shift_zarr_data["shift_pad"],  # 5, differs from the 3 set above
-        )
-
-
-def test_non_augmented_dataset_does_not_touch_max_pad(shift_zarr_data):
-    """augment=AugmentationType.NONE datasets neither read nor set the process-wide process_max_shift."""
-    SingleSpecieDataset(
-        zarr_root=shift_zarr_data["zarr_root"],
-        split_config=shift_zarr_data["split_config"],
-        split="train",
-        species="human",
-        augment=AugmentationType.NONE,
-    )
-    assert SingleSpecieDataset.process_max_shift is None
+    assert dataset_a.augmentations[0].max_shift == 1
+    assert dataset_b.augmentations[0].max_shift == shift_zarr_data["shift_pad"]
 
 
 def test_target_unchanged_by_shift(shift_zarr_data):
@@ -596,8 +512,7 @@ def test_target_unchanged_by_shift(shift_zarr_data):
         split_config=shift_zarr_data["split_config"],
         split="train",
         species="human",
-        augment=AugmentationType.SHIFT,
-        max_shift=shift_zarr_data["shift_pad"],
+        augmentations=[StochasticShift(max_shift=shift_zarr_data["shift_pad"])],
     )
     zarr_idx = dataset.indices[0]
     raw_target = torch.from_numpy(dataset.targets[zarr_idx])
@@ -606,6 +521,22 @@ def test_target_unchanged_by_shift(shift_zarr_data):
     for _ in range(20):
         sample = dataset[0]
         torch.testing.assert_close(sample["target"], raw_target)
+
+
+def test_stochastic_shift_and_reverse_complement_compose(shift_zarr_data):
+    """Both augmentations can be enabled together; shift crops first, then RC operates on the crop."""
+    dataset = SingleSpecieDataset(
+        zarr_root=shift_zarr_data["zarr_root"],
+        split_config=shift_zarr_data["split_config"],
+        split="train",
+        species="human",
+        augmentations=[StochasticShift(max_shift=shift_zarr_data["shift_pad"]), ReverseComplement(p=1.0)],
+    )
+    length = shift_zarr_data["L"]
+
+    sample = dataset[0]
+    assert sample["seq"].shape == (length,)
+    assert sample["reverse_complemented"] is True
 
 
 def test_empty_chrom_list_returns_empty_dataset(toy_zarr_data):

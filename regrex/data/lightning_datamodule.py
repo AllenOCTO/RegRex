@@ -3,7 +3,7 @@ LightningDataModule for single-species and multi-species sequence-to-function tr
 """
 
 import warnings
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -11,13 +11,12 @@ import lightning as L
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
+from regrex.data.augmentations import Augmentation
 from regrex.data.zarr_dataset import (
-    AugmentationType,
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
     SingleSpecieDataset,
     collate_multispecies_random,
-    parse_augmentation_type,
 )
 from regrex.utils.logger import setup_logger
 
@@ -41,9 +40,7 @@ class ZarrDataModule(L.LightningDataModule):
         drop_last: bool = False,
         samples_per_specie: int | None = None,  # for multi-species random sampling
         seed: int = 42,  # for multi-species random sampling
-        augment: AugmentationType | str | Sequence[str] = AugmentationType.NONE,
-        max_shift: int = 3,
-        p_no_shift: float = 0.25,
+        augmentations: Sequence[str | Mapping | Augmentation] | None = None,
     ):
         """Initialize the data module.
 
@@ -58,15 +55,12 @@ class ZarrDataModule(L.LightningDataModule):
             drop_last: Drop the last incomplete batch.
             samples_per_specie: Samples per species per epoch (multi-species only).
             seed: Random seed for multi-species sampling.
-            augment: Bitmask of augmentations (``AugmentationType.SHIFT``,
-                ``AugmentationType.REVERSE_COMPLEMENT``) applied to the train dataset
-                only; val/test are never augmented. See ``SingleSpecieDataset`` for
-                details. Since Hydra/YAML has no native `Flag` type, configs may instead
-                pass a member name or list of member names, e.g. ``"shift"`` or
-                ``["shift", "reverse_complement"]`` (case-insensitive) — see
-                `parse_augmentation_type`.
-            max_shift: Forwarded to the train dataset when AugmentationType.SHIFT is set.
-            p_no_shift: Forwarded to the train dataset when AugmentationType.SHIFT is set.
+            augmentations: Ordered list of augmentations applied to the train dataset
+                only; val/test are never augmented. Each entry is a bare name (e.g.
+                ``"reverse_complement"``) or a single-key mapping of name to its params
+                (e.g. ``{"stochastic_shift": {"max_shift": 4, "p_no_shift": 0.25}}``).
+                See `regrex.data.augmentations` for the registry and
+                `SingleSpecieDataset` for how the list is applied.
         """
         super().__init__()
         self.save_hyperparameters(ignore=["split_config"])
@@ -85,9 +79,7 @@ class ZarrDataModule(L.LightningDataModule):
         self.seed = seed
         self.pin_memory = pin_memory
         self.drop_last = drop_last
-        self.augment = parse_augmentation_type(augment)
-        self.max_shift = max_shift
-        self.p_no_shift = p_no_shift
+        self.augmentations = augmentations
 
         # Normalize species to list
         if isinstance(species, str):
@@ -114,9 +106,7 @@ class ZarrDataModule(L.LightningDataModule):
                     split="train",
                     species=self.species[0],
                     split_config=self.split_config,
-                    augment=self.augment,
-                    max_shift=self.max_shift,
-                    p_no_shift=self.p_no_shift,
+                    augmentations=self.augmentations,
                 )
                 self.val_dataset = SingleSpecieDataset(
                     zarr_root=self.zarr_root,
@@ -132,9 +122,7 @@ class ZarrDataModule(L.LightningDataModule):
                     split_config=self.split_config,
                     samples_per_specie=self.samples_per_specie,
                     seed=self.seed,
-                    augment=self.augment,
-                    max_shift=self.max_shift,
-                    p_no_shift=self.p_no_shift,
+                    augmentations=self.augmentations,
                 )
                 self.val_dataset = MultiSpecieRandomDataset(
                     zarr_root=self.zarr_root,

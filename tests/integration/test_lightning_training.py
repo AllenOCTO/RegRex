@@ -12,7 +12,6 @@ import torch
 from omegaconf import OmegaConf
 
 from regrex.data.lightning_datamodule import ZarrDataModule
-from regrex.data.zarr_dataset import AugmentationType
 from regrex.models.lightning_module import BaseLightningModule
 
 LEARNING_RATE = 1e-4
@@ -69,16 +68,12 @@ class MockEnformerModel(torch.nn.Module):
 
 
 class MockSingleSpecieDataset:
-    def __init__(
-        self, zarr_root, split, species, split_config, augment=AugmentationType.NONE, max_shift=3, p_no_shift=0.25
-    ):
+    def __init__(self, zarr_root, split, species, split_config, augmentations=None):
         self.zarr_root = zarr_root
         self.split_config = split_config
         self.split = split
         self.species = species
-        self.augment = augment
-        self.max_shift = max_shift
-        self.p_no_shift = p_no_shift
+        self.augmentations = augmentations
         self.celltype_names = ["track1", "track2", "track3"]
 
     def __len__(self):
@@ -101,9 +96,7 @@ class MockMultiSpecieRandomDataset:
         split_config,
         samples_per_specie=None,
         seed=42,
-        augment=AugmentationType.NONE,
-        max_shift=3,
-        p_no_shift=0.25,
+        augmentations=None,
     ):
         self.zarr_root = zarr_root
         self.split_config = split_config
@@ -111,9 +104,7 @@ class MockMultiSpecieRandomDataset:
         self.species_list = species_list
         self.samples_per_specie = samples_per_specie
         self.seed = seed
-        self.augment = augment
-        self.max_shift = max_shift
-        self.p_no_shift = p_no_shift
+        self.augmentations = augmentations
         self.celltype_names = {
             "human": ["track1", "track2"],
             "mouse": ["trackA", "trackB", "trackC"],

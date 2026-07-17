@@ -2,8 +2,7 @@
 Multi-mode datasets for single and multi-species Enformer training.
 """
 
-from collections.abc import Sequence
-from enum import Flag, auto
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -13,48 +12,10 @@ import torch
 import zarr
 from torch.utils.data import Dataset, Sampler
 
+from regrex.data.augmentations import Augmentation, StochasticShift, build_augmentations
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import reverse_complement
 
 logger = setup_logger(__name__)
-
-
-class AugmentationType(Flag):
-    """Bitmask of augmentations to apply. Combine with `|`, e.g. ``SHIFT | REVERSE_COMPLEMENT``."""
-
-    NONE = 0
-    SHIFT = auto()
-    REVERSE_COMPLEMENT = auto()
-
-
-def parse_augmentation_type(augment: "AugmentationType | str | Sequence[str]") -> AugmentationType:
-    """Normalize a config-friendly value into an `AugmentationType` bitmask.
-
-    Hydra/YAML has no native `Flag` type, so configs express augmentations as a member
-    name or list of member names (e.g. ``"shift"`` or ``["shift", "reverse_complement"]``,
-    case-insensitive) rather than the enum itself.
-
-    Args:
-        augment: An `AugmentationType` (returned as-is), a single member name, or a
-            sequence of member names.
-
-    Returns:
-        The combined `AugmentationType` bitmask.
-    """
-    if isinstance(augment, AugmentationType):
-        return augment
-
-    names = [augment] if isinstance(augment, str) else list(augment)
-    result = AugmentationType.NONE
-    for name in names:
-        try:
-            result |= AugmentationType[name.upper()]
-        except KeyError as e:
-            valid = [member.name for member in AugmentationType if member != AugmentationType.NONE]
-            msg = f"Unknown augmentation type {name!r}; valid options: {valid}"
-            logger.error(msg)
-            raise ValueError(msg) from e
-    return result
 
 
 def build_celltype_union_mapping(zarr_root: Path, species_list: list[str]) -> dict:
@@ -116,25 +77,13 @@ class SingleSpecieDataset(Dataset):
     weights for cross-species prediction.
     """
 
-    # Process-wide max_shift, shared by every augmented instance of this class.
-    # Set by the first augmented SingleSpecieDataset constructed in this process;
-    # every later augmented instance must request the same value, so that
-    # train/val/test (and multi-species) datasets can't silently drift onto
-    # different shift budgets within one run. None until first set. Must be
-    # mutated via the class object (SingleSpecieDataset.process_max_shift = ...),
-    # never via `self.process_max_shift = ...`, which would shadow it with an
-    # instance attribute.
-    process_max_shift: int | None = None
-
     def __init__(
         self,
         zarr_root: Path,
         split: str,
         species: str,
         split_config: dict,
-        augment: AugmentationType = AugmentationType.NONE,
-        max_shift: int = 3,
-        p_no_shift: float = 0.25,
+        augmentations: Sequence[str | Mapping | Augmentation] | None = None,
         verify_on_init: bool = True,
     ):
         """
@@ -143,27 +92,19 @@ class SingleSpecieDataset(Dataset):
             split: 'train', 'val', or 'test'
             species: Species name
             split_config: Split configuration (see _compute_split_indices)
-            augment: Bitmask of augmentations to apply, e.g.
-                ``AugmentationType.SHIFT | AugmentationType.REVERSE_COMPLEMENT``.
-                ``AugmentationType.SHIFT`` enables stochastic-shift cropping;
-                ``AugmentationType.REVERSE_COMPLEMENT`` enables reverse-complement
-                augmentation. Each can be enabled independently.
-            max_shift: Maximum crop offset (bases) sampled when AugmentationType.SHIFT
-                is set. Must be >= 0 and <= the `shift_pad` stored on the zarr "seq"
-                array at build time (regrex.data.zarr_build), unless shift_pad=0, in
-                which case shift augmentation is disabled with a warning rather than
-                raising. When enabled with a positive effective max_shift, this is also
-                enforced to be identical across every shift-augmented SingleSpecieDataset
-                built in this process (see `process_max_shift` class attribute).
-            p_no_shift: Probability (in [0, 1]) of drawing shift=0 (favored over nonzero
-                offsets) when AugmentationType.SHIFT is set.
+            augmentations: Ordered list of augmentations to apply, each either a bare
+                name (e.g. ``"reverse_complement"``) or a single-key mapping of name to
+                its params (e.g. ``{"stochastic_shift": {"max_shift": 4}}``). See
+                `regrex.data.augmentations` for the registry of available augmentations.
+                A `StochasticShift` entry, if present, always runs first regardless of
+                its position in this list — it determines the crop window (falling back
+                to a deterministic center crop when absent) that later augmentations
+                such as `ReverseComplement` operate on.
             verify_on_init: If True and split_config method is 'orthology', verify index correspondence on init
         """
         self.zarr_root = Path(zarr_root)
         self.split = split
         self.species = species
-        self.augment = augment
-        self.p_no_shift = p_no_shift
 
         # Compute split indices based on configuration
         self.indices = self._compute_split_indices(split_config)
@@ -181,47 +122,11 @@ class SingleSpecieDataset(Dataset):
         # added lack this attr; their stored window was always exactly the
         # model-input width, i.e. shift_pad=0.
         self.shift_pad = int(self.sequences.attrs.get("shift_pad", 0))
-        if AugmentationType.SHIFT in augment:
-            if max_shift < 0:
-                msg = f"[{species}] max_shift={max_shift} must be >= 0"
-                logger.error(msg)
-                raise ValueError(msg)
-            if not (0.0 <= p_no_shift <= 1.0):
-                msg = f"[{species}] p_no_shift={p_no_shift} must be in [0, 1]"
-                logger.error(msg)
-                raise ValueError(msg)
-
-            if max_shift > self.shift_pad:
-                if self.shift_pad == 0:
-                    logger.warning(
-                        f"[{species}] Requested max_shift={max_shift} but stored shift_pad=0; "
-                        "disabling shift augmentation (max_shift=0). Rebuild the zarr dataset with shift_pad>0 "
-                        "to enable stochastic shifting."
-                    )
-                    max_shift = 0
-                else:
-                    msg = (
-                        f"[{species}] max_shift={max_shift} exceeds stored shift_pad={self.shift_pad}; "
-                        "rebuild the zarr dataset with a larger shift_pad to use this max_shift"
-                    )
-                    logger.error(msg)
-                    raise ValueError(msg)
-
-            if max_shift > 0:
-                if SingleSpecieDataset.process_max_shift is None:
-                    SingleSpecieDataset.process_max_shift = max_shift
-                    logger.info(f"[{species}] Setting process-wide SingleSpecieDataset.process_max_shift={max_shift}")
-                elif SingleSpecieDataset.process_max_shift != max_shift:
-                    msg = (
-                        f"[{species}] max_shift={max_shift} conflicts with max_shift="
-                        f"{SingleSpecieDataset.process_max_shift} already set by an earlier shift-augmented "
-                        "SingleSpecieDataset in this process; all shift-augmented datasets in a run "
-                        "must share the same max_shift"
-                    )
-                    logger.error(msg)
-                    raise ValueError(msg)
-        self.max_shift = max_shift
         self.input_length = self.sequences.shape[1] - 2 * self.shift_pad
+
+        self.augmentations = build_augmentations(augmentations)
+        for aug in self.augmentations:
+            aug.validate(self)
 
         if "celltype_names" in self.specie_group.attrs:
             self.celltype_names = self.specie_group.attrs["celltype_names"]
@@ -478,13 +383,6 @@ class SingleSpecieDataset(Dataset):
     def __len__(self):
         return len(self.indices)
 
-    def _sample_shift(self) -> int:
-        """Draw a crop shift favoring 0; nonzero offsets are otherwise uniform."""
-        if self.max_shift == 0 or torch.rand(1).item() < self.p_no_shift:
-            return 0
-        offset = int(torch.randint(1, self.max_shift + 1, (1,)).item())
-        return offset if torch.rand(1).item() < 0.5 else -offset
-
     def __getitem__(self, idx):
         zarr_idx = self.indices[idx]
 
@@ -498,36 +396,41 @@ class SingleSpecieDataset(Dataset):
 
         target = torch.from_numpy(self.targets[zarr_idx])
 
-        # Crop the input_length-wide view at a shifted offset. Every base is real
-        # sequence (or the existing chromosome-end pad fill from build), never
-        # zero-padded. Target is not shifted.
-        shift = self._sample_shift() if (AugmentationType.SHIFT in self.augment and self.shift_pad > 0) else 0
-        crop_start = self.shift_pad + shift
-        seq = stored_seq[crop_start : crop_start + self.input_length]
-
-        # Random reverse complement augmentation, gated independently of shift.
-        reverse_complemented = False
-        if AugmentationType.REVERSE_COMPLEMENT in self.augment and torch.rand(1).item() < 0.5:
-            reverse_complemented = True
-            seq = reverse_complement(seq)
-            # Flip target bin axis to match strand
-            target = target.flip(0)
-
-        item = {
-            "seq": seq,
+        sample: dict[str, Any] = {
+            "seq": stored_seq,
             "target": target,
             "index": zarr_idx,
-            "reverse_complemented": reverse_complemented,
-            "shift": shift,
+            "reverse_complemented": False,
+            "shift": 0,
         }
+
+        # StochasticShift (if configured) always runs first: it crops the stored
+        # window down to input_length, and later augmentations (e.g.
+        # ReverseComplement) must operate on that fixed-length crop, not the raw
+        # flanked store — reverse-complementing before cropping would swap which
+        # flank contributes to the window. Every base is real sequence (or the
+        # existing chromosome-end pad fill from build), never zero-padded.
+        for aug in self.augmentations:
+            if isinstance(aug, StochasticShift):
+                sample = aug(sample)
+
+        if sample["seq"].shape[0] != self.input_length:
+            # No StochasticShift configured: fall back to the deterministic center
+            # crop. A no-op when shift_pad == 0 (stored window already equals
+            # input_length).
+            sample["seq"] = sample["seq"][self.shift_pad : self.shift_pad + self.input_length]
+
+        for aug in self.augmentations:
+            if not isinstance(aug, StochasticShift):
+                sample = aug(sample)
 
         # Add similarity if available
         if self.has_similarity:
             similarity = torch.from_numpy(self.similarity[zarr_idx])
-            item["similarity"] = similarity
-            item["similarity_species"] = self.similarity_species
+            sample["similarity"] = similarity
+            sample["similarity_species"] = self.similarity_species
 
-        return item
+        return sample
 
 
 class MultiSpecieRandomDataset(Dataset):
@@ -549,9 +452,7 @@ class MultiSpecieRandomDataset(Dataset):
         split_config: dict,
         samples_per_specie: int | None = None,
         seed: int = 42,
-        augment: AugmentationType = AugmentationType.NONE,
-        max_shift: int = 3,
-        p_no_shift: float = 0.25,
+        augmentations: Sequence[str | Mapping | Augmentation] | None = None,
     ):
         """
         Args:
@@ -562,9 +463,11 @@ class MultiSpecieRandomDataset(Dataset):
             samples_per_specie: Number of samples per species per epoch.
                               If None, uses the smallest dataset size.
             seed: Random seed for epoch sampling
-            augment: Forwarded to each per-species SingleSpecieDataset (see its docstring).
-            max_shift: Forwarded to each per-species SingleSpecieDataset (see its docstring).
-            p_no_shift: Forwarded to each per-species SingleSpecieDataset (see its docstring).
+            augmentations: Forwarded to each per-species SingleSpecieDataset (see its
+                docstring). Must be a raw spec (name/mapping entries), not pre-built
+                `Augmentation` instances — each species gets its own freshly-built
+                instances so per-species state (e.g. `StochasticShift`'s effective
+                `max_shift` after `validate`) can't leak across species.
         """
         self.zarr_root = Path(zarr_root)
         self.split = split
@@ -583,9 +486,7 @@ class MultiSpecieRandomDataset(Dataset):
                 split=split,
                 species=species,
                 split_config=split_config,
-                augment=augment,
-                max_shift=max_shift,
-                p_no_shift=p_no_shift,
+                augmentations=augmentations,
             )
 
             self.datasets[species] = dataset

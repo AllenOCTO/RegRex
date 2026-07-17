@@ -14,6 +14,5 @@ pin_memory: true
 drop_last: true
 seed: ${seed}
 ## Data augmentation settings
-augment: reverse_complement
-max_shift: 3
-p_no_shift: 0.25
+augmentations:
+  - reverse_complement
