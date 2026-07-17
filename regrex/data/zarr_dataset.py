@@ -121,9 +121,10 @@ class SingleSpecieDataset(Dataset):
     # every later augmented instance must request the same value, so that
     # train/val/test (and multi-species) datasets can't silently drift onto
     # different shift budgets within one run. None until first set. Must be
-    # mutated via the class object (SingleSpecieDataset.max_pad = ...), never via
-    # `self.max_pad = ...`, which would shadow it with an instance attribute.
-    max_pad: int | None = None
+    # mutated via the class object (SingleSpecieDataset.process_max_shift = ...),
+    # never via `self.process_max_shift = ...`, which would shadow it with an
+    # instance attribute.
+    process_max_shift: int | None = None
 
     def __init__(
         self,
@@ -153,7 +154,7 @@ class SingleSpecieDataset(Dataset):
                 which case shift augmentation is disabled with a warning rather than
                 raising. When enabled with a positive effective max_shift, this is also
                 enforced to be identical across every shift-augmented SingleSpecieDataset
-                built in this process (see `max_pad` class attribute).
+                built in this process (see `process_max_shift` class attribute).
             p_no_shift: Probability (in [0, 1]) of drawing shift=0 (favored over nonzero
                 offsets) when AugmentationType.SHIFT is set.
             verify_on_init: If True and split_config method is 'orthology', verify index correspondence on init
@@ -207,13 +208,13 @@ class SingleSpecieDataset(Dataset):
                     raise ValueError(msg)
 
             if max_shift > 0:
-                if SingleSpecieDataset.max_pad is None:
-                    SingleSpecieDataset.max_pad = max_shift
-                    logger.info(f"[{species}] Setting process-wide SingleSpecieDataset.max_pad={max_shift}")
-                elif SingleSpecieDataset.max_pad != max_shift:
+                if SingleSpecieDataset.process_max_shift is None:
+                    SingleSpecieDataset.process_max_shift = max_shift
+                    logger.info(f"[{species}] Setting process-wide SingleSpecieDataset.process_max_shift={max_shift}")
+                elif SingleSpecieDataset.process_max_shift != max_shift:
                     msg = (
                         f"[{species}] max_shift={max_shift} conflicts with max_shift="
-                        f"{SingleSpecieDataset.max_pad} already set by an earlier shift-augmented "
+                        f"{SingleSpecieDataset.process_max_shift} already set by an earlier shift-augmented "
                         "SingleSpecieDataset in this process; all shift-augmented datasets in a run "
                         "must share the same max_shift"
                     )

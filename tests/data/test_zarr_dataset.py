@@ -42,10 +42,10 @@ def test_parse_augmentation_type_rejects_unknown_name():
 
 @pytest.fixture(autouse=True)
 def _reset_max_pad():
-    """SingleSpecieDataset.max_pad is process-wide state; isolate tests from each other."""
-    SingleSpecieDataset.max_pad = None
+    """SingleSpecieDataset.process_max_shift is process-wide state; isolate tests from each other."""
+    SingleSpecieDataset.process_max_shift = None
     yield
-    SingleSpecieDataset.max_pad = None
+    SingleSpecieDataset.process_max_shift = None
 
 
 @pytest.fixture
@@ -535,15 +535,15 @@ def test_shift_pad_zero_disables_shift_with_warning(toy_zarr_data, caplog):
         )
     assert "disabling shift augmentation" in caplog.text
     assert dataset.max_shift == 0
-    assert SingleSpecieDataset.max_pad is None  # never claimed since effective max_shift is 0
+    assert SingleSpecieDataset.process_max_shift is None  # never claimed since effective max_shift is 0
 
     sample = dataset[0]
     assert sample["shift"] == 0
 
 
 def test_max_pad_set_by_first_augmented_instance(shift_zarr_data):
-    """The first shift-augmented dataset in a process sets the shared max_pad."""
-    assert SingleSpecieDataset.max_pad is None
+    """The first shift-augmented dataset in a process sets the shared process_max_shift."""
+    assert SingleSpecieDataset.process_max_shift is None
     SingleSpecieDataset(
         zarr_root=shift_zarr_data["zarr_root"],
         split_config=shift_zarr_data["split_config"],
@@ -552,7 +552,7 @@ def test_max_pad_set_by_first_augmented_instance(shift_zarr_data):
         augment=AugmentationType.SHIFT,
         max_shift=3,
     )
-    assert SingleSpecieDataset.max_pad == 3
+    assert SingleSpecieDataset.process_max_shift == 3
 
 
 def test_max_pad_conflict_across_instances_raises(shift_zarr_data):
@@ -578,7 +578,7 @@ def test_max_pad_conflict_across_instances_raises(shift_zarr_data):
 
 
 def test_non_augmented_dataset_does_not_touch_max_pad(shift_zarr_data):
-    """augment=AugmentationType.NONE datasets neither read nor set the process-wide max_pad."""
+    """augment=AugmentationType.NONE datasets neither read nor set the process-wide process_max_shift."""
     SingleSpecieDataset(
         zarr_root=shift_zarr_data["zarr_root"],
         split_config=shift_zarr_data["split_config"],
@@ -586,7 +586,7 @@ def test_non_augmented_dataset_does_not_touch_max_pad(shift_zarr_data):
         species="human",
         augment=AugmentationType.NONE,
     )
-    assert SingleSpecieDataset.max_pad is None
+    assert SingleSpecieDataset.process_max_shift is None
 
 
 def test_target_unchanged_by_shift(shift_zarr_data):
