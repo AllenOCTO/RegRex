@@ -359,6 +359,53 @@ def test_empty_chrom_list_returns_empty_dataset(toy_zarr_data):
     assert len(dataset) == 0
 
 
+def test_empty_train_chroms_uses_complement(toy_zarr_data):
+    """Empty train_chroms is a catch-all: train takes every chromosome not in val/test."""
+    explicit_config = {
+        "method": "chromosome",
+        "train_chroms": ["chr1"],
+        "val_chroms": ["chr2"],
+        "test_chroms": ["chr3"],
+    }
+    complement_config = {
+        "method": "chromosome",
+        "train_chroms": [],
+        "val_chroms": ["chr2"],
+        "test_chroms": ["chr3"],
+    }
+    explicit = SingleSpecieDataset(
+        zarr_root=toy_zarr_data["zarr_root"],
+        split_config=explicit_config,
+        split="train",
+        species="human",
+    )
+    complement = SingleSpecieDataset(
+        zarr_root=toy_zarr_data["zarr_root"],
+        split_config=complement_config,
+        split="train",
+        species="human",
+    )
+    assert complement.indices == explicit.indices
+    assert len(complement) == len(explicit)
+
+
+def test_empty_train_chroms_raises_when_all_reserved(toy_zarr_data):
+    """Empty train_chroms with val/test covering all chromosomes leaves nothing for train."""
+    split_config = {
+        "method": "chromosome",
+        "train_chroms": [],
+        "val_chroms": ["chr1", "chr2"],
+        "test_chroms": ["chr3"],
+    }
+    with pytest.raises(ValueError, match="no chromosomes left for train"):
+        SingleSpecieDataset(
+            zarr_root=toy_zarr_data["zarr_root"],
+            split_config=split_config,
+            split="train",
+            species="human",
+        )
+
+
 def test_unknown_chrom_list_still_raises(toy_zarr_data):
     """A non-empty chrom list that matches nothing is still an error (likely typo)."""
     split_config = {
