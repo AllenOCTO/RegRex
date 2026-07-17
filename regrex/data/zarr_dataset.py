@@ -12,7 +12,7 @@ import torch
 import zarr
 from torch.utils.data import Dataset, Sampler
 
-from regrex.data.augmentations import Augmentation, StochasticShift, build_augmentations
+from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -125,6 +125,11 @@ class SingleSpecieDataset(Dataset):
         self.input_length = self.sequences.shape[1] - 2 * self.shift_pad
 
         self.augmentations = build_augmentations(augmentations)
+        # The stored window may be wider than input_length (shift_pad>0), so a cropper
+        # always runs first to select the model-input window. Default to a centered crop
+        # when the config requested no cropper (e.g. val/test, or shift-free training).
+        if not any(isinstance(aug, Cropper) for aug in self.augmentations):
+            self.augmentations.insert(0, CenterCrop())
         for aug in self.augmentations:
             aug.validate(self)
 
@@ -404,25 +409,12 @@ class SingleSpecieDataset(Dataset):
             "shift": 0,
         }
 
-        # StochasticShift (if configured) always runs first: it crops the stored
-        # window down to input_length, and later augmentations (e.g.
-        # ReverseComplement) must operate on that fixed-length crop, not the raw
-        # flanked store — reverse-complementing before cropping would swap which
-        # flank contributes to the window. Every base is real sequence (or the
-        # existing chromosome-end pad fill from build), never zero-padded.
+        # A cropper always runs first (guaranteed in __init__), selecting the
+        # input_length window from the stored flanked store; every later augmentation
+        # operates on that final crop. Cropped bases are real sequence (or the
+        # chromosome-end pad fill from build), never zero-padded.
         for aug in self.augmentations:
-            if isinstance(aug, StochasticShift):
-                sample = aug(sample)
-
-        if sample["seq"].shape[0] != self.input_length:
-            # No StochasticShift configured: fall back to the deterministic center
-            # crop. A no-op when shift_pad == 0 (stored window already equals
-            # input_length).
-            sample["seq"] = sample["seq"][self.shift_pad : self.shift_pad + self.input_length]
-
-        for aug in self.augmentations:
-            if not isinstance(aug, StochasticShift):
-                sample = aug(sample)
+            sample = aug(sample)
 
         # Add similarity if available
         if self.has_similarity:

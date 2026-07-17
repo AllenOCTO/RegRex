@@ -12,6 +12,8 @@ from omegaconf import OmegaConf
 from regrex.data.augmentations import (
     AUGMENTATION_REGISTRY,
     Augmentation,
+    CenterCrop,
+    Cropper,
     ReverseComplement,
     StochasticShift,
     build_augmentations,
@@ -28,6 +30,7 @@ class TestRegistry:
     def test_registry_contains_builtins(self):
         assert AUGMENTATION_REGISTRY["reverse_complement"] is ReverseComplement
         assert AUGMENTATION_REGISTRY["stochastic_shift"] is StochasticShift
+        assert AUGMENTATION_REGISTRY["center_crop"] is CenterCrop
 
     def test_register_augmentation_adds_to_registry(self):
         class _Dummy(Augmentation):
@@ -82,9 +85,19 @@ class TestBuildAugmentations:
         spec = OmegaConf.create(["reverse_complement", {"stochastic_shift": {"max_shift": 2}}])
         result = build_augmentations(spec)
         assert len(result) == 2
-        assert isinstance(result[0], ReverseComplement)
-        assert isinstance(result[1], StochasticShift)
-        assert result[1].max_shift == 2
+        # stochastic_shift is a cropper, so it is hoisted ahead of reverse_complement.
+        assert isinstance(result[0], StochasticShift)
+        assert isinstance(result[1], ReverseComplement)
+        assert result[0].max_shift == 2
+
+    def test_cropper_is_moved_to_front(self):
+        """A cropper listed after other augmentations is hoisted to run first."""
+        result = build_augmentations(["reverse_complement", "stochastic_shift"])
+        assert [type(a) for a in result] == [StochasticShift, ReverseComplement]
+
+    def test_more_than_one_cropper_raises(self):
+        with pytest.raises(ValueError, match="At most one cropper"):
+            build_augmentations(["center_crop", "stochastic_shift"])
 
 
 class TestReverseComplement:
@@ -116,6 +129,44 @@ class TestReverseComplement:
         assert out["reverse_complemented"] is False
         torch.testing.assert_close(out["seq"], seq)
         torch.testing.assert_close(out["target"], target)
+
+
+class TestCenterCrop:
+    def test_is_a_cropper(self):
+        assert isinstance(CenterCrop(), Cropper)
+
+    def test_validate_caches_shift_pad_and_input_length(self):
+        aug = CenterCrop()
+        aug.validate(_dataset(shift_pad=5, input_length=10))
+        assert aug.shift_pad == 5
+        assert aug.input_length == 10
+
+    def test_crops_central_window_indices(self):
+        aug = CenterCrop()
+        aug.validate(_dataset(shift_pad=5, input_length=10))
+        stored = torch.arange(20)  # width = input_length + 2 * shift_pad
+        out = aug({"seq": stored.clone()})
+        torch.testing.assert_close(out["seq"], stored[5:15])
+
+    def test_crops_central_window_onehot(self):
+        """Cropping works on one-hot [L_wide, 4] seqs (dim 0 is the sequence axis)."""
+        aug = CenterCrop()
+        aug.validate(_dataset(shift_pad=3, input_length=4))
+        stored = torch.arange(10 * 4).reshape(10, 4).float()  # width 10 = 4 + 2*3
+        out = aug({"seq": stored.clone()})
+        assert out["seq"].shape == (4, 4)
+        torch.testing.assert_close(out["seq"], stored[3:7])
+
+    def test_shift_pad_zero_is_noop(self):
+        aug = CenterCrop()
+        aug.validate(_dataset(shift_pad=0, input_length=10))
+        stored = torch.arange(10)
+        out = aug({"seq": stored.clone()})
+        torch.testing.assert_close(out["seq"], stored)
+
+    def test_crop_before_validate_raises(self):
+        with pytest.raises(RuntimeError, match="validate must be called"):
+            CenterCrop()({"seq": torch.arange(10)})
 
 
 class TestStochasticShiftValidate:
