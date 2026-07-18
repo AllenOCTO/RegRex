@@ -2,6 +2,7 @@
 Multi-mode datasets for single and multi-species Enformer training.
 """
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -11,8 +12,8 @@ import torch
 import zarr
 from torch.utils.data import Dataset, Sampler
 
+from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import reverse_complement
 
 logger = setup_logger(__name__)
 
@@ -76,13 +77,29 @@ class SingleSpecieDataset(Dataset):
     weights for cross-species prediction.
     """
 
-    def __init__(self, zarr_root: Path, split: str, species: str, split_config: dict, verify_on_init: bool = True):
+    def __init__(
+        self,
+        zarr_root: Path,
+        split: str,
+        species: str,
+        split_config: dict,
+        augmentations: Sequence[str | Mapping | Augmentation] | None = None,
+        verify_on_init: bool = True,
+    ):
         """
         Args:
             zarr_root: Path to zarr root
             split: 'train', 'val', or 'test'
             species: Species name
             split_config: Split configuration (see _compute_split_indices)
+            augmentations: Ordered list of augmentations to apply, each either a bare
+                name (e.g. ``"reverse_complement"``) or a single-key mapping of name to
+                its params (e.g. ``{"stochastic_shift": {"max_shift": 4}}``). See
+                `regrex.data.augmentations` for the registry of available augmentations.
+                A `StochasticShift` entry, if present, always runs first regardless of
+                its position in this list — it determines the crop window (falling back
+                to a deterministic center crop when absent) that later augmentations
+                such as `ReverseComplement` operate on.
             verify_on_init: If True and split_config method is 'orthology', verify index correspondence on init
         """
         self.zarr_root = Path(zarr_root)
@@ -99,6 +116,22 @@ class SingleSpecieDataset(Dataset):
         # Get arrays
         self.sequences = self.specie_group["seq"]
         self.targets = self.specie_group["target"]
+
+        # shift_pad is the flank (bases) stored on each side of the model-input
+        # window at build time. Zarr datasets built before stochastic shift was
+        # added lack this attr; their stored window was always exactly the
+        # model-input width, i.e. shift_pad=0.
+        self.shift_pad = int(self.sequences.attrs.get("shift_pad", 0))
+        self.input_length = self.sequences.shape[1] - 2 * self.shift_pad
+
+        self.augmentations = build_augmentations(augmentations)
+        # The stored window may be wider than input_length (shift_pad>0), so a cropper
+        # always runs first to select the model-input window. Default to a centered crop
+        # when the config requested no cropper (e.g. val/test, or shift-free training).
+        if not any(isinstance(aug, Cropper) for aug in self.augmentations):
+            self.augmentations.insert(0, CenterCrop())
+        for aug in self.augmentations:
+            aug.validate(self)
 
         if "celltype_names" in self.specie_group.attrs:
             self.celltype_names = self.specie_group.attrs["celltype_names"]
@@ -358,38 +391,38 @@ class SingleSpecieDataset(Dataset):
     def __getitem__(self, idx):
         zarr_idx = self.indices[idx]
 
-        # Load data
+        # Load the full stored window: [input_length + 2 * shift_pad].
         if self.sequences.dtype == np.uint8 or self.sequences.dtype == np.int8:
             # Indices mode - convert to int64 for embedding lookup
-            seq = torch.from_numpy(self.sequences[zarr_idx].astype(np.int64))
+            stored_seq = torch.from_numpy(self.sequences[zarr_idx].astype(np.int64))
         else:
             # One-hot mode - keep as float32
-            seq = torch.from_numpy(self.sequences[zarr_idx])
+            stored_seq = torch.from_numpy(self.sequences[zarr_idx])
 
         target = torch.from_numpy(self.targets[zarr_idx])
 
-        # Random reverse complement augmentation (training only, 50% probability)
-        reverse_complemented = False
-        if self.split == "train" and torch.rand(1).item() < 0.5:
-            reverse_complemented = True
-            seq = reverse_complement(seq)
-            # Flip target bin axis to match strand
-            target = target.flip(0)
-
-        item = {
-            "seq": seq,
+        sample: dict[str, Any] = {
+            "seq": stored_seq,
             "target": target,
             "index": zarr_idx,
-            "reverse_complemented": reverse_complemented,
+            "reverse_complemented": False,
+            "shift": 0,
         }
+
+        # A cropper always runs first (guaranteed in __init__), selecting the
+        # input_length window from the stored flanked store; every later augmentation
+        # operates on that final crop. Cropped bases are real sequence (or the
+        # chromosome-end pad fill from build), never zero-padded.
+        for aug in self.augmentations:
+            sample = aug(sample)
 
         # Add similarity if available
         if self.has_similarity:
             similarity = torch.from_numpy(self.similarity[zarr_idx])
-            item["similarity"] = similarity
-            item["similarity_species"] = self.similarity_species
+            sample["similarity"] = similarity
+            sample["similarity_species"] = self.similarity_species
 
-        return item
+        return sample
 
 
 class MultiSpecieRandomDataset(Dataset):
@@ -411,6 +444,7 @@ class MultiSpecieRandomDataset(Dataset):
         split_config: dict,
         samples_per_specie: int | None = None,
         seed: int = 42,
+        augmentations: Sequence[str | Mapping | Augmentation] | None = None,
     ):
         """
         Args:
@@ -421,6 +455,11 @@ class MultiSpecieRandomDataset(Dataset):
             samples_per_specie: Number of samples per species per epoch.
                               If None, uses the smallest dataset size.
             seed: Random seed for epoch sampling
+            augmentations: Forwarded to each per-species SingleSpecieDataset (see its
+                docstring). Must be a raw spec (name/mapping entries), not pre-built
+                `Augmentation` instances — each species gets its own freshly-built
+                instances so per-species state (e.g. `StochasticShift`'s effective
+                `max_shift` after `validate`) can't leak across species.
         """
         self.zarr_root = Path(zarr_root)
         self.split = split
@@ -439,6 +478,7 @@ class MultiSpecieRandomDataset(Dataset):
                 split=split,
                 species=species,
                 split_config=split_config,
+                augmentations=augmentations,
             )
 
             self.datasets[species] = dataset
@@ -632,7 +672,7 @@ def collate_multispecies_random(batch_list):
 
         # Stack each field
         for key in specie_samples[0].keys():
-            if key in ["species", "index", "reverse_complemented"]:
+            if key in ["species", "index", "reverse_complemented", "shift"]:
                 # Non-tensor fields: keep as list
                 specie_batch[key] = [s[key] for s in specie_samples]
             elif key == "similarity_species":
