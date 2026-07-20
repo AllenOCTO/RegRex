@@ -11,6 +11,7 @@ import torch
 
 from regrex.utils.sequence_encoding import (
     N_INDEX,
+    NUC_TO_IDX,
     NUM_BASES,
     ONEHOT_N,
     ONEHOT_PAD,
@@ -75,7 +76,7 @@ class TestIndicesToOnehot:
 
     def test_mixed_input(self):
         """Combined A, N, padding in one tensor."""
-        t = torch.tensor([0, N_INDEX, PADDING_INDEX])
+        t = torch.tensor([NUC_TO_IDX["A"], N_INDEX, PADDING_INDEX])
         oh = indices_to_onehot(t)
 
         # A
@@ -168,13 +169,13 @@ class TestReverseComplement:
         assert rc.tolist() == [1, 2, 3, 3]  # CGTT
 
     def test_index_encoded_preserves_special(self):
-        """N (4) and padding (-1) must not be complemented."""
+        """N and padding must not be complemented."""
         from regrex.utils.sequence_encoding import reverse_complement
 
-        seq = torch.tensor([0, 4, -1, 3])  # A, N, pad, T
+        seq = torch.tensor([NUC_TO_IDX["A"], N_INDEX, PADDING_INDEX, NUC_TO_IDX["T"]])
         rc = reverse_complement(seq)
         # reversed: T, pad, N, A → complement: A, pad, N, T
-        assert rc.tolist() == [0, -1, 4, 3]
+        assert rc.tolist() == [NUC_TO_IDX["A"], PADDING_INDEX, N_INDEX, NUC_TO_IDX["T"]]
 
     def test_onehot_single(self):
         """One-hot (L, NUM_BASES): ACG → reverse GCA → complement CGT."""
