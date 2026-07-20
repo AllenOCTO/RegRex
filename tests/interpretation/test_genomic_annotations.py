@@ -7,13 +7,14 @@ output shapes are identical to the original hand-parsed implementations.
 import gzip
 import textwrap
 
+import numpy as np
 import pytest
 
 from regrex.interpretation.genomic.annotations import (
     load_enhancers_from_tsv,
     load_genes_from_gtf,
 )
-from regrex.interpretation.genomic.visualization import load_ccres_from_bed
+from regrex.interpretation.genomic.visualization import load_ccres_from_bed, rescale_variant_effect_axes
 
 # ---------------------------------------------------------------------------
 # Shared test data
@@ -232,3 +233,63 @@ class TestLoadCcresFromBed:
         ccres = load_ccres_from_bed(bed_file, "chr1", 0, 10000)
         assert isinstance(ccres, list)
         assert all({"start", "end", "id", "types", "primary_type"} <= c.keys() for c in ccres)
+
+
+# ---------------------------------------------------------------------------
+# rescale_variant_effect_axes
+# ---------------------------------------------------------------------------
+
+
+def _make_fig_with_axes(n: int):
+    """Return a mock Figure with n mock Axes."""
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(n, 1, figsize=(4, n * 2))
+    if n == 1:
+        axes = [axes]
+    plt.close(fig)
+    return fig, list(axes)
+
+
+class TestRescaleVariantEffectAxes:
+    def test_sets_ylims_on_three_axes(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        fig, axes = plt.subplots(3, 1)
+        plt.close(fig)
+
+        wt = np.array([0.0, 2.0, 1.0, 0.5])
+        alt = np.array([0.0, 2.5, 1.0, 0.5])
+        rescale_variant_effect_axes(
+            fig,
+            wt,
+            alt,
+            window_start=0,
+            window_end=4,
+            plot_start=0,
+            plot_end=4,
+            bin_size=1,
+        )
+        ylo, yhi = axes[0].get_ylim()
+        assert ylo == pytest.approx(0.0)
+        assert yhi > 0.0
+
+        dlo, dhi = axes[2].get_ylim()
+        assert dlo < 0.0
+        assert dhi > 0.0
+
+    def test_fewer_than_three_axes_is_no_op(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        fig, ax = plt.subplots(1, 1)
+        plt.close(fig)
+        wt = np.ones(4)
+        alt = np.ones(4)
+        # Must not raise
+        rescale_variant_effect_axes(fig, wt, alt, window_start=0, window_end=4, plot_start=0, plot_end=4, bin_size=1)

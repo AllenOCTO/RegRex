@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import SupportsInt, cast
 
 import numpy as np
 import pandas as pd
@@ -648,3 +649,55 @@ class VariantData(BaseSequenceData):
             metadata_df=pd.DataFrame(meta_rows),
             input_length=input_length,
         )
+
+
+# ---------------------------------------------------------------------------
+# Variant grouping utilities (for expanded ALT alleles)
+# ---------------------------------------------------------------------------
+
+
+def grouped_max_scores(scores: np.ndarray, group_ids: np.ndarray) -> pd.Series:
+    """Return the maximum score per group.
+
+    Useful when multiple rows share a SNP group ID because unknown ALT alleles
+    were expanded to all three non-reference alternatives.  Each group is
+    reduced to its maximum score so that groups are comparable across models.
+
+    Parameters
+    ----------
+    scores
+        1-D array of per-row scores, shape ``(N,)``.
+    group_ids
+        1-D array of group labels, same length as *scores*.
+
+    Returns
+    -------
+    pandas.Series
+        Maximum score indexed by group ID, in first-occurrence order.
+    """
+    return pd.DataFrame({"group": group_ids, "score": scores}).groupby("group", sort=False)["score"].max()
+
+
+def top_variant_idx(scores: np.ndarray, group_ids: np.ndarray) -> int:
+    """Return the row index of the best ALT for the highest-scoring SNP group.
+
+    When ALT alleles are expanded, each SNP group may have multiple rows.
+    This function first finds the group with the largest maximum score, then
+    returns the row index of the ALT that produced that maximum.
+
+    Parameters
+    ----------
+    scores
+        1-D array of per-row scores, shape ``(N,)``.
+    group_ids
+        1-D array of group labels, same length as *scores*.
+
+    Returns
+    -------
+    int
+        Index into the original arrays of the best row.
+    """
+    df = pd.DataFrame({"variant_index": np.arange(len(scores)), "group": group_ids, "score": scores})
+    best_per_group = df.loc[df.groupby("group", sort=False)["score"].idxmax()]
+    best_variant_index = cast(SupportsInt, best_per_group.loc[best_per_group["score"].idxmax(), "variant_index"])
+    return int(best_variant_index)

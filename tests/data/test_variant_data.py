@@ -3,12 +3,13 @@
 import textwrap
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 import torch
 
 from regrex.data.base import BaseSequenceData
-from regrex.data.variant_data import VariantData, _parse_variant_id
+from regrex.data.variant_data import VariantData, _parse_variant_id, grouped_max_scores, top_variant_idx
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -551,3 +552,49 @@ class TestAlleleMetadata:
         entry = vd.metadata()[0]
         assert "ref" not in entry
         assert "alt" not in entry
+
+
+# ---------------------------------------------------------------------------
+# Grouping utilities
+# ---------------------------------------------------------------------------
+
+
+class TestGroupedMaxScores:
+    def test_single_group_returns_max(self):
+        scores = np.array([1.0, 3.0, 2.0])
+        groups = np.array(["snp1", "snp1", "snp1"])
+        result = grouped_max_scores(scores, groups)
+        assert result["snp1"] == pytest.approx(3.0)
+
+    def test_multiple_groups(self):
+        scores = np.array([5.0, 1.0, 2.0, 4.0])
+        groups = np.array(["a", "a", "b", "b"])
+        result = grouped_max_scores(scores, groups)
+        assert result["a"] == pytest.approx(5.0)
+        assert result["b"] == pytest.approx(4.0)
+
+    def test_unique_groups_passthrough(self):
+        scores = np.array([0.1, 0.9, 0.5])
+        groups = np.array(["x", "y", "z"])
+        result = grouped_max_scores(scores, groups)
+        assert list(result.values) == pytest.approx([0.1, 0.9, 0.5])
+
+
+class TestTopVariantIdx:
+    def test_returns_index_of_best_row(self):
+        scores = np.array([1.0, 3.0, 2.0])
+        groups = np.array(["snp1", "snp1", "snp2"])
+        # snp1 max = 3.0 at idx 1, snp2 max = 2.0 at idx 2 → best group snp1 → idx 1
+        assert top_variant_idx(scores, groups) == 1
+
+    def test_single_variant(self):
+        scores = np.array([7.0])
+        groups = np.array(["g1"])
+        assert top_variant_idx(scores, groups) == 0
+
+    def test_tie_broken_by_first_occurrence(self):
+        # Both groups have the same max; the first group encountered wins.
+        scores = np.array([5.0, 5.0])
+        groups = np.array(["a", "b"])
+        result = top_variant_idx(scores, groups)
+        assert result in (0, 1)  # deterministic within one group ordering

@@ -892,6 +892,83 @@ def plot_variant_effect(
 
 
 # ---------------------------------------------------------------------------
+# Companion utilities for plot_variant_effect
+# ---------------------------------------------------------------------------
+
+
+def rescale_variant_effect_axes(
+    fig: plt.Figure,
+    wt_bins: np.ndarray,
+    alt_bins: np.ndarray,
+    *,
+    window_start: int,
+    window_end: int,
+    plot_start: int,
+    plot_end: int,
+    bin_size: int,
+    signal_percentile: float = 99.5,
+) -> None:
+    """Rescale WT/ALT/delta axes of a :func:`plot_variant_effect` figure.
+
+    Sets the y-limits of the first three axes (WT, ALT, delta) to values
+    derived from the signal in the displayed genomic interval, rather than
+    the global maximum.  This prevents a single distant peak from compressing
+    the region of interest, in particular when zooming in on a small region
+    of the sequence window.
+
+    WT and ALT axes share a common upper limit at *signal_percentile* of
+    combined |WT|/|ALT| in the displayed interval (use ``100.0`` for
+    full-window views so no peaks are clipped).  The delta axis uses
+    symmetric limits from |ALT − WT|.
+
+    Parameters
+    ----------
+    fig
+        Figure returned by :func:`plot_variant_effect`.
+    wt_bins
+        WT model output, shape ``(n_bins,)``.
+    alt_bins
+        ALT model output, same shape as *wt_bins*.
+    window_start
+        Genomic start of the prediction window (0-based).
+    window_end
+        Genomic end of the prediction window (0-based, exclusive).
+    plot_start
+        Start of the displayed region (genomic, 0-based).
+    plot_end
+        End of the displayed region (genomic, 0-based, exclusive).
+    bin_size
+        Genomic bp per output bin.
+    signal_percentile
+        Percentile used to cap the y-axis.  Default ``99.5`` clips extreme
+        outliers; use ``100.0`` to show the true maximum.
+    """
+    axes = fig.axes
+    if len(axes) < 3:
+        return
+
+    rel_start = (plot_start - window_start) / bin_size
+    rel_end = (plot_end - window_start) / bin_size
+    i0 = max(0, int(np.floor(rel_start)))
+    i1 = min(len(wt_bins), int(np.ceil(rel_end)))
+    if i1 <= i0:
+        i0, i1 = 0, len(wt_bins)
+
+    wt_view = wt_bins[i0:i1]
+    alt_view = alt_bins[i0:i1]
+
+    signal_cap = float(np.percentile(np.abs(np.concatenate([wt_view, alt_view])), signal_percentile))
+    signal_ylim = max(signal_cap * 1.15, 1e-9)
+
+    delta_cap = float(np.percentile(np.abs(alt_view - wt_view), signal_percentile))
+    delta_ylim = max(delta_cap * 1.2, 1e-9)
+
+    axes[0].set_ylim(0, signal_ylim)
+    axes[1].set_ylim(0, signal_ylim)
+    axes[2].set_ylim(-delta_ylim, delta_ylim)
+
+
+# ---------------------------------------------------------------------------
 # Internal helpers shared by plot_variant_effect
 # ---------------------------------------------------------------------------
 

@@ -14,6 +14,7 @@ from .annotations import (
 from .visualization import (
     plot_genomic_region,
     plot_variant_effect,
+    rescale_variant_effect_axes,
     style_track_axis,
 )
 
@@ -26,5 +27,6 @@ __all__ = [
     # Visualization
     "plot_genomic_region",
     "plot_variant_effect",
+    "rescale_variant_effect_axes",
     "style_track_axis",
 ]
