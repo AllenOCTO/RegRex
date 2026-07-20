@@ -159,14 +159,15 @@ class SingleSpecieDataset(Dataset):
                 zarr datasets with different window sizes share the same parent
                 directory (e.g. Enformer 196 kbp and Borzoi 524 kbp datasets).
 
-                An empty ``train_chroms`` is a catch-all: train takes every
-                chromosome present in the data that is not listed in
-                ``val_chroms`` or ``test_chroms``. This lets users declare only
-                val/test and let train take the remainder. At least one of
-                ``val_chroms``/``test_chroms`` must be present (a missing key is
-                distinct from an explicit empty list); either one alone is fine.
-                An empty ``val_chroms``/``test_chroms`` keeps its meaning of "no
-                windows for this split" (e.g. skip validation/test).
+                Each ``{split}_chroms`` accepts these forms:
+                - an explicit list -> exactly those chromosomes;
+                - ``[]`` -> no windows for that split (any split);
+                - ``"auto"`` -> **train only**: every chromosome in the data not
+                  listed in ``val_chroms``/``test_chroms``. Using ``"auto"`` for
+                  ``val_chroms``/``test_chroms`` is an error.
+                Only explicit lists on ``val_chroms``/``test_chroms`` reserve
+                chromosomes away from an ``"auto"`` train split. A missing key is
+                still an error.
 
         Returns:
             List of indices for windows on specified chromosomes
@@ -198,40 +199,40 @@ class SingleSpecieDataset(Dataset):
             logger.error(msg)
             raise ValueError(msg)
 
-        # Train catch-all: an empty train_chroms means "every chromosome in the
-        # data not reserved for val/test". val/test keep the empty-means-skip
-        # behavior handled below.
-        if self.split == "train" and len(chr_list) == 0:
-            # Distinguish a missing key (None) from an explicit empty list ([]).
-            # The catch-all needs somewhere to hold data out, so require at least
-            # one of val_chroms/test_chroms to be present; either one alone is
-            # fine (the other may be omitted or an explicit []).
-            val_chroms = split_config.get("val_chroms")
-            test_chroms = split_config.get("test_chroms")
-            if val_chroms is None and test_chroms is None:
+        # 'auto' is train-only: it means "every chromosome in the data not
+        # reserved for val/test". Using it on val/test is an error. An explicit
+        # [] always means "no windows" for any split (handled below).
+        if chr_list == "auto":
+            if self.split != "train":
                 msg = (
-                    f"[{self.species}] Empty train_chroms is a catch-all and requires at least one of "
-                    f"'val_chroms' or 'test_chroms' in split_config to reserve held-out chromosomes."
+                    f"[{self.species}] 'auto' is only valid for train_chroms, not '{chr_key}'. "
+                    f"Use an explicit list, or [] for no windows."
                 )
                 logger.error(msg)
                 raise ValueError(msg)
-            reserved = set(val_chroms or []) | set(test_chroms or [])
+
+            # Only explicit lists reserve chromosomes; 'auto'/[]/missing on
+            # val/test reserve nothing.
+            def _reserved(value: object) -> set:
+                return set(value) if isinstance(value, list) else set()
+
+            reserved = _reserved(split_config.get("val_chroms")) | _reserved(split_config.get("test_chroms"))
             chr_list = sorted(set(coords["chrom"].unique()) - reserved)
             if len(chr_list) == 0:
                 msg = (
-                    f"[{self.species}] train_chroms is empty (catch-all) but val_chroms/test_chroms "
+                    f"[{self.species}] train_chroms is 'auto' but val_chroms/test_chroms "
                     f"cover every chromosome in the data; no chromosomes left for train."
                 )
                 logger.error(msg)
                 raise ValueError(msg)
             logger.info(
-                f"[{self.species}] train: empty train_chroms, using all chromosomes not in "
+                f"[{self.species}] train: 'auto' train_chroms, using all chromosomes not in "
                 f"val/test ({len(chr_list)}): {chr_list}"
             )
 
-        # An explicit empty list means "no windows for this split" (val/test only;
-        # e.g. skip validation/test). This is distinct from a missing key, which is
-        # still an error.
+        # An explicit empty list means "no windows for this split" (any split;
+        # e.g. skip validation/test). This is distinct from a missing key, which
+        # is still an error.
         if len(chr_list) == 0:
             logger.info(f"[{self.species}] {self.split}: empty chromosome list, no windows assigned")
             return []

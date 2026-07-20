@@ -359,8 +359,8 @@ def test_empty_chrom_list_returns_empty_dataset(toy_zarr_data):
     assert len(dataset) == 0
 
 
-def test_empty_train_chroms_uses_complement(toy_zarr_data):
-    """Empty train_chroms is a catch-all: train takes every chromosome not in val/test."""
+def test_auto_train_chroms_uses_complement(toy_zarr_data):
+    """'auto' train_chroms takes every chromosome not in val/test."""
     explicit_config = {
         "method": "chromosome",
         "train_chroms": ["chr1"],
@@ -369,7 +369,7 @@ def test_empty_train_chroms_uses_complement(toy_zarr_data):
     }
     complement_config = {
         "method": "chromosome",
-        "train_chroms": [],
+        "train_chroms": "auto",
         "val_chroms": ["chr2"],
         "test_chroms": ["chr3"],
     }
@@ -389,11 +389,11 @@ def test_empty_train_chroms_uses_complement(toy_zarr_data):
     assert len(complement) == len(explicit)
 
 
-def test_empty_train_chroms_raises_when_all_reserved(toy_zarr_data):
-    """Empty train_chroms with val/test covering all chromosomes leaves nothing for train."""
+def test_auto_train_chroms_raises_when_all_reserved(toy_zarr_data):
+    """'auto' train with val/test covering all chromosomes leaves nothing for train."""
     split_config = {
         "method": "chromosome",
-        "train_chroms": [],
+        "train_chroms": "auto",
         "val_chroms": ["chr1", "chr2"],
         "test_chroms": ["chr3"],
     }
@@ -406,12 +406,12 @@ def test_empty_train_chroms_raises_when_all_reserved(toy_zarr_data):
         )
 
 
-def test_empty_train_chroms_only_one_of_val_test_defined(toy_zarr_data):
-    """Catch-all train works when only one of val_chroms/test_chroms is defined."""
+def test_auto_train_chroms_only_one_of_val_test_defined(toy_zarr_data):
+    """'auto' train works when only one of val_chroms/test_chroms is defined."""
     # Only test defined (val_chroms key omitted entirely); train = all but chr3.
     split_config = {
         "method": "chromosome",
-        "train_chroms": [],
+        "train_chroms": "auto",
         "test_chroms": ["chr3"],
     }
     dataset = SingleSpecieDataset(
@@ -423,19 +423,53 @@ def test_empty_train_chroms_only_one_of_val_test_defined(toy_zarr_data):
     assert len(dataset) > 0
 
 
-def test_empty_train_chroms_requires_val_or_test(toy_zarr_data):
-    """Catch-all train needs at least one of val_chroms/test_chroms present."""
+def test_auto_train_chroms_no_val_test_uses_all(toy_zarr_data):
+    """'auto' train with no val/test reserves nothing and uses every chromosome."""
+    split_config = {
+        "method": "chromosome",
+        "train_chroms": "auto",
+    }
+    dataset = SingleSpecieDataset(
+        zarr_root=toy_zarr_data["zarr_root"],
+        split_config=split_config,
+        split="train",
+        species="human",
+    )
+    assert len(dataset) > 0
+
+
+def test_auto_rejected_for_val_test(toy_zarr_data):
+    """'auto' is train-only; using it for val/test is an error."""
+    for split in ["val", "test"]:
+        split_config = {
+            "method": "chromosome",
+            "train_chroms": ["chr1"],
+            f"{split}_chroms": "auto",
+        }
+        with pytest.raises(ValueError, match="only valid for train_chroms"):
+            SingleSpecieDataset(
+                zarr_root=toy_zarr_data["zarr_root"],
+                split_config=split_config,
+                split=split,
+                species="human",
+            )
+
+
+def test_empty_train_chroms_returns_nothing(toy_zarr_data):
+    """An explicit empty train_chroms means no windows (unambiguous, any split)."""
     split_config = {
         "method": "chromosome",
         "train_chroms": [],
+        "val_chroms": ["chr2"],
+        "test_chroms": ["chr3"],
     }
-    with pytest.raises(ValueError, match="at least one of"):
-        SingleSpecieDataset(
-            zarr_root=toy_zarr_data["zarr_root"],
-            split_config=split_config,
-            split="train",
-            species="human",
-        )
+    dataset = SingleSpecieDataset(
+        zarr_root=toy_zarr_data["zarr_root"],
+        split_config=split_config,
+        split="train",
+        species="human",
+    )
+    assert len(dataset) == 0
 
 
 def test_unknown_chrom_list_still_raises(toy_zarr_data):

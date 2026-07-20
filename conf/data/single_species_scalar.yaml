@@ -4,8 +4,8 @@ mode: single-species
 species: Homo_sapiens
 split_config:
   method: chromosome
-  # Empty train_chroms is a catch-all: train takes every chromosome not in val/test.
-  train_chroms: []
+  # 'auto' train: take every chromosome not in val/test. Use [] for no windows.
+  train_chroms: auto
   val_chroms: [chr8, chr18]
   test_chroms: []
 batch_size: 1024
