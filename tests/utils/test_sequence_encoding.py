@@ -56,7 +56,7 @@ class TestIndicesToOnehot:
         """A=0,C=1,G=2,T=3 produce correct one-hot rows."""
         t = torch.tensor([0, 1, 2, 3])
         oh = indices_to_onehot(t)
-        expected = torch.eye(4)
+        expected = torch.eye(NUM_BASES)
         torch.testing.assert_close(oh, expected)
 
     def test_n_encoding(self):
@@ -86,20 +86,20 @@ class TestIndicesToOnehot:
         torch.testing.assert_close(oh[2], torch.tensor(ONEHOT_PAD))
 
     def test_output_shape_1d(self):
-        """1-D input produces (L, 4) output."""
-        t = torch.randint(0, 4, (128,))
+        """1-D input produces (L, NUM_BASES) output."""
+        t = torch.randint(0, NUM_BASES, (128,))
         oh = indices_to_onehot(t)
-        assert oh.shape == (128, 4)
+        assert oh.shape == (128, NUM_BASES)
 
     def test_output_shape_2d(self):
-        """2-D input (B, L) produces (B, L, 4) output."""
-        t = torch.randint(0, 4, (3, 64))
+        """2-D input (B, L) produces (B, L, NUM_BASES) output."""
+        t = torch.randint(0, NUM_BASES, (3, 64))
         oh = indices_to_onehot(t)
-        assert oh.shape == (3, 64, 4)
+        assert oh.shape == (3, 64, NUM_BASES)
 
     def test_standard_bases_sum_to_one(self):
         """Each standard-base row sums to 1."""
-        t = torch.randint(0, 4, (100,))
+        t = torch.randint(0, NUM_BASES, (100,))
         oh = indices_to_onehot(t)
         torch.testing.assert_close(oh.sum(dim=-1), torch.ones(100))
 
@@ -177,7 +177,7 @@ class TestReverseComplement:
         assert rc.tolist() == [0, -1, 4, 3]
 
     def test_onehot_single(self):
-        """One-hot (L, 4): ACG → reverse GCA → complement CGT."""
+        """One-hot (L, NUM_BASES): ACG → reverse GCA → complement CGT."""
         from regrex.utils.sequence_encoding import reverse_complement
 
         # A=[1,0,0,0] C=[0,1,0,0] G=[0,0,1,0]
@@ -191,7 +191,7 @@ class TestReverseComplement:
         """Batched index-encoded (B, L) reverse complement with L != 4."""
         from regrex.utils.sequence_encoding import reverse_complement
 
-        # Use L=5 to avoid shape ambiguity with one-hot (L, 4)
+        # Use L=5 to avoid shape ambiguity with one-hot (L, NUM_BASES)
         seq = torch.tensor([[0, 1, 2, 3, 0], [3, 2, 1, 0, 1]])
         rc = reverse_complement(seq)
         assert rc.shape == (2, 5)
@@ -211,12 +211,12 @@ class TestReverseComplement:
         assert rc[0].tolist() == [0, 2, 3, 3]
 
     def test_onehot_batch(self):
-        """Batched one-hot (B, L, 4) reverse complement."""
+        """Batched one-hot (B, L, NUM_BASES) reverse complement."""
         from regrex.utils.sequence_encoding import reverse_complement
 
-        seq = torch.eye(4).unsqueeze(0).expand(2, -1, -1).clone()  # (2, 4, 4) = ACGT
+        seq = torch.eye(NUM_BASES).unsqueeze(0).expand(2, -1, -1).clone()  # (2, NUM_BASES, NUM_BASES) = ACGT
         rc = reverse_complement(seq)
-        assert rc.shape == (2, 4, 4)
+        assert rc.shape == (2, NUM_BASES, NUM_BASES)
         # ACGT → rev TGCA → comp ACGT
         torch.testing.assert_close(rc, seq)
 

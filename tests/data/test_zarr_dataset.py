@@ -16,6 +16,7 @@ from regrex.data.zarr_dataset import (
     SingleSpecieDataset,
     collate_multispecies_random,
 )
+from regrex.utils.sequence_encoding import NUM_BASES
 
 
 @pytest.fixture
@@ -273,10 +274,10 @@ def test_reverse_complement_onehot_mode(toy_zarr_data, tmp_path):
     L, T, C, n = 100, 8, 5, 40
     grp = root.create_group("human")
 
-    # Create one-hot encoded sequences (L, 4) per sample
-    seqs = np.zeros((n, L, 4), dtype=np.float32)
+    # Create one-hot encoded sequences (L, NUM_BASES) per sample
+    seqs = np.zeros((n, L, NUM_BASES), dtype=np.float32)
     for i in range(n):
-        indices = np.random.randint(0, 4, size=L)
+        indices = np.random.randint(0, NUM_BASES, size=L)
         seqs[i, np.arange(L), indices] = 1.0
     grp.create_array("seq", data=seqs)
     grp.create_array("target", data=np.abs(np.random.randn(n, T, C)).astype(np.float32))
@@ -361,7 +362,7 @@ def shift_zarr_data(tmp_path):
     T, C, n = 4, 2, 10
 
     grp = root.create_group("human")
-    seq_arr = grp.create_array("seq", data=np.random.randint(0, 4, size=(n, L_wide), dtype=np.uint8))
+    seq_arr = grp.create_array("seq", data=np.random.randint(0, NUM_BASES, size=(n, L_wide), dtype=np.uint8))
     seq_arr.attrs["shift_pad"] = shift_pad
     grp.create_array("target", data=np.abs(np.random.randn(n, T, C)).astype(np.float32))
     grp.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]

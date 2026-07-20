@@ -16,6 +16,7 @@ import torch
 
 from regrex.models.base import BaseModel
 from regrex.models.borzoi import BorzoiWrapper
+from regrex.utils.sequence_encoding import NUM_BASES
 
 
 @pytest.fixture
@@ -125,7 +126,7 @@ class TestForwardPass:
         """Test basic forward pass with correct input size."""
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
 
-        seq = torch.randn(2, 128, 4)  # [B, L, 4]
+        seq = torch.randn(2, 128, NUM_BASES)  # [B, L, 4]
         output = wrapper.forward(seq)
 
         # Should return single-species output (not dict)
@@ -141,7 +142,7 @@ class TestForwardPass:
             output_bins=8,
         )
 
-        seq = torch.randn(2, 128, 4)
+        seq = torch.randn(2, 128, NUM_BASES)
         output = wrapper.forward(seq)
 
         # Should return dict for multi-species
@@ -156,7 +157,7 @@ class TestForwardPass:
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
 
         # Wrong input length
-        seq = torch.randn(2, 50, 4)
+        seq = torch.randn(2, 50, NUM_BASES)
 
         with pytest.raises(ValueError, match="Input sequence length .* does not match"):
             wrapper.forward(seq)
@@ -165,7 +166,7 @@ class TestForwardPass:
         """Test that correct input length passes validation."""
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
 
-        seq = torch.randn(1, 128, 4)
+        seq = torch.randn(1, 128, NUM_BASES)
         output = wrapper.forward(seq)
 
         assert output.shape == (1, 8, 4)
@@ -175,7 +176,7 @@ class TestForwardPass:
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
 
         # Integer-encoded input [B, L]
-        seq = torch.randint(0, 4, (2, 128))
+        seq = torch.randint(0, NUM_BASES, (2, 128))
         output = wrapper.forward(seq)
 
         assert output.shape == (2, 8, 4)
@@ -188,7 +189,7 @@ class TestPredictOnSequence:
         """Test predict_on_sequence without signal extraction."""
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
 
-        seq = torch.randn(1, 128, 4)
+        seq = torch.randn(1, 128, NUM_BASES)
         # For Borzoi: output covers 8 * 32 = 256bp
         # Use left_pad within valid range for output bins
         metadata = {"original_length": 64, "left_pad": 96, "right_pad": 96}
@@ -205,7 +206,7 @@ class TestPredictOnSequence:
         """Test predict_on_sequence with signal extraction."""
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
 
-        seq = torch.randn(1, 128, 4)
+        seq = torch.randn(1, 128, NUM_BASES)
         # 64bp region = 2 bins at 32bp/bin (Borzoi output covers 256bp)
         # Center the region: left_pad = (256 - 64) / 2 = 96
         metadata = {
@@ -230,7 +231,7 @@ class TestPredictOnSequence:
             output_bins=8,
         )
 
-        seq = torch.randn(1, 128, 4)
+        seq = torch.randn(1, 128, NUM_BASES)
         metadata = {"original_length": 64, "left_pad": 96}
 
         output, info = wrapper.predict_on_sequence(seq, metadata, species=None, extract_design=True)
@@ -251,7 +252,7 @@ class TestPredictOnSequence:
             output_bins=8,
         )
 
-        seq = torch.randn(1, 128, 4)
+        seq = torch.randn(1, 128, NUM_BASES)
         metadata = {"original_length": 64, "left_pad": 96}
 
         output, info = wrapper.predict_on_sequence(seq, metadata, species="human", extract_design=True)
@@ -269,7 +270,7 @@ class TestPredictOnSequence:
             output_bins=8,
         )
 
-        seq = torch.randn(1, 128, 4)
+        seq = torch.randn(1, 128, NUM_BASES)
         metadata = {"original_length": 64, "left_pad": 96}
 
         with pytest.raises(ValueError, match="Species .* not in model outputs"):
@@ -280,7 +281,7 @@ class TestPredictOnSequence:
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
 
         batch_size = 5
-        seq = torch.randn(batch_size, 128, 4)
+        seq = torch.randn(batch_size, 128, NUM_BASES)
         # Left pad within valid output range
         metadata = {"original_length": 128, "left_pad": 64}
 
@@ -293,7 +294,7 @@ class TestPredictOnSequence:
         """Test prediction with different sequence lengths."""
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
 
-        seq = torch.randn(1, 128, 4)
+        seq = torch.randn(1, 128, NUM_BASES)
 
         # Test with different original_length values
         # left_pad aligned to bin boundaries for exact bin counts
@@ -323,7 +324,7 @@ class TestBinMapping:
         """Test that bin mapping info is returned."""
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
 
-        seq = torch.randn(1, 128, 4)
+        seq = torch.randn(1, 128, NUM_BASES)
         metadata = {"original_length": 64, "left_pad": 96}
 
         output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=True)
@@ -339,7 +340,7 @@ class TestBinMapping:
         """Test bin mapping calculations are correct."""
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
 
-        seq = torch.randn(1, 128, 4)
+        seq = torch.randn(1, 128, NUM_BASES)
         # 128bp centered = 4 bins at 32bp/bin
         # Center within output range (256bp): left_pad = (256 - 128) / 2 = 64
         left_pad = (256 - 128) // 2
@@ -371,7 +372,7 @@ class TestMetadata:
         """Test that original metadata is preserved in output."""
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
 
-        seq = torch.randn(1, 128, 4)
+        seq = torch.randn(1, 128, NUM_BASES)
         metadata = {
             "original_length": 64,
             "left_pad": 96,
@@ -391,7 +392,7 @@ class TestMetadata:
         """Test that custom metadata fields are preserved."""
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
 
-        seq = torch.randn(1, 128, 4)
+        seq = torch.randn(1, 128, NUM_BASES)
         metadata = {
             "original_length": 64,
             "left_pad": 96,
@@ -442,7 +443,7 @@ class TestForwardOnehot:
             output_bins=8,
         )
 
-        seq = torch.randn(2, 128, 4)
+        seq = torch.randn(2, 128, NUM_BASES)
 
         with pytest.raises(ValueError, match="Multi-species model requires 'species' argument"):
             wrapper.forward_onehot(seq)
@@ -456,7 +457,7 @@ class TestForwardOnehot:
             output_bins=8,
         )
 
-        seq = torch.randn(2, 128, 4)
+        seq = torch.randn(2, 128, NUM_BASES)
 
         with pytest.raises(ValueError, match="Species .* not in model outputs"):
             wrapper.forward_onehot(seq, species="dog")
@@ -668,7 +669,11 @@ class TestPredictOnDesign:
         wrapper.eval()
 
         # 32bp design in a 128bp model
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 32)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 32)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         with torch.no_grad():
             y = wrapper.predict_on_design(x, reduce="mean", species="human")
@@ -687,7 +692,11 @@ class TestPredictOnDesign:
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=16)
         wrapper.eval()
 
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 32)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 32)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         with pytest.raises(ValueError, match="output_bins property"):
             with torch.no_grad():
@@ -712,7 +721,11 @@ class TestPredictOnDesign:
         wrapper.eval()
 
         # 96bp → 3 bins at 32bp/bin, but output only has 2 bins
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 96)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 96)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         with pytest.raises(ValueError, match="exceeds model output"):
             with torch.no_grad():
