@@ -126,7 +126,7 @@ class TestForwardPass:
         """Test basic forward pass with correct input size."""
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
 
-        seq = torch.randn(2, 128, NUM_BASES)  # [B, L, 4]
+        seq = torch.randn(2, 128, NUM_BASES)  # [B, L, NUM_BASES]
         output = wrapper.forward(seq)
 
         # Should return single-species output (not dict)

@@ -54,7 +54,7 @@ class TestIndicesToOnehot:
 
     def test_standard_bases(self):
         """A=0,C=1,G=2,T=3 produce correct one-hot rows."""
-        t = torch.tensor([0, 1, 2, 3])
+        t = torch.arange(NUM_BASES)
         oh = indices_to_onehot(t)
         expected = torch.eye(NUM_BASES)
         torch.testing.assert_close(oh, expected)

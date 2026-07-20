@@ -271,7 +271,7 @@ class TestPredictOnDesignBinned:
             torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (2, 300)), num_classes=NUM_BASES)
             .float()
             .permute(0, 2, 1)
-        )  # (B, 4, 300)
+        )  # (B, NUM_BASES, 300)
 
         y = model.predict_on_design(x, reduce="mean")
         assert y.shape == (2, 4)

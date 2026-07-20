@@ -632,7 +632,7 @@ class TestPredictOnDesign:
             torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (2, 128)), num_classes=NUM_BASES)
             .float()
             .permute(0, 2, 1)
-        )  # (2, 4, 128)
+        )  # (2, NUM_BASES, 128)
 
         with torch.no_grad():
             y = model.predict_on_design(x, reduce="mean")

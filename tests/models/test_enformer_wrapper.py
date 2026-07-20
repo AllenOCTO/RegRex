@@ -108,7 +108,7 @@ class TestForwardPass:
         """Test basic forward pass with correct input size."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
-        seq = torch.randn(2, 196608, NUM_BASES)  # [B, L, 4]
+        seq = torch.randn(2, 196608, NUM_BASES)  # [B, L, NUM_BASES]
         output = wrapper.forward(seq)
 
         # Should return single-species output (not dict)
@@ -525,7 +525,7 @@ class TestPredictOnDesign:
             torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 2048)), num_classes=NUM_BASES)
             .float()
             .permute(0, 2, 1)
-        )  # (1, 4, 2048)
+        )  # (1, NUM_BASES, 2048)
 
         y = wrapper.predict_on_design(x, reduce="mean")
         # 2048 / 128 = 16 design bins, reduced -> (1, 5313)
