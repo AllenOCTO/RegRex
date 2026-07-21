@@ -239,8 +239,11 @@ def process_single_batch(
     """
     seq = batch["seq"].to(device, non_blocking=True)  # B (batch), L (seq len)
     if seq.max() > 4:
-        logger.warning("Sequence tensor contains values > 4; replacing values > 4 with -1 for padding.")
-        seq = torch.where(seq > 4, -1, seq)  # replace anything above 4 with -1 (padding)
+        logger.warning(
+            "Sequence tensor contains values > 4; replacing values > 4 with %d for padding.",
+            PADDING_INDEX,
+        )
+        seq = torch.where(seq > 4, PADDING_INDEX, seq)  # replace anything above 4 with padding
     _resolve_and_check_content_mask(batch, seq)
     target = batch["target"].to(device, non_blocking=True)  # B, bins, C
 
@@ -313,8 +316,11 @@ def process_multi_batch(
         batch = batch_dict[species]
         seq = batch["seq"].to(device, non_blocking=True)
         if seq.max() > 4:
-            logger.warning("Sequence tensor contains values > 4; replacing values > 4 with -1 for padding.")
-            seq = torch.where(seq > 4, -1, seq)  # Replace anything above 4 with -1 (padding)
+            logger.warning(
+                "Sequence tensor contains values > 4; replacing values > 4 with %d for padding.",
+                PADDING_INDEX,
+            )
+            seq = torch.where(seq > 4, PADDING_INDEX, seq)  # Replace anything above 4 with padding
         _resolve_and_check_content_mask(batch, seq)
         target = batch["target"].to(device, non_blocking=True)
 
@@ -411,8 +417,11 @@ def process_finetune_batch(
 
     seq = batch["seq"].to(device, non_blocking=True)  # [B, L] integer encoded
     if seq.max() > 4:
-        logger.warning("Sequence tensor contains values > 4; replacing values > 4 with -1 for padding.")
-        seq = torch.where(seq > 4, -1, seq)
+        logger.warning(
+            "Sequence tensor contains values > 4; replacing values > 4 with %d for padding.",
+            PADDING_INDEX,
+        )
+        seq = torch.where(seq > 4, PADDING_INDEX, seq)
     _resolve_and_check_content_mask(batch, seq)
 
     target = batch["target"].to(device, non_blocking=True)  # [B, bins, C]
