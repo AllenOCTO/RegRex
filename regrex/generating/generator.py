@@ -245,6 +245,11 @@ def ledidi_with_callback(
         X_bar = X_bar[:, 0]  # type: ignore[call-overload]
         designers = [d[0] for d in designers]
         histories = None if not return_history else [h[0] for h in histories]
+    else:
+        # Flatten repeat and sample dims: (ny, n_repeats, n_samples, 4, L) -> (ny, n_repeats * n_samples, 4, L).
+        # The block below further squeezes ny to 3D when len(y_bar) == 1.
+        X_bar_t: torch.Tensor = X_bar  # type: ignore[assignment]
+        X_bar = X_bar_t.flatten(1, 2)  # type: ignore[assignment]
 
     if len(y_bar) == 1:
         X_bar = X_bar[0]
@@ -867,9 +872,19 @@ class LedidiGenerator:
 
         logger.info(f"Optimized sequence shape: {X_bar.shape}")
 
-        # Get final predictions (for all kept sequences)
-        with torch.no_grad():
-            y_hat = oracle(X_bar).to(device)  # All kept sequences
+        # Get final predictions in batches to avoid OOM for large models/many sequences
+        inference_batch_size = self.ledidi_params.get("batch_size", 16)
+        if not isinstance(inference_batch_size, int) or inference_batch_size <= 0:
+            msg = f"ledidi_params.batch_size must be a positive int, got {inference_batch_size!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        with torch.inference_mode():
+            y_hat = torch.cat(
+                [oracle(chunk).to(device) for chunk in torch.split(X_bar, inference_batch_size)],
+                dim=0,
+            )
+
         logger.info(f"Final predictions (best): {y_hat[0].squeeze().cpu().numpy()}")
         if y_hat.shape[0] > 1:
             logger.info(f"All {y_hat.shape[0]} final predictions:")
@@ -902,7 +917,10 @@ class LedidiGenerator:
                 )
                 with torch.no_grad():
                     all_predictions_original = oracle_all(X).to(device)
-                    all_predictions_designed = oracle_all(X_bar).to(device)
+                    all_predictions_designed = torch.cat(
+                        [oracle_all(chunk).to(device) for chunk in torch.split(X_bar, inference_batch_size)],
+                        dim=0,
+                    )
                 logger.info(f"Computed all-track predictions: {all_predictions_designed.shape}")
 
         # Compute edit counts vs original

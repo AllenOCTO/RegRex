@@ -380,6 +380,7 @@ def write_species(
     chrom_mapping: dict | None = None,
     alignment_dir: Path | None = None,
     other_species: list[str] | None = None,
+    shift_pad: int = 0,  # flank bases stored on each side of L, for Dataset-side stochastic shift
 ):
     logger.debug(f"[{name}] loading BED: {bed_path}")
     # use only first 3 columns
@@ -432,6 +433,12 @@ def write_species(
 
     chunk_size = 8 if chunk_size is None else chunk_size
 
+    if shift_pad < 0:
+        msg = f"[{name}] shift_pad={shift_pad} must be >= 0"
+        logger.error(msg)
+        raise ValueError(msg)
+    L_wide = L + 2 * shift_pad
+
     for _, row in windows.iterrows():
         chrom, start, end = str(row["chrom"]), int(row["start"]), int(row["end"])
 
@@ -451,12 +458,27 @@ def write_species(
             filtered_count += 1
             continue
 
-        # Adjust window to exact length L
+        # Adjust window to exact length L. This defines coords/target geometry
+        # and is unchanged by shift_pad.
         new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
             actual_chrom, start, end, L, chrom_len
         )
 
         if not success:
+            filtered_count += 1
+            continue
+
+        # Adjust the same raw interval to the wider L_wide window. Both calls
+        # center on the same (start, end) midpoint, so when shift_pad > 0 this
+        # is exactly the L window plus shift_pad flanking bases on each side
+        # (or the existing chromosome-end pad fill, when that flank runs off
+        # the contig). This is the window actually stored in "seq"; coords
+        # keep describing the central L window above.
+        wide_start, wide_end, wide_left_pad, wide_right_pad, wide_success = adjust_sequence_to_length(
+            actual_chrom, start, end, L_wide, chrom_len
+        )
+
+        if not wide_success:
             filtered_count += 1
             continue
 
@@ -467,6 +489,10 @@ def write_species(
                 "end": new_end,
                 "left_pad": left_pad,
                 "right_pad": right_pad,
+                "wide_start": wide_start,
+                "wide_end": wide_end,
+                "wide_left_pad": wide_left_pad,
+                "wide_right_pad": wide_right_pad,
                 # Original BED coordinates, used as the scoring region in BED-region mode.
                 "orig_start": start,
                 "orig_end": end,
@@ -488,6 +514,11 @@ def write_species(
     ends = windows_df["end"].values
     left_pads = windows_df["left_pad"].values
     right_pads = windows_df["right_pad"].values
+    # Wide (L_wide) window actually written to "seq"; unused when shift_pad == 0.
+    wide_starts = windows_df["wide_start"].values
+    wide_ends = windows_df["wide_end"].values
+    wide_left_pads = windows_df["wide_left_pad"].values
+    wide_right_pads = windows_df["wide_right_pad"].values
 
     # Target coordinates: the genomic region whose bigWig signal is binned.
     # The sequence is always stored over the full L window; only the target
@@ -513,7 +544,7 @@ def write_species(
 
     N, F = len(windows_df), len(bigwigs)
     logger.debug(
-        f"[{name}] N={N} windows, L={L}, T={T}, F={F}, batch={B}, chunk_size={chunk_size}, "
+        f"[{name}] N={N} windows, L={L}, L_wide={L_wide}, T={T}, F={F}, batch={B}, chunk_size={chunk_size}, "
         f"workers={n_workers}, agg={agg_name}"
     )
 
@@ -524,8 +555,8 @@ def write_species(
     g = root.require_group(name)
     comp = Blosc(cname="zstd", clevel=5, shuffle=2)
 
-    seq_shape: tuple[int, ...] = (N, L, 4) if store_seq_onehot else (N, L)
-    seq_chunks: tuple[int, ...] = (chunk_size, L, 4) if store_seq_onehot else (chunk_size, L)
+    seq_shape: tuple[int, ...] = (N, L_wide, 4) if store_seq_onehot else (N, L_wide)
+    seq_chunks: tuple[int, ...] = (chunk_size, L_wide, 4) if store_seq_onehot else (chunk_size, L_wide)
     seq_dtype = "float32" if store_seq_onehot else "int8"  # signed 8-bit for indices to allow -1 padding
 
     # Remove existing datasets if present
@@ -549,6 +580,7 @@ def write_species(
         logger.warning(f"[{name}] Increasing max_len_id to {max_len_id} to accommodate longest ID")
 
     seq_arr = g.create_array("seq", shape=seq_shape, chunks=seq_chunks, dtype=seq_dtype, compressor=comp)
+    seq_arr.attrs["shift_pad"] = shift_pad
     tgt_arr = g.create_array(
         "target", shape=(N, T, F), chunks=(chunk_size, T, min(512, F)), dtype="float32", compressor=comp
     )
@@ -573,16 +605,18 @@ def write_species(
             # Sequences (single-threaded, fast enough)
             seq_time_start = time.time()
             if store_seq_onehot:
-                seq_batch = np.zeros((b, L, 4), dtype=np.float32)
+                seq_batch = np.zeros((b, L_wide, 4), dtype=np.float32)
             else:
-                seq_batch = np.zeros((b, L), dtype=np.uint8)
+                seq_batch = np.zeros((b, L_wide), dtype=np.uint8)
 
             for k in range(b):
                 c = chroms[i + k]
-                s = int(starts[i + k])
-                e = int(ends[i + k])
-                lpad = int(left_pads[i + k])
-                rpad = int(right_pads[i + k])
+                # Sequence is extracted over the wide (L_wide) window, not the
+                # central L window used for coords/targets.
+                s = int(wide_starts[i + k])
+                e = int(wide_ends[i + k])
+                lpad = int(wide_left_pads[i + k])
+                rpad = int(wide_right_pads[i + k])
 
                 try:
                     sseq = str(fa[c][s:e].seq)
@@ -592,7 +626,7 @@ def write_species(
                     raise ValueError(msg) from err
 
                 chrom_len = chrom_lengths[c]
-                # when chromosome is shorter than L, use N padding
+                # when chromosome is shorter than L_wide, use N padding
                 # otherwise use . padding (i.e., when window is at chrom ends)
                 use_n_padding = s == 0 and e == chrom_len and (lpad > 0 or rpad > 0)
                 pad_char = "N" if use_n_padding else "."
@@ -600,8 +634,8 @@ def write_species(
                 if lpad > 0 or rpad > 0:
                     sseq = (pad_char * lpad) + sseq + (pad_char * rpad)
 
-                if len(sseq) != L:
-                    msg = f"[{name}] Length mismatch for {c}:{s}-{e}: got {len(sseq)}, expected {L}"
+                if len(sseq) != L_wide:
+                    msg = f"[{name}] Length mismatch for {c}:{s}-{e}: got {len(sseq)}, expected {L_wide}"
                     logger.error(msg)
                     raise ValueError(msg)
 
@@ -791,6 +825,7 @@ def build_from_cfg(cfg: dict):
         raise ValueError(msg)
     store_seq_onehot = bool(cfg.get("store_seq_onehot", False))
     n_workers = int(cfg.get("n_workers", 1))
+    shift_pad = int(cfg.get("shift_pad", 0))
 
     tables_dir = out_root.parent / "tables"
 
@@ -819,6 +854,7 @@ def build_from_cfg(cfg: dict):
             store_seq_onehot=store_seq_onehot,
             n_workers=n_workers,
             chrom_mapping=chrom_mapping,
+            shift_pad=shift_pad,
         )
 
 

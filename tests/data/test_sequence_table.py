@@ -1,0 +1,107 @@
+"""Tests for the shared :class:`SequenceTableDataModule` base.
+
+The K-fold path, table loading, and dataloaders are also exercised through
+``SequenceClassificationDataModule`` (see ``test_sequence_classification.py``); here we
+cover the base directly via a minimal concrete subclass, focusing on the split-column
+mode (used by the regression datamodule) and shared cleaning behavior.
+"""
+
+from __future__ import annotations
+
+import pandas as pd
+import torch
+from torch.utils.data import Dataset
+
+from regrex.data.sequence_table import SequenceTableDataModule
+
+
+class _TinyDataset(Dataset):
+    def __init__(self, df: pd.DataFrame) -> None:
+        self.seqs = df["seq"].tolist()
+        self.tgts = df["y"].astype(float).tolist()
+
+    def __len__(self) -> int:
+        return len(self.seqs)
+
+    def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
+        return {"seq": self.seqs[idx], "target": torch.tensor(self.tgts[idx])}
+
+
+class _TableDM(SequenceTableDataModule):
+    """Minimal concrete subclass wiring the base hooks to a trivial dataset."""
+
+    def __init__(self, table_path: str, **kwargs) -> None:
+        super().__init__(table_path=table_path, sequence_column="seq", input_length=8, **kwargs)
+
+    def _target_columns(self) -> list[str]:
+        return ["y"]
+
+    def _build_dataset(self, df: pd.DataFrame) -> _TinyDataset:
+        return _TinyDataset(df)
+
+
+def _write(tmp_path, rows) -> str:
+    path = tmp_path / "table.csv"
+    pd.DataFrame(rows).to_csv(path, index=False)
+    return str(path)
+
+
+def test_split_column_train_val_test(tmp_path):
+    rows = (
+        [{"seq": "ACGTACGT", "y": 1.0, "split": "train"}] * 5
+        + [{"seq": "ACGTACGT", "y": 2.0, "split": "val"}] * 2
+        + [{"seq": "ACGTACGT", "y": 3.0, "split": "test"}] * 3
+    )
+    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    dm.setup()
+    assert len(dm.train_dataset) == 5
+    assert len(dm.val_dataset) == 2
+    assert len(dm.test_dataset) == 3
+    assert dm.test_dataloader() is not None
+    batch = next(iter(dm.train_dataloader()))
+    assert "seq" in batch and "target" in batch
+
+
+def test_split_column_is_case_insensitive(tmp_path):
+    rows = [{"seq": "ACGTACGT", "y": 1.0, "split": "TRAIN"}] * 3 + [{"seq": "ACGTACGT", "y": 2.0, "split": "Val"}] * 2
+    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    dm.setup()
+    assert len(dm.train_dataset) == 3
+    assert len(dm.val_dataset) == 2
+
+
+def test_split_column_no_test_group(tmp_path):
+    rows = [{"seq": "ACGTACGT", "y": 1.0, "split": "train"}] * 4 + [{"seq": "ACGTACGT", "y": 2.0, "split": "val"}] * 2
+    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    dm.setup()
+    assert dm.test_dataset is None
+    assert dm.test_dataloader() is None
+
+
+def test_kfold_without_split_column(tmp_path):
+    rows = [{"seq": "ACGTACGT", "y": float(i)} for i in range(10)]
+    dm = _TableDM(_write(tmp_path, rows), n_splits=5, fold=0)
+    dm.setup()
+    assert len(dm.train_dataset) == 8
+    assert len(dm.val_dataset) == 2
+    assert dm.test_dataset is None  # K-fold has no test split
+
+
+def test_blank_sequence_row_dropped(tmp_path):
+    rows = [
+        {"seq": "ACGTACGT", "y": 1.0, "split": "train"},
+        {"seq": "", "y": 2.0, "split": "train"},
+        {"seq": "ACGT", "y": 3.0, "split": "val"},
+    ]
+    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    dm.setup()
+    assert len(dm.train_dataset) == 1  # blank-sequence row dropped
+
+
+def test_kfold_requires_n_splits_ge_2(tmp_path):
+    rows = [{"seq": "ACGTACGT", "y": 1.0}] * 4
+    try:
+        _TableDM(_write(tmp_path, rows), n_splits=1)
+    except ValueError:
+        return
+    raise AssertionError("expected ValueError for n_splits < 2 in K-fold mode")

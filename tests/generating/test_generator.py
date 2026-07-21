@@ -1659,6 +1659,55 @@ class TestLedidiWithCallbackFunction:
         with pytest.raises(ValueError, match="n_samples"):
             ledidi_with_callback(Mock(), torch.zeros(1, 4, 10), torch.tensor([[1.0]]), n_samples=-5)
 
+    @patch("regrex.generating.generator.LedidiWithCallback")
+    def test_n_repeats_greater_than_one_returns_3d(self, MockLedidi):
+        """Regression: n_repeats > 1 must not produce a 4D output tensor.
+
+        Previously, the repeat dimension was not flattened, so the returned
+        tensor had shape (n_repeats, n_samples, 4, L) instead of
+        (n_repeats * n_samples, 4, L), crashing DesignOracle.forward().
+        """
+        L = 10
+        n_repeats = 3
+        per_run_shape = (1, 4, L)  # batch_size=1 per fit_transform call
+
+        mock_designer = Mock()
+        mock_designer.fit_transform.return_value = torch.ones(per_run_shape)
+        mock_designer.to.return_value = mock_designer  # .to(device) must return self
+        MockLedidi.return_value = mock_designer
+
+        X = torch.zeros(1, 4, L)
+        y_bar = torch.tensor([[1.0]])
+        result = ledidi_with_callback(Mock(), X, y_bar, n_repeats=n_repeats, device="cpu")
+
+        assert result.dim() == 3, f"Expected 3D tensor, got {result.dim()}D with shape {result.shape}"
+        assert result.shape == (n_repeats * per_run_shape[0], 4, L)
+
+    @patch("regrex.generating.generator.LedidiWithCallback")
+    def test_ny_greater_than_one_with_n_repeats_greater_than_one(self, MockLedidi):
+        """ny > 1 combined with n_repeats > 1 returns a 4D tensor (ny, n_repeats, 4, L).
+
+        When multiple y_bar targets are provided AND n_repeats > 1, the ny dimension
+        is NOT squeezed (because len(y_bar) > 1) and the repeat dimension IS flattened,
+        yielding shape (ny, n_repeats * per_run_batch_size, 4, L).
+        """
+        L = 10
+        ny = 2
+        n_repeats = 3
+        per_run_shape = (1, 4, L)  # batch_size=1 per fit_transform call
+
+        mock_designer = Mock()
+        mock_designer.fit_transform.return_value = torch.ones(per_run_shape)
+        mock_designer.to.return_value = mock_designer
+        MockLedidi.return_value = mock_designer
+
+        X = torch.zeros(1, 4, L)
+        y_bar = [torch.tensor([[1.0]]), torch.tensor([[2.0]])]
+        result = ledidi_with_callback(Mock(), X, y_bar, n_repeats=n_repeats, device="cpu")
+
+        assert result.dim() == 4, f"Expected 4D tensor, got {result.dim()}D with shape {result.shape}"
+        assert result.shape == (ny, n_repeats * per_run_shape[0], 4, L)
+
 
 class TestSaveSequences:
     """Test _save_sequences output file contents."""
@@ -2349,3 +2398,46 @@ class TestResolveInputMask:
         )
         with pytest.raises(ValueError, match="out-of-range indices"):
             gen.generate()
+
+
+class TestBatchedInference:
+    """Test that X_bar inference is chunked into ceil(N / batch_size) oracle calls."""
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_oracle_called_ceil_n_over_batch_size(self, mock_ledidi_with_callback):
+        """oracle is called ceil(N / batch_size) times for X_bar when N > batch_size."""
+        n_seqs = 5
+        batch_size = 2
+        model = MockEnformer(track_value=1.0)
+        provider = RandomSequenceProvider(length=256, random_state=42)
+
+        X_optimized = torch.randn(n_seqs, 4, 256)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        history = {"input_loss": [1.0], "output_loss": [0.5], "total_loss": [1.5]}
+        mock_ledidi_with_callback.return_value = [X_optimized, history]
+
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs=target_config,
+            ledidi_params={"batch_size": batch_size},
+        )
+
+        original_forward = MultiModelDesignOracle.forward
+        chunk_sizes = []
+
+        def spy_forward(self_inner, x):
+            chunk_sizes.append(x.shape[0])
+            return original_forward(self_inner, x)
+
+        with patch.object(MultiModelDesignOracle, "forward", spy_forward):
+            generator.generate()
+
+        # First call is oracle(X) for y_orig (1 sequence).
+        # Remaining calls are the ceil(n_seqs / batch_size) chunks for X_bar.
+        expected_chunks = (n_seqs + batch_size - 1) // batch_size
+        assert len(chunk_sizes) == 1 + expected_chunks
+        assert chunk_sizes[0] == 1  # y_orig: single input sequence
+        for size in chunk_sizes[1:]:
+            assert size <= batch_size
