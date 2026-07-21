@@ -168,13 +168,13 @@ class EnformerAdapter(BaseAdapter):
         Forward pass with integer-encoded input.
 
         Args:
-            x: Integer-encoded sequences [B, L]
+            x: Integer-encoded sequences (B, L)
 
         Returns:
-            Predictions [B, output_bins, C]
+            Predictions (B, output_bins, C)
         """
         # Convert integer encoding to one-hot
-        x_onehot = self.indices_to_onehot(x)  # [B, L, 4]
+        x_onehot = self.indices_to_onehot(x)  # (B, L, 4)
 
         # HeadAdapterWrapper forward returns predictions when target=None
         return self.adapted_model(x_onehot, target=None)
@@ -184,11 +184,11 @@ class EnformerAdapter(BaseAdapter):
         Forward pass with one-hot encoded input.
 
         Args:
-            x: One-hot encoded sequences [B, L, 4]
+            x: One-hot encoded sequences (B, L, 4)
             species: Ignored for Enformer adapter (single-species)
 
         Returns:
-            Predictions [B, output_bins, C]
+            Predictions (B, output_bins, C)
         """
         return self.adapted_model(x, target=None)
 
@@ -199,8 +199,8 @@ class EnformerAdapter(BaseAdapter):
         This is used by process_finetune_batch for compatibility.
 
         Args:
-            x: One-hot encoded sequences [B, L, 4]
-            target: Target values [B, output_bins, C]
+            x: One-hot encoded sequences (B, L, 4)
+            target: Target values (B, output_bins, C)
 
         Returns:
             Scalar loss tensor
@@ -322,10 +322,10 @@ class BorzoiAdapter(BaseAdapter):
         Forward pass with integer-encoded input.
 
         Args:
-            x: Integer-encoded sequences [B, L]
+            x: Integer-encoded sequences (B, L)
 
         Returns:
-            Predictions [B, output_bins, C]
+            Predictions (B, output_bins, C)
         """
         # Call the adapted model (BorzoiWrapper)
         output = self.adapted_model(x)
@@ -346,11 +346,11 @@ class BorzoiAdapter(BaseAdapter):
         Forward pass with one-hot encoded input.
 
         Args:
-            x: One-hot encoded sequences [B, L, 4]
+            x: One-hot encoded sequences (B, L, 4)
             species: Ignored - uses the species set during initialization
 
         Returns:
-            Predictions [B, output_bins, C]
+            Predictions (B, output_bins, C)
         """
         # Use the species that was set during initialization
         return self.adapted_model.forward_onehot(x, species=self.species)
@@ -469,10 +469,10 @@ class AlphaGenomeAdapter(BaseAdapter):
         Forward pass with integer-encoded or one-hot input.
 
         Args:
-            x: Integer-encoded ``[B, L]`` or one-hot ``[B, L, 4]`` sequence.
+            x: Integer-encoded ``(B, L)`` or one-hot ``(B, L, 4)`` sequence.
 
         Returns:
-            Predictions ``[B, output_bins, C]``.
+            Predictions ``(B, output_bins, C)``.
         """
         return self.adapted_model.forward(x)
 
@@ -481,11 +481,11 @@ class AlphaGenomeAdapter(BaseAdapter):
         Forward pass with one-hot input.
 
         Args:
-            x: One-hot ``[B, L, 4]`` sequence.
+            x: One-hot ``(B, L, 4)`` sequence.
             species: Unused; organism is fixed at wrapper construction time.
 
         Returns:
-            Predictions ``[B, output_bins, C]``.
+            Predictions ``(B, output_bins, C)``.
         """
         return self.adapted_model.forward_onehot(x, species=species)
 

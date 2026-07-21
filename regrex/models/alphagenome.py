@@ -133,11 +133,11 @@ class AlphaGenomeWrapper(BaseModel):
 
         Args:
             x: Input sequence tensor.
-                 - Integer-encoded: ``[B, L]`` with values in {0..4, -1}.
-                 - One-hot: ``[B, L, 4]`` (channels-last).
+                 - Integer-encoded: ``(B, L)`` with values in {0..4, -1}.
+                 - One-hot: ``(B, L, 4)`` (channels-last).
 
         Returns:
-            torch.Tensor: Predictions ``[B, output_bins, C]`` for
+            torch.Tensor: Predictions ``(B, output_bins, C)`` for
                 ``primary_modality`` at ``primary_resolution``.
         """
         if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
@@ -282,14 +282,14 @@ class AlphaGenomeWrapper(BaseModel):
         Convenience method for inference on sequences with automatic signal extraction.
 
         Args:
-            seq: Input sequence tensor ``[B, L, 4]`` (should match input_length).
+            seq: Input sequence tensor ``(B, L, 4)`` (should match input_length).
             metadata: Metadata dict from ``GenomicRegionProvider.get_sequence()``.
             species: Unused (AlphaGenome organism is set at construction time).
             extract_design: If True, extract only bins for the original design region.
 
         Returns:
             Tuple of ``(predictions, info_dict)``:
-                - predictions: ``[B, design_bins, C]`` or ``[B, output_bins, C]``.
+                - predictions: ``(B, design_bins, C)`` or ``(B, output_bins, C)``.
                 - info_dict: Dict with extraction details.
         """
         from regrex.utils.sequence_utils import compute_output_bin_mapping, extract_sequence_signal

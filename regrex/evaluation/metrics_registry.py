@@ -8,7 +8,7 @@ Each :class:`MetricSpec` declares:
 - ``input_view``: Which data view the metric operates on —
   ``"per_bin_masked"`` for ``(B, L, C)`` + mask, or ``"collapsed_scalar"`` for ``(N, C)``.
 - ``higher_is_better``: For reporting / sorting.
-- ``is_per_target``: Whether the metric returns ``[C]`` per-target values.
+- ``is_per_target``: Whether the metric returns ``(C,)`` per-target values.
 """
 
 from collections.abc import Callable
@@ -48,7 +48,7 @@ class MetricSpec:
         engine: ``"torchmetrics"`` or ``"numpy"``.
         input_view: ``"per_bin_masked"`` or ``"collapsed_scalar"``.
         higher_is_better: Whether higher values indicate better performance.
-        is_per_target: Whether compute returns ``[C]`` per-target or scalar.
+        is_per_target: Whether compute returns ``(C,)`` per-target or scalar.
         torchmetrics_class: Class to instantiate (for ``engine="torchmetrics"``).
         numpy_fn: Callable ``(preds, targets) -> float | np.ndarray`` (for ``engine="numpy"``).
         kwargs: Extra kwargs passed to the torchmetrics class constructor.
@@ -353,7 +353,7 @@ def compute_torchmetrics_metric(
         batch_size: Number of sequences fed to the metric per update step.
 
     Returns:
-        Computed metric value (scalar or ``[C]``).
+        Computed metric value (scalar or ``(C,)``).
     """
     metric = spec.torchmetrics_class(**spec.kwargs).to(preds.device)
     n_seqs = preds.shape[0]

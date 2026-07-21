@@ -109,7 +109,7 @@ def create_target_vector(
 
     Returns:
         Tuple of (target_tensor, metadata):
-            - target_tensor: [C] or [n_selected_tracks] depending on mode
+            - target_tensor: (C,) or (n_selected_tracks,) depending on mode
             - metadata: Dict with resolution info and track mapping
 
     Examples:

@@ -345,7 +345,7 @@ class LoggingWrapper(torch.nn.Module):
                     n_edits = (x.argmax(dim=1) != orig_expanded.argmax(dim=1)).float().sum(dim=1)
 
                     # Get predictions
-                    y = self.oracle(x)  # [B, n_tracks]
+                    y = self.oracle(x)  # (B, n_tracks)
 
                     # Compute sequence composition for first sample in batch
                     stats = compute_sequence_stats(x[0])
@@ -369,7 +369,7 @@ class LoggingWrapper(torch.nn.Module):
 
                     # Store sequence snapshot (just the first in batch)
                     if self.log_sequences:
-                        # Handle both single-track [B, 1] and multi-track [B, n_tracks]
+                        # Handle both single-track (B, 1) and multi-track (B, n_tracks)
                         pred_value = y[0].mean().item() if y[0].numel() > 1 else y[0].item()
                         self.sequence_snapshots.append(
                             {
@@ -647,7 +647,7 @@ class LedidiGenerator:
         )
 
         # Move to device and add batch dimension
-        y_bar = y_bar.to(device).unsqueeze(0)  # [1, n_tracks]
+        y_bar = y_bar.to(device).unsqueeze(0)  # (1, n_tracks)
 
         # Get target tracks for oracle
         target_tracks = metadata["selected_tracks"]
@@ -690,7 +690,7 @@ class LedidiGenerator:
             raise ValueError(msg)
 
         # Convert to tensor
-        y_bar = torch.tensor(signals, device=device, dtype=torch.float32).unsqueeze(0)  # [1, n_tracks]
+        y_bar = torch.tensor(signals, device=device, dtype=torch.float32).unsqueeze(0)  # (1, n_tracks)
 
         # Create minimal metadata for compatibility
         metadata = {
@@ -752,7 +752,7 @@ class LedidiGenerator:
                         f"Consider increasing to {suggested_batch_size} for better GPU utilization."
                     )
 
-        X = self.sequence_provider.get_sequences(1)  # [1, 4, design_length]
+        X = self.sequence_provider.get_sequences(1)  # (1, 4, design_length)
         X = X.to(device)
         X.requires_grad = True
 
@@ -799,7 +799,7 @@ class LedidiGenerator:
         if len(per_model_oracles) > 1:
             logger.info(f"Using {len(models)} models for multi-model oracle")
         oracle: torch.nn.Module = MultiModelDesignOracle(per_model_oracles)
-        y_bar = torch.cat(all_y_bars, dim=1)  # [1, total_n_tracks]
+        y_bar = torch.cat(all_y_bars, dim=1)  # (1, total_n_tracks)
         target_metadata: list[dict] = all_metadata
 
         # Wrap oracle with logging for real-time tracking
@@ -815,7 +815,7 @@ class LedidiGenerator:
 
         # Get original predictions (oracle handles padding)
         with torch.no_grad():
-            y_orig = oracle(X).to(device)  # [1, n_tracks]
+            y_orig = oracle(X).to(device)  # (1, n_tracks)
 
         logger.info(f"Original predictions: {y_orig.squeeze().cpu().numpy()}")
 
@@ -925,9 +925,9 @@ class LedidiGenerator:
 
         # Compute edit counts vs original
         n_sequences = X_bar.shape[0]
-        orig_indices = X.argmax(dim=1).cpu()  # [1, design_length]
-        designed_indices = X_bar.argmax(dim=1).cpu()  # [n_seqs, design_length]
-        edit_counts = (designed_indices != orig_indices.expand_as(designed_indices)).sum(dim=1)  # [n_seqs]
+        orig_indices = X.argmax(dim=1).cpu()  # (1, design_length)
+        designed_indices = X_bar.argmax(dim=1).cpu()  # (n_seqs, design_length)
+        edit_counts = (designed_indices != orig_indices.expand_as(designed_indices)).sum(dim=1)  # (n_seqs,)
         logger.info(f"Edit counts vs original: {edit_counts.cpu().numpy()}")
 
         # Compute sequence composition
@@ -1001,7 +1001,7 @@ class LedidiGenerator:
         """Convert batch of one-hot tensors to list of nucleotide strings.
 
         Args:
-            one_hot_tensor: [B, 4, L] tensor
+            one_hot_tensor: (B, 4, L) tensor
 
         Returns:
             List of nucleotide sequence strings
@@ -1278,8 +1278,8 @@ class LedidiGenerator:
         """Analyze which positions changed during optimization."""
 
         # Convert to nucleotide indices
-        orig_indices = original_seq.argmax(dim=1).cpu().numpy()[0]  # [L]
-        designed_indices = designed_seq.argmax(dim=1).cpu().numpy()[0]  # [L]
+        orig_indices = original_seq.argmax(dim=1).cpu().numpy()[0]  # (L,)
+        designed_indices = designed_seq.argmax(dim=1).cpu().numpy()[0]  # (L,)
 
         # Find changed positions
         changed_mask = orig_indices != designed_indices
@@ -1318,13 +1318,13 @@ class LedidiGenerator:
         import seaborn as sns
 
         # Get predictions — ensure at least 1-D after squeeze for single-track cases
-        original_pred = np.atleast_1d(results["original_predictions"].squeeze().cpu().numpy())  # [n_tracks]
-        target_pred = np.atleast_1d(results["target_predictions"].squeeze().cpu().numpy())  # [n_tracks]
-        designed_preds = results["designed_predictions"].cpu().numpy()  # [n_seqs, n_tracks] or [n_tracks]
+        original_pred = np.atleast_1d(results["original_predictions"].squeeze().cpu().numpy())  # (n_tracks,)
+        target_pred = np.atleast_1d(results["target_predictions"].squeeze().cpu().numpy())  # (n_tracks,)
+        designed_preds = results["designed_predictions"].cpu().numpy()  # (n_seqs, n_tracks) or (n_tracks,)
 
         # Handle single vs multiple sequences
         if designed_preds.ndim == 1:
-            designed_preds = designed_preds[np.newaxis, :]  # [1, n_tracks]
+            designed_preds = designed_preds[np.newaxis, :]  # (1, n_tracks)
 
         # Get track names if available
         target_metadata = results.get("target_metadata", [])
@@ -1352,8 +1352,8 @@ class LedidiGenerator:
         # Build data matrix: rows are [Original, Target, Designed_1, Designed_2, ...]
         data_matrix = np.vstack(
             [
-                original_pred[np.newaxis, :],  # [1, n_tracks]
-                target_pred[np.newaxis, :],  # [1, n_tracks]
+                original_pred[np.newaxis, :],  # (1, n_tracks)
+                target_pred[np.newaxis, :],  # (1, n_tracks)
                 designed_preds[: min(5, n_seqs)],  # Top 5 designed sequences max
             ]
         )

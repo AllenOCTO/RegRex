@@ -116,13 +116,13 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
     it returns a per-base mask directly.
 
     Args:
-        seq: Sequence tensor [B, L] with -1 for padding
+        seq: Sequence tensor (B, L) with -1 for padding
         n_bins: Number of bins in the target
         n_channels: Number of channels in the target
         bin_size: Number of base pairs per bin (default: 128)
 
     Returns:
-        Mask tensor [B, n_bins, n_channels] where 1=valid, 0=padded
+        Mask tensor (B, n_bins, n_channels) where 1=valid, 0=padded
     """
     device = seq.device
     B, L = seq.shape
@@ -132,7 +132,7 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
     # seq_length % n_bins != 0.  The mask is small so the CPU→GPU transfer is cheap.
     seq_cpu = seq.cpu()
 
-    # Create sequence-level mask [B, L]
+    # Create sequence-level mask (B, L)
     seq_mask = (seq_cpu != PADDING_INDEX).float()
 
     # Fast path for base-pair resolution models where bins == bases
@@ -146,20 +146,20 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
     if L % n_bins == 0:
         # Exact division: reshape and take mean
         bin_width = L // n_bins
-        # Reshape [B, L] -> [B, n_bins, bin_width] and take mean over bin_width
+        # Reshape (B, L) -> (B, n_bins, bin_width) and take mean over bin_width
         seq_mask_reshaped = seq_mask.view(B, n_bins, bin_width)
         # Bin is valid if all positions in it are valid (to be conservative)
-        bin_mask = (seq_mask_reshaped.mean(dim=2) > 0.99).float()  # [B, n_bins]
+        bin_mask = (seq_mask_reshaped.mean(dim=2) > 0.99).float()  # (B, n_bins)
     else:
         # Non-exact division: use adaptive pooling (CPU only — avoids GPU kernel bug)
         import torch.nn.functional as F
 
-        # Reshape to [B, 1, L] for adaptive pooling
-        seq_mask_pooled = F.adaptive_avg_pool1d(seq_mask.unsqueeze(1), n_bins)  # [B, 1, n_bins]
+        # Reshape to (B, 1, L) for adaptive pooling
+        seq_mask_pooled = F.adaptive_avg_pool1d(seq_mask.unsqueeze(1), n_bins)  # (B, 1, n_bins)
         # Bin is valid if all positions in it are valid (to be conservative)
-        bin_mask = (seq_mask_pooled.squeeze(1) > 0.99).float()  # [B, n_bins]
+        bin_mask = (seq_mask_pooled.squeeze(1) > 0.99).float()  # (B, n_bins)
 
-    # Expand to [B, n_bins, n_channels] and move to original device
+    # Expand to (B, n_bins, n_channels) and move to original device
     bin_mask = bin_mask.unsqueeze(-1).expand(B, n_bins, n_channels)
 
     return bin_mask.to(device)
@@ -171,7 +171,7 @@ def select_valid_bins(
     """Select valid bins for the loss, **preserving the track (C) axis**.
 
     A bin is kept if all its tracks are valid (``mask.all(dim=-1)``), yielding
-    ``[N_valid_bins, C]`` tensors. Keeping the trailing ``C`` axis is required
+    ``(N_valid_bins, C)`` tensors. Keeping the trailing ``C`` axis is required
     by profile losses such as :class:`CosineMSELogLoss`, whose cosine term
     operates across cell types (``dim=-1``); flattening with ``output[mask]``
     would collapse ``C`` and make that term degenerate.
@@ -183,14 +183,14 @@ def select_valid_bins(
     ``any`` select the same bins.
 
     Args:
-        output: Predictions ``[B, L, C]``.
-        target: Targets ``[B, L, C]``.
-        mask: Boolean validity mask ``[B, L, C]``.
+        output: Predictions ``(B, L, C)``.
+        target: Targets ``(B, L, C)``.
+        mask: Boolean validity mask ``(B, L, C)``.
 
     Returns:
-        Tuple of ``(output_valid, target_valid)``, each ``[N_valid_bins, C]``.
+        Tuple of ``(output_valid, target_valid)``, each ``(N_valid_bins, C)``.
     """
-    valid = mask.all(dim=-1)  # [B, L]; == any() under the channel-uniform mask
+    valid = mask.all(dim=-1)  # (B, L); == any() under the channel-uniform mask
     return output[valid], target[valid]
 
 
@@ -200,16 +200,16 @@ def compute_masked_loss(
     """Apply the mask and compute the loss, dispatching on the loss's structure needs.
 
     Structure-aware losses (``loss_fn.needs_window_structure``) require the intact
-    ``[B, L, C]`` window to reduce over positions per sample; they receive the
+    ``(B, L, C)`` window to reduce over positions per sample; they receive the
     unflattened tensors plus the mask. Element-wise losses take the existing
-    flattened ``[N_valid_bins, C]`` fast path, which is numerically identical for
+    flattened ``(N_valid_bins, C)`` fast path, which is numerically identical for
     them (see :func:`select_valid_bins`).
 
     Args:
         loss_fn: Loss function.
-        output: Predictions ``[B, L, C]``.
-        target: Targets ``[B, L, C]``.
-        mask: Boolean validity mask ``[B, L, C]``.
+        output: Predictions ``(B, L, C)``.
+        target: Targets ``(B, L, C)``.
+        mask: Boolean validity mask ``(B, L, C)``.
 
     Returns:
         Scalar loss.
@@ -417,7 +417,7 @@ def process_finetune_batch(
     """
     from regrex.utils.sequence_encoding import indices_to_onehot
 
-    seq = batch["seq"].to(device, non_blocking=True)  # [B, L] integer encoded
+    seq = batch["seq"].to(device, non_blocking=True)  # (B, L) integer encoded
     if seq.max() > N_INDEX:
         logger.warning(
             "Sequence tensor contains values > %d; replacing them with %d for padding.",
@@ -427,10 +427,10 @@ def process_finetune_batch(
         seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)
     _resolve_and_check_content_mask(batch, seq)
 
-    target = batch["target"].to(device, non_blocking=True)  # [B, bins, C]
+    target = batch["target"].to(device, non_blocking=True)  # (B, bins, C)
 
     # Convert to one-hot encoding using the project's canonical encoding
-    seq_one_hot = indices_to_onehot(seq)  # [B, L, 4]
+    seq_one_hot = indices_to_onehot(seq)  # (B, L, 4)
 
     # HeadAdapterWrapper returns loss when target is provided
     loss = model(seq_one_hot, target=target)
