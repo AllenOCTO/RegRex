@@ -8,7 +8,10 @@ mode (used by the regression datamodule) and shared cleaning behavior.
 
 from __future__ import annotations
 
+import logging
+
 import pandas as pd
+import pytest
 import torch
 from torch.utils.data import Dataset
 
@@ -105,3 +108,27 @@ def test_kfold_requires_n_splits_ge_2(tmp_path):
     except ValueError:
         return
     raise AssertionError("expected ValueError for n_splits < 2 in K-fold mode")
+
+
+def test_unrecognized_split_value_warns(tmp_path, caplog):
+    """Rows with a split value matching no expected label are dropped with a warning."""
+    rows = (
+        [{"seq": "ACGTACGT", "y": 1.0, "split": "train"}] * 3
+        + [{"seq": "ACGTACGT", "y": 2.0, "split": "val"}] * 2
+        + [{"seq": "ACGTACGT", "y": 3.0, "split": "validation"}] * 2  # typo -> unrecognized
+    )
+    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    with caplog.at_level(logging.WARNING):
+        dm.setup()
+    assert len(dm.train_dataset) == 3
+    assert len(dm.val_dataset) == 2
+    assert "unrecognized" in caplog.text
+    assert "'validation'" in caplog.text  # the offending value is surfaced
+
+
+def test_empty_train_split_raises(tmp_path):
+    """An empty training split fails fast in setup(), not later in train_dataloader()."""
+    rows = [{"seq": "ACGTACGT", "y": 1.0, "split": "val"}] * 3
+    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    with pytest.raises(ValueError, match="Training split is empty"):
+        dm.setup()
