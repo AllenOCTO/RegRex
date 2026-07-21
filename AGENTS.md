@@ -19,7 +19,7 @@ Scientific goals include:
 
 ## Stack
 
-* Python
+* Python (>=3.12)
 * PyTorch + PyTorch Lightning
 * Hydra for config management
 * W&B for experiment tracking
@@ -62,7 +62,7 @@ Use these axis symbols in every docstring, comment, and assertion. Do not invent
 abbreviation when one below already applies.
 
 * `B` — mini-batch (model, training, and `forward` paths).
-* `N` — total samples / dataset rows (data storage, preprocessing, cross-batch accumulation). A dataset holds `N` samples; a loader batches them into `B`.
+* `N` — total samples / dataset rows (data storage, preprocessing, cross-batch accumulation). A dataset holds `N` samples; a loader batches them into mini-batches of size `B`.
 * `L` — sequence length. Use a named length where specific: `input_length`, `design_length`, `target_length`.
 * `C` — tracks / channels / cell types (the model's `num_tracks`).
 * Bins — write the word: `input_bins` / `output_bins`, never a single letter (input and output bin counts differ across models).
