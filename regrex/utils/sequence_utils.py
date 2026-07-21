@@ -361,6 +361,31 @@ def adjust_sequence_to_length(
     return new_start, new_end, left_pad, right_pad, True
 
 
+def _center_pad_crop_geometry(seq_len: int, target_length: int) -> tuple[int, int]:
+    """Return ``(pad_left, content_len)`` for a centre pad/crop to *target_length*.
+
+    Single source of truth for the centering arithmetic shared by
+    :func:`center_pad_or_crop` and :func:`content_mask_for_length`.
+
+    - ``pad_left`` is the number of fill positions before the content (``0`` when
+      cropping, since a crop never left-pads).
+    - ``content_len`` is the number of real-content positions that land inside the
+      target window (the whole target when cropping, else the original length).
+
+    Args:
+        seq_len: Length (bp) of the sequence before padding/cropping.
+        target_length: Target length after padding/cropping.
+
+    Returns:
+        Tuple ``(pad_left, content_len)``.
+    """
+    if seq_len >= target_length:
+        # Cropping (or exact fit): content fills the whole target, no left pad.
+        return 0, target_length
+    pad_total = target_length - seq_len
+    return pad_total // 2, seq_len
+
+
 def center_pad_or_crop(indices: np.ndarray, target_length: int, pad_value: int | None = None) -> np.ndarray:
     """Centre-pad or centre-crop an integer-encoded sequence to *target_length*.
 
@@ -409,9 +434,8 @@ def center_pad_or_crop(indices: np.ndarray, target_length: int, pad_value: int |
     if seq_len > target_length:
         start = (seq_len - target_length) // 2
         return indices[start : start + target_length]
-    pad_total = target_length - seq_len
-    pad_left = pad_total // 2
-    pad_right = pad_total - pad_left
+    pad_left, content_len = _center_pad_crop_geometry(seq_len, target_length)
+    pad_right = target_length - pad_left - content_len
     return np.concatenate(
         [
             np.full(pad_left, pad_value, dtype=np.int64),
@@ -419,6 +443,33 @@ def center_pad_or_crop(indices: np.ndarray, target_length: int, pad_value: int |
             np.full(pad_right, pad_value, dtype=np.int64),
         ]
     )
+
+
+def content_mask_for_length(original_length: int, target_length: int) -> np.ndarray:
+    """Build a bp-resolution content mask aligned with :func:`center_pad_or_crop`.
+
+    Polarity (see :mod:`regrex.utils.sequence_encoding`): ``True`` marks a real
+    biological base, ``False`` marks a fill/padding position.
+
+    The content span is computed by :func:`_center_pad_crop_geometry`, the same
+    centering arithmetic :func:`center_pad_or_crop` uses to place the sequence, so the
+    mask stays aligned with the padded sequence for any ``pad_value``.  In particular it
+    is correct for ``N`` fill, where ``seq != pad_value`` would wrongly flag real ``N``
+    bases as padding.  There is deliberately no ``pad_value`` parameter: the mask fill is
+    *always* ``False`` regardless of the sequence's pad value, which is exactly the
+    decoupling this helper provides.
+
+    Args:
+        original_length: Length (bp) of the sequence before padding/cropping.
+        target_length: Target length the sequence is padded/cropped to.
+
+    Returns:
+        1-D boolean array of length ``target_length``; ``True`` at content positions.
+    """
+    pad_left, content_len = _center_pad_crop_geometry(original_length, target_length)
+    mask = np.zeros(target_length, dtype=bool)
+    mask[pad_left : pad_left + content_len] = True
+    return mask
 
 
 def validate_bin_divisibility(length: int, bin_size: int, name: str = "sequence") -> None:

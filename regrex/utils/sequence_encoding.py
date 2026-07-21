@@ -20,6 +20,22 @@ One-hot encoding (single source of truth — all paths must use these constants)
 All model code and utilities should import ``ONEHOT_N`` / ``ONEHOT_PAD`` from
 here rather than hardcoding values.  To convert an integer-encoded tensor to
 one-hot in PyTorch, use :func:`indices_to_onehot`.
+
+Content mask polarity
+---------------------
+
+A ``content_mask`` (shape ``(B, L)``, dtype ``bool``) records *which positions are
+real biological content*, independent of *what value fills the non-content
+positions*.  The polarity is fixed across the codebase:
+
+- ``True`` (:data:`CONTENT_MASK_CONTENT`) marks a real biological base.
+- ``False`` (:data:`CONTENT_MASK_FILL`) marks a fill/padding position.
+
+This decouples validity from the pad value: unlike ``seq != PADDING_INDEX``, a
+content mask is correct even when padding is filled with ``N`` (:data:`N_INDEX`),
+where a real ``N`` base and an ``N`` pad share the same index.  Build one from the
+same centre pad/crop geometry via
+:func:`regrex.utils.sequence_utils.content_mask_for_length`.
 """
 
 import numpy as np
@@ -52,6 +68,16 @@ N_INDEX: int = 4
 
 NUM_BASES: int = 4
 """Number of standard DNA bases (A, C, G, T)."""
+
+CONTENT_MASK_CONTENT: bool = True
+"""``content_mask`` value marking a real biological base.
+
+Polarity contract: ``True`` (1) = real content, ``False`` (0) = fill/padding.
+See :data:`CONTENT_MASK_FILL` and the module docstring.
+"""
+
+CONTENT_MASK_FILL: bool = False
+"""``content_mask`` value marking a fill/padding position (see :data:`CONTENT_MASK_CONTENT`)."""
 
 # String translation table for efficient encoding (numpy-based)
 # Maps ACGTNacgtn. to 0123401234/ which becomes 0-4 and -1 after ord('0') subtraction

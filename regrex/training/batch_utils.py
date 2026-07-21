@@ -5,8 +5,83 @@ Training utilities for batch processing and logging.
 import torch
 
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
 
 logger = setup_logger(__name__)
+
+# One-shot guard so the content_mask fallback deprecation is logged at most once per
+# process, not once per batch (which would flood logs during training).
+_CONTENT_MASK_FALLBACK_WARNED = False
+
+
+def resolve_content_mask(
+    batch: dict[str, torch.Tensor],
+    seq: torch.Tensor,
+    pad_value: int = PADDING_INDEX,
+) -> torch.Tensor:
+    """Resolve the bp-resolution content mask for a batch, preferring an explicit one.
+
+    Polarity (see :data:`~regrex.utils.sequence_encoding.CONTENT_MASK_CONTENT`):
+    ``True`` = real biological content, ``False`` = fill/padding.
+
+    - If ``batch`` carries ``"content_mask"`` it is used directly (moved to ``seq``'s
+      device, cast to ``bool``).
+    - Otherwise the mask is *inferred* from ``seq != pad_value`` and a one-time
+      deprecation warning is emitted. This is a documented transitional shim (not a
+      silent fallback): the inferred mask is correct **only** for pad-token / ``-1``
+      fill, because with ``N`` padding a real ``N`` base is indistinguishable from an
+      ``N`` pad. Producers should emit an explicit ``content_mask`` (see
+      :class:`~regrex.data.sequence_data.SequenceData`).
+
+    Args:
+        batch: Batch dict, optionally containing ``"content_mask"`` of shape ``(B, L)``.
+        seq: Integer-encoded sequence tensor ``(B, L)``.
+        pad_value: Fill value used to infer the mask when ``content_mask`` is absent.
+
+    Returns:
+        Boolean content mask ``(B, L)`` on ``seq``'s device.
+    """
+    if "content_mask" in batch:
+        return batch["content_mask"].to(seq.device, non_blocking=True).bool()
+
+    global _CONTENT_MASK_FALLBACK_WARNED
+    if not _CONTENT_MASK_FALLBACK_WARNED:
+        logger.warning(
+            "Batch has no 'content_mask'; inferring it from `seq != %d`. This transitional "
+            "fallback is correct ONLY for pad-token/-1 fill (with N padding a real N base "
+            "cannot be distinguished from an N pad). Update the data producer to emit an "
+            "explicit content_mask.",
+            pad_value,
+        )
+        _CONTENT_MASK_FALLBACK_WARNED = True
+    return seq != pad_value
+
+
+def _resolve_and_check_content_mask(batch: dict[str, torch.Tensor], seq: torch.Tensor) -> torch.Tensor:
+    """Resolve the content mask for a batch and validate its shape against ``seq``.
+
+    Thin wrapper around :func:`resolve_content_mask` that also enforces the ``(B, L)``
+    shape contract. Called by the batch processors so the content mask is carried and
+    validated end-to-end (and the one-time fallback deprecation surfaces) *before*
+    mask-aware pooling consumes it in a follow-up. The returned mask does not yet feed
+    the loss, so this is behaviour-neutral.
+
+    Args:
+        batch: Batch dict, optionally containing ``"content_mask"``.
+        seq: Integer-encoded sequence tensor ``(B, L)``.
+
+    Returns:
+        Boolean content mask ``(B, L)`` on ``seq``'s device.
+
+    Raises:
+        ValueError: If the resolved mask shape does not match ``seq``.
+    """
+    content_mask = resolve_content_mask(batch, seq)
+    if content_mask.shape != seq.shape:
+        msg = f"content_mask shape {tuple(content_mask.shape)} does not match seq shape {tuple(seq.shape)}"
+        logger.error(msg)
+        raise ValueError(msg)
+    return content_mask
 
 
 def center_crop_target(
@@ -58,7 +133,7 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
     seq_cpu = seq.cpu()
 
     # Create sequence-level mask [B, L]
-    seq_mask = (seq_cpu != -1).float()
+    seq_mask = (seq_cpu != PADDING_INDEX).float()
 
     # Fast path for base-pair resolution models where bins == bases
     if bin_size == 1 and L == n_bins:
@@ -163,9 +238,14 @@ def process_single_batch(
         Tuple of ``(loss, output, target, mask)``.
     """
     seq = batch["seq"].to(device, non_blocking=True)  # B (batch), L (seq len)
-    if seq.max() > 4:
-        logger.warning("Sequence tensor contains values > 4; replacing values > 4 with -1 for padding.")
-        seq = torch.where(seq > 4, -1, seq)  # replace anything above 4 with -1 (padding)
+    if seq.max() > N_INDEX:
+        logger.warning(
+            "Sequence tensor contains values > %d; replacing them with %d for padding.",
+            N_INDEX,
+            PADDING_INDEX,
+        )
+        seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)  # replace invalid indices with padding
+    _resolve_and_check_content_mask(batch, seq)
     target = batch["target"].to(device, non_blocking=True)  # B, bins, C
 
     output = model(seq)  # B, bins, C
@@ -236,9 +316,14 @@ def process_multi_batch(
 
         batch = batch_dict[species]
         seq = batch["seq"].to(device, non_blocking=True)
-        if seq.max() > 4:
-            logger.warning("Sequence tensor contains values > 4; replacing values > 4 with -1 for padding.")
-            seq = torch.where(seq > 4, -1, seq)  # Replace anything above 4 with -1 (padding)
+        if seq.max() > N_INDEX:
+            logger.warning(
+                "Sequence tensor contains values > %d; replacing them with %d for padding.",
+                N_INDEX,
+                PADDING_INDEX,
+            )
+            seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)  # Replace invalid indices with padding
+        _resolve_and_check_content_mask(batch, seq)
         target = batch["target"].to(device, non_blocking=True)
 
         output = model(seq)[species]
@@ -333,9 +418,14 @@ def process_finetune_batch(
     from regrex.utils.sequence_encoding import indices_to_onehot
 
     seq = batch["seq"].to(device, non_blocking=True)  # [B, L] integer encoded
-    if seq.max() > 4:
-        logger.warning("Sequence tensor contains values > 4; replacing values > 4 with -1 for padding.")
-        seq = torch.where(seq > 4, -1, seq)
+    if seq.max() > N_INDEX:
+        logger.warning(
+            "Sequence tensor contains values > %d; replacing them with %d for padding.",
+            N_INDEX,
+            PADDING_INDEX,
+        )
+        seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)
+    _resolve_and_check_content_mask(batch, seq)
 
     target = batch["target"].to(device, non_blocking=True)  # [B, bins, C]
 

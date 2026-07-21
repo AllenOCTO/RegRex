@@ -204,6 +204,45 @@ class TestMetadata:
         assert "name" not in meta[0]
 
 
+class TestContentMask:
+    """Test the content_mask property (polarity 1=content, 0=fill)."""
+
+    def test_shape_and_dtype(self):
+        seq = SequenceData(["ACGT", "AC"], input_length=6)
+        cm = seq.content_mask
+        assert cm.shape == (2, 6)
+        assert cm.dtype == torch.bool
+
+    def test_marks_content_for_padded_input(self):
+        seq = SequenceData("AC", input_length=6)
+        # pad_total=4 -> 2 left, 2 right; content only at [2, 3]
+        assert seq.content_mask[0].tolist() == [False, False, True, True, False, False]
+
+    def test_all_content_for_cropped_input(self):
+        # len 8 cropped to 4: every retained position is real content
+        seq = SequenceData("AACCGGTT", input_length=4)
+        assert seq.content_mask[0].tolist() == [True, True, True, True]
+
+    def test_is_inverse_of_padding_mask_for_default_fill(self):
+        seq = SequenceData(["ACGT", "AC"], input_length=8)
+        torch.testing.assert_close(seq.content_mask, ~seq.padding_mask)
+
+    def test_from_integer_encoded_uses_padding_index(self):
+        ie = torch.tensor([[PADDING_INDEX, 0, 1, 2, 3, PADDING_INDEX]], dtype=torch.int64)
+        seq = SequenceData.from_integer_encoded(ie, input_length=6)
+        assert seq.content_mask[0].tolist() == [False, True, True, True, True, False]
+
+    def test_transforms_align_under_flip_and_roll(self):
+        """content_mask must transform identically with the sequence under flip/roll."""
+        seq = SequenceData("AC", input_length=6)
+        ie = seq.integer_encoded[0]
+        cm = seq.content_mask[0]
+        # reverse-complement flips the sequence axis; the mask must flip the same axis
+        assert cm.flip(0).tolist() == (ie.flip(0) != PADDING_INDEX).tolist()
+        # random-shift rolls the sequence axis; the mask must roll the same axis
+        assert cm.roll(2, 0).tolist() == (ie.roll(2, 0) != PADDING_INDEX).tolist()
+
+
 # ---------------------------------------------------------------------------
 # Base class relationship
 # ---------------------------------------------------------------------------
