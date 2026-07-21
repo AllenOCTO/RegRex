@@ -73,6 +73,24 @@ def test_padding_mask_no_padding_when_cropped():
     assert data.padding_mask[0].tolist() == [False, False]
 
 
+def test_content_mask_correct_with_n_fill():
+    """content_mask must mark N-padding as fill AND real N bases as content.
+
+    With N padding, ``integer_encoded != PADDING_INDEX`` is all-True and cannot tell an N
+    pad from a real N base; the geometry-derived content_mask distinguishes them.
+    """
+    data = _make(["ANGT"], [0], ["x"], input_length=8)  # contains a real N at index 1
+    # pad_total=4 -> 2 left, 2 right; content only at the 4 middle positions
+    assert data.content_mask[0].tolist() == [False, False, True, True, True, True, False, False]
+    # the fill-value heuristic (== N_INDEX) would misclassify the real N base and the pads
+    assert (data.integer_encoded[0] != N_INDEX).tolist() != data.content_mask[0].tolist()
+
+
+def test_content_mask_is_inverse_of_padding_mask():
+    data = _make(["ACGT", "AACGTT"], [0, 0], ["x"], input_length=8)
+    torch.testing.assert_close(data.content_mask, ~data.padding_mask)
+
+
 def test_getitem_preserves_labels_and_type():
     data = _make(["ACGT", "TTTT", "GGGG"], [0, 2, 1], ["a", "b", "c"], input_length=6)
     sub = data[1]

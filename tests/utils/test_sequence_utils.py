@@ -10,6 +10,7 @@ from regrex.utils.sequence_utils import (
     calculate_padding,
     center_pad_or_crop,
     compute_output_bin_mapping,
+    content_mask_for_length,
     extract_sequence_signal,
     fetch_sequence,
     pad_sequence,
@@ -825,3 +826,31 @@ class TestCenterPadOrCrop:
         arr = np.array([0, 1, 2], dtype=np.int8)
         with pytest.raises(ValueError, match="positive"):
             center_pad_or_crop(arr, -1)
+
+
+class TestContentMaskForLength:
+    """Tests for content_mask_for_length (polarity: True=content, False=fill)."""
+
+    def test_dtype_is_bool(self):
+        assert content_mask_for_length(2, 6).dtype == bool
+
+    def test_short_input_is_padded_centered(self):
+        # len 2 -> length 6: 2 left pads, 2 right pads, content in the middle
+        assert content_mask_for_length(2, 6).tolist() == [False, False, True, True, False, False]
+
+    def test_odd_padding_left_floor_right_ceil(self):
+        # len 3 -> 6: pad_total=3, left=1, right=2
+        assert content_mask_for_length(3, 6).tolist() == [False, True, True, True, False, False]
+
+    def test_equal_length_all_content(self):
+        assert content_mask_for_length(4, 4).tolist() == [True, True, True, True]
+
+    def test_long_input_cropped_all_content(self):
+        # cropping never removes real content from the retained window
+        assert content_mask_for_length(8, 4).tolist() == [True, True, True, True]
+
+    def test_matches_center_pad_or_crop_geometry(self):
+        # the mask must align with where center_pad_or_crop places the real bases
+        original = np.arange(3, dtype=np.int64)  # values 0, 1, 2 (all real)
+        padded = center_pad_or_crop(original, 7, pad_value=PADDING_INDEX)
+        assert content_mask_for_length(3, 7).tolist() == (padded != PADDING_INDEX).tolist()

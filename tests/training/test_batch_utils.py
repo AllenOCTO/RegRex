@@ -924,3 +924,103 @@ class TestProcessSingleBatchCosineLoss:
         loss, output, target, mask = process_single_batch(batch, single_model, CosineMSELogLoss(), device)
         assert torch.isfinite(loss)
         assert loss.requires_grad
+
+
+class TestResolveContentMask:
+    """resolve_content_mask prefers an explicit mask and warns once on the fallback."""
+
+    def _reset_warning_flag(self):
+        import regrex.training.batch_utils as bu
+
+        bu._CONTENT_MASK_FALLBACK_WARNED = False
+
+    def test_prefers_explicit_content_mask(self):
+        from regrex.training.batch_utils import resolve_content_mask
+
+        seq = torch.randint(0, 5, (2, 8))
+        explicit = torch.zeros(2, 8, dtype=torch.bool)
+        explicit[:, 2:6] = True
+        out = resolve_content_mask({"seq": seq, "content_mask": explicit}, seq)
+        assert out.dtype == torch.bool
+        assert torch.equal(out, explicit)
+
+    def test_fallback_equals_legacy_seq_neq_pad(self):
+        from regrex.training.batch_utils import resolve_content_mask
+
+        self._reset_warning_flag()
+        seq = torch.randint(0, 4, (2, 8))
+        seq[:, :2] = -1  # padding
+        out = resolve_content_mask({"seq": seq}, seq)
+        assert torch.equal(out, seq != -1)
+
+    def test_fallback_warns_exactly_once(self, caplog):
+        from regrex.training.batch_utils import resolve_content_mask
+
+        self._reset_warning_flag()
+        seq = torch.randint(0, 4, (2, 8))
+        with caplog.at_level("WARNING"):
+            resolve_content_mask({"seq": seq}, seq)
+            resolve_content_mask({"seq": seq}, seq)  # second call must not re-warn
+        warnings = [r for r in caplog.records if "content_mask" in r.message]
+        assert len(warnings) == 1
+        assert "ONLY for pad-token" in caplog.text or "pad-token" in caplog.text
+
+    def test_explicit_mask_never_warns(self, caplog):
+        from regrex.training.batch_utils import resolve_content_mask
+
+        self._reset_warning_flag()
+        seq = torch.randint(0, 5, (2, 8))
+        cm = torch.ones(2, 8, dtype=torch.bool)
+        with caplog.at_level("WARNING"):
+            resolve_content_mask({"seq": seq, "content_mask": cm}, seq)
+        assert not [r for r in caplog.records if "content_mask" in r.message]
+
+
+class _TinyGAPModel(torch.nn.Module):
+    """Deterministic single-bin GAP classifier: one-hot -> mean-pool -> linear -> (B, 1, C)."""
+
+    def __init__(self, num_classes: int = 3):
+        super().__init__()
+        self.bin_size = 1
+        self.output_bins = 1
+        torch.manual_seed(0)
+        self.linear = torch.nn.Linear(4, num_classes)
+
+    def forward(self, seq):
+        from regrex.utils.sequence_encoding import indices_to_onehot
+
+        onehot = indices_to_onehot(seq).float()  # (B, L, 4)
+        pooled = onehot.mean(dim=1)  # (B, 4)
+        return self.linear(pooled).unsqueeze(1)  # (B, 1, C)
+
+
+class TestContentMaskBehaviorNeutral:
+    """A classification step is numerically identical whether or not content_mask is carried."""
+
+    def test_classification_step_identical_with_and_without_content_mask(self, device):
+        from regrex.data.labeled_sequence_data import LabeledSequenceData
+        from regrex.data.sequence_classification import SequenceClassificationDataset
+
+        data = LabeledSequenceData(
+            sequences=["ACGT", "AACCGGTT", "AC"],  # mix of padded and full-length
+            labels=[0, 1, 2],
+            class_names=["a", "b", "c"],
+            input_length=16,
+        )
+        ds = SequenceClassificationDataset(data)
+        items = [ds[i] for i in range(len(ds))]
+        seq = torch.stack([it["seq"] for it in items])
+        target = torch.stack([it["target"] for it in items])
+        content_mask = torch.stack([it["content_mask"] for it in items])
+
+        batch_with = {"seq": seq, "target": target, "content_mask": content_mask}
+        batch_without = {"seq": seq.clone(), "target": target.clone()}
+
+        model = _TinyGAPModel(num_classes=3)
+        loss_fn = torch.nn.MSELoss()
+
+        loss_with, out_with, _, _ = process_single_batch(batch_with, model, loss_fn, device)
+        loss_without, out_without, _, _ = process_single_batch(batch_without, model, loss_fn, device)
+
+        torch.testing.assert_close(loss_with, loss_without)
+        torch.testing.assert_close(out_with, out_without)

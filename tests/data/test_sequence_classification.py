@@ -28,6 +28,20 @@ def test_dataset_item_shapes_and_onehot():
     assert ds.celltype_names == ["a", "b", "c"]
 
 
+def test_dataset_item_includes_content_mask():
+    data = LabeledSequenceData(
+        sequences=["ACGT"],
+        labels=np.array([0]),
+        class_names=["a"],
+        input_length=6,
+    )
+    ds = SequenceClassificationDataset(data)
+    item = ds[0]
+    assert item["content_mask"].dtype == torch.bool
+    # N-padded len-4 seq in a len-6 window: content only in the middle
+    assert item["content_mask"].tolist() == [False, True, True, True, True, False]
+
+
 @pytest.fixture()
 def csv_table(tmp_path):
     """Small stratified-friendly CSV: 3 classes x 5 rows each."""
@@ -68,6 +82,9 @@ def test_datamodule_fold_split_and_target_names(csv_table):
     batch = next(iter(dm.train_dataloader()))
     assert batch["seq"].shape == (4, 32)
     assert batch["target"].shape == (4, 1, 3)
+    # collate stacks the per-item content_mask into (B, L)
+    assert batch["content_mask"].shape == (4, 32)
+    assert batch["content_mask"].dtype == torch.bool
 
 
 def test_folds_are_disjoint_and_cover_all(csv_table):

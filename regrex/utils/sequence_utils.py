@@ -421,6 +421,31 @@ def center_pad_or_crop(indices: np.ndarray, target_length: int, pad_value: int |
     )
 
 
+def content_mask_for_length(original_length: int, target_length: int) -> np.ndarray:
+    """Build a bp-resolution content mask aligned with :func:`center_pad_or_crop`.
+
+    Polarity (see :mod:`regrex.utils.sequence_encoding`): ``True`` marks a real
+    biological base, ``False`` marks a fill/padding position.
+
+    The mask is derived from the *same* :func:`center_pad_or_crop` operation used to
+    pad/crop the sequence — here applied to an all-content array — so it stays aligned
+    for any ``pad_value``.  In particular it is correct for ``N`` fill, where
+    ``seq != pad_value`` would wrongly flag real ``N`` bases as padding.  There is
+    deliberately no ``pad_value`` parameter: the mask fill is *always* ``False``
+    regardless of the sequence's pad value, which is exactly the decoupling this
+    helper provides.
+
+    Args:
+        original_length: Length (bp) of the sequence before padding/cropping.
+        target_length: Target length the sequence is padded/cropped to.
+
+    Returns:
+        1-D boolean array of length ``target_length``; ``True`` at content positions.
+    """
+    content = np.ones(original_length, dtype=np.int64)
+    return center_pad_or_crop(content, target_length, pad_value=0).astype(bool)
+
+
 def validate_bin_divisibility(length: int, bin_size: int, name: str = "sequence") -> None:
     """
     Validate that a length is divisible by bin_size.
