@@ -350,9 +350,11 @@ class SequenceData(BaseSequenceData):
         Polarity is fixed (``True`` = content, ``False`` = fill/padding; see
         :data:`~regrex.utils.sequence_encoding.CONTENT_MASK_CONTENT`) and is *independent
         of* ``pad_value``: it is derived from each sequence's original length and the
-        centre pad/crop geometry, so it is correct even when padding uses ``N`` — where
-        ``integer_encoded != PADDING_INDEX`` would wrongly mark real ``N`` bases as
-        content and the ``N`` pad as content too.
+        centre pad/crop geometry, so it is correct even when padding uses ``N``. There the
+        fill-value heuristic ``integer_encoded != PADDING_INDEX`` breaks down: with no
+        ``-1`` present it marks *every* position as content, so it cannot distinguish a
+        real ``N`` base (genuinely content) from an ``N`` pad (fill) and silently counts
+        the padding as content.
 
         For containers built from a pre-encoded integer tensor
         (:meth:`from_integer_encoded`) the raw lengths are unknown, so the mask falls
