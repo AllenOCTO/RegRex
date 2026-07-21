@@ -1,11 +1,15 @@
 """Differentiable pooling primitives shared by models and readout heads.
 
 Lives under :mod:`regrex.models` (not ``utils``) so that model architectures and the
-planned scalar readout head can import it without pulling ``regrex.utils`` into a
-model→utils→model import cycle; it depends only on :mod:`torch`.
+planned scalar readout head can import it without pulling data/model packages into a
+cycle; it depends only on :mod:`torch` and the project logger.
 """
 
 import torch
+
+from regrex.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 
 def masked_mean(x: torch.Tensor, mask: torch.Tensor, dim: int, keepdim: bool = False) -> torch.Tensor:
@@ -35,7 +39,10 @@ def masked_mean(x: torch.Tensor, mask: torch.Tensor, dim: int, keepdim: bool = F
     Returns:
         Masked mean with ``dim`` reduced (kept as size 1 when ``keepdim``).
     """
-    assert -x.dim() <= dim < x.dim(), f"dim {dim} out of range for tensor of rank {x.dim()}"
+    if not -x.dim() <= dim < x.dim():
+        msg = f"dim {dim} out of range for tensor of rank {x.dim()}"
+        logger.error(msg)
+        raise ValueError(msg)
     mask = mask.to(x.dtype)
     numerator = (x * mask).sum(dim=dim, keepdim=keepdim)
     denominator = mask.sum(dim=dim, keepdim=keepdim).clamp(min=1)

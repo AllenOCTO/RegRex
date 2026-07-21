@@ -748,6 +748,14 @@ class TestContentMaskGAP:
     def test_model_declares_it_consumes_content_mask(self, minimal_kwargs):
         assert DilatedCNN(**minimal_kwargs).consumes_content_mask is True
 
+    def test_wrong_shaped_content_mask_raises_value_error(self, minimal_kwargs):
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+        seq = torch.randint(0, 4, (2, minimal_kwargs["seq_len"]))
+        bad_mask = torch.ones(2, minimal_kwargs["seq_len"] + 1, dtype=torch.bool)
+        with pytest.raises(ValueError, match="content_mask"):
+            model(seq, content_mask=bad_mask)
+
     def test_none_mask_is_backwards_compatible(self, minimal_kwargs):
         """content_mask=None reproduces the pre-PR plain-mean GAP exactly."""
         model = DilatedCNN(**minimal_kwargs)

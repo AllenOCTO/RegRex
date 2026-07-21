@@ -379,9 +379,10 @@ class DilatedCNN(BaseModel):
         # channels and follow the features' spatial reductions (pool + crops).
         mask: torch.Tensor | None = None
         if content_mask is not None:
-            assert content_mask.shape == (x.size(0), x.size(2)), (
-                f"Expected content_mask (B={x.size(0)}, L={x.size(2)}), got {tuple(content_mask.shape)}"
-            )
+            if content_mask.shape != (x.size(0), x.size(2)):
+                msg = f"Expected content_mask (B={x.size(0)}, L={x.size(2)}), got {tuple(content_mask.shape)}"
+                logger.error(msg)
+                raise ValueError(msg)
             mask = content_mask.unsqueeze(1).to(x.dtype)  # (B, 1, L)
 
         # First conv block

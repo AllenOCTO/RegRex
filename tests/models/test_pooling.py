@@ -1,5 +1,6 @@
 """Tests for the differentiable masked pooling primitive."""
 
+import pytest
 import torch
 
 from regrex.models.pooling import masked_mean
@@ -54,3 +55,10 @@ def test_gradients_flow_through_values():
     masked_mean(x, mask, dim=1).backward()
     # Only unmasked positions receive gradient (1/2 each); fill positions get 0.
     torch.testing.assert_close(x.grad, torch.tensor([[0.5, 0.5, 0.0, 0.0]]))
+
+
+def test_out_of_range_dim_raises_value_error():
+    x = torch.randn(2, 3)
+    mask = torch.ones(2, 3, dtype=torch.bool)
+    with pytest.raises(ValueError, match="dim 2 out of range"):
+        masked_mean(x, mask, dim=2)
