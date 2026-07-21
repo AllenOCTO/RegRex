@@ -5,7 +5,7 @@ Training utilities for batch processing and logging.
 import torch
 
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import PADDING_INDEX
+from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
 
 logger = setup_logger(__name__)
 
@@ -133,7 +133,7 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
     seq_cpu = seq.cpu()
 
     # Create sequence-level mask [B, L]
-    seq_mask = (seq_cpu != -1).float()
+    seq_mask = (seq_cpu != PADDING_INDEX).float()
 
     # Fast path for base-pair resolution models where bins == bases
     if bin_size == 1 and L == n_bins:
@@ -238,12 +238,13 @@ def process_single_batch(
         Tuple of ``(loss, output, target, mask)``.
     """
     seq = batch["seq"].to(device, non_blocking=True)  # B (batch), L (seq len)
-    if seq.max() > 4:
+    if seq.max() > N_INDEX:
         logger.warning(
-            "Sequence tensor contains values > 4; replacing values > 4 with %d for padding.",
+            "Sequence tensor contains values > %d; replacing them with %d for padding.",
+            N_INDEX,
             PADDING_INDEX,
         )
-        seq = torch.where(seq > 4, PADDING_INDEX, seq)  # replace anything above 4 with padding
+        seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)  # replace invalid indices with padding
     _resolve_and_check_content_mask(batch, seq)
     target = batch["target"].to(device, non_blocking=True)  # B, bins, C
 
@@ -315,12 +316,13 @@ def process_multi_batch(
 
         batch = batch_dict[species]
         seq = batch["seq"].to(device, non_blocking=True)
-        if seq.max() > 4:
+        if seq.max() > N_INDEX:
             logger.warning(
-                "Sequence tensor contains values > 4; replacing values > 4 with %d for padding.",
+                "Sequence tensor contains values > %d; replacing them with %d for padding.",
+                N_INDEX,
                 PADDING_INDEX,
             )
-            seq = torch.where(seq > 4, PADDING_INDEX, seq)  # Replace anything above 4 with padding
+            seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)  # Replace invalid indices with padding
         _resolve_and_check_content_mask(batch, seq)
         target = batch["target"].to(device, non_blocking=True)
 
@@ -416,12 +418,13 @@ def process_finetune_batch(
     from regrex.utils.sequence_encoding import indices_to_onehot
 
     seq = batch["seq"].to(device, non_blocking=True)  # [B, L] integer encoded
-    if seq.max() > 4:
+    if seq.max() > N_INDEX:
         logger.warning(
-            "Sequence tensor contains values > 4; replacing values > 4 with %d for padding.",
+            "Sequence tensor contains values > %d; replacing them with %d for padding.",
+            N_INDEX,
             PADDING_INDEX,
         )
-        seq = torch.where(seq > 4, PADDING_INDEX, seq)
+        seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)
     _resolve_and_check_content_mask(batch, seq)
 
     target = batch["target"].to(device, non_blocking=True)  # [B, bins, C]
