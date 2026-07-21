@@ -25,6 +25,7 @@ import torch.nn as nn
 from omegaconf import DictConfig
 
 from regrex.models.base import BaseModel
+from regrex.models.pooling import masked_mean
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_onehot
 
@@ -239,6 +240,16 @@ class DilatedCNN(BaseModel):
         return self._output_length
 
     @property
+    def consumes_content_mask(self) -> bool:
+        """DilatedCNN excludes fill positions from its global average pool.
+
+        When a ``content_mask`` reaches :meth:`forward` / :meth:`forward_onehot` the GAP
+        uses :func:`~regrex.models.pooling.masked_mean` over real positions only; when it
+        is ``None`` the pool is the plain unmasked mean (unchanged behaviour).
+        """
+        return True
+
+    @property
     def freezing_structure(self) -> dict[str, list[str]]:
         """
         Named groups for selective freezing during finetuning.
@@ -296,7 +307,12 @@ class DilatedCNN(BaseModel):
     # Forward
     # ------------------------------------------------------------------
 
-    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+    def forward_onehot(
+        self,
+        x: torch.Tensor,
+        species: str | None = None,
+        content_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """
         Forward pass on one-hot input (design/generation path).
 
@@ -310,14 +326,18 @@ class DilatedCNN(BaseModel):
             One-hot sequence, channels-last: ``(B, input_length, 4)``.
         species
             Ignored.  Accepted for API compatibility with multi-species models.
+        content_mask
+            Optional bp-resolution content mask ``(B, L)``, ``True`` = real content.
+            When provided, the GAP averages over real positions only (fill excluded);
+            when ``None`` the GAP is the plain unmasked mean (unchanged behaviour).
 
         Returns
         -------
         Predictions: ``(B, 1, num_classes)``.
         """
-        return self._forward_onehot(x.transpose(1, 2))
+        return self._forward_onehot(x.transpose(1, 2), content_mask=content_mask)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, content_mask: torch.Tensor | None = None) -> torch.Tensor:
         """
         Forward pass.
 
@@ -325,6 +345,10 @@ class DilatedCNN(BaseModel):
         ----------
         x
             Integer-encoded sequence of shape ``(B, L)``, values in ``{0..3}``.
+        content_mask
+            Optional bp-resolution content mask ``(B, L)``, ``True`` = real content.
+            When provided, the GAP averages over real positions only (fill excluded);
+            when ``None`` the GAP is the plain unmasked mean (unchanged behaviour).
 
         Returns
         -------
@@ -338,14 +362,28 @@ class DilatedCNN(BaseModel):
         # (B, L, 4) -> (B, 4, L) for Conv1d
         x = x.transpose(1, 2)
 
-        return self._forward_onehot(x)
+        return self._forward_onehot(x, content_mask=content_mask)
 
-    def _forward_onehot(self, x: torch.Tensor) -> torch.Tensor:
+    def _forward_onehot(self, x: torch.Tensor, content_mask: torch.Tensor | None = None) -> torch.Tensor:
         """Shared conv stack on channels-first one-hot input ``(B, 4, L)``.
 
         Both ``forward`` (integer path) and ``forward_onehot`` (one-hot
         path) delegate here after converting to ``(B, 4, L)``.
+
+        When ``content_mask`` is given it is threaded through the *same* length
+        transformations the features undergo (``first_pool`` downsampling, then the
+        symmetric residual crops) so it stays aligned with the feature length at the
+        GAP, where :func:`~regrex.models.pooling.masked_mean` excludes fill positions.
         """
+        # Track the content mask as a float (B, 1, L) so it can broadcast across
+        # channels and follow the features' spatial reductions (pool + crops).
+        mask: torch.Tensor | None = None
+        if content_mask is not None:
+            assert content_mask.shape == (x.size(0), x.size(2)), (
+                f"Expected content_mask (B={x.size(0)}, L={x.size(2)}), got {tuple(content_mask.shape)}"
+            )
+            mask = content_mask.unsqueeze(1).to(x.dtype)  # (B, 1, L)
+
         # First conv block
         x = self.first_conv(x)
         if self.first_bn is not None:
@@ -354,6 +392,10 @@ class DilatedCNN(BaseModel):
             x = self.first_activation(x)
         if self.first_pool is not None:
             x = self.first_pool(x)
+            if mask is not None:
+                # Reuse the same (parameter-free) pool so the mask downsamples to the
+                # identical spatial length as the features.
+                mask = self.first_pool(mask)
         if self.first_dropout is not None:
             x = self.first_dropout(x)
 
@@ -374,14 +416,20 @@ class DilatedCNN(BaseModel):
             assert (x_len - conv_x_len) % 2 == 0, "Cropping amount is not even."
             crop = (x_len - conv_x_len) // 2
             x = x[:, :, crop : crop + conv_x_len]
+            if mask is not None:
+                mask = mask[:, :, crop : crop + conv_x_len]
 
             x = conv_x + x  # residual
 
             if "dropout" in layer_dict:
                 x = layer_dict["dropout"](x)
 
-        # GAP -> linear -> activation
-        x = self.gap(x).squeeze(-1)  # (B, num_filters)
+        # GAP -> linear -> activation. With a content mask, average over real
+        # positions only (de-diluted); otherwise the plain unmasked mean.
+        if mask is not None:
+            x = masked_mean(x, mask, dim=2)  # (B, num_filters)
+        else:
+            x = self.gap(x).squeeze(-1)  # (B, num_filters)
         x = self.output_linear(x)  # (B, num_classes)
         if self.output_activation is not None:
             x = self.output_activation(x)

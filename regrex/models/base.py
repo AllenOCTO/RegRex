@@ -158,6 +158,19 @@ class BaseModel(ABC, nn.Module):
         return len(names)
 
     @property
+    def consumes_content_mask(self) -> bool:
+        """Whether the forward paths accept and use a sequence ``content_mask``.
+
+        Default ``False``: the model ignores content masks and its ``forward`` /
+        ``forward_onehot`` take only the sequence. Length-pooling models (e.g.
+        :class:`~regrex.models.dilated_cnn.DilatedCNN`) override this to ``True`` and
+        accept an optional ``content_mask`` of shape ``(B, L)`` (``True`` = real
+        content) so that padding positions are excluded from global pooling. Batch
+        processors pass the resolved mask only to models that consume it.
+        """
+        return False
+
+    @property
     def output_length_bp(self) -> int:
         """Output region length in base pairs."""
         return self.output_bins * self.bin_size

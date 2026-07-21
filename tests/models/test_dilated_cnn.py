@@ -21,7 +21,8 @@ from hydra import compose, initialize_config_dir
 
 from regrex.models.base import BaseModel
 from regrex.models.dilated_cnn import DilatedCNN, create_dilated_cnn
-from regrex.utils.sequence_encoding import NUM_BASES
+from regrex.models.pooling import masked_mean
+from regrex.utils.sequence_encoding import N_INDEX, NUM_BASES
 
 # ---------------------------------------------------------------------------
 # Helpers – common kwargs dicts (replace the old DilatedCNNConfig fixtures)
@@ -724,3 +725,92 @@ class TestPredictOnDesign:
             y_onehot = model.forward_onehot(x_onehot)  # one-hot path
 
         torch.testing.assert_close(y_forward, y_onehot, atol=1e-5, rtol=1e-5)
+
+
+class TestContentMaskGAP:
+    """Masked global-average-pooling: fill positions excluded when a content_mask is given."""
+
+    @staticmethod
+    def _n_padded_seq(seq_len: int, content_len: int) -> tuple[torch.Tensor, torch.Tensor]:
+        """Centre ``content_len`` real bases in ``seq_len``, N-padding the rest.
+
+        Returns the integer sequence ``(1, seq_len)`` and its content mask ``(1, seq_len)``
+        (``True`` on the real bases). N padding leaves no ``-1`` in the sequence, so the
+        mask — not ``seq == -1`` — is what distinguishes fill from content.
+        """
+        left = (seq_len - content_len) // 2
+        seq = torch.full((1, seq_len), N_INDEX, dtype=torch.long)
+        seq[:, left : left + content_len] = torch.randint(0, 4, (1, content_len))
+        mask = torch.zeros(1, seq_len, dtype=torch.bool)
+        mask[:, left : left + content_len] = True
+        return seq, mask
+
+    def test_model_declares_it_consumes_content_mask(self, minimal_kwargs):
+        assert DilatedCNN(**minimal_kwargs).consumes_content_mask is True
+
+    def test_none_mask_is_backwards_compatible(self, minimal_kwargs):
+        """content_mask=None reproduces the pre-PR plain-mean GAP exactly."""
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+        seq = torch.randint(0, 4, (2, minimal_kwargs["seq_len"]))
+        with torch.no_grad():
+            torch.testing.assert_close(model(seq), model(seq, content_mask=None))
+
+    def test_all_content_mask_equals_unmasked(self, minimal_kwargs):
+        """Full-window inputs (all-True mask) are unchanged: masked mean == plain mean."""
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+        seq = torch.randint(0, 4, (2, minimal_kwargs["seq_len"]))
+        full_mask = torch.ones(2, minimal_kwargs["seq_len"], dtype=torch.bool)
+        with torch.no_grad():
+            torch.testing.assert_close(model(seq), model(seq, content_mask=full_mask))
+
+    def test_padded_gap_de_diluted_and_matches_manual(self, minimal_kwargs):
+        """Core fix: for an N-padded input the masked GAP differs from the diluted one
+        and matches a manual mean over the content-aligned feature positions only."""
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+        seq, content_mask = self._n_padded_seq(minimal_kwargs["seq_len"], content_len=64)
+
+        # Capture the pre-GAP features from the unmasked pass (features are identical
+        # with or without a mask; only the pooling reduction changes). The hook must
+        # return None so it does not replace the pool's output.
+        captured: dict[str, torch.Tensor] = {}
+
+        def _capture_gap_input(_module, inputs, _output):
+            captured["feat"] = inputs[0]
+
+        handle = model.gap.register_forward_hook(_capture_gap_input)
+        with torch.no_grad():
+            unmasked = model(seq)
+        handle.remove()
+        with torch.no_grad():
+            masked = model(seq, content_mask=content_mask)
+
+        assert not torch.allclose(masked, unmasked), "Masked GAP should de-dilute a padded input"
+
+        # No first_pool in minimal_kwargs → features are a symmetric centre crop of the
+        # input, so the aligned mask is the centre crop of the bp content mask.
+        feat = captured["feat"]  # (1, C, Lf)
+        lf = feat.size(2)
+        crop = (minimal_kwargs["seq_len"] - lf) // 2
+        aligned = content_mask[:, crop : crop + lf].unsqueeze(1)
+        pooled = masked_mean(feat, aligned, dim=2)
+        expected = model.output_linear(pooled)
+        if model.output_activation is not None:
+            expected = model.output_activation(expected)
+        expected = expected.unsqueeze(1)
+        torch.testing.assert_close(masked, expected)
+
+    def test_forward_onehot_masked_matches_forward_masked(self, minimal_kwargs):
+        """The mask threads identically through the integer and one-hot paths."""
+        from regrex.utils.sequence_encoding import indices_to_onehot
+
+        model = DilatedCNN(**minimal_kwargs)
+        model.eval()
+        seq, content_mask = self._n_padded_seq(minimal_kwargs["seq_len"], content_len=64)
+        x_onehot = indices_to_onehot(seq)  # (B, L, 4); N padding → all-zero rows
+        with torch.no_grad():
+            y_int = model.forward(seq, content_mask=content_mask)
+            y_oh = model.forward_onehot(x_onehot, content_mask=content_mask)
+        torch.testing.assert_close(y_int, y_oh, atol=1e-5, rtol=1e-5)

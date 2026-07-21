@@ -245,10 +245,15 @@ def process_single_batch(
             PADDING_INDEX,
         )
         seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)  # replace invalid indices with padding
-    _resolve_and_check_content_mask(batch, seq)
+    content_mask = _resolve_and_check_content_mask(batch, seq)
     target = batch["target"].to(device, non_blocking=True)  # B, bins, C
 
-    output = model(seq)  # B, bins, C
+    # Pass the content mask only to models that consume it (length-pooling models
+    # exclude fill from the GAP); others keep the unchanged single-arg call.
+    if getattr(model, "consumes_content_mask", False):
+        output = model(seq, content_mask=content_mask)  # B, bins, C
+    else:
+        output = model(seq)  # B, bins, C
 
     # Debug logging
     logger.debug("Output shape after model forward: %s", output.shape)
@@ -323,10 +328,14 @@ def process_multi_batch(
                 PADDING_INDEX,
             )
             seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)  # Replace invalid indices with padding
-        _resolve_and_check_content_mask(batch, seq)
+        content_mask = _resolve_and_check_content_mask(batch, seq)
         target = batch["target"].to(device, non_blocking=True)
 
-        output = model(seq)[species]
+        # Pass the content mask only to models that consume it (see process_single_batch).
+        if getattr(model, "consumes_content_mask", False):
+            output = model(seq, content_mask=content_mask)[species]
+        else:
+            output = model(seq)[species]
 
         # Center crop target if needed FIRST
         if output.size(1) < target.size(1):
@@ -425,6 +434,8 @@ def process_finetune_batch(
             PADDING_INDEX,
         )
         seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)
+    # Validate the content mask end-to-end. Finetune models (HeadAdapterWrapper over
+    # Enformer/Borzoi) are binned, not GAP models, so they do not consume it.
     _resolve_and_check_content_mask(batch, seq)
 
     target = batch["target"].to(device, non_blocking=True)  # [B, bins, C]
