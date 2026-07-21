@@ -25,6 +25,7 @@ from regrex.interpretation.utils import (
 )
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import NUM_BASES
 
 logger = setup_logger(__name__)
 
@@ -69,9 +70,8 @@ def saliency_map(
     target_indices = _normalise_target_idx(target_idx, model, species)
     n_total = len(x)
     L = model.input_length
-    D = 4
     C = len(target_indices)
-    scores = torch.zeros(n_total, C, L, D)  # CPU
+    scores = torch.zeros(n_total, C, L, NUM_BASES)  # CPU
 
     x.assert_compatible_with(model)
 
@@ -147,10 +147,9 @@ def integrated_gradients(
     target_indices = _normalise_target_idx(target_idx, model, species)
     n_total = len(x)
     L = model.input_length
-    D = 4
     C = len(target_indices)
     device = next(model.parameters()).device
-    scores = torch.zeros(n_total, C, L, D)  # CPU
+    scores = torch.zeros(n_total, C, L, NUM_BASES)  # CPU
     steps = torch.linspace(0.0, 1.0, num_steps + 1, device=device)  # include both endpoints
 
     x.assert_compatible_with(model)
@@ -165,13 +164,13 @@ def integrated_gradients(
             # shuffle pattern, which under-samples the baseline distribution).
             seq_seed = seed + start if seed is not None else None
             baselines = make_baselines(seq, baseline_type, num_baselines, seq_seed)
-            # baselines: (1, S, L, 4)
-            S = baselines.shape[1]
+            # baselines: (1, n_baselines, L, 4)
+            n_baselines = baselines.shape[1]
 
             for ci, tidx in enumerate(target_indices):
                 grads_per_baseline = []
 
-                for s in range(S):
+                for s in range(n_baselines):
                     baseline = baselines[0, s : s + 1]  # (1, L, 4)
                     delta = seq - baseline  # (1, L, 4)
                     # Interpolated samples: (num_steps+1, L, 4)
@@ -231,9 +230,8 @@ def in_silico_mutagenesis(
     target_indices = _normalise_target_idx(target_idx, model, species)
     n_total = len(x)
     L = model.input_length
-    D = 4
     C = len(target_indices)
-    scores = torch.zeros(n_total, C, L, D)  # CPU
+    scores = torch.zeros(n_total, C, L, NUM_BASES)  # CPU
 
     x.assert_compatible_with(model)
 
@@ -263,7 +261,7 @@ def in_silico_mutagenesis(
             is_concrete_cpu = is_concrete.tolist()
             for pos in range(L):
                 wt_b = wt_bases_cpu[pos] if is_concrete_cpu[pos] else -1
-                for base in range(D):
+                for base in range(NUM_BASES):
                     if base == wt_b:
                         continue
                     mut_pos.append(pos)
@@ -271,7 +269,7 @@ def in_silico_mutagenesis(
             n_mut = len(mut_pos)
 
             # Per-sequence accumulator on CPU; identity positions left at 0.
-            seq_scores = {tidx: torch.zeros(L, D) for tidx in target_indices}
+            seq_scores = {tidx: torch.zeros(L, NUM_BASES) for tidx in target_indices}
 
             # Stream mutants in chunks of *batch_size* rather than
             # materialising the full ``(L*4, L, 4)`` tensor (which is

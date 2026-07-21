@@ -252,9 +252,9 @@ def compute_specificity(
     target_arr = cast(zarr.Array, grp["target"])  # (N, output_bins, C)
     ids = cast(np.ndarray, cast(zarr.Array, grp["id"])[:])
 
-    n, t, f = target_arr.shape
+    n, n_bins, n_tracks = target_arr.shape
     logger.info(
-        f"[{species}] target shape=(N={n}, T={t}, F={f}); aggregator={aggregator}; streaming in chunks of {chunk_size}"
+        f"[{species}] target shape=(N={n}, output_bins={n_bins}, C={n_tracks}); aggregator={aggregator}; streaming in chunks of {chunk_size}"
     )
 
     # Only the (N,) scores are retained; the (N, output_bins, C) target is never fully loaded.
