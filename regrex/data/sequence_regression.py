@@ -53,7 +53,6 @@ class SequenceRegressionDataset(Dataset):
         self._seqs = data.integer_encoded
         self._targets = data.regression_targets()
         self._content_masks = data.content_mask
-        self._content_masks = data.content_mask
 
     @property
     def celltype_names(self) -> list[str]:

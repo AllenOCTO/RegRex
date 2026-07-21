@@ -140,3 +140,10 @@ def test_non_numeric_target_raises(tmp_path):
     dm = _make_dm(tmp_path, rows, split_column="split")
     with pytest.raises(ValueError, match="numeric"):
         dm.setup()
+
+
+def test_non_finite_target_raises(tmp_path):
+    rows = [{"seq": SEQ, "y": 1.0, "split": "train"}, {"seq": SEQ, "y": "nan", "split": "train"}]
+    dm = _make_dm(tmp_path, rows, split_column="split")
+    with pytest.raises(ValueError, match="non-finite"):
+        dm.setup()
