@@ -49,7 +49,7 @@ __all__ = [
 
 
 # ---------------------------------------------------------------------------
-# Aggregation across the bin (T) axis
+# Aggregation across the bin (output_bins) axis
 # ---------------------------------------------------------------------------
 
 
@@ -57,25 +57,25 @@ def aggregate_target(
     target: np.ndarray,
     aggregator: Literal["mean_all", "max"],
 ) -> np.ndarray:
-    """Collapse a target array of shape ``(N, T, F)`` to ``(N, F)``.
+    """Collapse a target array of shape ``(N, output_bins, C)`` to ``(N, C)``.
 
-    Used before computing per-region specificity scores. When ``T == 1`` this
+    Used before computing per-region specificity scores. When ``output_bins == 1`` this
     is a trivial squeeze regardless of the ``aggregator`` value.
 
     Args:
-        target: Target array of shape ``(N, T, F)``.
-        aggregator: Reduction to apply across the ``T`` axis:
+        target: Target array of shape ``(N, output_bins, C)``.
+        aggregator: Reduction to apply across the ``output_bins`` axis:
             - ``"mean_all"``: average over all bins.
             - ``"max"``: max across bins.
 
     Returns:
-        Array of shape ``(N, F)``.
+        Array of shape ``(N, C)``.
 
     Raises:
         ValueError: If ``target`` is not 3D or the aggregator is unknown.
     """
     if target.ndim != 3:
-        msg = f"aggregate_target expects (N, T, F); got shape {target.shape}"
+        msg = f"aggregate_target expects (N, output_bins, C); got shape {target.shape}"
         logger.error(msg)
         raise ValueError(msg)
 
@@ -115,13 +115,13 @@ def compute_gini(matrix: np.ndarray) -> np.ndarray:
     """Per-row Gini across cell types.
 
     Args:
-        matrix: ``(N, F)`` per-region-per-celltype values (nonnegative expected).
+        matrix: ``(N, C)`` per-region-per-celltype values (nonnegative expected).
 
     Returns:
         ``(N,)`` array of per-region Gini scores.
     """
     if matrix.ndim != 2:
-        msg = f"compute_gini expects (N, F); got shape {matrix.shape}"
+        msg = f"compute_gini expects (N, C); got shape {matrix.shape}"
         logger.error(msg)
         raise ValueError(msg)
     return np.array([_gini_1d(row) for row in matrix], dtype=np.float32)
@@ -131,13 +131,13 @@ def compute_proportion(matrix: np.ndarray) -> np.ndarray:
     """Per-row proportion = max / sum across cell types.
 
     Args:
-        matrix: ``(N, F)`` per-region-per-celltype values (nonnegative expected).
+        matrix: ``(N, C)`` per-region-per-celltype values (nonnegative expected).
 
     Returns:
         ``(N,)`` proportion scores in ``[0, 1]``. Zero-sum rows map to 0.
     """
     if matrix.ndim != 2:
-        msg = f"compute_proportion expects (N, F); got shape {matrix.shape}"
+        msg = f"compute_proportion expects (N, C); got shape {matrix.shape}"
         logger.error(msg)
         raise ValueError(msg)
     row_sum = matrix.sum(axis=1)
@@ -185,7 +185,7 @@ def apply_std_rule(scores: np.ndarray, std_threshold: float) -> tuple[np.ndarray
 
 
 def _score_matrix(matrix: np.ndarray, method: Literal["gini", "proportion"]) -> np.ndarray:
-    """Dispatch a per-region score over an ``(N, F)`` matrix."""
+    """Dispatch a per-region score over an ``(N, C)`` matrix."""
     if method == "gini":
         return compute_gini(matrix)
     if method == "proportion":
@@ -211,8 +211,8 @@ def compute_specificity(
     exact parameters used (for provenance).
 
     The target array is streamed over the region (``N``) axis in ``chunk_size``
-    blocks: only the aggregated ``(N, F)`` slice per chunk and the final
-    ``(N,)`` scores are held in memory, never the full ``(N, T, F)`` array. This
+    blocks: only the aggregated ``(N, C)`` slice per chunk and the final
+    ``(N,)`` scores are held in memory, never the full ``(N, output_bins, C)`` array. This
     keeps peak-height zarrs with millions of regions within RAM.
 
     Args:
@@ -222,7 +222,7 @@ def compute_specificity(
         rule: Rule to derive ``is_specific`` from the score. Only ``"std"``
             (``mean + std_threshold * std``) is shipped in v1.
         std_threshold: Threshold in standard deviations above the mean.
-        aggregator: Reduction across the ``T`` axis when ``T > 1``.
+        aggregator: Reduction across the ``output_bins`` axis when ``output_bins > 1``.
         chunk_size: Number of regions read per streaming block.
 
     Returns:
@@ -249,7 +249,7 @@ def compute_specificity(
         logger.error(msg)
         raise ValueError(msg)
 
-    target_arr = cast(zarr.Array, grp["target"])  # (N, T, F)
+    target_arr = cast(zarr.Array, grp["target"])  # (N, output_bins, C)
     ids = cast(np.ndarray, cast(zarr.Array, grp["id"])[:])
 
     n, t, f = target_arr.shape
@@ -257,11 +257,11 @@ def compute_specificity(
         f"[{species}] target shape=(N={n}, T={t}, F={f}); aggregator={aggregator}; streaming in chunks of {chunk_size}"
     )
 
-    # Only the (N,) scores are retained; the (N, T, F) target is never fully loaded.
+    # Only the (N,) scores are retained; the (N, output_bins, C) target is never fully loaded.
     scores = np.empty(n, dtype=np.float32)
     for start in range(0, n, chunk_size):
         end = min(start + chunk_size, n)
-        chunk = cast(np.ndarray, target_arr[start:end])  # (b, T, F)
+        chunk = cast(np.ndarray, target_arr[start:end])  # (b, output_bins, C)
         matrix = aggregate_target(chunk, aggregator=aggregator)
         # Zero out negatives so score functions behave (targets are expected
         # nonnegative but bigwig binning can, in rare cases, produce small negatives).

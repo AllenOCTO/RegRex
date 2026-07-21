@@ -506,14 +506,14 @@ def extract_sequence_signal(
     padding regions.
 
     Args:
-        model_output: Model predictions [B, output_bins, tracks] or [B, output_bins]
+        model_output: Model predictions [B, output_bins, C] or [B, output_bins]
         metadata: Metadata dict from GenomicRegionProvider.get_sequence() containing:
                  - 'left_pad': number of bases padded on left
                  - 'original_length': length of original region in bp
         bin_size: Size of each output bin in base pairs
 
     Returns:
-        Cropped output tensor [B, sequence_bins, tracks] or [B, sequence_bins]
+        Cropped output tensor [B, sequence_bins, C] or [B, sequence_bins]
         containing only predictions for the sequence region
 
     Examples:

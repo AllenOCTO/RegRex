@@ -104,8 +104,8 @@ class BorzoiWrapper(BaseModel):
                  - One-hot: ``[B, L, 4]`` (channels-last).
 
         Returns:
-            Single-species: ``[B, T, num_tracks]`` tensor.
-            Multi-species: ``dict[species, [B, T, num_tracks]]``.
+            Single-species: ``[B, output_bins, C]`` tensor.
+            Multi-species: ``dict[species, [B, output_bins, C]]``.
         """
         # Convert integer-encoded input to one-hot
         if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
@@ -137,13 +137,13 @@ class BorzoiWrapper(BaseModel):
         # shared trunk only once instead of once per species.
         if not self.is_single_head:
             all_outputs = self.model(x, return_all_heads=True)
-            # Borzoi returns {species: (B, tracks, T)}, transpose each to (B, T, tracks)
+            # Borzoi returns {species: (B, C, output_bins)}, transpose each to (B, output_bins, C)
             return {species: out.transpose(1, 2) for species, out in all_outputs.items()}
         else:
             # Single-species: use the single head name
             species = next(iter(self.output_heads.keys()))
             output = self.model(x, head=species)
-            # Transpose from (B, tracks, T) to (B, T, tracks)
+            # Transpose from (B, C, output_bins) to (B, output_bins, C)
             return output.transpose(1, 2)
 
     @property
@@ -231,8 +231,8 @@ class BorzoiWrapper(BaseModel):
         Returns:
             Tuple of (predictions, info_dict):
                 - predictions: Model output, either full or cropped to design region
-                    - If extract_design=True: [B, design_bins, tracks]
-                    - If extract_design=False: [B, output_bins, tracks]
+                    - If extract_design=True: [B, design_bins, C]
+                    - If extract_design=False: [B, output_bins, C]
                 - info_dict: Dictionary with extraction details
 
         Examples:
@@ -302,7 +302,7 @@ class BorzoiWrapper(BaseModel):
 
         Returns
         -------
-        Model predictions: ``(B, output_bins, num_tracks)``.
+        Model predictions: ``(B, output_bins, C)``.
         """
         # Convert from channels-last to channels-first
         if x.dim() == 3 and x.size(-1) == 4:
@@ -324,7 +324,7 @@ class BorzoiWrapper(BaseModel):
             species_name = next(iter(self.output_heads.keys()))
             out = self.model(x, head=species_name)
 
-        # Transpose from (B, tracks, T) to (B, T, tracks)
+        # Transpose from (B, C, output_bins) to (B, output_bins, C)
         return out.transpose(1, 2)
 
     @classmethod

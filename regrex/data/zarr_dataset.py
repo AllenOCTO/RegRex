@@ -768,8 +768,8 @@ def collate_multispecies_random(batch_list):
 
     Output: Bundled batch
         {
-            specie1: {seq: (B,L), target: (B,D,C), ...},
-            specie2: {seq: (B,L), target: (B,D,C), ...},
+            specie1: {seq: (B,L), target: (B,output_bins,C), ...},
+            specie2: {seq: (B,L), target: (B,output_bins,C), ...},
             ...
         }
     """

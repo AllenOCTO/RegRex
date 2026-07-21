@@ -58,7 +58,7 @@ class AlphaGenomeWrapper(BaseModel):
     - Outputs: per-modality predictions at 1 bp and/or 128 bp resolution.
 
     The wrapper exposes a **primary modality** and **primary resolution** so that
-    the existing training pipeline receives a plain ``(B, T, F)`` tensor.
+    the existing training pipeline receives a plain ``(B, output_bins, C)`` tensor.
     For multi-modality inference use the underlying ``self.model`` directly.
 
     Parameters
@@ -137,7 +137,7 @@ class AlphaGenomeWrapper(BaseModel):
                  - One-hot: ``[B, L, 4]`` (channels-last).
 
         Returns:
-            torch.Tensor: Predictions ``[B, output_bins, num_tracks]`` for
+            torch.Tensor: Predictions ``[B, output_bins, C]`` for
                 ``primary_modality`` at ``primary_resolution``.
         """
         if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
@@ -180,7 +180,7 @@ class AlphaGenomeWrapper(BaseModel):
 
         Returns
         -------
-        Predictions ``(B, output_bins, num_tracks)`` for ``primary_modality``
+        Predictions ``(B, output_bins, C)`` for ``primary_modality``
         at ``primary_resolution``.
         """
         org_idx = self._get_organism_tensor(x.size(0), x.device)
@@ -289,7 +289,7 @@ class AlphaGenomeWrapper(BaseModel):
 
         Returns:
             Tuple of ``(predictions, info_dict)``:
-                - predictions: ``[B, design_bins, tracks]`` or ``[B, output_bins, tracks]``.
+                - predictions: ``[B, design_bins, C]`` or ``[B, output_bins, C]``.
                 - info_dict: Dict with extraction details.
         """
         from regrex.utils.sequence_utils import compute_output_bin_mapping, extract_sequence_signal

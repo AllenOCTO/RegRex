@@ -70,7 +70,7 @@ class BaseModel(ABC, nn.Module):
 
     Output convention
     -----------------
-    Predictions of shape ``(B, output_bins, num_tracks)``.
+    Predictions of shape ``(B, output_bins, C)``.
     For scalar models (e.g., GAP pooling), ``output_bins=1``.
     """
 
@@ -86,7 +86,7 @@ class BaseModel(ABC, nn.Module):
 
         Returns
         -------
-        Predictions of shape ``(B, output_bins, num_tracks)``.
+        Predictions of shape ``(B, output_bins, C)``.
         """
         ...
 
@@ -113,7 +113,7 @@ class BaseModel(ABC, nn.Module):
 
         Returns
         -------
-        Model predictions: ``(B, output_bins, num_tracks)``.
+        Model predictions: ``(B, output_bins, C)``.
         """
         ...
 
@@ -330,7 +330,7 @@ class BaseModel(ABC, nn.Module):
         x_padded.requires_grad_(True)
 
         # Forward pass via the differentiable one-hot path
-        out = self.forward_onehot(x_padded, species=species)  # (B, output_bins, num_tracks)
+        out = self.forward_onehot(x_padded, species=species)  # (B, output_bins, C)
 
         # Validate that the actual output matches the declared output_bins.
         actual_output_bins = out.shape[1]

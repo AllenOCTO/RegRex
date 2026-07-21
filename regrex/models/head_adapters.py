@@ -171,7 +171,7 @@ class EnformerAdapter(BaseAdapter):
             x: Integer-encoded sequences [B, L]
 
         Returns:
-            Predictions [B, output_bins, num_tracks]
+            Predictions [B, output_bins, C]
         """
         # Convert integer encoding to one-hot
         x_onehot = self.indices_to_onehot(x)  # [B, L, 4]
@@ -188,7 +188,7 @@ class EnformerAdapter(BaseAdapter):
             species: Ignored for Enformer adapter (single-species)
 
         Returns:
-            Predictions [B, output_bins, num_tracks]
+            Predictions [B, output_bins, C]
         """
         return self.adapted_model(x, target=None)
 
@@ -200,7 +200,7 @@ class EnformerAdapter(BaseAdapter):
 
         Args:
             x: One-hot encoded sequences [B, L, 4]
-            target: Target values [B, output_bins, num_tracks]
+            target: Target values [B, output_bins, C]
 
         Returns:
             Scalar loss tensor
@@ -325,7 +325,7 @@ class BorzoiAdapter(BaseAdapter):
             x: Integer-encoded sequences [B, L]
 
         Returns:
-            Predictions [B, output_bins, num_tracks]
+            Predictions [B, output_bins, C]
         """
         # Call the adapted model (BorzoiWrapper)
         output = self.adapted_model(x)
@@ -350,7 +350,7 @@ class BorzoiAdapter(BaseAdapter):
             species: Ignored - uses the species set during initialization
 
         Returns:
-            Predictions [B, output_bins, num_tracks]
+            Predictions [B, output_bins, C]
         """
         # Use the species that was set during initialization
         return self.adapted_model.forward_onehot(x, species=self.species)
@@ -388,7 +388,7 @@ class AlphaGenomeAdapter(BaseAdapter):
 
     The adapter preserves the :class:`AlphaGenomeWrapper` interface, so
     :meth:`forward` and :meth:`forward_onehot` continue to accept integer-encoded
-    or one-hot sequences and return ``(B, output_bins, num_tracks)``.
+    or one-hot sequences and return ``(B, output_bins, C)``.
 
     Example:
         >>> from regrex.models.alphagenome import AlphaGenomeWrapper
@@ -472,7 +472,7 @@ class AlphaGenomeAdapter(BaseAdapter):
             x: Integer-encoded ``[B, L]`` or one-hot ``[B, L, 4]`` sequence.
 
         Returns:
-            Predictions ``[B, output_bins, num_tracks]``.
+            Predictions ``[B, output_bins, C]``.
         """
         return self.adapted_model.forward(x)
 
@@ -485,7 +485,7 @@ class AlphaGenomeAdapter(BaseAdapter):
             species: Unused; organism is fixed at wrapper construction time.
 
         Returns:
-            Predictions ``[B, output_bins, num_tracks]``.
+            Predictions ``[B, output_bins, C]``.
         """
         return self.adapted_model.forward_onehot(x, species=species)
 

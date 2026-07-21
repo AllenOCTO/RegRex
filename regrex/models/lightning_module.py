@@ -246,8 +246,8 @@ class BaseLightningModule(L.LightningModule):
             seq: Integer-encoded input sequence ``(B, L)``.
 
         Returns:
-            Model predictions. Single-species: ``(B, T, C)``.
-            Multi-species: ``dict[species, (B, T, C)]``.
+            Model predictions. Single-species: ``(B, output_bins, C)``.
+            Multi-species: ``dict[species, (B, output_bins, C)]``.
         """
         return self.model(seq)
 

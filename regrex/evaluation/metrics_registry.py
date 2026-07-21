@@ -385,13 +385,13 @@ def compute_numpy_metric(
 
 
 # ---------------------------------------------------------------------------
-# Validated-enhancer metrics — operate on (N, T) score matrix + target_mask
+# Validated-enhancer metrics — operate on (N, C) score matrix + target_mask
 # ---------------------------------------------------------------------------
 
 
 def _validate_score_inputs(scores: torch.Tensor, target_mask: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     if scores.ndim != 2:
-        msg = f"Expected scores to have shape (N, T), got {tuple(scores.shape)}"
+        msg = f"Expected scores to have shape (N, C), got {tuple(scores.shape)}"
         logger.error(msg)
         raise ValueError(msg)
     if target_mask.shape != scores.shape:
@@ -414,7 +414,7 @@ def _best_target_scores(scores: torch.Tensor, target_mask: torch.Tensor) -> torc
 
 @dataclass
 class ValidatedEnhancerPerRow:
-    """Per-row quantities derived once from a ``(N, T)`` score matrix + target mask.
+    """Per-row quantities derived once from a ``(N, C)`` score matrix + target mask.
 
     Every validated-enhancer metric is an aggregate of these tensors, so they are
     computed in a single pass and shared by both the summary aggregation and the
@@ -444,8 +444,8 @@ def compute_validated_enhancer_per_row(
     targets get a specificity ratio of 1.0 (no off-target tracks to contrast).
 
     Args:
-        scores: ``(N, T)`` predicted score matrix.
-        target_mask: ``(N, T)`` bool mask, true where a column is a target track.
+        scores: ``(N, C)`` predicted score matrix.
+        target_mask: ``(N, C)`` bool mask, true where a column is a target track.
         topk: ``k`` for the top-k hit flag.
     """
     scores, target_mask = _validate_score_inputs(scores, target_mask)

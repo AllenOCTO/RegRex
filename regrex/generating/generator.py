@@ -1001,7 +1001,7 @@ class LedidiGenerator:
         """Convert batch of one-hot tensors to list of nucleotide strings.
 
         Args:
-            one_hot_tensor: [B, 4, length] tensor
+            one_hot_tensor: [B, 4, L] tensor
 
         Returns:
             List of nucleotide sequence strings
@@ -1278,8 +1278,8 @@ class LedidiGenerator:
         """Analyze which positions changed during optimization."""
 
         # Convert to nucleotide indices
-        orig_indices = original_seq.argmax(dim=1).cpu().numpy()[0]  # [length]
-        designed_indices = designed_seq.argmax(dim=1).cpu().numpy()[0]  # [length]
+        orig_indices = original_seq.argmax(dim=1).cpu().numpy()[0]  # [L]
+        designed_indices = designed_seq.argmax(dim=1).cpu().numpy()[0]  # [L]
 
         # Find changed positions
         changed_mask = orig_indices != designed_indices

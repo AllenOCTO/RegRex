@@ -137,8 +137,8 @@ class EnformerWrapper(BaseModel):
                  - One-hot: ``[B, L, 4]`` (channels-last).
 
         Returns:
-            torch.Tensor | dict[str, torch.Tensor]: Single-species: ``[B, T, F]`` tensor.
-                Multi-species: ``dict[species, [B, T, F]]``.
+            torch.Tensor | dict[str, torch.Tensor]: Single-species: ``[B, output_bins, C]`` tensor.
+                Multi-species: ``dict[species, [B, output_bins, C]]``.
         """
         # Convert integer-encoded input to one-hot
         if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
@@ -260,8 +260,8 @@ class EnformerWrapper(BaseModel):
         Returns:
             Tuple of (predictions, info_dict):
                 - predictions: Model output, either full or cropped to design region
-                    - If extract_design=True: [B, design_bins, tracks]
-                    - If extract_design=False: [B, output_bins, tracks]
+                    - If extract_design=True: [B, design_bins, C]
+                    - If extract_design=False: [B, output_bins, C]
                 - info_dict: Dictionary with extraction details
 
         Examples:
@@ -331,7 +331,7 @@ class EnformerWrapper(BaseModel):
 
         Returns
         -------
-        Model predictions: ``(B, output_bins, num_tracks)``.
+        Model predictions: ``(B, output_bins, C)``.
         """
         # Validate species before running the forward pass
         if not self.is_single_head:
