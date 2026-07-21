@@ -200,6 +200,17 @@ class SequenceTableDataModule(L.LightningDataModule):
             train_idx = np.where(col.values == train_label)[0]
             val_idx = np.where(col.values == val_label)[0]
             test_idx = np.where(col.values == test_label)[0]
+            # Rows whose split value matches none of the expected labels are dropped from
+            # every split. Warn loudly so a typo'd/blank value isn't silently lost.
+            matched = len(train_idx) + len(val_idx) + len(test_idx)
+            if matched < len(df):
+                unknown = sorted(set(col.unique()) - {train_label, val_label, test_label})
+                logger.warning(
+                    "%d row(s) had an unrecognized %r value and were dropped from all splits. Unknown values: %s",
+                    len(df) - matched,
+                    self.split_column,
+                    unknown,
+                )
             return train_idx, val_idx, (test_idx if len(test_idx) else None)
 
         if not 0 <= self.fold < self.n_splits:
@@ -221,7 +232,7 @@ class SequenceTableDataModule(L.LightningDataModule):
         self._prepare(df)
         train_idx, val_idx, test_idx = self._split_indices(df)
 
-        def subset(idx: np.ndarray) -> Dataset | None:
+        def subset(idx: np.ndarray | None) -> Dataset | None:
             if idx is None or len(idx) == 0:
                 return None
             return self._build_dataset(df.iloc[idx].reset_index(drop=True))
@@ -229,6 +240,15 @@ class SequenceTableDataModule(L.LightningDataModule):
         self.train_dataset = subset(train_idx)
         self.val_dataset = subset(val_idx)
         self.test_dataset = subset(test_idx)
+
+        if self.train_dataset is None:
+            split_src = f"split column {self.split_column!r}" if self.split_column else f"fold {self.fold}"
+            msg = (
+                f"Training split is empty after {split_src}; nothing to train on. "
+                "Check the split assignment (e.g. a missing 'train' label) or the table contents."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
 
         if self.val_dataset is None:
             logger.info("Validation split is empty; skipping validation.")
