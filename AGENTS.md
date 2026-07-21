@@ -74,11 +74,8 @@ tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 
 ### Sequence encoding
 
+* `regrex.utils.sequence_encoding` is the single source of truth for encoding constants (nucleotide/N/padding indices, one-hot mappings) and conversions. Import from it; never hardcode these values or reimplement one-hot — `indices_to_onehot()` is the canonical conversion.
 * Sequences are integer-encoded tensors of shape `(B, L)` with dtype int32/int64.
-* Encoding: A=0, C=1, G=2, T=3, N=4, padding=-1.
-* One-hot encoding is applied on the fly via `indices_to_onehot()`.
-* One-hot N = `[0, 0, 0, 0]`, one-hot padding = `[0.25, 0.25, 0.25, 0.25]`.
-* Always import constants from `regrex.utils.sequence_encoding` — never hardcode these values.
 
 ### Tensor shape notation
 
