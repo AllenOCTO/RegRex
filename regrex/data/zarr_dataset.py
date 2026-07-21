@@ -192,6 +192,16 @@ class SingleSpecieDataset(Dataset):
                 zarr datasets with different window sizes share the same parent
                 directory (e.g. Enformer 196 kbp and Borzoi 524 kbp datasets).
 
+                Each ``{split}_chroms`` accepts these forms:
+                - an explicit list -> exactly those chromosomes;
+                - ``[]`` -> no windows for that split (any split);
+                - ``"auto"`` -> **train only**: every chromosome in the data not
+                  listed in ``val_chroms``/``test_chroms``. Using ``"auto"`` for
+                  ``val_chroms``/``test_chroms`` is an error.
+                Only explicit lists on ``val_chroms``/``test_chroms`` reserve
+                chromosomes away from an ``"auto"`` train split. A missing key is
+                still an error.
+
         Returns:
             List of indices for windows on specified chromosomes
         """
@@ -222,8 +232,40 @@ class SingleSpecieDataset(Dataset):
             logger.error(msg)
             raise ValueError(msg)
 
-        # An explicit empty list means "no windows for this split" (e.g. train on all data,
-        # skip validation/test). This is distinct from a missing key, which is still an error.
+        # 'auto' is train-only: it means "every chromosome in the data not
+        # reserved for val/test". Using it on val/test is an error. An explicit
+        # [] always means "no windows" for any split (handled below).
+        if chr_list == "auto":
+            if self.split != "train":
+                msg = (
+                    f"[{self.species}] 'auto' is only valid for train_chroms, not '{chr_key}'. "
+                    f"Use an explicit list, or [] for no windows."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+
+            # Only explicit lists reserve chromosomes; 'auto'/[]/missing on
+            # val/test reserve nothing.
+            def _reserved(value: object) -> set:
+                return set(value) if isinstance(value, list) else set()
+
+            reserved = _reserved(split_config.get("val_chroms")) | _reserved(split_config.get("test_chroms"))
+            chr_list = sorted(set(coords["chrom"].unique()) - reserved)
+            if len(chr_list) == 0:
+                msg = (
+                    f"[{self.species}] train_chroms is 'auto' but val_chroms/test_chroms "
+                    f"cover every chromosome in the data; no chromosomes left for train."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            logger.info(
+                f"[{self.species}] train: 'auto' train_chroms, using all chromosomes not in "
+                f"val/test ({len(chr_list)}): {chr_list}"
+            )
+
+        # An explicit empty list means "no windows for this split" (any split;
+        # e.g. skip validation/test). This is distinct from a missing key, which
+        # is still an error.
         if len(chr_list) == 0:
             logger.info(f"[{self.species}] {self.split}: empty chromosome list, no windows assigned")
             return []
