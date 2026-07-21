@@ -13,6 +13,7 @@ import zarr
 from torch.utils.data import Dataset, Sampler
 
 from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
+from regrex.data.specificity import load_specificity_mask
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -112,6 +113,9 @@ class SingleSpecieDataset(Dataset):
         # Open zarr
         self.zarr_group = zarr.open(str(self.zarr_root), mode="r")
         self.specie_group = self.zarr_group[species]
+
+        # Optional per-region specificity filter (applied on top of the base split).
+        self._apply_specificity_filter(split_config)
 
         # Get arrays
         self.sequences = self.specie_group["seq"]
@@ -337,6 +341,78 @@ class SingleSpecieDataset(Dataset):
 
         logger.debug(f"[{self.species}] {self.split}: {len(indices)} windows (orthology-aware)")
         return indices
+
+    def _apply_specificity_filter(self, split_config: dict) -> None:
+        """Optionally restrict ``self.indices`` to specific peaks.
+
+        Reads ``split_config["specificity_filter"]`` and, when enabled and the
+        current split is listed in ``apply_to``, loads the sidecar parquet and
+        intersects the base split indices with rows where ``is_specific`` is
+        ``True``.
+
+        Split-config schema::
+
+            specificity_filter:
+              enabled: bool              # default false; no-op when false
+              table_path: str | null     # default: <zarr_root>.parent/tables/<species>_specificity.parquet
+              apply_to: [train, val, test]   # default: all three
+
+        Sidecar id alignment is sample-verified against ``<species>/id`` to
+        catch stale/rebuilt zarrs.
+        """
+        filt_cfg = split_config.get("specificity_filter") or {}
+        if not filt_cfg.get("enabled", False):
+            return
+
+        apply_to = filt_cfg.get("apply_to", ["train", "val", "test"])
+        if self.split not in apply_to:
+            logger.debug(
+                f"[{self.species}][{self.split}] specificity_filter enabled but split not in "
+                f"apply_to={apply_to}; skipping filter."
+            )
+            return
+
+        if "id" not in self.specie_group:
+            msg = (
+                f"[{self.species}] specificity_filter requires an 'id' array in the zarr "
+                f"(built by zarr_build). Rebuild the zarr or disable the filter."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        table_path = self._resolve_specificity_table_path(split_config, filt_cfg)
+        mask = load_specificity_mask(
+            table_path=table_path,
+            zarr_id_array=self.specie_group["id"],
+            species=self.species,
+        )
+
+        before = len(self.indices)
+        self.indices = [i for i in self.indices if mask[i]]
+        after = len(self.indices)
+
+        if after == 0:
+            msg = (
+                f"[{self.species}][{self.split}] specificity_filter removed all {before} "
+                f"windows. Loosen the threshold or check that {table_path} matches this split."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        logger.info(
+            f"[{self.species}][{self.split}] specificity_filter: {after}/{before} windows kept "
+            f"({100.0 * after / max(1, before):.1f}%); sidecar={table_path}"
+        )
+
+    def _resolve_specificity_table_path(self, split_config: dict, filt_cfg: dict) -> Path:
+        """Resolve the specificity sidecar path, defaulting to the tables dir."""
+        table_path = filt_cfg.get("table_path")
+        if table_path is not None:
+            return Path(table_path)
+
+        tables_dir_override = split_config.get("tables_dir")
+        tables_dir = Path(tables_dir_override) if tables_dir_override is not None else self.zarr_root.parent / "tables"
+        return tables_dir / f"{self.species}_specificity.parquet"
 
     def _verify_index_correspondence(self, n_random_checks: int = 20, check_boundaries: bool = True):
         """
