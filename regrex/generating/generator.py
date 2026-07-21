@@ -9,7 +9,7 @@ import os
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import torch
@@ -19,6 +19,9 @@ from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
+
+if TYPE_CHECKING:
+    from regrex.utils.fill_strategies import FillConfig
 from regrex.utils.sequence_encoding import one_hot_to_seq_torch
 from regrex.utils.track_utils import (
     create_target_vector,
@@ -384,6 +387,21 @@ class LoggingWrapper(torch.nn.Module):
         return self.oracle(x)
 
 
+def _coerce_fill_config(raw: "Any") -> "FillConfig | None":
+    """Build a :class:`FillConfig` from a config value (mapping, FillConfig, or None)."""
+    from regrex.utils.fill_strategies import FillConfig
+
+    if raw is None or isinstance(raw, FillConfig):
+        return raw
+    if isinstance(raw, DictConfig):
+        raw = OmegaConf.to_container(raw, resolve=True)
+    if isinstance(raw, dict):
+        return FillConfig(**{str(k): v for k, v in raw.items()})
+    msg = f"`fill` must be a mapping or FillConfig, got {type(raw).__name__}."
+    logger.error(msg)
+    raise ValueError(msg)
+
+
 class DesignOracle(torch.nn.Module):
     """
     Model-agnostic oracle for Ledidi sequence optimization.
@@ -404,6 +422,7 @@ class DesignOracle(torch.nn.Module):
         reduce: str | None = "mean",
         padding_mode: str = "random",
         species: str = "human",
+        fill: "FillConfig | None" = None,
     ):
         super().__init__()
         self.model = model
@@ -411,6 +430,7 @@ class DesignOracle(torch.nn.Module):
         self.reduce = reduce
         self.padding_mode = padding_mode
         self.species = species
+        self.fill = fill
 
         # Freeze model parameters
         self.model.eval()
@@ -423,7 +443,7 @@ class DesignOracle(torch.nn.Module):
         logger.info(f"  Model: {model.__class__.__name__}")
         logger.info(f"  Target tracks: {n_tracks}")
         logger.info(f"  Reduce mode: {reduce}")
-        logger.info(f"  Padding mode: {padding_mode}")
+        logger.info(f"  Fill: {fill if fill is not None else f'padding_mode={padding_mode}'}")
         logger.info(f"  Species: {species}")
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -436,13 +456,26 @@ class DesignOracle(torch.nn.Module):
         Returns:
             ``(B, n_tracks)`` if reduce is set, else ``(B, design_bins, n_tracks)``.
         """
-        return self.model.predict_on_design(
-            x,
-            padding_mode=self.padding_mode,
-            reduce=self.reduce,
-            target_tracks=self.target_tracks,
-            species=self.species,
-        )
+        # Preserve the legacy call signature when no fill config is set, so
+        # implementations that predate the `fill` parameter keep working.
+        # `return_content_mask` is left False here, so the result is a Tensor.
+        if self.fill is not None:
+            out = self.model.predict_on_design(
+                x,
+                reduce=self.reduce,
+                target_tracks=self.target_tracks,
+                species=self.species,
+                fill=self.fill,
+            )
+        else:
+            out = self.model.predict_on_design(
+                x,
+                padding_mode=self.padding_mode,
+                reduce=self.reduce,
+                target_tracks=self.target_tracks,
+                species=self.species,
+            )
+        return cast(torch.Tensor, out)
 
 
 class MultiModelDesignOracle(torch.nn.Module):
@@ -789,6 +822,7 @@ class LedidiGenerator:
                     reduce=config_i.get("reduce", "mean"),
                     padding_mode=config_i.get("padding_mode", "random"),
                     species=config_i.get("species", "human"),
+                    fill=_coerce_fill_config(config_i.get("fill")),
                 )
             )
             all_y_bars.append(y_bar_i)
@@ -914,6 +948,7 @@ class LedidiGenerator:
                     reduce=configs[0].get("reduce", "mean"),
                     padding_mode=configs[0].get("padding_mode", "random"),
                     species=configs[0].get("species", "human"),
+                    fill=_coerce_fill_config(configs[0].get("fill")),
                 )
                 with torch.no_grad():
                     all_predictions_original = oracle_all(X).to(device)

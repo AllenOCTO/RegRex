@@ -2441,3 +2441,42 @@ class TestBatchedInference:
         assert chunk_sizes[0] == 1  # y_orig: single input sequence
         for size in chunk_sizes[1:]:
             assert size <= batch_size
+
+
+class TestDesignOracleFill:
+    """DesignOracle forwards a fill config; _coerce_fill_config normalises inputs."""
+
+    class _RecordingModel:
+        def __init__(self):
+            self.received_fill = "unset"
+
+        def predict_on_design(self, x, reduce="mean", target_tracks=None, species=None, fill=None):
+            self.received_fill = fill
+            return torch.zeros(x.shape[0], 1)
+
+        def eval(self):
+            return self
+
+        def parameters(self):
+            return []
+
+    def test_forward_passes_fill(self):
+        from regrex.generating.generator import DesignOracle
+        from regrex.utils.fill_strategies import FillConfig
+
+        model = self._RecordingModel()
+        cfg = FillConfig(strategy="dinucleotide_shuffle", seed=1)
+        oracle = DesignOracle(model=model, target_tracks=[0], fill=cfg)
+        oracle(torch.zeros(1, 4, 128))
+        assert model.received_fill is cfg
+
+    def test_coerce_fill_config_from_dict(self):
+        from regrex.generating.generator import _coerce_fill_config
+        from regrex.utils.fill_strategies import FillConfig
+
+        assert _coerce_fill_config(None) is None
+        built = _coerce_fill_config({"strategy": "N", "placement": "left"})
+        assert isinstance(built, FillConfig)
+        assert built.strategy == "N" and built.placement == "left"
+        existing = FillConfig(strategy="random")
+        assert _coerce_fill_config(existing) is existing
