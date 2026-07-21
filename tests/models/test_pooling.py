@@ -62,3 +62,12 @@ def test_out_of_range_dim_raises_value_error():
     mask = torch.ones(2, 3, dtype=torch.bool)
     with pytest.raises(ValueError, match="dim 2 out of range"):
         masked_mean(x, mask, dim=2)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="mixed-device test needs CUDA")
+def test_mask_moved_to_x_device():
+    """A mask on a different device than x is moved onto x's device rather than erroring."""
+    x = torch.randn(2, 4, device="cuda")
+    mask = torch.ones(2, 4, dtype=torch.bool)  # on CPU
+    result = masked_mean(x, mask, dim=1)
+    assert result.is_cuda

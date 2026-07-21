@@ -383,7 +383,15 @@ class DilatedCNN(BaseModel):
                 msg = f"Expected content_mask (B={x.size(0)}, L={x.size(2)}), got {tuple(content_mask.shape)}"
                 logger.error(msg)
                 raise ValueError(msg)
-            mask = content_mask.unsqueeze(1).to(x.dtype)  # (B, 1, L)
+            # Reusing first_pool on the mask (below) only downsamples correctly if the
+            # pool is parameter-free (MaxPool/AvgPool); a parameterized pool would apply
+            # learned weights to a 0/1 mask and silently corrupt it.
+            if self.first_pool is not None and any(p.numel() for p in self.first_pool.parameters()):
+                msg = "content_mask requires a parameter-free first_pool; got a parameterized pool"
+                logger.error(msg)
+                raise ValueError(msg)
+            # Match x's device and dtype: the mask may arrive on CPU while x is on GPU.
+            mask = content_mask.unsqueeze(1).to(device=x.device, dtype=x.dtype)  # (B, 1, L)
 
         # First conv block
         x = self.first_conv(x)
@@ -394,8 +402,8 @@ class DilatedCNN(BaseModel):
         if self.first_pool is not None:
             x = self.first_pool(x)
             if mask is not None:
-                # Reuse the same (parameter-free) pool so the mask downsamples to the
-                # identical spatial length as the features.
+                # Reuse the same pool (guaranteed parameter-free above) so the mask
+                # downsamples to the identical spatial length as the features.
                 mask = self.first_pool(mask)
         if self.first_dropout is not None:
             x = self.first_dropout(x)

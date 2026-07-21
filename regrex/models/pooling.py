@@ -23,8 +23,8 @@ def masked_mean(x: torch.Tensor, mask: torch.Tensor, dim: int, keepdim: bool = F
     Shape contract: ``mask`` must broadcast to ``x``'s shape. A per-position content mask
     of shape ``(B, L)`` reducing features ``(B, C, L)`` over ``dim=-1`` must first be
     unsqueezed to ``(B, 1, L)`` by the caller so it broadcasts across channels. ``mask`` is
-    cast to ``x.dtype`` for the multiply, so a boolean content mask (``True`` = keep) works
-    directly.
+    moved to ``x``'s device and cast to ``x.dtype`` for the multiply, so a boolean content
+    mask (``True`` = keep), including one on a different device, works directly.
 
     Empty-mask behaviour: if every position selected by ``dim`` is masked out, the
     denominator is clamped to 1 and the slice returns ``0`` rather than ``NaN``. A real
@@ -43,7 +43,7 @@ def masked_mean(x: torch.Tensor, mask: torch.Tensor, dim: int, keepdim: bool = F
         msg = f"dim {dim} out of range for tensor of rank {x.dim()}"
         logger.error(msg)
         raise ValueError(msg)
-    mask = mask.to(x.dtype)
+    mask = mask.to(device=x.device, dtype=x.dtype)
     numerator = (x * mask).sum(dim=dim, keepdim=keepdim)
     denominator = mask.sum(dim=dim, keepdim=keepdim).clamp(min=1)
     return numerator / denominator
