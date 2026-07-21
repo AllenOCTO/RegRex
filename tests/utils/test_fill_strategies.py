@@ -126,6 +126,14 @@ class TestReproducibility:
         torch.testing.assert_close(a, b)
         assert not torch.equal(a, c)
 
+    def test_random_unseeded_varies(self):
+        # Without a seed, repeated random fills must differ (a fresh torch.Generator
+        # is otherwise deterministic, which would silently repeat "random" flanks).
+        design = _onehot_design(torch.randint(0, 4, (1, 256)))
+        a, _ = fill_design_to_length(design, 1024, 128, FillConfig(strategy="random", seed=None))
+        b, _ = fill_design_to_length(design, 1024, 128, FillConfig(strategy="random", seed=None))
+        assert not torch.equal(a, b)
+
     def test_dinuc_seed_reproducible(self):
         design = _onehot_design(torch.randint(0, 4, (1, 64)))
         a, _ = fill_design_to_length(design, 256, 1, FillConfig(strategy="dinucleotide_shuffle", seed=3))
@@ -194,6 +202,16 @@ class TestGenomicAndQuietLocus:
         with pytest.raises(ValueError, match="entries but the batch has"):
             fill_design_to_length(design, 1024, 128, cfg)
 
+    def test_genomic_reversed_interval_raises(self, synthetic_genome):
+        genome, _, _ = synthetic_genome
+        design = _onehot_design(torch.randint(0, 4, (1, 256)))
+        cfg = FillConfig(
+            strategy="genomic",
+            strategy_kwargs={"genome": genome, "chrom": "chr1", "start": 800, "end": 500},
+        )
+        with pytest.raises(ValueError, match="invalid interval"):
+            fill_design_to_length(design, 1024, 128, cfg)
+
     def test_genomic_requires_coords(self):
         design = _onehot_design(torch.randint(0, 4, (1, 256)))
         with pytest.raises(ValueError, match="requires strategy_kwargs"):
@@ -213,6 +231,27 @@ class TestGenomicAndQuietLocus:
         design = _onehot_design(torch.randint(0, 4, (1, 256)))
         cfg = FillConfig(strategy="quiet_locus", strategy_kwargs={"genome": genome, "chrom": "chr1", "start": 1900})
         with pytest.raises(ValueError, match="too short|supplies"):
+            fill_design_to_length(design, 1024, 128, cfg)
+
+    def test_quiet_locus_end_exact_length_succeeds(self, synthetic_genome):
+        genome, _, _ = synthetic_genome
+        design = _onehot_design(torch.randint(0, 4, (1, 256)))  # total fill = 768
+        cfg = FillConfig(
+            strategy="quiet_locus", strategy_kwargs={"genome": genome, "chrom": "chr1", "start": 0, "end": 768}
+        )
+        padded, _ = fill_design_to_length(design, 1024, 128, cfg)
+        assert padded.shape == (1, 1024, 4)
+
+    def test_quiet_locus_end_too_short_raises_even_without_seed(self, synthetic_genome):
+        # `end` bounds the region regardless of seeding: a region shorter than the fill raises.
+        genome, _, _ = synthetic_genome
+        design = _onehot_design(torch.randint(0, 4, (1, 256)))
+        cfg = FillConfig(
+            strategy="quiet_locus",
+            seed=None,
+            strategy_kwargs={"genome": genome, "chrom": "chr1", "start": 0, "end": 700},  # 700 < 768
+        )
+        with pytest.raises(ValueError, match="supplies"):
             fill_design_to_length(design, 1024, 128, cfg)
 
 

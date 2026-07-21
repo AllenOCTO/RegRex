@@ -209,9 +209,12 @@ def _as_per_item(value: Any, batch_size: int, name: str) -> list[Any]:
 def _fill_genomic(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
     """Extend each design with its own endogenous genomic flanks.
 
-    Genomic fill is per-sequence: every design has its own ``(chrom, start, end)`` locus
-    and is extended with the real up/downstream genome. Coordinates may be scalars
-    (broadcast across the batch) or per-item lists of length ``B``.
+    Genomic fill is per-sequence: every design has its own ``(chrom, start, end)`` locus.
+    The left flank is the genome immediately upstream of ``start`` and the right flank the
+    genome immediately downstream of ``end``; the design is placed between them. Passing
+    the design's own coordinates (``end - start == design_length``) reconstructs the real
+    contiguous locus. Coordinates may be scalars (broadcast across the batch) or per-item
+    lists of length ``B``.
     """
     kw = ctx.strategy_kwargs
     _require_kwargs(kw, ("genome", "chrom", "start", "end"), "genomic")
@@ -225,6 +228,12 @@ def _fill_genomic(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
     left_items, right_items = [], []
     for i in range(batch_size):
         start_i, end_i, clen_i = int(starts[i]), int(ends[i]), chrom_lengths[i]
+        # Left flank is fetched upstream of start, right flank downstream of end, so a
+        # negative or reversed interval yields nonsense slices — guard only that.
+        if start_i < 0 or end_i < start_i:
+            msg = f"genomic fill: invalid interval {chroms[i]}:{start_i}-{end_i} for item {i}."
+            logger.error(msg)
+            raise ValueError(msg)
         # Match legacy pad_sequence(genomic): 'N' when the design spans the whole
         # chromosome (so any flank is off-contig), otherwise '.' at contig ends.
         pad_char = "N" if (clen_i is not None and start_i == 0 and end_i == clen_i) else "."
@@ -251,9 +260,18 @@ def _fill_quiet_locus(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
 
     region_end = kw.get("end")
     offset = 0
-    if region_end is not None and ctx.seed is not None:
+    if region_end is not None:
+        # `end` is the declared region boundary: the fill must fit within [start, end),
+        # and any sampled offset must keep the block inside it.
         span = int(region_end) - start - total
-        if span > 0:
+        if span < 0:
+            msg = (
+                f"quiet_locus region {chrom}:{start}-{region_end} supplies "
+                f"{int(region_end) - start} bp but {total} bp of fill are required."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        if ctx.seed is not None and span > 0:
             offset = int(torch.randint(0, span + 1, (1,), generator=ctx.generator).item())
             logger.info(f"quiet_locus: sampled offset {offset} within region (seed={ctx.seed}).")
 
@@ -365,10 +383,14 @@ def fill_design_to_length(
         inner_right = inner_gap - inner_left
 
     # Reproducibility: seed a CPU generator; log the seed for stochastic strategies.
+    # A fresh torch.Generator() starts from a fixed state, so when no seed is given we
+    # reseed from entropy — otherwise "unseeded" draws would repeat identically across calls.
     seed = config.seed
     generator = torch.Generator()
     if seed is not None:
         generator.manual_seed(int(seed))
+    else:
+        generator.seed()
     if config.strategy in _STOCHASTIC_STRATEGIES:
         if seed is None:
             logger.warning(
