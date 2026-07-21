@@ -13,11 +13,11 @@ crop/pad/validate path. Two conventions keep it compatible with the existing tra
 pipeline unchanged:
 
 * Padding uses ``N`` (``pad_value=N_INDEX``, one-hot ``[0, 0, 0, 0]``) rather than
-  ``-1``. A GAP model has a single output bin spanning the whole input, and
-  :func:`regrex.training.batch_utils.create_bin_mask_from_sequence` drops any bin that
-  is majority ``-1`` padding — so ``-1`` padding would silently discard every short
-  sequence. ``N`` padding keeps every sample valid (at the cost of diluting the GAP for
-  short sequences — an interim behaviour until masked pooling lands).
+  ``-1``. Masked pooling has since landed: a GAP model excludes fill from its pool via
+  ``content_mask`` (so short sequences are no longer diluted) and the loss-side bin
+  mask keeps a single-bin sample on any content (so it is no longer dropped). The pad
+  value therefore no longer affects masking; ``N`` padding is retained only pending the
+  follow-up flip to the pad-token.
 * Targets are shaped ``(1, C)`` (one bin, C classes) so ``process_single_batch``'s
   crop/mask path is a no-op and ``select_valid_bins`` yields ``(B, C)`` logits and
   one-hot targets — exactly what ``CrossEntropyLoss`` (class-probability targets)

@@ -875,17 +875,18 @@ class TestBinMaskFromContentMask:
     """bin_mask_from_content_mask: geometry-aware bp→bin reduction over a content mask."""
 
     def test_multibin_exact_matches_legacy_formula(self):
-        """Multi-bin, exact division: identical to the pre-PR ``seq != -1`` reshape rule."""
+        """Multi-bin, exact division: identical to the pre-PR sentinel reshape rule."""
         from regrex.training.batch_utils import bin_mask_from_content_mask
+        from regrex.utils.sequence_encoding import PADDING_INDEX
 
         seq = torch.randint(0, 4, (2, 1024))
-        seq[:, 500:] = -1  # padding misaligned with 32bp bins
+        seq[:, 500:] = PADDING_INDEX  # padding misaligned with 32bp bins
         n_bins, n_channels, bin_width = 32, 3, 32
 
-        legacy = (seq != -1).float().view(2, n_bins, bin_width).mean(dim=2)
+        legacy = (seq != PADDING_INDEX).float().view(2, n_bins, bin_width).mean(dim=2)
         legacy = (legacy > 0.99).float().unsqueeze(-1).expand(2, n_bins, n_channels)
 
-        new = bin_mask_from_content_mask(seq != -1, n_bins, n_channels, bin_size=bin_width)
+        new = bin_mask_from_content_mask(seq != PADDING_INDEX, n_bins, n_channels, bin_size=bin_width)
         torch.testing.assert_close(new, legacy)
 
     def test_multibin_non_exact_matches_legacy_formula(self):
@@ -893,16 +894,17 @@ class TestBinMaskFromContentMask:
         import torch.nn.functional as F
 
         from regrex.training.batch_utils import bin_mask_from_content_mask
+        from regrex.utils.sequence_encoding import PADDING_INDEX
 
         seq = torch.randint(0, 4, (2, 4000))
-        seq[:, 3000:] = -1
+        seq[:, 3000:] = PADDING_INDEX
         n_bins, n_channels = 30, 4  # 4000 % 30 != 0 → adaptive pooling path
 
-        seq_mask = (seq != -1).float()
+        seq_mask = (seq != PADDING_INDEX).float()
         legacy = F.adaptive_avg_pool1d(seq_mask.unsqueeze(1), n_bins).squeeze(1)
         legacy = (legacy > 0.99).float().unsqueeze(-1).expand(2, n_bins, n_channels)
 
-        new = bin_mask_from_content_mask(seq != -1, n_bins, n_channels, bin_size=128)
+        new = bin_mask_from_content_mask(seq != PADDING_INDEX, n_bins, n_channels, bin_size=128)
         torch.testing.assert_close(new, legacy)
 
     def test_gap_single_bin_keeps_short_padded_construct(self):
@@ -1214,13 +1216,15 @@ class _TinyMultiBinModel(torch.nn.Module):
 
 
 class TestGenomicMultiBinBehaviorNeutral:
-    """The -1-padded genomic multi-bin path is unchanged: mask == pre-PR sequence rule."""
+    """The sentinel-padded genomic multi-bin path is unchanged: mask == pre-PR sequence rule."""
 
     def test_multibin_step_mask_matches_legacy(self, device):
+        from regrex.utils.sequence_encoding import PADDING_INDEX
+
         torch.manual_seed(0)
         L, n_bins, n_channels, bin_width = 32, 8, 2, 4  # 32 / 8 = 4 (exact division)
         seq = torch.randint(0, 4, (2, L))
-        seq[:, 20:] = -1  # padded tail
+        seq[:, 20:] = PADDING_INDEX  # padded tail
         batch = {"seq": seq, "target": torch.rand(2, n_bins, n_channels).abs() + 0.1}
 
         model = _TinyMultiBinModel(n_bins=n_bins, n_channels=n_channels, bin_width=bin_width)
@@ -1228,7 +1232,7 @@ class TestGenomicMultiBinBehaviorNeutral:
 
         loss, _, _, mask = process_single_batch(batch, model, loss_fn, device)
 
-        legacy = (seq != -1).float().view(2, n_bins, bin_width).mean(dim=2)
+        legacy = (seq != PADDING_INDEX).float().view(2, n_bins, bin_width).mean(dim=2)
         legacy = (legacy > 0.99).float().unsqueeze(-1).expand(2, n_bins, n_channels).bool()
         torch.testing.assert_close(mask.cpu(), legacy)
         assert torch.isfinite(loss)

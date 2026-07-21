@@ -110,6 +110,10 @@ def center_crop_target(
 # A multi-bin bin is supervised only if this fraction of its base pairs is real
 # content — a mostly-padded chromosome-end bin should not be supervised. Single-bin
 # (GAP) models use an any-content rule instead (see bin_mask_from_content_mask).
+# The value is ~1.0 ("essentially all content"), not exactly 1.0, purely as tolerance
+# for float error and adaptive_avg_pool1d fractional bin boundaries — NOT a deliberate
+# "1% padding is acceptable" policy (side effect: at bin_size=128 it admits <=1 pad bp
+# per bin).
 _MULTI_BIN_CONTENT_THRESHOLD = 0.99
 
 
@@ -190,6 +194,11 @@ def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: in
     ``N`` padding a real ``N`` base is indistinguishable from an ``N`` pad (see
     :func:`resolve_content_mask`). Prefer building the bin mask from an explicit
     ``content_mask`` via :func:`bin_mask_from_content_mask`.
+
+    Intentionally silent (no deprecation warning): unlike :func:`resolve_content_mask`,
+    which runs on the live per-batch training path, this shim is not called by any batch
+    processor and is retained only for tests and external back-compat, so a per-call
+    warning would be noise.
 
     Args:
         seq: Sequence tensor ``(B, L)`` with :data:`PADDING_INDEX` for padding.
