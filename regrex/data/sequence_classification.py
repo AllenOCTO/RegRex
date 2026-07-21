@@ -4,10 +4,13 @@ Loads a table (CSV/TSV) of DNA sequences paired with a categorical label column 
 serves integer-encoded sequences with one-hot targets for finetuning a GAP/scalar
 classifier (e.g. DilatedCNN) with ``CrossEntropyLoss`` and the classification metrics.
 
-Encoding is delegated to :class:`~regrex.data.labeled_sequence_data.LabeledSequenceData`
-(a :class:`~regrex.data.sequence_data.SequenceData` subclass), so the datamodule reuses
-the shared crop/pad/validate path. Two conventions keep it compatible with the existing
-training pipeline unchanged:
+Table reading, splitting, and dataloaders come from
+:class:`~regrex.data.sequence_table.SequenceTableDataModule`; this module supplies the
+categorical target hooks. Encoding is delegated to
+:class:`~regrex.data.labeled_sequence_data.LabeledSequenceData`
+(a :class:`~regrex.data.sequence_data.SequenceData` subclass), so it reuses the shared
+crop/pad/validate path. Two conventions keep it compatible with the existing training
+pipeline unchanged:
 
 * Padding uses ``N`` (``pad_value=N_INDEX``, one-hot ``[0, 0, 0, 0]``) rather than
   ``-1``. A GAP model has a single output bin spanning the whole input, and
@@ -29,14 +32,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import lightning as L
 import numpy as np
 import pandas as pd
 import torch
-from sklearn.model_selection import StratifiedKFold
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import Dataset
 
 from regrex.data.labeled_sequence_data import LabeledSequenceData
+from regrex.data.sequence_table import SequenceTableDataModule
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX
 
@@ -68,7 +70,7 @@ class SequenceClassificationDataset(Dataset):
         return {"seq": self._seqs[idx], "target": self._targets[idx]}
 
 
-class SequenceClassificationDataModule(L.LightningDataModule):
+class SequenceClassificationDataModule(SequenceTableDataModule):
     """Stratified K-fold sequence-to-label classification from a CSV/TSV table.
 
     Fold ``fold`` (0-based) is held out for validation; the remaining folds train.
@@ -115,101 +117,45 @@ class SequenceClassificationDataModule(L.LightningDataModule):
             mode: Must be ``"single-species"``; classification uses the single-species
                 training path. Accepted so ``cfg.mode = ${data.mode}`` resolves.
         """
-        super().__init__()
-        if input_length <= 0:
-            msg = f"input_length must be positive, got {input_length}"
-            logger.error(msg)
-            raise ValueError(msg)
-        if n_splits < 2:
-            msg = f"n_splits must be >= 2 for stratified K-fold, got {n_splits}"
-            logger.error(msg)
-            raise ValueError(msg)
-        if batch_size <= 0:
-            msg = f"batch_size must be positive, got {batch_size}"
-            logger.error(msg)
-            raise ValueError(msg)
-        if num_workers < 0:
-            msg = f"num_workers must be non-negative, got {num_workers}"
-            logger.error(msg)
-            raise ValueError(msg)
+        super().__init__(
+            table_path=table_path,
+            sequence_column=sequence_column,
+            input_length=input_length,
+            split_column=None,
+            n_splits=n_splits,
+            fold=fold,
+            batch_size=batch_size,
+            num_workers=num_workers,
+            pin_memory=pin_memory,
+            drop_last=drop_last,
+            seed=seed,
+            species=species,
+            mode=mode,
+        )
         self.save_hyperparameters()
-        self.table_path = Path(table_path)
-        self.sequence_column = sequence_column
         self.label_column = label_column
-        self.input_length = input_length
-        self.n_splits = n_splits
-        self.fold = fold
         self.class_names = list(class_names) if class_names is not None else None
-        self.batch_size = batch_size
-        self.num_workers = num_workers
-        self.pin_memory = pin_memory
-        self.drop_last = drop_last
-        self.seed = seed
-        self.species = species
-        if mode != "single-species":
-            msg = f"SequenceClassificationDataModule supports mode='single-species' only, got {mode!r}"
-            logger.error(msg)
-            raise ValueError(msg)
-        # Consumed by cfg.mode = ${data.mode} and the single-species training path.
-        self.mode = mode
-        self.train_dataset: SequenceClassificationDataset | None = None
-        self.val_dataset: SequenceClassificationDataset | None = None
-        self.test_dataset: SequenceClassificationDataset | None = None
+        self._resolved_class_names: list[str] = []
+        self._name_to_idx: dict[str, int] = {}
+        self._labels: np.ndarray | None = None
 
-    def _load_table(self) -> pd.DataFrame:
-        """Read the table and drop rows with a blank sequence or label."""
-        if not self.table_path.exists():
-            msg = f"table_path does not exist: {self.table_path}"
-            logger.error(msg)
-            raise FileNotFoundError(msg)
-        sep = "\t" if self.table_path.suffix.lower() in (".tsv", ".tab") else ","
-        # keep_default_na=False so a literal label like "None" is kept as a class
-        # (not coerced to NaN) and empty cells stay as "" for the blank filter below.
-        df = pd.read_csv(self.table_path, sep=sep, keep_default_na=False, dtype=str)
-        for col in (self.sequence_column, self.label_column):
-            if col not in df.columns:
-                msg = f"Column '{col}' not found in {self.table_path}; have {list(df.columns)}"
-                logger.error(msg)
-                raise ValueError(msg)
-        df = df[[self.sequence_column, self.label_column]].copy()
-        # Strip once up front so whitespace-padded values (" ACGT ", " Weak ") don't
-        # slip past the blank check and later fail validation or split into duplicate
-        # class names. Sequences drop *all* whitespace (internal newlines/spaces from
-        # wrapped or copy-pasted cells are not biological); labels only trim edges so a
-        # legitimate internal space (e.g. "No activity") is preserved.
-        raw_seq = df[self.sequence_column]
-        df[self.sequence_column] = raw_seq.str.replace(r"\s+", "", regex=True)
-        n_internal_ws = int((df[self.sequence_column] != raw_seq.str.strip()).sum())
-        if n_internal_ws:
-            logger.warning("Removed internal whitespace (e.g. newlines) from %d sequence(s)", n_internal_ws)
-        df[self.label_column] = df[self.label_column].str.strip()
-        blank = df[self.sequence_column].eq("") | df[self.label_column].eq("")
-        n_blank = int(blank.sum())
-        if n_blank:
-            logger.info("Dropping %d rows with blank sequence or label", n_blank)
-        return df[~blank].reset_index(drop=True)
+    def _target_columns(self) -> list[str]:
+        return [self.label_column]
 
-    def setup(self, stage: str | None = None) -> None:
-        """Load the table, resolve classes, and build the fold's train/val datasets."""
-        if not 0 <= self.fold < self.n_splits:
-            msg = f"fold must be in [0, {self.n_splits}), got {self.fold}"
-            logger.error(msg)
-            raise ValueError(msg)
-
-        df = self._load_table()
-        sequences = df[self.sequence_column].tolist()
+    def _prepare(self, df: pd.DataFrame) -> None:
+        """Resolve/validate classes and compute integer labels for stratification."""
         raw_labels = df[self.label_column].tolist()
-
         class_names = self.class_names if self.class_names is not None else sorted(set(raw_labels))
-        name_to_idx = {name: i for i, name in enumerate(class_names)}
         unknown = sorted(set(raw_labels) - set(class_names))
         if unknown:
             msg = f"Labels not in class_names {class_names}: {unknown}"
             logger.error(msg)
             raise ValueError(msg)
-        y = np.array([name_to_idx[label] for label in raw_labels])
+        self._resolved_class_names = class_names
+        self._name_to_idx = {name: i for i, name in enumerate(class_names)}
+        self._labels = np.array([self._name_to_idx[label] for label in raw_labels])
 
-        min_count = np.bincount(y, minlength=len(class_names)).min()
+        min_count = np.bincount(self._labels, minlength=len(class_names)).min()
         if min_count < self.n_splits:
             msg = (
                 f"Smallest class has {min_count} samples < n_splits={self.n_splits}; "
@@ -218,53 +164,16 @@ class SequenceClassificationDataModule(L.LightningDataModule):
             logger.error(msg)
             raise ValueError(msg)
 
-        skf = StratifiedKFold(n_splits=self.n_splits, shuffle=True, random_state=self.seed)
-        train_idx, val_idx = list(skf.split(np.zeros(len(y)), y))[self.fold]
+    def _stratify_labels(self) -> np.ndarray | None:
+        return self._labels
 
-        def build(indices: np.ndarray) -> SequenceClassificationDataset:
-            data = LabeledSequenceData(
-                sequences=[sequences[i] for i in indices],
-                labels=y[indices],
-                class_names=class_names,
-                input_length=self.input_length,
-                pad_value=N_INDEX,
-            )
-            return SequenceClassificationDataset(data)
-
-        self.train_dataset = build(train_idx)
-        self.val_dataset = build(val_idx)
-        logger.info(
-            "Fold %d/%d: %d train / %d val, %d classes: %s",
-            self.fold,
-            self.n_splits,
-            len(self.train_dataset),
-            len(self.val_dataset),
-            len(class_names),
-            class_names,
+    def _build_dataset(self, df: pd.DataFrame) -> SequenceClassificationDataset:
+        labels = np.array([self._name_to_idx[label] for label in df[self.label_column].tolist()])
+        data = LabeledSequenceData(
+            sequences=df[self.sequence_column].tolist(),
+            labels=labels,
+            class_names=self._resolved_class_names,
+            input_length=self.input_length,
+            pad_value=N_INDEX,
         )
-
-    def train_dataloader(self) -> DataLoader:
-        return DataLoader(
-            self.train_dataset,
-            batch_size=self.batch_size,
-            shuffle=True,
-            num_workers=self.num_workers,
-            pin_memory=self.pin_memory,
-            drop_last=self.drop_last,
-            persistent_workers=self.num_workers > 0,
-        )
-
-    def val_dataloader(self) -> DataLoader:
-        return DataLoader(
-            self.val_dataset,
-            batch_size=self.batch_size,
-            shuffle=False,
-            num_workers=self.num_workers,
-            pin_memory=self.pin_memory,
-            drop_last=False,
-            persistent_workers=self.num_workers > 0,
-        )
-
-    def test_dataloader(self) -> DataLoader | None:
-        """No dedicated test split — use out-of-fold validation across all folds."""
-        return None
+        return SequenceClassificationDataset(data)
