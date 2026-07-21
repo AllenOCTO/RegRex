@@ -7,11 +7,15 @@ compatibility with training, inference, generation, and finetuning pipelines.
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import torch
 import torch.nn as nn
 
 from regrex.utils.logger import setup_logger
+
+if TYPE_CHECKING:
+    from regrex.utils.fill_strategies import FillConfig
 
 logger = setup_logger(__name__)
 
@@ -163,6 +167,18 @@ class BaseModel(ABC, nn.Module):
         return self.output_bins * self.bin_size
 
     @property
+    def min_input_length(self) -> int:
+        """Architectural minimum context in base pairs.
+
+        The smallest input window the architecture can process. Used by
+        :meth:`predict_on_design` to fail loudly when a model is configured with a
+        window below its floor. The default (one output bin) imposes no floor beyond
+        producing at least one bin; models with a hard architectural minimum (e.g.
+        AlphaGenome's pair-bias grid) override this.
+        """
+        return self.bin_size
+
+    @property
     def spec(self) -> ModelSpec:
         """Architecture geometry spec for data container construction."""
         return ModelSpec(input_length=self.input_length, bin_size=self.bin_size)
@@ -229,18 +245,21 @@ class BaseModel(ABC, nn.Module):
         reduce: str | None = "mean",
         target_tracks: list[int] | None = None,
         species: str | None = None,
-    ) -> torch.Tensor:
+        fill: "FillConfig | None" = None,
+        return_content_mask: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """
-        Run inference on a short design sequence.
+        Run inference on a short design sequence with a configurable fill strategy.
 
-        Takes a one-hot encoded sequence shorter than the model's input_length,
-        pads it to the required length, runs the forward pass via
-        :meth:`forward_onehot` (preserving gradient flow), extracts only the
-        output bins corresponding to the design region, and optionally reduces
-        across bins and selects specific tracks.
+        Takes a one-hot encoded sequence shorter than the model's ``input_length``,
+        fills the flanks out to the required length using a selectable, reproducible
+        strategy (see :mod:`regrex.utils.fill_strategies`), runs the forward pass via
+        :meth:`forward_onehot` (preserving gradient flow through the insert), extracts
+        the output bins for the design region, and optionally reduces across bins and
+        selects specific tracks.
 
-        This is the primary interface for generation (Ledidi oracle) and for
-        inference on regions shorter than the model's full input window.
+        This is the primary interface for generation (Ledidi oracle) and for inference
+        on regions shorter than the model's full input window.
 
         Parameters
         ----------
@@ -248,85 +267,81 @@ class BaseModel(ABC, nn.Module):
             One-hot encoded sequence, channels-first: ``(B, 4, design_length)``.
             This is the format Ledidi works with during optimization.
         padding_mode
-            How to pad to ``input_length``: ``'random'``, ``'N'``, or ``'genomic'``.
+            Shorthand fill-strategy name (``'random'``, ``'N'``, ``'genomic'``, ...).
+            Ignored when ``fill`` is provided; passing both a non-default
+            ``padding_mode`` and ``fill`` raises.
         reduce
-            How to reduce across output bins: ``'mean'``, ``'sum'``, ``'max'``,
-            or ``None`` to keep all bins.
+            How to reduce across output bins: ``'mean'``, ``'sum'``, ``'max'``, or
+            ``None`` to keep all bins.
         target_tracks
             Indices of tracks to return.  ``None`` returns all tracks.
         species
-            For multi-species models (e.g., Enformer with multiple output heads),
-            which species head to use.  Ignored by single-species models.
+            For multi-species models, which species head to use.  Ignored by
+            single-species models.
+        fill
+            :class:`~regrex.utils.fill_strategies.FillConfig` selecting the fill
+            strategy, insert placement, seed, per-strategy kwargs, and
+            ``include_fill_in_signal``.  ``None`` builds ``FillConfig(strategy=padding_mode)``
+            for backward compatibility.
+        return_content_mask
+            If ``True``, also return the bp-resolution ``content_mask`` ``(B, input_length)``
+            (``True`` = insert, ``False`` = fill).
 
         Returns
         -------
-        If ``reduce`` is not None: ``(B, n_tracks)``
-        If ``reduce`` is None: ``(B, design_bins, n_tracks)``
+        The prediction tensor (``(B, n_tracks)`` if ``reduce`` is set, else
+        ``(B, design_bins, n_tracks)``), or ``(prediction, content_mask)`` when
+        ``return_content_mask=True``.
 
-        Where ``n_tracks`` is ``len(target_tracks)`` or ``num_tracks`` if None.
+        Notes
+        -----
+        ``include_fill_in_signal`` (on ``fill``) controls whether the extracted output
+        includes fill positions:
+
+        - binned models (``output_bins > 1``): ``None``/``False`` extract the insert
+          bins only (historical behaviour); ``True`` returns all output bins.
+        - scalar/GAP models (``output_bins == 1``): the single bin already pools the
+          whole window, so fill cannot be separated — ``None``/``True`` return it, and
+          explicit ``False`` raises (excluding fill requires masked pooling, out of scope).
+
+        Non-``center`` placement is only defined when the output spans the full input
+        (``output_bins * bin_size == input_length``) for binned models; otherwise it raises.
         """
-        from regrex.utils.sequence_utils import calculate_padding, pad_sequence
-
-        design_length = x.shape[2]
-
-        # Calculate padding to reach model input length
-        adjusted_design_length, left_pad, right_pad = calculate_padding(
-            design_length, self.input_length, self.bin_size, align_to_bins=True
+        from regrex.utils.fill_strategies import (
+            PLACEMENT_CENTER,
+            FillConfig,
+            compute_placement_pads,
+            fill_design_to_length,
         )
 
-        # When design_length is not a multiple of bin_size, calculate_padding
-        bin_gap = adjusted_design_length - design_length
-        if bin_gap > 0:
+        # Resolve fill configuration (backward compatible with padding_mode).
+        if fill is None:
+            fill = FillConfig(strategy=padding_mode)
+        elif padding_mode != "random":
             msg = (
-                f"Design length {design_length} is not a multiple of bin size {self.bin_size}. "
-                f"Padding to {adjusted_design_length} with an inner gap of {bin_gap} bp."
+                f"Pass either `padding_mode` or `fill`, not both: got padding_mode={padding_mode!r} "
+                f"together with an explicit fill config. Set the strategy on `fill` instead."
             )
-            logger.warning(msg)
-            from regrex.utils.sequence_encoding import NUM_BASES, ONEHOT_N
+            logger.error(msg)
+            raise ValueError(msg)
 
-            inner_left = bin_gap // 2
-            inner_right = bin_gap - inner_left
-            device = x.device
-            batch_size = x.shape[0]
+        # Architectural minimum-context floor — fail loudly with expected vs actual.
+        if self.input_length < self.min_input_length:
+            msg = (
+                f"{self.__class__.__name__} window input_length={self.input_length} bp is below the "
+                f"architectural minimum context min_input_length={self.min_input_length} bp. "
+                f"Configure a larger input_length."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
 
-            if padding_mode == "random":
-                msg = (
-                    "Padding mode 'random': filling inner gap with random bases. "
-                    "Set padding_mode='N' or 'genomic' to pad with Ns instead."
-                )
-                logger.warning(msg)
-                lpad = (
-                    torch.nn.functional.one_hot(
-                        torch.randint(0, NUM_BASES, (batch_size, inner_left), device=device),
-                        num_classes=NUM_BASES,
-                    )
-                    .float()
-                    .permute(0, 2, 1)
-                )  # (B, 4, inner_left)
-                rpad = (
-                    torch.nn.functional.one_hot(
-                        torch.randint(0, NUM_BASES, (batch_size, inner_right), device=device),
-                        num_classes=NUM_BASES,
-                    )
-                    .float()
-                    .permute(0, 2, 1)
-                )  # (B, 4, inner_right)
-            else:
-                msg = (
-                    f"Padding mode '{padding_mode}': filling inner gap with Ns. "
-                    "Set padding_mode='random' to fill with random bases instead."
-                )
-                logger.warning(msg)
-                n_vec = torch.tensor(ONEHOT_N, dtype=torch.float32, device=device)
-                # channels-first: (B, 4, pad_len)
-                lpad = n_vec.unsqueeze(0).unsqueeze(-1).expand(batch_size, -1, inner_left).clone()
-                rpad = n_vec.unsqueeze(0).unsqueeze(-1).expand(batch_size, -1, inner_right).clone()
+        design = x.permute(0, 2, 1)  # (B, 4, design_length) -> (B, design_length, 4)
+        design_length = design.shape[1]
+        adjusted_design_length, left_pad, _ = compute_placement_pads(
+            design_length, self.input_length, self.bin_size, fill.placement
+        )
 
-            x = torch.cat([lpad, x, rpad], dim=2)
-
-        # Transpose to channels-last for pad_sequence and forward_onehot
-        x = x.permute(0, 2, 1)  # (B, 4, L) -> (B, L, 4)
-        x_padded = pad_sequence(x, left_pad, right_pad, mode=padding_mode)
+        x_padded, content_mask = fill_design_to_length(design, self.input_length, self.bin_size, fill)
         x_padded.requires_grad_(True)
 
         # Forward pass via the differentiable one-hot path
@@ -343,23 +358,45 @@ class BaseModel(ABC, nn.Module):
             logger.error(msg)
             raise ValueError(msg)
 
-        # Extract bins corresponding to the design region.
-        # Scalar/GAP models (output_bins=1) already pool the full input into
-        # a single bin — no spatial extraction needed, return everything.
+        include_fill = fill.include_fill_in_signal
         if self.output_bins == 1:
-            bin_start = 0
-            bin_end = 1
+            # Scalar/GAP: the single bin pools the whole window; fill cannot be separated.
+            if include_fill is False:
+                msg = (
+                    "include_fill_in_signal=False is not achievable for a scalar/GAP model "
+                    f"(output_bins=1): its single bin pools the entire {self.input_length} bp window "
+                    "including fill. Excluding fill requires masked pooling (separate PR). Use "
+                    "include_fill_in_signal=True/None or a binned model."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            bin_start, bin_end = 0, 1
+        elif include_fill is True:
+            bin_start, bin_end = 0, self.output_bins
         else:
             design_bins = adjusted_design_length // self.bin_size
-            center_bin = self.output_bins // 2
-            bin_start = center_bin - (design_bins // 2)
-            bin_end = bin_start + design_bins
+            if fill.placement == PLACEMENT_CENTER:
+                center_bin = self.output_bins // 2
+                bin_start = center_bin - (design_bins // 2)
+                bin_end = bin_start + design_bins
+            else:
+                # Non-center placement requires a 1:1 input->output bin mapping.
+                if self.output_bins * self.bin_size != self.input_length:
+                    msg = (
+                        f"placement='{fill.placement}' requires the model output to span the full input "
+                        f"(output_bins*bin_size == input_length); "
+                        f"{self.output_bins}*{self.bin_size} != {self.input_length}. "
+                        f"Use placement='center' for this model."
+                    )
+                    logger.error(msg)
+                    raise ValueError(msg)
+                bin_start = left_pad // self.bin_size
+                bin_end = bin_start + design_bins
 
             if bin_start < 0 or bin_end > self.output_bins:
                 msg = (
                     f"Design region ({design_bins} bins, {adjusted_design_length} bp) exceeds "
-                    f"model output ({self.output_bins} bins, "
-                    f"{self.output_bins * self.bin_size} bp). "
+                    f"model output ({self.output_bins} bins, {self.output_bins * self.bin_size} bp). "
                     f"bin_start={bin_start}, bin_end={bin_end}. "
                     f"The design sequence is too long for this model's output window."
                 )
@@ -374,12 +411,16 @@ class BaseModel(ABC, nn.Module):
 
         # Reduce across bins
         if reduce is None:
-            return y
+            pass
         elif reduce == "mean":
-            return y.mean(dim=1)
+            y = y.mean(dim=1)
         elif reduce == "sum":
-            return y.sum(dim=1)
+            y = y.sum(dim=1)
         elif reduce == "max":
-            return y.max(dim=1).values
+            y = y.max(dim=1).values
         else:
             raise ValueError(f"Unknown reduce mode: {reduce}")
+
+        if return_content_mask:
+            return y, content_mask
+        return y

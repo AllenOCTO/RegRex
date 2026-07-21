@@ -1,0 +1,7 @@
+# Fill flanks with dinucleotide-shuffled copies of the design (composition-matched control).
+_target_: regrex.utils.fill_strategies.FillConfig
+strategy: dinucleotide_shuffle
+placement: center
+seed: 0
+include_fill_in_signal: null
+strategy_kwargs: {}

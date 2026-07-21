@@ -1,0 +1,7 @@
+# Fill short designs with i.i.d. uniform A/C/G/T one-hot flanks (seeded).
+_target_: regrex.utils.fill_strategies.FillConfig
+strategy: random
+placement: center
+seed: 0
+include_fill_in_signal: null
+strategy_kwargs: {}

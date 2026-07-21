@@ -288,6 +288,49 @@ All models follow the `BaseModel` interface:
 
 Use `model.forward(x)` for integer input (training path) or `model.forward_onehot(x)` for one-hot input (differentiable, used by generation).
 
+## Filling short sequences at inference
+
+To study how flanking context affects predictions, run a design shorter than the model's
+`input_length` through `model.predict_on_design`, choosing how the flanks are filled with a
+`FillConfig` (`regrex.utils.fill_strategies`). Strategies:
+
+| strategy | flanks filled with |
+| --- | --- |
+| `pad_token` | uniform `ONEHOT_PAD` (`[0.25]*4`) |
+| `N` | `ONEHOT_N` (`[0,0,0,0]`, no signal) |
+| `random` | i.i.d. uniform A/C/G/T (seeded) |
+| `dinucleotide_shuffle` | dinucleotide-shuffled copies of the design (composition-matched control) |
+| `genomic` | the design's real genomic context from a FASTA |
+| `quiet_locus` | sequence from a user-supplied silent/background region |
+
+```python
+from regrex.utils.fill_strategies import FillConfig
+
+# x: (B, 4, design_length) one-hot, shorter than model.input_length
+y, content_mask = model.predict_on_design(
+    x,
+    reduce="mean",
+    fill=FillConfig(strategy="dinucleotide_shuffle", placement="center", seed=0),
+    return_content_mask=True,   # (B, input_length) bool: True = insert, False = fill
+)
+```
+
+Key points:
+
+- **Placement**: `center` (default), `left`, or `right`. Non-`center` placement needs a
+  model whose output spans the full input (`output_bins * bin_size == input_length`).
+- **Reproducibility**: stochastic strategies (`random`, `dinucleotide_shuffle`) take a
+  `seed`, which is logged. `genomic`/`quiet_locus` take their coordinates in
+  `strategy_kwargs` (`genome`, `chrom`, `start`, `end`, `chrom_length`).
+- **`include_fill_in_signal`**: for binned models, `None`/`False` pool only the insert
+  bins (default); `True` pools all output bins including fill. Scalar/GAP models pool the
+  whole window, so explicit `False` raises (masked pooling is a separate feature).
+- **Minimum context**: models expose `min_input_length`; a window below the floor (e.g.
+  AlphaGenome's 2048 bp pair-bias grid) raises with expected-vs-actual.
+
+Select a preset from the CLI via the `fill` config group, e.g. `fill=dinucleotide_shuffle`
+(see `conf/fill/`).
+
 ## Tutorial: DilatedCNN inference on brain cell types
 
 A complete tutorial demonstrating inference on brain cell type accessibility data is available in `tutorials/dilated_cnn_inference.py`. It covers:

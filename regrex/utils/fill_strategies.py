@@ -1,0 +1,411 @@
+"""Configurable, reproducible sequence-fill strategies for inference on short designs.
+
+When a design sequence is shorter than a model's ``input_length`` it must be filled
+out to the full window before the model can run.  *How* the flanking context is filled
+changes what the model sees, so this module exposes a small **registry** of fill
+strategies (mirroring ``regrex.evaluation.metrics_registry``) that a user can select by
+name and parameterise via Hydra:
+
+- ``pad_token`` — uniform :data:`~regrex.utils.sequence_encoding.ONEHOT_PAD` (``[0.25]*4``).
+- ``N`` — :data:`~regrex.utils.sequence_encoding.ONEHOT_N` (``[0, 0, 0, 0]``, no signal).
+- ``random`` — i.i.d. uniform A/C/G/T one-hot (seeded).
+- ``dinucleotide_shuffle`` — composition-matched control derived by dinucleotide-shuffling
+  the design (reuses :func:`tangermeme.ersatz.dinucleotide_shuffle`).
+- ``genomic`` — real endogenous flanks fetched from a FASTA, per-sequence: each design
+  is extended with the up/downstream genome at its own ``(chrom, start, end)`` locus.
+- ``quiet_locus`` — flanks sampled from a user-supplied silent/background region.
+
+The single entry point is :func:`fill_design_to_length`, which places the design within
+the window (``center`` default; ``left``/``right`` optional), applies the chosen strategy
+to the flanks, and returns both the filled one-hot sequence and a bp-resolution
+``content_mask`` (polarity from :mod:`regrex.utils.sequence_encoding`: ``True`` = real
+insert/content, ``False`` = fill).
+
+Fill flanks are constants with respect to the design, so the differentiable design path
+(``forward_onehot`` used by Ledidi) keeps gradient flow through the insert region.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from pyfaidx import Fasta
+
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import (
+    CONTENT_MASK_CONTENT,
+    CONTENT_MASK_FILL,
+    NUM_BASES,
+    ONEHOT_N,
+    ONEHOT_PAD,
+    seq_to_indices,
+    to_one_hot,
+)
+from regrex.utils.sequence_utils import calculate_padding, genomic_flank_onehot
+
+logger = setup_logger(__name__)
+
+# Insert placement within the model window.
+PLACEMENT_CENTER = "center"
+PLACEMENT_LEFT = "left"
+PLACEMENT_RIGHT = "right"
+VALID_PLACEMENTS = (PLACEMENT_CENTER, PLACEMENT_LEFT, PLACEMENT_RIGHT)
+
+
+@dataclass
+class FillConfig:
+    """User-selectable, reproducible sequence-fill configuration.
+
+    This is the Hydra ``_target_`` for ``conf/fill/*.yaml``.
+
+    Args:
+        strategy: Fill-strategy name; must be a key of :data:`FILL_STRATEGIES`.
+        placement: Where to place the insert in the window
+            (``'center'``/``'left'``/``'right'``).
+        seed: Seed for stochastic strategies (``random``, ``dinucleotide_shuffle``,
+            and seeded ``quiet_locus`` sampling). ``None`` is non-reproducible and warns.
+        include_fill_in_signal: Controls whether the pooled/extracted model output
+            includes fill positions. ``None`` (default) preserves the historical
+            behaviour (insert-only for binned models); see
+            :meth:`~regrex.models.base.BaseModel.predict_on_design`.
+        strategy_kwargs: Per-strategy keyword arguments. For ``genomic`` (per-sequence):
+            ``genome`` plus ``chrom``/``start``/``end`` (and optional ``chrom_length``) as
+            scalars or per-item lists of length ``B``. For ``quiet_locus``: ``genome``,
+            ``chrom``, ``start`` (and optional ``end`` for seeded offset sampling).
+    """
+
+    strategy: str = "random"
+    placement: str = PLACEMENT_CENTER
+    seed: int | None = None
+    include_fill_in_signal: bool | None = None
+    strategy_kwargs: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class FillContext:
+    """Inputs handed to a fill strategy for one call."""
+
+    source: torch.Tensor  # (B, L_design, 4) hard, detached one-hot design (fill source)
+    n_left: int
+    n_right: int
+    device: torch.device
+    dtype: torch.dtype
+    generator: torch.Generator  # CPU generator, seeded
+    seed: int | None
+    strategy_kwargs: dict[str, Any]
+
+    @property
+    def batch_size(self) -> int:
+        return self.source.shape[0]
+
+
+# A fill strategy returns channels-last one-hot flanks (left, right),
+# shapes (B, n_left, 4) and (B, n_right, 4).
+FillStrategy = Callable[[FillContext], tuple[torch.Tensor, torch.Tensor]]
+
+
+def _empty_flank(batch_size: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
+    return torch.zeros(batch_size, 0, NUM_BASES, device=device, dtype=dtype)
+
+
+def _constant_flank(vec: list[float], n: int, ctx: FillContext) -> torch.Tensor:
+    if n <= 0:
+        return _empty_flank(ctx.batch_size, ctx.device, ctx.dtype)
+    base = torch.tensor(vec, device=ctx.device, dtype=ctx.dtype)
+    return base.view(1, 1, NUM_BASES).expand(ctx.batch_size, n, NUM_BASES).contiguous()
+
+
+def _fill_pad_token(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
+    return _constant_flank(ONEHOT_PAD, ctx.n_left, ctx), _constant_flank(ONEHOT_PAD, ctx.n_right, ctx)
+
+
+def _fill_n(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
+    return _constant_flank(ONEHOT_N, ctx.n_left, ctx), _constant_flank(ONEHOT_N, ctx.n_right, ctx)
+
+
+def _fill_random(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
+    def draw(n: int) -> torch.Tensor:
+        if n <= 0:
+            return _empty_flank(ctx.batch_size, ctx.device, ctx.dtype)
+        idx = torch.randint(0, NUM_BASES, (ctx.batch_size, n), generator=ctx.generator)  # CPU
+        return F.one_hot(idx, num_classes=NUM_BASES).to(device=ctx.device, dtype=ctx.dtype)
+
+    return draw(ctx.n_left), draw(ctx.n_right)
+
+
+def _fill_dinucleotide_shuffle(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
+    """Composition-matched flanks via dinucleotide shuffling of the design.
+
+    One shuffle stream (length ``ceil(total / L) * L``) is generated and split into the
+    left and right flanks, so each ``L``-length block preserves the design's dinucleotide
+    composition exactly (``tangermeme`` keeps a Eulerian path with fixed endpoints).
+    """
+    from tangermeme.ersatz import dinucleotide_shuffle
+
+    total = ctx.n_left + ctx.n_right
+    if total == 0:
+        empty = _empty_flank(ctx.batch_size, ctx.device, ctx.dtype)
+        return empty, empty
+
+    design_len = ctx.source.shape[1]
+    if design_len < 2:
+        msg = f"dinucleotide_shuffle fill needs a design of length >= 2, got {design_len}."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    n_copies = math.ceil(total / design_len)
+    source_cf = ctx.source.permute(0, 2, 1).contiguous()  # (B, 4, L)
+    shuffled = dinucleotide_shuffle(source_cf, n=n_copies, random_state=ctx.seed)  # (B, n_copies, 4, L)
+    batch = shuffled.shape[0]
+    stream = shuffled.permute(0, 2, 1, 3).reshape(batch, NUM_BASES, n_copies * design_len)  # (B, 4, n_copies*L)
+    stream = stream[:, :, :total].permute(0, 2, 1).to(device=ctx.device, dtype=ctx.dtype)  # (B, total, 4)
+    return stream[:, : ctx.n_left], stream[:, ctx.n_left :]
+
+
+def _resolve_genome(genome: Fasta | str | Path) -> Fasta:
+    if isinstance(genome, Fasta):
+        return genome
+    if isinstance(genome, (str, Path)):
+        return Fasta(str(genome))
+    msg = f"genome must be a pyfaidx.Fasta or a path, got {type(genome).__name__}."
+    logger.error(msg)
+    raise ValueError(msg)
+
+
+def _require_kwargs(strategy_kwargs: dict[str, Any], keys: tuple[str, ...], strategy: str) -> None:
+    missing = [k for k in keys if strategy_kwargs.get(k) is None]
+    if missing:
+        msg = f"Fill strategy '{strategy}' requires strategy_kwargs {list(keys)}; missing {missing}."
+        logger.error(msg)
+        raise ValueError(msg)
+
+
+def _flank_from_numpy(flank_np: np.ndarray, ctx: FillContext) -> torch.Tensor:
+    return torch.from_numpy(flank_np).unsqueeze(0).expand(ctx.batch_size, -1, -1).to(device=ctx.device, dtype=ctx.dtype)
+
+
+def _as_per_item(value: Any, batch_size: int, name: str) -> list[Any]:
+    """Normalise a genomic coordinate to a per-item list of length ``batch_size``.
+
+    Genomic fill is endogenous and therefore per-sequence: each design carries its own
+    locus. A scalar is broadcast to the whole batch; a list/tuple must match the batch.
+    """
+    if isinstance(value, (list, tuple)):
+        if len(value) != batch_size:
+            msg = f"genomic fill: '{name}' has {len(value)} entries but the batch has {batch_size} sequences."
+            logger.error(msg)
+            raise ValueError(msg)
+        return list(value)
+    return [value] * batch_size
+
+
+def _fill_genomic(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
+    """Extend each design with its own endogenous genomic flanks.
+
+    Genomic fill is per-sequence: every design has its own ``(chrom, start, end)`` locus
+    and is extended with the real up/downstream genome. Coordinates may be scalars
+    (broadcast across the batch) or per-item lists of length ``B``.
+    """
+    kw = ctx.strategy_kwargs
+    _require_kwargs(kw, ("genome", "chrom", "start", "end"), "genomic")
+    genome = _resolve_genome(kw["genome"])
+    batch_size = ctx.batch_size
+    chroms = _as_per_item(kw["chrom"], batch_size, "chrom")
+    starts = _as_per_item(kw["start"], batch_size, "start")
+    ends = _as_per_item(kw["end"], batch_size, "end")
+    chrom_lengths = _as_per_item(kw.get("chrom_length"), batch_size, "chrom_length")
+
+    left_items, right_items = [], []
+    for i in range(batch_size):
+        left_items.append(
+            torch.from_numpy(
+                genomic_flank_onehot(genome, chroms[i], int(starts[i]), ctx.n_left, "left", chrom_lengths[i])
+            )
+        )
+        right_items.append(
+            torch.from_numpy(
+                genomic_flank_onehot(genome, chroms[i], int(ends[i]), ctx.n_right, "right", chrom_lengths[i])
+            )
+        )
+    left = torch.stack(left_items).to(device=ctx.device, dtype=ctx.dtype)  # (B, n_left, 4)
+    right = torch.stack(right_items).to(device=ctx.device, dtype=ctx.dtype)  # (B, n_right, 4)
+    return left, right
+
+
+def _fill_quiet_locus(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
+    kw = ctx.strategy_kwargs
+    _require_kwargs(kw, ("genome", "chrom", "start"), "quiet_locus")
+    genome = _resolve_genome(kw["genome"])
+    chrom, start = kw["chrom"], int(kw["start"])
+    total = ctx.n_left + ctx.n_right
+    if total == 0:
+        empty = _empty_flank(ctx.batch_size, ctx.device, ctx.dtype)
+        return empty, empty
+
+    region_end = kw.get("end")
+    offset = 0
+    if region_end is not None and ctx.seed is not None:
+        span = int(region_end) - start - total
+        if span > 0:
+            offset = int(torch.randint(0, span + 1, (1,), generator=ctx.generator).item())
+            logger.info(f"quiet_locus: sampled offset {offset} within region (seed={ctx.seed}).")
+
+    block_start = start + offset
+    block_seq = str(genome[chrom][block_start : block_start + total].seq)
+    if len(block_seq) < total:
+        msg = (
+            f"quiet_locus region {chrom}:{block_start} supplies {len(block_seq)} bp but "
+            f"{total} bp of fill are required. Provide a longer background region."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+    block = _flank_from_numpy(to_one_hot(seq_to_indices(block_seq)), ctx)  # (B, total, 4)
+    return block[:, : ctx.n_left], block[:, ctx.n_left :]
+
+
+FILL_STRATEGIES: dict[str, FillStrategy] = {
+    "pad_token": _fill_pad_token,
+    "N": _fill_n,
+    "random": _fill_random,
+    "dinucleotide_shuffle": _fill_dinucleotide_shuffle,
+    "genomic": _fill_genomic,
+    "quiet_locus": _fill_quiet_locus,
+}
+
+_STOCHASTIC_STRATEGIES = frozenset({"random", "dinucleotide_shuffle"})
+
+
+def compute_placement_pads(
+    design_length: int, target_length: int, bin_size: int, placement: str
+) -> tuple[int, int, int]:
+    """Return ``(adjusted_design_length, left_pad, right_pad)`` for the requested placement.
+
+    Reuses :func:`~regrex.utils.sequence_utils.calculate_padding` for the ceil-to-bin
+    adjustment, total-pad computation, and the "design exceeds window" guard, then splits
+    the total pad according to ``placement``.  ``target_length`` and the adjusted design
+    length are both multiples of ``bin_size``, so the ``left``/``right`` splits stay
+    bin-aligned (the insert starts on a bin boundary), keeping bin extraction well defined.
+    """
+    adjusted, left_pad, right_pad = calculate_padding(design_length, target_length, bin_size, align_to_bins=True)
+    total_pad = left_pad + right_pad
+    if placement == PLACEMENT_CENTER:
+        return adjusted, left_pad, right_pad
+    if placement == PLACEMENT_LEFT:
+        return adjusted, 0, total_pad
+    if placement == PLACEMENT_RIGHT:
+        return adjusted, total_pad, 0
+    msg = f"Unknown placement '{placement}'. Valid: {VALID_PLACEMENTS}."
+    logger.error(msg)
+    raise ValueError(msg)
+
+
+def fill_design_to_length(
+    design: torch.Tensor,
+    target_length: int,
+    bin_size: int,
+    config: FillConfig,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Fill a short design out to ``target_length`` using the configured strategy.
+
+    Tensor-shape contract (B=batch, L=length, C=4 channels):
+
+    - ``design``: channels-last one-hot ``(B, L_design, 4)``. May carry gradient
+      (the differentiable design path); the returned tensor preserves it through the
+      insert region while flanks are constants.
+    - returns ``(padded, content_mask)`` where ``padded`` is ``(B, target_length, 4)``
+      and ``content_mask`` is ``(B, target_length)`` bool with ``True`` at insert
+      positions and ``False`` at fill positions (polarity per
+      :mod:`regrex.utils.sequence_encoding`).
+
+    A sub-bin inner gap (present only when ``L_design`` is not a multiple of ``bin_size``)
+    is filled with ``N`` regardless of strategy — it is a ``< bin_size`` alignment artifact,
+    not experimental context, and is marked as fill in ``content_mask``.
+
+    Args:
+        design: Channels-last one-hot design ``(B, L_design, 4)``.
+        target_length: Full model window length in bp (must be a multiple of ``bin_size``).
+        bin_size: Model output bin size in bp.
+        config: Fill configuration (strategy, placement, seed, kwargs).
+
+    Raises:
+        ValueError: On unknown strategy/placement, a design longer than the window, or
+            missing strategy kwargs.
+    """
+    if design.dim() != 3 or design.shape[-1] != NUM_BASES:
+        msg = f"design must be channels-last one-hot (B, L, {NUM_BASES}); got shape {tuple(design.shape)}."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    if config.strategy not in FILL_STRATEGIES:
+        msg = f"Unknown fill strategy '{config.strategy}'. Valid: {sorted(FILL_STRATEGIES)}."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    batch_size, design_length, _ = design.shape
+    device, dtype = design.device, design.dtype
+
+    adjusted, left_pad, right_pad = compute_placement_pads(design_length, target_length, bin_size, config.placement)
+    inner_gap = adjusted - design_length
+    inner_left = inner_gap // 2
+    inner_right = inner_gap - inner_left
+
+    # Reproducibility: seed a CPU generator; log the seed for stochastic strategies.
+    seed = config.seed
+    generator = torch.Generator()
+    if seed is not None:
+        generator.manual_seed(int(seed))
+    if config.strategy in _STOCHASTIC_STRATEGIES:
+        if seed is None:
+            logger.warning(
+                f"Fill strategy '{config.strategy}' is stochastic but no seed was set; "
+                f"results are not reproducible. Set FillConfig.seed for reproducibility."
+            )
+        else:
+            logger.info(f"Fill strategy '{config.strategy}' using seed={seed}.")
+
+    if inner_gap > 0:
+        logger.warning(
+            f"Design length {design_length} is not a multiple of bin size {bin_size}; "
+            f"filling a {inner_gap} bp inner alignment gap with N (marked as fill)."
+        )
+
+    # Source for composition-based strategies: hard, detached one-hot of the raw design.
+    source = F.one_hot(design.detach().argmax(dim=-1), num_classes=NUM_BASES).to(device=device, dtype=dtype)
+    ctx = FillContext(
+        source=source,
+        n_left=left_pad,
+        n_right=right_pad,
+        device=device,
+        dtype=dtype,
+        generator=generator,
+        seed=seed,
+        strategy_kwargs=config.strategy_kwargs,
+    )
+    left_fill, right_fill = FILL_STRATEGIES[config.strategy](ctx)
+
+    n_vec = torch.tensor(ONEHOT_N, device=device, dtype=dtype)
+    inner_left_block = n_vec.view(1, 1, NUM_BASES).expand(batch_size, inner_left, NUM_BASES)
+    inner_right_block = n_vec.view(1, 1, NUM_BASES).expand(batch_size, inner_right, NUM_BASES)
+
+    padded = torch.cat([left_fill, inner_left_block, design, inner_right_block, right_fill], dim=1)
+    if padded.shape[1] != target_length:
+        msg = (
+            f"Internal error: filled length {padded.shape[1]} != target_length {target_length} "
+            f"(left_pad={left_pad}, inner={inner_gap}, design={design_length}, right_pad={right_pad})."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+    content_mask = torch.full((batch_size, target_length), CONTENT_MASK_FILL, dtype=torch.bool, device=device)
+    insert_start = left_pad + inner_left
+    content_mask[:, insert_start : insert_start + design_length] = CONTENT_MASK_CONTENT
+
+    return padded, content_mask

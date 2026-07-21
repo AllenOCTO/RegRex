@@ -1,0 +1,15 @@
+# Extend each design with its own endogenous genomic flanks (per-sequence).
+#
+# Genomic fill is inherently sequence-by-sequence: every design carries its own
+# (chrom, start, end) locus and is extended with the real up/downstream genome. The
+# coordinates therefore are NOT baked in here — supply them per sequence at call time via
+# `strategy_kwargs` (scalars for a single sequence, or per-item lists for a batch):
+#
+#   fill = FillConfig(strategy="genomic", strategy_kwargs={
+#       "genome": "/path/to/genome.fa",
+#       "chrom": ["chr1", "chr2"], "start": [1000, 5000], "end": [1256, 5256],
+#   })
+_target_: regrex.utils.fill_strategies.FillConfig
+strategy: genomic
+placement: center
+include_fill_in_signal: null

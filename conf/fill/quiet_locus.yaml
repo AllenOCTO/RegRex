@@ -1,0 +1,17 @@
+# Fill flanks with sequence sampled from a user-supplied silent/background region.
+# The contiguous block [start, start + left_pad + right_pad) is taken from the region;
+# set `end` and `seed` to sample a reproducible random offset within [start, end).
+#
+# To compare the spread across several background loci, run once per locus (vary `start`,
+# or `seed`) and compare the predictions. Multi-locus sampling in a single call may be
+# added later.
+_target_: regrex.utils.fill_strategies.FillConfig
+strategy: quiet_locus
+placement: center
+seed: 0
+include_fill_in_signal: null
+strategy_kwargs:
+  genome: ??? # path to a FASTA (or an open pyfaidx.Fasta)
+  chrom: ???
+  start: ??? # start of the background region (0-based)
+  end: null  # optional region end; enables seeded offset sampling
