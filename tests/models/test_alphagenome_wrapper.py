@@ -32,6 +32,7 @@ from regrex.models.alphagenome import (
     load_alphagenome_pretrained,
 )
 from regrex.models.base import BaseModel
+from regrex.utils.sequence_encoding import NUM_BASES
 
 _INPUT_LENGTH = 64  # small value for fast tests
 _BIN_SIZE = 128
@@ -159,7 +160,7 @@ class TestForwardPass:
             bin_size=_BIN_SIZE,
             output_bins=_TEST_BINS,
         )
-        x = torch.randn(2, _TEST_INPUT, 4)
+        x = torch.randn(2, _TEST_INPUT, NUM_BASES)
         out = wrapper.forward(x)
         assert out.shape == (2, _TEST_BINS, num_tracks)
 
@@ -176,7 +177,7 @@ class TestForwardPass:
             bin_size=_BIN_SIZE,
             output_bins=_TEST_BINS,
         )
-        x = torch.randint(0, 4, (2, _TEST_INPUT), dtype=torch.long)
+        x = torch.randint(0, NUM_BASES, (2, _TEST_INPUT), dtype=torch.long)
         out = wrapper.forward(x)
         assert out.shape == (2, _TEST_BINS, num_tracks)
 
@@ -186,7 +187,7 @@ class TestForwardPass:
             bin_size=_BIN_SIZE,
             output_bins=_TEST_BINS,
         )
-        wrong_seq = torch.randn(1, _TEST_INPUT + 64, 4)
+        wrong_seq = torch.randn(1, _TEST_INPUT + 64, NUM_BASES)
         with pytest.raises(ValueError, match="Input sequence length"):
             wrapper.forward(wrong_seq)
 
@@ -202,7 +203,7 @@ class TestForwardPass:
             bin_size=_BIN_SIZE,
             output_bins=_TEST_BINS,
         )
-        x = torch.randn(2, _TEST_INPUT, 4)
+        x = torch.randn(2, _TEST_INPUT, NUM_BASES)
         out = wrapper.forward_onehot(x)
         assert out.shape == (2, _TEST_BINS, num_tracks)
 
@@ -226,7 +227,7 @@ class TestForwardPass:
             bin_size=_BIN_SIZE,
             output_bins=_TEST_BINS,
         )
-        wrapper.forward(torch.randn(1, _TEST_INPUT, 4))
+        wrapper.forward(torch.randn(1, _TEST_INPUT, NUM_BASES))
 
         assert len(calls) == 1
         assert calls[0]["heads"] == ("dnase",)
@@ -250,7 +251,7 @@ class TestForwardPass:
             bin_size=_BIN_SIZE,
             output_bins=_TEST_BINS,
         )
-        wrapper.forward(torch.randn(2, _TEST_INPUT, 4))
+        wrapper.forward(torch.randn(2, _TEST_INPUT, NUM_BASES))
 
         assert received_org_idx[0] == [ALPHAGENOME_ORGANISM_MOUSE, ALPHAGENOME_ORGANISM_MOUSE]
 

@@ -5,7 +5,7 @@ import torch
 
 from regrex.data.sequence_data import SequenceData
 from regrex.interpretation import extract_layer_embeddings
-from regrex.utils.sequence_encoding import indices_to_seq
+from regrex.utils.sequence_encoding import NUM_BASES, indices_to_seq
 from tests.interpretation.conftest import ConvScalarModel, ReusedModuleModel, TupleLayerModel
 
 SEQ_LEN = 64
@@ -23,7 +23,7 @@ def conv_model():
 
 @pytest.fixture()
 def sequences(conv_model):
-    raw = torch.randint(0, 4, (BATCH, SEQ_LEN))
+    raw = torch.randint(0, NUM_BASES, (BATCH, SEQ_LEN))
     seqs = [indices_to_seq(raw[i].numpy()) for i in range(BATCH)]
     return SequenceData.from_model(seqs, model=conv_model)
 

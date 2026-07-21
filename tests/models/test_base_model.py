@@ -8,6 +8,7 @@ import pytest
 import torch
 
 from regrex.models.base import BaseModel
+from regrex.utils.sequence_encoding import NUM_BASES
 
 
 class SimpleScalarModel(BaseModel):
@@ -115,8 +116,10 @@ class TestPredictOnDesignScalar:
 
         # Design sequence shorter than input_length
         x = (
-            torch.nn.functional.one_hot(torch.randint(0, 4, (2, 128)), num_classes=4).float().permute(0, 2, 1)
-        )  # (B, 4, 128)
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (2, 128)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )  # (B, NUM_BASES, 128)
 
         y = model.predict_on_design(x, reduce="mean")
         assert y.shape == (2, 3)
@@ -126,7 +129,11 @@ class TestPredictOnDesignScalar:
         model = SimpleScalarModel(seq_len=256, num_tracks=3)
         model.eval()
 
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 128)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 128)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         y = model.predict_on_design(x, reduce=None)
         assert y.shape == (1, 1, 3)
@@ -136,7 +143,11 @@ class TestPredictOnDesignScalar:
         model = SimpleScalarModel(seq_len=256, num_tracks=5)
         model.eval()
 
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 128)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 128)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         y = model.predict_on_design(x, target_tracks=[0, 2], reduce="mean")
         assert y.shape == (1, 2)
@@ -146,7 +157,11 @@ class TestPredictOnDesignScalar:
         model = SimpleScalarModel(seq_len=256, num_tracks=2)
         model.eval()
 
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 256)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 256)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         y = model.predict_on_design(x, reduce="mean")
         assert y.shape == (1, 2)
@@ -161,7 +176,9 @@ class TestPredictOnDesignBinned:
         model.eval()
 
         x = (
-            torch.nn.functional.one_hot(torch.randint(0, 4, (2, 256)), num_classes=4).float().permute(0, 2, 1)
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (2, 256)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
         )  # design_length=256
 
         y = model.predict_on_design(x, reduce="mean")
@@ -173,7 +190,11 @@ class TestPredictOnDesignBinned:
         model.eval()
 
         # 256 bp / 128 bin_size = 2 design bins
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 256)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 256)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         y = model.predict_on_design(x, reduce=None)
         assert y.shape == (1, 2, 4)  # 2 design bins
@@ -183,7 +204,11 @@ class TestPredictOnDesignBinned:
         model = SimpleBinnedModel(seq_len=1024, num_tracks=4, bin_size=128, output_bins=8)
         model.eval()
 
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 256)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 256)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         for mode in ["mean", "sum", "max"]:
             y = model.predict_on_design(x, reduce=mode)
@@ -194,7 +219,11 @@ class TestPredictOnDesignBinned:
         model = SimpleBinnedModel()
         model.eval()
 
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 256)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 256)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         with pytest.raises(ValueError, match="Unknown reduce mode"):
             model.predict_on_design(x, reduce="median")
@@ -205,7 +234,11 @@ class TestPredictOnDesignBinned:
         model.eval()
 
         # 256 bp / 128 = 2 design bins, total 8 bins -> center bins are [3, 4]
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 256)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 256)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         y = model.predict_on_design(x, reduce=None)
         # SimpleBinnedModel returns bin index as value: center_bin=4, start=3, end=5
@@ -219,7 +252,11 @@ class TestPredictOnDesignBinned:
         model = SimpleBinnedModel(seq_len=1024, num_tracks=2, bin_size=128, output_bins=8)
         model.eval()
 
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 2048)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         with pytest.raises(ValueError, match="exceeds target length"):
             model.predict_on_design(x)
@@ -231,8 +268,10 @@ class TestPredictOnDesignBinned:
 
         # 300 bp is NOT a multiple of 128; adjusted_design_length should be 384 (3 bins)
         x = (
-            torch.nn.functional.one_hot(torch.randint(0, 4, (2, 300)), num_classes=4).float().permute(0, 2, 1)
-        )  # (B, 4, 300)
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (2, 300)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )  # (B, NUM_BASES, 300)
 
         y = model.predict_on_design(x, reduce="mean")
         assert y.shape == (2, 4)
@@ -255,7 +294,11 @@ class TestPredictOnDesignBinned:
         model.eval()
 
         # 500 bp -> adjusted to 512 (4 * 128)
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 500)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 500)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
         # This would fail before the fix because the padded tensor would be
         # 1024 - 512 + 500 = 1012 instead of 1024
         y = model.predict_on_design(x, reduce="mean")
@@ -266,11 +309,13 @@ class TestForwardOnehot:
     """Test the abstract forward_onehot interface."""
 
     def test_accepts_channels_last_onehot(self):
-        """forward_onehot accepts (B, L, 4) one-hot and returns correct shape."""
+        """forward_onehot accepts (B, L, NUM_BASES) one-hot and returns correct shape."""
         model = SimpleScalarModel(seq_len=256, num_tracks=2)
         model.eval()
 
-        x_padded = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 256)), num_classes=4).float()  # (1, 256, 4)
+        x_padded = torch.nn.functional.one_hot(
+            torch.randint(0, NUM_BASES, (1, 256)), num_classes=NUM_BASES
+        ).float()  # (1, 256, NUM_BASES)
 
         out = model.forward_onehot(x_padded)
         assert out.shape == (1, 1, 2)

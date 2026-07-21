@@ -21,6 +21,7 @@ from hydra import compose, initialize_config_dir
 
 from regrex.models.base import BaseModel
 from regrex.models.dilated_cnn import DilatedCNN, create_dilated_cnn
+from regrex.utils.sequence_encoding import NUM_BASES
 
 # ---------------------------------------------------------------------------
 # Helpers – common kwargs dicts (replace the old DilatedCNNConfig fixtures)
@@ -96,7 +97,7 @@ class TestInitialization:
         model = DilatedCNN(**basic_kwargs)
         assert model is not None
         assert model.target_names == basic_kwargs["target_names"]
-        assert model.num_input_channels == 4
+        assert model.num_input_channels == NUM_BASES
 
     def test_minimal_init(self, minimal_kwargs):
         model = DilatedCNN(**minimal_kwargs)
@@ -205,7 +206,7 @@ class TestForwardPass:
         model = DilatedCNN(**minimal_kwargs)
         model.eval()
         batch_size = 4
-        x = torch.randint(0, 4, (batch_size, minimal_kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (batch_size, minimal_kwargs["seq_len"]))
         with torch.no_grad():
             output = model(x)
         # Output shape is (B, 1, num_classes) after GAP
@@ -214,7 +215,7 @@ class TestForwardPass:
     def test_single_sample_forward(self, minimal_kwargs):
         model = DilatedCNN(**minimal_kwargs)
         model.eval()
-        x = torch.randint(0, 4, (1, minimal_kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (1, minimal_kwargs["seq_len"]))
         with torch.no_grad():
             output = model(x)
         assert output.shape == (1, 1, minimal_kwargs["num_classes"])
@@ -223,7 +224,7 @@ class TestForwardPass:
         model = DilatedCNN(**basic_kwargs)
         model.eval()
         batch_size = 16
-        x = torch.randint(0, 4, (batch_size, basic_kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (batch_size, basic_kwargs["seq_len"]))
         with torch.no_grad():
             output = model(x)
         assert output.shape == (batch_size, 1, basic_kwargs["num_classes"])
@@ -232,7 +233,7 @@ class TestForwardPass:
         kwargs = {**minimal_kwargs, "output_activation": {"_target_": "torch.nn.Softplus"}}
         model = DilatedCNN(**kwargs)
         model.eval()
-        x = torch.randint(0, 4, (2, kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (2, kwargs["seq_len"]))
         with torch.no_grad():
             output = model(x)
         assert (output >= 0).all()
@@ -241,7 +242,7 @@ class TestForwardPass:
         model = DilatedCNN(**minimal_kwargs)
         model.eval()
         for batch_size in [1, 2, 8, 16]:
-            x = torch.randint(0, 4, (batch_size, minimal_kwargs["seq_len"]))
+            x = torch.randint(0, NUM_BASES, (batch_size, minimal_kwargs["seq_len"]))
             with torch.no_grad():
                 output = model(x)
             assert output.shape[0] == batch_size
@@ -249,7 +250,7 @@ class TestForwardPass:
     def test_gradient_flow(self, minimal_kwargs):
         model = DilatedCNN(**minimal_kwargs)
         model.train()
-        x = torch.randint(0, 4, (2, minimal_kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (2, minimal_kwargs["seq_len"]))
         output = model(x)
         loss = output.sum()
         loss.backward()
@@ -263,21 +264,21 @@ class TestInputValidation:
     def test_wrong_sequence_length(self, minimal_kwargs):
         model = DilatedCNN(**minimal_kwargs)
         model.eval()
-        x = torch.randint(0, 4, (2, minimal_kwargs["seq_len"] + 100))
+        x = torch.randint(0, NUM_BASES, (2, minimal_kwargs["seq_len"] + 100))
         with pytest.raises(AssertionError):
             model(x)
 
     def test_wrong_input_dimensions(self, minimal_kwargs):
         model = DilatedCNN(**minimal_kwargs)
         model.eval()
-        x = torch.randint(0, 4, (minimal_kwargs["seq_len"],))
+        x = torch.randint(0, NUM_BASES, (minimal_kwargs["seq_len"],))
         with pytest.raises(AssertionError):
             model(x)
 
     def test_correct_input_format(self, minimal_kwargs):
         model = DilatedCNN(**minimal_kwargs)
         model.eval()
-        x = torch.randint(0, 4, (4, minimal_kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (4, minimal_kwargs["seq_len"]))
         with torch.no_grad():
             output = model(x)
         assert output is not None
@@ -324,7 +325,7 @@ class TestDropout:
 
     def test_dropout_behavior_train_vs_eval(self, minimal_kwargs):
         model = DilatedCNN(**minimal_kwargs)
-        x = torch.randint(0, 4, (4, minimal_kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (4, minimal_kwargs["seq_len"]))
         model.eval()
         with torch.no_grad():
             out_a = model(x)
@@ -351,7 +352,7 @@ class TestPoolingLayers:
         kwargs = _basic_kwargs()
         model = DilatedCNN(**kwargs)
         model.eval()
-        x = torch.randint(0, 4, (2, kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (2, kwargs["seq_len"]))
         with torch.no_grad():
             output = model(x)
         assert output.shape == (2, 1, kwargs["num_classes"])
@@ -363,7 +364,7 @@ class TestResidualConnections:
     def test_residual_connection_dimensions(self, minimal_kwargs):
         model = DilatedCNN(**minimal_kwargs)
         model.eval()
-        x = torch.randint(0, 4, (2, minimal_kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (2, minimal_kwargs["seq_len"]))
         with torch.no_grad():
             output = model(x)
         assert output is not None
@@ -371,7 +372,7 @@ class TestResidualConnections:
     def test_residual_gradient_flow(self, minimal_kwargs):
         model = DilatedCNN(**minimal_kwargs)
         model.train()
-        x = torch.randint(0, 4, (2, minimal_kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (2, minimal_kwargs["seq_len"]))
         output = model(x)
         loss = output.sum()
         loss.backward()
@@ -397,7 +398,7 @@ class TestOutputShape:
         model = DilatedCNN(**basic_kwargs)
         model.eval()
         batch_size = 8
-        x = torch.randint(0, 4, (batch_size, basic_kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (batch_size, basic_kwargs["seq_len"]))
         with torch.no_grad():
             output = model(x)
         assert output.shape == (batch_size, 1, basic_kwargs["num_classes"])
@@ -412,7 +413,7 @@ class TestOutputShape:
         )
         model = DilatedCNN(**kwargs)
         model.eval()
-        x = torch.randint(0, 4, (4, kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (4, kwargs["seq_len"]))
         with torch.no_grad():
             output = model(x)
         assert output.shape[2] == num_classes
@@ -425,7 +426,7 @@ class TestEdgeCases:
         kwargs = _minimal_kwargs(n_dil_layers=1)
         model = DilatedCNN(**kwargs)
         model.eval()
-        x = torch.randint(0, 4, (2, kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (2, kwargs["seq_len"]))
         with torch.no_grad():
             output = model(x)
         assert output.shape == (2, 1, 2)
@@ -439,7 +440,7 @@ class TestEdgeCases:
         kwargs = _minimal_kwargs(seq_len=128, n_dil_layers=2)
         model = DilatedCNN(**kwargs)
         model.eval()
-        x = torch.randint(0, 4, (2, 128))
+        x = torch.randint(0, NUM_BASES, (2, 128))
         with torch.no_grad():
             output = model(x)
         assert output is not None
@@ -492,7 +493,7 @@ class TestCrestedPreset:
 
     def test_forward_shape(self):
         model = self._instantiate(num_tracks=3).eval()
-        x = torch.randint(0, 4, (2, model.input_length))
+        x = torch.randint(0, NUM_BASES, (2, model.input_length))
         with torch.no_grad():
             out = model(x)
         assert out.shape == (2, 1, 3)
@@ -507,7 +508,7 @@ class TestModelProperties:
 
     def test_num_input_channels(self, basic_kwargs):
         model = DilatedCNN(**basic_kwargs)
-        assert model.num_input_channels == 4
+        assert model.num_input_channels == NUM_BASES
 
 
 class TestIntegrationScenarios:
@@ -526,7 +527,7 @@ class TestIntegrationScenarios:
         model = DilatedCNN(**kwargs)
         model.train()
         batch_size = 8
-        x = torch.randint(0, 4, (batch_size, kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (batch_size, kwargs["seq_len"]))
         output = model(x)
         target = torch.randn(batch_size, 1, kwargs["num_classes"])
         loss = torch.nn.functional.mse_loss(output, target)
@@ -538,7 +539,7 @@ class TestIntegrationScenarios:
         model = DilatedCNN(**basic_kwargs)
         model.eval()
         batch_size = 16
-        x = torch.randint(0, 4, (batch_size, basic_kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (batch_size, basic_kwargs["seq_len"]))
         with torch.no_grad():
             output = model(x)
         assert output.shape == (batch_size, 1, basic_kwargs["num_classes"])
@@ -551,7 +552,7 @@ class TestCheckpointRoundTrip:
     def test_state_dict_roundtrip(self, minimal_kwargs, tmp_path):
         model_a = DilatedCNN(**minimal_kwargs)
         model_a.eval()
-        x = torch.randint(0, 4, (2, minimal_kwargs["seq_len"]))
+        x = torch.randint(0, NUM_BASES, (2, minimal_kwargs["seq_len"]))
         with torch.no_grad():
             out_a = model_a(x)
 
@@ -628,8 +629,10 @@ class TestPredictOnDesign:
 
         # Design shorter than seq_len (256), e.g. 128
         x = (
-            torch.nn.functional.one_hot(torch.randint(0, 4, (2, 128)), num_classes=4).float().permute(0, 2, 1)
-        )  # (2, 4, 128)
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (2, 128)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )  # (2, NUM_BASES, 128)
 
         with torch.no_grad():
             y = model.predict_on_design(x, reduce="mean")
@@ -641,7 +644,11 @@ class TestPredictOnDesign:
         model = DilatedCNN(**minimal_kwargs)
         model.eval()
 
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 128)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 128)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         with torch.no_grad():
             y = model.predict_on_design(x, reduce=None)
@@ -653,7 +660,11 @@ class TestPredictOnDesign:
         model = DilatedCNN(**minimal_kwargs)
         model.eval()
 
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 128)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 128)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         with torch.no_grad():
             y = model.predict_on_design(x, target_tracks=[0], reduce="mean")
@@ -666,7 +677,9 @@ class TestPredictOnDesign:
         model.eval()
 
         x = (
-            torch.nn.functional.one_hot(torch.randint(0, 4, (1, minimal_kwargs["seq_len"])), num_classes=4)
+            torch.nn.functional.one_hot(
+                torch.randint(0, NUM_BASES, (1, minimal_kwargs["seq_len"])), num_classes=NUM_BASES
+            )
             .float()
             .permute(0, 2, 1)
         )
@@ -684,7 +697,7 @@ class TestPredictOnDesign:
             p.requires_grad = False
 
         x = (
-            torch.nn.functional.one_hot(torch.randint(0, 4, (1, 128)), num_classes=4)
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 128)), num_classes=NUM_BASES)
             .float()
             .permute(0, 2, 1)
             .requires_grad_(True)
@@ -703,8 +716,8 @@ class TestPredictOnDesign:
         model.eval()
 
         seq_len = minimal_kwargs["seq_len"]
-        indices = torch.randint(0, 4, (2, seq_len))
-        x_onehot = torch.nn.functional.one_hot(indices, num_classes=4).float()  # (B, L, 4)
+        indices = torch.randint(0, NUM_BASES, (2, seq_len))
+        x_onehot = torch.nn.functional.one_hot(indices, num_classes=NUM_BASES).float()  # (B, L, NUM_BASES)
 
         with torch.no_grad():
             y_forward = model.forward(indices)  # integer path

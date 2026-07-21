@@ -12,6 +12,7 @@ from regrex.training.batch_utils import (
     process_single_batch,
     select_valid_bins,
 )
+from regrex.utils.sequence_encoding import NUM_BASES
 
 
 class MockModel(torch.nn.Module):
@@ -637,7 +638,7 @@ class TestProcessFinetuneBatch:
         from regrex.training.batch_utils import process_finetune_batch
 
         # Ensure we have valid integer-encoded sequences
-        finetune_batch["seq"] = torch.randint(0, 4, (2, 196608))
+        finetune_batch["seq"] = torch.randint(0, NUM_BASES, (2, 196608))
 
         loss, output, target, mask = process_finetune_batch(finetune_batch, finetune_model, finetune_loss, device)
 
@@ -685,7 +686,7 @@ class TestProcessFinetuneBatch:
 
         B = 2
         batch = {
-            "seq": torch.randint(0, 4, (B, 196608)),  # All valid nucleotides
+            "seq": torch.randint(0, NUM_BASES, (B, 196608)),  # All valid nucleotides
             "target": torch.randn(B, 896, 3).abs() * 10,
         }
 
@@ -704,7 +705,7 @@ class TestProcessFinetuneBatch:
 
         B = 2
         batch = {
-            "seq": torch.randint(0, 4, (B, 196608)),
+            "seq": torch.randint(0, NUM_BASES, (B, 196608)),
             "target": torch.randn(B, 896, 5).abs() * 10,
         }
 
@@ -724,7 +725,7 @@ class TestCreateBinMask:
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # 524288 / 16384 = 32 (exact division)
-        seq = torch.randint(0, 4, (2, 524288))
+        seq = torch.randint(0, NUM_BASES, (2, 524288))
         n_bins = 16384
         n_channels = 41
         bin_size = 32
@@ -741,7 +742,7 @@ class TestCreateBinMask:
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # Create sequence with padding at the end
-        seq = torch.randint(0, 4, (2, 1024))
+        seq = torch.randint(0, NUM_BASES, (2, 1024))
         seq[:, 512:] = -1  # Second half is padding
 
         n_bins = 32  # 1024 / 32 = 32 (exact)
@@ -761,7 +762,7 @@ class TestCreateBinMask:
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # 196608 / 896 = 219.5 (non-exact)
-        seq = torch.randint(0, 4, (2, 196608))
+        seq = torch.randint(0, NUM_BASES, (2, 196608))
         n_bins = 896
         n_channels = 100
         bin_size = 128
@@ -780,7 +781,7 @@ class TestCreateBinMask:
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # Create test sequence
-        seq = torch.randint(0, 4, (3, 2048))
+        seq = torch.randint(0, NUM_BASES, (3, 2048))
         seq[:, 1024:] = -1  # Half padding
 
         n_bins = 64  # 2048 / 64 = 32 (exact)
@@ -803,7 +804,7 @@ class TestCreateBinMask:
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # 524288 / 16384 = 32x reduction
-        seq = torch.randint(0, 4, (4, 524288))
+        seq = torch.randint(0, NUM_BASES, (4, 524288))
         n_bins = 16384
         n_channels = 50
         bin_size = 32
@@ -819,7 +820,7 @@ class TestCreateBinMask:
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # Create sequence where padding doesn't align with bin boundaries
-        seq = torch.randint(0, 4, (1, 1024))
+        seq = torch.randint(0, NUM_BASES, (1, 1024))
         # Set position 500 onwards to padding (doesn't align with 32bp bins)
         seq[:, 500:] = -1
 
@@ -839,7 +840,7 @@ class TestCreateBinMask:
         """Test base-pair resolution models (bin_size=1, L==n_bins)."""
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
-        seq = torch.randint(0, 4, (2, 1000))
+        seq = torch.randint(0, NUM_BASES, (2, 1000))
         seq[:, 800:] = -1  # Last 200 bp are padding
 
         n_bins = 1000
@@ -859,7 +860,7 @@ class TestCreateBinMask:
         if not torch.cuda.is_available():
             pytest.skip("CUDA not available")
 
-        seq = torch.randint(0, 4, (2, 524288)).cuda()
+        seq = torch.randint(0, NUM_BASES, (2, 524288)).cuda()
         n_bins = 16384
         n_channels = 41
         bin_size = 32
