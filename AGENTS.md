@@ -75,16 +75,15 @@ tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 ### Sequence encoding
 
 * `regrex.utils.sequence_encoding` is the single source of truth for encoding constants (nucleotide/N/padding indices, one-hot mappings) and conversions. Import from it; never hardcode these values or reimplement one-hot — `indices_to_onehot()` is the canonical conversion.
-* Sequences are integer-encoded tensors of shape `(B, L)` with dtype int32/int64.
 
 ### Tensor shape notation
 
 Use these axis symbols in every docstring, comment, and assertion. Do not invent a new
 abbreviation when one below already applies.
 
-* `B` — batch (never `N` or `n`, though existing data code still does — do not copy it).
-* `L` — sequence length (never `T`). Use a named length where specific: `input_length`, `design_length`, `target_length`.
-* `C` — tracks / channels / cell types (the model's `num_tracks`; never `F`).
+* `B` — batch
+* `L` — sequence length. Use a named length where specific: `input_length`, `design_length`, `target_length`.
+* `C` — tracks / channels / cell types (the model's `num_tracks`).
 * Bins — write the word: `input_bins` / `output_bins`, never a single letter (input and output bin counts differ across models).
 * Nucleotide axis — fixed size `4` (`NUM_BASES` in code), written as the literal. `N` denotes the *unknown base*, not an axis.
 
@@ -129,8 +128,7 @@ For an axis not covered, use a descriptive name (`n_samples`, `embedding_dim`) o
 
 ### Code style
 
-* Formatting: ruff (line-length=120, target py310).
-* Lint rules: E, W, F, I (isort), B (bugbear), C4 (comprehensions), UP (pyupgrade).
+* Formatting: described in `pyproject.toml` and `pre-commit` hooks.
 * `snake_case` for functions/variables, `PascalCase` for classes, `UPPER_SNAKE_CASE` for constants.
 * Type hints on public functions and non-trivial internal logic.
 * Default to pre-defined functions instead of hand-rolling code. For example, scipy implements pearson and spearman correlation, we don't need to reinvent the wheel.
