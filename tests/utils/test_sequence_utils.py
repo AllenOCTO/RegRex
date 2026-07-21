@@ -794,6 +794,12 @@ class TestCenterPadOrCrop:
         assert result[1] == 2
         assert result[2] == PADDING_INDEX
 
+    def test_pad_total_one_pads_right(self):
+        """pad_total==1 gives pad_left=0, pad_right=1 (must still pad, not return as-is)."""
+        arr = np.array([0, 1, 2], dtype=np.int8)
+        result = center_pad_or_crop(arr, 4)
+        assert list(result) == [0, 1, 2, PADDING_INDEX]
+
     def test_crop_to_one(self):
         arr = np.array([0, 1, 2, 3, 4], dtype=np.int8)
         result = center_pad_or_crop(arr, 1)
