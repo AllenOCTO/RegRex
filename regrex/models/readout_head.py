@@ -76,6 +76,13 @@ class ScalarReadoutHead(nn.Module):
     - ``"flatten"``: position-preserving. Zeroes fill bins via the mask, center-crops or
       pads T to ``n_bins``, and reshapes to ``(B, n_bins * C_in)``. Requires ``n_bins``.
 
+    Flatten assumes a fixed T across train and inference: the center-crop offset is
+    ``(T - n_bins) // 2``, so if T varies the same absolute bin lands in a different
+    flattened slot and the MLP's position-specific weights misalign, silently degrading
+    predictions. Keep T constant for a flatten head (use ``"mean"`` for variable T). When
+    ``T > n_bins`` the crop discards edge bins and logs a warning, since off-center
+    content is then dropped and this usually signals an ``n_bins`` misconfiguration.
+
     ``"attention"`` pooling is a planned future mode; the ``pooling`` seam is where it
     would be added.
 
@@ -176,6 +183,13 @@ class ScalarReadoutHead(nn.Module):
             x = x * bin_mask.unsqueeze(-1).to(x.dtype)  # zero fill bins before reshape
         length = x.size(1)
         if length > n_bins:
+            logger.warning(
+                "flatten pooling center-crops T=%d to n_bins=%d, discarding %d edge bin(s); "
+                "off-center content is lost. This usually signals an n_bins misconfiguration.",
+                length,
+                n_bins,
+                length - n_bins,
+            )
             start = (length - n_bins) // 2
             x = x[:, start : start + n_bins, :]
         elif length < n_bins:

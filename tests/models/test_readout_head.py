@@ -86,6 +86,15 @@ def test_flatten_crop_and_pad_to_n_bins():
     torch.testing.assert_close(padded, torch.tensor([[0.0, 0.0, 1.0, 1.0, 0.0, 0.0]]))
 
 
+def test_flatten_crop_warns_on_content_loss(caplog):
+    """T > n_bins center-crops (dropping edge bins) and logs a warning."""
+    head = ScalarReadoutHead(in_channels=2, num_tracks=1, pooling="flatten", n_bins=3)
+    with caplog.at_level("WARNING", logger="regrex.models.readout_head"):
+        out = head(torch.randn(1, 5, 2))
+    assert out.shape == (1, 1, 1)
+    assert "center-crops" in caplog.text
+
+
 def test_invalid_pooling_raises():
     with pytest.raises(ValueError, match="pooling must be one of"):
         ScalarReadoutHead(in_channels=4, num_tracks=2, pooling="attention")
