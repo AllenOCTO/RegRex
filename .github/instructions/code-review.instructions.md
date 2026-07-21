@@ -44,6 +44,9 @@ excludeAgent: "cloud-agent"
 - **Missing docstring on public functions/classes**: Google-style docstrings required.
 - **Comments that restate the code**: Comments explain *why*, not *what*. Flag noise.
 - **Magic numbers**: Any numeric literal that should be a named constant or config value.
+- **Tensor-notation drift**: Axis symbols outside the canonical set (`B` batch, `L` length,
+  `C` tracks/channels, `input_bins`/`output_bins`). Flag `N`/`n`/`batch` for the batch axis,
+  `T` for length, `F` for tracks, and any new abbreviation for a concept already covered.
 - **Using `torch.testing.assert_equal` instead of `assert_close`**: Floating point tensor
   comparisons should use `torch.testing.assert_close()`.
 - **W&B metric keys with wrong separators**: Must use double underscores (`train__loss`,

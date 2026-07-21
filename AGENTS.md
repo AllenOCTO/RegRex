@@ -80,6 +80,21 @@ tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 * One-hot N = `[0, 0, 0, 0]`, one-hot padding = `[0.25, 0.25, 0.25, 0.25]`.
 * Always import constants from `regrex.utils.sequence_encoding` — never hardcode these values.
 
+### Tensor shape notation
+
+Use these axis symbols in every docstring, comment, and assertion. Do not invent a new
+abbreviation when one below already applies.
+
+* `B` — batch (never `N` or `n`, though existing data code still does — do not copy it).
+* `L` — sequence length (never `T`). Use a named length where specific: `input_length`, `design_length`, `target_length`.
+* `C` — tracks / channels / cell types (the model's `num_tracks`; never `F`).
+* Bins — write the word: `input_bins` / `output_bins`, never a single letter (input and output bin counts differ across models).
+* Nucleotide axis — fixed size `4` (`NUM_BASES` in code), written as the literal. `N` denotes the *unknown base*, not an axis.
+
+Canonical shapes: integer input `(B, L)`, one-hot input `(B, L, 4)`, channels-first one-hot `(B, 4, L)`, model output `(B, output_bins, C)`.
+
+For an axis not covered, use a descriptive name (`n_samples`, `embedding_dim`) or define the letter in the docstring.
+
 ### Model interface
 
 * All models implement `regrex.models.base.BaseModel`.
@@ -203,7 +218,7 @@ These checks are the PR checklist in [.github/PULL_REQUEST_TEMPLATE.md](.github/
 * **Be concise.** Do not add comments that restate the code, tests longer than needed, or docs with filler text. Every line should earn its place.
 * **Reproducibility.** Set random seeds where relevant. Log configuration and hyperparameters. Avoid hidden global state.
 * **Never swallow exceptions** or use broad `except Exception` without re-raising. Use `logger.error()` before raising — it provides readable context with source location.
-* **Tensor shape contracts.** All tensor-manipulating functions must document expected rank and dimension semantics (B=batch, T/L=sequence, C=channels). Assert non-trivial shape invariants. Do not silently reshape or broadcast.
+* **Tensor shape contracts.** All tensor-manipulating functions must document dimension semantics using the canonical axis symbols (see *Tensor shape notation*: `B` batch, `L` length, `C` tracks, `output_bins`/`input_bins`). Assert non-trivial shape invariants; introduce no new abbreviation when one exists. Do not silently reshape or broadcast.
 * **No magic numbers.** All constants come from config or from named constants in the codebase.
 * **Use the project logger**, never `print`. `info` for progress, `warning` for recoverable issues, `debug` for temporary diagnostics (remove after debugging).
 * **Testing is mandatory.** Every new function needs tests. Every bug fix needs a regression test. Keep tests short and focused.

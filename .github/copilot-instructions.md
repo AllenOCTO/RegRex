@@ -18,10 +18,12 @@ When reviewing a diff (and self-review before requesting review), actively check
 
 Every tensor-manipulating function must document expected dimensions:
 
-- `B` = batch, `L` = sequence length, `C` = channels/tracks
+- `B` = batch (never `N`/`n`), `L` = sequence length (never `T`), `C` = tracks/channels (never `F`)
+- Bins: write the word — `input_bins` / `output_bins`, never a single letter
+- Nucleotide axis is `4` (`NUM_BASES`); `N` means the unknown base, not an axis
 - Model input: `(B, L)` integer-encoded or `(B, L, 4)` one-hot
-- Model output: always `(B, output_bins, num_tracks)` — never transpose
-- Assert shapes on non-trivial operations; do not silently broadcast or reshape
+- Model output: always `(B, output_bins, C)` — never transpose
+- No new abbreviation when one covers the axis; else use a descriptive name or define it. Assert shapes; do not silently broadcast or reshape
 
 ## Sequence encoding — do not hardcode
 
