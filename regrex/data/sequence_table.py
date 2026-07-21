@@ -205,11 +205,14 @@ class SequenceTableDataModule(L.LightningDataModule):
             matched = len(train_idx) + len(val_idx) + len(test_idx)
             if matched < len(df):
                 unknown = sorted(set(col.unique()) - {train_label, val_label, test_label})
+                unknown_preview = unknown[:10]
                 logger.warning(
-                    "%d row(s) had an unrecognized %r value and were dropped from all splits. Unknown values: %s",
+                    "%d row(s) had an unrecognized %r value and were dropped from all splits. Unknown values (showing %d/%d): %s",
                     len(df) - matched,
                     self.split_column,
-                    unknown,
+                    len(unknown_preview),
+                    len(unknown),
+                    unknown_preview,
                 )
             return train_idx, val_idx, (test_idx if len(test_idx) else None)
 
