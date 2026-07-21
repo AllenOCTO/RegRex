@@ -37,12 +37,22 @@ def test_mean_mode_excludes_fill():
     mask = torch.tensor([[True, True, True, False, False, False], [True, True, False, False, False, False]])
 
     # Compare the pooled features directly (independent of the random head weights).
-    pooled = head._pool_mean(x, mask, batch=2, length=6)
+    pooled = head._pool_mean(x, mask, batch=2)
     expected = torch.stack([x[b, mask[b]].mean(dim=0) for b in range(2)])
     torch.testing.assert_close(pooled, expected)
 
-    unmasked = head._pool_mean(x, None, batch=2, length=6)
+    unmasked = head._pool_mean(x, None, batch=2)
     assert not torch.allclose(pooled, unmasked)
+
+
+def test_mean_mode_unmasked_equals_plain_and_allones_mean():
+    """Unmasked mean == plain mean == masked mean with an all-ones mask (paths agree)."""
+    head = ScalarReadoutHead(in_channels=4, num_tracks=1, pooling="mean")
+    x = torch.randn(3, 6, 4)
+    unmasked = head._pool_mean(x, None, batch=3)
+    all_true = torch.ones(3, 6, dtype=torch.bool)
+    torch.testing.assert_close(unmasked, x.mean(dim=1))
+    torch.testing.assert_close(unmasked, head._pool_mean(x, all_true, batch=3))
 
 
 def test_mean_mode_no_hardcoded_bin_count():

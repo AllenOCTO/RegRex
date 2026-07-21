@@ -154,7 +154,7 @@ class ScalarReadoutHead(nn.Module):
             raise ValueError(msg)
 
         if self.pooling == "mean":
-            features = self._pool_mean(x, bin_mask, batch, length)  # (B, C_in)
+            features = self._pool_mean(x, bin_mask, batch)  # (B, C_in)
         else:
             features = self._pool_flatten(x, bin_mask, batch, channels)  # (B, n_bins * C_in)
 
@@ -162,12 +162,18 @@ class ScalarReadoutHead(nn.Module):
         assert out.shape == (batch, self.num_tracks), (batch, self.num_tracks, out.shape)
         return out.unsqueeze(1)  # (B, 1, C_out)
 
-    def _pool_mean(self, x: torch.Tensor, bin_mask: torch.Tensor | None, batch: int, length: int) -> torch.Tensor:
-        """Masked mean over T; ``None`` mask counts every position. Returns ``(B, C_in)``."""
+    def _pool_mean(self, x: torch.Tensor, bin_mask: torch.Tensor | None, batch: int) -> torch.Tensor:
+        """Mean over T; ``None`` mask counts every position. Returns ``(B, C_in)``.
+
+        The unmasked path is a plain ``x.mean(dim=1)`` (identical to a masked mean with an
+        all-ones mask, but without the extra allocation/multiply); a real mask goes through
+        :func:`~regrex.models.pooling.masked_mean` so fill positions are excluded.
+        """
         if bin_mask is None:
-            bin_mask = x.new_ones((batch, length), dtype=torch.bool)
-        # (B, T) -> (B, T, 1) so masked_mean broadcasts the mask across channels.
-        pooled = masked_mean(x, bin_mask.unsqueeze(-1), dim=1)  # (B, C_in)
+            pooled = x.mean(dim=1)  # unmasked: every position counts
+        else:
+            # (B, T) -> (B, T, 1) so masked_mean broadcasts the mask across channels.
+            pooled = masked_mean(x, bin_mask.unsqueeze(-1), dim=1)  # (B, C_in)
         assert pooled.shape == (batch, self.in_channels), (batch, self.in_channels, pooled.shape)
         return pooled
 
