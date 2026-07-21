@@ -81,11 +81,12 @@ tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 Use these axis symbols in every docstring, comment, and assertion. Do not invent a new
 abbreviation when one below already applies.
 
-* `B` — batch
+* `B` — mini-batch (model, training, and `forward` paths).
+* `N` — total samples / dataset rows (data storage, preprocessing, cross-batch accumulation). A dataset holds `N` samples; a loader batches them into `B`.
 * `L` — sequence length. Use a named length where specific: `input_length`, `design_length`, `target_length`.
 * `C` — tracks / channels / cell types (the model's `num_tracks`).
 * Bins — write the word: `input_bins` / `output_bins`, never a single letter (input and output bin counts differ across models).
-* Nucleotide axis — fixed size `4` (`NUM_BASES` in code), written as the literal. `N` denotes the *unknown base*, not an axis.
+* Nucleotide axis — fixed size `4` (`NUM_BASES` in code), written as the literal. The base symbol `N` (unknown nucleotide) is sequence content, never a shape-tuple axis — so it does not clash with `N` = samples.
 
 Canonical shapes: integer input `(B, L)`, one-hot input `(B, L, 4)`, channels-first one-hot `(B, 4, L)`, model output `(B, output_bins, C)`.
 
@@ -95,7 +96,7 @@ For an axis not covered, use a descriptive name (`n_samples`, `embedding_dim`) o
 
 * All models implement `regrex.models.base.BaseModel`.
 * Two forward paths: `forward(x)` for integer input (training), `forward_onehot(x)` for differentiable one-hot input (design/optimization).
-* Output shape is always `(B, output_bins, num_tracks)`.
+* Output shape is always the canonical model output (see *Tensor shape notation*); never transpose.
 * Required properties: `target_names`, `input_length`, `bin_size`, `output_bins`.
 
 ### Configuration
