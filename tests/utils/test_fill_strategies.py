@@ -97,6 +97,16 @@ class TestContentMask:
         assert torch.where(left_mask[0])[0].min() == 0
         assert torch.where(right_mask[0])[0].max() == 1023
 
+    def test_noncenter_placement_flush_to_edge_with_inner_gap(self):
+        # 300 bp design (not a multiple of bin_size 128): the sub-bin inner gap must
+        # sit on the far side so the insert stays flush to the requested edge.
+        design = _onehot_design(torch.randint(0, 4, (1, 300)))
+        _, left_mask = fill_design_to_length(design, 1024, 128, FillConfig(strategy="N", placement="left"))
+        _, right_mask = fill_design_to_length(design, 1024, 128, FillConfig(strategy="N", placement="right"))
+        assert int(torch.where(left_mask[0])[0].min()) == 0
+        assert int(torch.where(right_mask[0])[0].max()) == 1023
+        assert int(left_mask.sum()) == 300 and int(right_mask.sum()) == 300
+
     def test_inner_gap_marked_as_fill(self):
         # 300 bp design, bin_size 128 -> adjusted 384, inner gap 84 filled with N and masked out.
         design = _onehot_design(torch.randint(0, 4, (1, 300)))

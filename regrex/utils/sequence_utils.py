@@ -172,8 +172,9 @@ def genomic_flank_onehot(
 ) -> np.ndarray:
     """Fetch ``pad_len`` genomic bases flanking ``coord`` and return them one-hot.
 
-    Shared by :func:`pad_sequence` (genomic mode) and the ``genomic`` /
-    ``quiet_locus`` fill strategies so the flank-fetching logic lives in one place.
+    Shared by :func:`pad_sequence` (genomic mode) and the ``genomic`` fill strategy
+    so the flank-fetching logic lives in one place. (``quiet_locus`` fetches a single
+    contiguous block from a background region instead of per-side flanks.)
 
     Args:
         genome: Open ``pyfaidx.Fasta`` handle.

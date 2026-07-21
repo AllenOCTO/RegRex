@@ -224,15 +224,15 @@ def _fill_genomic(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
 
     left_items, right_items = [], []
     for i in range(batch_size):
+        start_i, end_i, clen_i = int(starts[i]), int(ends[i]), chrom_lengths[i]
+        # Match legacy pad_sequence(genomic): 'N' when the design spans the whole
+        # chromosome (so any flank is off-contig), otherwise '.' at contig ends.
+        pad_char = "N" if (clen_i is not None and start_i == 0 and end_i == clen_i) else "."
         left_items.append(
-            torch.from_numpy(
-                genomic_flank_onehot(genome, chroms[i], int(starts[i]), ctx.n_left, "left", chrom_lengths[i])
-            )
+            torch.from_numpy(genomic_flank_onehot(genome, chroms[i], start_i, ctx.n_left, "left", clen_i, pad_char))
         )
         right_items.append(
-            torch.from_numpy(
-                genomic_flank_onehot(genome, chroms[i], int(ends[i]), ctx.n_right, "right", chrom_lengths[i])
-            )
+            torch.from_numpy(genomic_flank_onehot(genome, chroms[i], end_i, ctx.n_right, "right", clen_i, pad_char))
         )
     left = torch.stack(left_items).to(device=ctx.device, dtype=ctx.dtype)  # (B, n_left, 4)
     right = torch.stack(right_items).to(device=ctx.device, dtype=ctx.dtype)  # (B, n_right, 4)
@@ -353,9 +353,16 @@ def fill_design_to_length(
     device, dtype = design.device, design.dtype
 
     adjusted, left_pad, right_pad = compute_placement_pads(design_length, target_length, bin_size, config.placement)
+    # Split the sub-bin inner gap so the insert stays flush to the requested edge:
+    # centred for 'center', entirely on the far side for 'left'/'right'.
     inner_gap = adjusted - design_length
-    inner_left = inner_gap // 2
-    inner_right = inner_gap - inner_left
+    if config.placement == PLACEMENT_LEFT:
+        inner_left, inner_right = 0, inner_gap
+    elif config.placement == PLACEMENT_RIGHT:
+        inner_left, inner_right = inner_gap, 0
+    else:
+        inner_left = inner_gap // 2
+        inner_right = inner_gap - inner_left
 
     # Reproducibility: seed a CPU generator; log the seed for stochastic strategies.
     seed = config.seed
