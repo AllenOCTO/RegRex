@@ -148,6 +148,11 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
             msg = f"target column(s) {self.target_columns} must be numeric: {exc}"
             logger.error(msg)
             raise ValueError(msg) from exc
+        if not np.isfinite(targets).all():
+            n_bad = int((~np.isfinite(targets)).any(axis=1).sum())
+            msg = f"{n_bad} row(s) have a non-finite (NaN/inf) value in target column(s) {self.target_columns}"
+            logger.error(msg)
+            raise ValueError(msg)
         data = RegressionSequenceData(
             sequences=df[self.sequence_column].tolist(),
             targets=targets,
