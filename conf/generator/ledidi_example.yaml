@@ -24,6 +24,7 @@ target_configs:
   species: "human"
   reduce: "mean"
   padding_mode: "random"
+  fill: ${fill}
 
 ledidi_params:
   input_loss: ???   # set via loss@ override (e.g. loss@generator.ledidi_params.input_loss=l1)
