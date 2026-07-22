@@ -23,13 +23,14 @@ import torch
 
 from regrex.data.bigwig_signal import BigWigSignalReader, load_bigwig_reader
 from regrex.models.base import BaseModel
-from regrex.models.model_zoo import load_model, resolve_bigwig_manifest
+from regrex.models.model_zoo import load_model
 from regrex.utils.logger import setup_logger
 
 if TYPE_CHECKING:
     from regrex.evaluation.manifest import ValidatedEnhancerEntry
 
 logger = setup_logger(__name__)
+_BIGWIG_PREFIX = "bigwig:"
 
 
 @runtime_checkable
@@ -147,13 +148,16 @@ def build_score_source(
 ) -> ScoreSource:
     """Resolve a manifest ``model`` reference to the score source it names.
 
-    A ``bigwig:`` prefix or a registry entry whose ``source`` is ``bigwig`` yields
-    a :class:`BigWigScoreSource`; anything else is loaded through the model zoo
-    (:func:`~regrex.models.model_zoo.load_model`) and wrapped in a
-    :class:`SequenceScoreSource`.
+    A ``bigwig:`` prefix yields a :class:`BigWigScoreSource`; anything else is
+    loaded through the model zoo (:func:`~regrex.models.model_zoo.load_model`)
+    and wrapped in a :class:`SequenceScoreSource`.
     """
-    manifest_path = resolve_bigwig_manifest(model_ref, registry_path=registry_path)
-    if manifest_path is not None:
+    if model_ref.startswith(_BIGWIG_PREFIX):
+        manifest_path = model_ref.removeprefix(_BIGWIG_PREFIX)
+        if not manifest_path:
+            msg = "A bigWig score source must specify a track manifest after 'bigwig:'."
+            logger.error(msg)
+            raise ValueError(msg)
         return BigWigScoreSource(load_bigwig_reader(manifest_path))
     model = load_model(model_ref, device=device, registry_path=registry_path, **zoo_kwargs)  # type: ignore[arg-type]
     return SequenceScoreSource(model)

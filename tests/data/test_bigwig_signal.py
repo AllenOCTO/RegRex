@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pyBigWig
 import pytest
 import yaml
 
 from regrex.data.bigwig_signal import BigWigSignalReader, load_bigwig_reader
-from regrex.evaluation.score_source import BigWigScoreSource, build_score_source
+from regrex.evaluation.score_source import BigWigScoreSource, SequenceScoreSource, build_score_source
+from regrex.models.base import BaseModel
 
 
 def _write_bigwig(path: Path, entries: list[tuple[str, int, int, float]], chrom_length: int = 1000) -> Path:
@@ -106,23 +108,17 @@ class TestBuildScoreSource:
         assert not source.needs_sequence_input
         assert source.track_names(None) == ["Astrocyte"]
 
-    def test_registry_bigwig_source(self, tmp_path: Path) -> None:
-        a = _write_bigwig(tmp_path / "a.bw", [("chr1", 0, 30, 1.0)])
-        tracks_manifest = tmp_path / "tracks.yaml"
-        tracks_manifest.write_text(yaml.safe_dump({"tracks": {"Astrocyte": str(a)}}))
-        registry = tmp_path / "registry.yaml"
-        registry.write_text(
-            yaml.safe_dump(
-                {
-                    "BG-human-atac": {
-                        "description": "ATAC oracle",
-                        "architecture": "bigwig",
-                        "source": "bigwig",
-                        "path": str(tracks_manifest),
-                    }
-                }
-            )
-        )
-        source = build_score_source("BG-human-atac", registry_path=registry)
-        assert isinstance(source, BigWigScoreSource)
-        assert source.track_names(None) == ["Astrocyte"]
+    def test_empty_bigwig_prefix_raises(self) -> None:
+        with pytest.raises(ValueError, match="track manifest"):
+            build_score_source("bigwig:")
+
+    @patch("regrex.evaluation.score_source.load_model")
+    def test_model_reference_falls_through_to_model_zoo(self, mock_load_model: MagicMock) -> None:
+        model = MagicMock(spec=BaseModel)
+        mock_load_model.return_value = model
+
+        source = build_score_source("test-model", device="cpu")
+
+        mock_load_model.assert_called_once_with("test-model", device="cpu", registry_path=None)
+        assert isinstance(source, SequenceScoreSource)
+        assert source.model is model

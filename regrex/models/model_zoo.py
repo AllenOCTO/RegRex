@@ -88,22 +88,6 @@ def list_models(registry_path: Path | None = None) -> dict[str, str]:
     return {name: entry["description"] for name, entry in registry.items()}
 
 
-def resolve_bigwig_manifest(ref: str, *, registry_path: Path | None = None) -> str | None:
-    """Return the bigWig track-manifest path a reference names, or ``None``.
-
-    A reference is a bigWig oracle when it uses the ``bigwig:`` prefix or names a
-    registry entry whose ``source`` is ``bigwig``. Every other reference (a real
-    model) returns ``None`` so the caller falls back to :func:`load_model`.
-    """
-    if ref.startswith("bigwig:"):
-        return ref[len("bigwig:") :]
-    registry = _load_registry(registry_path)
-    entry = registry.get(ref)
-    if entry is not None and entry.get("source") == "bigwig":
-        return str(entry["path"])
-    return None
-
-
 def load_model(
     name: str,
     *,
@@ -217,9 +201,6 @@ def _load_registered(
       inferred from ``path``: an ``s3://`` URI is downloaded from S3, otherwise
       ``path`` is treated as a HuggingFace repo ID.
 
-    Note: a ``bigwig`` source is not a model and is not loaded here; it is
-    resolved to a score source by
-    :func:`regrex.evaluation.score_source.build_score_source`.
     """
     source = entry["source"]
     architecture = entry["architecture"]

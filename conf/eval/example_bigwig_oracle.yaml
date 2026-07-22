@@ -16,9 +16,9 @@
 manifest:
   entry_type: validated_enhancer_eval
 
-  # Mix a trained model with the bigWig oracle. A bigWig "model" is referenced
-  # with the `bigwig:` prefix pointing at a track manifest (cell-type -> .bw),
-  # or by a model-zoo name whose registry entry uses `source: bigwig`.
+  # Mix a trained model with the bigWig oracle. A bigWig score source is
+  # referenced with the `bigwig:` prefix pointing at a track manifest
+  # (cell-type -> .bw).
   model:
     - BG-human-dilatedCNN
     - bigwig:conf/eval/example_bigwig_tracks.yaml
