@@ -977,8 +977,14 @@ class TestResolveContentMask:
         assert not [r for r in caplog.records if "content_mask" in r.message]
 
 
-class _TinyGAPModel(torch.nn.Module):
-    """Deterministic single-bin GAP classifier: one-hot -> mean-pool -> linear -> (B, 1, C)."""
+class _TinyMaskedGAPModel(torch.nn.Module):
+    """Single-bin GAP classifier that excludes fill via masked_mean, like DilatedCNN.
+
+    Consumes ``content_mask``: when given, the mean pools over real positions only;
+    when ``None`` it is the plain (diluted) mean.
+    """
+
+    consumes_content_mask = True
 
     def __init__(self, num_classes: int = 3):
         super().__init__()
@@ -987,37 +993,92 @@ class _TinyGAPModel(torch.nn.Module):
         torch.manual_seed(0)
         self.linear = torch.nn.Linear(4, num_classes)
 
-    def forward(self, seq):
+    def forward(self, seq, content_mask=None):
+        from regrex.models.pooling import masked_mean
         from regrex.utils.sequence_encoding import indices_to_onehot
 
         onehot = indices_to_onehot(seq).float()  # (B, L, 4)
-        pooled = onehot.mean(dim=1)  # (B, 4)
+        if content_mask is not None:
+            pooled = masked_mean(onehot, content_mask.unsqueeze(-1), dim=1)  # (B, 4)
+        else:
+            pooled = onehot.mean(dim=1)  # (B, 4)
         return self.linear(pooled).unsqueeze(1)  # (B, 1, C)
 
 
-class TestContentMaskBehaviorNeutral:
-    """A classification step is numerically identical whether or not content_mask is carried."""
+class _SpyGAPModel(torch.nn.Module):
+    """GAP classifier recording whether the processor forwarded a ``content_mask``."""
 
-    def test_classification_step_identical_with_and_without_content_mask(self, device):
-        from regrex.data.labeled_sequence_data import LabeledSequenceData
-        from regrex.data.sequence_classification import SequenceClassificationDataset
+    def __init__(self, consumes: bool, num_classes: int = 3):
+        super().__init__()
+        self.bin_size = 1
+        self.output_bins = 1
+        self._consumes = consumes
+        self.received_mask = "UNSET"
+        torch.manual_seed(0)
+        self.linear = torch.nn.Linear(4, num_classes)
 
-        data = LabeledSequenceData(
-            sequences=["ACGT", "AACCGGTT", "AC"],  # mix of padded and full-length
-            labels=[0, 1, 2],
-            class_names=["a", "b", "c"],
-            input_length=16,
-        )
-        ds = SequenceClassificationDataset(data)
-        items = [ds[i] for i in range(len(ds))]
-        seq = torch.stack([it["seq"] for it in items])
-        target = torch.stack([it["target"] for it in items])
-        content_mask = torch.stack([it["content_mask"] for it in items])
+    @property
+    def consumes_content_mask(self) -> bool:
+        return self._consumes
 
-        batch_with = {"seq": seq, "target": target, "content_mask": content_mask}
-        batch_without = {"seq": seq.clone(), "target": target.clone()}
+    def forward(self, seq, content_mask="UNSET"):
+        self.received_mask = content_mask
+        from regrex.utils.sequence_encoding import indices_to_onehot
 
-        model = _TinyGAPModel(num_classes=3)
+        pooled = indices_to_onehot(seq).float().mean(dim=1)  # (B, 4)
+        return self.linear(pooled).unsqueeze(1)  # (B, 1, C)
+
+
+def _classification_batch(sequences, labels):
+    """Build a classification batch (seq, target, content_mask) from raw sequences."""
+    from regrex.data.labeled_sequence_data import LabeledSequenceData
+    from regrex.data.sequence_classification import SequenceClassificationDataset
+
+    data = LabeledSequenceData(
+        sequences=sequences,
+        labels=labels,
+        class_names=["a", "b", "c"],
+        input_length=16,
+    )
+    ds = SequenceClassificationDataset(data)
+    items = [ds[i] for i in range(len(ds))]
+    return {
+        "seq": torch.stack([it["seq"] for it in items]),
+        "target": torch.stack([it["target"] for it in items]),
+        "content_mask": torch.stack([it["content_mask"] for it in items]),
+    }
+
+
+class TestContentMaskConsumedByGAP:
+    """A masked-GAP model de-dilutes padded inputs when the content_mask is carried."""
+
+    def test_padded_batch_changes_with_content_mask(self, device):
+        """Padded (N-filled) classification: carrying content_mask MUST change the GAP output.
+
+        Without an explicit mask the processor infers ``seq != -1``, which cannot tell an
+        N pad from a real N base, so pooling stays diluted; the explicit content_mask
+        excludes the N fill and de-dilutes the logits.
+        """
+        batch = _classification_batch(["ACGT", "AACCGGTT", "AC"], [0, 1, 2])  # all shorter than 16 → padded
+        batch_with = {"seq": batch["seq"], "target": batch["target"], "content_mask": batch["content_mask"]}
+        batch_without = {"seq": batch["seq"].clone(), "target": batch["target"].clone()}
+
+        model = _TinyMaskedGAPModel(num_classes=3)
+        loss_fn = torch.nn.MSELoss()
+
+        _, out_with, _, _ = process_single_batch(batch_with, model, loss_fn, device)
+        _, out_without, _, _ = process_single_batch(batch_without, model, loss_fn, device)
+
+        assert not torch.allclose(out_with, out_without), "Padded GAP output must change once fill is masked"
+
+    def test_unpadded_batch_identical_with_and_without_content_mask(self, device):
+        """Full-length inputs (no fill) → all-content mask, so the step is unchanged."""
+        batch = _classification_batch(["ACGTACGTACGTACGT", "AACCGGTTAACCGGTT", "TTTTGGGGCCCCAAAA"], [0, 1, 2])
+        assert batch["content_mask"].all(), "Full-length sequences should have an all-content mask"
+        batch_with = {"seq": batch["seq"], "target": batch["target"], "content_mask": batch["content_mask"]}
+        batch_without = {"seq": batch["seq"].clone(), "target": batch["target"].clone()}
+
+        model = _TinyMaskedGAPModel(num_classes=3)
         loss_fn = torch.nn.MSELoss()
 
         loss_with, out_with, _, _ = process_single_batch(batch_with, model, loss_fn, device)
@@ -1025,3 +1086,17 @@ class TestContentMaskBehaviorNeutral:
 
         torch.testing.assert_close(loss_with, loss_without)
         torch.testing.assert_close(out_with, out_without)
+
+    def test_mask_forwarded_only_to_consuming_models(self, device):
+        """The processor passes content_mask to consuming models and only ``seq`` to others."""
+        batch = _classification_batch(["ACGT", "AACCGGTT", "AC"], [0, 1, 2])
+        loss_fn = torch.nn.MSELoss()
+
+        consuming = _SpyGAPModel(consumes=True)
+        process_single_batch(dict(batch), consuming, loss_fn, device)
+        assert isinstance(consuming.received_mask, torch.Tensor)
+        assert consuming.received_mask.shape == batch["seq"].shape
+
+        non_consuming = _SpyGAPModel(consumes=False)
+        process_single_batch(dict(batch), non_consuming, loss_fn, device)
+        assert non_consuming.received_mask == "UNSET", "Non-consuming model must receive only seq"
