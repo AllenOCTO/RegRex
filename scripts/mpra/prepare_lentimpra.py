@@ -47,6 +47,18 @@ def download_table(cell_type: str, dest: Path) -> Path:
 def build_training_csv(tsv_path: Path, out_path: Path, add_construct: bool = True) -> None:
     """Add the construct padding + split column and write a CSV for the regression datamodule."""
     df = pd.read_csv(tsv_path, sep="\t")
+    if df.empty:
+        msg = f"Input table is empty: {tsv_path}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    required_cols = {"seq", "fold", "mean_value"}
+    missing = required_cols - set(df.columns)
+    if missing:
+        msg = f"Missing required column(s) {sorted(missing)} in {tsv_path}; have {list(df.columns)}"
+        logger.error(msg)
+        raise ValueError(msg)
+
     if add_construct:
         df["seq"] = df["seq"] + PROMOTER_SEQ + BARCODE_SEQ  # 230 -> 281 bp
     df["split"] = "train"
