@@ -36,17 +36,17 @@ import numpy as np
 import pandas as pd
 
 from regrex.data.labeled_sequence_data import LabeledSequenceData
-from regrex.data.sequence_table import SequenceTableDataModule, _SequenceItemDataset
+from regrex.data.sequence_table import SequenceItemDataset, SequenceTableDataModule
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX
 
 logger = setup_logger(__name__)
 
 
-class SequenceClassificationDataset(_SequenceItemDataset):
+class SequenceClassificationDataset(SequenceItemDataset):
     """Per-item adapter over a ``LabeledSequenceData`` with one-hot ``(1, C)`` targets.
 
-    Serves ``{"seq", "target", "content_mask"}``; see :class:`_SequenceItemDataset` for the
+    Serves ``{"seq", "target", "content_mask"}``; see :class:`SequenceItemDataset` for the
     shared item contract. ``celltype_names`` here are the class names.
     """
 

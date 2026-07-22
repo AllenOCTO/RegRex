@@ -26,17 +26,17 @@ import numpy as np
 import pandas as pd
 
 from regrex.data.regression_sequence_data import RegressionSequenceData
-from regrex.data.sequence_table import SequenceTableDataModule, _SequenceItemDataset
+from regrex.data.sequence_table import SequenceItemDataset, SequenceTableDataModule
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX
 
 logger = setup_logger(__name__)
 
 
-class SequenceRegressionDataset(_SequenceItemDataset):
+class SequenceRegressionDataset(SequenceItemDataset):
     """Per-item adapter over a ``RegressionSequenceData`` with continuous ``(1, T)`` targets.
 
-    Serves ``{"seq", "target", "content_mask"}``; see :class:`_SequenceItemDataset` for the
+    Serves ``{"seq", "target", "content_mask"}``; see :class:`SequenceItemDataset` for the
     shared item contract. ``celltype_names`` here are the target/track names.
     """
 

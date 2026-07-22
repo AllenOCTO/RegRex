@@ -42,7 +42,7 @@ from regrex.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-class _SequenceItemDataset(Dataset):
+class SequenceItemDataset(Dataset):
     """Shared per-item adapter serving ``{"seq", "target", "content_mask"}``.
 
     Both the classification and regression datasets are the same thin adapter over a
