@@ -34,49 +34,24 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import torch
-from torch.utils.data import Dataset
 
 from regrex.data.labeled_sequence_data import LabeledSequenceData
-from regrex.data.sequence_table import SequenceTableDataModule
+from regrex.data.sequence_table import SequenceItemDataset, SequenceTableDataModule
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX
 
 logger = setup_logger(__name__)
 
 
-class SequenceClassificationDataset(Dataset):
-    """Thin adapter serving per-item ``{"seq", "target", "content_mask"}`` from a ``LabeledSequenceData``.
+class SequenceClassificationDataset(SequenceItemDataset):
+    """Per-item adapter over a ``LabeledSequenceData`` with one-hot ``(1, C)`` targets.
 
-    ``__getitem__`` returns ``{"seq": LongTensor[input_length], "target": FloatTensor[1, C],
-    "content_mask": BoolTensor[input_length]}``. ``content_mask`` is ``True`` at real
-    biological positions and ``False`` at padding (polarity per
-    :data:`~regrex.utils.sequence_encoding.CONTENT_MASK_CONTENT`); it is carried through the
-    batch for mask-aware pooling but does not affect the loss in this path yet.
-    Exposes ``celltype_names`` (the class names, ``C`` entries) — the name ``train.py``
-    reads to size the finetuning head and label per-class logging.
+    Serves ``{"seq", "target", "content_mask"}``; see :class:`SequenceItemDataset` for the
+    shared item contract. ``celltype_names`` here are the class names.
     """
 
     def __init__(self, data: LabeledSequenceData) -> None:
-        """Wrap a ``LabeledSequenceData``; one-hot targets and content mask are precomputed once."""
-        self._data = data
-        self._seqs = data.integer_encoded
-        self._targets = data.one_hot_targets()
-        self._content_masks = data.content_mask
-
-    @property
-    def celltype_names(self) -> list[str]:
-        return self._data.celltype_names
-
-    def __len__(self) -> int:
-        return len(self._data)
-
-    def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
-        return {
-            "seq": self._seqs[idx],
-            "target": self._targets[idx],
-            "content_mask": self._content_masks[idx],
-        }
+        super().__init__(data, data.one_hot_targets(), data.celltype_names)
 
 
 class SequenceClassificationDataModule(SequenceTableDataModule):
