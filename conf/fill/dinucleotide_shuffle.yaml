@@ -4,4 +4,5 @@ strategy: dinucleotide_shuffle
 placement: center
 seed: 0
 include_fill_in_signal: null
+resample_each_call: false
 strategy_kwargs: {}

@@ -3,4 +3,5 @@ _target_: regrex.utils.fill_strategies.FillConfig
 strategy: pad_token
 placement: center
 include_fill_in_signal: null
+resample_each_call: false
 strategy_kwargs: {}

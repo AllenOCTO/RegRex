@@ -279,6 +279,7 @@ class TestPredictOnDesignBinned:
         y_no_reduce = model.predict_on_design(x, reduce=None)
         # 384 / 128 = 3 design bins
         assert y_no_reduce.shape == (2, 3, 4)
+        torch.testing.assert_close(y_no_reduce[0, :, 0], torch.tensor([2.0, 3.0, 4.0]))
 
     def test_non_bin_aligned_input_has_correct_length(self):
         """Verify forward_onehot receives a tensor of exactly input_length."""

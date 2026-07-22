@@ -10,6 +10,7 @@ strategy: quiet_locus
 placement: center
 seed: 0
 include_fill_in_signal: null
+resample_each_call: false
 strategy_kwargs:
   genome: ??? # path to a FASTA (or an open pyfaidx.Fasta)
   chrom: ???

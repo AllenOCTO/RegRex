@@ -212,6 +212,16 @@ class TestGenomicAndQuietLocus:
         with pytest.raises(ValueError, match="invalid interval"):
             fill_design_to_length(design, 1024, 128, cfg)
 
+    def test_genomic_interval_must_match_design_length(self, synthetic_genome):
+        genome, _, _ = synthetic_genome
+        design = _onehot_design(torch.randint(0, 4, (1, 256)))
+        cfg = FillConfig(
+            strategy="genomic",
+            strategy_kwargs={"genome": genome, "chrom": "chr1", "start": 500, "end": 800},
+        )
+        with pytest.raises(ValueError, match="does not match design length"):
+            fill_design_to_length(design, 1024, 128, cfg)
+
     def test_genomic_requires_coords(self):
         design = _onehot_design(torch.randint(0, 4, (1, 256)))
         with pytest.raises(ValueError, match="requires strategy_kwargs"):

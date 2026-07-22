@@ -149,3 +149,11 @@ logger.info(f"same seed identical: {torch.equal(a, b)}; different seed differs: 
 #
 # To compare the spread across background loci, run `quiet_locus` once per locus
 # (vary `start` or `seed`) and compare the predictions.
+
+# %% [markdown]
+# ## Generation experiments
+#
+# Ledidi keeps fill fixed within one optimization run by default, so changes in its
+# objective come from insert edits rather than a moving background. To measure context
+# sensitivity, run the same design objective several times with different fill seeds or
+# quiet loci, then compare the optimized sequences and their predictions across runs.

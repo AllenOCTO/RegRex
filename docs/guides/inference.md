@@ -322,14 +322,26 @@ Key points:
 - **Reproducibility**: stochastic strategies (`random`, `dinucleotide_shuffle`) take a
   `seed`, which is logged. `genomic`/`quiet_locus` take their coordinates in
   `strategy_kwargs` (`genome`, `chrom`, `start`, `end`, `chrom_length`).
+- **Generation**: fill is fixed within each optimization run by default, so prediction
+    changes reflect insert edits. Run multiple seeds or background loci and compare results
+    to measure context sensitivity. `resample_each_call=True` is an explicit experimental
+    mode where context changes also contribute to the optimization signal.
+- **Genomic coordinates**: `end - start` must equal the design length. Length-changing
+    replacements require explicit indel semantics and are not supported here.
 - **`include_fill_in_signal`**: for binned models, `None`/`False` pool only the insert
   bins (default); `True` pools all output bins including fill. Scalar/GAP models pool the
   whole window, so explicit `False` raises (masked pooling is a separate feature).
 - **Minimum context**: models expose `min_input_length`; a window below the floor (e.g.
   AlphaGenome's 2048 bp pair-bias grid) raises with expected-vs-actual.
 
-Select a preset from the CLI via the `fill` config group, e.g. `fill=dinucleotide_shuffle`
-(see `conf/fill/`).
+Generation composes seeded random fill by default. Select another preset with, for example:
+
+```bash
+uv run python regrex/generate.py fill=dinucleotide_shuffle
+```
+
+For multi-model generation the preset is applied to every model; override individual
+`generator.target_configs` entries when models need different contexts.
 
 ## Tutorial: DilatedCNN inference on brain cell types
 

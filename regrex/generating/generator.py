@@ -431,6 +431,8 @@ class DesignOracle(torch.nn.Module):
         self.padding_mode = padding_mode
         self.species = species
         self.fill = fill
+        self._fill_template: torch.Tensor | None
+        self.register_buffer("_fill_template", None, persistent=False)
 
         # Freeze model parameters
         self.model.eval()
@@ -445,6 +447,12 @@ class DesignOracle(torch.nn.Module):
         logger.info(f"  Reduce mode: {reduce}")
         logger.info(f"  Fill: {fill if fill is not None else f'padding_mode={padding_mode}'}")
         logger.info(f"  Species: {species}")
+        if fill is not None and fill.resample_each_call:
+            logger.warning(
+                "FillConfig.resample_each_call=True: context changes may contribute to the "
+                "optimization signal alongside insert edits. Prefer separate fixed-context "
+                "runs with different seeds or loci for context-sensitivity analysis."
+            )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
@@ -460,13 +468,38 @@ class DesignOracle(torch.nn.Module):
         # implementations that predate the `fill` parameter keep working.
         # `return_content_mask` is left False here, so the result is a Tensor.
         if self.fill is not None:
-            out = self.model.predict_on_design(
-                x,
-                reduce=self.reduce,
-                target_tracks=self.target_tracks,
-                species=self.species,
-                fill=self.fill,
-            )
+            if isinstance(self.model, BaseModel) and not self.fill.resample_each_call:
+                if self._fill_template is None:
+                    from regrex.utils.fill_strategies import fill_design_to_length
+
+                    template, _ = fill_design_to_length(
+                        x.permute(0, 2, 1),
+                        self.model.input_length,
+                        self.model.bin_size,
+                        self.fill,
+                    )
+                    self._fill_template = template.detach()
+                out = self.model.predict_on_design(
+                    x,
+                    reduce=self.reduce,
+                    target_tracks=self.target_tracks,
+                    species=self.species,
+                    fill=self.fill,
+                    fill_template=self._fill_template,
+                )
+            else:
+                if not isinstance(self.model, BaseModel) and not self.fill.resample_each_call:
+                    logger.warning(
+                        "Fixed generation context requires BaseModel; this custom model will "
+                        "materialize its fill on each predict_on_design call."
+                    )
+                out = self.model.predict_on_design(
+                    x,
+                    reduce=self.reduce,
+                    target_tracks=self.target_tracks,
+                    species=self.species,
+                    fill=self.fill,
+                )
         else:
             out = self.model.predict_on_design(
                 x,

@@ -75,6 +75,9 @@ class FillConfig:
             includes fill positions. ``None`` (default) preserves the historical
             behaviour (insert-only for binned models); see
             :meth:`~regrex.models.base.BaseModel.predict_on_design`.
+        resample_each_call: In generation, whether to rebuild context on every oracle
+            call. ``False`` keeps one context fixed within a design run so prediction
+            changes reflect insert edits. One-shot inference is always stateless.
         strategy_kwargs: Per-strategy keyword arguments. For ``genomic`` (per-sequence):
             ``genome`` plus ``chrom``/``start``/``end`` (and optional ``chrom_length``) as
             scalars or per-item lists of length ``B``. For ``quiet_locus``: ``genome``,
@@ -85,7 +88,48 @@ class FillConfig:
     placement: str = PLACEMENT_CENTER
     seed: int | None = None
     include_fill_in_signal: bool | None = None
+    resample_each_call: bool = False
     strategy_kwargs: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PlacementGeometry:
+    """Shared input-placement geometry for filling and output extraction."""
+
+    target_length: int
+    bin_size: int
+    adjusted_design_length: int
+    left_pad: int
+    right_pad: int
+    inner_left: int
+    inner_right: int
+
+    @property
+    def insert_start(self) -> int:
+        """Base-pair offset where the original insert starts."""
+        return self.left_pad + self.inner_left
+
+    @property
+    def design_bins(self) -> int:
+        """Number of complete output bins covering the adjusted insert region."""
+        return self.adjusted_design_length // self.bin_size
+
+    def output_bin_slice(self, output_bins: int, placement: str) -> tuple[int, int]:
+        """Return the output-bin interval corresponding to the adjusted insert region."""
+        if placement == PLACEMENT_CENTER:
+            bin_start = (output_bins - self.design_bins) // 2
+        else:
+            if output_bins * self.bin_size != self.target_length:
+                msg = (
+                    f"placement='{placement}' requires the model output to span the full input "
+                    f"(output_bins*bin_size == input_length); "
+                    f"{output_bins}*{self.bin_size} != {self.target_length}. "
+                    "Use placement='center' for this model."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            bin_start = self.left_pad // self.bin_size
+        return bin_start, bin_start + self.design_bins
 
 
 @dataclass
@@ -211,10 +255,11 @@ def _fill_genomic(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
 
     Genomic fill is per-sequence: every design has its own ``(chrom, start, end)`` locus.
     The left flank is the genome immediately upstream of ``start`` and the right flank the
-    genome immediately downstream of ``end``; the design is placed between them. Passing
-    the design's own coordinates (``end - start == design_length``) reconstructs the real
-    contiguous locus. Coordinates may be scalars (broadcast across the batch) or per-item
-    lists of length ``B``.
+    genome immediately downstream of ``end``; the design is placed between them so the
+    window reconstructs the real contiguous locus. ``end - start`` must therefore equal the
+    design length — a mismatch would splice a differently-sized interval (an indel, which
+    needs explicit semantics and is out of scope). Coordinates may be scalars (broadcast
+    across the batch) or per-item lists of length ``B``.
     """
     kw = ctx.strategy_kwargs
     _require_kwargs(kw, ("genome", "chrom", "start", "end"), "genomic")
@@ -232,6 +277,14 @@ def _fill_genomic(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
         # negative or reversed interval yields nonsense slices — guard only that.
         if start_i < 0 or end_i < start_i:
             msg = f"genomic fill: invalid interval {chroms[i]}:{start_i}-{end_i} for item {i}."
+            logger.error(msg)
+            raise ValueError(msg)
+        design_length = ctx.source.shape[1]
+        if end_i - start_i != design_length:
+            msg = (
+                f"genomic fill: interval length {end_i - start_i} does not match design length "
+                f"{design_length} for item {i}. Length-changing replacements are not supported."
+            )
             logger.error(msg)
             raise ValueError(msg)
         # Match legacy pad_sequence(genomic): 'N' when the design spans the whole
@@ -301,10 +354,10 @@ FILL_STRATEGIES: dict[str, FillStrategy] = {
 _STOCHASTIC_STRATEGIES = frozenset({"random", "dinucleotide_shuffle"})
 
 
-def compute_placement_pads(
+def compute_placement_geometry(
     design_length: int, target_length: int, bin_size: int, placement: str
-) -> tuple[int, int, int]:
-    """Return ``(adjusted_design_length, left_pad, right_pad)`` for the requested placement.
+) -> PlacementGeometry:
+    """Compute shared input placement and output extraction geometry.
 
     Reuses :func:`~regrex.utils.sequence_utils.calculate_padding` for the ceil-to-bin
     adjustment, total-pad computation, and the "design exceeds window" guard, then splits
@@ -314,15 +367,41 @@ def compute_placement_pads(
     """
     adjusted, left_pad, right_pad = calculate_padding(design_length, target_length, bin_size, align_to_bins=True)
     total_pad = left_pad + right_pad
-    if placement == PLACEMENT_CENTER:
-        return adjusted, left_pad, right_pad
     if placement == PLACEMENT_LEFT:
-        return adjusted, 0, total_pad
-    if placement == PLACEMENT_RIGHT:
-        return adjusted, total_pad, 0
-    msg = f"Unknown placement '{placement}'. Valid: {VALID_PLACEMENTS}."
-    logger.error(msg)
-    raise ValueError(msg)
+        left_pad, right_pad = 0, total_pad
+    elif placement == PLACEMENT_RIGHT:
+        left_pad, right_pad = total_pad, 0
+    elif placement != PLACEMENT_CENTER:
+        msg = f"Unknown placement '{placement}'. Valid: {VALID_PLACEMENTS}."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    inner_gap = adjusted - design_length
+    if placement == PLACEMENT_LEFT:
+        inner_left, inner_right = 0, inner_gap
+    elif placement == PLACEMENT_RIGHT:
+        inner_left, inner_right = inner_gap, 0
+    else:
+        inner_left = inner_gap // 2
+        inner_right = inner_gap - inner_left
+
+    return PlacementGeometry(
+        target_length=target_length,
+        bin_size=bin_size,
+        adjusted_design_length=adjusted,
+        left_pad=left_pad,
+        right_pad=right_pad,
+        inner_left=inner_left,
+        inner_right=inner_right,
+    )
+
+
+def compute_placement_pads(
+    design_length: int, target_length: int, bin_size: int, placement: str
+) -> tuple[int, int, int]:
+    """Return ``(adjusted_design_length, left_pad, right_pad)`` for compatibility."""
+    geometry = compute_placement_geometry(design_length, target_length, bin_size, placement)
+    return geometry.adjusted_design_length, geometry.left_pad, geometry.right_pad
 
 
 def fill_design_to_length(
@@ -330,6 +409,7 @@ def fill_design_to_length(
     target_length: int,
     bin_size: int,
     config: FillConfig,
+    fill_template: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Fill a short design out to ``target_length`` using the configured strategy.
 
@@ -352,6 +432,9 @@ def fill_design_to_length(
         target_length: Full model window length in bp (must be a multiple of ``bin_size``).
         bin_size: Model output bin size in bp.
         config: Fill configuration (strategy, placement, seed, kwargs).
+        fill_template: Optional pre-materialized ``(1|B, target_length, 4)`` context.
+            The current insert replaces the template's insert positions while its
+            flanks remain fixed. Used by generation oracles, not one-shot inference.
 
     Raises:
         ValueError: On unknown strategy/placement, a design longer than the window, or
@@ -370,17 +453,31 @@ def fill_design_to_length(
     batch_size, design_length, _ = design.shape
     device, dtype = design.device, design.dtype
 
-    adjusted, left_pad, right_pad = compute_placement_pads(design_length, target_length, bin_size, config.placement)
-    # Split the sub-bin inner gap so the insert stays flush to the requested edge:
-    # centred for 'center', entirely on the far side for 'left'/'right'.
-    inner_gap = adjusted - design_length
-    if config.placement == PLACEMENT_LEFT:
-        inner_left, inner_right = 0, inner_gap
-    elif config.placement == PLACEMENT_RIGHT:
-        inner_left, inner_right = inner_gap, 0
-    else:
-        inner_left = inner_gap // 2
-        inner_right = inner_gap - inner_left
+    geometry = compute_placement_geometry(design_length, target_length, bin_size, config.placement)
+    left_pad, right_pad = geometry.left_pad, geometry.right_pad
+    inner_left, inner_right = geometry.inner_left, geometry.inner_right
+    inner_gap = inner_left + inner_right
+
+    if fill_template is not None:
+        if (
+            fill_template.dim() != 3
+            or fill_template.shape[1:] != (target_length, NUM_BASES)
+            or fill_template.shape[0] not in (1, batch_size)
+        ):
+            msg = (
+                f"fill_template must have shape (1|{batch_size}, {target_length}, {NUM_BASES}); "
+                f"got {tuple(fill_template.shape)}."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        template = fill_template.to(device=device, dtype=dtype)
+        if template.shape[0] == 1 and batch_size > 1:
+            template = template.expand(batch_size, -1, -1)
+        insert_start = geometry.insert_start
+        padded = torch.cat([template[:, :insert_start], design, template[:, insert_start + design_length :]], dim=1)
+        content_mask = torch.full((batch_size, target_length), CONTENT_MASK_FILL, dtype=torch.bool, device=device)
+        content_mask[:, insert_start : insert_start + design_length] = CONTENT_MASK_CONTENT
+        return padded, content_mask
 
     # Reproducibility: seed a CPU generator; log the seed for stochastic strategies.
     # A fresh torch.Generator() starts from a fixed state, so when no seed is given we
@@ -434,7 +531,7 @@ def fill_design_to_length(
         raise ValueError(msg)
 
     content_mask = torch.full((batch_size, target_length), CONTENT_MASK_FILL, dtype=torch.bool, device=device)
-    insert_start = left_pad + inner_left
+    insert_start = geometry.insert_start
     content_mask[:, insert_start : insert_start + design_length] = CONTENT_MASK_CONTENT
 
     return padded, content_mask

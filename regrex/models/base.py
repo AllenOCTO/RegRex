@@ -247,6 +247,7 @@ class BaseModel(ABC, nn.Module):
         species: str | None = None,
         fill: "FillConfig | None" = None,
         return_content_mask: bool = False,
+        fill_template: torch.Tensor | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """
         Run inference on a short design sequence with a configurable fill strategy.
@@ -286,6 +287,9 @@ class BaseModel(ABC, nn.Module):
         return_content_mask
             If ``True``, also return the bp-resolution ``content_mask`` ``(B, input_length)``
             (``True`` = insert, ``False`` = fill).
+        fill_template
+            Optional fixed context ``(1|B, input_length, 4)`` materialized by a
+            generation oracle. The current insert replaces its insert positions.
 
         Returns
         -------
@@ -308,9 +312,8 @@ class BaseModel(ABC, nn.Module):
         (``output_bins * bin_size == input_length``) for binned models; otherwise it raises.
         """
         from regrex.utils.fill_strategies import (
-            PLACEMENT_CENTER,
             FillConfig,
-            compute_placement_pads,
+            compute_placement_geometry,
             fill_design_to_length,
         )
 
@@ -337,11 +340,11 @@ class BaseModel(ABC, nn.Module):
 
         design = x.permute(0, 2, 1)  # (B, 4, design_length) -> (B, design_length, 4)
         design_length = design.shape[1]
-        adjusted_design_length, left_pad, _ = compute_placement_pads(
-            design_length, self.input_length, self.bin_size, fill.placement
-        )
+        geometry = compute_placement_geometry(design_length, self.input_length, self.bin_size, fill.placement)
 
-        x_padded, content_mask = fill_design_to_length(design, self.input_length, self.bin_size, fill)
+        x_padded, content_mask = fill_design_to_length(
+            design, self.input_length, self.bin_size, fill, fill_template=fill_template
+        )
         x_padded.requires_grad_(True)
 
         # Forward pass via the differentiable one-hot path
@@ -374,28 +377,12 @@ class BaseModel(ABC, nn.Module):
         elif include_fill is True:
             bin_start, bin_end = 0, self.output_bins
         else:
-            design_bins = adjusted_design_length // self.bin_size
-            if fill.placement == PLACEMENT_CENTER:
-                center_bin = self.output_bins // 2
-                bin_start = center_bin - (design_bins // 2)
-                bin_end = bin_start + design_bins
-            else:
-                # Non-center placement requires a 1:1 input->output bin mapping.
-                if self.output_bins * self.bin_size != self.input_length:
-                    msg = (
-                        f"placement='{fill.placement}' requires the model output to span the full input "
-                        f"(output_bins*bin_size == input_length); "
-                        f"{self.output_bins}*{self.bin_size} != {self.input_length}. "
-                        f"Use placement='center' for this model."
-                    )
-                    logger.error(msg)
-                    raise ValueError(msg)
-                bin_start = left_pad // self.bin_size
-                bin_end = bin_start + design_bins
+            design_bins = geometry.design_bins
+            bin_start, bin_end = geometry.output_bin_slice(self.output_bins, fill.placement)
 
             if bin_start < 0 or bin_end > self.output_bins:
                 msg = (
-                    f"Design region ({design_bins} bins, {adjusted_design_length} bp) exceeds "
+                    f"Design region ({design_bins} bins, {geometry.adjusted_design_length} bp) exceeds "
                     f"model output ({self.output_bins} bins, {self.output_bins * self.bin_size} bp). "
                     f"bin_start={bin_start}, bin_end={bin_end}. "
                     f"The design sequence is too long for this model's output window."
