@@ -44,6 +44,12 @@ def masked_mean(x: torch.Tensor, mask: torch.Tensor, dim: int, keepdim: bool = F
         logger.error(msg)
         raise ValueError(msg)
     mask = mask.to(device=x.device, dtype=x.dtype)
+    try:
+        mask = torch.broadcast_to(mask, x.shape)
+    except RuntimeError as error:
+        msg = f"mask shape {tuple(mask.shape)} cannot broadcast to x shape {tuple(x.shape)}"
+        logger.error(msg)
+        raise ValueError(msg) from error
     numerator = (x * mask).sum(dim=dim, keepdim=keepdim)
     denominator = mask.sum(dim=dim, keepdim=keepdim).clamp(min=1)
     return numerator / denominator

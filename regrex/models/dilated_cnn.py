@@ -370,24 +370,21 @@ class DilatedCNN(BaseModel):
         Both ``forward`` (integer path) and ``forward_onehot`` (one-hot
         path) delegate here after converting to ``(B, 4, L)``.
 
-        When ``content_mask`` is given it is threaded through the *same* length
-        transformations the features undergo (``first_pool`` downsampling, then the
-        symmetric residual crops) so it stays aligned with the feature length at the
-        GAP, where :func:`~regrex.models.pooling.masked_mean` excludes fill positions.
+        When ``content_mask`` is given it follows the symmetric residual crops so it
+        stays aligned with the feature length at the GAP, where
+        :func:`~regrex.models.pooling.masked_mean` excludes fill positions. Intermediate
+        pooling is rejected because generic pooling cannot preserve mask semantics.
         """
         # Track the content mask as a float (B, 1, L) so it can broadcast across
-        # channels and follow the features' spatial reductions (pool + crops).
+        # channels and follow the residual crops.
         mask: torch.Tensor | None = None
         if content_mask is not None:
             if content_mask.shape != (x.size(0), x.size(2)):
                 msg = f"Expected content_mask (B={x.size(0)}, L={x.size(2)}), got {tuple(content_mask.shape)}"
                 logger.error(msg)
                 raise ValueError(msg)
-            # Reusing first_pool on the mask (below) only downsamples correctly if the
-            # pool is parameter-free (MaxPool/AvgPool); a parameterized pool would apply
-            # learned weights to a 0/1 mask and silently corrupt it.
-            if self.first_pool is not None and any(p.numel() for p in self.first_pool.parameters()):
-                msg = "content_mask requires a parameter-free first_pool; got a parameterized pool"
+            if self.first_pool is not None:
+                msg = "content_mask is not supported when first_pool is configured"
                 logger.error(msg)
                 raise ValueError(msg)
             # Match x's device and dtype: the mask may arrive on CPU while x is on GPU.
@@ -401,10 +398,6 @@ class DilatedCNN(BaseModel):
             x = self.first_activation(x)
         if self.first_pool is not None:
             x = self.first_pool(x)
-            if mask is not None:
-                # Reuse the same pool (guaranteed parameter-free above) so the mask
-                # downsamples to the identical spatial length as the features.
-                mask = self.first_pool(mask)
         if self.first_dropout is not None:
             x = self.first_dropout(x)
 

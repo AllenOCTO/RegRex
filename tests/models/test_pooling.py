@@ -26,6 +26,13 @@ def test_broadcasts_position_mask_across_channels():
     torch.testing.assert_close(result, expected)
 
 
+def test_broadcasted_mask_counts_reduced_channels():
+    """Broadcast positions count once per channel when reducing the channel axis."""
+    x = torch.ones(1, 3, 2)
+    mask = torch.ones(1, 1, 2, dtype=torch.bool)
+    torch.testing.assert_close(masked_mean(x, mask, dim=1), torch.ones(1, 2))
+
+
 def test_all_true_mask_equals_plain_mean():
     """With every position kept, masked_mean reduces to the plain mean."""
     x = torch.randn(2, 5, 7)
@@ -62,6 +69,13 @@ def test_out_of_range_dim_raises_value_error():
     mask = torch.ones(2, 3, dtype=torch.bool)
     with pytest.raises(ValueError, match="dim 2 out of range"):
         masked_mean(x, mask, dim=2)
+
+
+def test_non_broadcastable_mask_raises_value_error():
+    x = torch.randn(2, 3)
+    mask = torch.ones(2, 2, dtype=torch.bool)
+    with pytest.raises(ValueError, match="cannot broadcast"):
+        masked_mean(x, mask, dim=1)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="mixed-device test needs CUDA")
