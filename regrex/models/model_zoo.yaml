@@ -23,7 +23,7 @@
 #                                  a HuggingFace repo ID.
 #                     "bigwig"     A YAML manifest of per-cell-type bigWig tracks
 #                                  (a `tracks:` mapping of name -> .bw path),
-#                                  loaded into a BigWigSignalModel oracle that
+#                                  resolved to a bigWig score-source oracle that
 #                                  scores regions from measured signal by
 #                                  coordinate. `architecture` is unused (set it
 #                                  to "bigwig"); `path` is the manifest file.

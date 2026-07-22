@@ -11,12 +11,12 @@ import pandas as pd
 import torch
 from sklearn.metrics import roc_auc_score
 
+from regrex.data.bigwig_signal import BigWigSignalReader
 from regrex.data.genomic_data import GenomicData
 from regrex.data.sequence_data import SequenceData
 from regrex.evaluation.manifest import (
     ValidatedEnhancerEntry,
     load_table,
-    resolve_track_names,
     validate_validated_enhancer_entry,
 )
 from regrex.evaluation.metrics_registry import (
@@ -25,8 +25,8 @@ from regrex.evaluation.metrics_registry import (
     compute_validated_enhancer_per_row,
 )
 from regrex.evaluation.plots import plot_validated_enhancer_results
+from regrex.evaluation.score_source import ScoreSource, as_score_source
 from regrex.models.base import BaseModel
-from regrex.models.bigwig_signal import BigWigSignalModel
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import validate_dna_sequence
 
@@ -346,7 +346,7 @@ def _parse_coordinate(coord: object) -> tuple[str, int, int] | None:
 def _score_from_bigwig(
     table: pd.DataFrame,
     entry: ValidatedEnhancerEntry,
-    model: BigWigSignalModel,
+    reader: BigWigSignalReader,
     skipped: list[dict[str, object]],
 ) -> tuple[torch.Tensor, pd.DataFrame]:
     """Score each enhancer by reading measured signal from per-cell-type bigWigs.
@@ -360,7 +360,7 @@ def _score_from_bigwig(
     Raises:
         ValueError: If no rows could be scored.
     """
-    track_names = model.target_names
+    track_names = reader.track_names
     coords = table[entry.coord_column].tolist()
 
     kept_positions: list[int] = []
@@ -376,7 +376,7 @@ def _score_from_bigwig(
         row_scores: list[float] = []
         failed = False
         for name in track_names:
-            value = model.summarize(name, chrom, start, end, entry.signal_summary)
+            value = reader.summarize(name, chrom, start, end, entry.signal_summary)
             if value is None:
                 failed = True
                 break
@@ -530,15 +530,18 @@ def supported_labels(entry: ValidatedEnhancerEntry, track_names: list[str]) -> s
 
 
 def score_validated_enhancer_entry(
-    entry: ValidatedEnhancerEntry, model: BaseModel, table: pd.DataFrame | None = None
+    entry: ValidatedEnhancerEntry, model: ScoreSource | BaseModel, table: pd.DataFrame | None = None
 ) -> _ScoredEntry:
-    """Pre-filter the enhancer table and score every sequence (no metrics yet).
+    """Pre-filter the enhancer table and score every row (no metrics yet).
 
-    Split out from metric finalization so the evaluator can compute a shared
-    target set across models before ranking (see
+    ``model`` may be a :class:`~regrex.evaluation.score_source.ScoreSource` or a
+    plain :class:`~regrex.models.base.BaseModel` (wrapped automatically). Split
+    out from metric finalization so the evaluator can compute a shared target
+    set across models before ranking (see
     :func:`finalize_validated_enhancer_entry`). Pass ``table`` to reuse an
     already-loaded enhancer table (e.g. the one used for validation).
     """
+    source = as_score_source(model)
     skipped_rows: list[dict[str, object]] = []
 
     table = _filter_input_table(entry=entry, skipped=skipped_rows, table=table)
@@ -547,17 +550,9 @@ def score_validated_enhancer_entry(
         logger.error(msg)
         raise ValueError(msg)
 
-    track_names = resolve_track_names(model=model, species=entry.species)
+    track_names = source.track_names(entry.species)
     table = table.reset_index(drop=True)
-    if isinstance(model, BigWigSignalModel):
-        try:
-            scores, table = _score_from_bigwig(table=table, entry=entry, model=model, skipped=skipped_rows)
-        finally:
-            model.close()
-    elif entry.sequence_column is not None:
-        scores, table = _score_from_sequence_column(table=table, entry=entry, model=model, skipped=skipped_rows)
-    else:
-        scores, table = _score_from_fasta(table=table, entry=entry, model=model, skipped=skipped_rows)
+    scores, table = source.score(table=table, entry=entry, skipped=skipped_rows)
 
     return _ScoredEntry(entry=entry, table=table, scores=scores, track_names=track_names, skipped_rows=skipped_rows)
 
@@ -689,7 +684,7 @@ def finalize_validated_enhancer_entry(
 
 def run_validated_enhancer_eval(
     entry: ValidatedEnhancerEntry,
-    model: BaseModel,
+    model: ScoreSource | BaseModel,
     output_dir: Path,
 ) -> ValidatedEnhancerResult:
     """Run validated natural enhancer evaluation for one manifest entry.
@@ -710,15 +705,17 @@ def run_validated_enhancer_eval(
 
     Args:
         entry: Manifest entry describing the table, target mapping, and metrics.
-        model: Loaded ``BaseModel`` whose ``forward_onehot`` produces predictions.
+        model: Loaded ``BaseModel`` (or a ``ScoreSource``) that produces
+            per-track predictions for each enhancer.
         output_dir: Root of the eval output; per-model plots are written under
             ``output_dir/plots/<model_slug>/``.
 
     Returns:
         ``ValidatedEnhancerResult`` with the summary, per-row, and skipped tables.
     """
+    source = as_score_source(model)
     table = load_table(entry.enhancer_table)
-    validate_validated_enhancer_entry(entry=entry, model=model, table=table)
-    scored = score_validated_enhancer_entry(entry=entry, model=model, table=table)
+    validate_validated_enhancer_entry(entry=entry, model=source, table=table)
+    scored = score_validated_enhancer_entry(entry=entry, model=source, table=table)
     shared_labels = supported_labels(entry, scored.track_names) if entry.restrict_to_shared_targets else None
     return finalize_validated_enhancer_entry(scored=scored, output_dir=output_dir, shared_labels=shared_labels)

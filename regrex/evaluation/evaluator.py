@@ -28,6 +28,7 @@ from regrex.evaluation.metrics_registry import (
     compute_torchmetrics_metric,
 )
 from regrex.evaluation.predictor import PredBundle, predict_and_cache
+from regrex.evaluation.score_source import build_score_source
 from regrex.evaluation.validated_enhancers import (
     ValidatedEnhancerResult,
     finalize_validated_enhancer_entry,
@@ -324,12 +325,13 @@ def _run_validated_enhancer_evaluation(
     for entry in entries:
         logger.info("=" * 60)
         logger.info("Validated-enhancer evaluation: %s (model '%s')", entry.name, entry.model)
-        model = load_model(entry.model, device=device)
+        source = build_score_source(entry.model, device=device)
         table = load_table(entry.enhancer_table)
-        validate_validated_enhancer_entry(entry=entry, model=model, table=table)
-        scored_entries.append(score_validated_enhancer_entry(entry=entry, model=model, table=table))
+        validate_validated_enhancer_entry(entry=entry, model=source, table=table)
+        scored_entries.append(score_validated_enhancer_entry(entry=entry, model=source, table=table))
 
-        del model
+        source.close()
+        del source
         if torch.device(device).type == "cuda":
             torch.cuda.empty_cache()
 

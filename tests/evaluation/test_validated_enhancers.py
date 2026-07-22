@@ -884,12 +884,13 @@ class TestBigWigSignalScoring:
     """End-to-end validated-enhancer scoring against a bigWig-signal oracle."""
 
     def _model(self, tmp_path: Path):
-        from regrex.models.bigwig_signal import BigWigSignalModel
+        from regrex.data.bigwig_signal import BigWigSignalReader
+        from regrex.evaluation.score_source import BigWigScoreSource
 
         # track_a peaks on [10,20); track_b peaks on [100,110); flat 1.0 elsewhere.
         a = _write_bigwig(tmp_path / "track_a.bw", [(0, 10, 1.0), (10, 20, 5.0), (20, 1000, 1.0)])
         b = _write_bigwig(tmp_path / "track_b.bw", [(0, 100, 1.0), (100, 110, 5.0), (110, 1000, 1.0)])
-        return BigWigSignalModel({"track_a": str(a), "track_b": str(b)})
+        return BigWigScoreSource(BigWigSignalReader({"track_a": str(a), "track_b": str(b)}))
 
     def _table(self, tmp_path: Path) -> str:
         path = tmp_path / "enhancers.csv"
