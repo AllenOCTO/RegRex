@@ -370,21 +370,31 @@ class DilatedCNN(BaseModel):
         Both ``forward`` (integer path) and ``forward_onehot`` (one-hot
         path) delegate here after converting to ``(B, 4, L)``.
 
-        When ``content_mask`` is given it follows the symmetric residual crops so it
-        stays aligned with the feature length at the GAP, where
-        :func:`~regrex.models.pooling.masked_mean` excludes fill positions. Intermediate
-        pooling is rejected because generic pooling cannot preserve mask semantics.
+        When ``content_mask`` is given it is downsampled by the *same* ``first_pool``
+        and symmetric residual crops the features undergo, so it stays length-aligned at
+        the GAP, where :func:`~regrex.models.pooling.masked_mean` keeps fill out of the
+        average. This preserves *alignment*, not exact masked-pooling semantics: a pool
+        window straddling the content/fill boundary can fold fill-derived activations
+        into a bin the mask marks valid (as ``first_conv``'s receptive field already
+        does). It is an accepted boundary approximation whose goal is to stop the GAP
+        denominator being diluted by fill; exact mask-aware pooling (``pool(x*m)/pool(m)``)
+        is deferred.
         """
         # Track the content mask as a float (B, 1, L) so it can broadcast across
-        # channels and follow the residual crops.
+        # channels and follow the features' spatial reductions (pool + crops).
         mask: torch.Tensor | None = None
         if content_mask is not None:
             if content_mask.shape != (x.size(0), x.size(2)):
                 msg = f"Expected content_mask (B={x.size(0)}, L={x.size(2)}), got {tuple(content_mask.shape)}"
                 logger.error(msg)
                 raise ValueError(msg)
-            if self.first_pool is not None:
-                msg = "content_mask is not supported when first_pool is configured"
+            # Reusing first_pool on the mask (below) only downsamples correctly if the
+            # pool is parameter-free (MaxPool/AvgPool); a parameterized pool would apply
+            # learned weights to a 0/1 mask and silently corrupt it. Even parameter-free,
+            # a padded AvgPool1d (count_include_pad=True) softens the mask to fractional
+            # edge values rather than a clean 0/1 -- an accepted approximation, not exact.
+            if self.first_pool is not None and any(p.numel() for p in self.first_pool.parameters()):
+                msg = "content_mask requires a parameter-free first_pool; got a parameterized pool"
                 logger.error(msg)
                 raise ValueError(msg)
             # Match x's device and dtype: the mask may arrive on CPU while x is on GPU.
@@ -398,6 +408,10 @@ class DilatedCNN(BaseModel):
             x = self.first_activation(x)
         if self.first_pool is not None:
             x = self.first_pool(x)
+            if mask is not None:
+                # Reuse the same pool (guaranteed parameter-free above) so the mask
+                # downsamples to the identical spatial length as the features.
+                mask = self.first_pool(mask)
         if self.first_dropout is not None:
             x = self.first_dropout(x)
 

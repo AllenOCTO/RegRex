@@ -823,13 +823,17 @@ class TestContentMaskGAP:
             y_oh = model.forward_onehot(x_onehot, content_mask=content_mask)
         torch.testing.assert_close(y_int, y_oh, atol=1e-5, rtol=1e-5)
 
-    def test_first_pool_with_mask_raises(self, minimal_kwargs):
-        """Intermediate pooling cannot generically exclude fill-derived activations."""
+    def test_parameterized_first_pool_with_mask_raises(self, minimal_kwargs):
+        """Reusing first_pool on the mask is only valid if the pool is parameter-free.
+
+        A parameterized pool (e.g. a strided conv) would apply learned weights to the 0/1
+        mask and silently corrupt it, so threading a content_mask through one must fail loudly.
+        """
         model = DilatedCNN(**minimal_kwargs)
-        model.first_pool = torch.nn.MaxPool1d(kernel_size=2)
+        model.first_pool = torch.nn.Conv1d(model.first_conv.out_channels, model.first_conv.out_channels, 3)
         model.eval()
         seq, content_mask = self._n_padded_seq(minimal_kwargs["seq_len"], content_len=64)
-        with pytest.raises(ValueError, match="first_pool"):
+        with pytest.raises(ValueError, match="parameter-free"):
             model(seq, content_mask=content_mask)
 
     @pytest.mark.skipif(not torch.cuda.is_available(), reason="mixed-device test needs CUDA")
