@@ -13,6 +13,7 @@ manifest:
   - /s3_data/data/nelson/DNASeq-model/model-zoo/M1/M1_mouse_CRESted/epoch=63-val__loss=-0.04.ckpt
   - /s3_data/data/nelson/DNASeq-model/model-zoo/M1/M1_mouse_DCNN/epoch=23-val__loss=0.01.ckpt
   - /s3_data/data/nelson/DNASeq-model/model-zoo/M1/M1_mouse_DCNN_512/epoch=63-val__loss=0.01.ckpt
+  - /s3_data/data/nelson/DNASeq-model/model-zoo/M1/M1_mouse_CRESted_aug_abl_coupled_l2/epoch=35-val__loss=-0.22.ckpt
   restrict_to_shared_targets: true
   entries:
   - entry_type: validated_enhancer_eval
@@ -37,11 +38,13 @@ manifest:
     class_column: Class
     positive_class_prefixes:
     - On_Target
+    - Mixed_Target
     model_groups:
     - models:
       - /s3_data/data/nelson/DNASeq-model/model-zoo/M1/M1_mouse_CRESted/epoch=63-val__loss=-0.04.ckpt
       - /s3_data/data/nelson/DNASeq-model/model-zoo/M1/M1_mouse_DCNN/epoch=99-val__loss=-0.25.ckpt
       - /s3_data/data/nelson/DNASeq-model/model-zoo/M1/M1_mouse_DCNN_512/epoch=99-val__loss=0.11.ckpt
+      - /s3_data/data/nelson/DNASeq-model/model-zoo/M1/M1_mouse_CRESted_aug_abl_coupled_l2/epoch=35-val__loss=-0.22.ckpt
       target_to_track:
         Astro: Astro
         Endo: Endo

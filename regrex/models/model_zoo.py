@@ -104,7 +104,6 @@ def resolve_bigwig_manifest(ref: str, *, registry_path: Path | None = None) -> s
     return None
 
 
-
 def load_model(
     name: str,
     *,
