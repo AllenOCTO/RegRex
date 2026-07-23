@@ -330,7 +330,8 @@ def _parse_coordinate(coord: object) -> tuple[str, int, int] | None:
     """Parse a ``chr:start-end`` string into ``(chrom, start, end)``.
 
     Commas in the coordinate are stripped. Returns ``None`` when the value is
-    not a well-formed coordinate (missing ``:``/``-`` or non-integer bounds).
+    not a well-formed coordinate (missing ``:``/``-``, non-integer bounds, or
+    ``end <= start``).
     """
     text = str(coord).replace(",", "").strip()
     if ":" not in text or "-" not in text:
@@ -338,9 +339,12 @@ def _parse_coordinate(coord: object) -> tuple[str, int, int] | None:
     chrom, rest = text.split(":", 1)
     start_str, _, end_str = rest.partition("-")
     try:
-        return chrom, int(start_str), int(end_str)
+        start, end = int(start_str), int(end_str)
     except ValueError:
         return None
+    if end <= start:
+        return None
+    return chrom, start, end
 
 
 def _score_from_bigwig(
@@ -714,8 +718,11 @@ def run_validated_enhancer_eval(
         ``ValidatedEnhancerResult`` with the summary, per-row, and skipped tables.
     """
     source = as_score_source(model)
-    table = load_table(entry.enhancer_table)
-    validate_validated_enhancer_entry(entry=entry, model=source, table=table)
-    scored = score_validated_enhancer_entry(entry=entry, model=source, table=table)
-    shared_labels = supported_labels(entry, scored.track_names) if entry.restrict_to_shared_targets else None
-    return finalize_validated_enhancer_entry(scored=scored, output_dir=output_dir, shared_labels=shared_labels)
+    try:
+        table = load_table(entry.enhancer_table)
+        validate_validated_enhancer_entry(entry=entry, model=source, table=table)
+        scored = score_validated_enhancer_entry(entry=entry, model=source, table=table)
+        shared_labels = supported_labels(entry, scored.track_names) if entry.restrict_to_shared_targets else None
+        return finalize_validated_enhancer_entry(scored=scored, output_dir=output_dir, shared_labels=shared_labels)
+    finally:
+        source.close()
