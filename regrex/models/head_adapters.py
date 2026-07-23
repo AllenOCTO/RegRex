@@ -22,6 +22,7 @@ import torch.nn as nn
 
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import indices_to_onehot
 
 logger = setup_logger(__name__)
 
@@ -517,6 +518,180 @@ class AlphaGenomeAdapter(BaseAdapter):
         }
 
 
+# AlphaGenome encoder channel dim (C in the encoder trunk output (B, C, T)).
+ALPHAGENOME_ENCODER_DIM = 1536
+
+
+def _build_regression_head(
+    in_dim: int,
+    hidden_sizes: list[int],
+    dropout: float,
+    activation: str,
+    num_tracks: int,
+) -> nn.Module:
+    """Build the scalar-regression head: ``[Linear -> Dropout -> act]* -> Linear(num_tracks)``.
+
+    Empty ``hidden_sizes`` yields a single linear layer.
+
+    Args:
+        in_dim: Input feature width (pooled encoder embedding size).
+        hidden_sizes: Hidden layer widths for the MLP; empty for a single linear layer.
+        dropout: Dropout applied after each hidden layer.
+        activation: Hidden-layer activation, ``"relu"`` or ``"gelu"``.
+        num_tracks: Number of output tracks.
+    """
+    acts = {"relu": nn.ReLU, "gelu": nn.GELU}
+    if activation not in acts:
+        msg = f"activation must be one of {list(acts)}, got {activation!r}"
+        logger.error(msg)
+        raise ValueError(msg)
+    if not hidden_sizes:
+        return nn.Linear(in_dim, num_tracks)
+    layers: list[nn.Module] = []
+    prev = in_dim
+    for hidden in hidden_sizes:
+        layers += [nn.Linear(prev, hidden), nn.Dropout(dropout), acts[activation]()]
+        prev = hidden
+    layers.append(nn.Linear(prev, num_tracks))
+    return nn.Sequential(*layers)
+
+
+class AlphaGenomeMPRAAdapter(BaseAdapter):
+    """Adapter that turns an AlphaGenome trunk into an MPRA scalar regressor.
+
+    Unlike :class:`AlphaGenomeAdapter` (which replaces a ``GenomeTracksHead`` and keeps
+    the positional bin dimension, returning ``(B, output_bins, num_tracks)``), this
+    adapter takes the AlphaGenome *encoder* embedding ``(B, C, T)``, pools it to a
+    fixed-size vector, and applies a small linear/MLP head — one scalar per track,
+    ``(B, 1, num_tracks)``. This matches the lentiMPRA fine-tuning recipe (encoder +
+    pooling + linear head) used to reproduce the published test correlations.
+
+    Pooling:
+        ``"mean"``    global average over encoder bins -> ``(B, C)``.
+        ``"flatten"`` center-crop/pad the bin axis to ``n_bins`` and flatten ->
+                      ``(B, C * n_bins)`` (the paper's flatten pooling).
+
+    Example:
+        >>> from regrex.models.alphagenome import AlphaGenomeWrapper
+        >>> pretrained = AlphaGenomeWrapper.from_pretrained()
+        >>> adapter = AlphaGenomeMPRAAdapter(pretrained, num_tracks=1, pooling="flatten", n_bins=2)
+    """
+
+    def __init__(
+        self,
+        model: BaseModel,
+        num_tracks: int,
+        pooling: str = "flatten",
+        n_bins: int = 2,
+        hidden_sizes: list[int] | None = None,
+        dropout: float = 0.0,
+        activation: str = "relu",
+        input_length: int | None = None,
+        **kwargs,
+    ):
+        """Initialize the AlphaGenome MPRA adapter.
+
+        Args:
+            model: Pretrained :class:`~regrex.models.alphagenome.AlphaGenomeWrapper`.
+            num_tracks: Number of MPRA output tracks (e.g. cell types).
+            pooling: ``"mean"`` or ``"flatten"`` (see class docstring).
+            n_bins: Bins kept for ``"flatten"`` pooling (ignored for ``"mean"``).
+            hidden_sizes: Hidden widths for the MLP head; empty/``None`` = single linear.
+            dropout: Dropout after each hidden layer.
+            activation: Hidden-layer activation, ``"relu"`` or ``"gelu"``.
+            input_length: Expected input length in bp. Overrides the (large) native
+                AlphaGenome ``input_length`` so downstream cropping/metadata reflect the
+                short MPRA construct; delegates to the base model when ``None``.
+            **kwargs: Additional kwargs (ignored, for interface compatibility).
+        """
+        super().__init__(model, num_tracks)
+
+        if kwargs:
+            logger.debug(f"Ignoring unused kwargs for AlphaGenomeMPRAAdapter: {list(kwargs.keys())}")
+
+        from regrex.models.alphagenome import AlphaGenomeWrapper
+
+        if not isinstance(model, AlphaGenomeWrapper):
+            msg = f"AlphaGenomeMPRAAdapter expects an AlphaGenomeWrapper instance, got {type(model).__name__}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if pooling not in ("mean", "flatten"):
+            msg = f"pooling must be 'mean' or 'flatten', got {pooling!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        self._encoder = model.model.encoder  # AlphaGenome encoder: (B, L, 4) -> (B, C, T)
+        self._pooling = pooling
+        self._n_bins = n_bins
+        self._input_length_override = input_length
+        in_dim = ALPHAGENOME_ENCODER_DIM if pooling == "mean" else ALPHAGENOME_ENCODER_DIM * n_bins
+        self.mpra_head = _build_regression_head(in_dim, hidden_sizes or [], dropout, activation, num_tracks)
+
+        logger.info(
+            f"Created AlphaGenomeMPRAAdapter: pooling='{pooling}'"
+            + (f", n_bins={n_bins}" if pooling == "flatten" else "")
+            + f", num_tracks={num_tracks}"
+        )
+
+    def _pool(self, trunk: torch.Tensor) -> torch.Tensor:
+        """Pool encoder trunk ``(B, C, T)`` to a fixed-size ``(B, in_dim)`` vector."""
+        if self._pooling == "mean":
+            return trunk.mean(dim=-1)
+        b, c, t = trunk.shape
+        n = self._n_bins
+        if t > n:
+            start = (t - n) // 2
+            trunk = trunk[..., start : start + n]
+        elif t < n:
+            left = (n - t) // 2
+            trunk = nn.functional.pad(trunk, (left, n - t - left))
+        return trunk.reshape(b, c * n)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Training path: integer-encoded ``(B, L)`` -> ``(B, 1, num_tracks)``."""
+        return self.forward_onehot(indices_to_onehot(x))
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        """Differentiable path: one-hot ``(B, L, 4)`` -> ``(B, 1, num_tracks)``.
+
+        The ``forward_onehot`` path preserves gradients for design/optimization.
+        """
+        trunk, _ = self._encoder(x)  # (B, C, T)
+        features = self._pool(trunk)  # (B, in_dim)
+        out = self.mpra_head(features)  # (B, num_tracks)
+        return out.unsqueeze(1)  # (B, 1, num_tracks)
+
+    @property
+    def input_length(self) -> int:
+        """Expected input length (MPRA construct length when overridden)."""
+        if self._input_length_override is not None:
+            return self._input_length_override
+        return self.base_model.input_length
+
+    @property
+    def bin_size(self) -> int:
+        """Always 1 — MPRA models produce a single scalar per sequence."""
+        return 1
+
+    @property
+    def output_bins(self) -> int:
+        """Always 1 — MPRA models produce a single scalar per sequence."""
+        return 1
+
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """Named module groups for selective freezing.
+
+        - ``backbone`` / ``encoder`` — the AlphaGenome encoder trunk.
+        - ``head`` — the new MPRA regression head.
+        """
+        return {
+            "backbone": ["base_model.model.encoder"],
+            "encoder": ["base_model.model.encoder"],
+            "head": ["mpra_head"],
+        }
+
+
 class DilatedCNNAdapter(BaseAdapter):
     """
     Adapter for DilatedCNN models.
@@ -766,7 +941,10 @@ def get_adapter_for_model(
         model: Pretrained model implementing BaseModel interface
         model_type: Type of adapter to create:
             - "enformer": Use EnformerAdapter (wraps HeadAdapterWrapper)
-            - "alphagenome": Use AlphaGenomeAdapter (future)
+            - "alphagenome": Use AlphaGenomeAdapter (replaces a GenomeTracksHead)
+            - "alphagenome_mpra": Use AlphaGenomeMPRAAdapter (encoder + pooling + scalar
+              regression head, output (B, 1, num_tracks))
+            - "dilated_cnn": Use DilatedCNNAdapter
             - "generic": Use GenericHeadAdapter (fallback)
         num_tracks: Number of output tracks for the new head
         **adapter_kwargs: Additional kwargs passed to adapter constructor
@@ -786,6 +964,7 @@ def get_adapter_for_model(
         "enformer": EnformerAdapter,
         "borzoi": BorzoiAdapter,
         "alphagenome": AlphaGenomeAdapter,
+        "alphagenome_mpra": AlphaGenomeMPRAAdapter,
         "dilated_cnn": DilatedCNNAdapter,
         "generic": GenericHeadAdapter,
     }
