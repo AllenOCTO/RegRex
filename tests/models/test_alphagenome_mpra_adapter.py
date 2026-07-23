@@ -136,10 +136,13 @@ class TestValidation:
         with pytest.raises(ValueError, match="pooling"):
             AlphaGenomeMPRAAdapter(ag_wrapper, num_tracks=1, pooling="max")
 
+    def test_rejects_non_positive_n_bins(self, ag_wrapper):
+        with pytest.raises(ValueError, match="n_bins"):
+            AlphaGenomeMPRAAdapter(ag_wrapper, num_tracks=1, pooling="flatten", n_bins=0)
+
     def test_rejects_bad_activation(self, ag_wrapper):
         with pytest.raises(ValueError, match="activation"):
             AlphaGenomeMPRAAdapter(ag_wrapper, num_tracks=1, hidden_sizes=[16], activation="tanh")
-
 
 class TestRegistry:
     def test_registered(self, ag_wrapper):
