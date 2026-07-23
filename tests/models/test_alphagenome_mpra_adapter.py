@@ -144,6 +144,7 @@ class TestValidation:
         with pytest.raises(ValueError, match="activation"):
             AlphaGenomeMPRAAdapter(ag_wrapper, num_tracks=1, hidden_sizes=[16], activation="tanh")
 
+
 class TestRegistry:
     def test_registered(self, ag_wrapper):
         adapter = get_adapter_for_model(ag_wrapper, model_type="alphagenome_mpra", num_tracks=2, pooling="mean")
