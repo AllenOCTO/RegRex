@@ -662,6 +662,17 @@ class AlphaGenomeMPRAAdapter(BaseAdapter):
         The ``forward_onehot`` path preserves gradients for design/optimization.
         """
         trunk, _ = self._encoder(x)  # (B, C, T)
+        if trunk.dim() != 3:
+            msg = f"Expected encoder trunk of shape (B, C, T), got {tuple(trunk.shape)}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if trunk.size(1) != ALPHAGENOME_ENCODER_DIM:
+            msg = (
+                f"Expected AlphaGenome encoder channel dim C={ALPHAGENOME_ENCODER_DIM}, got C={trunk.size(1)}. "
+                "If using a different checkpoint/architecture, update ALPHAGENOME_ENCODER_DIM (or derive it dynamically)."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
         features = self._pool(trunk)  # (B, in_dim)
         out = self.mpra_head(features)  # (B, num_tracks)
         return out.unsqueeze(1)  # (B, 1, num_tracks)
