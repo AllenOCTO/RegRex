@@ -620,6 +620,11 @@ class AlphaGenomeMPRAAdapter(BaseAdapter):
             logger.error(msg)
             raise ValueError(msg)
 
+        if pooling == "flatten" and n_bins < 1:
+            msg = f"n_bins must be >= 1 for flatten pooling, got {n_bins}"
+            logger.error(msg)
+            raise ValueError(msg)
+
         self._encoder = model.model.encoder  # AlphaGenome encoder: (B, L, 4) -> (B, C, T)
         self._pooling = pooling
         self._n_bins = n_bins
