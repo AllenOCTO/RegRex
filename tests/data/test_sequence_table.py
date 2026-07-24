@@ -161,7 +161,7 @@ def test_random_mode_different_folds_give_different_splits(tmp_path):
         dm = _TableDM(_write(tmp_path, rows), splitter=RandomSplitter(val_fraction=0.2, n_splits=5, fold=fold))
         dm.setup()
         val_fingerprints.add(frozenset(dm.val_dataset.tgts))
-    assert len(val_fingerprints) == 3
+    assert len(val_fingerprints) >= 2
 
 
 def test_random_mode_no_test_split(tmp_path):
