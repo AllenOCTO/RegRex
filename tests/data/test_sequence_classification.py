@@ -239,3 +239,61 @@ def test_whitespace_stripped_no_duplicate_classes(tmp_path):
     dm.setup()
     assert dm.train_dataset.celltype_names == ["Strong", "Weak"]  # not [' Strong', ' Weak', ...]
     assert len(dm.train_dataset) + len(dm.val_dataset) == 4
+
+
+# ---------------------------------------------------------------------------
+# split_mode passthrough
+# ---------------------------------------------------------------------------
+
+
+def test_classification_random_split_mode(csv_table):
+    """split_mode='random' produces a val set of approximately val_fraction size."""
+    dm = SequenceClassificationDataModule(
+        table_path=csv_table,
+        sequence_column="seq",
+        label_column="label",
+        input_length=32,
+        split_mode="random",
+        val_fraction=0.2,
+        n_splits=5,
+        fold=0,
+        num_workers=0,
+        drop_last=False,
+        seed=1,
+    )
+    dm.setup()
+    total = len(dm.train_dataset) + len(dm.val_dataset)
+    assert total == 15
+    # val_fraction=0.2 of 15 -> 3 rows
+    assert len(dm.val_dataset) == 3
+    assert dm.test_dataset is None
+
+
+def test_classification_column_split_mode(tmp_path):
+    """split_mode='column' routes rows by the split_column value."""
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    bases = list("ACGT")
+    rows = ["seq,label,split"]
+    for label, split, n in [("low", "train", 6), ("low", "val", 2), ("high", "train", 4), ("high", "val", 2)]:
+        for _ in range(n):
+            seq = "".join(rng.choice(bases, size=40))
+            rows.append(f"{seq},{label},{split}")
+    path = tmp_path / "col.csv"
+    path.write_text("\n".join(rows))
+
+    dm = SequenceClassificationDataModule(
+        table_path=path,
+        sequence_column="seq",
+        label_column="label",
+        input_length=32,
+        split_mode="column",
+        split_column="split",
+        num_workers=0,
+        drop_last=False,
+    )
+    dm.setup()
+    assert len(dm.train_dataset) == 10
+    assert len(dm.val_dataset) == 4
+    assert dm.test_dataset is None

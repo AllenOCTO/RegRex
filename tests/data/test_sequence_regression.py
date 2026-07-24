@@ -83,7 +83,7 @@ def test_split_column_sizes_and_batch(tmp_path):
         + [{"seq": SEQ, "y": 2.0, "split": "val"}] * 2
         + [{"seq": SEQ, "y": 3.0, "split": "test"}] * 3
     )
-    dm = _make_dm(tmp_path, rows, split_column="split")
+    dm = _make_dm(tmp_path, rows, split_mode="column", split_column="split")
     dm.setup()
     assert len(dm.train_dataset) == 5
     assert len(dm.val_dataset) == 2
@@ -104,7 +104,7 @@ def test_target_values_round_trip(tmp_path):
         {"seq": SEQ, "y": 0.25, "split": "test"},
         {"seq": SEQ, "y": -0.75, "split": "test"},
     ] + [{"seq": SEQ, "y": 1.0, "split": "train"}] * 2
-    dm = _make_dm(tmp_path, rows, split_column="split")
+    dm = _make_dm(tmp_path, rows, split_mode="column", split_column="split")
     dm.setup()
     targets = dm.test_dataset._targets  # (N, 1, 1)
     torch.testing.assert_close(targets[:, 0, 0], torch.tensor([0.25, -0.75]))
@@ -121,7 +121,7 @@ def test_kfold_without_split_column(tmp_path):
 
 def test_multi_target_columns(tmp_path):
     rows = [{"seq": SEQ, "a": 1.0, "b": 2.0, "split": "train"}] * 4
-    dm = _make_dm(tmp_path, rows, target_columns=["a", "b"], split_column="split")
+    dm = _make_dm(tmp_path, rows, target_columns=["a", "b"], split_mode="column", split_column="split")
     dm.setup()
     assert dm.train_dataset.celltype_names == ["a", "b"]
     assert next(iter(dm.train_dataloader()))["target"].shape == (2, 1, 2)
@@ -129,7 +129,7 @@ def test_multi_target_columns(tmp_path):
 
 def test_string_target_column_normalized(tmp_path):
     rows = [{"seq": SEQ, "y": 1.0, "split": "train"}] * 3
-    dm = _make_dm(tmp_path, rows, target_columns="y", split_column="split")
+    dm = _make_dm(tmp_path, rows, target_columns="y", split_mode="column", split_column="split")
     assert dm.target_columns == ["y"]
     dm.setup()
     assert dm.train_dataset.celltype_names == ["y"]
@@ -137,13 +137,43 @@ def test_string_target_column_normalized(tmp_path):
 
 def test_non_numeric_target_raises(tmp_path):
     rows = [{"seq": SEQ, "y": "high", "split": "train"}] * 3
-    dm = _make_dm(tmp_path, rows, split_column="split")
+    dm = _make_dm(tmp_path, rows, split_mode="column", split_column="split")
     with pytest.raises(ValueError, match="numeric"):
         dm.setup()
 
 
 def test_non_finite_target_raises(tmp_path):
     rows = [{"seq": SEQ, "y": 1.0, "split": "train"}, {"seq": SEQ, "y": "nan", "split": "train"}]
-    dm = _make_dm(tmp_path, rows, split_column="split")
+    dm = _make_dm(tmp_path, rows, split_column="split", split_mode="column")
     with pytest.raises(ValueError, match="non-finite"):
         dm.setup()
+
+
+# ---------------------------------------------------------------------------
+# split_mode passthrough
+# ---------------------------------------------------------------------------
+
+
+def test_regression_random_split_mode(tmp_path):
+    """split_mode='random' produces val set ≈ val_fraction and no test split."""
+    n = 50
+    rows = [{"seq": SEQ, "y": float(i)} for i in range(n)]
+    dm = _make_dm(tmp_path, rows, split_mode="random", val_fraction=0.2, n_splits=5, fold=0)
+    dm.setup()
+    assert len(dm.val_dataset) == 10  # 20 % of 50
+    assert len(dm.train_dataset) == 40
+    assert dm.test_dataset is None
+
+
+def test_regression_column_split_mode(tmp_path):
+    """split_mode='column' with explicit split_column works end-to-end."""
+    rows = (
+        [{"seq": SEQ, "y": 1.0, "split": "train"}] * 6
+        + [{"seq": SEQ, "y": 2.0, "split": "val"}] * 2
+        + [{"seq": SEQ, "y": 3.0, "split": "test"}] * 2
+    )
+    dm = _make_dm(tmp_path, rows, split_mode="column", split_column="split")
+    dm.setup()
+    assert len(dm.train_dataset) == 6
+    assert len(dm.val_dataset) == 2
+    assert len(dm.test_dataset) == 2

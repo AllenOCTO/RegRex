@@ -12,10 +12,10 @@ continuous target hooks. Encoding is delegated to
 :class:`~regrex.data.regression_sequence_data.RegressionSequenceData`
 (a :class:`~regrex.data.sequence_data.SequenceData` subclass).
 
-Splitting is either by an explicit split column (e.g. lentiMPRA folds pre-mapped to
-train/val/test by ``scripts/mpra/prepare_lentimpra.py``) or K-fold when no split column is
-given. Targets are shaped ``(1, T)`` so ``process_single_batch``'s crop/mask path is a
-no-op and predictions/targets line up as ``(B, T)`` for ``MSELoss``.
+All three split modes from the base class are supported. ``split_mode="column"`` is the
+typical choice for MPRA datasets with pre-defined folds (e.g. lentiMPRA). Targets are
+shaped ``(1, T)`` so ``process_single_batch``'s crop/mask path is a no-op and
+predictions/targets line up as ``(B, T)`` for ``MSELoss``.
 """
 
 from __future__ import annotations
@@ -57,8 +57,10 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
         sequence_column: str,
         target_columns: str | list[str],
         input_length: int,
+        split_mode: str = "kfold",
         split_column: str | None = None,
         split_labels: tuple[str, str, str] = ("train", "val", "test"),
+        val_fraction: float = 0.2,
         n_splits: int = 5,
         fold: int = 0,
         batch_size: int = 16,
@@ -76,16 +78,17 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
             sequence_column: Column holding DNA strings.
             target_columns: One column name or a list of continuous target columns.
             input_length: Model input length; sequences are center cropped/padded to it.
-            split_column: If set, split by this column's values (see ``split_labels``);
-                if ``None``, use stratification-free K-fold with ``n_splits``/``fold``.
+            split_mode: One of ``"kfold"`` (default), ``"random"``, or ``"column"``.
+            split_column: Column with split labels (required when ``split_mode="column"``).
             split_labels: ``(train, val, test)`` values expected in ``split_column``.
-            n_splits: Number of folds (K-fold mode only).
-            fold: Held-out validation fold index (K-fold mode only).
+            val_fraction: Fraction held out for validation in ``"random"`` mode.
+            n_splits: Number of folds / random draws.
+            fold: Held-out validation fold index (``0 <= fold < n_splits``).
             batch_size: Samples per batch.
             num_workers: DataLoader worker processes.
             pin_memory: Pin memory for GPU transfer.
             drop_last: Drop the last (incomplete) training batch.
-            seed: Seed for the K-fold shuffle.
+            seed: Random seed for reproducible splits.
             species: Species tag; read by ``train.py`` for interface parity.
             mode: Must be ``"single-species"`` (so ``cfg.mode = ${data.mode}`` resolves).
         """
@@ -93,8 +96,10 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
             table_path=table_path,
             sequence_column=sequence_column,
             input_length=input_length,
+            split_mode=split_mode,
             split_column=split_column,
             split_labels=split_labels,
+            val_fraction=val_fraction,
             n_splits=n_splits,
             fold=fold,
             batch_size=batch_size,

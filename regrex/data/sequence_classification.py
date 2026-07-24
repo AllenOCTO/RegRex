@@ -23,9 +23,11 @@ pipeline unchanged:
   one-hot targets — exactly what ``CrossEntropyLoss`` (class-probability targets)
   expects.
 
-Splitting is stratified K-fold: fold ``fold`` is held out for validation and the
-remaining folds form the training set. Run all folds (varying ``fold``) to obtain
-out-of-fold predictions for a robust estimate on small datasets.
+All three split modes from :class:`~regrex.data.sequence_table.SequenceTableDataModule`
+are supported. The default (``split_mode="kfold"``) uses stratified K-fold: fold ``fold``
+is held out for validation. ``split_mode="random"`` draws ``n_splits`` independent
+stratified train/val splits and selects one via ``fold``. ``split_mode="column"`` assigns
+rows by the values in ``split_column`` (e.g. a species-based split).
 """
 
 from __future__ import annotations
@@ -55,11 +57,11 @@ class SequenceClassificationDataset(SequenceItemDataset):
 
 
 class SequenceClassificationDataModule(SequenceTableDataModule):
-    """Stratified K-fold sequence-to-label classification from a CSV/TSV table.
+    """Sequence-to-label classification from a CSV/TSV table, with flexible split modes.
 
-    Fold ``fold`` (0-based) is held out for validation; the remaining folds train.
-    There is no separate test split — for a held-out estimate on small data, run
-    every ``fold`` and pool the validation (out-of-fold) predictions.
+    Default (``split_mode="kfold"``): fold ``fold`` (0-based) is held out for validation;
+    remaining folds train. ``split_mode="random"`` draws ``n_splits`` independent stratified
+    splits; ``split_mode="column"`` assigns rows by ``split_column`` values.
     """
 
     def __init__(
@@ -68,6 +70,9 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
         sequence_column: str,
         label_column: str,
         input_length: int,
+        split_mode: str = "kfold",
+        split_column: str | None = None,
+        val_fraction: float = 0.2,
         n_splits: int = 5,
         fold: int = 0,
         class_names: list[str] | None = None,
@@ -86,7 +91,10 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
             sequence_column: Column holding DNA strings.
             label_column: Column holding categorical labels.
             input_length: Model input length; sequences are center cropped/padded to it.
-            n_splits: Number of stratified folds.
+            split_mode: One of ``"kfold"`` (default), ``"random"``, or ``"column"``.
+            split_column: Column with split labels (required when ``split_mode="column"``).
+            val_fraction: Fraction held out for validation in ``"random"`` mode.
+            n_splits: Number of folds / random draws.
             fold: Held-out validation fold index (``0 <= fold < n_splits``).
             class_names: Fixed class order (e.g. ordinal). If ``None``, sorted unique
                 labels are used. Every observed label must appear here.
@@ -105,7 +113,9 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
             table_path=table_path,
             sequence_column=sequence_column,
             input_length=input_length,
-            split_column=None,
+            split_mode=split_mode,
+            split_column=split_column,
+            val_fraction=val_fraction,
             n_splits=n_splits,
             fold=fold,
             batch_size=batch_size,
@@ -139,14 +149,15 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
         self._name_to_idx = {name: i for i, name in enumerate(class_names)}
         self._labels = np.array([self._name_to_idx[label] for label in raw_labels])
 
-        min_count = np.bincount(self._labels, minlength=len(class_names)).min()
-        if min_count < self.n_splits:
-            msg = (
-                f"Smallest class has {min_count} samples < n_splits={self.n_splits}; "
-                "stratified K-fold needs at least n_splits samples per class."
-            )
-            logger.error(msg)
-            raise ValueError(msg)
+        if self.split_mode == "kfold":
+            min_count = np.bincount(self._labels, minlength=len(class_names)).min()
+            if min_count < self.n_splits:
+                msg = (
+                    f"Smallest class has {min_count} samples < n_splits={self.n_splits}; "
+                    "stratified K-fold needs at least n_splits samples per class."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
 
     def _stratify_labels(self) -> np.ndarray | None:
         return self._labels

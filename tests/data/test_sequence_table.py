@@ -55,7 +55,7 @@ def test_split_column_train_val_test(tmp_path):
         + [{"seq": "ACGTACGT", "y": 2.0, "split": "val"}] * 2
         + [{"seq": "ACGTACGT", "y": 3.0, "split": "test"}] * 3
     )
-    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    dm = _TableDM(_write(tmp_path, rows), split_mode="column", split_column="split", batch_size=2)
     dm.setup()
     assert len(dm.train_dataset) == 5
     assert len(dm.val_dataset) == 2
@@ -67,7 +67,7 @@ def test_split_column_train_val_test(tmp_path):
 
 def test_split_column_is_case_insensitive(tmp_path):
     rows = [{"seq": "ACGTACGT", "y": 1.0, "split": "TRAIN"}] * 3 + [{"seq": "ACGTACGT", "y": 2.0, "split": "Val"}] * 2
-    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    dm = _TableDM(_write(tmp_path, rows), split_mode="column", split_column="split", batch_size=2)
     dm.setup()
     assert len(dm.train_dataset) == 3
     assert len(dm.val_dataset) == 2
@@ -75,7 +75,7 @@ def test_split_column_is_case_insensitive(tmp_path):
 
 def test_split_column_no_test_group(tmp_path):
     rows = [{"seq": "ACGTACGT", "y": 1.0, "split": "train"}] * 4 + [{"seq": "ACGTACGT", "y": 2.0, "split": "val"}] * 2
-    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    dm = _TableDM(_write(tmp_path, rows), split_mode="column", split_column="split", batch_size=2)
     dm.setup()
     assert dm.test_dataset is None
     assert dm.test_dataloader() is None
@@ -96,7 +96,7 @@ def test_blank_sequence_row_dropped(tmp_path):
         {"seq": "", "y": 2.0, "split": "train"},
         {"seq": "ACGT", "y": 3.0, "split": "val"},
     ]
-    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    dm = _TableDM(_write(tmp_path, rows), split_mode="column", split_column="split", batch_size=2)
     dm.setup()
     assert len(dm.train_dataset) == 1  # blank-sequence row dropped
 
@@ -117,7 +117,7 @@ def test_unrecognized_split_value_warns(tmp_path, caplog):
         + [{"seq": "ACGTACGT", "y": 2.0, "split": "val"}] * 2
         + [{"seq": "ACGTACGT", "y": 3.0, "split": "validation"}] * 2  # typo -> unrecognized
     )
-    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    dm = _TableDM(_write(tmp_path, rows), split_mode="column", split_column="split", batch_size=2)
     with caplog.at_level(logging.WARNING):
         dm.setup()
     assert len(dm.train_dataset) == 3
@@ -129,6 +129,89 @@ def test_unrecognized_split_value_warns(tmp_path, caplog):
 def test_empty_train_split_raises(tmp_path):
     """An empty training split fails fast in setup(), not later in train_dataloader()."""
     rows = [{"seq": "ACGTACGT", "y": 1.0, "split": "val"}] * 3
-    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    dm = _TableDM(_write(tmp_path, rows), split_mode="column", split_column="split", batch_size=2)
     with pytest.raises(ValueError, match="Training split is empty"):
         dm.setup()
+
+
+# ---------------------------------------------------------------------------
+# split_mode="column" explicit
+# ---------------------------------------------------------------------------
+
+
+def test_column_mode_explicit(tmp_path):
+    """split_mode='column' routes by split_column values — train/val/test."""
+    rows = (
+        [{"seq": "ACGTACGT", "y": 1.0, "split": "train"}] * 5
+        + [{"seq": "ACGTACGT", "y": 2.0, "split": "val"}] * 2
+        + [{"seq": "ACGTACGT", "y": 3.0, "split": "test"}] * 3
+    )
+    dm = _TableDM(_write(tmp_path, rows), split_mode="column", split_column="split", batch_size=2)
+    dm.setup()
+    assert len(dm.train_dataset) == 5
+    assert len(dm.val_dataset) == 2
+    assert len(dm.test_dataset) == 3
+
+
+def test_column_mode_requires_split_column(tmp_path):
+    """split_mode='column' without split_column is an immediate ValueError."""
+    rows = [{"seq": "ACGTACGT", "y": 1.0}] * 3
+    with pytest.raises(ValueError, match="split_column"):
+        _TableDM(_write(tmp_path, rows), split_mode="column")
+
+
+# ---------------------------------------------------------------------------
+# split_mode="random"
+# ---------------------------------------------------------------------------
+
+
+def test_random_mode_val_fraction(tmp_path):
+    """val set size ≈ val_fraction * N."""
+    n = 100
+    rows = [{"seq": "ACGTACGT", "y": float(i)} for i in range(n)]
+    dm = _TableDM(_write(tmp_path, rows), split_mode="random", val_fraction=0.2, n_splits=5, fold=0)
+    dm.setup()
+    # With 100 rows and val_fraction=0.2, ShuffleSplit yields exactly 20 val rows.
+    assert len(dm.val_dataset) == 20
+    assert len(dm.train_dataset) == 80
+    assert dm.test_dataset is None
+
+
+def test_random_mode_different_folds_give_different_splits(tmp_path):
+    """Different fold indices select different random draws — val sets differ."""
+    n = 50
+    rows = [{"seq": "ACGTACGT", "y": float(i)} for i in range(n)]
+
+    val_sizes = set()
+    for fold in range(3):
+        dm = _TableDM(_write(tmp_path, rows), split_mode="random", val_fraction=0.2, n_splits=5, fold=fold)
+        dm.setup()
+        # Collect a fingerprint of the val targets to detect distinct draws.
+        val_targets = frozenset(ds.tgts[i] for i in range(len(dm.val_dataset)) for ds in [dm.val_dataset])
+        val_sizes.add(val_targets)
+    # Different folds sample different subsets; all three fingerprints should differ.
+    assert len(val_sizes) == 3
+
+
+def test_random_mode_no_test_split(tmp_path):
+    rows = [{"seq": "ACGTACGT", "y": float(i)} for i in range(20)]
+    dm = _TableDM(_write(tmp_path, rows), split_mode="random", val_fraction=0.2, n_splits=3, fold=0)
+    dm.setup()
+    assert dm.test_dataset is None
+
+
+# ---------------------------------------------------------------------------
+# split_mode validation
+# ---------------------------------------------------------------------------
+
+
+def test_unknown_split_mode_raises(tmp_path):
+    rows = [{"seq": "ACGTACGT", "y": 1.0}] * 4
+    with pytest.raises(ValueError, match="split_mode"):
+        _TableDM(_write(tmp_path, rows), split_mode="stratified")
+
+
+def test_invalid_val_fraction_raises(tmp_path):
+    rows = [{"seq": "ACGTACGT", "y": 1.0}] * 4
+    with pytest.raises(ValueError, match="val_fraction"):
+        _TableDM(_write(tmp_path, rows), split_mode="random", val_fraction=1.5)

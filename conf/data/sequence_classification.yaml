@@ -1,6 +1,11 @@
 # Sequence-to-label classification from a CSV/TSV table (one categorical label column).
 # Sequences are center cropped/padded to input_length with N (neutral) padding; targets
-# are one-hot (1, C). Stratified K-fold: `fold` is held out for validation.
+# are one-hot (1, C).
+#
+# split_mode controls how train/val are divided:
+#   kfold  — stratified K-fold; fold is held out for validation (default)
+#   random — n_splits independent stratified random draws; val_fraction sets the val size
+#   column — split_column in the CSV contains "train"/"val"/"test" values
 _target_: regrex.data.sequence_classification.SequenceClassificationDataModule
 mode: single-species
 species: Homo_sapiens      # inert for classification; read by train.py (cfg.data.species)
@@ -8,6 +13,9 @@ table_path: ???            # path to the .csv/.tsv
 sequence_column: ???       # e.g. enhancer_sequence
 label_column: ???          # e.g. strength or specificity
 input_length: 2114         # DilatedCNN (BG-human-dilatedCNN) input length
+split_mode: kfold          # kfold | random | column
+split_column: null         # required when split_mode=column
+val_fraction: 0.2          # used only when split_mode=random
 n_splits: 5
 fold: 0                    # 0..n_splits-1; sweep for out-of-fold predictions
 class_names: null          # null -> sorted unique labels; set a list to fix (ordinal) order
