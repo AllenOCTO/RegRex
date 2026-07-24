@@ -47,8 +47,9 @@ class SequenceRegressionDataset(SequenceItemDataset):
 class SequenceRegressionDataModule(SequenceTableDataModule):
     """Sequence-to-value regression from a CSV/TSV table with continuous target column(s).
 
-    Split either by an explicit ``split_column`` (values train/val/test) or, when it is
-    ``None``, by K-fold (``fold`` held out for validation, no test split).
+    Supports all three split modes: ``"kfold"`` (default), ``"random"``, and ``"column"``.
+    ``split_mode`` must be set explicitly; setting ``split_column`` without
+    ``split_mode="column"`` raises a ``ValueError``.
     """
 
     def __init__(

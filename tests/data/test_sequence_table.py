@@ -182,15 +182,13 @@ def test_random_mode_different_folds_give_different_splits(tmp_path):
     n = 50
     rows = [{"seq": "ACGTACGT", "y": float(i)} for i in range(n)]
 
-    val_sizes = set()
+    val_fingerprints = set()
     for fold in range(3):
         dm = _TableDM(_write(tmp_path, rows), split_mode="random", val_fraction=0.2, n_splits=5, fold=fold)
         dm.setup()
-        # Collect a fingerprint of the val targets to detect distinct draws.
-        val_targets = frozenset(ds.tgts[i] for i in range(len(dm.val_dataset)) for ds in [dm.val_dataset])
-        val_sizes.add(val_targets)
+        val_fingerprints.add(frozenset(dm.val_dataset.tgts))
     # Different folds sample different subsets; all three fingerprints should differ.
-    assert len(val_sizes) == 3
+    assert len(val_fingerprints) == 3
 
 
 def test_random_mode_no_test_split(tmp_path):
@@ -203,6 +201,13 @@ def test_random_mode_no_test_split(tmp_path):
 # ---------------------------------------------------------------------------
 # split_mode validation
 # ---------------------------------------------------------------------------
+
+
+def test_split_column_without_column_mode_raises(tmp_path):
+    """Setting split_column while split_mode != 'column' is a configuration error."""
+    rows = [{"seq": "ACGTACGT", "y": 1.0, "split": "train"}] * 4
+    with pytest.raises(ValueError, match="split_column.*ignored"):
+        _TableDM(_write(tmp_path, rows), split_column="split")  # split_mode defaults to "kfold"
 
 
 def test_unknown_split_mode_raises(tmp_path):

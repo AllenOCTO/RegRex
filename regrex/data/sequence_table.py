@@ -158,6 +158,13 @@ class SequenceTableDataModule(L.LightningDataModule):
             msg = "split_mode='column' requires split_column to be set"
             logger.error(msg)
             raise ValueError(msg)
+        if split_column is not None and split_mode != "column":
+            msg = (
+                f"split_column={split_column!r} is set but split_mode={split_mode!r} — "
+                "the column will be ignored. Set split_mode='column' to split by this column."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
         if not (0.0 < val_fraction < 1.0):
             msg = f"val_fraction must be in (0, 1), got {val_fraction}"
             logger.error(msg)
