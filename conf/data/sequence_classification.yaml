@@ -2,10 +2,26 @@
 # Sequences are center cropped/padded to input_length with N (neutral) padding; targets
 # are one-hot (1, C).
 #
-# split_mode controls how train/val are divided:
-#   kfold  — stratified K-fold; fold is held out for validation (default)
-#   random — n_splits independent stratified random draws; val_fraction sets the val size
-#   column — split_column in the CSV contains "train"/"val"/"test" values
+# The split strategy is a nested Splitter object instantiated by Hydra.
+# Switch strategies by swapping the splitter block:
+#
+#   kfold (default):
+#     splitter:
+#       _target_: regrex.data.splitters.KFoldSplitter
+#       n_splits: 5
+#       fold: 0          # sweep data.splitter.fold=0,1,2,3,4 for out-of-fold predictions
+#
+#   random (multiple independent 80/20 draws):
+#     splitter:
+#       _target_: regrex.data.splitters.RandomSplitter
+#       val_fraction: 0.2
+#       n_splits: 5
+#       fold: 0
+#
+#   column (pre-defined split column in the CSV):
+#     splitter:
+#       _target_: regrex.data.splitters.ColumnSplitter
+#       split_column: split   # column with "train"/"val"/"test" values
 _target_: regrex.data.sequence_classification.SequenceClassificationDataModule
 mode: single-species
 species: Homo_sapiens      # inert for classification; read by train.py (cfg.data.species)
@@ -13,11 +29,10 @@ table_path: ???            # path to the .csv/.tsv
 sequence_column: ???       # e.g. enhancer_sequence
 label_column: ???          # e.g. strength or specificity
 input_length: 2114         # DilatedCNN (BG-human-dilatedCNN) input length
-split_mode: kfold          # kfold | random | column
-split_column: null         # required when split_mode=column
-val_fraction: 0.2          # used only when split_mode=random
-n_splits: 5
-fold: 0                    # 0..n_splits-1; sweep for out-of-fold predictions
+splitter:
+  _target_: regrex.data.splitters.KFoldSplitter
+  n_splits: 5
+  fold: 0                  # 0..n_splits-1; sweep data.splitter.fold=0,1,2,3,4
 class_names: null          # null -> sorted unique labels; set a list to fix (ordinal) order
 batch_size: 16
 num_workers: 8

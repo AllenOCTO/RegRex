@@ -10,11 +10,9 @@ table_path: ???            # e.g. data/lentimpra/HepG2_train.csv
 sequence_column: seq
 target_columns: [mean_value]
 input_length: 281          # CRE (230) + minimal promoter (36) + barcode (15)
-split_mode: column         # pre-defined train/val/test folds from prepare_lentimpra.py
-split_column: split        # column containing "train" / "val" / "test" values
-val_fraction: 0.2          # unused here (split_mode=column); kept for config completeness
-n_splits: 5                # unused here (split_mode=column); kept for config completeness
-fold: 0                    # unused here (split_mode=column); kept for config completeness
+splitter:
+  _target_: regrex.data.splitters.ColumnSplitter
+  split_column: split      # column with "train" / "val" / "test" values from prepare_lentimpra.py
 batch_size: 128
 num_workers: 8
 pin_memory: true

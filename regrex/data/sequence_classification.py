@@ -23,11 +23,8 @@ pipeline unchanged:
   one-hot targets — exactly what ``CrossEntropyLoss`` (class-probability targets)
   expects.
 
-All three split modes from :class:`~regrex.data.sequence_table.SequenceTableDataModule`
-are supported. The default (``split_mode="kfold"``) uses stratified K-fold: fold ``fold``
-is held out for validation. ``split_mode="random"`` draws ``n_splits`` independent
-stratified train/val splits and selects one via ``fold``. ``split_mode="column"`` assigns
-rows by the values in ``split_column`` (e.g. a species-based split).
+The split strategy is a :class:`~regrex.data.splitters.Splitter` passed at construction.
+See :mod:`regrex.data.splitters` for built-in strategies.
 """
 
 from __future__ import annotations
@@ -39,6 +36,7 @@ import pandas as pd
 
 from regrex.data.labeled_sequence_data import LabeledSequenceData
 from regrex.data.sequence_table import SequenceItemDataset, SequenceTableDataModule
+from regrex.data.splitters import KFoldSplitter, Splitter
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX
 
@@ -57,11 +55,10 @@ class SequenceClassificationDataset(SequenceItemDataset):
 
 
 class SequenceClassificationDataModule(SequenceTableDataModule):
-    """Sequence-to-label classification from a CSV/TSV table, with flexible split modes.
+    """Sequence-to-label classification from a CSV/TSV table.
 
-    Default (``split_mode="kfold"``): fold ``fold`` (0-based) is held out for validation;
-    remaining folds train. ``split_mode="random"`` draws ``n_splits`` independent stratified
-    splits; ``split_mode="column"`` assigns rows by ``split_column`` values.
+    The split strategy is a :class:`~regrex.data.splitters.Splitter` instance.  Default:
+    :class:`~regrex.data.splitters.KFoldSplitter` (stratified K-fold, fold 0 held out).
     """
 
     def __init__(
@@ -70,11 +67,8 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
         sequence_column: str,
         label_column: str,
         input_length: int,
-        split_mode: str = "kfold",
-        split_column: str | None = None,
-        val_fraction: float = 0.2,
-        n_splits: int = 5,
-        fold: int = 0,
+        splitter: Splitter,
+        *,
         class_names: list[str] | None = None,
         batch_size: int = 16,
         num_workers: int = 0,
@@ -91,11 +85,7 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
             sequence_column: Column holding DNA strings.
             label_column: Column holding categorical labels.
             input_length: Model input length; sequences are center cropped/padded to it.
-            split_mode: One of ``"kfold"`` (default), ``"random"``, or ``"column"``.
-            split_column: Column with split labels (required when ``split_mode="column"``).
-            val_fraction: Fraction held out for validation in ``"random"`` mode.
-            n_splits: Number of folds / random draws.
-            fold: Held-out validation fold index (``0 <= fold < n_splits``).
+            splitter: Split strategy.  See :mod:`regrex.data.splitters`.
             class_names: Fixed class order (e.g. ordinal). If ``None``, sorted unique
                 labels are used. Every observed label must appear here.
             batch_size: Samples per batch.
@@ -103,7 +93,7 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
             pin_memory: Pin memory for GPU transfer.
             drop_last: Drop the last (incomplete) training batch — avoids a size-1
                 batch breaking BatchNorm in train mode. Ignored for validation.
-            seed: Seed for the stratified split shuffle.
+            seed: Seed forwarded to the splitter for reproducibility.
             species: Species tag; inert for this single-species classifier but read
                 by ``train.py`` (``cfg.data.species``) for interface parity.
             mode: Must be ``"single-species"``; classification uses the single-species
@@ -113,11 +103,7 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
             table_path=table_path,
             sequence_column=sequence_column,
             input_length=input_length,
-            split_mode=split_mode,
-            split_column=split_column,
-            val_fraction=val_fraction,
-            n_splits=n_splits,
-            fold=fold,
+            splitter=splitter,
             batch_size=batch_size,
             num_workers=num_workers,
             pin_memory=pin_memory,
@@ -126,7 +112,7 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
             species=species,
             mode=mode,
         )
-        self.save_hyperparameters()
+        self.save_hyperparameters(ignore=["splitter"])
         self.label_column = label_column
         self.class_names = list(class_names) if class_names is not None else None
         self._resolved_class_names: list[str] = []
@@ -149,11 +135,11 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
         self._name_to_idx = {name: i for i, name in enumerate(class_names)}
         self._labels = np.array([self._name_to_idx[label] for label in raw_labels])
 
-        if self.split_mode == "kfold":
+        if isinstance(self.splitter, KFoldSplitter):
             min_count = np.bincount(self._labels, minlength=len(class_names)).min()
-            if min_count < self.n_splits:
+            if min_count < self.splitter.n_splits:
                 msg = (
-                    f"Smallest class has {min_count} samples < n_splits={self.n_splits}; "
+                    f"Smallest class has {min_count} samples < n_splits={self.splitter.n_splits}; "
                     "stratified K-fold needs at least n_splits samples per class."
                 )
                 logger.error(msg)
