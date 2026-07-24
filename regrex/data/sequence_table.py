@@ -264,7 +264,7 @@ class SequenceTableDataModule(L.LightningDataModule):
     def _split_indices(self, df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
         """Return ``(train_idx, val_idx, test_idx)``; ``test_idx`` is ``None`` except in column mode."""
         if self.split_mode == "column":
-            col = df[self.split_column].astype(str).str.strip().str.lower()  # type: ignore[index]
+            col = df[self.split_column].astype(str).str.strip().str.lower()
             train_label, val_label, test_label = self.split_labels
             train_idx = np.where(col.values == train_label)[0]
             val_idx = np.where(col.values == val_label)[0]
