@@ -166,6 +166,14 @@ def test_regression_random_splitter(tmp_path):
     assert dm.test_dataset is None
 
 
+def test_split_summary_recorded_in_hparams(tmp_path):
+    """The ignored Splitter object leaves a human-readable summary in hparams."""
+    rows = [{"seq": SEQ, "y": 1.0, "split": "train"}] * 4
+    dm = _make_dm(tmp_path, rows, splitter=ColumnSplitter("split"))
+    assert dm.hparams["split"] == "column split_column='split'"
+    assert "splitter" not in dm.hparams  # the object itself is excluded
+
+
 def test_regression_column_splitter_with_test(tmp_path):
     rows = (
         [{"seq": SEQ, "y": 1.0, "split": "train"}] * 6

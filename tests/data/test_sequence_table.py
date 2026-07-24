@@ -176,6 +176,17 @@ def test_random_mode_no_test_split(tmp_path):
 # ---------------------------------------------------------------------------
 
 
+def test_split_column_overlapping_sequence_column(tmp_path):
+    """A split_column that collides with the sequence column must not crash on duplicate
+    df columns; the keep-list is deduped so cleaning runs and the clear domain error wins."""
+    rows = [{"seq": "ACGTACGT", "y": 1.0}] * 4
+    dm = _TableDM(_write(tmp_path, rows), splitter=ColumnSplitter("seq"))
+    # DNA values match no train/val/test label -> every row dropped -> clear empty-train error
+    # (not a pandas "duplicate columns" / .str-on-DataFrame failure).
+    with pytest.raises(ValueError, match="Training split is empty"):
+        dm.setup()
+
+
 def test_blank_sequence_row_dropped(tmp_path):
     rows = [
         {"seq": "ACGTACGT", "y": 1.0, "split": "train"},

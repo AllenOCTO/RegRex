@@ -274,6 +274,21 @@ def test_classification_random_split_mode(csv_table):
     assert dm.test_dataset is None
 
 
+def test_split_summary_recorded_in_hparams(csv_table):
+    """The ignored Splitter object leaves a human-readable summary in hparams so a
+    checkpoint alone reveals which split produced it."""
+    dm = SequenceClassificationDataModule(
+        table_path=csv_table,
+        sequence_column="seq",
+        label_column="label",
+        input_length=32,
+        splitter=KFoldSplitter(n_splits=5, fold=2),
+        num_workers=0,
+    )
+    assert dm.hparams["split"] == "kfold fold=2/5"
+    assert "splitter" not in dm.hparams  # the object itself is excluded
+
+
 def test_classification_column_split_mode(tmp_path):
     """ColumnSplitter routes rows by the split column value."""
     rng = np.random.default_rng(0)

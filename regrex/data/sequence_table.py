@@ -187,7 +187,9 @@ class SequenceTableDataModule(L.LightningDataModule):
         df = pd.read_csv(self.table_path, sep=sep, keep_default_na=False, dtype=str)
 
         target_cols = self._target_columns()
-        keep = [self.sequence_column, *target_cols, *self.splitter.extra_columns()]
+        # Dedupe while preserving order: a splitter may name a column that is also the
+        # sequence or a target column, which would otherwise yield duplicate df columns.
+        keep = list(dict.fromkeys([self.sequence_column, *target_cols, *self.splitter.extra_columns()]))
         for col in keep:
             if col not in df.columns:
                 msg = f"Column '{col}' not found in {self.table_path}; have {list(df.columns)}"

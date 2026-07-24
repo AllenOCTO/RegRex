@@ -99,6 +99,9 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
             mode=mode,
         )
         self.save_hyperparameters(ignore=["splitter"])
+        # The Splitter object itself is ignored (it round-trips to a lifeless dict); record a
+        # human-readable summary so a checkpoint alone reveals which split produced it.
+        self.hparams["split"] = self.splitter.describe()
         self.target_columns = [target_columns] if isinstance(target_columns, str) else list(target_columns)
         if not self.target_columns:
             msg = "target_columns must be non-empty"

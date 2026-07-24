@@ -57,8 +57,8 @@ class SequenceClassificationDataset(SequenceItemDataset):
 class SequenceClassificationDataModule(SequenceTableDataModule):
     """Sequence-to-label classification from a CSV/TSV table.
 
-    The split strategy is a :class:`~regrex.data.splitters.Splitter` instance.  Default:
-    :class:`~regrex.data.splitters.KFoldSplitter` (stratified K-fold, fold 0 held out).
+    The split strategy is a required :class:`~regrex.data.splitters.Splitter` instance; the
+    Hydra config layer defaults it to :class:`~regrex.data.splitters.KFoldSplitter`.
     """
 
     def __init__(
@@ -113,6 +113,9 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
             mode=mode,
         )
         self.save_hyperparameters(ignore=["splitter"])
+        # The Splitter object itself is ignored (it round-trips to a lifeless dict); record a
+        # human-readable summary so a checkpoint alone reveals which split produced it.
+        self.hparams["split"] = self.splitter.describe()
         self.label_column = label_column
         self.class_names = list(class_names) if class_names is not None else None
         self._resolved_class_names: list[str] = []
