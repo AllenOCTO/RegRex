@@ -23,9 +23,8 @@ pipeline unchanged:
   one-hot targets — exactly what ``CrossEntropyLoss`` (class-probability targets)
   expects.
 
-Splitting is stratified K-fold: fold ``fold`` is held out for validation and the
-remaining folds form the training set. Run all folds (varying ``fold``) to obtain
-out-of-fold predictions for a robust estimate on small datasets.
+The split strategy is a :class:`~regrex.data.splitters.Splitter` passed at construction.
+See :mod:`regrex.data.splitters` for built-in strategies.
 """
 
 from __future__ import annotations
@@ -37,6 +36,7 @@ import pandas as pd
 
 from regrex.data.labeled_sequence_data import LabeledSequenceData
 from regrex.data.sequence_table import SequenceItemDataset, SequenceTableDataModule
+from regrex.data.splitters import KFoldSplitter, Splitter
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX
 
@@ -55,11 +55,10 @@ class SequenceClassificationDataset(SequenceItemDataset):
 
 
 class SequenceClassificationDataModule(SequenceTableDataModule):
-    """Stratified K-fold sequence-to-label classification from a CSV/TSV table.
+    """Sequence-to-label classification from a CSV/TSV table.
 
-    Fold ``fold`` (0-based) is held out for validation; the remaining folds train.
-    There is no separate test split — for a held-out estimate on small data, run
-    every ``fold`` and pool the validation (out-of-fold) predictions.
+    The split strategy is a required :class:`~regrex.data.splitters.Splitter` instance; the
+    Hydra config layer defaults it to :class:`~regrex.data.splitters.KFoldSplitter`.
     """
 
     def __init__(
@@ -68,8 +67,8 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
         sequence_column: str,
         label_column: str,
         input_length: int,
-        n_splits: int = 5,
-        fold: int = 0,
+        splitter: Splitter,
+        *,
         class_names: list[str] | None = None,
         batch_size: int = 16,
         num_workers: int = 0,
@@ -86,8 +85,7 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
             sequence_column: Column holding DNA strings.
             label_column: Column holding categorical labels.
             input_length: Model input length; sequences are center cropped/padded to it.
-            n_splits: Number of stratified folds.
-            fold: Held-out validation fold index (``0 <= fold < n_splits``).
+            splitter: Split strategy.  See :mod:`regrex.data.splitters`.
             class_names: Fixed class order (e.g. ordinal). If ``None``, sorted unique
                 labels are used. Every observed label must appear here.
             batch_size: Samples per batch.
@@ -95,7 +93,7 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
             pin_memory: Pin memory for GPU transfer.
             drop_last: Drop the last (incomplete) training batch — avoids a size-1
                 batch breaking BatchNorm in train mode. Ignored for validation.
-            seed: Seed for the stratified split shuffle.
+            seed: Seed forwarded to the splitter for reproducibility.
             species: Species tag; inert for this single-species classifier but read
                 by ``train.py`` (``cfg.data.species``) for interface parity.
             mode: Must be ``"single-species"``; classification uses the single-species
@@ -105,9 +103,7 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
             table_path=table_path,
             sequence_column=sequence_column,
             input_length=input_length,
-            split_column=None,
-            n_splits=n_splits,
-            fold=fold,
+            splitter=splitter,
             batch_size=batch_size,
             num_workers=num_workers,
             pin_memory=pin_memory,
@@ -116,7 +112,10 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
             species=species,
             mode=mode,
         )
-        self.save_hyperparameters()
+        self.save_hyperparameters(ignore=["splitter"])
+        # The Splitter object itself is ignored (it round-trips to a lifeless dict); record a
+        # human-readable summary so a checkpoint alone reveals which split produced it.
+        self.hparams["split"] = self.splitter.describe()
         self.label_column = label_column
         self.class_names = list(class_names) if class_names is not None else None
         self._resolved_class_names: list[str] = []
@@ -139,14 +138,15 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
         self._name_to_idx = {name: i for i, name in enumerate(class_names)}
         self._labels = np.array([self._name_to_idx[label] for label in raw_labels])
 
-        min_count = np.bincount(self._labels, minlength=len(class_names)).min()
-        if min_count < self.n_splits:
-            msg = (
-                f"Smallest class has {min_count} samples < n_splits={self.n_splits}; "
-                "stratified K-fold needs at least n_splits samples per class."
-            )
-            logger.error(msg)
-            raise ValueError(msg)
+        if isinstance(self.splitter, KFoldSplitter):
+            min_count = np.bincount(self._labels, minlength=len(class_names)).min()
+            if min_count < self.splitter.n_splits:
+                msg = (
+                    f"Smallest class has {min_count} samples < n_splits={self.splitter.n_splits}; "
+                    "stratified K-fold needs at least n_splits samples per class."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
 
     def _stratify_labels(self) -> np.ndarray | None:
         return self._labels

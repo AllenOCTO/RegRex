@@ -14,13 +14,9 @@ Distinct from the zarr/BigWig genomic-track path
 (:class:`~regrex.data.lightning_datamodule.ZarrDataModule`): this is for smaller,
 file-backed sets of individual sequences (e.g. designed CREs, MPRA libraries).
 
-Splitting supports two modes:
-
-* **Explicit split column** (``split_column`` set): rows are assigned to train/val/test by
-  the values in that column (default labels ``"train"`` / ``"val"`` / ``"test"``).
-* **K-fold** (``split_column`` is ``None``): fold ``fold`` of ``n_splits`` is held out for
-  validation and the rest train; no test split. Stratified when :meth:`_stratify_labels`
-  returns labels (classification), plain ``KFold`` otherwise (regression).
+The split strategy is a :class:`~regrex.data.splitters.Splitter` instance passed at
+construction.  See :mod:`regrex.data.splitters` for built-in strategies and how to add
+a new one.
 """
 
 from __future__ import annotations
@@ -33,10 +29,10 @@ import lightning as L
 import numpy as np
 import pandas as pd
 import torch
-from sklearn.model_selection import KFold, StratifiedKFold
 from torch.utils.data import DataLoader, Dataset
 
 from regrex.data.sequence_data import SequenceData
+from regrex.data.splitters import SplitIndices, Splitter
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -83,7 +79,9 @@ class SequenceTableDataModule(L.LightningDataModule):
     """Read a CSV/TSV of sequences + target(s), split, and serve dataloaders.
 
     Subclasses implement the target-specific hooks; everything else (table cleaning,
-    splitting, dataloaders) is shared. See the module docstring for the split modes.
+    splitting, dataloaders) is shared.  The split strategy is an injected
+    :class:`~regrex.data.splitters.Splitter` — the datamodule has no split-specific
+    parameters of its own.
     """
 
     def __init__(
@@ -91,11 +89,8 @@ class SequenceTableDataModule(L.LightningDataModule):
         table_path: str | Path,
         sequence_column: str,
         input_length: int,
+        splitter: Splitter,
         *,
-        split_column: str | None = None,
-        split_labels: tuple[str, str, str] = ("train", "val", "test"),
-        n_splits: int = 5,
-        fold: int = 0,
         batch_size: int = 16,
         num_workers: int = 0,
         pin_memory: bool = True,
@@ -110,17 +105,13 @@ class SequenceTableDataModule(L.LightningDataModule):
             table_path: Path to a ``.csv`` or ``.tsv``/``.tab`` table.
             sequence_column: Column holding DNA strings.
             input_length: Model input length; sequences are center cropped/padded to it.
-            split_column: If set, split by this column's values (see ``split_labels``);
-                if ``None``, use K-fold with ``n_splits``/``fold``.
-            split_labels: ``(train, val, test)`` values expected in ``split_column``
-                (case-insensitive). A missing/empty test group yields no test split.
-            n_splits: Number of folds (K-fold mode only).
-            fold: Held-out validation fold index, ``0 <= fold < n_splits`` (K-fold only).
+            splitter: Strategy that produces train/val/test row indices.  See
+                :mod:`regrex.data.splitters` for built-in options.
             batch_size: Samples per batch.
             num_workers: DataLoader worker processes.
             pin_memory: Pin memory for GPU transfer.
             drop_last: Drop the last (incomplete) training batch.
-            seed: Seed for the K-fold shuffle.
+            seed: Random seed forwarded to the splitter for reproducibility.
             species: Species tag; inert here but read by ``train.py`` for interface parity.
             mode: Must be ``"single-species"`` (accepted so ``cfg.mode = ${data.mode}``
                 resolves).
@@ -138,10 +129,6 @@ class SequenceTableDataModule(L.LightningDataModule):
             msg = f"num_workers must be non-negative, got {num_workers}"
             logger.error(msg)
             raise ValueError(msg)
-        if split_column is None and n_splits < 2:
-            msg = f"n_splits must be >= 2 for K-fold, got {n_splits}"
-            logger.error(msg)
-            raise ValueError(msg)
         if mode != "single-species":
             msg = f"{type(self).__name__} supports mode='single-species' only, got {mode!r}"
             logger.error(msg)
@@ -150,10 +137,7 @@ class SequenceTableDataModule(L.LightningDataModule):
         self.table_path = Path(table_path)
         self.sequence_column = sequence_column
         self.input_length = input_length
-        self.split_column = split_column
-        self.split_labels = tuple(s.lower() for s in split_labels)
-        self.n_splits = n_splits
-        self.fold = fold
+        self.splitter = splitter
         self.batch_size = batch_size
         self.num_workers = num_workers
         self.pin_memory = pin_memory
@@ -181,7 +165,7 @@ class SequenceTableDataModule(L.LightningDataModule):
         """
 
     def _stratify_labels(self) -> np.ndarray | None:
-        """Per-row labels used to stratify K-fold, or ``None`` for a plain ``KFold``."""
+        """Per-row labels used to stratify the split, or ``None`` for unstratified."""
         return None
 
     def _build_dataset(self, df: pd.DataFrame) -> Dataset:
@@ -203,9 +187,9 @@ class SequenceTableDataModule(L.LightningDataModule):
         df = pd.read_csv(self.table_path, sep=sep, keep_default_na=False, dtype=str)
 
         target_cols = self._target_columns()
-        keep = [self.sequence_column, *target_cols]
-        if self.split_column is not None:
-            keep.append(self.split_column)
+        # Dedupe while preserving order: a splitter may name a column that is also the
+        # sequence or a target column, which would otherwise yield duplicate df columns.
+        keep = list(dict.fromkeys([self.sequence_column, *target_cols, *self.splitter.extra_columns()]))
         for col in keep:
             if col not in df.columns:
                 msg = f"Column '{col}' not found in {self.table_path}; have {list(df.columns)}"
@@ -231,62 +215,28 @@ class SequenceTableDataModule(L.LightningDataModule):
             logger.info("Dropping %d rows with a blank sequence or target", n_blank)
         return df[~blank].reset_index(drop=True)
 
-    def _split_indices(self, df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
-        """Return ``(train_idx, val_idx, test_idx)``; ``test_idx`` is ``None`` for K-fold."""
-        if self.split_column is not None:
-            col = df[self.split_column].astype(str).str.strip().str.lower()
-            train_label, val_label, test_label = self.split_labels
-            train_idx = np.where(col.values == train_label)[0]
-            val_idx = np.where(col.values == val_label)[0]
-            test_idx = np.where(col.values == test_label)[0]
-            # Rows whose split value matches none of the expected labels are dropped from
-            # every split. Warn loudly so a typo'd/blank value isn't silently lost.
-            matched = len(train_idx) + len(val_idx) + len(test_idx)
-            if matched < len(df):
-                unknown = sorted(set(col.unique()) - {train_label, val_label, test_label})
-                unknown_preview = unknown[:10]
-                logger.warning(
-                    "%d row(s) had an unrecognized %r value and were dropped from all splits. Unknown values (showing %d/%d): %s",
-                    len(df) - matched,
-                    self.split_column,
-                    len(unknown_preview),
-                    len(unknown),
-                    unknown_preview,
-                )
-            return train_idx, val_idx, (test_idx if len(test_idx) else None)
-
-        if not 0 <= self.fold < self.n_splits:
-            msg = f"fold must be in [0, {self.n_splits}), got {self.fold}"
-            logger.error(msg)
-            raise ValueError(msg)
-        y = self._stratify_labels()
-        if y is not None:
-            splitter = StratifiedKFold(n_splits=self.n_splits, shuffle=True, random_state=self.seed)
-            train_idx, val_idx = list(splitter.split(np.zeros(len(df)), y))[self.fold]
-        else:
-            splitter = KFold(n_splits=self.n_splits, shuffle=True, random_state=self.seed)
-            train_idx, val_idx = list(splitter.split(np.zeros(len(df))))[self.fold]
-        return train_idx, val_idx, None
+    def _split_indices(self, df: pd.DataFrame) -> SplitIndices:
+        """Delegate to the injected splitter."""
+        return self.splitter.split(df, stratify_labels=self._stratify_labels(), seed=self.seed)
 
     def setup(self, stage: str | None = None) -> None:
         """Load the table, split it, and build the train/val/(test) datasets."""
         df = self._load_table()
         self._prepare(df)
-        train_idx, val_idx, test_idx = self._split_indices(df)
+        split = self._split_indices(df)
 
         def subset(idx: np.ndarray | None) -> Dataset | None:
             if idx is None or len(idx) == 0:
                 return None
             return self._build_dataset(df.iloc[idx].reset_index(drop=True))
 
-        self.train_dataset = subset(train_idx)
-        self.val_dataset = subset(val_idx)
-        self.test_dataset = subset(test_idx)
+        self.train_dataset = subset(split.train)
+        self.val_dataset = subset(split.val)
+        self.test_dataset = subset(split.test)
 
         if self.train_dataset is None:
-            split_src = f"split column {self.split_column!r}" if self.split_column else f"fold {self.fold}"
             msg = (
-                f"Training split is empty after {split_src}; nothing to train on. "
+                f"Training split is empty after {self.splitter.describe()}; nothing to train on. "
                 "Check the split assignment (e.g. a missing 'train' label) or the table contents."
             )
             logger.error(msg)
@@ -294,10 +244,9 @@ class SequenceTableDataModule(L.LightningDataModule):
 
         if self.val_dataset is None:
             logger.info("Validation split is empty; skipping validation.")
-        split_desc = f"split='{self.split_column}'" if self.split_column else f"fold {self.fold}/{self.n_splits}"
         logger.info(
             "%s: %d train / %d val / %d test",
-            split_desc,
+            self.splitter.describe(),
             len(cast(Sized, self.train_dataset)) if self.train_dataset else 0,
             len(cast(Sized, self.val_dataset)) if self.val_dataset else 0,
             len(cast(Sized, self.test_dataset)) if self.test_dataset else 0,
