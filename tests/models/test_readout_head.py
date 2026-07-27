@@ -7,7 +7,7 @@ from regrex.models.readout_head import ScalarReadoutHead
 
 
 def test_shape_contract_with_and_without_mask():
-    """(B, T, C_in) [+ optional (B, T) mask] -> (B, 1, C_out)."""
+    """(B, input_bins, in_channels) [+ optional (B, input_bins) mask] -> (B, 1, C)."""
     head = ScalarReadoutHead(in_channels=8, num_tracks=3, pooling="mean")
     x = torch.randn(4, 10, 8)
     assert head(x).shape == (4, 1, 3)
@@ -16,7 +16,7 @@ def test_shape_contract_with_and_without_mask():
 
 
 def test_flatten_shape_contract():
-    """Flatten mode also yields (B, 1, C_out) after crop/pad + MLP."""
+    """Flatten mode also yields (B, 1, C) after crop/pad + MLP."""
     head = ScalarReadoutHead(in_channels=8, num_tracks=3, pooling="flatten", n_bins=4)
     assert head(torch.randn(2, 10, 8)).shape == (2, 1, 3)
 
@@ -56,7 +56,7 @@ def test_mean_mode_unmasked_equals_plain_and_allones_mean():
 
 
 def test_mean_mode_no_hardcoded_bin_count():
-    """The same mean-mode module runs on two different T without error."""
+    """The same mean-mode module runs on two different input_bins without error."""
     head = ScalarReadoutHead(in_channels=5, num_tracks=2, pooling="mean")
     assert head(torch.randn(1, 3, 5)).shape == (1, 1, 2)
     assert head(torch.randn(1, 50, 5)).shape == (1, 1, 2)
@@ -86,23 +86,32 @@ def test_flatten_preserves_position():
 
 
 def test_flatten_crop_and_pad_to_n_bins():
-    """Center-crop when T > n_bins and center-pad when T < n_bins, both -> (B, n_bins*C_in)."""
+    """Center-crop when input_bins > n_bins and center-pad when input_bins < n_bins, both -> (B, n_bins*in_channels)."""
     head = ScalarReadoutHead(in_channels=2, num_tracks=1, pooling="flatten", n_bins=3)
-    # crop: T=5 -> center 3 bins
+    # crop: input_bins=5 -> center 3 bins
     cropped = head._pool_flatten(torch.arange(5 * 2, dtype=torch.float32).reshape(1, 5, 2), None, 1, 2)
     torch.testing.assert_close(cropped, torch.arange(2, 8, dtype=torch.float32).reshape(1, 6))
-    # pad: T=1 -> centered in 3 bins (zeros around it)
+    # pad: input_bins=1 -> centered in 3 bins (zeros around it)
     padded = head._pool_flatten(torch.ones(1, 1, 2), None, 1, 2)
     torch.testing.assert_close(padded, torch.tensor([[0.0, 0.0, 1.0, 1.0, 0.0, 0.0]]))
 
 
 def test_flatten_crop_warns_on_content_loss(caplog):
-    """T > n_bins center-crops (dropping edge bins) and logs a warning."""
+    """input_bins > n_bins center-crops (dropping edge bins) and logs a warning."""
     head = ScalarReadoutHead(in_channels=2, num_tracks=1, pooling="flatten", n_bins=3)
     with caplog.at_level("WARNING", logger="regrex.models.readout_head"):
         out = head(torch.randn(1, 5, 2))
     assert out.shape == (1, 1, 1)
     assert "center-crops" in caplog.text
+
+
+def test_flatten_crop_warns_only_once_per_instance(caplog):
+    """The crop warning fires once per instance, not on every forward (log-flood guard)."""
+    head = ScalarReadoutHead(in_channels=2, num_tracks=1, pooling="flatten", n_bins=3)
+    with caplog.at_level("WARNING", logger="regrex.models.readout_head"):
+        head(torch.randn(1, 5, 2))
+        head(torch.randn(1, 5, 2))
+    assert caplog.text.count("center-crops") == 1
 
 
 def test_invalid_pooling_raises():
@@ -150,7 +159,7 @@ def test_trains_on_toy_target(loss_fn, num_tracks, target):
     opt = torch.optim.Adam(head.parameters(), lr=0.05)
 
     def compute_loss() -> torch.Tensor:
-        pred = head(x)  # (B, 1, C_out)
+        pred = head(x)  # (B, 1, C)
         if loss_fn == "mse":
             return torch.nn.functional.mse_loss(pred, y)
         if loss_fn == "bce":
