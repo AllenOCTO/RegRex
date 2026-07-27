@@ -19,72 +19,64 @@ Scientific goals include:
 
 ## Stack
 
-* Python >=3.12
-* PyTorch (>=2.8) + PyTorch Lightning (>=2.5)
+* Python (>=3.12)
+* PyTorch + PyTorch Lightning
 * Hydra for config management
 * W&B for experiment tracking
 * pytest for testing (with pytest-cov, pytest-xdist)
 * uv for environment and dependency management
-* ruff (v0.15) + pylint for linting; mypy for type checking
+* ruff + pylint for linting; mypy for type checking
 * MkDocs (Material theme) for documentation
 * pre-commit for CI hooks (ruff, trailing whitespace, YAML, markdown, nb-clean)
 
-Key ML dependencies: `enformer-pytorch`, `borzoi-pytorch`, `alphagenome-pytorch`, `ledidi`, `tangermeme`, `alphagenome`, `tfmindi`
+Versions are pinned in `pyproject.toml`.
+
+Key ML dependencies: `enformer-pytorch`, `borzoi-pytorch`, `alphagenome-pytorch`, `ledidi`, `tangermeme`, `tfmindi`
 
 ## Directory structure
 
-```text
-regrex/
-  models/           # Model architectures (Enformer, Borzoi, DilatedCNN) and Lightning wrappers
-    base.py         # BaseModel ABC: defines forward(), forward_onehot(), predict_on_design()
-    model_zoo.py    # Registry/factory for loading pretrained models by name
-  data/             # Data loading, preprocessing, sequence providers, zarr datasets
-  training/         # Callbacks, schedulers, metrics, batch utilities
-  interpretation/   # Feature attribution methods, in silico mutagenesis, etc.
-  generating/       # Sequence generation and optimization code (Ledidi, etc.)
-  evaluation/       # Model benchmarking: manifest-driven eval, metrics, predictors, reporting
-  losses/           # Loss functions (Poisson, etc.)
-  hub/              # Model hub integration (HuggingFace, model cards)
-  utils/            # Logger, sequence encoding, versioning, visualization
-    sequence_encoding.py  # Single source of truth for encoding constants
-    logger.py             # Project logger — always use setup_logger(__name__)
-conf/               # Experiment configs (YAML, Hydra-structured)
-  model/            # Model architecture configs
-  data/             # Dataset configs
-  loss/             # Loss configs
-  optimizer/        # Optimizer configs
-  scheduler/        # LR scheduler configs
-  trainer/          # Trainer configs
-  callbacks/        # Callback configs
-  generator/        # Generation configs (Ledidi parameters)
-  eval/             # Evaluation configs (manifests, metric selection)
-  metrics/          # Metric-set configs (per-model metric definitions)
-  preprocess/       # Data preprocessing configs
-  logger/           # Logger configs (W&B, etc.)
-  hydra/            # Hydra runtime configs (run/sweep output dirs)
-tests/              # Mirrors regrex/ structure; pytest with fixtures
-scripts/            # Utility scripts (zarr config generation, checkpoint inspection, etc.)
-data/               # Helper target files, enformer target metadata
-docs/               # MkDocs documentation site
-beaker/             # Beaker deployment configs and Docker image
-tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
-```
+The `regrex/` package is organized by concern:
+
+* `models/` — architectures and Lightning wrappers (`base.py` = the `BaseModel` interface, `model_zoo.py` = the registry)
+* `data/` — loading, preprocessing, sequence providers, zarr datasets
+* `training/` — callbacks, schedulers, metrics, batch utilities
+* `interpretation/` — feature attribution, in silico mutagenesis, variant effects
+* `generating/` — sequence generation and optimization (Ledidi, etc.)
+* `evaluation/` — manifest-driven benchmarking, metrics, predictors, reporting
+* `losses/` — loss functions
+* `hub/` — model hub integration (HuggingFace, model cards)
+* `utils/` — logger, sequence encoding, versioning, visualization
+
+Entry-point scripts are `regrex/*.py` (e.g. `train.py`, `evaluate.py`, `inference.py`, `generate.py`). Around the package: `conf/` holds Hydra config groups mirroring the areas above, `tests/` mirrors the package layout, `scripts/` has utilities, `docs/` is the MkDocs site (deployment under `docs/infrastructure/`), and `tutorials/` holds percent-format notebooks. See the repo tree for file-level specifics — this list stays high-level so it doesn't drift.
 
 ## Conventions specific to this project
 
 ### Sequence encoding
 
-* Sequences are integer-encoded tensors of shape `(B, L)` with dtype int32/int64.
-* Encoding: A=0, C=1, G=2, T=3, N=4, padding=-1.
-* One-hot encoding is applied on the fly via `indices_to_onehot()`.
-* One-hot N = `[0, 0, 0, 0]`, one-hot padding = `[0.25, 0.25, 0.25, 0.25]`.
-* Always import constants from `regrex.utils.sequence_encoding` — never hardcode these values.
+* Integer map: A=0, C=1, G=2, T=3, N=4, padding=-1. One-hot N = `[0, 0, 0, 0]`, one-hot padding = `[0.25, 0.25, 0.25, 0.25]`.
+* Authoritative values and conversions live in `regrex.utils.sequence_encoding` — import them; never hardcode or reimplement one-hot (`indices_to_onehot()` is the canonical conversion).
+
+### Tensor shape notation
+
+Use these axis symbols in every docstring, comment, and assertion. Do not invent a new
+abbreviation when one below already applies.
+
+* `B` — mini-batch (model, training, and `forward` paths).
+* `N` — total samples / dataset rows (data storage, preprocessing, cross-batch accumulation). A dataset holds `N` samples; a loader batches them into mini-batches of size `B`.
+* `L` — sequence length. Use a named length where specific: `input_length`, `design_length`, `target_length`.
+* `C` — tracks / cell types / cell lines (the model's `num_tracks`).
+* Bins — write the word: `input_bins` / `output_bins`, never a single letter (input and output bin counts differ across models).
+* Nucleotide axis — fixed size `4` (`NUM_BASES` in code), written as the literal. The base symbol `N` (unknown nucleotide) is sequence content, never a shape-tuple axis — so it does not clash with `N` = samples.
+
+Canonical shapes: integer input `(B, L)`, one-hot input `(B, L, 4)`, channels-first one-hot `(B, 4, L)`, model output `(B, output_bins, C)`.
+
+For an axis not covered, use a descriptive name (`n_samples`, `embedding_dim`) or define the letter in the docstring.
 
 ### Model interface
 
 * All models implement `regrex.models.base.BaseModel`.
 * Two forward paths: `forward(x)` for integer input (training), `forward_onehot(x)` for differentiable one-hot input (design/optimization).
-* Output shape is always `(B, output_bins, num_tracks)`.
+* Output shape is always the canonical model output (see *Tensor shape notation*); never transpose.
 * Required properties: `target_names`, `input_length`, `bin_size`, `output_bins`.
 
 ### Configuration
@@ -106,7 +98,7 @@ tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 * Use synthetic data when possible. Avoid excessive mocking.
 * Bug fixes require a regression test that fails before the fix and passes after.
 * Use `torch.testing.assert_close()` for tensor comparisons.
-* Markers: `@pytest.mark.slow`, `@pytest.mark.integration`.
+* Check pyproject.toml for full list of markers and coverage rules.
 
 ### Documentation
 
@@ -117,10 +109,8 @@ tutorials/          # Percent-format .py scripts converted to Jupyter notebooks
 
 ### Code style
 
-* Formatting: ruff (line-length=120, target py310).
-* Lint rules: E, W, F, I (isort), B (bugbear), C4 (comprehensions), UP (pyupgrade).
-* `snake_case` for functions/variables, `PascalCase` for classes, `UPPER_SNAKE_CASE` for constants.
-* Type hints on public functions and non-trivial internal logic.
+* Python style (naming, type hints, docstrings) follows [.github/instructions/python.instructions.md](.github/instructions/python.instructions.md) — the source of truth for `*.py`.
+* Formatting and lint rules live in `pyproject.toml` and `pre-commit`; don't fight the linter.
 * Default to pre-defined functions instead of hand-rolling code. For example, scipy implements pearson and spearman correlation, we don't need to reinvent the wheel.
 * **Function interfaces**: Pass what the function needs, not more. Don't pass a full config *and* values extracted from it — pick one. Prefer explicit parameters for testability; accept a config sub-object only when the function genuinely configures many things.
 
@@ -193,7 +183,7 @@ Apply to your own diff before requesting review, and when reviewing others' (hum
 
 These checks are the PR checklist in [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md) — fill it out, request a Copilot review, and disclose any AI/agent tools used. They are also enforced in automated review via [.github/instructions/code-review.instructions.md](.github/instructions/code-review.instructions.md) (the itemized code-review checks) and condensed in [.github/copilot-instructions.md](.github/copilot-instructions.md).
 
-> Keep these four surfaces aligned when the guidance changes: this file, the PR template, `code-review.instructions.md`, and `copilot-instructions.md`. They need not be identical — Copilot's PR review reads only the first ~4k characters of `copilot-instructions.md`.
+> Keep these four surfaces aligned when the guidance changes: this file, the PR template, `code-review.instructions.md`, and `copilot-instructions.md`. They need not be identical — Copilot's PR review reads only the first ~4k characters of `copilot-instructions.md`. Python style lives separately in `.github/instructions/python.instructions.md` (the `*.py` style surface); keep it in sync when naming/type-hint/docstring rules change.
 
 ## Behavioral guidelines for agents
 
@@ -203,7 +193,7 @@ These checks are the PR checklist in [.github/PULL_REQUEST_TEMPLATE.md](.github/
 * **Be concise.** Do not add comments that restate the code, tests longer than needed, or docs with filler text. Every line should earn its place.
 * **Reproducibility.** Set random seeds where relevant. Log configuration and hyperparameters. Avoid hidden global state.
 * **Never swallow exceptions** or use broad `except Exception` without re-raising. Use `logger.error()` before raising — it provides readable context with source location.
-* **Tensor shape contracts.** All tensor-manipulating functions must document expected rank and dimension semantics (B=batch, T/L=sequence, C=channels). Assert non-trivial shape invariants. Do not silently reshape or broadcast.
+* **Tensor shape contracts.** All tensor-manipulating functions must document dimension semantics using the canonical axis symbols (see *Tensor shape notation*: `B` batch, `L` length, `C` tracks, `output_bins`/`input_bins`). Assert non-trivial shape invariants; introduce no new abbreviation when one exists. Do not silently reshape or broadcast.
 * **No magic numbers.** All constants come from config or from named constants in the codebase.
 * **Use the project logger**, never `print`. `info` for progress, `warning` for recoverable issues, `debug` for temporary diagnostics (remove after debugging).
 * **Testing is mandatory.** Every new function needs tests. Every bug fix needs a regression test. Keep tests short and focused.

@@ -334,7 +334,7 @@ def create_random_one_hot_torch(
     Create random one-hot encoded DNA sequences (PyTorch).
 
     Args:
-        shape: Shape of output tensor (batch_size, 4, length) or (4, length)
+        shape: Shape of output tensor (B, 4, L) or (4, L)
         device: Device to create tensor on
         random_state: Random seed for reproducibility
 

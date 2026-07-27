@@ -1,7 +1,7 @@
 """Sequence-to-value regression data.
 
 Loads a table (CSV/TSV) of DNA sequences paired with one or more continuous target
-columns and serves integer-encoded sequences with ``(1, T)`` float targets for finetuning
+columns and serves integer-encoded sequences with ``(1, C)`` float targets for finetuning
 a GAP/scalar regressor (e.g. an AlphaGenome encoder + MLP head) with ``MSELoss`` and
 correlation metrics — the MPRA-activity counterpart of
 :class:`~regrex.data.sequence_classification.SequenceClassificationDataModule`.
@@ -15,8 +15,8 @@ continuous target hooks. Encoding is delegated to
 The split strategy is a :class:`~regrex.data.splitters.Splitter` passed at construction.
 :class:`~regrex.data.splitters.ColumnSplitter` is the typical choice for MPRA datasets
 with pre-defined folds. Targets are shaped
-``(1, T)`` so ``process_single_batch``'s crop/mask path is a no-op and predictions/targets
-line up as ``(B, T)`` for ``MSELoss``.
+``(1, C)`` so ``process_single_batch``'s crop/mask path is a no-op and predictions/targets
+line up as ``(B, C)`` for ``MSELoss``.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ logger = setup_logger(__name__)
 
 
 class SequenceRegressionDataset(SequenceItemDataset):
-    """Per-item adapter over a ``RegressionSequenceData`` with continuous ``(1, T)`` targets.
+    """Per-item adapter over a ``RegressionSequenceData`` with continuous ``(1, C)`` targets.
 
     Serves ``{"seq", "target", "content_mask"}``; see :class:`SequenceItemDataset` for the
     shared item contract. ``celltype_names`` here are the target/track names.

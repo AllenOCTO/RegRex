@@ -32,7 +32,7 @@ def deep_lift_shap(
 
     Args:
         model: PyTorch model (can be Lightning module - forward pass will be used)
-        X: Input sequences, shape (batch, 4, length)
+        X: Input sequences, shape (B, 4, L)
         target: For multi-output models, index of output to compute attributions for.
                If None, uses entire output.
         n_shuffles: Number of dinucleotide shuffles for background
@@ -42,7 +42,7 @@ def deep_lift_shap(
         species: For multi-species models, which species to compute attributions for
 
     Returns:
-        Attribution scores, shape (batch, 4, length)
+        Attribution scores, shape (B, 4, L)
         Positive values indicate nucleotides that increase the prediction.
 
     Examples:

@@ -18,7 +18,7 @@ def _annotate_seqlets_numpy(X_seq, seqlets, motifs, max_seqlets=500):
     to keep runtime tractable.
 
     Args:
-        X_seq: torch.Tensor, shape=(n, length, 4) — one-hot, channels-last.
+        X_seq: torch.Tensor, shape=(N, L, 4) — one-hot, channels-last.
         seqlets: DataFrame with columns example_idx, start, end, attribution.
         motifs: dict returned by tangermeme.io.read_meme — {name: (4, L) tensor}.
         max_seqlets: cap on how many seqlets to annotate (top by attribution).
@@ -28,7 +28,7 @@ def _annotate_seqlets_numpy(X_seq, seqlets, motifs, max_seqlets=500):
         motif_names: list[str] — motif name per seqlet ('' = not annotated).
     """
     if isinstance(X_seq, torch.Tensor):
-        X_np = X_seq.cpu().numpy().astype(np.float32)  # (n, length, 4)
+        X_np = X_seq.cpu().numpy().astype(np.float32)  # (N, L, 4)
     else:
         X_np = np.array(X_seq, dtype=np.float32)
 
@@ -98,9 +98,9 @@ def analyze_seqlets(
     Analyze seqlets from attributions and annotate them with known motifs.
 
     Args:
-        X_seq: torch.Tensor or numpy.ndarray, shape=(-1, length, num_features)
+        X_seq: torch.Tensor or numpy.ndarray, shape=(N, L, num_features)
             The original input sequences (e.g., one-hot encoded) for each example.
-        X_attr: torch.Tensor or numpy.ndarray, shape=(-1, length, num_features)
+        X_attr: torch.Tensor or numpy.ndarray, shape=(N, L, num_features)
             Attributions for each position in each example.
         motifs_file: str
             The filename of the MEME-formatted file to read in (optional).

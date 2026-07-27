@@ -156,7 +156,7 @@ def bin_mask_from_content_mask(
     # Compute the mask on CPU to avoid a PyTorch GPU kernel bug where
     # F.adaptive_avg_pool1d crashes with cudaErrorIllegalAddress when
     # L % n_bins != 0.  The mask is small so the CPU→GPU transfer is cheap.
-    mask_cpu = content_mask.cpu().float()  # [B, L]
+    mask_cpu = content_mask.cpu().float()  # (B, L)
 
     # Fast path for base-pair resolution models where bins == bases
     if bin_size == 1 and L == n_bins:
@@ -172,15 +172,15 @@ def bin_mask_from_content_mask(
     # fall back to adaptive pooling (CPU only — avoids the GPU kernel bug).
     if L % n_bins == 0:
         bin_width = L // n_bins
-        content_fraction = mask_cpu.view(B, n_bins, bin_width).mean(dim=2)  # [B, n_bins]
+        content_fraction = mask_cpu.view(B, n_bins, bin_width).mean(dim=2)  # (B, n_bins)
     else:
         import torch.nn.functional as F
 
-        content_fraction = F.adaptive_avg_pool1d(mask_cpu.unsqueeze(1), n_bins).squeeze(1)  # [B, n_bins]
+        content_fraction = F.adaptive_avg_pool1d(mask_cpu.unsqueeze(1), n_bins).squeeze(1)  # (B, n_bins)
 
-    bin_mask = (content_fraction > threshold).float()  # [B, n_bins]
+    bin_mask = (content_fraction > threshold).float()  # (B, n_bins)
 
-    # Expand to [B, n_bins, n_channels] and move to original device
+    # Expand to (B, n_bins, n_channels) and move to original device
     bin_mask = bin_mask.unsqueeze(-1).expand(B, n_bins, n_channels)
 
     return bin_mask.to(device)
@@ -218,7 +218,7 @@ def select_valid_bins(
     """Select valid bins for the loss, **preserving the track (C) axis**.
 
     A bin is kept if all its tracks are valid (``mask.all(dim=-1)``), yielding
-    ``[N_valid_bins, C]`` tensors. Keeping the trailing ``C`` axis is required
+    ``(N_valid_bins, C)`` tensors. Keeping the trailing ``C`` axis is required
     by profile losses such as :class:`CosineMSELogLoss`, whose cosine term
     operates across cell types (``dim=-1``); flattening with ``output[mask]``
     would collapse ``C`` and make that term degenerate.
@@ -230,14 +230,14 @@ def select_valid_bins(
     ``any`` select the same bins.
 
     Args:
-        output: Predictions ``[B, L, C]``.
-        target: Targets ``[B, L, C]``.
-        mask: Boolean validity mask ``[B, L, C]``.
+        output: Predictions ``(B, L, C)``.
+        target: Targets ``(B, L, C)``.
+        mask: Boolean validity mask ``(B, L, C)``.
 
     Returns:
-        Tuple of ``(output_valid, target_valid)``, each ``[N_valid_bins, C]``.
+        Tuple of ``(output_valid, target_valid)``, each ``(N_valid_bins, C)``.
     """
-    valid = mask.all(dim=-1)  # [B, L]; == any() under the channel-uniform mask
+    valid = mask.all(dim=-1)  # (B, L); == any() under the channel-uniform mask
     return output[valid], target[valid]
 
 
@@ -247,16 +247,16 @@ def compute_masked_loss(
     """Apply the mask and compute the loss, dispatching on the loss's structure needs.
 
     Structure-aware losses (``loss_fn.needs_window_structure``) require the intact
-    ``[B, L, C]`` window to reduce over positions per sample; they receive the
+    ``(B, L, C)`` window to reduce over positions per sample; they receive the
     unflattened tensors plus the mask. Element-wise losses take the existing
-    flattened ``[N_valid_bins, C]`` fast path, which is numerically identical for
+    flattened ``(N_valid_bins, C)`` fast path, which is numerically identical for
     them (see :func:`select_valid_bins`).
 
     Args:
         loss_fn: Loss function.
-        output: Predictions ``[B, L, C]``.
-        target: Targets ``[B, L, C]``.
-        mask: Boolean validity mask ``[B, L, C]``.
+        output: Predictions ``(B, L, C)``.
+        target: Targets ``(B, L, C)``.
+        mask: Boolean validity mask ``(B, L, C)``.
 
     Returns:
         Scalar loss.
@@ -473,7 +473,7 @@ def process_finetune_batch(
     """
     from regrex.utils.sequence_encoding import indices_to_onehot
 
-    seq = batch["seq"].to(device, non_blocking=True)  # [B, L] integer encoded
+    seq = batch["seq"].to(device, non_blocking=True)  # (B, L) integer encoded
     if seq.max() > N_INDEX:
         logger.warning(
             "Sequence tensor contains values > %d; replacing them with %d for padding.",
@@ -486,10 +486,10 @@ def process_finetune_batch(
     # forward pass, but the loss-side bin mask is still built from it.
     content_mask = _resolve_and_check_content_mask(batch, seq)
 
-    target = batch["target"].to(device, non_blocking=True)  # [B, bins, C]
+    target = batch["target"].to(device, non_blocking=True)  # (B, bins, C)
 
     # Convert to one-hot encoding using the project's canonical encoding
-    seq_one_hot = indices_to_onehot(seq)  # [B, L, 4]
+    seq_one_hot = indices_to_onehot(seq)  # (B, L, 4)
 
     # HeadAdapterWrapper returns loss when target is provided
     loss = model(seq_one_hot, target=target)

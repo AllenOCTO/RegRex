@@ -43,11 +43,11 @@ class SequenceItemDataset(Dataset):
 
     Both the classification and regression datasets are the same thin adapter over a
     :class:`~regrex.data.sequence_data.SequenceData` — only the target accessor differs.
-    Subclasses pass the precomputed ``(N, 1, T)`` target tensor and ``celltype_names``;
+    Subclasses pass the precomputed ``(N, 1, C)`` target tensor and ``celltype_names``;
     the integer-encoded sequences and content mask come from the shared ``SequenceData``.
 
-    ``__getitem__`` returns ``{"seq": LongTensor[input_length], "target": FloatTensor[1, T],
-    "content_mask": BoolTensor[input_length]}``. ``content_mask`` is ``True`` at real
+    ``__getitem__`` returns ``{"seq": LongTensor (input_length,), "target": FloatTensor (1, C),
+    "content_mask": BoolTensor (input_length,)}``. ``content_mask`` is ``True`` at real
     biological positions and ``False`` at padding (polarity per
     :data:`~regrex.utils.sequence_encoding.CONTENT_MASK_CONTENT`); it is carried through the
     batch for mask-aware pooling. ``celltype_names`` is the name ``train.py`` reads to size

@@ -69,7 +69,7 @@ class PoissonMultinomial(nn.Module):
     """
 
     #: Signals batch_utils to pass the unflattened ``(B, bins, C)`` tensors + mask
-    #: instead of the flattened ``[N_valid, C]`` fast path used by elementwise losses.
+    #: instead of the flattened ``(N_valid, C)`` fast path used by elementwise losses.
     #: Required by the multinomial term, which needs per-window position totals.
     needs_window_structure = True
 
@@ -122,7 +122,7 @@ class PoissonMultinomial(nn.Module):
                 f"PoissonMultinomial expects 3-D (B, bins, C) input, got {tuple(y_pred.shape)}. "
                 "This loss needs per-window position structure: pass the unflattened "
                 "(B, bins, C) predictions and targets (plus an optional (B, bins, C) "
-                "validity mask via mask=), not flattened [N_valid, C] tensors."
+                "validity mask via mask=), not flattened (N_valid, C) tensors."
             )
             logger.error(msg)
             raise ValueError(msg)
