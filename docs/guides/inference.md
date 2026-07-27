@@ -288,6 +288,61 @@ All models follow the `BaseModel` interface:
 
 Use `model.forward(x)` for integer input (training path) or `model.forward_onehot(x)` for one-hot input (differentiable, used by generation).
 
+## Filling short sequences at inference
+
+To study how flanking context affects predictions, run a design shorter than the model's
+`input_length` through `model.predict_on_design`, choosing how the flanks are filled with a
+`FillConfig` (`regrex.utils.fill_strategies`). Strategies:
+
+| strategy | flanks filled with |
+| --- | --- |
+| `pad_token` | uniform `ONEHOT_PAD` (`[0.25]*4`) |
+| `N` | `ONEHOT_N` (`[0,0,0,0]`, no signal) |
+| `random` | i.i.d. uniform A/C/G/T (seeded) |
+| `dinucleotide_shuffle` | dinucleotide-shuffled copies of the design (composition-matched control) |
+| `genomic` | the design's real genomic context from a FASTA |
+| `quiet_locus` | sequence from a user-supplied silent/background region |
+
+```python
+from regrex.utils.fill_strategies import FillConfig
+
+# x: (B, 4, design_length) one-hot, shorter than model.input_length
+y, content_mask = model.predict_on_design(
+    x,
+    reduce="mean",
+    fill=FillConfig(strategy="dinucleotide_shuffle", placement="center", seed=0),
+    return_content_mask=True,   # (B, input_length) bool: True = insert, False = fill
+)
+```
+
+Key points:
+
+- **Placement**: `center` (default), `left`, or `right`. Non-`center` placement needs a
+  model whose output spans the full input (`output_bins * bin_size == input_length`).
+- **Reproducibility**: stochastic strategies (`random`, `dinucleotide_shuffle`) take a
+  `seed`, which is logged. `genomic`/`quiet_locus` take their coordinates in
+  `strategy_kwargs` (`genome`, `chrom`, `start`, `end`, `chrom_length`).
+- **Generation**: fill is fixed within each optimization run by default, so prediction
+    changes reflect insert edits. Run multiple seeds or background loci and compare results
+    to measure context sensitivity. `resample_each_call=True` is an explicit experimental
+    mode where context changes also contribute to the optimization signal.
+- **Genomic coordinates**: `end - start` must equal the design length. Length-changing
+    replacements require explicit indel semantics and are not supported here.
+- **`include_fill_in_signal`**: for binned models, `None`/`False` pool only the insert
+  bins (default); `True` pools all output bins including fill. Scalar/GAP models pool the
+  whole window, so explicit `False` raises (masked pooling is a separate feature).
+- **Minimum context**: models expose `min_input_length`; a window below the floor (e.g.
+  AlphaGenome's 2048 bp pair-bias grid) raises with expected-vs-actual.
+
+Generation composes seeded random fill by default. Select another preset with, for example:
+
+```bash
+uv run python regrex/generate.py fill=dinucleotide_shuffle
+```
+
+For multi-model generation the preset is applied to every model; override individual
+`generator.target_configs` entries when models need different contexts.
+
 ## Tutorial: DilatedCNN inference on brain cell types
 
 A complete tutorial demonstrating inference on brain cell type accessibility data is available in `tutorials/dilated_cnn_inference.py`. It covers:

@@ -1,6 +1,7 @@
 defaults:
   - data: generate/random
   - model: enformer_pretrained
+  - fill: random
   - generator: ledidi_example
   - loss@generator.ledidi_params.input_loss: l1
   - loss@generator.ledidi_params.output_loss: poisson

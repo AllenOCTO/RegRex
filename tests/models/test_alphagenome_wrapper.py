@@ -92,6 +92,13 @@ class TestModelProperties:
         wrapper = AlphaGenomeWrapper(input_length=_TEST_INPUT, bin_size=_BIN_SIZE, output_bins=_TEST_BINS)
         assert wrapper.receptive_field == _TEST_INPUT
 
+    def test_min_input_length_floor(self, mock_alphagenome_cls):
+        from regrex.models.alphagenome import ALPHAGENOME_MIN_INPUT_LENGTH
+
+        wrapper = AlphaGenomeWrapper(input_length=_TEST_INPUT, bin_size=_BIN_SIZE, output_bins=_TEST_BINS)
+        assert ALPHAGENOME_MIN_INPUT_LENGTH == 2_048
+        assert wrapper.min_input_length == 2_048
+
     def test_default_constants(self):
         assert ALPHAGENOME_DEFAULT_INPUT_LENGTH == 1_048_576
         assert ALPHAGENOME_DEFAULT_BIN_SIZE == 128

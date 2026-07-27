@@ -24,6 +24,7 @@ from regrex.generating.generator import (
     compute_sequence_stats,
     ledidi_with_callback,
 )
+from regrex.models.base import BaseModel
 from regrex.utils.sequence_encoding import one_hot_to_seq_torch
 
 
@@ -2441,3 +2442,110 @@ class TestBatchedInference:
         assert chunk_sizes[0] == 1  # y_orig: single input sequence
         for size in chunk_sizes[1:]:
             assert size <= batch_size
+
+
+class TestDesignOracleFill:
+    """DesignOracle forwards a fill config; _coerce_fill_config normalises inputs."""
+
+    class _RecordingModel:
+        def __init__(self):
+            self.received_fill = "unset"
+
+        def predict_on_design(self, x, reduce="mean", target_tracks=None, species=None, fill=None):
+            self.received_fill = fill
+            return torch.zeros(x.shape[0], 1)
+
+        def eval(self):
+            return self
+
+        def parameters(self):
+            return []
+
+    class _ContextRecordingModel(BaseModel):
+        def __init__(self):
+            super().__init__()
+            self.inputs = []
+            self._dummy = nn.Parameter(torch.zeros(()))
+
+        def forward(self, x):
+            raise NotImplementedError
+
+        def forward_onehot(self, x, species=None):
+            self.inputs.append(x.detach().clone())
+            return x.sum(dim=(1, 2)).view(-1, 1, 1)
+
+        @property
+        def target_names(self):
+            return ["track"]
+
+        @property
+        def input_length(self):
+            return 16
+
+        @property
+        def bin_size(self):
+            return 16
+
+        @property
+        def output_bins(self):
+            return 1
+
+    def test_forward_passes_fill(self):
+        from regrex.generating.generator import DesignOracle
+        from regrex.utils.fill_strategies import FillConfig
+
+        model = self._RecordingModel()
+        cfg = FillConfig(strategy="dinucleotide_shuffle", seed=1)
+        oracle = DesignOracle(model=model, target_tracks=[0], fill=cfg)
+        oracle(torch.zeros(1, 4, 128))
+        assert model.received_fill is cfg
+
+    def test_coerce_fill_config_from_dict(self):
+        from regrex.generating.generator import _coerce_fill_config
+        from regrex.utils.fill_strategies import FillConfig
+
+        assert _coerce_fill_config(None) is None
+        built = _coerce_fill_config({"strategy": "N", "placement": "left"})
+        assert isinstance(built, FillConfig)
+        assert built.strategy == "N" and built.placement == "left"
+        existing = FillConfig(strategy="random")
+        assert _coerce_fill_config(existing) is existing
+
+    def test_fixed_fill_is_reused_across_insert_edits_and_batch_sizes(self):
+        from regrex.utils.fill_strategies import FillConfig
+
+        model = self._ContextRecordingModel()
+        oracle = DesignOracle(model=model, fill=FillConfig(strategy="random", seed=None))
+        first = (
+            torch.nn.functional.one_hot(torch.zeros((1, 8), dtype=torch.long), num_classes=4).float().permute(0, 2, 1)
+        )
+        second = (
+            torch.nn.functional.one_hot(torch.ones((3, 8), dtype=torch.long), num_classes=4).float().permute(0, 2, 1)
+        )
+
+        oracle(first)
+        oracle(second)
+
+        first_context, second_context = model.inputs
+        torch.testing.assert_close(second_context[:, :4], first_context[:, :4].expand(3, -1, -1))
+        torch.testing.assert_close(second_context[:, 12:], first_context[:, 12:].expand(3, -1, -1))
+        assert not torch.equal(second_context[0, 4:12], first_context[0, 4:12])
+
+    @pytest.mark.parametrize("generator_name", ["ledidi_example", "ledidi_multi_model_example"])
+    def test_generate_config_composes_fill_preset_into_target_configs(self, generator_name):
+        from pathlib import Path
+
+        from hydra import compose, initialize_config_dir
+        from omegaconf import DictConfig, ListConfig
+
+        config_dir = str(Path(__file__).parents[2] / "conf")
+        with initialize_config_dir(config_dir=config_dir, version_base=None):
+            cfg = compose(
+                config_name="config_generate",
+                overrides=[f"generator={generator_name}", "fill=dinucleotide_shuffle"],
+            )
+
+        target_configs = cfg.generator.target_configs
+        configs = target_configs if isinstance(target_configs, ListConfig) else [target_configs]
+        assert all(isinstance(config, DictConfig) for config in configs)
+        assert all(config.fill.strategy == "dinucleotide_shuffle" for config in configs)

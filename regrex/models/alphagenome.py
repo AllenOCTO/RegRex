@@ -28,6 +28,11 @@ ALPHAGENOME_DEFAULT_OUTPUT_BINS: int = 1_048_576 // 128  # 8192 at 128 bp resolu
 # Smaller window used for variant scoring and tiling inference.
 ALPHAGENOME_VARIANT_SCORING_INPUT_LENGTH: int = 131_072  # 2^17
 
+# Architectural minimum context. The transformer pair representation downsamples the
+# sequence by 2048 bp (alphagenome_pytorch: pair embeddings are (B, S//2048, S//2048, C)),
+# so a window below 2048 bp / 16 bins of 128 bp collapses the pair-bias grid.
+ALPHAGENOME_MIN_INPUT_LENGTH: int = 2_048
+
 # Published pretrained weights on HuggingFace Hub.
 ALPHAGENOME_HF_REPO: str = "gtca/alphagenome_pytorch"
 ALPHAGENOME_HF_FILES: tuple[str, ...] = (
@@ -248,6 +253,11 @@ class AlphaGenomeWrapper(BaseModel):
             "decoder": ["model.decoder"],
             "heads": ["model.heads"],
         }
+
+    @property
+    def min_input_length(self) -> int:
+        """Architectural minimum context (2048 bp) set by the transformer pair-bias grid."""
+        return ALPHAGENOME_MIN_INPUT_LENGTH
 
     @property
     def receptive_field(self) -> int:

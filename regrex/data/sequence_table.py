@@ -32,12 +32,51 @@ from typing import cast
 import lightning as L
 import numpy as np
 import pandas as pd
+import torch
 from sklearn.model_selection import KFold, StratifiedKFold
 from torch.utils.data import DataLoader, Dataset
 
+from regrex.data.sequence_data import SequenceData
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+class SequenceItemDataset(Dataset):
+    """Shared per-item adapter serving ``{"seq", "target", "content_mask"}``.
+
+    Both the classification and regression datasets are the same thin adapter over a
+    :class:`~regrex.data.sequence_data.SequenceData` — only the target accessor differs.
+    Subclasses pass the precomputed ``(N, 1, C)`` target tensor and ``celltype_names``;
+    the integer-encoded sequences and content mask come from the shared ``SequenceData``.
+
+    ``__getitem__`` returns ``{"seq": LongTensor (input_length,), "target": FloatTensor (1, C),
+    "content_mask": BoolTensor (input_length,)}``. ``content_mask`` is ``True`` at real
+    biological positions and ``False`` at padding (polarity per
+    :data:`~regrex.utils.sequence_encoding.CONTENT_MASK_CONTENT`); it is carried through the
+    batch for mask-aware pooling. ``celltype_names`` is the name ``train.py`` reads to size
+    the finetuning head.
+    """
+
+    def __init__(self, data: SequenceData, targets: torch.Tensor, celltype_names: list[str]) -> None:
+        self._seqs = data.integer_encoded
+        self._targets = targets
+        self._content_masks = data.content_mask
+        self._celltype_names = list(celltype_names)
+
+    @property
+    def celltype_names(self) -> list[str]:
+        return self._celltype_names
+
+    def __len__(self) -> int:
+        return int(self._seqs.shape[0])
+
+    def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
+        return {
+            "seq": self._seqs[idx],
+            "target": self._targets[idx],
+            "content_mask": self._content_masks[idx],
+        }
 
 
 class SequenceTableDataModule(L.LightningDataModule):

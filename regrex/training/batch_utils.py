@@ -107,62 +107,109 @@ def center_crop_target(
         return target[:, start:end, :], None
 
 
-def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: int, bin_size: int = 128) -> torch.Tensor:
-    """
-    Create a bin-level mask from sequence-level padding.
+# A multi-bin bin is supervised only if this fraction of its base pairs is real
+# content — a mostly-padded chromosome-end bin should not be supervised. Single-bin
+# (GAP) models use an any-content rule instead (see bin_mask_from_content_mask).
+# The value is ~1.0 ("essentially all content"), not exactly 1.0, purely as tolerance
+# for float error and adaptive_avg_pool1d fractional bin boundaries — NOT a deliberate
+# "1% padding is acceptable" policy (side effect: at bin_size=128 it admits <=1 pad bp
+# per bin).
+_MULTI_BIN_CONTENT_THRESHOLD = 0.99
 
-    This function handles variable bin sizes, including base-pair resolution (bin_size=1).
-    For binned models, it pools the sequence mask to bin level. For bp-resolution models,
-    it returns a per-base mask directly.
+
+def bin_mask_from_content_mask(
+    content_mask: torch.Tensor, n_bins: int, n_channels: int, bin_size: int = 128
+) -> torch.Tensor:
+    """Reduce a bp-resolution content mask to a bin-level loss/metric mask.
+
+    Canonical ``content_mask (B, L) -> bin_mask (B, n_bins, n_channels)`` reduction.
+    The pooling mechanics (exact-division ``reshape().mean()`` or adaptive pooling)
+    match the historical sequence-derived mask; only the source of validity changes
+    (an explicit content mask instead of ``seq != PADDING_INDEX``), so the pad value
+    no longer affects masking.
+
+    The bin-validity rule branches on output geometry:
+
+    - **Multi-bin** (``n_bins > 1``): a bin is valid only if more than
+      :data:`_MULTI_BIN_CONTENT_THRESHOLD` of its positions are content. Conservative:
+      a bin that is mostly chromosome-end padding is not supervised.
+    - **Single-bin / GAP** (``n_bins == 1``): a bin is valid if it contains *any*
+      content. The whole construct pools to one bin, so a near-full-content rule would
+      drop every short/padded sample from the loss. Every real sample has content, so
+      it stays supervised (the masked GAP already de-dilutes its ``(B, 1, C)`` output).
 
     Args:
-        seq: Sequence tensor (B, L) with -1 for padding
-        n_bins: Number of bins in the target
-        n_channels: Number of channels in the target
-        bin_size: Number of base pairs per bin (default: 128)
+        content_mask: Boolean bp-resolution mask ``(B, L)``; ``True``
+            (:data:`~regrex.utils.sequence_encoding.CONTENT_MASK_CONTENT`) marks real
+            content, ``False`` marks fill/padding.
+        n_bins: Number of bins in the target.
+        n_channels: Number of channels in the target.
+        bin_size: Number of base pairs per bin (default: 128).
 
     Returns:
-        Mask tensor (B, n_bins, n_channels) where 1=valid, 0=padded
+        Mask tensor ``(B, n_bins, n_channels)`` where 1=valid, 0=masked, on
+        ``content_mask``'s device.
     """
-    device = seq.device
-    B, L = seq.shape
+    device = content_mask.device
+    B, L = content_mask.shape
 
     # Compute the mask on CPU to avoid a PyTorch GPU kernel bug where
     # F.adaptive_avg_pool1d crashes with cudaErrorIllegalAddress when
-    # seq_length % n_bins != 0.  The mask is small so the CPU→GPU transfer is cheap.
-    seq_cpu = seq.cpu()
-
-    # Create sequence-level mask (B, L)
-    seq_mask = (seq_cpu != PADDING_INDEX).float()
+    # L % n_bins != 0.  The mask is small so the CPU→GPU transfer is cheap.
+    mask_cpu = content_mask.cpu().float()  # (B, L)
 
     # Fast path for base-pair resolution models where bins == bases
     if bin_size == 1 and L == n_bins:
-        bin_mask = seq_mask.unsqueeze(-1).expand(B, n_bins, n_channels)
+        bin_mask = mask_cpu.unsqueeze(-1).expand(B, n_bins, n_channels)
         return bin_mask.to(device)
 
-    # Pool mask to bin level
-    # When L is exactly divisible by n_bins, use reshape for efficiency and numerical stability
-    # Otherwise, fall back to adaptive pooling
+    # A single output bin (GAP) is valid on any content; multi-bin uses the
+    # conservative content-fraction rule.
+    threshold = 0.0 if n_bins == 1 else _MULTI_BIN_CONTENT_THRESHOLD
+
+    # Reduce the bp mask to a per-bin content fraction.
+    # Exact division uses reshape for efficiency/numerical stability; otherwise
+    # fall back to adaptive pooling (CPU only — avoids the GPU kernel bug).
     if L % n_bins == 0:
-        # Exact division: reshape and take mean
         bin_width = L // n_bins
-        # Reshape (B, L) -> (B, n_bins, bin_width) and take mean over bin_width
-        seq_mask_reshaped = seq_mask.view(B, n_bins, bin_width)
-        # Bin is valid if all positions in it are valid (to be conservative)
-        bin_mask = (seq_mask_reshaped.mean(dim=2) > 0.99).float()  # (B, n_bins)
+        content_fraction = mask_cpu.view(B, n_bins, bin_width).mean(dim=2)  # (B, n_bins)
     else:
-        # Non-exact division: use adaptive pooling (CPU only — avoids GPU kernel bug)
         import torch.nn.functional as F
 
-        # Reshape to (B, 1, L) for adaptive pooling
-        seq_mask_pooled = F.adaptive_avg_pool1d(seq_mask.unsqueeze(1), n_bins)  # (B, 1, n_bins)
-        # Bin is valid if all positions in it are valid (to be conservative)
-        bin_mask = (seq_mask_pooled.squeeze(1) > 0.99).float()  # (B, n_bins)
+        content_fraction = F.adaptive_avg_pool1d(mask_cpu.unsqueeze(1), n_bins).squeeze(1)  # (B, n_bins)
+
+    bin_mask = (content_fraction > threshold).float()  # (B, n_bins)
 
     # Expand to (B, n_bins, n_channels) and move to original device
     bin_mask = bin_mask.unsqueeze(-1).expand(B, n_bins, n_channels)
 
     return bin_mask.to(device)
+
+
+def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: int, bin_size: int = 128) -> torch.Tensor:
+    """Back-compat shim: build a bin mask from a sentinel-padded sequence.
+
+    Infers the content mask as ``seq != PADDING_INDEX`` and delegates to
+    :func:`bin_mask_from_content_mask`. Correct only for ``-1``/pad-token fill — with
+    ``N`` padding a real ``N`` base is indistinguishable from an ``N`` pad (see
+    :func:`resolve_content_mask`). Prefer building the bin mask from an explicit
+    ``content_mask`` via :func:`bin_mask_from_content_mask`.
+
+    Intentionally silent (no deprecation warning): unlike :func:`resolve_content_mask`,
+    which runs on the live per-batch training path, this shim is not called by any batch
+    processor and is retained only for tests and external back-compat, so a per-call
+    warning would be noise.
+
+    Args:
+        seq: Sequence tensor ``(B, L)`` with :data:`PADDING_INDEX` for padding.
+        n_bins: Number of bins in the target.
+        n_channels: Number of channels in the target.
+        bin_size: Number of base pairs per bin (default: 128).
+
+    Returns:
+        Mask tensor ``(B, n_bins, n_channels)`` where 1=valid, 0=padded.
+    """
+    return bin_mask_from_content_mask(seq != PADDING_INDEX, n_bins, n_channels, bin_size)
 
 
 def select_valid_bins(
@@ -179,7 +226,7 @@ def select_valid_bins(
     For element-wise losses (Poisson, MSE, ...) the result is numerically
     identical to the flattened form: their ``mean``/``sum`` reduction is over
     all elements regardless of shape, and the bin mask is uniform across the
-    track axis (see :func:`create_bin_mask_from_sequence`), so ``all`` and
+    track axis (see :func:`bin_mask_from_content_mask`), so ``all`` and
     ``any`` select the same bins.
 
     Args:
@@ -245,10 +292,15 @@ def process_single_batch(
             PADDING_INDEX,
         )
         seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)  # replace invalid indices with padding
-    _resolve_and_check_content_mask(batch, seq)
+    content_mask = _resolve_and_check_content_mask(batch, seq)
     target = batch["target"].to(device, non_blocking=True)  # B, bins, C
 
-    output = model(seq)  # B, bins, C
+    # Pass the content mask only to models that consume it (length-pooling models
+    # exclude fill from the GAP); others keep the unchanged single-arg call.
+    if getattr(model, "consumes_content_mask", False):
+        output = model(seq, content_mask=content_mask)  # B, bins, C
+    else:
+        output = model(seq)  # B, bins, C
 
     # Debug logging
     logger.debug("Output shape after model forward: %s", output.shape)
@@ -267,8 +319,8 @@ def process_single_batch(
     # Get bin_size from model if available, default to 128
     bin_size = getattr(model, "bin_size", 128)
 
-    # Create bin-level mask from sequence padding (now with correct output size)
-    mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2), bin_size)
+    # Create bin-level mask from the resolved content mask (now with correct output size)
+    mask = bin_mask_from_content_mask(content_mask, output.size(1), output.size(2), bin_size)
     logger.debug(
         "Mask shape: %s, created with n_bins=%s, n_channels=%s, bin_size=%s",
         mask.shape,
@@ -323,10 +375,14 @@ def process_multi_batch(
                 PADDING_INDEX,
             )
             seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)  # Replace invalid indices with padding
-        _resolve_and_check_content_mask(batch, seq)
+        content_mask = _resolve_and_check_content_mask(batch, seq)
         target = batch["target"].to(device, non_blocking=True)
 
-        output = model(seq)[species]
+        # Pass the content mask only to models that consume it (see process_single_batch).
+        if getattr(model, "consumes_content_mask", False):
+            output = model(seq, content_mask=content_mask)[species]
+        else:
+            output = model(seq)[species]
 
         # Center crop target if needed FIRST
         if output.size(1) < target.size(1):
@@ -335,8 +391,8 @@ def process_multi_batch(
         # Get bin_size from model if available, default to 128
         bin_size = getattr(model, "bin_size", 128)
 
-        # Create bin-level mask from sequence padding (now with correct output size)
-        mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2), bin_size)
+        # Create bin-level mask from the resolved content mask (now with correct output size)
+        mask = bin_mask_from_content_mask(content_mask, output.size(1), output.size(2), bin_size)
 
         # Apply mask to exclude padded regions from loss, preserving the track
         # axis so profile losses (CosineMSELogLoss) can compare across cell types.
@@ -425,7 +481,10 @@ def process_finetune_batch(
             PADDING_INDEX,
         )
         seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)
-    _resolve_and_check_content_mask(batch, seq)
+    # Resolve the content mask end-to-end. Finetune models (HeadAdapterWrapper over
+    # Enformer/Borzoi) are binned, not GAP models, so they do not consume it in the
+    # forward pass, but the loss-side bin mask is still built from it.
+    content_mask = _resolve_and_check_content_mask(batch, seq)
 
     target = batch["target"].to(device, non_blocking=True)  # (B, bins, C)
 
@@ -447,8 +506,8 @@ def process_finetune_batch(
     if output.size(1) < target.size(1):
         target, _ = center_crop_target(target, None, output.size(1))
 
-    # Create bin-level mask from sequence padding
+    # Create bin-level mask from the resolved content mask
     # Note: HeadAdapterWrapper uses standard Enformer bin_size=128
-    mask = create_bin_mask_from_sequence(seq, output.size(1), output.size(2), bin_size=128)
+    mask = bin_mask_from_content_mask(content_mask, output.size(1), output.size(2), bin_size=128)
 
     return loss, output, target, mask

@@ -32,6 +32,7 @@ target_configs:
     species: "human"
     reduce: "mean"
     padding_mode: "random"
+    fill: ${fill}
   - track_targets:
       "OT_D1_ICj": 4.0     # maximize in macaque model
       "Endo": 0.0           # minimize in macaque model
@@ -40,6 +41,7 @@ target_configs:
     species: "macaque"
     reduce: "mean"
     padding_mode: "random"
+    fill: ${fill}
 
 ledidi_params:
   input_loss: ???   # set via loss@ override (e.g. loss@generator.ledidi_params.input_loss=l1)

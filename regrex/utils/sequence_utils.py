@@ -161,6 +161,61 @@ def calculate_output_bins(sequence_length: int, bin_size: int) -> tuple[int, int
     return sequence_length_bins, 0, sequence_length_bins
 
 
+def genomic_flank_onehot(
+    genome: Fasta,
+    chrom: str,
+    coord: int,
+    pad_len: int,
+    side: str,
+    chrom_length: int | None = None,
+    pad_char: str = ".",
+) -> np.ndarray:
+    """Fetch ``pad_len`` genomic bases flanking ``coord`` and return them one-hot.
+
+    Shared by :func:`pad_sequence` (genomic mode) and the ``genomic`` fill strategy
+    so the flank-fetching logic lives in one place. (``quiet_locus`` fetches a single
+    contiguous block from a background region instead of per-side flanks.)
+
+    Args:
+        genome: Open ``pyfaidx.Fasta`` handle.
+        chrom: Chromosome name.
+        coord: Anchor coordinate (0-based). For ``side='left'`` the flank is the
+            ``pad_len`` bases immediately upstream, ``[coord - pad_len, coord)``; for
+            ``side='right'`` it is the ``pad_len`` bases downstream, ``[coord, coord + pad_len)``.
+        pad_len: Number of flank bases to fetch. ``<= 0`` returns an empty ``(0, 4)`` array.
+        side: ``'left'`` (upstream) or ``'right'`` (downstream).
+        chrom_length: Chromosome length, used to clamp the right flank at the end.
+        pad_char: Character used to fill positions beyond a chromosome boundary.
+
+    Returns:
+        One-hot array of shape ``(pad_len, 4)`` (``ONEHOT_*`` conventions via
+        :func:`~regrex.utils.sequence_encoding.to_one_hot`).
+    """
+    from regrex.utils.sequence_encoding import NUM_BASES, seq_to_indices, to_one_hot
+
+    if pad_len <= 0:
+        return np.zeros((0, NUM_BASES), dtype=np.float32)
+
+    if side == "left":
+        flank_start = max(0, coord - pad_len)
+        flank_seq = str(genome[chrom][flank_start:coord].seq)
+        if len(flank_seq) < pad_len:
+            flank_seq = pad_char * (pad_len - len(flank_seq)) + flank_seq
+    elif side == "right":
+        flank_end = coord + pad_len
+        if chrom_length is not None:
+            flank_end = min(flank_end, chrom_length)
+        flank_seq = str(genome[chrom][coord:flank_end].seq)
+        if len(flank_seq) < pad_len:
+            flank_seq = flank_seq + pad_char * (pad_len - len(flank_seq))
+    else:
+        msg = f"side must be 'left' or 'right', got {side!r}."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    return to_one_hot(seq_to_indices(flank_seq))
+
+
 def pad_sequence(
     seq: torch.Tensor,
     left_pad: int,
@@ -226,8 +281,6 @@ def pad_sequence(
             logger.error(msg)
             raise ValueError(msg)
 
-        from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
-
         # Determine padding characters based on chromosome boundaries
         # Following zarr_build.py logic:
         # - Use '.' padding at chromosome ends (when there's enough chromosome)
@@ -237,35 +290,11 @@ def pad_sequence(
         )
         pad_char = "N" if use_n_padding else "."
 
-        # Extract left flanking sequence
-        if left_pad > 0:
-            left_start = max(0, start - left_pad)
-            left_seq = str(genome[chrom][left_start:start].seq)
-            # Pad if we hit chromosome start
-            if len(left_seq) < left_pad:
-                left_seq = pad_char * (left_pad - len(left_seq)) + left_seq
-            left_indices = seq_to_indices(left_seq)
-            left_onehot = to_one_hot(left_indices)  # numpy (L, 4)
-            left_padding = torch.from_numpy(left_onehot).unsqueeze(0).expand(batch_size, -1, -1).float()
-            left_padding = left_padding.to(device)
-        else:
-            left_padding = torch.zeros(batch_size, 0, NUM_BASES, device=device)
-
-        # Extract right flanking sequence
-        if right_pad > 0:
-            right_end = end + right_pad
-            if chrom_length is not None:
-                right_end = min(right_end, chrom_length)
-            right_seq = str(genome[chrom][end:right_end].seq)
-            # Pad if we hit chromosome end
-            if len(right_seq) < right_pad:
-                right_seq = right_seq + pad_char * (right_pad - len(right_seq))
-            right_indices = seq_to_indices(right_seq)
-            right_onehot = to_one_hot(right_indices)  # numpy (L, 4)
-            right_padding = torch.from_numpy(right_onehot).unsqueeze(0).expand(batch_size, -1, -1).float()
-            right_padding = right_padding.to(device)
-        else:
-            right_padding = torch.zeros(batch_size, 0, NUM_BASES, device=device)
+        # Left flank is upstream of `start`; right flank is downstream of `end`.
+        left_np = genomic_flank_onehot(genome, chrom, start, left_pad, "left", chrom_length, pad_char)
+        right_np = genomic_flank_onehot(genome, chrom, end, right_pad, "right", chrom_length, pad_char)
+        left_padding = torch.from_numpy(left_np).unsqueeze(0).expand(batch_size, -1, -1).float().to(device)
+        right_padding = torch.from_numpy(right_np).unsqueeze(0).expand(batch_size, -1, -1).float().to(device)
 
     else:
         msg = f"Unknown padding mode: {mode}. Use 'random', 'N', or 'genomic'."
