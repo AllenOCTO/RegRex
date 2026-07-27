@@ -1,0 +1,22 @@
+# Model-agnostic scalar readout head (issue #265).
+#
+# Collapses a per-bin representation (B, input_bins, in_channels) to one scalar per
+# track (B, 1, C) — the readout for MPRA activity and classifier finetuning.
+# This is a component config, not a full model: attaching it onto an extracted
+# backbone is deferred to the #260 model-surgery work, so in_channels / num_tracks
+# are illustrative here and would be injected from the backbone + data module there.
+_target_: regrex.models.readout_head.ScalarReadoutHead
+
+in_channels: 1536   # backbone per-bin channel dim (e.g. AlphaGenome encoder = 1536)
+num_tracks: 2       # C — number of output tracks (e.g. cell types)
+
+# "mean": masked mean over the bin axis (any input_bins, no hardcoded bin count).
+# "flatten": position-preserving; requires n_bins (crop/pad target).
+pooling: mean
+n_bins: null        # only used by pooling: flatten (e.g. 2 for lentiMPRA 230 bp)
+
+# MLP head: [Linear -> Dropout -> act]* -> Linear(num_tracks).
+# Empty hidden_sizes => single linear layer.
+hidden_sizes: []
+dropout: 0.0
+activation: relu    # relu | gelu
