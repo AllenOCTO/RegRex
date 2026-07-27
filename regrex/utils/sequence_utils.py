@@ -236,7 +236,7 @@ def pad_sequence(
     propagates here automatically.
 
     Args:
-        seq: Input sequence tensor [B, L, 4] (channels-last one-hot)
+        seq: Input sequence tensor (B, L, 4) (channels-last one-hot)
         left_pad: Number of bases to pad on the left
         right_pad: Number of bases to pad on the right
         mode: Padding mode - 'random', 'N', or 'genomic'
@@ -247,7 +247,7 @@ def pad_sequence(
         chrom_length: Length of chromosome (required if mode='genomic')
 
     Returns:
-        Padded sequence tensor [B, target_length, 4] (channels-last)
+        Padded sequence tensor (B, target_length, 4) (channels-last)
 
     Raises:
         ValueError: If genomic mode is requested but required parameters are missing
@@ -535,21 +535,21 @@ def extract_sequence_signal(
     padding regions.
 
     Args:
-        model_output: Model predictions [B, output_bins, tracks] or [B, output_bins]
+        model_output: Model predictions (B, output_bins, C) or (B, output_bins)
         metadata: Metadata dict from GenomicRegionProvider.get_sequence() containing:
                  - 'left_pad': number of bases padded on left
                  - 'original_length': length of original region in bp
         bin_size: Size of each output bin in base pairs
 
     Returns:
-        Cropped output tensor [B, sequence_bins, tracks] or [B, sequence_bins]
+        Cropped output tensor (B, sequence_bins, C) or (B, sequence_bins)
         containing only predictions for the sequence region
 
     Examples:
         >>> seq, metadata = seq_provider.get_sequence(region, sequence_length=model.input_length)
-        >>> outputs = model(seq)["human"]  # [1, 896, 5313]
+        >>> outputs = model(seq)["human"]  # (1, 896, 5313)
         >>> sequence_signal = extract_sequence_signal(outputs, metadata, model.bin_size)
-        >>> # sequence_signal shape: [1, sequence_bins, 5313] where sequence_bins = original_length // bin_size
+        >>> # sequence_signal shape: (1, sequence_bins, 5313) where sequence_bins = original_length // bin_size
     """
     # Calculate which bins correspond to the sequence region
     # The sequence region starts at 'left_pad' bp and ends at 'left_pad + original_length' bp

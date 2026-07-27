@@ -8,7 +8,7 @@ Each :class:`MetricSpec` declares:
 - ``input_view``: Which data view the metric operates on —
   ``"per_bin_masked"`` for ``(B, L, C)`` + mask, or ``"collapsed_scalar"`` for ``(N, C)``.
 - ``higher_is_better``: For reporting / sorting.
-- ``is_per_target``: Whether the metric returns ``[C]`` per-target values.
+- ``is_per_target``: Whether the metric returns ``(C,)`` per-target values.
 """
 
 from collections.abc import Callable
@@ -48,7 +48,7 @@ class MetricSpec:
         engine: ``"torchmetrics"`` or ``"numpy"``.
         input_view: ``"per_bin_masked"`` or ``"collapsed_scalar"``.
         higher_is_better: Whether higher values indicate better performance.
-        is_per_target: Whether compute returns ``[C]`` per-target or scalar.
+        is_per_target: Whether compute returns ``(C,)`` per-target or scalar.
         torchmetrics_class: Class to instantiate (for ``engine="torchmetrics"``).
         numpy_fn: Callable ``(preds, targets) -> float | np.ndarray`` (for ``engine="numpy"``).
         kwargs: Extra kwargs passed to the torchmetrics class constructor.
@@ -353,7 +353,7 @@ def compute_torchmetrics_metric(
         batch_size: Number of sequences fed to the metric per update step.
 
     Returns:
-        Computed metric value (scalar or ``[C]``).
+        Computed metric value (scalar or ``(C,)``).
     """
     metric = spec.torchmetrics_class(**spec.kwargs).to(preds.device)
     n_seqs = preds.shape[0]
@@ -385,13 +385,13 @@ def compute_numpy_metric(
 
 
 # ---------------------------------------------------------------------------
-# Validated-enhancer metrics — operate on (N, T) score matrix + target_mask
+# Validated-enhancer metrics — operate on (N, C) score matrix + target_mask
 # ---------------------------------------------------------------------------
 
 
 def _validate_score_inputs(scores: torch.Tensor, target_mask: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     if scores.ndim != 2:
-        msg = f"Expected scores to have shape (N, T), got {tuple(scores.shape)}"
+        msg = f"Expected scores to have shape (N, C), got {tuple(scores.shape)}"
         logger.error(msg)
         raise ValueError(msg)
     if target_mask.shape != scores.shape:
@@ -414,7 +414,7 @@ def _best_target_scores(scores: torch.Tensor, target_mask: torch.Tensor) -> torc
 
 @dataclass
 class ValidatedEnhancerPerRow:
-    """Per-row quantities derived once from a ``(N, T)`` score matrix + target mask.
+    """Per-row quantities derived once from a ``(N, C)`` score matrix + target mask.
 
     Every validated-enhancer metric is an aggregate of these tensors, so they are
     computed in a single pass and shared by both the summary aggregation and the
@@ -444,8 +444,8 @@ def compute_validated_enhancer_per_row(
     targets get a specificity ratio of 1.0 (no off-target tracks to contrast).
 
     Args:
-        scores: ``(N, T)`` predicted score matrix.
-        target_mask: ``(N, T)`` bool mask, true where a column is a target track.
+        scores: ``(N, C)`` predicted score matrix.
+        target_mask: ``(N, C)`` bool mask, true where a column is a target track.
         topk: ``k`` for the top-k hit flag.
     """
     scores, target_mask = _validate_score_inputs(scores, target_mask)
