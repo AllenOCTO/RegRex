@@ -19,7 +19,7 @@ When reviewing a diff (and self-review before requesting review), actively check
 Every tensor-manipulating function must document expected dimensions:
 
 - `B` = mini-batch, `N` = total samples / dataset rows (a loader batches the `N` samples into mini-batches of size `B`)
-- `L` = sequence length (not `T`), `C` = tracks/channels/cell types (not `F`)
+- `L` = sequence length (not `T`), `C` = tracks / cell types / cell lines (not `F`)
 - Bins: write the word — `input_bins` / `output_bins`, never a single letter
 - Nucleotide axis is `4` (`NUM_BASES`); the base symbol `N` is sequence content, not a shape axis
 - Model input: `(B, L)` integer-encoded or `(B, L, 4)` one-hot

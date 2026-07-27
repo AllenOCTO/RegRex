@@ -45,7 +45,7 @@ excludeAgent: "cloud-agent"
 - **Comments that restate the code**: Comments explain *why*, not *what*. Flag noise.
 - **Magic numbers**: Any numeric literal that should be a named constant or config value.
 - **Tensor-notation drift**: Axis symbols outside the canonical set (`B` mini-batch, `N` total
-  samples, `L` length, `C` tracks/channels/cell types). Bin counts are always spelled out as
+  samples, `L` length, `C` tracks / cell types / cell lines). Bin counts are always spelled out as
   `input_bins`/`output_bins` — never a single letter, since input and output bin counts differ
   across models. Flag `T` for length, `F` for tracks, `D` for bins or nucleotides, and any new
   abbreviation for a covered concept. `B` vs `N`: `B` is a mini-batch (model/training/forward),
