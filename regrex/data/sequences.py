@@ -371,7 +371,7 @@ class GenomicRegionProvider(SequenceProvider):
 
         Returns:
             Tuple of (one_hot_tensor, metadata_dict)
-                - one_hot_tensor: [1, length, 4] one-hot encoded sequence (channels-last)
+                - one_hot_tensor: (1, length, 4) one-hot encoded sequence (channels-last)
                 - metadata_dict: Contains 'original_length', 'left_pad', 'right_pad', etc.
                   Use with extract_design_signal() to extract model predictions for design region
         """
@@ -405,8 +405,8 @@ class GenomicRegionProvider(SequenceProvider):
         # Extract original sequence
         seq_str = str(self.genome[actual_chrom][start:end].seq)
         seq_indices = seq_to_indices(seq_str)
-        seq_onehot = to_one_hot(seq_indices)  # numpy [L, 4]
-        seq_tensor = torch.from_numpy(seq_onehot).unsqueeze(0).float()  # [1, L, 4]
+        seq_onehot = to_one_hot(seq_indices)  # numpy (L, 4)
+        seq_tensor = torch.from_numpy(seq_onehot).unsqueeze(0).float()  # (1, L, 4)
 
         # If no target length, return as-is
         if target_length is None or original_length == target_length:
@@ -496,7 +496,7 @@ class GenomicRegionProvider(SequenceProvider):
             batch_size: Number of sequences to return
 
         Returns:
-            Tensor of shape [batch_size, 4, length]
+            Tensor of shape (batch_size, 4, length)
         """
         if not self.regions:
             msg = "No regions provided. Use get_sequence() with explicit region string or dict."

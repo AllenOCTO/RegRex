@@ -77,7 +77,7 @@ class Cropper(Augmentation):
     def _crop(self, seq: torch.Tensor, offset: int = 0) -> torch.Tensor:
         """Crop the length-``input_length`` window at ``shift_pad + offset`` along dim 0.
 
-        Works for both integer-encoded ``[L_wide]`` and one-hot ``[L_wide, 4]`` seqs
+        Works for both integer-encoded ``(L_wide,)`` and one-hot ``(L_wide, 4)`` seqs
         (dim 0 is the sequence axis in either layout).
         """
         if self.input_length is None:
