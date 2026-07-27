@@ -620,6 +620,53 @@ def _infer_head_out_width(module: nn.Module) -> int | None:
     return None
 
 
+def build_replacement_head(
+    in_features: int,
+    num_tracks: int,
+    default_factory: Callable[[], nn.Module],
+    head_factory: Callable[[int, int], nn.Module] | None = None,
+) -> nn.Module:
+    """Build a replacement prediction head, honoring an optional custom factory.
+
+    Shared by the adapters so the ``head_factory`` contract (build, type-check, and
+    output-width validation) lives in one place rather than being reimplemented per
+    adapter.
+
+    When ``head_factory`` is given it is called as ``head_factory(in_features,
+    num_tracks)`` and validated. When ``None``, ``default_factory`` builds the head
+    (each adapter's mirror-the-old-head behavior).
+
+    Args:
+        in_features: Input width passed to ``head_factory`` — channels for a Conv1d
+            head, in-features for a Linear head.
+        num_tracks: Required output width ``C`` of the new head.
+        default_factory: Zero-arg callable building the default head when no
+            ``head_factory`` is supplied.
+        head_factory: Optional ``(in_features, num_tracks) -> nn.Module`` builder.
+
+    Returns:
+        The replacement head module.
+
+    Raises:
+        TypeError: If ``head_factory`` does not return an ``nn.Module``.
+        ValueError: If the ``head_factory`` head's terminal Linear/Conv1d output width
+            is determinable and does not equal ``num_tracks``.
+    """
+    if head_factory is None:
+        return default_factory()
+    new_head = head_factory(in_features, num_tracks)
+    if not isinstance(new_head, nn.Module):
+        msg = f"head_factory must return an nn.Module, got {type(new_head).__name__}."
+        logger.error(msg)
+        raise TypeError(msg)
+    out_width = _infer_head_out_width(new_head)
+    if out_width is not None and out_width != num_tracks:
+        msg = f"head_factory produced a head with output width {out_width}, expected num_tracks={num_tracks}."
+        logger.error(msg)
+        raise ValueError(msg)
+    return new_head
+
+
 class GenericHeadAdapter(BaseAdapter):
     """
     Generic adapter that replaces the final prediction head.
@@ -699,30 +746,21 @@ class GenericHeadAdapter(BaseAdapter):
         else:
             raise ValueError(f"Unsupported head type: {type(old_head)}. Use a model-specific adapter instead.")
 
-        new_head: nn.Module
-        if head_factory is not None:
-            new_head = head_factory(in_features, num_tracks)
-            if not isinstance(new_head, nn.Module):
-                msg = f"head_factory must return an nn.Module, got {type(new_head).__name__}."
-                logger.error(msg)
-                raise TypeError(msg)
-            out_width = _infer_head_out_width(new_head)
-            if out_width is not None and out_width != num_tracks:
-                msg = f"head_factory produced a head with output width {out_width}, expected num_tracks={num_tracks}."
-                logger.error(msg)
-                raise ValueError(msg)
-        elif isinstance(old_head, nn.Conv1d):
-            new_head = nn.Conv1d(
-                in_features,
-                num_tracks,
-                kernel_size=old_head.kernel_size[0],
-                stride=old_head.stride[0],
-                padding=old_head.padding if isinstance(old_head.padding, str) else old_head.padding[0],
-            )
-        else:
+        def _default_head() -> nn.Module:
+            # Mirror the old head's type; model-specific adapters (or head_factory) can
+            # do better for complex heads.
+            if isinstance(old_head, nn.Conv1d):
+                return nn.Conv1d(
+                    in_features,
+                    num_tracks,
+                    kernel_size=old_head.kernel_size[0],
+                    stride=old_head.stride[0],
+                    padding=old_head.padding if isinstance(old_head.padding, str) else old_head.padding[0],
+                )
             # Linear old head, or Sequential fallback: a plain Linear replacement.
-            # Model-specific adapters (or head_factory) can do better for complex heads.
-            new_head = nn.Linear(in_features, num_tracks)
+            return nn.Linear(in_features, num_tracks)
+
+        new_head = build_replacement_head(in_features, num_tracks, _default_head, head_factory)
 
         # Replace the head
         setattr(model, head_attr_name, new_head)
