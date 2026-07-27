@@ -247,6 +247,7 @@ class BorzoiAdapter(BaseAdapter):
         model: BaseModel,
         num_tracks: int,
         species: str | None = None,
+        head_factory: Callable[[int, int], nn.Module] | None = None,
         **kwargs,
     ):
         """
@@ -257,11 +258,24 @@ class BorzoiAdapter(BaseAdapter):
             num_tracks: Number of output tracks for new head
             species: Species head to replace. If None, automatically selects:
                      - "human" if available, otherwise first available species
+            head_factory: Optional ``(in_features, num_tracks) -> nn.Module`` callable
+                          that builds the replacement head. Borzoi's head operates in
+                          conv format ``(B, C, L)``, so a custom head must be channel-wise
+                          (Conv1d-like), not a ``Linear`` over flattened features. When
+                          ``None`` (default), the pretrained ``Conv1d(in_channels,
+                          num_tracks, kernel_size=1)`` head is mirrored.
             **kwargs: Additional kwargs (ignored, for compatibility with other adapters)
+
+        Raises:
+            TypeError: If ``head_factory`` does not return an ``nn.Module``.
+            ValueError: If the model lacks Borzoi head structure, the requested
+                ``species`` is unavailable, or a ``head_factory`` head's output width
+                does not match ``num_tracks``.
         """
         super().__init__(model, num_tracks)
 
-        # Warn about unused kwargs (e.g., post_transformer_embed from Enformer configs)
+        # Warn about unused kwargs (e.g., post_transformer_embed from Enformer configs).
+        # head_factory is now an explicit parameter, so it is never silently swallowed here.
         if kwargs:
             logger.debug(f"Ignoring unused kwargs for BorzoiAdapter: {list(kwargs.keys())}")
 
@@ -296,15 +310,17 @@ class BorzoiAdapter(BaseAdapter):
 
         self.species = species
 
-        # Replace the head with a new randomly initialized one
-        # Borzoi heads are Conv1d(1920, num_tracks, 1)
+        # Replace the head with a new randomly initialized one.
+        # Borzoi heads are Conv1d(1920, num_tracks, 1); a custom head_factory head must
+        # likewise be channel-wise (operates on conv-format (B, C, L)).
         old_head = cast(nn.Conv1d, borzoi_heads[species])
         in_channels: int = old_head.in_channels  # Should be 1920
 
-        new_head = nn.Conv1d(
-            in_channels=in_channels,
-            out_channels=num_tracks,
-            kernel_size=1,
+        new_head = build_replacement_head(
+            in_channels,
+            num_tracks,
+            default_factory=lambda: nn.Conv1d(in_channels=in_channels, out_channels=num_tracks, kernel_size=1),
+            head_factory=head_factory,
         )
 
         # Replace the head in the ModuleDict
@@ -314,7 +330,8 @@ class BorzoiAdapter(BaseAdapter):
         self.adapted_model = model
 
         logger.info(
-            f"Created BorzoiAdapter for species '{species}' with {num_tracks} output tracks (in_channels={in_channels})"
+            f"Created BorzoiAdapter for species '{species}' with {num_tracks} output tracks "
+            f"(in_channels={in_channels}, head={type(new_head).__name__})"
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
