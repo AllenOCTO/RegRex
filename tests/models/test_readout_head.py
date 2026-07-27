@@ -114,6 +114,17 @@ def test_flatten_crop_warns_only_once_per_instance(caplog):
     assert caplog.text.count("center-crops") == 1
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires a CUDA device")
+def test_flatten_bin_mask_moved_to_x_device():
+    """flatten pooling moves a CPU bin_mask onto x.device (regression for device mismatch)."""
+    head = ScalarReadoutHead(in_channels=2, num_tracks=1, pooling="flatten", n_bins=3).cuda()
+    x = torch.randn(2, 3, 2, device="cuda")
+    mask = torch.ones(2, 3, dtype=torch.bool)  # deliberately left on CPU
+    out = head(x, mask)
+    assert out.device.type == "cuda"
+    assert out.shape == (2, 1, 1)
+
+
 def test_invalid_pooling_raises():
     with pytest.raises(ValueError, match="pooling must be one of"):
         ScalarReadoutHead(in_channels=4, num_tracks=2, pooling="attention")
