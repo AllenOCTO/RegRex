@@ -154,7 +154,7 @@ class MockBorzoiWrapper(BaseModel):
 
     @property
     def output_bins(self) -> int:
-        return 1
+        return self.input_length
 
 
 class TestAdapterRegistry:
