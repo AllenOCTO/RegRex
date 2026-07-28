@@ -1,0 +1,85 @@
+name: Validate Tutorials
+
+on:
+  pull_request:
+    paths:
+      - 'tutorials/**'
+      - 'scripts/tutorial_docs.py'
+      - 'tests/scripts/test_tutorial_docs.py'
+      - 'regrex/**'
+      - 'data/**'
+      - 'mkdocs.yml'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/tutorials.yaml'
+  push:
+    # Temporary branch trigger for testing this workflow before merge.
+    # Remove this push trigger before merging into dev.
+    branches:
+      - feat/tutorial-docs-pipeline
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tutorial-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Execute CPU tutorials and build docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: ".python-version"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install dependencies
+        run: uv sync --group dev --group docs
+
+      - name: Test tutorial tooling
+        run: uv run pytest tests/scripts/test_tutorial_docs.py --no-cov
+
+      - name: Validate tutorial sources
+        run: uv run python scripts/tutorial_docs.py validate
+
+      - name: Execute CPU tutorials
+        env:
+          MPLBACKEND: Agg
+        run: |
+          uv run python scripts/tutorial_docs.py execute \
+            --execution cpu \
+            --output-dir build/tutorials
+
+      - name: Build documentation with executed outputs
+        env:
+          ENABLE_GIT_COMMITTERS: false
+        run: |
+          uv run python scripts/tutorial_docs.py prepare \
+            --executed-dir build/tutorials
+          uv run mkdocs build --strict
+
+      - name: Upload rendered tutorial preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: tutorial-preview-${{ github.sha }}
+          path: |
+            build/tutorials/
+            site/
+          if-no-files-found: error
+          retention-days: 14
