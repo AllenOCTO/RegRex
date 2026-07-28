@@ -64,7 +64,7 @@ test -f /source/regrex-source.tar
 tar --extract --file /source/regrex-source.tar --directory /work/RegRex
 cd /work/RegRex
 echo {config.commit_sha} > /output/commit-sha.txt
-uv sync --group docs
+uv sync --group docs --group notebooks
 export MPLBACKEND=Agg
 uv run python scripts/tutorial_docs.py execute --execution gpu --output-dir /output/notebooks
 uv run python scripts/tutorial_docs.py prepare --executed-dir /output/notebooks
