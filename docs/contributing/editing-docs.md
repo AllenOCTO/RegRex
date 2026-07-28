@@ -207,6 +207,7 @@ The workflow currently uses:
 
 | Setting | Value |
 |---------|-------|
+| Organization | `ai1` |
 | Workspace | `ai1/RegRex-CI` |
 | Budget | `ai1/octo.ai` |
 | Image | `ai1-fab/cuda12.8-dev-ubuntu22.04-notorch` |

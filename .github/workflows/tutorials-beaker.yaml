@@ -31,6 +31,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  BEAKER_ORGANIZATION: ai1
   BEAKER_WORKSPACE: ai1/RegRex-CI
   BEAKER_BUDGET: ai1/octo.ai
   BEAKER_IMAGE: ai1-fab/cuda12.8-dev-ubuntu22.04-notorch
@@ -67,6 +68,7 @@ jobs:
         run: |
           uv run --with 'beaker-py>=2.6,<3' python scripts/submit_tutorials_beaker.py \
             --commit-sha "$TARGET_COMMIT_SHA" \
+            --organization "$BEAKER_ORGANIZATION" \
             --workspace "$BEAKER_WORKSPACE" \
             --budget "$BEAKER_BUDGET" \
             --image "$BEAKER_IMAGE" \
@@ -127,6 +129,7 @@ jobs:
           uv run --with 'beaker-py>=2.6,<3' \
             python scripts/submit_tutorials_beaker.py \
             --commit-sha "$TARGET_COMMIT_SHA" \
+            --organization "$BEAKER_ORGANIZATION" \
             --workspace "$BEAKER_WORKSPACE" \
             --budget "$BEAKER_BUDGET" \
             --image "$BEAKER_IMAGE" \

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,7 @@ def _config(commit_sha: str = "a" * 40):
     return submit_tutorials_beaker.BeakerTutorialConfig(
         repository="AllenOCTO/RegRex",
         commit_sha=commit_sha,
+        organization="ai1",
         workspace="ai1/RegRex-CI",
         budget="ai1/octo.ai",
         image="ai1-fab/cuda12.8-dev-ubuntu22.04-notorch",
@@ -41,6 +43,20 @@ def test_build_task_command_uses_mounted_source_archive() -> None:
     assert "github.com" not in command
 
 
+def test_beaker_client_overrides_include_organization() -> None:
+    assert submit_tutorials_beaker._beaker_client_overrides(_config()) == {
+        "default_org": "ai1",
+        "default_workspace": "ai1/RegRex-CI",
+    }
+
+
+def test_validate_config_rejects_workspace_from_another_organization() -> None:
+    config = replace(_config(), organization="ai2")
+
+    with pytest.raises(ValueError, match="workspace organization"):
+        submit_tutorials_beaker.validate_config(config)
+
+
 def test_build_task_command_rejects_non_sha_ref() -> None:
     with pytest.raises(ValueError, match="SHA"):
         submit_tutorials_beaker.build_task_command(_config("feat/tutorials"))
@@ -54,6 +70,8 @@ def test_main_requires_source_archive(monkeypatch: pytest.MonkeyPatch) -> None:
             "submit_tutorials_beaker.py",
             "--commit-sha",
             "a" * 40,
+            "--organization",
+            "ai1",
             "--workspace",
             "ai1/RegRex-CI",
             "--budget",

@@ -16,6 +16,7 @@ logger = setup_logger(__name__)
 
 COMMIT_SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 REPOSITORY_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+ORGANIZATION_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,7 @@ class BeakerTutorialConfig:
 
     repository: str
     commit_sha: str
+    organization: str
     workspace: str
     budget: str
     image: str
@@ -49,6 +51,17 @@ def validate_config(config: BeakerTutorialConfig) -> None:
     if not REPOSITORY_PATTERN.fullmatch(config.repository):
         logger.error("Repository must have owner/name form: %s", config.repository)
         raise ValueError("Invalid repository")
+    workspace_org, separator, _ = config.workspace.partition("/")
+    if not ORGANIZATION_PATTERN.fullmatch(config.organization):
+        logger.error("Invalid Beaker organization: %s", config.organization)
+        raise ValueError("Invalid Beaker organization")
+    if not separator or workspace_org != config.organization:
+        logger.error(
+            "Beaker workspace %s does not belong to organization %s",
+            config.workspace,
+            config.organization,
+        )
+        raise ValueError("Beaker workspace organization does not match")
     if not config.clusters or config.gpu_count < 1:
         logger.error("Beaker workload requires at least one cluster and one GPU")
         raise ValueError("Beaker workload requires at least one cluster and one GPU")
@@ -104,6 +117,14 @@ def build_experiment_spec(config: BeakerTutorialConfig, source_dataset: str) -> 
     )
 
 
+def _beaker_client_overrides(config: BeakerTutorialConfig) -> dict[str, str]:
+    """Return explicit defaults for Beaker resource resolution."""
+    return {
+        "default_org": config.organization,
+        "default_workspace": config.workspace,
+    }
+
+
 def run_beaker_job(
     config: BeakerTutorialConfig,
     source_archive: Path,
@@ -118,7 +139,7 @@ def run_beaker_job(
         BeakerWorkloadStatus.failed,
         BeakerWorkloadStatus.canceled,
     }
-    with Beaker.from_env(default_workspace=config.workspace) as beaker:
+    with Beaker.from_env(**_beaker_client_overrides(config)) as beaker:
         dataset_name = f"regrex-tutorial-source-{config.commit_sha[:12]}-{int(time.time())}"
         source_dataset = beaker.dataset.create(
             dataset_name,
@@ -172,6 +193,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", default="AllenOCTO/RegRex")
     parser.add_argument("--commit-sha", required=True)
+    parser.add_argument("--organization", required=True)
     parser.add_argument("--workspace", required=True)
     parser.add_argument("--budget", required=True)
     parser.add_argument("--image", required=True)
@@ -193,6 +215,7 @@ def main() -> None:
     config = BeakerTutorialConfig(
         repository=args.repository,
         commit_sha=args.commit_sha,
+        organization=args.organization,
         workspace=args.workspace,
         budget=args.budget,
         image=args.image,
