@@ -37,6 +37,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -75,6 +76,7 @@ jobs:
           uv run mkdocs build --strict
 
       - name: Upload rendered tutorial preview
+        id: preview
         uses: actions/upload-artifact@v7
         with:
           name: tutorial-preview-${{ github.sha }}
@@ -83,3 +85,20 @@ jobs:
             site/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Add reviewer instructions
+        env:
+          PREVIEW_URL: ${{ steps.preview.outputs.artifact-url }}
+        run: |
+          {
+            echo "## Rendered tutorial preview"
+            echo
+            echo "Download the [tutorial preview artifact]($PREVIEW_URL), unzip it, then run:"
+            echo
+            echo '```bash'
+            echo "python -m http.server 8000 --directory site"
+            echo '```'
+            echo
+            echo "Open http://localhost:8000/ and select the tutorial from the navigation."
+            echo "Executed notebooks are under build/tutorials/."
+          } >> "$GITHUB_STEP_SUMMARY"

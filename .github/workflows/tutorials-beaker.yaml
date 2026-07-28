@@ -44,6 +44,8 @@ jobs:
     steps:
       - name: Checkout workflow source
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -84,6 +86,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: dev
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -108,9 +111,27 @@ jobs:
             --output-dir build/beaker-tutorials
 
       - name: Upload executed notebooks and site
+        id: preview
         uses: actions/upload-artifact@v7
         with:
           name: gpu-tutorial-preview-${{ inputs.commit_sha }}
           path: build/beaker-tutorials/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Add reviewer instructions
+        env:
+          PREVIEW_URL: ${{ steps.preview.outputs.artifact-url }}
+        run: |
+          {
+            echo "## Rendered GPU tutorial preview"
+            echo
+            echo "Download the [GPU tutorial preview artifact]($PREVIEW_URL), unzip it, then run:"
+            echo
+            echo '```bash'
+            echo "python -m http.server 8000 --directory site"
+            echo '```'
+            echo
+            echo "Open http://localhost:8000/ and select the tutorial from the navigation."
+            echo "Executed notebooks are under notebooks/; the exact source SHA is in commit-sha.txt."
+          } >> "$GITHUB_STEP_SUMMARY"

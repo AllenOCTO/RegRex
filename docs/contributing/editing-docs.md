@@ -131,6 +131,22 @@ The generated notebooks in `docs/generated/tutorials/` record the SHA-256 hash
 of their percent-format source. The documentation build rejects executed
 notebooks whose source hash is stale.
 
+### Reviewing a PR preview
+
+The **Validate Tutorials** PR check executes every tutorial classified as `cpu`
+and uploads both `build/tutorials/` and the complete rendered `site/`. Open the
+check summary and follow its direct artifact link. After downloading and
+unzipping the artifact, preview it with:
+
+```bash
+python -m http.server 8000 --directory site
+```
+
+Open `http://localhost:8000/` and select the tutorial from the navigation. GPU
+tutorials show source only until a maintainer runs the approved Beaker workflow
+for the PR commit SHA. Tutorials classified as `blocked` or `manual` always show
+an explicit non-executed notice.
+
 ### Automated GPU previews
 
 GPU tutorial previews are submitted by
