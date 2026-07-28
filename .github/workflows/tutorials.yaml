@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   validate:
-    name: Execute CPU tutorials and build docs
+    name: Validate tutorial sources and build docs
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -59,30 +59,19 @@ jobs:
       - name: Validate tutorial sources
         run: uv run python scripts/tutorial_docs.py validate
 
-      - name: Execute CPU tutorials
-        env:
-          MPLBACKEND: Agg
-        run: |
-          uv run python scripts/tutorial_docs.py execute \
-            --execution cpu \
-            --output-dir build/tutorials
-
-      - name: Build documentation with executed outputs
+      - name: Build source-only documentation
         env:
           ENABLE_GIT_COMMITTERS: false
         run: |
-          uv run python scripts/tutorial_docs.py prepare \
-            --executed-dir build/tutorials
+          uv run python scripts/tutorial_docs.py prepare
           uv run mkdocs build --strict
 
-      - name: Upload rendered tutorial preview
+      - name: Upload source-only documentation
         id: preview
         uses: actions/upload-artifact@v7
         with:
-          name: tutorial-preview-${{ github.sha }}
-          path: |
-            build/tutorials/
-            site/
+          name: tutorial-source-docs-${{ github.sha }}
+          path: site/
           if-no-files-found: error
           retention-days: 14
 
@@ -91,14 +80,14 @@ jobs:
           PREVIEW_URL: ${{ steps.preview.outputs.artifact-url }}
         run: |
           {
-            echo "## Rendered tutorial preview"
+            echo "## Source-only tutorial documentation"
             echo
-            echo "Download the [tutorial preview artifact]($PREVIEW_URL), unzip it, then run:"
+            echo "Download the [documentation artifact]($PREVIEW_URL), unzip it, then run:"
             echo
             echo '```bash'
             echo "python -m http.server 8000 --directory site"
             echo '```'
             echo
             echo "Open http://localhost:8000/ and select the tutorial from the navigation."
-            echo "Executed notebooks are under build/tutorials/."
+            echo "Run the approved Beaker workflow for a preview with validated outputs."
           } >> "$GITHUB_STEP_SUMMARY"

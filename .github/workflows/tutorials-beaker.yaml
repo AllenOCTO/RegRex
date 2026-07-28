@@ -1,4 +1,4 @@
-name: Run GPU Tutorials on Beaker
+name: Run Tutorials on Beaker
 
 on:
   push:
@@ -15,6 +15,10 @@ on:
     inputs:
       commit_sha:
         description: Full 40-character commit SHA whose tutorials should run
+        required: true
+        type: string
+      pr_number:
+        description: Pull request number that receives the rendered preview
         required: true
         type: string
       dry_run:
@@ -76,8 +80,11 @@ jobs:
             --dry-run
 
   execute:
-    name: Execute GPU tutorials
+    name: Execute tutorials on Beaker
     if: github.event_name == 'workflow_dispatch' && !inputs.dry_run
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 360
     environment:
@@ -97,6 +104,22 @@ jobs:
           ref: ${{ inputs.commit_sha }}
           path: target-source
           persist-credentials: false
+
+      - name: Verify current PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          TARGET_COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "pr_number must be numeric" >&2
+            exit 1
+          fi
+          PR_HEAD_SHA="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)"
+          if [[ "$PR_HEAD_SHA" != "$TARGET_COMMIT_SHA" ]]; then
+            echo "commit_sha must match the current PR head" >&2
+            exit 1
+          fi
 
       - name: Create exact source archive
         env:
@@ -141,7 +164,7 @@ jobs:
         id: preview
         uses: actions/upload-artifact@v7
         with:
-          name: gpu-tutorial-preview-${{ inputs.commit_sha }}
+          name: executed-tutorial-preview-${{ inputs.commit_sha }}
           path: build/beaker-tutorials/
           if-no-files-found: error
           retention-days: 14
@@ -151,9 +174,9 @@ jobs:
           PREVIEW_URL: ${{ steps.preview.outputs.artifact-url }}
         run: |
           {
-            echo "## Rendered GPU tutorial preview"
+            echo "## Rendered tutorial preview"
             echo
-            echo "Download the [GPU tutorial preview artifact]($PREVIEW_URL), unzip it, then run:"
+            echo "Download the [tutorial preview artifact]($PREVIEW_URL), unzip it, then run:"
             echo
             echo '```bash'
             echo "python -m http.server 8000 --directory site"
@@ -162,3 +185,120 @@ jobs:
             echo "Open http://localhost:8000/ and select the tutorial from the navigation."
             echo "Executed notebooks are under notebooks/; the exact source SHA is in commit-sha.txt."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish PR tutorial preview
+    needs: execute
+    if: needs.execute.result == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: tutorial-preview
+    permissions:
+      actions: read
+      contents: write
+      pages: write
+      pull-requests: write
+
+    steps:
+      - name: Download rendered site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "executed-tutorial-preview-$TARGET_COMMIT_SHA" \
+            --dir downloaded
+
+      - name: Verify preview provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          TARGET_COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "pr_number must be numeric" >&2
+            exit 1
+          fi
+          test -f downloaded/site/index.html
+          test -f downloaded/commit-sha.txt
+          test "$(tr -d '\n' < downloaded/commit-sha.txt)" = "$TARGET_COMMIT_SHA"
+          test -z "$(find downloaded/site -type l -print -quit)"
+          PR_HEAD_SHA="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)"
+          if [[ "$PR_HEAD_SHA" != "$TARGET_COMMIT_SHA" ]]; then
+            echo "The PR advanced after tutorial execution; refusing to publish stale output" >&2
+            exit 1
+          fi
+
+      - name: Checkout Pages branch
+        uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+          path: pages
+
+      - name: Update preview
+        id: update
+        env:
+          PREVIEW_NAME: pr-${{ inputs.pr_number }}
+        run: |
+          git -C pages config user.name "github-actions[bot]"
+          git -C pages config user.email "github-actions[bot]@users.noreply.github.com"
+          git -C pages rm -r --ignore-unmatch "previews/$PREVIEW_NAME"
+          mkdir -p "pages/previews/$PREVIEW_NAME"
+          cp -a downloaded/site/. "pages/previews/$PREVIEW_NAME/"
+          git -C pages add "previews/$PREVIEW_NAME"
+          if git -C pages diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git -C pages commit -m "docs: publish tutorial preview $PREVIEW_NAME"
+          git -C pages push origin gh-pages
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$(git -C pages rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Request and verify Pages build
+        if: steps.update.outputs.changed == 'true'
+        env:
+          EXPECTED_COMMIT: ${{ steps.update.outputs.commit_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
+          sleep 2
+          for _ in {1..60}; do
+            latest="$(gh api "repos/$GITHUB_REPOSITORY/pages/builds/latest")"
+            commit="$(jq -r .commit <<< "$latest")"
+            status="$(jq -r .status <<< "$latest")"
+            case "$status" in
+              built)
+                if [[ "$commit" = "$EXPECTED_COMMIT" ]]; then
+                  exit 0
+                fi
+                ;;
+              errored)
+                if [[ "$commit" = "$EXPECTED_COMMIT" ]]; then
+                  echo "GitHub Pages build failed" >&2
+                  exit 1
+                fi
+                ;;
+            esac
+            sleep 5
+          done
+          echo "Timed out waiting for GitHub Pages" >&2
+          exit 1
+
+      - name: Share preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_URL: https://reimagined-lamp-kznyv6q.pages.github.io/previews/pr-${{ inputs.pr_number }}/
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          {
+            echo "## Executed tutorial preview"
+            echo
+            echo "$PREVIEW_URL"
+            echo
+            echo "Built from \`${{ inputs.commit_sha }}\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+          gh pr comment "$PR_NUMBER" \
+            --repo "$GITHUB_REPOSITORY" \
+            --body "Executed tutorial preview for \`${{ inputs.commit_sha }}\`: $PREVIEW_URL"

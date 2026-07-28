@@ -34,7 +34,9 @@ def test_build_task_command_uses_mounted_source_archive() -> None:
     command = submit_tutorials_beaker.build_task_command(_config())
 
     assert "tar --extract --file /source/regrex-source.tar" in command
+    assert "execute --execution cpu" in command
     assert "execute --execution gpu" in command
+    assert command.index("execute --execution cpu") < command.index("execute --execution gpu")
     assert "REGREX_TUTORIAL_OUTPUT_DIR=/output/tutorial-files" in command
     assert "ENABLE_GIT_REVISION_DATE=false" in command
     assert "uv sync --group docs --group notebooks" in command

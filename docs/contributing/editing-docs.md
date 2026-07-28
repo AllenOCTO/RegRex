@@ -139,69 +139,58 @@ notebooks whose source hash is stale.
 
 ### Reviewing a PR preview
 
-The **Validate Tutorials** PR check executes every tutorial classified as `cpu`
-and uploads both `build/tutorials/` and the complete rendered `site/`. Open the
-check summary and follow its direct artifact link. After downloading and
-unzipping the artifact, preview it with:
+The **Validate Tutorials** PR check validates the manifest, converts every
+percent-format source, and builds source-only documentation. It does not execute
+tutorials.
 
-```bash
-python -m http.server 8000 --directory site
-```
+For a preview with outputs, run **Run GPU Tutorials on Beaker** with the PR
+number and its current full 40-character head SHA. Keep `dry_run` enabled first.
+After both environment approvals, the workflow publishes:
 
-Open `http://localhost:8000/` and select the tutorial from the navigation. GPU
-tutorials show source only until a maintainer runs the approved Beaker workflow
-for the PR commit SHA. Tutorials classified as `blocked` or `manual` always show
-an explicit non-executed notice.
+`https://reimagined-lamp-kznyv6q.pages.github.io/previews/pr-N/`
 
-For a browser-accessible preview, run **Publish Tutorial Preview** with the
-successful **Validate Tutorials** workflow run ID and `preview_name=pr-N`.
-The trusted publisher copies only the completed static artifact to
-`https://reimagined-lamp-kznyv6q.pages.github.io/previews/pr-N/`; it does not
-execute tutorial code with write credentials. Run the same workflow with
-`operation=delete` when review is complete. Production documentation deployment
-may also remove temporary previews when it refreshes the `gh-pages` branch.
+The preview contains outputs for every tutorial classified as `cpu` or `gpu`.
+Tutorials classified as `blocked` or `manual` retain an explicit non-executed
+notice. The publisher refuses an artifact whose recorded SHA no longer matches
+the PR head. Closing or merging the PR removes its preview automatically.
 
-### Automated GPU previews
+### Automated executed previews
 
-GPU tutorial previews are submitted by
-`.github/workflows/tutorials-beaker.yaml`. The workflow separates trusted
-submission code from the tutorial commit being executed.
+`.github/workflows/tutorials-beaker.yaml` is the single canonical execution
+path for runnable tutorials.
 
 ```mermaid
 flowchart TB
-    A["PR commit<br/>percent .py sources + manifest"]
+    A["PR head<br/>percent .py sources + manifest"]
+    B["Fast PR check<br/>validate + source-only docs"]
+    C["Manual dispatch<br/>PR number + exact head SHA"]
+    D{"tutorial-compute<br/>human approval"}
+    E["Archive exact SHA<br/>temporary Beaker dataset"]
+    F["Credential-free Beaker task<br/>execute CPU then GPU tutorials"]
+    G["Strict MkDocs build<br/>complete static site"]
+    H["14-day artifact<br/>site + notebooks + recorded SHA"]
+    I{"tutorial-preview<br/>human approval"}
+    J["Verify artifact SHA<br/>still equals PR head"]
+    K["Browser preview<br/>/previews/pr-N/"]
+    L["PR closed or merged"]
+    M["Delete preview"]
 
-    subgraph GHA["GitHub Actions"]
-        B["CPU validation<br/>execute CPU tutorials + strict docs build"]
-        C["Manual GPU dispatch<br/>full 40-character SHA"]
-        D{"tutorial-compute<br/>human approval"}
-        E["Trusted submission tooling<br/>BEAKER_TOKEN_TEMP available here only"]
-        F["Archive exact SHA<br/>upload temporary source dataset"]
-        K["14-day preview artifact"]
-        L{"tutorial-preview<br/>human approval"}
-    end
-
-    subgraph BEAKER["Beaker: low-priority L40"]
-        G["Read-only /source mount<br/>no GitHub or Beaker credentials"]
-        H["Execute GPU tutorials<br/>build MkDocs site"]
-        I["ResultSpec: /output<br/>notebooks/ · site/ · tutorial-files/ · commit-sha.txt"]
-    end
-
-    A --> B --> K
-    A --> C --> D
-    D -->|approved| E --> F --> G --> H --> I --> K
-    K --> L
-    L -->|publish static files only| M["Browser preview<br/>/previews/pr-N/"]
+    A --> B
+    A --> C --> D --> E --> F --> G --> H --> I --> J --> K
+    K --> L --> M
 ```
 
 The trusted GitHub runner checks out the requested full commit SHA and creates a
 credential-free `git archive`. It uploads that archive as a temporary Beaker
-dataset and mounts it read-only at `/source`. The task records the SHA in
-`commit-sha.txt`, and the submission script deletes the source dataset after
-downloading the results. This ensures the code that runs is exactly the version
-reviewed in the PR without putting a GitHub token in the image or remote
-workload. A read-only token must not be exposed to tutorial code because it can
-still read the complete internal repository.
+dataset mounted read-only at `/source`. The Beaker task has no GitHub or Beaker
+credentials. It executes the `cpu` and `gpu` tutorial classes into one notebook
+directory, builds the site, and records the source SHA in `commit-sha.txt`.
+
+The submission script downloads the result and deletes the temporary source
+dataset. The publication job preserves the result as a 14-day artifact, checks
+the recorded SHA against the current PR head, and copies only the completed
+static site to `gh-pages`. It explicitly requests and waits for GitHub Pages
+before commenting the URL on the PR.
 
 The workflow currently uses:
 
@@ -221,31 +210,34 @@ credentials.
 
 #### GitHub configuration
 
-1. Create a `tutorial-compute` environment.
-2. Add the maintainers who can authorize GPU spending as required reviewers.
+1. Create `tutorial-compute` and `tutorial-preview` environments.
+2. Add required reviewers to both environments.
 3. Prevent self-review and disable administrator bypass if repository policy
    permits it.
-4. Store the Beaker user token as the environment or repository secret
-   `BEAKER_TOKEN_TEMP`.
+4. Store the read-only Beaker token as `BEAKER_TOKEN_TEMP`.
 
-Run **Run GPU Tutorials on Beaker** from the Actions tab with the full
-40-character commit SHA. Keep `dry_run` enabled first. The dry run constructs the
-Beaker v2 experiment specification at low priority with the pinned client and
-does not read the Beaker secret.
+Run the workflow once with `dry_run` enabled to validate the Beaker v2
+experiment specification without reading the secret. Run it again with
+`dry_run` disabled and approve `tutorial-compute`. After Beaker succeeds,
+approve `tutorial-preview` to publish the verified static site.
 
-After reviewing the specification, run it again with `dry_run` disabled and
-approve the `tutorial-compute` environment. The execution job checks out the
-submission script from `dev`, packages the requested commit, and uses
-`BEAKER_TOKEN_TEMP` only to upload that source dataset and submit the job.
-The Beaker task declares `/output` as its result path. Executed notebooks are
-written to `/output/notebooks`, the rendered site to `/output/site`, and files
-created by tutorials to `/output/tutorial-files`. The workflow downloads that
-result dataset and uploads it as a GitHub artifact for 14 days.
+The result dataset contains:
+
+| Path | Contents |
+|------|----------|
+| `/output/notebooks` | Executed CPU and GPU notebooks |
+| `/output/site` | Complete strict MkDocs build |
+| `/output/tutorial-files` | Figures and other tutorial outputs |
+| `/output/commit-sha.txt` | Exact executed source revision |
+
+PR previews are temporary review material, not production artifacts. A merged
+revision must be executed from its own resulting commit SHA before its outputs
+are published as production documentation.
 
 #### Testing workflow changes before merge
 
-During development, both tutorial workflows have a temporary push trigger for
-`feat/tutorial-docs-pipeline`. The ordinary workflow executes CPU tutorials and
-builds the site. The Beaker workflow performs only a dry run on branch pushes,
-so feature-branch workflow code never receives `BEAKER_TOKEN_TEMP`. Remove both
-temporary push triggers before merging into `dev`.
+During development, the validation and Beaker workflows have temporary push
+triggers for `feat/tutorial-docs-pipeline`. Branch pushes validate source-only
+documentation and the Beaker specification without reading
+`BEAKER_TOKEN_TEMP`. Remove both temporary push triggers and restore trusted
+tooling checkout to `dev` before merging.

@@ -1,6 +1,8 @@
 name: Publish Tutorial Preview
 
 on:
+  pull_request:
+    types: [closed]
   workflow_dispatch:
     inputs:
       run_id:
@@ -23,14 +25,16 @@ on:
 permissions:
   actions: read
   contents: write
+  pages: write
 
 concurrency:
-  group: tutorial-preview-${{ inputs.preview_name }}
+  group: tutorial-preview-${{ inputs.preview_name || format('pr-{0}', github.event.pull_request.number) }}
   cancel-in-progress: false
 
 jobs:
   publish:
     name: Publish temporary site
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment:
       name: tutorial-preview
@@ -93,6 +97,11 @@ jobs:
           git -C pages commit -m "docs: $OPERATION tutorial preview $PREVIEW_NAME"
           git -C pages push origin gh-pages
 
+      - name: Request Pages build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
+
       - name: Add preview link
         if: inputs.operation == 'publish'
         env:
@@ -105,3 +114,37 @@ jobs:
             echo
             echo "Rerun this workflow with operation=delete when review is complete."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  cleanup:
+    name: Remove closed PR preview
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Pages branch
+        uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+          path: pages
+
+      - name: Remove preview
+        id: remove
+        env:
+          PREVIEW_NAME: pr-${{ github.event.pull_request.number }}
+        run: |
+          git -C pages config user.name "github-actions[bot]"
+          git -C pages config user.email "github-actions[bot]@users.noreply.github.com"
+          git -C pages rm -r --ignore-unmatch "previews/$PREVIEW_NAME"
+          if git -C pages diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git -C pages commit -m "docs: delete tutorial preview $PREVIEW_NAME"
+          git -C pages push origin gh-pages
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Request Pages build
+        if: steps.remove.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
