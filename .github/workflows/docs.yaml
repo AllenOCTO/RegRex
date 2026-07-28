@@ -48,6 +48,8 @@ jobs:
     timeout-minutes: 360
     environment:
       name: documentation-production
+    env:
+      DOCS_SITE_URL: ${{ vars.DOCS_SITE_URL || 'https://reimagined-lamp-kznyv6q.pages.github.io/' }}
 
     steps:
       - name: Resolve documentation version
@@ -233,5 +235,5 @@ jobs:
             echo
             echo "Source: \`$TARGET_COMMIT_SHA\`"
             echo
-            echo "https://reimagined-lamp-kznyv6q.pages.github.io/$DOCS_VERSION/"
+            echo "$DOCS_SITE_URL$DOCS_VERSION/"
           } >> "$GITHUB_STEP_SUMMARY"
