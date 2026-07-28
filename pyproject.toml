@@ -178,6 +178,7 @@ exclude = [
 module = [
     "regrex.data.zarr_dataset",
     "regrex.data.zarr_build",
+    "regrex.data.tfr_to_zarr",
 ]
 ignore_errors = true
 

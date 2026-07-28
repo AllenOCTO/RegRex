@@ -100,13 +100,15 @@ def validate(
             seq_match = float((z_central == s_idx).mean())
 
             diff = np.abs(z_tgt - s_tgt)
-            # float64 for a stable correlation: on 4.76M identical float32 values, float32
-            # variance accumulation underreports r (~0.9997) even when the arrays are identical.
-            r = (
-                pearsonr(z_tgt.ravel().astype(np.float64), s_tgt.ravel().astype(np.float64))[0]
-                if s_tgt.std() > 0
-                else 1.0
-            )
+            # float64 gives a stable correlation on identical arrays (float32 variance
+            # accumulation underreports r ~0.9997 even when identical), but the two float64
+            # copies cost ~16 bytes/elem -- avoid it for very large targets (e.g. Borzoi's
+            # 6144x7611 ~= 750 MB/copy) and fall back to float32 there. exact-match / max-diff
+            # remain the authoritative fidelity checks in either case.
+            zf, sf = z_tgt.ravel(), s_tgt.ravel()
+            if zf.size <= 8_000_000:
+                zf, sf = zf.astype(np.float64), sf.astype(np.float64)
+            r = pearsonr(zf, sf)[0] if s_tgt.std() > 0 else 1.0
             samples.append(
                 {
                     "fold": label,

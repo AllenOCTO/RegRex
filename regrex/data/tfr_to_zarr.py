@@ -395,14 +395,19 @@ def convert_species(
         logger.error(msg)
         raise ValueError(msg)
 
-    needs_fasta = spec.seq_encoding == "onehot" or input_length != tfr_seq_length or verify_every
-    fa = None
-    if needs_fasta:
-        if fasta_path is None:
-            msg = f"source {source!r} with input_length={input_length} requires fasta_path"
-            logger.error(msg)
-            raise ValueError(msg)
-        fa = Fasta(str(fasta_path))
+    # FASTA is *structurally* required only when the stored sequence is re-extracted from the
+    # genome (one-hot sources, or a wider input_length than the record stores). Verification also
+    # needs a FASTA, but it is optional: if requested without one (e.g. Borzoi's default
+    # verify_every with no fasta_path), skip verification with a warning rather than failing.
+    structurally_needs_fasta = spec.seq_encoding == "onehot" or input_length != tfr_seq_length
+    if structurally_needs_fasta and fasta_path is None:
+        msg = f"source {source!r} with input_length={input_length} requires fasta_path (sequence is re-extracted)"
+        logger.error(msg)
+        raise ValueError(msg)
+    if verify_every and fasta_path is None:
+        logger.warning(f"verify_every={verify_every} but no fasta_path given; skipping sequence verification")
+        verify_every = 0
+    fa = Fasta(str(fasta_path)) if fasta_path is not None else None
 
     identifiers, descriptions, targets_df = _read_targets_txt(species_dir, num_targets)
 

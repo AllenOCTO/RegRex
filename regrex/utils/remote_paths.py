@@ -24,10 +24,18 @@ def rjoin(base: str | Path, *parts: str) -> str:
 
 
 def rparent(path: str | Path) -> str:
-    """Parent directory, keeping fsspec URLs intact."""
+    """Parent directory, keeping fsspec URLs intact.
+
+    Preserves the ``scheme://`` prefix (naive ``rsplit`` would turn ``gs://bucket`` into
+    ``gs:/``); a bucket-root URL with no sub-path is returned unchanged (no parent above it).
+    """
     s = str(path)
     if is_remote(s):
-        return s.rstrip("/").rsplit("/", 1)[0]
+        scheme, _, rest = s.partition("://")
+        rest = rest.rstrip("/")
+        if "/" not in rest:
+            return f"{scheme}://{rest}"  # bucket root: no parent above it
+        return f"{scheme}://{rest.rsplit('/', 1)[0]}"
     return str(Path(s).parent)
 
 

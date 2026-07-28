@@ -98,7 +98,7 @@ class SingleSpecieDataset(Dataset):
 
     def __init__(
         self,
-        zarr_root: Path,
+        zarr_root: str | Path,
         split: str,
         species: str,
         split_config: dict,
@@ -567,7 +567,7 @@ class MultiSpecieRandomDataset(Dataset):
 
     def __init__(
         self,
-        zarr_root: Path,
+        zarr_root: str | Path,
         split: str,
         species_list: list[str],
         split_config: dict,
