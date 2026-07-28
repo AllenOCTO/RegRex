@@ -190,6 +190,9 @@ jobs:
     name: Publish PR tutorial preview
     needs: execute
     if: needs.execute.result == 'success'
+    concurrency:
+      group: documentation-pages
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     environment:
       name: tutorial-preview

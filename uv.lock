@@ -2958,6 +2958,23 @@ wheels = [
 ]
 
 [[package]]
+name = "mike"
+version = "2.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "jinja2" },
+    { name = "mkdocs" },
+    { name = "pyparsing" },
+    { name = "pyyaml" },
+    { name = "pyyaml-env-tag" },
+    { name = "verspec" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b4/47/fa87e9d56bef16cdfe34b059a437e8c6f7ec6f1b9c378871c3cf95ebea9c/mike-2.2.0.tar.gz", hash = "sha256:1e3858e32c0f125aac14432fc7848434358f9ae0962c5c5cde387ad47f6ad25e", size = 38450, upload-time = "2026-04-14T04:59:03.944Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/76/8e/56ccb09c7232a55403a7637caa21922f3b65901a37f5e8bdb405d0de0946/mike-2.2.0-py3-none-any.whl", hash = "sha256:e1f4981c1152eec7c2490a3401142292cc47d686194188416db2648fdfe1d040", size = 34026, upload-time = "2026-04-14T04:59:02.602Z" },
+]
+
+[[package]]
 name = "mistune"
 version = "3.2.1"
 source = { registry = "https://pypi.org/simple" }
@@ -5160,6 +5177,7 @@ dev = [
 ]
 docs = [
     { name = "jupytext" },
+    { name = "mike" },
     { name = "mkdocs" },
     { name = "mkdocs-awesome-pages-plugin" },
     { name = "mkdocs-git-committers-plugin-2" },
@@ -5255,6 +5273,7 @@ dev = [
 ]
 docs = [
     { name = "jupytext", specifier = ">=1.19.1" },
+    { name = "mike", specifier = ">=2.1,<3" },
     { name = "mkdocs", specifier = ">=1.5.3" },
     { name = "mkdocs-awesome-pages-plugin", specifier = ">=2.9.2" },
     { name = "mkdocs-git-committers-plugin-2", specifier = ">=2.4.1" },
@@ -6450,6 +6469,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/8e/c0/bc3a86fec79a3b38c1d4ab3b45b4b6888ceee7fe9931370061b4c13c061e/vector_quantize_pytorch-1.29.0.tar.gz", hash = "sha256:01c0f89866ef0bceb9af9c2ec393d502f51087281cde7e01e341ce06c5cf7447", size = 50759, upload-time = "2026-05-08T13:15:46.719Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/37/50/44b6d16ea5fb50cca19629ff09e6731d0f8cb85a7a8ace1d99334ed672e7/vector_quantize_pytorch-1.29.0-py3-none-any.whl", hash = "sha256:7943a3a8be8011ba857d899d5cbe807822a176529292c48e19d4fef3a1b5e1c0", size = 56199, upload-time = "2026-05-08T13:15:44.26Z" },
+]
+
+[[package]]
+name = "verspec"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/e7/44/8126f9f0c44319b2efc65feaad589cadef4d77ece200ae3c9133d58464d0/verspec-0.1.0.tar.gz", hash = "sha256:c4504ca697b2056cdb4bfa7121461f5a0e81809255b41c03dda4ba823637c01e", size = 27123, upload-time = "2020-11-30T02:24:09.646Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a4/ce/3b6fee91c85626eaf769d617f1be9d2e15c1cca027bbdeb2e0d751469355/verspec-0.1.0-py3-none-any.whl", hash = "sha256:741877d5633cc9464c45a469ae2a31e801e6dbbaa85b9675d481cda100f11c31", size = 19640, upload-time = "2020-11-30T02:24:08.387Z" },
 ]
 
 [[package]]

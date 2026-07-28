@@ -4,28 +4,126 @@ on:
   push:
     branches:
       - main
+      - dev
     paths:
       - 'docs/**'
       - 'tutorials/**'
+      - 'data/**'
+      - 'conf/**'
       - 'mkdocs.yml'
       - 'scripts/tutorial_docs.py'
+      - 'scripts/submit_tutorials_beaker.py'
       - 'regrex/**/*.py'
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/docs.yaml'
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      target_ref:
+        description: Trusted main, dev, or regrex-bio release tag to redeploy
+        required: true
+        type: string
 
 permissions:
   contents: write
+  pages: write
+
+concurrency:
+  group: documentation-pages
+  cancel-in-progress: false
+
+env:
+  BEAKER_ORGANIZATION: ai1
+  BEAKER_WORKSPACE: ai1/RegRex-CI
+  BEAKER_BUDGET: ai1/octo.ai
+  BEAKER_IMAGE: ai1-fab/cuda12.8-dev-ubuntu22.04-notorch
+  BEAKER_CLUSTER: ai1/octo.ai-aws-g6e
 
 jobs:
   deploy:
+    name: Execute tutorials and deploy version
     runs-on: ubuntu-latest
+    timeout-minutes: 360
+    environment:
+      name: documentation-production
+
     steps:
-      - name: Checkout repository
+      - name: Resolve documentation version
+        env:
+          DISPATCH_REF: ${{ inputs.target_ref }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            push)
+              UPDATE_STABLE=false
+              if [[ "$GITHUB_REF_NAME" == "main" ]]; then
+                DOCS_VERSION=latest
+                DOCS_SOURCE_BRANCH=main
+              elif [[ "$GITHUB_REF_NAME" == "dev" ]]; then
+                DOCS_VERSION=dev
+                DOCS_SOURCE_BRANCH=dev
+              else
+                echo "Unsupported documentation branch: $GITHUB_REF_NAME" >&2
+                exit 1
+              fi
+              ;;
+            release)
+              if [[ ! "$RELEASE_TAG" =~ ^regrex-bio-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+                echo "Unsupported release tag: $RELEASE_TAG" >&2
+                exit 1
+              fi
+              DOCS_VERSION="${BASH_REMATCH[1]}"
+              DOCS_SOURCE_BRANCH=main
+              UPDATE_STABLE=true
+              ;;
+            workflow_dispatch)
+              UPDATE_STABLE=false
+              if [[ "$DISPATCH_REF" == "main" ]]; then
+                DOCS_VERSION=latest
+                DOCS_SOURCE_BRANCH=main
+              elif [[ "$DISPATCH_REF" == "dev" ]]; then
+                DOCS_VERSION=dev
+                DOCS_SOURCE_BRANCH=dev
+              elif [[ "$DISPATCH_REF" =~ ^regrex-bio-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+                DOCS_VERSION="${BASH_REMATCH[1]}"
+                DOCS_SOURCE_BRANCH=main
+                UPDATE_STABLE=true
+              else
+                echo "Manual deployments accept only main, dev, or a regrex-bio release tag" >&2
+                exit 1
+              fi
+              ;;
+            *)
+              echo "Unsupported event: $GITHUB_EVENT_NAME" >&2
+              exit 1
+              ;;
+          esac
+
+          {
+            echo "DOCS_EDIT_URI=edit/$DOCS_SOURCE_BRANCH/docs/"
+            echo "DOCS_SOURCE_BRANCH=$DOCS_SOURCE_BRANCH"
+            echo "DOCS_VERSION=$DOCS_VERSION"
+            echo "UPDATE_STABLE=$UPDATE_STABLE"
+          } >> "$GITHUB_ENV"
+
+      - name: Checkout exact documentation source
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          ref: ${{ inputs.target_ref || github.event.release.tag_name || github.sha }}
+
+      - name: Record exact source SHA
+        run: echo "TARGET_COMMIT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Create credential-free source archive
+        run: |
+          mkdir -p build/source
+          git archive \
+            --format=tar \
+            --output=build/source/regrex-source.tar \
+            "$TARGET_COMMIT_SHA"
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -38,19 +136,102 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
-      - name: Install dependencies
+      - name: Submit Beaker workload and download results
+        env:
+          BEAKER_TOKEN: ${{ secrets.BEAKER_TOKEN_TEMP }}
+        run: |
+          uv run --with 'beaker-py>=2.6,<3' \
+            python scripts/submit_tutorials_beaker.py \
+            --commit-sha "$TARGET_COMMIT_SHA" \
+            --organization "$BEAKER_ORGANIZATION" \
+            --workspace "$BEAKER_WORKSPACE" \
+            --budget "$BEAKER_BUDGET" \
+            --image "$BEAKER_IMAGE" \
+            --cluster "$BEAKER_CLUSTER" \
+            --source-archive build/source/regrex-source.tar \
+            --output-dir build/beaker-tutorials
+
+      - name: Verify executed result
+        run: |
+          test -f build/beaker-tutorials/site/index.html
+          test -f build/beaker-tutorials/commit-sha.txt
+          test "$(tr -d '\n' < build/beaker-tutorials/commit-sha.txt)" = "$TARGET_COMMIT_SHA"
+
+      - name: Preserve executed documentation artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: documentation-${{ github.run_id }}
+          path: build/beaker-tutorials/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Install documentation dependencies
         run: uv sync --group docs
+
+      - name: Prepare executed tutorial pages
+        run: |
+          uv run python scripts/tutorial_docs.py prepare \
+            --executed-dir build/beaker-tutorials/notebooks
+
+      - name: Validate strict documentation build
+        env:
+          ENABLE_GIT_COMMITTERS: false
+          ENABLE_GIT_REVISION_DATE: false
+        run: uv run mkdocs build --strict
 
       - name: Configure Git
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Prepare tutorial pages
-        run: uv run python scripts/tutorial_docs.py prepare
-
-      - name: Deploy to GitHub Pages
+      - name: Deploy version with mike
         env:
+          ENABLE_GIT_COMMITTERS: true
+          ENABLE_GIT_REVISION_DATE: false
           MKDOCS_GIT_COMMITTERS_APIKEY: ${{ secrets.MKDOCS_GITHUB_TOKEN }}
         run: |
-          uv run mkdocs gh-deploy --force --message "docs: Deploy {sha} with MkDocs {version}"
+          if [[ "$UPDATE_STABLE" == "true" ]]; then
+            uv run mike deploy \
+              --branch gh-pages \
+              --push \
+              --update-aliases \
+              "$DOCS_VERSION" stable
+            uv run mike set-default --branch gh-pages --push stable
+          else
+            uv run mike deploy --branch gh-pages --push "$DOCS_VERSION"
+          fi
+
+      - name: Request and verify Pages build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          expected_commit="$(git ls-remote origin refs/heads/gh-pages | cut -f1)"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
+          sleep 2
+          for _ in {1..60}; do
+            latest="$(gh api "repos/$GITHUB_REPOSITORY/pages/builds/latest")"
+            commit="$(jq -r .commit <<< "$latest")"
+            status="$(jq -r .status <<< "$latest")"
+            if [[ "$commit" == "$expected_commit" && "$status" == "built" ]]; then
+              exit 0
+            fi
+            if [[ "$commit" == "$expected_commit" && "$status" == "errored" ]]; then
+              echo "GitHub Pages build failed" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+          echo "Timed out waiting for GitHub Pages" >&2
+          exit 1
+
+      - name: Add deployment link
+        run: |
+          {
+            echo "## Documentation deployment"
+            echo
+            echo "Version: \`$DOCS_VERSION\`"
+            echo
+            echo "Source: \`$TARGET_COMMIT_SHA\`"
+            echo
+            echo "https://reimagined-lamp-kznyv6q.pages.github.io/$DOCS_VERSION/"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -28,7 +28,7 @@ permissions:
   pages: write
 
 concurrency:
-  group: tutorial-preview-${{ inputs.preview_name || format('pr-{0}', github.event.pull_request.number) }}
+  group: documentation-pages
   cancel-in-progress: false
 
 jobs:

@@ -80,7 +80,7 @@ When you update a docstring in the Python source, the API docs update automatica
 uv run mkdocs build
 ```
 
-Output goes to `site/`. The GitHub Pages deployment is configured to build from the `main` branch.
+Output goes to `site/`. Permanent deployments execute tutorials on Beaker and publish versioned documentation from `dev`, `main`, and release tags.
 
 ## MkDocs extensions in use
 
@@ -233,6 +233,34 @@ The result dataset contains:
 PR previews are temporary review material, not production artifacts. A merged
 revision must be executed from its own resulting commit SHA before its outputs
 are published as production documentation.
+
+#### Permanent and versioned documentation
+
+Trusted pushes deploy executed documentation through
+`.github/workflows/docs.yaml`. The no-approval `documentation-production`
+environment permits only `main`, `dev`, and `regrex-bio-v*` tags. The same
+credential-free Beaker task runs every
+tutorial classified as `cpu` or `gpu`; the GitHub runner verifies the recorded
+SHA before `mike` updates GitHub Pages.
+
+| Selector entry | Source | Stability |
+|----------------|--------|-----------|
+| `stable` | Newest `regrex-bio-vX.Y.Z` release | Default public documentation |
+| `X.Y.Z` | Matching release tag | Immutable historical release |
+| `latest` | `main` | Latest merged production branch |
+| `dev` | `dev` | Unstable development documentation |
+
+All entries share the GitHub Pages access policy. Once Pages is public, `dev` is
+also public; selective privacy would require separate authenticated hosting.
+Material displays a non-stable warning on `dev`, `latest`, and historical
+versions. PR previews remain under `/previews/pr-N/` and are removed when their
+PR closes.
+
+Relevant pushes to `main` and `dev` execute and deploy automatically at low
+priority. Publishing a `regrex-bio-vX.Y.Z` release creates or updates the
+immutable numbered version, moves `stable`, and points the site root at
+`stable`. Manual redeployment accepts only `main`, `dev`, or an existing
+`regrex-bio` release tag.
 
 #### Testing workflow changes before merge
 

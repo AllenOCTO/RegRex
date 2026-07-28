@@ -1,12 +1,13 @@
 site_name: RegRex
 site_description: Decoding the regex of regulatory DNA - train and evaluate sequence-to-function models, interpret their predictions, design synthetic cell-type-specific enhancers, and predict non-coding variant effects
-site_url: https://AllenOCTO.github.io/RegRex/
+site_url: !ENV [DOCS_SITE_URL, https://reimagined-lamp-kznyv6q.pages.github.io/]
 repo_url: https://github.com/AllenOCTO/RegRex
 repo_name: AllenOCTO/RegRex
-edit_uri: edit/main/docs/
+edit_uri: !ENV [DOCS_EDIT_URI, edit/main/docs/]
 
 theme:
   name: material
+  custom_dir: docs/overrides
   palette:
     - scheme: slate
       primary: deep purple
@@ -60,7 +61,7 @@ plugins:
   - git-committers:
       enabled: !ENV [ENABLE_GIT_COMMITTERS, true]
       repository: AllenOCTO/RegRex
-      branch: main
+      branch: !ENV [DOCS_SOURCE_BRANCH, main]
       token: !ENV MKDOCS_GIT_COMMITTERS_APIKEY
   - git-revision-date-localized:
       enabled: !ENV [ENABLE_GIT_REVISION_DATE, true]
@@ -156,6 +157,8 @@ extra:
       link: https://github.com/AllenOCTO/RegRex
   version:
     provider: mike
+    default: stable
+    alias: true
 
 extra_css:
   - stylesheets/extra.css
