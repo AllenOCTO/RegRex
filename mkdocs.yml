@@ -63,7 +63,9 @@ plugins:
       branch: main
       token: !ENV MKDOCS_GIT_COMMITTERS_APIKEY
   - git-revision-date-localized:
+      enabled: !ENV [ENABLE_GIT_REVISION_DATE, true]
       enable_creation_date: true
+      fallback_to_build_date: true
       type: timeago
   - glightbox:
       touchNavigation: true

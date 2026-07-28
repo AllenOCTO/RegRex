@@ -69,7 +69,7 @@ export MPLBACKEND=Agg
 export REGREX_TUTORIAL_OUTPUT_DIR=/output/tutorial-files
 uv run python scripts/tutorial_docs.py execute --execution gpu --output-dir /output/notebooks
 uv run python scripts/tutorial_docs.py prepare --executed-dir /output/notebooks
-ENABLE_GIT_COMMITTERS=false uv run mkdocs build --strict --site-dir /output/site
+ENABLE_GIT_COMMITTERS=false ENABLE_GIT_REVISION_DATE=false uv run mkdocs build --strict --site-dir /output/site
 """
 
 
