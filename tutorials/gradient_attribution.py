@@ -36,7 +36,6 @@
 
 # %%
 import matplotlib.pyplot as plt
-import numpy as np
 import torch
 
 from regrex.data import SequenceData, generate_synthetic_sequence
@@ -76,10 +75,7 @@ MODEL_DEVICE = next(model.parameters()).device  # e.g. cuda:0, not just "cuda"
 
 INPUT_LENGTH = model.input_length
 BIN_SIZE = model.bin_size
-logger.info(
-    f"Loaded pretrained Enformer on {DEVICE} "
-    f"(input_length={INPUT_LENGTH:,}, bin_size={BIN_SIZE})"
-)
+logger.info(f"Loaded pretrained Enformer on {DEVICE} (input_length={INPUT_LENGTH:,}, bin_size={BIN_SIZE})")
 logger.info(f"Tracks per species: { {k: len(v) for k, v in model.target_names.items()} }")
 
 # %% [markdown]
@@ -92,15 +88,12 @@ logger.info(f"Tracks per species: { {k: len(v) for k, v in model.target_names.it
 # %%
 # Positions are near the centre of the 196 608 bp input window
 MOTIFS = {
-    "GATAAG": [98_000],   # GATA family, slightly left of centre
+    "GATAAG": [98_000],  # GATA family, slightly left of centre
     "CACGTG": [100_000],  # E-box / MYC, slightly right of centre
 }
 CROP_SIZE = 200  # window around each motif for visualisation
 
-sequences = [
-    generate_synthetic_sequence(INPUT_LENGTH, motifs=MOTIFS, random_seed=RANDOM_SEED + i)
-    for i in range(2)
-]
+sequences = [generate_synthetic_sequence(INPUT_LENGTH, motifs=MOTIFS, random_seed=RANDOM_SEED + i) for i in range(2)]
 seq_data = SequenceData(
     sequences,
     input_length=INPUT_LENGTH,
@@ -167,7 +160,7 @@ saliency_scores = saliency_map(
     target_idx=TARGET_IDX,
     species="human",
     reduce_bins="sum",
-    batch_size=1,   # Enformer is memory-intensive; one sequence at a time
+    batch_size=1,  # Enformer is memory-intensive; one sequence at a time
 )
 # saliency_scores: (N, 1, L, 4) on CPU
 logger.info(f"Saliency scores shape: {saliency_scores.shape}")
@@ -186,9 +179,9 @@ ig_scores = integrated_gradients(
     target_idx=TARGET_IDX,
     species="human",
     baseline_type="random",
-    num_baselines=5,    # use more (e.g. 25) for publication-quality results
-    num_steps=10,       # use more (e.g. 50) for publication-quality results
-    batch_size=32,
+    num_baselines=5,  # use more (e.g. 25) for publication-quality results
+    num_steps=10,  # use more (e.g. 50) for publication-quality results
+    batch_size=1,  # Enformer backward activations require microbatching on a 48 GB GPU
     seed=RANDOM_SEED,
 )
 # ig_scores: (N, 1, L, 4) on CPU
@@ -227,16 +220,16 @@ logger.info(f"Integrated-gradients scores shape: {ig_scores.shape}")
 # We crop a 200 bp window around the GATA motif and plot both score tracks.
 
 # %%
-MOTIF_POS = list(MOTIFS["GATAAG"])[0]   # 98 000
+MOTIF_POS = list(MOTIFS["GATAAG"])[0]  # 98 000
 crop_start = MOTIF_POS - CROP_SIZE // 2
-crop_end   = MOTIF_POS + CROP_SIZE // 2
+crop_end = MOTIF_POS + CROP_SIZE // 2
 
 seq_int_np = seq_data.integer_encoded.numpy()  # (N, L)
 
 fig, axes = plt.subplots(2, 1, figsize=(14, 6), sharex=True)
 
 methods = [
-    ("Saliency map",         saliency_scores[0, 0].numpy()),
+    ("Saliency map", saliency_scores[0, 0].numpy()),
     ("Integrated gradients", ig_scores[0, 0].numpy()),
 ]
 
