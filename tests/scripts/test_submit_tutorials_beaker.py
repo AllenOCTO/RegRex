@@ -22,7 +22,7 @@ def _config(commit_sha: str = "a" * 40):
         commit_sha=commit_sha,
         workspace="ai1/RegRex-CI",
         budget="ai1/octo.ai",
-        image="kasia/regrex-ci",
+        image="ai1-fab/cuda12.8-dev-ubuntu22.04-notorch",
         clusters=("ai1/octo.ai-aws-g6e",),
         gpu_count=1,
     )
@@ -57,7 +57,7 @@ def test_main_requires_source_archive(monkeypatch: pytest.MonkeyPatch) -> None:
             "--budget",
             "ai1/octo.ai",
             "--image",
-            "kasia/regrex-ci",
+            "ai1-fab/cuda12.8-dev-ubuntu22.04-notorch",
             "--cluster",
             "ai1/octo.ai-aws-g6e",
         ],

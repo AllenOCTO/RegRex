@@ -33,7 +33,7 @@ concurrency:
 env:
   BEAKER_WORKSPACE: ai1/RegRex-CI
   BEAKER_BUDGET: ai1/octo.ai
-  BEAKER_IMAGE: kasia/regrex-ci
+  BEAKER_IMAGE: ai1-fab/cuda12.8-dev-ubuntu22.04-notorch
   BEAKER_CLUSTER: ai1/octo.ai-aws-g6e
 
 jobs:
@@ -85,7 +85,8 @@ jobs:
       - name: Checkout trusted submission tooling
         uses: actions/checkout@v6
         with:
-          ref: dev
+          # Temporary while this workflow is reviewed; restore `dev` before merge.
+          ref: feat/tutorial-docs-pipeline
           persist-credentials: false
 
       - name: Checkout requested tutorial source

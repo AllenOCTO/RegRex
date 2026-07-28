@@ -147,6 +147,14 @@ tutorials show source only until a maintainer runs the approved Beaker workflow
 for the PR commit SHA. Tutorials classified as `blocked` or `manual` always show
 an explicit non-executed notice.
 
+For a browser-accessible preview, run **Publish Tutorial Preview** with the
+successful **Validate Tutorials** workflow run ID and `preview_name=pr-N`.
+The trusted publisher copies only the completed static artifact to
+`https://reimagined-lamp-kznyv6q.pages.github.io/previews/pr-N/`; it does not
+execute tutorial code with write credentials. Run the same workflow with
+`operation=delete` when review is complete. Production documentation deployment
+may also remove temporary previews when it refreshes the `gh-pages` branch.
+
 ### Automated GPU previews
 
 GPU tutorial previews are submitted by
@@ -177,13 +185,14 @@ The workflow currently uses:
 |---------|-------|
 | Workspace | `ai1/RegRex-CI` |
 | Budget | `ai1/octo.ai` |
-| Image | `kasia/regrex-ci` |
+| Image | `ai1-fab/cuda12.8-dev-ubuntu22.04-notorch` |
 | Cluster | `ai1/octo.ai-aws-g6e` |
 | GPU | 1 L40 |
 | Priority | Low |
 
-The `kasia/regrex-ci` image must contain `tar`, `uv`, and a CUDA runtime,
-and must not contain GitHub, Hugging Face, W&B, or Beaker credentials.
+The `ai1-fab/cuda12.8-dev-ubuntu22.04-notorch` image must contain `tar`, `uv`,
+and a CUDA runtime. It must not contain GitHub, Hugging Face, W&B, or Beaker
+credentials.
 
 #### GitHub configuration
 
