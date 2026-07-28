@@ -1,0 +1,56 @@
+version: 1
+
+defaults:
+  kernel: python3
+  timeout_minutes: 30
+
+tutorials:
+  - name: dilated_cnn_finetuning
+    title: Dilated CNN finetuning
+    execution: cpu
+    timeout_minutes: 10
+
+  - name: implement_new_model
+    title: Implement a new model
+    execution: cpu
+    timeout_minutes: 10
+
+  - name: inference_fill_strategies
+    title: Inference fill strategies
+    execution: gpu
+    gpu_count: 1
+
+  - name: genomic_region_visualization
+    title: Genomic region visualization
+    execution: gpu
+    gpu_count: 1
+
+  - name: gradient_attribution
+    title: Gradient attribution
+    execution: gpu
+    gpu_count: 1
+
+  - name: marginalization_analysis
+    title: Marginalization analysis
+    execution: gpu
+    gpu_count: 1
+
+  - name: model_interpretation
+    title: Model interpretation
+    execution: gpu
+    gpu_count: 1
+
+  - name: dilated_cnn_inference
+    title: Dilated CNN inference
+    execution: blocked
+    reason: Requires a public replacement for workstation-local AnnData and FASTA paths.
+
+  - name: dilated_cnn_classification_finetuning
+    title: Dilated CNN classification finetuning
+    execution: blocked
+    reason: Requires a public replacement for the /s3_data benchmark table.
+
+  - name: push_model_to_hub
+    title: Push a model to Hugging Face Hub
+    execution: manual
+    reason: Creates or updates an external Hugging Face repository.

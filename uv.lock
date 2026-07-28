@@ -5089,7 +5089,7 @@ wheels = [
 
 [[package]]
 name = "regrex-bio"
-version = "0.2.0"
+version = "0.3.1"
 source = { editable = "." }
 dependencies = [
     { name = "alphagenome" },
@@ -5139,8 +5139,10 @@ dev = [
     { name = "autopep8" },
     { name = "coverage-badge" },
     { name = "ipython" },
+    { name = "jupytext" },
     { name = "mypy" },
     { name = "nb-clean" },
+    { name = "nbclient" },
     { name = "nbformat" },
     { name = "nvitop" },
     { name = "pandas-stubs" },
@@ -5156,6 +5158,7 @@ dev = [
     { name = "types-pyyaml" },
 ]
 docs = [
+    { name = "jupytext" },
     { name = "mkdocs" },
     { name = "mkdocs-awesome-pages-plugin" },
     { name = "mkdocs-git-committers-plugin-2" },
@@ -5165,6 +5168,7 @@ docs = [
     { name = "mkdocs-material" },
     { name = "mkdocs-minify-plugin" },
     { name = "mkdocstrings", extra = ["python"] },
+    { name = "nbclient" },
     { name = "pymdown-extensions" },
 ]
 notebooks = [
@@ -5229,8 +5233,10 @@ dev = [
     { name = "autopep8", specifier = ">=2.3.2" },
     { name = "coverage-badge", specifier = ">=1.1.2" },
     { name = "ipython", specifier = ">=9.6.0" },
+    { name = "jupytext", specifier = ">=1.19.1" },
     { name = "mypy", specifier = ">=1.18.2" },
     { name = "nb-clean", specifier = ">=4.0.1" },
+    { name = "nbclient", specifier = ">=0.10.2" },
     { name = "nbformat", specifier = ">=5.10.4" },
     { name = "nvitop", specifier = ">=1.6.2" },
     { name = "pandas-stubs", specifier = ">=2.3.2.250926" },
@@ -5246,6 +5252,7 @@ dev = [
     { name = "types-pyyaml", specifier = ">=6.0.12.20250915" },
 ]
 docs = [
+    { name = "jupytext", specifier = ">=1.19.1" },
     { name = "mkdocs", specifier = ">=1.5.3" },
     { name = "mkdocs-awesome-pages-plugin", specifier = ">=2.9.2" },
     { name = "mkdocs-git-committers-plugin-2", specifier = ">=2.4.1" },
@@ -5255,6 +5262,7 @@ docs = [
     { name = "mkdocs-material", specifier = ">=9.5.0" },
     { name = "mkdocs-minify-plugin", specifier = ">=0.8.0" },
     { name = "mkdocstrings", extras = ["python"], specifier = ">=0.24.0" },
+    { name = "nbclient", specifier = ">=0.10.2" },
     { name = "pymdown-extensions", specifier = ">=10.7" },
 ]
 notebooks = [
