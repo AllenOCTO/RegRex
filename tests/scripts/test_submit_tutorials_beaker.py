@@ -33,6 +33,7 @@ def test_build_task_command_uses_mounted_source_archive() -> None:
 
     assert "tar --extract --file /source/regrex-source.tar" in command
     assert "execute --execution gpu" in command
+    assert "REGREX_TUTORIAL_OUTPUT_DIR=/output/tutorial-files" in command
     assert "uv sync --group docs --group notebooks" in command
     assert "TOKEN" not in command
     assert "git clone" not in command

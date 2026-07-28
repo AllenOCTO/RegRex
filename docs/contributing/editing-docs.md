@@ -212,8 +212,10 @@ After reviewing the specification, run it again with `dry_run` disabled and
 approve the `tutorial-compute` environment. The execution job checks out the
 submission script from `dev`, packages the requested commit, and uses
 `BEAKER_TOKEN_TEMP` only to upload that source dataset and submit the job.
-Executed notebooks and the rendered site are uploaded as a GitHub artifact for
-14 days.
+The Beaker task declares `/output` as its result path. Executed notebooks are
+written to `/output/notebooks`, the rendered site to `/output/site`, and files
+created by tutorials to `/output/tutorial-files`. The workflow downloads that
+result dataset and uploads it as a GitHub artifact for 14 days.
 
 #### Testing workflow changes before merge
 

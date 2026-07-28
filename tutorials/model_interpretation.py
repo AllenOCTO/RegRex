@@ -31,14 +31,14 @@
 # ## Setup
 
 # %%
+import os
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import seaborn as sns
-import torch
 import tfmindi as tm
+import torch
 from omegaconf import OmegaConf
 
 from regrex.data import GenomicData
@@ -67,8 +67,8 @@ DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 BATCH_SIZE = 4
 N_CONTRIB_SEQUENCES = 5
 RANDOM_SEED = 42
-OUTPUT_DIR = Path("tutorials/output")
-OUTPUT_DIR.mkdir(exist_ok=True)
+OUTPUT_DIR = Path(os.environ.get("REGREX_TUTORIAL_OUTPUT_DIR", "output")) / "model_interpretation"
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # %% [markdown]
 # ## Load model
@@ -80,10 +80,7 @@ model.eval()
 
 INPUT_LENGTH = model.input_length
 BIN_SIZE = model.bin_size
-logger.info(
-    f"Loaded pretrained Enformer on {DEVICE} "
-    f"(input_length={INPUT_LENGTH}, bin_size={BIN_SIZE})"
-)
+logger.info(f"Loaded pretrained Enformer on {DEVICE} (input_length={INPUT_LENGTH}, bin_size={BIN_SIZE})")
 logger.info(f"Species heads: { {k: len(v) for k, v in model.target_names.items()} }")
 
 # %% [markdown]
@@ -164,19 +161,21 @@ EMBED_LAYER = "model.transformer"  # the final transformer block output
 
 # run_embeddings handles per-species extraction, UMAP/PCA/t-SNE, and saves plots.
 color_cols = ["Primary TCP", "Class", "enformer_species"]
-emb_cfg = OmegaConf.create({
-    "embeddings": {
-        "layer": EMBED_LAYER,
-        "batch_size": BATCH_SIZE,
-        "umap": {"enabled": True, "n_neighbors": 30, "min_dist": 0.3, "color_by": color_cols},
-        "tsne": {"enabled": True, "perplexity": 30, "color_by": color_cols},
-        "pca": {"enabled": True, "color_by": color_cols},
-    },
-    "data": {"species_column": "enformer_species"},
-    "save_embeddings": False,
-    "seed": RANDOM_SEED,
-    "plot": {"dpi": 150},
-})
+emb_cfg = OmegaConf.create(
+    {
+        "embeddings": {
+            "layer": EMBED_LAYER,
+            "batch_size": BATCH_SIZE,
+            "umap": {"enabled": True, "n_neighbors": 30, "min_dist": 0.3, "color_by": color_cols},
+            "tsne": {"enabled": True, "perplexity": 30, "color_by": color_cols},
+            "pca": {"enabled": True, "color_by": color_cols},
+        },
+        "data": {"species_column": "enformer_species"},
+        "save_embeddings": False,
+        "seed": RANDOM_SEED,
+        "plot": {"dpi": 150},
+    }
+)
 all_embeddings = run_embeddings(model, genomic_data, emb_cfg, OUTPUT_DIR)
 
 # %% [markdown]
@@ -207,7 +206,7 @@ if DEVICE == "cuda":
 # ``crop_to_regions`` to compute the windows that re-centre each
 # enhancer within the padded input.  contribution_scores accepts the
 # data class directly and runs one batched pass per species.
-contrib_data = genomic_data[: N_CONTRIB_SEQUENCES]
+contrib_data = genomic_data[:N_CONTRIB_SEQUENCES]
 contrib_meta = contrib_data.metadata_df
 CROP_SIZE = 600  # fixed window around the enhancer centre
 crops = contrib_data.crop_to_regions(CROP_SIZE)
@@ -272,24 +271,16 @@ all_seq_onehot = np.stack([to_one_hot(s) for s in all_seq_crop]).transpose(0, 2,
 # Extract seqlets from contribution scores
 seqlets_df, seqlet_matrices = tm.pp.extract_seqlets(
     contrib=all_scores_crop,  # (n_examples, 4, length)
-    oh=all_seq_onehot,        # (n_examples, 4, length)
-    threshold=0.1
+    oh=all_seq_onehot,  # (n_examples, 4, length)
+    threshold=0.1,
 )
 
 # Calculate motif similarity
-motif_collection = tm.load_motif_collection(
-    tm.fetch_motif_collection()
-)
-motif_annotations = tm.load_motif_annotations(
-    tm.fetch_motif_annotations()
-)
+motif_collection = tm.load_motif_collection(tm.fetch_motif_collection())
+motif_annotations = tm.load_motif_annotations(tm.fetch_motif_annotations())
 motif_to_db = tm.load_motif_to_dbd(motif_annotations)
 
-similarity_matrix = tm.pp.calculate_motif_similarity(
-    seqlet_matrices,
-    motif_collection,
-    chunk_size=10000
-)
+similarity_matrix = tm.pp.calculate_motif_similarity(seqlet_matrices, motif_collection, chunk_size=10000)
 
 # Create AnnData object for analysis
 adata = tm.pp.create_seqlet_adata(
@@ -308,18 +299,22 @@ tm.tl.cluster_seqlets(adata, resolution=3.0)
 
 # %%
 for idx in sorted(adata.obs.example_idx.unique()):
-    fig = tm.pl.region_contributions(adata,
+    fig = tm.pl.region_contributions(
+        adata,
         example_idx=idx,
         region_name=None,
-        overlap_threshold=25, ## Minimum distance (in base pairs) between seqlet labels to avoid overlap. Labels will be stacked vertically if they are too close together.
+        overlap_threshold=25,  ## Minimum distance (in base pairs) between seqlet labels to avoid overlap. Labels will be stacked vertically if they are too close together.
         show_unannotated=True,
         dbd_names=None,
-        cmap='tab20',
+        cmap="tab20",
         show=False,
-        height=1)
+        height=1,
+    )
     ## Add a title with the enhancer ID and class
     row = contrib_meta.iloc[idx]
-    fig.suptitle(f"{row['Enhancer ID']}  |  {row['Coordinates']}  |  {row['Primary TCP']}  ({species_name})", fontsize=8)
+    fig.suptitle(
+        f"{row['Enhancer ID']}  |  {row['Coordinates']}  |  {row['Primary TCP']}  ({species_name})", fontsize=8
+    )
     plt.show()
 
 # %% [markdown]
