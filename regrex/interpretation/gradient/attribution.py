@@ -25,6 +25,7 @@ from regrex.interpretation.utils import (
 )
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import NUM_BASES
 
 logger = setup_logger(__name__)
 
@@ -63,21 +64,20 @@ def saliency_map(
 
     Returns
     -------
-    Scores on CPU, shape ``(B, C, L, 4)`` where *C* is the number of target
+    Scores on CPU, shape ``(N, C, L, 4)`` where *C* is the number of target
     classes requested.
     """
     target_indices = _normalise_target_idx(target_idx, model, species)
     n_total = len(x)
     L = model.input_length
-    D = 4
     C = len(target_indices)
-    scores = torch.zeros(n_total, C, L, D)  # CPU
+    scores = torch.zeros(n_total, C, L, NUM_BASES)  # CPU
 
     x.assert_compatible_with(model)
 
     with eval_mode(model):
         for start, end, batch in x.iter_onehot_batches(batch_size, desc="Saliency"):
-            # batch: (b, L, D) on device, no grad.
+            # batch: (B, L, 4) on device, no grad.
             # grad_input: detached clone with grad enabled — the tensor
             # w.r.t. which we compute the gradient.
             grad_input = batch.detach().clone().requires_grad_(True)
@@ -142,15 +142,14 @@ def integrated_gradients(
 
     Returns
     -------
-    Scores on CPU, shape ``(B, C, L, 4)``.
+    Scores on CPU, shape ``(N, C, L, 4)``.
     """
     target_indices = _normalise_target_idx(target_idx, model, species)
     n_total = len(x)
     L = model.input_length
-    D = 4
     C = len(target_indices)
     device = next(model.parameters()).device
-    scores = torch.zeros(n_total, C, L, D)  # CPU
+    scores = torch.zeros(n_total, C, L, NUM_BASES)  # CPU
     steps = torch.linspace(0.0, 1.0, num_steps + 1, device=device)  # include both endpoints
 
     x.assert_compatible_with(model)
@@ -159,26 +158,26 @@ def integrated_gradients(
     # baselines, and interpolated path live on GPU at once.
     with eval_mode(model):
         for start, _end, batch in x.iter_onehot_batches(1, desc="IG"):
-            seq = batch.detach()  # (1, L, D)
+            seq = batch.detach()  # (1, L, 4)
             # Use a per-sequence seed so different sequences get different
             # baseline draws (otherwise every sequence shares the same
             # shuffle pattern, which under-samples the baseline distribution).
             seq_seed = seed + start if seed is not None else None
             baselines = make_baselines(seq, baseline_type, num_baselines, seq_seed)
-            # baselines: (1, S, L, D)
-            S = baselines.shape[1]
+            # baselines: (1, n_baselines, L, 4)
+            n_baselines = baselines.shape[1]
 
             for ci, tidx in enumerate(target_indices):
                 grads_per_baseline = []
 
-                for s in range(S):
-                    baseline = baselines[0, s : s + 1]  # (1, L, D)
-                    delta = seq - baseline  # (1, L, D)
-                    # Interpolated samples: (num_steps+1, L, D)
+                for s in range(n_baselines):
+                    baseline = baselines[0, s : s + 1]  # (1, L, 4)
+                    delta = seq - baseline  # (1, L, 4)
+                    # Interpolated samples: (num_steps+1, L, 4)
                     interp = baseline + steps[:, None, None] * delta
                     path_grads = _batched_gradients(interp, model, tidx, species, reduce_bins, batch_size)
                     # Trapezoidal integration: approximate ∫₀¹ ∇F(x' + α·Δ) dα
-                    integrated = ((path_grads[:-1] + path_grads[1:]) / 2.0).mean(dim=0)  # (L, D)
+                    integrated = ((path_grads[:-1] + path_grads[1:]) / 2.0).mean(dim=0)  # (L, 4)
                     grads_per_baseline.append(integrated * delta.squeeze(0))
 
                 scores[start, ci] = torch.stack(grads_per_baseline).mean(dim=0).cpu()
@@ -224,22 +223,21 @@ def in_silico_mutagenesis(
 
     Returns
     -------
-    Scores on CPU, shape ``(B, C, L, 4)`` where the value at
+    Scores on CPU, shape ``(N, C, L, 4)`` where the value at
     ``[b, c, l, d]`` is the prediction change from mutating position
     *l* to base *d*.
     """
     target_indices = _normalise_target_idx(target_idx, model, species)
     n_total = len(x)
     L = model.input_length
-    D = 4
     C = len(target_indices)
-    scores = torch.zeros(n_total, C, L, D)  # CPU
+    scores = torch.zeros(n_total, C, L, NUM_BASES)  # CPU
 
     x.assert_compatible_with(model)
 
     with eval_mode(model):
         for start, _end, batch in x.iter_onehot_batches(1, desc="ISM"):
-            seq = batch.detach()  # (1, L, D)
+            seq = batch.detach()  # (1, L, 4)
 
             # Wild-type prediction per target
             wt_out = model.forward_onehot(seq, species=species)  # (1, bins, tracks)
@@ -263,7 +261,7 @@ def in_silico_mutagenesis(
             is_concrete_cpu = is_concrete.tolist()
             for pos in range(L):
                 wt_b = wt_bases_cpu[pos] if is_concrete_cpu[pos] else -1
-                for base in range(D):
+                for base in range(NUM_BASES):
                     if base == wt_b:
                         continue
                     mut_pos.append(pos)
@@ -271,10 +269,10 @@ def in_silico_mutagenesis(
             n_mut = len(mut_pos)
 
             # Per-sequence accumulator on CPU; identity positions left at 0.
-            seq_scores = {tidx: torch.zeros(L, D) for tidx in target_indices}
+            seq_scores = {tidx: torch.zeros(L, NUM_BASES) for tidx in target_indices}
 
             # Stream mutants in chunks of *batch_size* rather than
-            # materialising the full ``(L*D, L, D)`` tensor (which is
+            # materialising the full ``(L*4, L, 4)`` tensor (which is
             # ~600 GB at Enformer scale).
             for chunk_start in range(0, n_mut, batch_size):
                 chunk_end = min(chunk_start + batch_size, n_mut)
@@ -354,7 +352,7 @@ def contribution_scores(
     Returns
     -------
     ``(scores, one_hot)`` on CPU, where *scores* has shape
-    ``(B, C, L, 4)`` and *one_hot* has shape ``(B, L, 4)``.
+    ``(N, C, L, 4)`` and *one_hot* has shape ``(N, L, 4)``.
     """
     if isinstance(target_idx, list) and len(target_idx) == 0:
         target_idx = None

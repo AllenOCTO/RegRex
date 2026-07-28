@@ -12,6 +12,7 @@ from regrex.training.batch_utils import (
     process_single_batch,
     select_valid_bins,
 )
+from regrex.utils.sequence_encoding import NUM_BASES
 
 
 class MockModel(torch.nn.Module):
@@ -637,7 +638,7 @@ class TestProcessFinetuneBatch:
         from regrex.training.batch_utils import process_finetune_batch
 
         # Ensure we have valid integer-encoded sequences
-        finetune_batch["seq"] = torch.randint(0, 4, (2, 196608))
+        finetune_batch["seq"] = torch.randint(0, NUM_BASES, (2, 196608))
 
         loss, output, target, mask = process_finetune_batch(finetune_batch, finetune_model, finetune_loss, device)
 
@@ -685,7 +686,7 @@ class TestProcessFinetuneBatch:
 
         B = 2
         batch = {
-            "seq": torch.randint(0, 4, (B, 196608)),  # All valid nucleotides
+            "seq": torch.randint(0, NUM_BASES, (B, 196608)),  # All valid nucleotides
             "target": torch.randn(B, 896, 3).abs() * 10,
         }
 
@@ -704,7 +705,7 @@ class TestProcessFinetuneBatch:
 
         B = 2
         batch = {
-            "seq": torch.randint(0, 4, (B, 196608)),
+            "seq": torch.randint(0, NUM_BASES, (B, 196608)),
             "target": torch.randn(B, 896, 5).abs() * 10,
         }
 
@@ -724,7 +725,7 @@ class TestCreateBinMask:
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # 524288 / 16384 = 32 (exact division)
-        seq = torch.randint(0, 4, (2, 524288))
+        seq = torch.randint(0, NUM_BASES, (2, 524288))
         n_bins = 16384
         n_channels = 41
         bin_size = 32
@@ -741,7 +742,7 @@ class TestCreateBinMask:
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # Create sequence with padding at the end
-        seq = torch.randint(0, 4, (2, 1024))
+        seq = torch.randint(0, NUM_BASES, (2, 1024))
         seq[:, 512:] = -1  # Second half is padding
 
         n_bins = 32  # 1024 / 32 = 32 (exact)
@@ -761,7 +762,7 @@ class TestCreateBinMask:
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # 196608 / 896 = 219.5 (non-exact)
-        seq = torch.randint(0, 4, (2, 196608))
+        seq = torch.randint(0, NUM_BASES, (2, 196608))
         n_bins = 896
         n_channels = 100
         bin_size = 128
@@ -780,7 +781,7 @@ class TestCreateBinMask:
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # Create test sequence
-        seq = torch.randint(0, 4, (3, 2048))
+        seq = torch.randint(0, NUM_BASES, (3, 2048))
         seq[:, 1024:] = -1  # Half padding
 
         n_bins = 64  # 2048 / 64 = 32 (exact)
@@ -803,7 +804,7 @@ class TestCreateBinMask:
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # 524288 / 16384 = 32x reduction
-        seq = torch.randint(0, 4, (4, 524288))
+        seq = torch.randint(0, NUM_BASES, (4, 524288))
         n_bins = 16384
         n_channels = 50
         bin_size = 32
@@ -819,7 +820,7 @@ class TestCreateBinMask:
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
         # Create sequence where padding doesn't align with bin boundaries
-        seq = torch.randint(0, 4, (1, 1024))
+        seq = torch.randint(0, NUM_BASES, (1, 1024))
         # Set position 500 onwards to padding (doesn't align with 32bp bins)
         seq[:, 500:] = -1
 
@@ -839,7 +840,7 @@ class TestCreateBinMask:
         """Test base-pair resolution models (bin_size=1, L==n_bins)."""
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
-        seq = torch.randint(0, 4, (2, 1000))
+        seq = torch.randint(0, NUM_BASES, (2, 1000))
         seq[:, 800:] = -1  # Last 200 bp are padding
 
         n_bins = 1000
@@ -859,7 +860,7 @@ class TestCreateBinMask:
         if not torch.cuda.is_available():
             pytest.skip("CUDA not available")
 
-        seq = torch.randint(0, 4, (2, 524288)).cuda()
+        seq = torch.randint(0, NUM_BASES, (2, 524288)).cuda()
         n_bins = 16384
         n_channels = 41
         bin_size = 32
@@ -868,6 +869,80 @@ class TestCreateBinMask:
 
         assert mask.device.type == "cuda"
         assert mask.shape == (2, 16384, 41)
+
+
+class TestBinMaskFromContentMask:
+    """bin_mask_from_content_mask: geometry-aware bp→bin reduction over a content mask."""
+
+    def test_multibin_exact_matches_legacy_formula(self):
+        """Multi-bin, exact division: identical to the pre-PR sentinel reshape rule."""
+        from regrex.training.batch_utils import bin_mask_from_content_mask
+        from regrex.utils.sequence_encoding import PADDING_INDEX
+
+        seq = torch.randint(0, 4, (2, 1024))
+        seq[:, 500:] = PADDING_INDEX  # padding misaligned with 32bp bins
+        n_bins, n_channels, bin_width = 32, 3, 32
+
+        legacy = (seq != PADDING_INDEX).float().view(2, n_bins, bin_width).mean(dim=2)
+        legacy = (legacy > 0.99).float().unsqueeze(-1).expand(2, n_bins, n_channels)
+
+        new = bin_mask_from_content_mask(seq != PADDING_INDEX, n_bins, n_channels, bin_size=bin_width)
+        torch.testing.assert_close(new, legacy)
+
+    def test_multibin_non_exact_matches_legacy_formula(self):
+        """Multi-bin, non-exact division (genomic path): identical to the pre-PR pooling rule."""
+        import torch.nn.functional as F
+
+        from regrex.training.batch_utils import bin_mask_from_content_mask
+        from regrex.utils.sequence_encoding import PADDING_INDEX
+
+        seq = torch.randint(0, 4, (2, 4000))
+        seq[:, 3000:] = PADDING_INDEX
+        n_bins, n_channels = 30, 4  # 4000 % 30 != 0 → adaptive pooling path
+
+        seq_mask = (seq != PADDING_INDEX).float()
+        legacy = F.adaptive_avg_pool1d(seq_mask.unsqueeze(1), n_bins).squeeze(1)
+        legacy = (legacy > 0.99).float().unsqueeze(-1).expand(2, n_bins, n_channels)
+
+        new = bin_mask_from_content_mask(seq != PADDING_INDEX, n_bins, n_channels, bin_size=128)
+        torch.testing.assert_close(new, legacy)
+
+    def test_gap_single_bin_keeps_short_padded_construct(self):
+        """Single-bin/GAP: a mostly-padded construct is kept (any-content), not dropped.
+
+        The naive ``>0.99`` multi-bin rule would drop it — this is the classification trap.
+        """
+        from regrex.training.batch_utils import bin_mask_from_content_mask
+
+        content_mask = torch.zeros(1, 16, dtype=torch.bool)
+        content_mask[:, :4] = True  # only 4/16 positions are real content
+
+        mask = bin_mask_from_content_mask(content_mask, n_bins=1, n_channels=3, bin_size=1)
+        torch.testing.assert_close(mask, torch.ones(1, 1, 3))
+
+        # The conservative fraction rule would have dropped the single bin.
+        assert content_mask.float().mean() <= 0.99
+
+    def test_gap_single_bin_fully_padded_is_dropped(self):
+        """Single-bin/GAP with no content at all is still masked out (nothing to supervise)."""
+        from regrex.training.batch_utils import bin_mask_from_content_mask
+
+        content_mask = torch.zeros(2, 16, dtype=torch.bool)  # no real content
+        mask = bin_mask_from_content_mask(content_mask, n_bins=1, n_channels=3, bin_size=1)
+        torch.testing.assert_close(mask, torch.zeros(2, 1, 3))
+
+    def test_cuda_non_exact_division(self):
+        """CPU-computed workaround for the adaptive_avg_pool1d GPU kernel bug is preserved."""
+        from regrex.training.batch_utils import bin_mask_from_content_mask
+
+        if not torch.cuda.is_available():
+            pytest.skip("CUDA not available")
+
+        content_mask = torch.ones(2, 4000, dtype=torch.bool).cuda()  # 4000 % 30 != 0
+        mask = bin_mask_from_content_mask(content_mask, n_bins=30, n_channels=5, bin_size=128)
+
+        assert mask.device.type == "cuda"
+        assert mask.shape == (2, 30, 5)
 
 
 class TestSelectValidBins:
@@ -924,3 +999,240 @@ class TestProcessSingleBatchCosineLoss:
         loss, output, target, mask = process_single_batch(batch, single_model, CosineMSELogLoss(), device)
         assert torch.isfinite(loss)
         assert loss.requires_grad
+
+
+class TestResolveContentMask:
+    """resolve_content_mask prefers an explicit mask and warns once on the fallback."""
+
+    def _reset_warning_flag(self):
+        import regrex.training.batch_utils as bu
+
+        bu._CONTENT_MASK_FALLBACK_WARNED = False
+
+    def test_prefers_explicit_content_mask(self):
+        from regrex.training.batch_utils import resolve_content_mask
+
+        seq = torch.randint(0, 5, (2, 8))
+        explicit = torch.zeros(2, 8, dtype=torch.bool)
+        explicit[:, 2:6] = True
+        out = resolve_content_mask({"seq": seq, "content_mask": explicit}, seq)
+        assert out.dtype == torch.bool
+        assert torch.equal(out, explicit)
+
+    def test_fallback_equals_legacy_seq_neq_pad(self):
+        from regrex.training.batch_utils import resolve_content_mask
+
+        self._reset_warning_flag()
+        seq = torch.randint(0, 4, (2, 8))
+        seq[:, :2] = -1  # padding
+        out = resolve_content_mask({"seq": seq}, seq)
+        assert torch.equal(out, seq != -1)
+
+    def test_fallback_warns_exactly_once(self, caplog):
+        from regrex.training.batch_utils import resolve_content_mask
+
+        self._reset_warning_flag()
+        seq = torch.randint(0, 4, (2, 8))
+        with caplog.at_level("WARNING"):
+            resolve_content_mask({"seq": seq}, seq)
+            resolve_content_mask({"seq": seq}, seq)  # second call must not re-warn
+        warnings = [r for r in caplog.records if "content_mask" in r.message]
+        assert len(warnings) == 1
+        assert "ONLY for pad-token" in caplog.text or "pad-token" in caplog.text
+
+    def test_explicit_mask_never_warns(self, caplog):
+        from regrex.training.batch_utils import resolve_content_mask
+
+        self._reset_warning_flag()
+        seq = torch.randint(0, 5, (2, 8))
+        cm = torch.ones(2, 8, dtype=torch.bool)
+        with caplog.at_level("WARNING"):
+            resolve_content_mask({"seq": seq, "content_mask": cm}, seq)
+        assert not [r for r in caplog.records if "content_mask" in r.message]
+
+
+class _TinyMaskedGAPModel(torch.nn.Module):
+    """Single-bin GAP classifier that excludes fill via masked_mean, like DilatedCNN.
+
+    Consumes ``content_mask``: when given, the mean pools over real positions only;
+    when ``None`` it is the plain (diluted) mean.
+    """
+
+    consumes_content_mask = True
+
+    def __init__(self, num_classes: int = 3):
+        super().__init__()
+        self.bin_size = 1
+        self.output_bins = 1
+        torch.manual_seed(0)
+        self.linear = torch.nn.Linear(4, num_classes)
+
+    def forward(self, seq, content_mask=None):
+        from regrex.models.pooling import masked_mean
+        from regrex.utils.sequence_encoding import indices_to_onehot
+
+        onehot = indices_to_onehot(seq).float()  # (B, L, 4)
+        if content_mask is not None:
+            pooled = masked_mean(onehot, content_mask.unsqueeze(-1), dim=1)  # (B, 4)
+        else:
+            pooled = onehot.mean(dim=1)  # (B, 4)
+        return self.linear(pooled).unsqueeze(1)  # (B, 1, C)
+
+
+class _SpyGAPModel(torch.nn.Module):
+    """GAP classifier recording whether the processor forwarded a ``content_mask``."""
+
+    def __init__(self, consumes: bool, num_classes: int = 3):
+        super().__init__()
+        self.bin_size = 1
+        self.output_bins = 1
+        self._consumes = consumes
+        self.received_mask = "UNSET"
+        torch.manual_seed(0)
+        self.linear = torch.nn.Linear(4, num_classes)
+
+    @property
+    def consumes_content_mask(self) -> bool:
+        return self._consumes
+
+    def forward(self, seq, content_mask="UNSET"):
+        self.received_mask = content_mask
+        from regrex.utils.sequence_encoding import indices_to_onehot
+
+        pooled = indices_to_onehot(seq).float().mean(dim=1)  # (B, 4)
+        return self.linear(pooled).unsqueeze(1)  # (B, 1, C)
+
+
+def _classification_batch(sequences, labels):
+    """Build a classification batch (seq, target, content_mask) from raw sequences."""
+    from regrex.data.labeled_sequence_data import LabeledSequenceData
+    from regrex.data.sequence_classification import SequenceClassificationDataset
+
+    data = LabeledSequenceData(
+        sequences=sequences,
+        labels=labels,
+        class_names=["a", "b", "c"],
+        input_length=16,
+    )
+    ds = SequenceClassificationDataset(data)
+    items = [ds[i] for i in range(len(ds))]
+    return {
+        "seq": torch.stack([it["seq"] for it in items]),
+        "target": torch.stack([it["target"] for it in items]),
+        "content_mask": torch.stack([it["content_mask"] for it in items]),
+    }
+
+
+class TestContentMaskConsumedByGAP:
+    """A masked-GAP model de-dilutes padded inputs when the content_mask is carried."""
+
+    def test_padded_batch_changes_with_content_mask(self, device):
+        """Padded (N-filled) classification: carrying content_mask MUST change the GAP output.
+
+        Without an explicit mask the processor infers ``seq != -1``, which cannot tell an
+        N pad from a real N base, so pooling stays diluted; the explicit content_mask
+        excludes the N fill and de-dilutes the logits.
+        """
+        batch = _classification_batch(["ACGT", "AACCGGTT", "AC"], [0, 1, 2])  # all shorter than 16 → padded
+        batch_with = {"seq": batch["seq"], "target": batch["target"], "content_mask": batch["content_mask"]}
+        batch_without = {"seq": batch["seq"].clone(), "target": batch["target"].clone()}
+
+        model = _TinyMaskedGAPModel(num_classes=3)
+        loss_fn = torch.nn.MSELoss()
+
+        _, out_with, _, _ = process_single_batch(batch_with, model, loss_fn, device)
+        _, out_without, _, _ = process_single_batch(batch_without, model, loss_fn, device)
+
+        assert not torch.allclose(out_with, out_without), "Padded GAP output must change once fill is masked"
+
+    def test_unpadded_batch_identical_with_and_without_content_mask(self, device):
+        """Full-length inputs (no fill) → all-content mask, so the step is unchanged."""
+        batch = _classification_batch(["ACGTACGTACGTACGT", "AACCGGTTAACCGGTT", "TTTTGGGGCCCCAAAA"], [0, 1, 2])
+        assert batch["content_mask"].all(), "Full-length sequences should have an all-content mask"
+        batch_with = {"seq": batch["seq"], "target": batch["target"], "content_mask": batch["content_mask"]}
+        batch_without = {"seq": batch["seq"].clone(), "target": batch["target"].clone()}
+
+        model = _TinyMaskedGAPModel(num_classes=3)
+        loss_fn = torch.nn.MSELoss()
+
+        loss_with, out_with, _, _ = process_single_batch(batch_with, model, loss_fn, device)
+        loss_without, out_without, _, _ = process_single_batch(batch_without, model, loss_fn, device)
+
+        torch.testing.assert_close(loss_with, loss_without)
+        torch.testing.assert_close(out_with, out_without)
+
+    def test_mask_forwarded_only_to_consuming_models(self, device):
+        """The processor passes content_mask to consuming models and only ``seq`` to others."""
+        batch = _classification_batch(["ACGT", "AACCGGTT", "AC"], [0, 1, 2])
+        loss_fn = torch.nn.MSELoss()
+
+        consuming = _SpyGAPModel(consumes=True)
+        process_single_batch(dict(batch), consuming, loss_fn, device)
+        assert isinstance(consuming.received_mask, torch.Tensor)
+        assert consuming.received_mask.shape == batch["seq"].shape
+
+        non_consuming = _SpyGAPModel(consumes=False)
+        process_single_batch(dict(batch), non_consuming, loss_fn, device)
+        assert non_consuming.received_mask == "UNSET", "Non-consuming model must receive only seq"
+
+    def test_padded_classification_sample_survives_loss(self, device):
+        """N-padded GAP classification: every short/padded sample stays in the loss.
+
+        The explicit content_mask marks N fill as non-content, so a short construct has
+        content fraction < 0.99. The geometry-aware single-bin rule keeps it (any-content);
+        the conservative >0.99 rule would have dropped the whole sample from the loss.
+        """
+        from regrex.training.batch_utils import _MULTI_BIN_CONTENT_THRESHOLD
+
+        batch = _classification_batch(["ACGT", "AACCGGTT", "AC"], [0, 1, 2])  # all shorter than 16
+        model = _TinyMaskedGAPModel(num_classes=3)
+        loss_fn = torch.nn.MSELoss()
+
+        loss, output, target, mask = process_single_batch(dict(batch), model, loss_fn, device)
+
+        assert mask.shape == (3, 1, 3)
+        assert mask.all(), "Every padded sample's single bin must be kept by the any-content rule"
+        assert torch.isfinite(loss) and loss.requires_grad
+
+        # The conservative multi-bin rule, applied to the same content mask, would drop them.
+        content_fraction = batch["content_mask"].float().mean(dim=1)  # (B,)
+        assert (content_fraction <= _MULTI_BIN_CONTENT_THRESHOLD).all()
+
+
+class _TinyMultiBinModel(torch.nn.Module):
+    """Deterministic multi-bin model whose bin mask is derived from ``seq`` padding."""
+
+    def __init__(self, n_bins: int, n_channels: int, bin_width: int):
+        super().__init__()
+        self.output_bins = n_bins
+        self.bin_size = bin_width
+        self._n_bins = n_bins
+        self._n_channels = n_channels
+        self.dummy_param = torch.nn.Parameter(torch.ones(1))
+
+    def forward(self, seq):
+        B = seq.size(0)
+        return torch.rand(B, self._n_bins, self._n_channels).abs() * self.dummy_param.abs() + 0.1
+
+
+class TestGenomicMultiBinBehaviorNeutral:
+    """The sentinel-padded genomic multi-bin path is unchanged: mask == pre-PR sequence rule."""
+
+    def test_multibin_step_mask_matches_legacy(self, device):
+        from regrex.utils.sequence_encoding import PADDING_INDEX
+
+        torch.manual_seed(0)
+        L, n_bins, n_channels, bin_width = 32, 8, 2, 4  # 32 / 8 = 4 (exact division)
+        seq = torch.randint(0, 4, (2, L))
+        seq[:, 20:] = PADDING_INDEX  # padded tail
+        batch = {"seq": seq, "target": torch.rand(2, n_bins, n_channels).abs() + 0.1}
+
+        model = _TinyMultiBinModel(n_bins=n_bins, n_channels=n_channels, bin_width=bin_width)
+        loss_fn = torch.nn.PoissonNLLLoss(log_input=False, reduction="mean")
+
+        loss, _, _, mask = process_single_batch(batch, model, loss_fn, device)
+
+        legacy = (seq != PADDING_INDEX).float().view(2, n_bins, bin_width).mean(dim=2)
+        legacy = (legacy > 0.99).float().unsqueeze(-1).expand(2, n_bins, n_channels).bool()
+        torch.testing.assert_close(mask.cpu(), legacy)
+        assert torch.isfinite(loss)

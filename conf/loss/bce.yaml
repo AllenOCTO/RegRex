@@ -1,0 +1,4 @@
+# Multi-label / binary classification (independent per-class presence).
+# Expects logits and multi-hot float targets, both shaped (N, C) with C = num labels.
+_target_: torch.nn.BCEWithLogitsLoss
+reduction: mean

@@ -28,7 +28,7 @@ from regrex.utils.sequence_encoding import (
     seq_to_indices,
     validate_dna_sequence,
 )
-from regrex.utils.sequence_utils import center_pad_or_crop
+from regrex.utils.sequence_utils import center_pad_or_crop, content_mask_for_length
 
 if TYPE_CHECKING:
     from regrex.models.base import BaseModel
@@ -84,6 +84,7 @@ class SequenceData(BaseSequenceData):
         bin_size: int = 1,
         device: torch.device = torch.device("cpu"),
         metadata_df: pd.DataFrame | None = None,
+        pad_value: int = PADDING_INDEX,
     ) -> None:
         self._validate_geometry(input_length, bin_size)
 
@@ -116,6 +117,7 @@ class SequenceData(BaseSequenceData):
         self._input_length = int(input_length)
         self._bin_size = int(bin_size)
         self._model_device = device
+        self._pad_value = int(pad_value)
 
         if metadata_df is not None and len(metadata_df) != len(sequences):
             msg = f"metadata_df has {len(metadata_df)} rows but {len(sequences)} sequences were provided."
@@ -195,6 +197,7 @@ class SequenceData(BaseSequenceData):
             bin_size=self._bin_size,
             device=self._model_device,
             metadata_df=sub_meta,
+            pad_value=self._pad_value,
         )
 
     @classmethod
@@ -287,6 +290,7 @@ class SequenceData(BaseSequenceData):
         instance._input_length = int(input_length)
         instance._bin_size = int(bin_size)
         instance._model_device = device
+        instance._pad_value = PADDING_INDEX
         instance._metadata_df = metadata_df
         instance._integer_encoded = integer_encoded.to(torch.int64)
         return instance
@@ -329,7 +333,7 @@ class SequenceData(BaseSequenceData):
     def integer_encoded(self) -> torch.Tensor:
         """Integer-encoded sequences, shape ``(N, L)``.
 
-        Sequences are centre-padded (with
+        Sequences are centre-padded (with ``pad_value``, default
         :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`)
         to ``model.input_length``.  Built eagerly at construction.
 
@@ -338,6 +342,29 @@ class SequenceData(BaseSequenceData):
         ``torch.Tensor`` with dtype ``torch.int64``.
         """
         return self._integer_encoded
+
+    @property
+    def content_mask(self) -> torch.Tensor:
+        """Boolean content mask, shape ``(N, L)``; ``True`` = real content, ``False`` = fill.
+
+        Polarity is fixed (``True`` = content, ``False`` = fill/padding; see
+        :data:`~regrex.utils.sequence_encoding.CONTENT_MASK_CONTENT`) and is *independent
+        of* ``pad_value``: it is derived from each sequence's original length and the
+        centre pad/crop geometry, so it is correct even when padding uses ``N``. There the
+        fill-value heuristic ``integer_encoded != PADDING_INDEX`` breaks down: with no
+        ``-1`` present it marks *every* position as content, so it cannot distinguish a
+        real ``N`` base (genuinely content) from an ``N`` pad (fill) and silently counts
+        the padding as content.
+
+        For containers built from a pre-encoded integer tensor
+        (:meth:`from_integer_encoded`) the raw lengths are unknown, so the mask falls
+        back to ``integer_encoded != PADDING_INDEX`` — correct because that path always
+        pads with :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`.
+        """
+        if self._raw_sequences is None:
+            return self._integer_encoded != PADDING_INDEX
+        masks = [torch.from_numpy(content_mask_for_length(orig, self._input_length)) for orig in self.original_lengths]
+        return torch.stack(masks)
 
     # ------------------------------------------------------------------ #
     # Metadata helpers
@@ -385,5 +412,7 @@ class SequenceData(BaseSequenceData):
     def _build_integer_encoded(self) -> torch.Tensor:
         """Encode raw strings and pad/crop to the resolved target length."""
         raw_indices = [seq_to_indices(s) for s in self._raw_sequences]
-        encoded = [torch.from_numpy(center_pad_or_crop(idx, self._input_length)) for idx in raw_indices]
+        encoded = [
+            torch.from_numpy(center_pad_or_crop(idx, self._input_length, self._pad_value)) for idx in raw_indices
+        ]
         return torch.stack(encoded)

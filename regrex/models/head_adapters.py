@@ -14,6 +14,7 @@ All adapters:
 """
 
 from abc import abstractmethod
+from collections.abc import Callable
 from typing import Any, cast
 
 import torch
@@ -167,13 +168,13 @@ class EnformerAdapter(BaseAdapter):
         Forward pass with integer-encoded input.
 
         Args:
-            x: Integer-encoded sequences [B, L]
+            x: Integer-encoded sequences (B, L)
 
         Returns:
-            Predictions [B, output_bins, num_tracks]
+            Predictions (B, output_bins, C)
         """
         # Convert integer encoding to one-hot
-        x_onehot = self.indices_to_onehot(x)  # [B, L, 4]
+        x_onehot = self.indices_to_onehot(x)  # (B, L, 4)
 
         # HeadAdapterWrapper forward returns predictions when target=None
         return self.adapted_model(x_onehot, target=None)
@@ -183,11 +184,11 @@ class EnformerAdapter(BaseAdapter):
         Forward pass with one-hot encoded input.
 
         Args:
-            x: One-hot encoded sequences [B, L, 4]
+            x: One-hot encoded sequences (B, L, 4)
             species: Ignored for Enformer adapter (single-species)
 
         Returns:
-            Predictions [B, output_bins, num_tracks]
+            Predictions (B, output_bins, C)
         """
         return self.adapted_model(x, target=None)
 
@@ -198,8 +199,8 @@ class EnformerAdapter(BaseAdapter):
         This is used by process_finetune_batch for compatibility.
 
         Args:
-            x: One-hot encoded sequences [B, L, 4]
-            target: Target values [B, output_bins, num_tracks]
+            x: One-hot encoded sequences (B, L, 4)
+            target: Target values (B, output_bins, C)
 
         Returns:
             Scalar loss tensor
@@ -321,10 +322,10 @@ class BorzoiAdapter(BaseAdapter):
         Forward pass with integer-encoded input.
 
         Args:
-            x: Integer-encoded sequences [B, L]
+            x: Integer-encoded sequences (B, L)
 
         Returns:
-            Predictions [B, output_bins, num_tracks]
+            Predictions (B, output_bins, C)
         """
         # Call the adapted model (BorzoiWrapper)
         output = self.adapted_model(x)
@@ -345,11 +346,11 @@ class BorzoiAdapter(BaseAdapter):
         Forward pass with one-hot encoded input.
 
         Args:
-            x: One-hot encoded sequences [B, L, 4]
+            x: One-hot encoded sequences (B, L, 4)
             species: Ignored - uses the species set during initialization
 
         Returns:
-            Predictions [B, output_bins, num_tracks]
+            Predictions (B, output_bins, C)
         """
         # Use the species that was set during initialization
         return self.adapted_model.forward_onehot(x, species=self.species)
@@ -387,7 +388,7 @@ class AlphaGenomeAdapter(BaseAdapter):
 
     The adapter preserves the :class:`AlphaGenomeWrapper` interface, so
     :meth:`forward` and :meth:`forward_onehot` continue to accept integer-encoded
-    or one-hot sequences and return ``(B, output_bins, num_tracks)``.
+    or one-hot sequences and return ``(B, output_bins, C)``.
 
     Example:
         >>> from regrex.models.alphagenome import AlphaGenomeWrapper
@@ -468,10 +469,10 @@ class AlphaGenomeAdapter(BaseAdapter):
         Forward pass with integer-encoded or one-hot input.
 
         Args:
-            x: Integer-encoded ``[B, L]`` or one-hot ``[B, L, 4]`` sequence.
+            x: Integer-encoded ``(B, L)`` or one-hot ``(B, L, 4)`` sequence.
 
         Returns:
-            Predictions ``[B, output_bins, num_tracks]``.
+            Predictions ``(B, output_bins, C)``.
         """
         return self.adapted_model.forward(x)
 
@@ -480,11 +481,11 @@ class AlphaGenomeAdapter(BaseAdapter):
         Forward pass with one-hot input.
 
         Args:
-            x: One-hot ``[B, L, 4]`` sequence.
+            x: One-hot ``(B, L, 4)`` sequence.
             species: Unused; organism is fixed at wrapper construction time.
 
         Returns:
-            Predictions ``[B, output_bins, num_tracks]``.
+            Predictions ``(B, output_bins, C)``.
         """
         return self.adapted_model.forward_onehot(x, species=species)
 
@@ -526,7 +527,9 @@ class DilatedCNNAdapter(BaseAdapter):
 
     This is a thin convenience wrapper around :class:`GenericHeadAdapter` that
     hardcodes ``head_attr_name="output_linear"`` so users don't have to specify it
-    in the config.
+    in the config. It forwards ``head_factory`` to the same underlying adapter,
+    so a custom replacement head (e.g. a deeper MLP classifier) is available
+    through this wrapper without diverging from the generic implementation.
 
     Example:
         >>> from regrex.models.dilated_cnn import DilatedCNN
@@ -534,19 +537,41 @@ class DilatedCNNAdapter(BaseAdapter):
         >>> adapter = DilatedCNNAdapter(pretrained, num_tracks=50)
     """
 
-    def __init__(self, model: BaseModel, num_tracks: int, **kwargs):
+    def __init__(
+        self,
+        model: BaseModel,
+        num_tracks: int,
+        head_factory: Callable[[int, int], nn.Module] | None = None,
+        disable_output_activation: bool = False,
+        **kwargs,
+    ):
         """
         Initialize DilatedCNN adapter.
 
         Args:
             model: Pretrained DilatedCNN model
             num_tracks: Number of output tracks for the new head
+            head_factory: Optional ``(in_features, num_tracks) -> nn.Module`` callable
+                          forwarded to :class:`GenericHeadAdapter`. When ``None``
+                          (default), the ``output_linear`` layer is replaced by a
+                          fresh ``nn.Linear`` (legacy behavior).
+            disable_output_activation: Replace the base model's ``output_activation``
+                with :class:`torch.nn.Identity`. Set for classification finetuning so
+                the head emits raw logits (the pretrained regression model applies
+                ``Softplus``, which is invalid for ``CrossEntropyLoss``/``BCEWithLogitsLoss``).
             **kwargs: Additional kwargs (ignored, for interface compatibility)
         """
         if kwargs:
             logger.debug(f"Ignoring unused kwargs for DilatedCNNAdapter: {list(kwargs.keys())}")
         super().__init__(model, num_tracks)
-        self._inner = GenericHeadAdapter(model, num_tracks, head_attr_name="output_linear")
+        if disable_output_activation:
+            if not hasattr(model, "output_activation"):
+                msg = "disable_output_activation=True but model has no 'output_activation' attribute"
+                logger.error(msg)
+                raise AttributeError(msg)
+            model.output_activation = torch.nn.Identity()
+            logger.info("Disabled output_activation (set to Identity) for logit outputs")
+        self._inner = GenericHeadAdapter(model, num_tracks, head_attr_name="output_linear", head_factory=head_factory)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Forward pass delegates to inner GenericHeadAdapter."""
@@ -573,17 +598,48 @@ class DilatedCNNAdapter(BaseAdapter):
         return self._inner.freezing_structure
 
 
+def _infer_head_out_width(module: nn.Module) -> int | None:
+    """Return the output width of a head module, or ``None`` if undeterminable.
+
+    Inspects the last ``nn.Linear`` (``out_features``) or ``nn.Conv1d``
+    (``out_channels``) contained in ``module``. Used to validate a custom head
+    produced by a ``head_factory`` against the requested ``num_tracks``.
+
+    Args:
+        module: The head module to inspect.
+
+    Returns:
+        The output width of the terminal Linear/Conv1d layer, or ``None`` when
+        no such layer is found (an exotic head whose width cannot be verified).
+    """
+    for layer in reversed(list(module.modules())):
+        if isinstance(layer, nn.Linear):
+            return layer.out_features
+        if isinstance(layer, nn.Conv1d):
+            return layer.out_channels
+    return None
+
+
 class GenericHeadAdapter(BaseAdapter):
     """
-    Generic adapter that replaces the final linear layer.
+    Generic adapter that replaces the final prediction head.
 
-    Works for models where the last layer is a simple Linear layer.
-    For more complex output heads, use model-specific adapters.
+    By default the replacement mirrors the old head's type (Linear or Conv1d)
+    with a new output width. For classifier finetuning or other cases where the
+    replacement head needs a different architecture than the pretrained
+    regression head, pass ``head_factory`` to build the head explicitly.
 
     Example:
         >>> from regrex.models.dilated_cnn import DilatedCNN
         >>> pretrained = load_dilated_cnn_from_lightning_checkpoint("checkpoint.ckpt")
+        >>> # Default: mirror the old head type
         >>> adapter = GenericHeadAdapter(pretrained, num_tracks=50, head_attr_name="output_linear")
+        >>> # Custom head via factory (e.g. an MLP classifier head)
+        >>> def mlp_head(in_features: int, num_tracks: int) -> nn.Module:
+        ...     return nn.Sequential(nn.Linear(in_features, 128), nn.ReLU(), nn.Linear(128, num_tracks))
+        >>> adapter = GenericHeadAdapter(
+        ...     pretrained, num_tracks=2, head_attr_name="output_linear", head_factory=mlp_head
+        ... )
     """
 
     def __init__(
@@ -591,6 +647,7 @@ class GenericHeadAdapter(BaseAdapter):
         model: BaseModel,
         num_tracks: int,
         head_attr_name: str,
+        head_factory: Callable[[int, int], nn.Module] | None = None,
     ):
         """
         Initialize generic adapter.
@@ -600,6 +657,16 @@ class GenericHeadAdapter(BaseAdapter):
             num_tracks: Number of output tracks for new head
             head_attr_name: Name of the attribute containing the final layer
                            (e.g. "output_linear", "head", "final_conv").
+            head_factory: Optional callable ``(in_features, num_tracks) -> nn.Module``
+                          that builds the replacement head. When provided, it is used
+                          directly instead of mirroring the old head's type. When
+                          ``None`` (default), the previous behavior is preserved.
+
+        Raises:
+            ValueError: If ``head_attr_name`` is missing, the old head type is
+                unsupported, or a ``head_factory`` head's output width does not
+                match ``num_tracks``.
+            TypeError: If ``head_factory`` does not return an ``nn.Module``.
         """
         super().__init__(model, num_tracks)
         self._head_attr_name = head_attr_name
@@ -632,10 +699,18 @@ class GenericHeadAdapter(BaseAdapter):
         else:
             raise ValueError(f"Unsupported head type: {type(old_head)}. Use a model-specific adapter instead.")
 
-        # Create new head with same architecture but different output size
         new_head: nn.Module
-        if isinstance(old_head, nn.Linear):
-            new_head = nn.Linear(in_features, num_tracks)
+        if head_factory is not None:
+            new_head = head_factory(in_features, num_tracks)
+            if not isinstance(new_head, nn.Module):
+                msg = f"head_factory must return an nn.Module, got {type(new_head).__name__}."
+                logger.error(msg)
+                raise TypeError(msg)
+            out_width = _infer_head_out_width(new_head)
+            if out_width is not None and out_width != num_tracks:
+                msg = f"head_factory produced a head with output width {out_width}, expected num_tracks={num_tracks}."
+                logger.error(msg)
+                raise ValueError(msg)
         elif isinstance(old_head, nn.Conv1d):
             new_head = nn.Conv1d(
                 in_features,
@@ -645,8 +720,8 @@ class GenericHeadAdapter(BaseAdapter):
                 padding=old_head.padding if isinstance(old_head.padding, str) else old_head.padding[0],
             )
         else:
-            # For Sequential, just replace the output dimension of the last layer
-            # This is a simplified approach - model-specific adapters can do better
+            # Linear old head, or Sequential fallback: a plain Linear replacement.
+            # Model-specific adapters (or head_factory) can do better for complex heads.
             new_head = nn.Linear(in_features, num_tracks)
 
         # Replace the head

@@ -16,6 +16,7 @@ import torch
 
 from regrex.models.base import BaseModel
 from regrex.models.enformer import EnformerWrapper
+from regrex.utils.sequence_encoding import NUM_BASES
 
 
 @pytest.fixture
@@ -107,7 +108,7 @@ class TestForwardPass:
         """Test basic forward pass with correct input size."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
-        seq = torch.randn(2, 196608, 4)  # [B, L, 4]
+        seq = torch.randn(2, 196608, NUM_BASES)  # [B, L, NUM_BASES]
         output = wrapper.forward(seq)
 
         # Should return single-species output (not dict)
@@ -124,7 +125,7 @@ class TestForwardPass:
             heads={"human": {"human": 5313}, "mouse": {"mouse": 5313}},
         )
 
-        seq = torch.randn(2, 196608, 4)
+        seq = torch.randn(2, 196608, NUM_BASES)
         output = wrapper.forward(seq)
 
         # Should return dict for multi-species
@@ -139,7 +140,7 @@ class TestForwardPass:
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
         # Wrong input length
-        seq = torch.randn(2, 100000, 4)
+        seq = torch.randn(2, 100000, NUM_BASES)
 
         with pytest.raises(ValueError, match="Input sequence length .* does not match"):
             wrapper.forward(seq)
@@ -148,7 +149,7 @@ class TestForwardPass:
         """Test that correct input length passes validation."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
         output = wrapper.forward(seq)
 
         assert output.shape == (1, 896, 5313)
@@ -161,7 +162,7 @@ class TestPredictOnSequence:
         """Test predict_on_sequence without signal extraction."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
         metadata = {"original_length": 256, "left_pad": 98176, "right_pad": 98176}
 
         output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=False)
@@ -176,7 +177,7 @@ class TestPredictOnSequence:
         """Test predict_on_sequence with signal extraction."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
         # 256bp region = 2 bins at 128bp/bin
         metadata = {
             "original_length": 256,
@@ -201,7 +202,7 @@ class TestPredictOnSequence:
             heads={"human": {"human": 5313}, "mouse": {"mouse": 5313}},
         )
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
         metadata = {"original_length": 256, "left_pad": 98176}
 
         output, info = wrapper.predict_on_sequence(seq, metadata, species=None, extract_design=True)
@@ -223,7 +224,7 @@ class TestPredictOnSequence:
             heads={"human": {"human": 5313}, "mouse": {"mouse": 5313}},
         )
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
         metadata = {"original_length": 256, "left_pad": 98176}
 
         output, info = wrapper.predict_on_sequence(seq, metadata, species="human", extract_design=True)
@@ -242,7 +243,7 @@ class TestPredictOnSequence:
             heads={"human": {"human": 5313}, "mouse": {"mouse": 5313}},
         )
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
         metadata = {"original_length": 256, "left_pad": 98176}
 
         with pytest.raises(ValueError, match="Species .* not in model outputs"):
@@ -253,7 +254,7 @@ class TestPredictOnSequence:
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
         batch_size = 5
-        seq = torch.randn(batch_size, 196608, 4)
+        seq = torch.randn(batch_size, 196608, NUM_BASES)
         metadata = {"original_length": 512, "left_pad": 98048}
 
         output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=True)
@@ -265,7 +266,7 @@ class TestPredictOnSequence:
         """Test prediction with different sequence lengths."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
 
         # Test with different original_length values
         test_cases = [
@@ -296,7 +297,7 @@ class TestBinMapping:
         """Test that bin mapping info is returned."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
         metadata = {"original_length": 256, "left_pad": 98176}
 
         output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=True)
@@ -312,7 +313,7 @@ class TestBinMapping:
         """Test bin mapping calculations are correct."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
         # 2048bp centered = 16 bins
         left_pad = (196608 - 2048) // 2
         left_pad = (left_pad // 128) * 128  # Align to bins
@@ -343,7 +344,7 @@ class TestMetadata:
         """Test that original metadata is preserved in output."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
         metadata = {
             "original_length": 256,
             "left_pad": 98176,
@@ -363,7 +364,7 @@ class TestMetadata:
         """Test with minimal metadata (only required fields)."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
         metadata = {"original_length": 256}  # Minimal metadata
 
         output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=True)
@@ -383,7 +384,7 @@ class TestIntegrationScenarios:
         adjusted_length = 256  # Rounded to bin multiple
         left_pad = 98176
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
         metadata = {
             "original_length": adjusted_length,
             "left_pad": left_pad,
@@ -403,7 +404,7 @@ class TestIntegrationScenarios:
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
         batch_size = 10
-        seq = torch.randn(batch_size, 196608, 4)
+        seq = torch.randn(batch_size, 196608, NUM_BASES)
 
         # All sequences have same padding (common case)
         metadata = {"original_length": 512, "left_pad": 98048}
@@ -417,7 +418,7 @@ class TestIntegrationScenarios:
         """Test getting full output for visualization/analysis."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
         metadata = {"original_length": 256, "left_pad": 98176}
 
         # Get full output
@@ -435,7 +436,7 @@ class TestEdgeCases:
         """Test extraction of single bin."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
         # Align padding to bin boundaries for exact single-bin extraction
         left_pad = (196608 - 128) // 2
         left_pad = (left_pad // 128) * 128  # Align to bin size
@@ -449,7 +450,7 @@ class TestEdgeCases:
         """Test extraction of many bins."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
         # Large sequence: 10240bp = 80 bins
         metadata = {"original_length": 10240, "left_pad": 93184}
 
@@ -461,7 +462,7 @@ class TestEdgeCases:
         """Test when sequence starts at position 0."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
-        seq = torch.randn(1, 196608, 4)
+        seq = torch.randn(1, 196608, NUM_BASES)
         metadata = {"original_length": 256, "left_pad": 0}
 
         predictions, info = wrapper.predict_on_sequence(seq, metadata, extract_design=True)
@@ -521,8 +522,10 @@ class TestPredictOnDesign:
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
         # 2048 bp design, channels-first one-hot
         x = (
-            torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
-        )  # (1, 4, 2048)
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 2048)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )  # (1, NUM_BASES, 2048)
 
         y = wrapper.predict_on_design(x, reduce="mean")
         # 2048 / 128 = 16 design bins, reduced -> (1, 5313)
@@ -531,7 +534,11 @@ class TestPredictOnDesign:
     def test_output_shape_no_reduce(self, mock_enformer_from_hparams):
         """Short design sequence -> full bins (B, design_bins, n_tracks)."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 2048)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         y = wrapper.predict_on_design(x, reduce=None)
         assert y.shape == (1, 16, 5313)  # 2048/128 = 16 bins
@@ -539,7 +546,11 @@ class TestPredictOnDesign:
     def test_target_tracks_subset(self, mock_enformer_from_hparams):
         """Selecting specific tracks reduces the last dimension."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 2048)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         y = wrapper.predict_on_design(x, target_tracks=[0, 100, 500], reduce="mean")
         assert y.shape == (1, 3)
@@ -552,7 +563,11 @@ class TestPredictOnDesign:
             bin_size=128,
             output_bins=896,
         )
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 2048)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         y = wrapper.predict_on_design(x, species="human", reduce="mean")
         assert y.shape == (1, 5313)
@@ -565,7 +580,11 @@ class TestPredictOnDesign:
             bin_size=128,
             output_bins=896,
         )
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 2048)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         with pytest.raises(ValueError, match="requires 'species'"):
             wrapper.predict_on_design(x, reduce="mean")
@@ -578,7 +597,11 @@ class TestPredictOnDesign:
             bin_size=128,
             output_bins=896,
         )
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 2048)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         with pytest.raises(ValueError, match="not in model outputs"):
             wrapper.predict_on_design(x, species="dog", reduce="mean")
@@ -586,7 +609,11 @@ class TestPredictOnDesign:
     def test_reduce_modes(self, mock_enformer_from_hparams):
         """All reduce modes produce correct shapes."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 2048)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         for mode in ["mean", "sum", "max"]:
             y = wrapper.predict_on_design(x, reduce=mode)
@@ -595,7 +622,11 @@ class TestPredictOnDesign:
     def test_invalid_reduce_raises(self, mock_enformer_from_hparams):
         """Invalid reduce mode raises ValueError."""
         wrapper = EnformerWrapper(output_heads={"human": 10}, input_length=196608, bin_size=128, output_bins=896)
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 2048)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 2048)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         with pytest.raises(ValueError, match="Unknown reduce mode"):
             wrapper.predict_on_design(x, reduce="median")
@@ -603,7 +634,11 @@ class TestPredictOnDesign:
     def test_design_too_large_raises(self, mock_enformer_from_hparams):
         """Design sequence exceeding input_length raises ValueError."""
         wrapper = EnformerWrapper(output_heads={"human": 10}, input_length=196608, bin_size=128, output_bins=896)
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 200_000)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 200_000)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         with pytest.raises(ValueError, match="exceeds target length"):
             wrapper.predict_on_design(x)
@@ -611,7 +646,11 @@ class TestPredictOnDesign:
     def test_batch_dimension(self, mock_enformer_from_hparams):
         """Works with batch_size > 1."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
-        x = torch.nn.functional.one_hot(torch.randint(0, 4, (4, 2048)), num_classes=4).float().permute(0, 2, 1)
+        x = (
+            torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (4, 2048)), num_classes=NUM_BASES)
+            .float()
+            .permute(0, 2, 1)
+        )
 
         y = wrapper.predict_on_design(x, reduce="mean")
         assert y.shape == (4, 5313)

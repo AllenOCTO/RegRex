@@ -16,7 +16,7 @@ Use in config
 -------------
 ``train_metrics`` — scalar-returning metrics for trend monitoring during training:
 
-    - ``PearsonCorrPerSequencePerTarget`` (Enformer) — per-target [C], correlates over L (bins)
+    - ``PearsonCorrPerSequencePerTarget`` (Enformer) — per-target (C,), correlates over L (bins)
     - ``PearsonCorrMeanAcrossBatchPerTarget`` (DilatedCNN) — scalar
 
 ``val_metrics`` — full epoch-level metrics:
@@ -28,12 +28,26 @@ Use in config
     - ``PearsonCorrAcrossBatchPerTarget``    (DilatedCNN)
 
 All custom metrics share the same ``update(preds, target, mask=None)`` signature
-with tensors of shape ``[B, L, C]`` (or ``[B, 1, C]`` for scalar-output models),
+with tensors of shape ``(B, L, C)`` (or ``(B, 1, C)`` for scalar-output models),
 making them interchangeable inside a single ``nn.ModuleList``.
 """
 
 import torch
 import torchmetrics
+from torchmetrics.classification import (
+    MulticlassAUROC,
+    MulticlassAveragePrecision,
+    MulticlassF1Score,
+    MulticlassMatthewsCorrCoef,
+    MulticlassRecall,
+    MultilabelAUROC,
+    MultilabelAveragePrecision,
+    MultilabelF1Score,
+)
+
+from regrex.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 
 def pearson_correlation_across_batch(
@@ -47,19 +61,19 @@ def pearson_correlation_across_batch(
     in the batch for each target separately.
 
     Args:
-        pred: Predictions tensor [B, L, C]
-        target: Target tensor [B, L, C]
-        mask: Optional mask [B, L, C]
+        pred: Predictions tensor (B, L, C)
+        target: Target tensor (B, L, C)
+        mask: Optional mask (B, L, C)
 
     Returns:
-        correlations: [C] correlation for each target across the batch
+        correlations: (C,) correlation for each target across the batch
     """
-    # Flatten batch and length dimensions: [B*L, C]
-    pred_flat = pred.reshape(-1, pred.shape[-1])  # [B*L, C]
-    target_flat = target.reshape(-1, target.shape[-1])  # [B*L, C]
+    # Flatten batch and length dimensions: (B*L, C)
+    pred_flat = pred.reshape(-1, pred.shape[-1])  # (B*L, C)
+    target_flat = target.reshape(-1, target.shape[-1])  # (B*L, C)
 
     if mask is not None:
-        mask_flat = mask.reshape(-1, mask.shape[-1]).bool()  # [B*L, C]
+        mask_flat = mask.reshape(-1, mask.shape[-1]).bool()  # (B*L, C)
     else:
         mask_flat = None
 
@@ -99,7 +113,7 @@ def pearson_correlation_across_batch(
         correlations.append(corr)
 
     correlations_tensor = torch.stack(correlations)
-    return torch.nan_to_num(correlations_tensor, nan=0.0)  # [C]
+    return torch.nan_to_num(correlations_tensor, nan=0.0)  # (C,)
 
 
 def pearson_correlation_per_sequence_per_target(
@@ -112,52 +126,52 @@ def pearson_correlation_per_sequence_per_target(
     For scalar outputs (L=1), use pearson_correlation_across_batch instead.
 
     Args:
-        pred: Predictions tensor [B, L, C]
-        target: Target tensor [B, L, C]
-        mask: Optional mask [B, L, C]
+        pred: Predictions tensor (B, L, C)
+        target: Target tensor (B, L, C)
+        mask: Optional mask (B, L, C)
 
     Returns:
-        correlations: [B, C] correlation for each (sequence, target) pair
+        correlations: (B, C) correlation for each (sequence, target) pair
     """
     # Handle masked case
     if mask is not None:
         mask_bool = mask.bool()
         pred_masked = pred * mask
         target_masked = target * mask
-        n_valid = mask_bool.sum(dim=1).clamp(min=1)  # [B, C]
+        n_valid = mask_bool.sum(dim=1).clamp(min=1)  # (B, C)
 
         # Compute means
-        pred_mean = pred_masked.sum(dim=1) / n_valid  # [B, C]
-        target_mean = target_masked.sum(dim=1) / n_valid  # [B, C]
+        pred_mean = pred_masked.sum(dim=1) / n_valid  # (B, C)
+        target_mean = target_masked.sum(dim=1) / n_valid  # (B, C)
 
         # Center the data
-        pred_centered = (pred - pred_mean.unsqueeze(1)) * mask  # [B, L, C]
-        target_centered = (target - target_mean.unsqueeze(1)) * mask  # [B, L, C]
+        pred_centered = (pred - pred_mean.unsqueeze(1)) * mask  # (B, L, C)
+        target_centered = (target - target_mean.unsqueeze(1)) * mask  # (B, L, C)
 
     # Handle unmasked case (faster path)
     else:
-        pred_mean = pred.mean(dim=1, keepdim=True)  # [B, 1, C]
-        target_mean = target.mean(dim=1, keepdim=True)  # [B, 1, C]
+        pred_mean = pred.mean(dim=1, keepdim=True)  # (B, 1, C)
+        target_mean = target.mean(dim=1, keepdim=True)  # (B, 1, C)
 
-        pred_centered = pred - pred_mean  # [B, L, C]
-        target_centered = target - target_mean  # [B, L, C]
+        pred_centered = pred - pred_mean  # (B, L, C)
+        target_centered = target - target_mean  # (B, L, C)
 
     # Compute correlation components
-    covariance = (pred_centered * target_centered).sum(dim=1)  # [B, C]
-    pred_std = (pred_centered**2).sum(dim=1).sqrt()  # [B, C]
-    target_std = (target_centered**2).sum(dim=1).sqrt()  # [B, C]
+    covariance = (pred_centered * target_centered).sum(dim=1)  # (B, C)
+    pred_std = (pred_centered**2).sum(dim=1).sqrt()  # (B, C)
+    target_std = (target_centered**2).sum(dim=1).sqrt()  # (B, C)
 
     # Compute correlation with safe division
     denominator = pred_std * target_std
     correlations = torch.where(denominator > 1e-8, covariance / denominator, torch.zeros_like(covariance))
 
     # Handle NaN values
-    return torch.nan_to_num(correlations, nan=0.0)  # [B, C]
+    return torch.nan_to_num(correlations, nan=0.0)  # (B, C)
 
 
 # ---------------------------------------------------------------------------
 # TorchMetrics wrappers — all share update(preds, target, mask=None) signature
-# with tensors of shape [B, L, C].
+# with tensors of shape (B, L, C).
 # ---------------------------------------------------------------------------
 
 
@@ -189,11 +203,11 @@ class PearsonCorrMeanPerTarget(torchmetrics.Metric):
         """Accumulate one batch.
 
         Args:
-            preds: ``[B, L, C]`` predictions.
-            target: ``[B, L, C]`` targets.
-            mask: Optional ``[B, L, C]`` validity mask.
+            preds: ``(B, L, C)`` predictions.
+            target: ``(B, L, C)`` targets.
+            mask: Optional ``(B, L, C)`` validity mask.
         """
-        corr = pearson_correlation_per_sequence_per_target(preds, target, mask)  # [B, C]
+        corr = pearson_correlation_per_sequence_per_target(preds, target, mask)  # (B, C)
         self.corr_sum += corr.mean()
         self.count += 1
 
@@ -206,8 +220,8 @@ class PearsonCorrPerSequencePerTarget(torchmetrics.Metric):
     """Per-sequence, per-target Pearson correlation accumulated over an epoch.
 
     Correlates over the bin/sequence dimension (L) for each (sequence, target)
-    pair, producing ``[B, C]`` per batch.  Accumulates across batches and
-    returns ``[C]`` mean correlation per target at :meth:`compute` time.
+    pair, producing ``(B, C)`` per batch.  Accumulates across batches and
+    returns ``(C,)`` mean correlation per target at :meth:`compute` time.
 
     Use for multi-bin models (Enformer): measures profile shape agreement.
     """
@@ -227,15 +241,15 @@ class PearsonCorrPerSequencePerTarget(torchmetrics.Metric):
         """Accumulate one batch.
 
         Args:
-            preds: ``[B, L, C]`` predictions.
-            target: ``[B, L, C]`` targets.
-            mask: Optional ``[B, L, C]`` validity mask.
+            preds: ``(B, L, C)`` predictions.
+            target: ``(B, L, C)`` targets.
+            mask: Optional ``(B, L, C)`` validity mask.
         """
-        corr = pearson_correlation_per_sequence_per_target(preds, target, mask)  # [B, C]
+        corr = pearson_correlation_per_sequence_per_target(preds, target, mask)  # (B, C)
         self.corrs.append(corr)
 
     def compute(self) -> torch.Tensor:
-        """Return ``[C]`` mean Pearson r per target."""
+        """Return ``(C,)`` mean Pearson r per target."""
         # After DDP sync dist_reduce_fx="cat" may have already
         # concatenated the list into a single Tensor.
         if isinstance(self.corrs, torch.Tensor):
@@ -246,7 +260,7 @@ class PearsonCorrPerSequencePerTarget(torchmetrics.Metric):
             all_corrs = torch.cat(self.corrs, dim=0)
         if all_corrs.numel() == 0:
             return torch.tensor(0.0, device=self.device)
-        return all_corrs.mean(dim=0)  # [C]
+        return all_corrs.mean(dim=0)  # (C,)
 
 
 # Backwards-compatible alias: this metric was renamed from
@@ -302,14 +316,14 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
         """Accumulate one batch.
 
         Args:
-            preds: ``[B, 1, C]`` or ``[B, C]`` predictions.
-            target: ``[B, 1, C]`` or ``[B, C]`` targets.
+            preds: ``(B, 1, C)`` or ``(B, C)`` predictions.
+            target: ``(B, 1, C)`` or ``(B, C)`` targets.
             mask: Ignored (GAP models have no bin-level padding).
         """
         if preds.dim() == 3:
-            preds = preds.squeeze(1)  # [B, C]
+            preds = preds.squeeze(1)  # (B, C)
         if target.dim() == 3:
-            target = target.squeeze(1)  # [B, C]
+            target = target.squeeze(1)  # (B, C)
         self.preds_list.append(preds)
         self.targets_list.append(target)
 
@@ -328,7 +342,7 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
         return torch.cat(state, dim=0)
 
     def compute(self) -> torch.Tensor:
-        """Return ``[C]`` Pearson r per target across all accumulated sequences."""
+        """Return ``(C,)`` Pearson r per target across all accumulated sequences."""
         all_preds = self._cat_state(self.preds_list)
         all_targets = self._cat_state(self.targets_list)
         if all_preds is None or all_targets is None:
@@ -337,19 +351,19 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
         all_preds = self._maybe_log(all_preds)
         all_targets = self._maybe_log(all_targets)
 
-        pred_mean = all_preds.mean(dim=0, keepdim=True)  # [1, C]
-        target_mean = all_targets.mean(dim=0, keepdim=True)  # [1, C]
+        pred_mean = all_preds.mean(dim=0, keepdim=True)  # (1, C)
+        target_mean = all_targets.mean(dim=0, keepdim=True)  # (1, C)
 
-        pred_c = all_preds - pred_mean  # [N, C]
-        target_c = all_targets - target_mean  # [N, C]
+        pred_c = all_preds - pred_mean  # (N, C)
+        target_c = all_targets - target_mean  # (N, C)
 
-        cov = (pred_c * target_c).sum(dim=0)  # [C]
-        pred_std = (pred_c**2).sum(dim=0).sqrt()  # [C]
-        target_std = (target_c**2).sum(dim=0).sqrt()  # [C]
+        cov = (pred_c * target_c).sum(dim=0)  # (C,)
+        pred_std = (pred_c**2).sum(dim=0).sqrt()  # (C,)
+        target_std = (target_c**2).sum(dim=0).sqrt()  # (C,)
 
         denom = pred_std * target_std
         corr = torch.where(denom > 1e-8, cov / denom, torch.zeros_like(cov))
-        return torch.nan_to_num(corr, nan=0.0)  # [C]
+        return torch.nan_to_num(corr, nan=0.0)  # (C,)
 
 
 class PearsonCorrMeanAcrossBatchPerTarget(PearsonCorrAcrossBatchPerTarget):
@@ -372,7 +386,7 @@ class PearsonCorrMeanAcrossBatchPerTarget(PearsonCorrAcrossBatchPerTarget):
 class MaskedMeanAbsoluteError(torchmetrics.Metric):
     """Mean absolute error on masked, flattened predictions.
 
-    Accepts ``[B, L, C]`` tensors with an optional ``[B, L, C]`` mask.
+    Accepts ``(B, L, C)`` tensors with an optional ``(B, L, C)`` mask.
     Valid elements (mask == 1) are flattened before computing MAE.
     """
 
@@ -393,9 +407,9 @@ class MaskedMeanAbsoluteError(torchmetrics.Metric):
         """Accumulate one batch.
 
         Args:
-            preds: ``[B, L, C]``.
-            target: ``[B, L, C]``.
-            mask: Optional ``[B, L, C]``.
+            preds: ``(B, L, C)``.
+            target: ``(B, L, C)``.
+            mask: Optional ``(B, L, C)``.
         """
         if mask is not None:
             m = mask.bool()
@@ -415,7 +429,7 @@ class MaskedMeanAbsoluteError(torchmetrics.Metric):
 class MaskedMeanSquaredError(torchmetrics.Metric):
     """Mean squared error on masked, flattened predictions.
 
-    Accepts ``[B, L, C]`` tensors with an optional ``[B, L, C]`` mask.
+    Accepts ``(B, L, C)`` tensors with an optional ``(B, L, C)`` mask.
     Valid elements (mask == 1) are flattened before computing MSE.
     """
 
@@ -436,9 +450,9 @@ class MaskedMeanSquaredError(torchmetrics.Metric):
         """Accumulate one batch.
 
         Args:
-            preds: ``[B, L, C]``.
-            target: ``[B, L, C]``.
-            mask: Optional ``[B, L, C]``.
+            preds: ``(B, L, C)``.
+            target: ``(B, L, C)``.
+            mask: Optional ``(B, L, C)``.
         """
         if mask is not None:
             m = mask.bool()
@@ -458,8 +472,8 @@ class MaskedMeanSquaredError(torchmetrics.Metric):
 class MaskedCosineSimilarity(torchmetrics.Metric):
     """Mean cosine similarity between predicted and target profiles.
 
-    Valid bins (any channel unmasked) are selected from ``[B, L, C]``,
-    giving shape ``[N_bins, C]``.  Cosine similarity is computed between
+    Valid bins (any channel unmasked) are selected from ``(B, L, C)``,
+    giving shape ``(N_bins, C)``.  Cosine similarity is computed between
     each predicted and target bin vector across the C-dimensional track space.
     """
 
@@ -480,21 +494,21 @@ class MaskedCosineSimilarity(torchmetrics.Metric):
         """Accumulate one batch.
 
         Args:
-            preds: ``[B, L, C]``.
-            target: ``[B, L, C]``.
-            mask: Optional ``[B, L, C]``.
+            preds: ``(B, L, C)``.
+            target: ``(B, L, C)``.
+            mask: Optional ``(B, L, C)``.
         """
         if mask is not None:
             # Select bins where at least one channel is valid
-            valid = mask.any(dim=-1)  # [B, L]
-            preds = preds[valid]  # [N_bins, C]
-            target = target[valid]  # [N_bins, C]
+            valid = mask.any(dim=-1)  # (B, L)
+            preds = preds[valid]  # (N_bins, C)
+            target = target[valid]  # (N_bins, C)
         else:
             B, L, C = preds.shape
             preds = preds.reshape(B * L, C)
             target = target.reshape(B * L, C)
 
-        dot = (preds * target).sum(dim=-1)  # [N_bins]
+        dot = (preds * target).sum(dim=-1)  # (N_bins,)
         pred_norm = preds.norm(dim=-1).clamp(min=1e-8)
         target_norm = target.norm(dim=-1).clamp(min=1e-8)
         cos = dot / (pred_norm * target_norm)
@@ -539,14 +553,14 @@ class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
         """Accumulate one batch.
 
         Args:
-            preds: ``[B, 1, C]`` or ``[B, C]`` predictions.
-            target: ``[B, 1, C]`` or ``[B, C]`` targets.
+            preds: ``(B, 1, C)`` or ``(B, C)`` predictions.
+            target: ``(B, 1, C)`` or ``(B, C)`` targets.
             mask: Ignored (GAP models have no bin-level padding).
         """
         if preds.dim() == 3:
-            preds = preds.squeeze(1)  # [B, C]
+            preds = preds.squeeze(1)  # (B, C)
         if target.dim() == 3:
-            target = target.squeeze(1)  # [B, C]
+            target = target.squeeze(1)  # (B, C)
         self.preds_list.append(preds)
         self.targets_list.append(target)
 
@@ -560,26 +574,26 @@ class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
         return torch.cat(state, dim=0)
 
     def compute(self) -> torch.Tensor:
-        """Return ``[C]`` CCC per target across all accumulated sequences."""
+        """Return ``(C,)`` CCC per target across all accumulated sequences."""
         all_preds = self._cat_state(self.preds_list)
         all_targets = self._cat_state(self.targets_list)
         if all_preds is None or all_targets is None:
             return torch.tensor(0.0, device=self.device)
 
-        pred_mean = all_preds.mean(dim=0)  # [C]
-        target_mean = all_targets.mean(dim=0)  # [C]
+        pred_mean = all_preds.mean(dim=0)  # (C,)
+        target_mean = all_targets.mean(dim=0)  # (C,)
 
-        pred_c = all_preds - pred_mean  # [N, C]
-        target_c = all_targets - target_mean  # [N, C]
+        pred_c = all_preds - pred_mean  # (N, C)
+        target_c = all_targets - target_mean  # (N, C)
 
-        cov = (pred_c * target_c).mean(dim=0)  # [C]
-        pred_var = (pred_c**2).mean(dim=0)  # [C]
-        target_var = (target_c**2).mean(dim=0)  # [C]
-        mean_diff_sq = (pred_mean - target_mean) ** 2  # [C]
+        cov = (pred_c * target_c).mean(dim=0)  # (C,)
+        pred_var = (pred_c**2).mean(dim=0)  # (C,)
+        target_var = (target_c**2).mean(dim=0)  # (C,)
+        mean_diff_sq = (pred_mean - target_mean) ** 2  # (C,)
 
         denom = pred_var + target_var + mean_diff_sq
         ccc = torch.where(denom > 1e-8, 2 * cov / denom, torch.zeros_like(cov))
-        return torch.nan_to_num(ccc, nan=0.0)  # [C]
+        return torch.nan_to_num(ccc, nan=0.0)  # (C,)
 
 
 class ZeroPenaltyMetric(torchmetrics.Metric):
@@ -616,18 +630,270 @@ class ZeroPenaltyMetric(torchmetrics.Metric):
         """Accumulate one batch.
 
         Args:
-            preds: ``[B, 1, C]`` or ``[B, C]`` predictions.
-            target: ``[B, 1, C]`` or ``[B, C]`` targets.
+            preds: ``(B, 1, C)`` or ``(B, C)`` predictions.
+            target: ``(B, 1, C)`` or ``(B, C)`` targets.
             mask: Ignored.
         """
         if preds.dim() == 3:
-            preds = preds.squeeze(1)  # [B, C]
+            preds = preds.squeeze(1)  # (B, C)
         if target.dim() == 3:
-            target = target.squeeze(1)  # [B, C]
-        silent = target < self.zero_threshold  # [B, C] bool
+            target = target.squeeze(1)  # (B, C)
+        silent = target < self.zero_threshold  # (B, C) bool
         self.sum_pred += preds[silent].sum()
         self.count += silent.sum()
 
     def compute(self) -> torch.Tensor:
         """Return scalar mean prediction for silent target positions."""
         return self.sum_pred / self.count.clamp(min=1)
+
+
+# ---------------------------------------------------------------------------
+# Classification metrics — thin wrappers over torchmetrics.classification that
+# fit the update(preds, target, mask=None) contract used by the regression
+# metrics above, so both families are interchangeable inside a single
+# nn.ModuleList and reusable via the evaluation metrics registry.
+# ---------------------------------------------------------------------------
+
+
+class _ClassificationMetric(torchmetrics.Metric):
+    """Base for torchmetrics.classification wrappers under the project metric contract.
+
+    Shapes (C = number of classes/labels):
+        preds: logits ``(B, 1, C)`` or ``(B, C)`` (the leading bin dim is squeezed).
+        target: one-hot (multiclass) / multi-hot (multilabel) ``(B, 1, C)`` or ``(B, C)``.
+        mask: ignored — classification models are scalar/GAP with no bin-level padding.
+
+    Activation (softmax/sigmoid) and one-hot to index conversion happen here so subclasses
+    only pick the backing torchmetrics class. The inner metric is always built with
+    ``average=None`` so this wrapper can decide per-class validity itself:
+
+    A class is *valid* iff it has both positives and negatives in the accumulated targets
+    (``0 < support < total``); AUROC / average-precision are undefined otherwise. Invalid
+    classes are set to NaN and macro reduction is ``nanmean`` over the valid classes only,
+    mirroring ``_safe_auroc`` in ``validated_enhancers``. torchmetrics' own
+    ``average="macro"`` is deliberately not used: it scores an absent class 0 and drags the
+    mean down (and is inconsistent across metrics — AUROC returns 0, average-precision NaN).
+
+    Pass ``num_classes`` for DDP training (states are allocated eagerly). Omit it for
+    single-process evaluation, where C is inferred from the first batch.
+    """
+
+    higher_is_better: bool = True
+    full_state_update: bool = True
+    task: str  # "multiclass" | "multilabel"; set by subclass
+    log_key: str  # set by subclass
+
+    support: torch.Tensor
+    total: torch.Tensor
+
+    def __init__(self, num_classes: int | None = None, average: str | None = "macro") -> None:
+        """Initialize the metric.
+
+        Args:
+            num_classes: Number of classes/labels. If given, states are allocated now
+                (required for DDP). If ``None``, inferred from ``C`` on first ``update``.
+            average: ``"macro"`` (scalar nanmean over valid classes) or ``None`` (per-class
+                ``(C,)`` vector). ``None`` sets ``is_per_target=True``.
+        """
+        super().__init__()
+        if average not in ("macro", None):
+            msg = f"average must be 'macro' or None, got {average!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+        self.average = average
+        self.is_per_target = average is None
+        self._num_classes: int | None = None
+        self._inner: torchmetrics.Metric | None = None
+        if num_classes is not None:
+            self._build(int(num_classes))
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        """Build the backing torchmetrics metric with ``average=None`` (subclass hook)."""
+        raise NotImplementedError
+
+    def _build(self, num_classes: int, device: torch.device | None = None) -> None:
+        # When built lazily inside update() (num_classes inferred), Lightning has
+        # already moved the metric to its device, so add_state defaults created on
+        # CPU would mismatch. Allocate them on the batch device to stay consistent.
+        self._num_classes = num_classes
+        self._inner = self._make_inner(num_classes)
+        if device is not None:
+            self._inner = self._inner.to(device)
+        # Integer counters: exact over long runs (float32 loses precision past ~1.6e7).
+        self.add_state(
+            "support", default=torch.zeros(num_classes, dtype=torch.long, device=device), dist_reduce_fx="sum"
+        )
+        self.add_state("total", default=torch.tensor(0, dtype=torch.long, device=device), dist_reduce_fx="sum")
+
+    @staticmethod
+    def _squeeze(x: torch.Tensor) -> torch.Tensor:
+        """Squeeze the singleton bin dim: ``(B, 1, C)`` to ``(B, C)``.
+
+        Classification wrappers operate on scalar / bin-collapsed outputs (``L == 1``);
+        an unexpected rank or ``L != 1`` is a hard error, not a silent passthrough that
+        would surface later as an obscure torchmetrics shape error.
+        """
+        if x.dim() == 2:
+            return x
+        if x.dim() == 3:
+            if x.shape[1] != 1:
+                msg = f"Classification metrics expect a single bin (L=1); got L={x.shape[1]} in shape {tuple(x.shape)}"
+                logger.error(msg)
+                raise ValueError(msg)
+            return x.squeeze(1)
+        msg = f"Expected preds/target of rank 2 (B, C) or 3 (B, 1, C); got shape {tuple(x.shape)}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    def _probs(self, logits: torch.Tensor) -> torch.Tensor:
+        """Convert logits to probabilities (softmax for multiclass, sigmoid for multilabel)."""
+        return torch.softmax(logits, dim=-1) if self.task == "multiclass" else torch.sigmoid(logits)
+
+    def _labels(self, target: torch.Tensor) -> torch.Tensor:
+        """Convert one-hot/multi-hot ``(B, C)`` targets to torchmetrics' expected label form."""
+        return target.argmax(dim=-1) if self.task == "multiclass" else (target > 0.5).long()
+
+    def _accumulate_support(self, labels: torch.Tensor, num_classes: int) -> None:
+        if self.task == "multiclass":
+            self.support += torch.bincount(labels, minlength=num_classes).to(self.support)
+        else:
+            self.support += (labels > 0).sum(dim=0).to(self.support)
+
+    def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Accumulate one batch.
+
+        Args:
+            preds: ``(B, 1, C)`` or ``(B, C)`` logits.
+            target: ``(B, 1, C)`` or ``(B, C)`` one-hot / multi-hot targets.
+            mask: Ignored.
+        """
+        preds = self._squeeze(preds).float()
+        target = self._squeeze(target)
+        num_classes = preds.shape[-1]
+        if self._inner is None:
+            self._build(num_classes, device=preds.device)
+        elif num_classes != self._num_classes:
+            msg = f"Expected {self._num_classes} classes, got {num_classes}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        probs = self._probs(preds)
+        labels = self._labels(target)
+        self._inner.update(probs, labels)
+        self._accumulate_support(labels, num_classes)
+        self.total += preds.shape[0]
+
+    def _valid_mask(self) -> torch.Tensor:
+        """Per-class validity: has both positives and negatives in the accumulated targets."""
+        return (self.support > 0) & (self.support < self.total)
+
+    def _reduce(self, per_class: torch.Tensor) -> torch.Tensor:
+        """Mask invalid classes to NaN, then return the per-class vector or macro nanmean."""
+        nan = torch.tensor(float("nan"), device=per_class.device)
+        per_class = torch.where(self._valid_mask(), per_class.to(torch.float32), nan)
+        if self.average is None:
+            return per_class
+        valid = per_class[~torch.isnan(per_class)]
+        return valid.mean() if valid.numel() > 0 else nan
+
+    def compute(self) -> torch.Tensor:
+        """Return the macro scalar (or ``(C,)`` per-class) metric, NaN where undefined."""
+        if self._inner is None or float(self.total) == 0:
+            return torch.tensor(float("nan"), device=self.device)
+        return self._reduce(self._inner.compute())
+
+    def reset(self) -> None:
+        """Reset wrapper state and the nested torchmetrics metric."""
+        super().reset()
+        if self._inner is not None:
+            self._inner.reset()
+
+
+class MulticlassAUROCMetric(_ClassificationMetric):
+    """Macro AUROC for softmax multiclass heads (NaN over classes lacking both signs)."""
+
+    task = "multiclass"
+    log_key = "auroc"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MulticlassAUROC(num_classes=num_classes, average=None)
+
+
+class MulticlassAveragePrecisionMetric(_ClassificationMetric):
+    """Macro average precision (AUPRC) for softmax multiclass heads."""
+
+    task = "multiclass"
+    log_key = "auprc"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MulticlassAveragePrecision(num_classes=num_classes, average=None)
+
+
+class MulticlassF1Metric(_ClassificationMetric):
+    """Macro F1 for softmax multiclass heads."""
+
+    task = "multiclass"
+    log_key = "f1"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MulticlassF1Score(num_classes=num_classes, average=None)
+
+
+class MulticlassBalancedAccuracyMetric(_ClassificationMetric):
+    """Balanced accuracy (macro recall over present classes) for multiclass heads."""
+
+    task = "multiclass"
+    log_key = "balanced_acc"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MulticlassRecall(num_classes=num_classes, average=None)
+
+
+class MulticlassMCCMetric(_ClassificationMetric):
+    """Matthews correlation coefficient for multiclass heads (single scalar).
+
+    MCC is not a per-class average, so it bypasses the base per-class reduction and
+    returns the backing scalar directly — NaN when fewer than two classes are present.
+    """
+
+    task = "multiclass"
+    log_key = "mcc"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MulticlassMatthewsCorrCoef(num_classes=num_classes)
+
+    def compute(self) -> torch.Tensor:
+        """Return scalar MCC, NaN when fewer than two classes are present."""
+        if self._inner is None or float(self.total) == 0 or int((self.support > 0).sum()) < 2:
+            return torch.tensor(float("nan"), device=self.device)
+        return self._inner.compute().to(torch.float32)
+
+
+class MultilabelAUROCMetric(_ClassificationMetric):
+    """Macro AUROC for sigmoid multilabel heads (multi-hot targets)."""
+
+    task = "multilabel"
+    log_key = "auroc"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MultilabelAUROC(num_labels=num_classes, average=None)
+
+
+class MultilabelAveragePrecisionMetric(_ClassificationMetric):
+    """Macro average precision (AUPRC) for sigmoid multilabel heads."""
+
+    task = "multilabel"
+    log_key = "auprc"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MultilabelAveragePrecision(num_labels=num_classes, average=None)
+
+
+class MultilabelF1Metric(_ClassificationMetric):
+    """Macro F1 for sigmoid multilabel heads."""
+
+    task = "multilabel"
+    log_key = "f1"
+
+    def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
+        return MultilabelF1Score(num_labels=num_classes, average=None)

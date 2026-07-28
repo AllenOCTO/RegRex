@@ -1,0 +1,20 @@
+# lentiMPRA sequence-to-activity regression from the prepared CSV.
+# Build the table with scripts/mpra/prepare_lentimpra.py (281 bp construct = CRE + minimal
+# promoter + barcode, plus a `split` column mapped from the cross-validation folds:
+# fold 10 -> test, fold 1 -> val, else train). Sequences are center cropped/padded to
+# input_length with N (neutral) padding; targets are continuous (1, T).
+_target_: regrex.data.sequence_regression.SequenceRegressionDataModule
+mode: single-species
+species: Homo_sapiens      # inert here; read by train.py (cfg.data.species)
+table_path: ???            # e.g. data/lentimpra/HepG2_train.csv
+sequence_column: seq
+target_columns: [mean_value]
+input_length: 281          # CRE (230) + minimal promoter (36) + barcode (15)
+splitter:
+  _target_: regrex.data.splitters.ColumnSplitter
+  split_column: split      # column with "train" / "val" / "test" values from prepare_lentimpra.py
+batch_size: 128
+num_workers: 8
+pin_memory: true
+drop_last: true
+seed: ${seed}

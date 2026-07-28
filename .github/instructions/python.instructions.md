@@ -62,16 +62,16 @@ from regrex.utils.sequence_encoding import (
 class TestMyFunction:
     @pytest.fixture()
     def sample_input(self) -> torch.Tensor:
-        return torch.randint(0, 4, (2, 128))
+        return torch.randint(0, NUM_BASES, (2, 128))
 
     def test_output_shape(self, sample_input: torch.Tensor) -> None:
         result = my_function(sample_input)
-        assert result.shape == (2, 128, 4)
+        assert result.shape == (2, 128, NUM_BASES)
 
     def test_padding_produces_uniform(self) -> None:
         x = torch.full((1, 10), PADDING_INDEX)
         result = indices_to_onehot(x)
-        torch.testing.assert_close(result, torch.full((1, 10, 4), 0.25))
+        torch.testing.assert_close(result, torch.full((1, 10, NUM_BASES), 0.25))
 ```
 
 - **Keep tests short.** Test behavior, not implementation. No unnecessary setup or assertions.
@@ -131,6 +131,6 @@ assert output.shape == (batch_size, 896, 5313)
 All models must implement:
 
 - `forward(x: torch.Tensor) -> torch.Tensor` — integer `(B, L)` input
-- `forward_onehot(x: torch.Tensor) -> torch.Tensor` — one-hot `(B, L, 4)` input, must preserve gradients
+- `forward_onehot(x: torch.Tensor) -> torch.Tensor` — one-hot `(B, L, NUM_BASES)` input, must preserve gradients
 - Properties: `target_names`, `input_length`, `bin_size`, `output_bins`
 - Output: always `(B, output_bins, num_tracks)`

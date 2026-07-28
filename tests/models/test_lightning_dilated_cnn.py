@@ -8,6 +8,7 @@ from omegaconf import DictConfig, ListConfig
 from torch import Tensor
 
 from regrex.models.lightning_module import BaseLightningModule
+from regrex.utils.sequence_encoding import NUM_BASES
 
 # ---------------------------------------------------------------------------
 # Mock model – replaces DilatedCNN during tests to avoid slow computation
@@ -142,7 +143,7 @@ def multi_species_config():
 @pytest.fixture
 def sample_single_batch():
     return {
-        "seq": torch.randint(0, 4, (4, 1024)),
+        "seq": torch.randint(0, NUM_BASES, (4, 1024)),
         "target": torch.randn(4, 1, 10),
         "mask": torch.ones(4, 1, 10, dtype=torch.bool),
     }
@@ -152,12 +153,12 @@ def sample_single_batch():
 def sample_multi_batch():
     return {
         "human": {
-            "seq": torch.randint(0, 4, (4, 1024)),
+            "seq": torch.randint(0, NUM_BASES, (4, 1024)),
             "target": torch.randn(4, 1, 10),
             "mask": torch.ones(4, 1, 10, dtype=torch.bool),
         },
         "mouse": {
-            "seq": torch.randint(0, 4, (4, 1024)),
+            "seq": torch.randint(0, NUM_BASES, (4, 1024)),
             "target": torch.randn(4, 1, 8),
             "mask": torch.ones(4, 1, 8, dtype=torch.bool),
         },
@@ -201,14 +202,14 @@ class TestInitialization:
 class TestForward:
     def test_single_species_forward(self, single_species_config):
         module = BaseLightningModule(**single_species_config)
-        seq = torch.randint(0, 4, (4, 1024))
+        seq = torch.randint(0, NUM_BASES, (4, 1024))
         output = module(seq)
         assert isinstance(output, Tensor)
         assert output.shape == (4, 1, 10)
 
     def test_multi_species_forward(self, multi_species_config):
         module = BaseLightningModule(**multi_species_config)
-        seq = torch.randint(0, 4, (4, 1024))
+        seq = torch.randint(0, NUM_BASES, (4, 1024))
         output = module(seq)
         assert isinstance(output, dict)
         assert "human" in output
@@ -307,7 +308,7 @@ class TestEdgeCases:
     def test_partial_masking(self, single_species_config):
         module = BaseLightningModule(**single_species_config)
         batch = {
-            "seq": torch.randint(0, 4, (4, 1024)),
+            "seq": torch.randint(0, NUM_BASES, (4, 1024)),
             "target": torch.randn(4, 1, 10),
             "mask": torch.rand(4, 1, 10) > 0.5,
         }

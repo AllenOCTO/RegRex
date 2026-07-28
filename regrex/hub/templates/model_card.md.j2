@@ -1,5 +1,14 @@
 ---
 library_name: regrex
+{% if license %}
+license: {{ license }}
+{% endif %}
+{% if license_name %}
+license_name: {{ license_name }}
+{% endif %}
+{% if license_link %}
+license_link: {{ license_link }}
+{% endif %}
 tags:
 {% for tag in all_tags %}
 - {{ tag }}

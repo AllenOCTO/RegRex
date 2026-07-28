@@ -1,0 +1,245 @@
+"""
+Composable sequence/target augmentations for zarr-backed datasets.
+
+Configured as an ordered YAML list where each entry is either a bare augmentation
+name or a single-key mapping of name to its params, e.g.::
+
+    augmentations:
+      - reverse_complement
+      - stochastic_shift:
+          max_shift: 4
+          p_no_shift: 0.25
+
+Not zarr-specific: any dataset that hands a ``{"seq": ..., "target": ...}`` sample
+through `build_augmentations`'s output can reuse this.
+"""
+
+from abc import ABC, abstractmethod
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any, cast
+
+import torch
+from omegaconf import OmegaConf
+
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import reverse_complement
+
+if TYPE_CHECKING:
+    from regrex.data.zarr_dataset import SingleSpecieDataset
+
+logger = setup_logger(__name__)
+
+# Registry + decorator defined first — @register_augmentation must exist before the
+# classes below use it, or Python raises NameError at import time.
+AUGMENTATION_REGISTRY: dict[str, type["Augmentation"]] = {}
+
+
+def register_augmentation(cls: type["Augmentation"]) -> type["Augmentation"]:
+    """Register an `Augmentation` subclass under its `name` so the factory finds it by YAML key."""
+    AUGMENTATION_REGISTRY[cls.name] = cls
+    return cls
+
+
+class Augmentation(ABC):
+    """Base class for a single augmentation step.
+
+    Bundles its own params (`__init__`), a dataset-feasibility check (`validate`),
+    and how to apply it to a sample (`__call__`).
+    """
+
+    name: str  # registry key; must match the YAML entry
+
+    def validate(self, dataset: "SingleSpecieDataset") -> None:  # noqa: B027
+        """Check this augmentation is possible on `dataset`; warn or raise. Default: no-op."""
+
+    @abstractmethod
+    def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
+        """Apply this augmentation to a sample dict (``{"seq", "target", ...}``) and return it."""
+
+
+class Cropper(Augmentation):
+    """Selects the model-input window from the stored (possibly `shift_pad`-widened) sequence.
+
+    Exactly one cropper runs first in every pipeline (`build_augmentations` enforces
+    this and the dataset injects a `CenterCrop` by default), so later augmentations —
+    reverse-complement, and future base-masking or mutation — always operate on the
+    final input-length window and never touch flanking bases that get cropped away.
+    """
+
+    def __init__(self) -> None:
+        self.shift_pad = 0
+        self.input_length: int | None = None
+
+    def validate(self, dataset: "SingleSpecieDataset") -> None:
+        self.shift_pad = dataset.shift_pad
+        self.input_length = dataset.input_length
+
+    def _crop(self, seq: torch.Tensor, offset: int = 0) -> torch.Tensor:
+        """Crop the length-``input_length`` window at ``shift_pad + offset`` along dim 0.
+
+        Works for both integer-encoded ``(L_wide,)`` and one-hot ``(L_wide, 4)`` seqs
+        (dim 0 is the sequence axis in either layout).
+        """
+        if self.input_length is None:
+            msg = "Cropper.validate must be called before cropping"
+            logger.error(msg)
+            raise RuntimeError(msg)
+        start = self.shift_pad + offset
+        return seq[start : start + self.input_length]
+
+
+@register_augmentation
+class CenterCrop(Cropper):
+    """Deterministically crop the central input-length window (offset 0); the default cropper."""
+
+    name = "center_crop"
+
+    def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
+        sample["seq"] = self._crop(sample["seq"])
+        return sample
+
+
+@register_augmentation
+class ReverseComplement(Augmentation):
+    """Randomly reverse-complement the sequence and flip the target's bin axis to match."""
+
+    name = "reverse_complement"
+
+    def __init__(self, p: float = 0.5):
+        if not (0.0 <= p <= 1.0):
+            msg = f"ReverseComplement p={p} must be in [0, 1]"
+            logger.error(msg)
+            raise ValueError(msg)
+        self.p = p
+
+    def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
+        if torch.rand(1).item() < self.p:
+            sample["seq"] = reverse_complement(sample["seq"])
+            sample["target"] = sample["target"].flip(0)
+            sample["reverse_complemented"] = True
+        return sample
+
+
+@register_augmentation
+class StochasticShift(Cropper):
+    """Crop the stored (`shift_pad`-widened) window at a randomly sampled offset, favoring center.
+
+    `validate` reads `shift_pad`/`input_length` off the dataset: it disables shifting
+    (with a warning) when the zarr store has no flank (`shift_pad=0`), or raises if
+    `max_shift` exceeds the stored flank.
+    """
+
+    name = "stochastic_shift"
+
+    def __init__(self, max_shift: int = 3, p_no_shift: float = 0.25):
+        super().__init__()
+        self.max_shift = max_shift
+        self.p_no_shift = p_no_shift
+
+    def validate(self, dataset: "SingleSpecieDataset") -> None:
+        species = getattr(dataset, "species", "?")
+        if self.max_shift < 0:
+            msg = f"[{species}] max_shift={self.max_shift} must be >= 0"
+            logger.error(msg)
+            raise ValueError(msg)
+        if not (0.0 <= self.p_no_shift <= 1.0):
+            msg = f"[{species}] p_no_shift={self.p_no_shift} must be in [0, 1]"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        if self.max_shift > dataset.shift_pad:
+            if dataset.shift_pad == 0:
+                logger.warning(
+                    f"[{species}] Requested max_shift={self.max_shift} but stored shift_pad=0; "
+                    "disabling shift augmentation (max_shift=0). Rebuild the zarr dataset with shift_pad>0 "
+                    "to enable stochastic shifting."
+                )
+                self.max_shift = 0
+            else:
+                msg = (
+                    f"[{species}] max_shift={self.max_shift} exceeds stored shift_pad={dataset.shift_pad}; "
+                    "rebuild the zarr dataset with a larger shift_pad to use this max_shift"
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+
+        super().validate(dataset)
+
+    def _sample_shift(self) -> int:
+        """Draw a crop shift favoring 0; nonzero offsets are otherwise uniform."""
+        if self.max_shift == 0 or torch.rand(1).item() < self.p_no_shift:
+            return 0
+        offset = int(torch.randint(1, self.max_shift + 1, (1,)).item())
+        return offset if torch.rand(1).item() < 0.5 else -offset
+
+    def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
+        shift = self._sample_shift()
+        sample["seq"] = self._crop(sample["seq"], shift)
+        sample["shift"] = shift
+        return sample
+
+
+def build_augmentations(spec: Sequence[str | Mapping | Augmentation] | None) -> list[Augmentation]:
+    """Turn a YAML-friendly augmentation spec into `Augmentation` instances.
+
+    Args:
+        spec: Ordered list of entries. Each entry is a bare name (e.g.
+            ``"reverse_complement"``), a single-key mapping of name to its params
+            (e.g. ``{"stochastic_shift": {"max_shift": 4}}``), or an already-built
+            `Augmentation` instance (passed through unchanged). Hydra/OmegaConf
+            `ListConfig`/`DictConfig` entries are normalized to plain Python.
+            ``None`` returns an empty list.
+
+    Returns:
+        Freshly constructed `Augmentation` instances. At most one `Cropper` is
+        allowed; when present it is moved to the front, since cropping selects the
+        model-input window and must precede every other augmentation. Order among
+        the non-cropper augmentations is preserved from the spec.
+
+    Raises:
+        ValueError: On an unknown augmentation name, a multi-key mapping entry, or
+            more than one cropper in the spec.
+    """
+    if spec is None:
+        return []
+    entries = cast("Sequence[Any]", OmegaConf.to_container(spec, resolve=True) if OmegaConf.is_config(spec) else spec)
+
+    augmentations: list[Augmentation] = []
+    for entry in entries:
+        if isinstance(entry, Augmentation):
+            augmentations.append(entry)
+            continue
+
+        params: dict[str, Any]
+        if isinstance(entry, str):
+            name, params = entry, {}
+        else:
+            entry_dict = dict(entry)
+            if len(entry_dict) != 1:
+                msg = f"Augmentation mapping entries must have exactly one key, got: {entry_dict}"
+                logger.error(msg)
+                raise ValueError(msg)
+            ((name, raw_params),) = entry_dict.items()
+            params = dict(raw_params) if raw_params else {}
+
+        if name not in AUGMENTATION_REGISTRY:
+            valid = sorted(AUGMENTATION_REGISTRY)
+            msg = f"Unknown augmentation {name!r}; valid options: {valid}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        augmentations.append(AUGMENTATION_REGISTRY[name](**params))
+
+    croppers = [aug for aug in augmentations if isinstance(aug, Cropper)]
+    if len(croppers) > 1:
+        names = [c.name for c in croppers]
+        msg = f"At most one cropper allowed in an augmentation pipeline, got {names}"
+        logger.error(msg)
+        raise ValueError(msg)
+    if croppers:
+        # Cropping selects the model-input window; it must run before every other
+        # augmentation so they never touch bases that get cropped away.
+        cropper = croppers[0]
+        augmentations = [cropper, *[aug for aug in augmentations if aug is not cropper]]
+
+    return augmentations

@@ -24,6 +24,7 @@ from regrex.generating.generator import (
     compute_sequence_stats,
     ledidi_with_callback,
 )
+from regrex.models.base import BaseModel
 from regrex.utils.sequence_encoding import one_hot_to_seq_torch
 
 
@@ -1659,6 +1660,55 @@ class TestLedidiWithCallbackFunction:
         with pytest.raises(ValueError, match="n_samples"):
             ledidi_with_callback(Mock(), torch.zeros(1, 4, 10), torch.tensor([[1.0]]), n_samples=-5)
 
+    @patch("regrex.generating.generator.LedidiWithCallback")
+    def test_n_repeats_greater_than_one_returns_3d(self, MockLedidi):
+        """Regression: n_repeats > 1 must not produce a 4D output tensor.
+
+        Previously, the repeat dimension was not flattened, so the returned
+        tensor had shape (n_repeats, n_samples, 4, L) instead of
+        (n_repeats * n_samples, 4, L), crashing DesignOracle.forward().
+        """
+        L = 10
+        n_repeats = 3
+        per_run_shape = (1, 4, L)  # batch_size=1 per fit_transform call
+
+        mock_designer = Mock()
+        mock_designer.fit_transform.return_value = torch.ones(per_run_shape)
+        mock_designer.to.return_value = mock_designer  # .to(device) must return self
+        MockLedidi.return_value = mock_designer
+
+        X = torch.zeros(1, 4, L)
+        y_bar = torch.tensor([[1.0]])
+        result = ledidi_with_callback(Mock(), X, y_bar, n_repeats=n_repeats, device="cpu")
+
+        assert result.dim() == 3, f"Expected 3D tensor, got {result.dim()}D with shape {result.shape}"
+        assert result.shape == (n_repeats * per_run_shape[0], 4, L)
+
+    @patch("regrex.generating.generator.LedidiWithCallback")
+    def test_ny_greater_than_one_with_n_repeats_greater_than_one(self, MockLedidi):
+        """ny > 1 combined with n_repeats > 1 returns a 4D tensor (ny, n_repeats, 4, L).
+
+        When multiple y_bar targets are provided AND n_repeats > 1, the ny dimension
+        is NOT squeezed (because len(y_bar) > 1) and the repeat dimension IS flattened,
+        yielding shape (ny, n_repeats * per_run_batch_size, 4, L).
+        """
+        L = 10
+        ny = 2
+        n_repeats = 3
+        per_run_shape = (1, 4, L)  # batch_size=1 per fit_transform call
+
+        mock_designer = Mock()
+        mock_designer.fit_transform.return_value = torch.ones(per_run_shape)
+        mock_designer.to.return_value = mock_designer
+        MockLedidi.return_value = mock_designer
+
+        X = torch.zeros(1, 4, L)
+        y_bar = [torch.tensor([[1.0]]), torch.tensor([[2.0]])]
+        result = ledidi_with_callback(Mock(), X, y_bar, n_repeats=n_repeats, device="cpu")
+
+        assert result.dim() == 4, f"Expected 4D tensor, got {result.dim()}D with shape {result.shape}"
+        assert result.shape == (ny, n_repeats * per_run_shape[0], 4, L)
+
 
 class TestSaveSequences:
     """Test _save_sequences output file contents."""
@@ -2349,3 +2399,153 @@ class TestResolveInputMask:
         )
         with pytest.raises(ValueError, match="out-of-range indices"):
             gen.generate()
+
+
+class TestBatchedInference:
+    """Test that X_bar inference is chunked into ceil(N / batch_size) oracle calls."""
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_oracle_called_ceil_n_over_batch_size(self, mock_ledidi_with_callback):
+        """oracle is called ceil(N / batch_size) times for X_bar when N > batch_size."""
+        n_seqs = 5
+        batch_size = 2
+        model = MockEnformer(track_value=1.0)
+        provider = RandomSequenceProvider(length=256, random_state=42)
+
+        X_optimized = torch.randn(n_seqs, 4, 256)
+        X_optimized = torch.softmax(X_optimized, dim=1)
+        history = {"input_loss": [1.0], "output_loss": [0.5], "total_loss": [1.5]}
+        mock_ledidi_with_callback.return_value = [X_optimized, history]
+
+        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs=target_config,
+            ledidi_params={"batch_size": batch_size},
+        )
+
+        original_forward = MultiModelDesignOracle.forward
+        chunk_sizes = []
+
+        def spy_forward(self_inner, x):
+            chunk_sizes.append(x.shape[0])
+            return original_forward(self_inner, x)
+
+        with patch.object(MultiModelDesignOracle, "forward", spy_forward):
+            generator.generate()
+
+        # First call is oracle(X) for y_orig (1 sequence).
+        # Remaining calls are the ceil(n_seqs / batch_size) chunks for X_bar.
+        expected_chunks = (n_seqs + batch_size - 1) // batch_size
+        assert len(chunk_sizes) == 1 + expected_chunks
+        assert chunk_sizes[0] == 1  # y_orig: single input sequence
+        for size in chunk_sizes[1:]:
+            assert size <= batch_size
+
+
+class TestDesignOracleFill:
+    """DesignOracle forwards a fill config; _coerce_fill_config normalises inputs."""
+
+    class _RecordingModel:
+        def __init__(self):
+            self.received_fill = "unset"
+
+        def predict_on_design(self, x, reduce="mean", target_tracks=None, species=None, fill=None):
+            self.received_fill = fill
+            return torch.zeros(x.shape[0], 1)
+
+        def eval(self):
+            return self
+
+        def parameters(self):
+            return []
+
+    class _ContextRecordingModel(BaseModel):
+        def __init__(self):
+            super().__init__()
+            self.inputs = []
+            self._dummy = nn.Parameter(torch.zeros(()))
+
+        def forward(self, x):
+            raise NotImplementedError
+
+        def forward_onehot(self, x, species=None):
+            self.inputs.append(x.detach().clone())
+            return x.sum(dim=(1, 2)).view(-1, 1, 1)
+
+        @property
+        def target_names(self):
+            return ["track"]
+
+        @property
+        def input_length(self):
+            return 16
+
+        @property
+        def bin_size(self):
+            return 16
+
+        @property
+        def output_bins(self):
+            return 1
+
+    def test_forward_passes_fill(self):
+        from regrex.generating.generator import DesignOracle
+        from regrex.utils.fill_strategies import FillConfig
+
+        model = self._RecordingModel()
+        cfg = FillConfig(strategy="dinucleotide_shuffle", seed=1)
+        oracle = DesignOracle(model=model, target_tracks=[0], fill=cfg)
+        oracle(torch.zeros(1, 4, 128))
+        assert model.received_fill is cfg
+
+    def test_coerce_fill_config_from_dict(self):
+        from regrex.generating.generator import _coerce_fill_config
+        from regrex.utils.fill_strategies import FillConfig
+
+        assert _coerce_fill_config(None) is None
+        built = _coerce_fill_config({"strategy": "N", "placement": "left"})
+        assert isinstance(built, FillConfig)
+        assert built.strategy == "N" and built.placement == "left"
+        existing = FillConfig(strategy="random")
+        assert _coerce_fill_config(existing) is existing
+
+    def test_fixed_fill_is_reused_across_insert_edits_and_batch_sizes(self):
+        from regrex.utils.fill_strategies import FillConfig
+
+        model = self._ContextRecordingModel()
+        oracle = DesignOracle(model=model, fill=FillConfig(strategy="random", seed=None))
+        first = (
+            torch.nn.functional.one_hot(torch.zeros((1, 8), dtype=torch.long), num_classes=4).float().permute(0, 2, 1)
+        )
+        second = (
+            torch.nn.functional.one_hot(torch.ones((3, 8), dtype=torch.long), num_classes=4).float().permute(0, 2, 1)
+        )
+
+        oracle(first)
+        oracle(second)
+
+        first_context, second_context = model.inputs
+        torch.testing.assert_close(second_context[:, :4], first_context[:, :4].expand(3, -1, -1))
+        torch.testing.assert_close(second_context[:, 12:], first_context[:, 12:].expand(3, -1, -1))
+        assert not torch.equal(second_context[0, 4:12], first_context[0, 4:12])
+
+    @pytest.mark.parametrize("generator_name", ["ledidi_example", "ledidi_multi_model_example"])
+    def test_generate_config_composes_fill_preset_into_target_configs(self, generator_name):
+        from pathlib import Path
+
+        from hydra import compose, initialize_config_dir
+        from omegaconf import DictConfig, ListConfig
+
+        config_dir = str(Path(__file__).parents[2] / "conf")
+        with initialize_config_dir(config_dir=config_dir, version_base=None):
+            cfg = compose(
+                config_name="config_generate",
+                overrides=[f"generator={generator_name}", "fill=dinucleotide_shuffle"],
+            )
+
+        target_configs = cfg.generator.target_configs
+        configs = target_configs if isinstance(target_configs, ListConfig) else [target_configs]
+        assert all(isinstance(config, DictConfig) for config in configs)
+        assert all(config.fill.strategy == "dinucleotide_shuffle" for config in configs)

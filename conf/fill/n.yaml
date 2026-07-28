@@ -1,0 +1,7 @@
+# Fill flanks with N (ONEHOT_N = [0, 0, 0, 0], no signal).
+_target_: regrex.utils.fill_strategies.FillConfig
+strategy: N
+placement: center
+include_fill_in_signal: null
+resample_each_call: false
+strategy_kwargs: {}

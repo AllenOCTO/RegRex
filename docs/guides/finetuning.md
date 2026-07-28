@@ -59,6 +59,11 @@ uv run python regrex/train.py --config-name config_finetune_borzoi \
     name=finetuned_borzoi
 ```
 
+This config defaults to `loss=poisson_multinomial` (`total_weight=0.2`) to match
+Borzoi's published training objective — a Poisson term on the per-track total plus a
+multinomial term on the per-bin profile shape (see the [Loss](training.md#loss) section
+in the training guide). Override with `loss=poisson` for a per-element Poisson NLL.
+
 ## AlphaGenome finetuning
 
 AlphaGenome uses 1 Mbp input windows and is pretrained on multiple assay modalities (ATAC, DNase, RNA-seq, CAGE, etc.). The default config replaces the ATAC head.
@@ -100,6 +105,19 @@ uv run python regrex/train.py --config-name config_finetune_alphagenome \
     data.zarr_root=/path/to/data.zarr \
     data.split_config.tables_dir=/path/to/tables \
     name=finetuned_alphagenome_partial
+```
+
+## Custom heads
+
+By default the adapter replaces the pretrained head with a single linear layer sized to your tracks (a linear probe). To install a richer head — e.g. a deeper MLP for a new regression or classification task — pass a `head_factory(in_features, num_tracks) -> nn.Module`. The factory builds the head directly; `in_features` is inferred from the pretrained head so it slots in cleanly, and the `(B, output_bins, num_tracks)` output contract is unchanged.
+
+The same argument flows through the model-agnostic entry point `get_adapter_for_model(...)`, so it is reachable from a Hydra `finetuning.adapter` config (`_partial_: true`) without any model-specific code.
+
+For a runnable, fully synthetic walkthrough (linear probe vs. custom MLP head, freezing vs. full finetune, and a short training loop) see `tutorials/dilated_cnn_finetuning.py`:
+
+```bash
+uv sync --group notebooks
+uv run jupytext --to notebook tutorials/dilated_cnn_finetuning.py
 ```
 
 ## Switching between `unfreeze_groups` and `freeze_groups`

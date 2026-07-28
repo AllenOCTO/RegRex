@@ -68,11 +68,12 @@ class MockEnformerModel(torch.nn.Module):
 
 
 class MockSingleSpecieDataset:
-    def __init__(self, zarr_root, split, species, split_config):
+    def __init__(self, zarr_root, split, species, split_config, augmentations=None):
         self.zarr_root = zarr_root
         self.split_config = split_config
         self.split = split
         self.species = species
+        self.augmentations = augmentations
         self.celltype_names = ["track1", "track2", "track3"]
 
     def __len__(self):
@@ -87,13 +88,23 @@ class MockSingleSpecieDataset:
 
 
 class MockMultiSpecieRandomDataset:
-    def __init__(self, zarr_root, split, species_list, split_config, samples_per_specie=None, seed=42):
+    def __init__(
+        self,
+        zarr_root,
+        split,
+        species_list,
+        split_config,
+        samples_per_specie=None,
+        seed=42,
+        augmentations=None,
+    ):
         self.zarr_root = zarr_root
         self.split_config = split_config
         self.split = split
         self.species_list = species_list
         self.samples_per_specie = samples_per_specie
         self.seed = seed
+        self.augmentations = augmentations
         self.celltype_names = {
             "human": ["track1", "track2"],
             "mouse": ["trackA", "trackB", "trackC"],

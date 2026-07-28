@@ -59,6 +59,20 @@ BG-macaque-dilatedCNN:
   path: "AllenInstitute/BG-macaque-dilatedCNN"
   private: true
 
+DeepBICCN:
+  description: "CREsted DeepBICCN (dilated_cnn, linear head) ported to PyTorch. Mouse BICCN cortex, 19 cell-type tracks, 2114bp scalar peak regression. Ported from crested.get_model('DeepBICCN')."
+  architecture: dilated_cnn
+  source: checkpoint
+  path: "AllenInstitute/DeepBICCN"
+  private: true
+
+DeepBICCN2:
+  description: "CREsted DeepBICCN2 (dilated_cnn, softplus head) ported to PyTorch. Mouse BICCN cortex, 19 cell-type tracks, 2114bp scalar peak regression. Ported from crested.get_model('DeepBICCN2')."
+  architecture: dilated_cnn
+  source: checkpoint
+  path: "AllenInstitute/DeepBICCN2"
+  private: true
+
 borzoi-pretrained-1:
   description: "Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6), ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models"
   architecture: borzoi

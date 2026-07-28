@@ -133,12 +133,12 @@ class EnformerWrapper(BaseModel):
 
         Args:
             x (torch.Tensor): Input sequence tensor.
-                 - Integer-encoded: ``[B, L]`` with values in {0..4, -1}.
-                 - One-hot: ``[B, L, 4]`` (channels-last).
+                 - Integer-encoded: ``(B, L)`` with values in {0..4, -1}.
+                 - One-hot: ``(B, L, 4)`` (channels-last).
 
         Returns:
-            torch.Tensor | dict[str, torch.Tensor]: Single-species: ``[B, T, F]`` tensor.
-                Multi-species: ``dict[species, [B, T, F]]``.
+            torch.Tensor | dict[str, torch.Tensor]: Single-species: ``(B, output_bins, C)`` tensor.
+                Multi-species: ``dict[species, (B, output_bins, C)]``.
         """
         # Convert integer-encoded input to one-hot
         if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
@@ -252,7 +252,7 @@ class EnformerWrapper(BaseModel):
         corresponding to the original (design) region, excluding padding.
 
         Args:
-            seq: Input sequence tensor [B, L, 4] (should match input_length)
+            seq: Input sequence tensor (B, L, 4) (should match input_length)
             metadata: Metadata dict from GenomicRegionProvider.get_sequence()
             species: For multi-species models, which species to return (None = all)
             extract_design: If True, extract only bins corresponding to design region
@@ -260,8 +260,8 @@ class EnformerWrapper(BaseModel):
         Returns:
             Tuple of (predictions, info_dict):
                 - predictions: Model output, either full or cropped to design region
-                    - If extract_design=True: [B, design_bins, tracks]
-                    - If extract_design=False: [B, output_bins, tracks]
+                    - If extract_design=True: (B, design_bins, C)
+                    - If extract_design=False: (B, output_bins, C)
                 - info_dict: Dictionary with extraction details
 
         Examples:
@@ -273,7 +273,7 @@ class EnformerWrapper(BaseModel):
             ... )
             >>> # Run inference and extract signal for design region only
             >>> predictions, info = model.predict_on_sequence(seq, metadata, species="human")
-            >>> # predictions shape: [1, design_bins, 5313]
+            >>> # predictions shape: (1, design_bins, 5313)
         """
         from regrex.utils.sequence_utils import compute_output_bin_mapping, extract_sequence_signal
 
@@ -331,7 +331,7 @@ class EnformerWrapper(BaseModel):
 
         Returns
         -------
-        Model predictions: ``(B, output_bins, num_tracks)``.
+        Model predictions: ``(B, output_bins, C)``.
         """
         # Validate species before running the forward pass
         if not self.is_single_head:

@@ -1,0 +1,16 @@
+# Metrics for multilabel classification heads (sigmoid; independent per-label 0/1,
+# an example may be positive for several labels at once).
+# Predictions are logits [B, 1, C]; targets are multi-hot [B, 1, C].
+# Macro metrics are nanmean over labels that have both positives and negatives in
+# the batch/epoch (a label that is all-0 or all-1 -> NaN and is excluded).
+#
+# num_classes is inferred from the head width on the first batch. For multi-GPU (DDP)
+# training, set num_classes explicitly on each metric so states are allocated eagerly.
+
+train_metrics:
+  - _target_: regrex.training.metrics.MultilabelAUROCMetric
+
+val_metrics:
+  - _target_: regrex.training.metrics.MultilabelAUROCMetric
+  - _target_: regrex.training.metrics.MultilabelAveragePrecisionMetric
+  - _target_: regrex.training.metrics.MultilabelF1Metric

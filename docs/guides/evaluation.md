@@ -95,6 +95,28 @@ Computed on bin-collapsed `(N, C)` arrays:
 | `pearson_per_locus` | Per-sample Pearson across targets | No |
 | `pearson_qn_centered` | Quantile-normalized Pearson per target | Yes |
 
+### Classification (torchmetrics)
+
+For classification heads that emit logits `[B, 1, C]` against one-hot (multiclass)
+or multi-hot (multilabel) targets. `num_classes` is inferred from the head width, so
+no per-model configuration is needed. Macro metrics are `nanmean` over classes that
+have both positives and negatives in the data; a single-class column yields `NaN`
+(mirroring the validated-enhancer AUROC) rather than a misleading `0`.
+
+| Key | Class | Task |
+|-----|-------|------|
+| `multiclass_auroc` | `MulticlassAUROCMetric` | multiclass |
+| `multiclass_auprc` | `MulticlassAveragePrecisionMetric` | multiclass |
+| `multiclass_f1` | `MulticlassF1Metric` | multiclass |
+| `multiclass_mcc` | `MulticlassMCCMetric` | multiclass |
+| `multiclass_balanced_accuracy` | `MulticlassBalancedAccuracyMetric` | multiclass |
+| `multilabel_auroc` | `MultilabelAUROCMetric` | multilabel |
+| `multilabel_auprc` | `MultilabelAveragePrecisionMetric` | multilabel |
+| `multilabel_f1` | `MultilabelF1Metric` | multilabel |
+
+The same classes are used in training/validation via the `classification_multiclass`
+and `classification_multilabel` presets under `conf/metrics/`.
+
 ## Outputs
 
 The evaluator produces:

@@ -239,6 +239,8 @@ my-model-name:
 
 The base class also provides `predict_on_design()` for free, which handles padding short sequences and extracting design-region predictions. This is used by the generation pipeline.
 
+For a complete, runnable walkthrough of all these steps see `tutorials/implement_new_model.py`.
+
 ### Step 5: Write tests
 
 Create `tests/models/test_my_model.py` with at minimum:
