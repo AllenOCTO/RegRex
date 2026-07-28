@@ -75,7 +75,7 @@ jobs:
           uv run mkdocs build --strict
 
       - name: Upload rendered tutorial preview
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tutorial-preview-${{ github.sha }}
           path: |

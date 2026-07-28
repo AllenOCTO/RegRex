@@ -108,7 +108,7 @@ jobs:
             --output-dir build/beaker-tutorials
 
       - name: Upload executed notebooks and site
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gpu-tutorial-preview-${{ inputs.commit_sha }}
           path: build/beaker-tutorials/
