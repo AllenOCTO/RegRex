@@ -22,7 +22,7 @@ Two separate metric lists are instantiated from config
 ``val_metrics_config``
     Full epoch-level metrics logged at the end of every validation epoch.
     Metrics whose ``is_per_target`` attribute is ``True`` (Pearson variants)
-    produce a ``[C]`` tensor; the module logs both the per-target values
+    produce a ``(C,)`` tensor; the module logs both the per-target values
     (``val__corr__{name}``) and the scalar mean (``val__corr``).  All other
     metrics are logged as scalars using their ``log_key`` attribute.
 
@@ -143,7 +143,7 @@ class BaseLightningModule(L.LightningModule):
         self.loss_fn = hydra.utils.instantiate(loss_fn_config)
 
         # Instantiate metrics — all share the same update(preds, target, mask)
-        # signature with [B, L, C] tensors, making them interchangeable.
+        # signature with (B, L, C) tensors, making them interchangeable.
         if self.mode in ("multi-species", "cross-species"):
             # Separate metric instances per species so each accumulates independently.
             self.train_metrics_per_species = nn.ModuleDict(
@@ -246,8 +246,8 @@ class BaseLightningModule(L.LightningModule):
             seq: Integer-encoded input sequence ``(B, L)``.
 
         Returns:
-            Model predictions. Single-species: ``(B, T, C)``.
-            Multi-species: ``dict[species, (B, T, C)]``.
+            Model predictions. Single-species: ``(B, output_bins, C)``.
+            Multi-species: ``dict[species, (B, output_bins, C)]``.
         """
         return self.model(seq)
 
@@ -316,7 +316,7 @@ class BaseLightningModule(L.LightningModule):
                 metric.reset()  # type: ignore[operator]
                 log_key = getattr(metric, "log_key", type(metric).__name__.lower())
                 if getattr(metric, "is_per_target", False):
-                    # value is [C] — log per-target and mean
+                    # value is (C,) — log per-target and mean
                     if isinstance(names, list):
                         for i, name in enumerate(names):
                             self.log(
@@ -493,7 +493,7 @@ class BaseLightningModule(L.LightningModule):
     def on_validation_epoch_end(self) -> None:
         """Compute and log all validation metrics accumulated during the epoch.
 
-        Metrics whose ``is_per_target`` attribute is ``True`` return a ``[C]``
+        Metrics whose ``is_per_target`` attribute is ``True`` return a ``(C,)``
         tensor; the module logs per-target values and the scalar mean.  All
         other metrics are logged as scalars keyed by their ``log_key``.
 

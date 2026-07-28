@@ -4,7 +4,7 @@
 :class:`~regrex.data.labeled_sequence_data.LabeledSequenceData`: it extends
 :class:`~regrex.data.sequence_data.SequenceData` with per-sequence float target(s), so it
 reuses all encoding / crop-pad / validation and adds ``target_names``, ``celltype_names``,
-and ``(N, 1, T)`` continuous targets that line up with a GAP/scalar model's ``(B, 1, T)``
+and ``(N, 1, C)`` continuous targets that line up with a GAP/scalar model's ``(B, 1, C)``
 output in the MSE path.
 
 Padding defaults to ``N`` (:data:`N_INDEX`) rather than ``SequenceData``'s ``-1``, matching
@@ -46,7 +46,7 @@ class RegressionSequenceData(SequenceData):
 
         Args:
             sequences: DNA strings (``A/C/G/T/N``).
-            targets: Continuous targets, shape ``(N,)`` (single target) or ``(N, T)``.
+            targets: Continuous targets, shape ``(N,)`` (single target) or ``(N, C)``.
             target_names: Ordered target/track names; index ``i`` is ``target_names[i]``.
             input_length: Target length; sequences are centre cropped/padded to it.
             bin_size: Bin size used for padding alignment.
@@ -81,22 +81,22 @@ class RegressionSequenceData(SequenceData):
             msg = f"targets have {targets_arr.shape[1]} column(s) but {len(self.target_names)} target_names"
             logger.error(msg)
             raise ValueError(msg)
-        self._targets = torch.as_tensor(targets_arr, dtype=torch.float32)  # (N, T)
+        self._targets = torch.as_tensor(targets_arr, dtype=torch.float32)  # (N, C)
 
     @property
     def num_targets(self) -> int:
-        """Number of regression targets ``T``."""
+        """Number of regression targets ``C``."""
         return len(self.target_names)
 
     @property
     def celltype_names(self) -> list[str]:
-        """Target names, ``T`` entries; the name ``train.py`` reads to size the head."""
+        """Target names, ``C`` entries; the name ``train.py`` reads to size the head."""
         return self.target_names
 
     def regression_targets(self) -> torch.Tensor:
-        """Continuous targets, shape ``(N, 1, T)``, dtype ``float32``.
+        """Continuous targets, shape ``(N, 1, C)``, dtype ``float32``.
 
-        The singleton bin axis lines up with a GAP/scalar model's ``(B, 1, T)`` output in
+        The singleton bin axis lines up with a GAP/scalar model's ``(B, 1, C)`` output in
         the MSE path (mirrors :meth:`LabeledSequenceData.one_hot_targets`).
         """
         return self._targets.unsqueeze(1)
