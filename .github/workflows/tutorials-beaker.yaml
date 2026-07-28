@@ -1,0 +1,116 @@
+name: Run GPU Tutorials on Beaker
+
+on:
+  push:
+    # Temporary dry-run trigger for validating the Beaker specification.
+    # Remove this push trigger before merging into dev.
+    branches:
+      - feat/tutorial-docs-pipeline
+    paths:
+      - 'tutorials/manifest.yaml'
+      - 'scripts/submit_tutorials_beaker.py'
+      - 'tests/scripts/test_submit_tutorials_beaker.py'
+      - '.github/workflows/tutorials-beaker.yaml'
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Full 40-character commit SHA whose tutorials should run
+        required: true
+        type: string
+      dry_run:
+        description: Validate the workload without submitting it
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tutorial-beaker-${{ inputs.commit_sha || github.sha }}
+  cancel-in-progress: false
+
+env:
+  BEAKER_WORKSPACE: ai1/nautilex-ed
+  BEAKER_BUDGET: ai1/nautilex
+  BEAKER_IMAGE: kasia/ed-session
+  BEAKER_CLUSTER: ai1/octo-nautilex-aws-h100
+
+jobs:
+  dry-run:
+    name: Validate Beaker workload
+    if: github.event_name == 'push' || inputs.dry_run
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout workflow source
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: ".python-version"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Test Beaker submission tooling
+        run: |
+          uv run --group dev pytest \
+            tests/scripts/test_submit_tutorials_beaker.py \
+            --no-cov
+
+      - name: Validate Beaker workload
+        env:
+          TARGET_COMMIT_SHA: ${{ inputs.commit_sha || github.sha }}
+        run: |
+          uv run --with 'beaker-py>=2.6,<3' python scripts/submit_tutorials_beaker.py \
+            --commit-sha "$TARGET_COMMIT_SHA" \
+            --workspace "$BEAKER_WORKSPACE" \
+            --budget "$BEAKER_BUDGET" \
+            --image "$BEAKER_IMAGE" \
+            --cluster "$BEAKER_CLUSTER" \
+            --dry-run
+
+  execute:
+    name: Execute GPU tutorials
+    if: github.event_name == 'workflow_dispatch' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    environment:
+      name: tutorial-compute
+
+    steps:
+      - name: Checkout trusted submission tooling
+        uses: actions/checkout@v6
+        with:
+          ref: dev
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: ".python-version"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Submit workload and download results
+        env:
+          BEAKER_TOKEN: ${{ secrets.BEAKER_TOKEN }}
+          TARGET_COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          uv run --with 'beaker-py>=2.6,<3' \
+            python scripts/submit_tutorials_beaker.py \
+            --commit-sha "$TARGET_COMMIT_SHA" \
+            --workspace "$BEAKER_WORKSPACE" \
+            --budget "$BEAKER_BUDGET" \
+            --image "$BEAKER_IMAGE" \
+            --cluster "$BEAKER_CLUSTER" \
+            --output-dir build/beaker-tutorials
+
+      - name: Upload executed notebooks and site
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpu-tutorial-preview-${{ inputs.commit_sha }}
+          path: build/beaker-tutorials/
+          if-no-files-found: error
+          retention-days: 14

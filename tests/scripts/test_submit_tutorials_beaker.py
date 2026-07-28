@@ -1,0 +1,56 @@
+"""Tests for scripts/submit_tutorials_beaker.py."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT_PATH = Path(__file__).parents[2] / "scripts" / "submit_tutorials_beaker.py"
+SPEC = importlib.util.spec_from_file_location("submit_tutorials_beaker", SCRIPT_PATH)
+assert SPEC and SPEC.loader
+submit_tutorials_beaker = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = submit_tutorials_beaker
+SPEC.loader.exec_module(submit_tutorials_beaker)
+
+
+def _config(commit_sha: str = "a" * 40):
+    return submit_tutorials_beaker.BeakerTutorialConfig(
+        repository="AllenOCTO/RegRex",
+        commit_sha=commit_sha,
+        workspace="ai1/nautilex-ed",
+        budget="ai1/nautilex",
+        image="kasia/ed-session",
+        clusters=("ai1/octo-nautilex-aws-h100",),
+        gpu_count=1,
+    )
+
+
+def test_build_task_command_uses_immutable_public_archive() -> None:
+    command = submit_tutorials_beaker.build_task_command(_config())
+
+    assert f"/archive/{'a' * 40}.tar.gz" in command
+    assert "execute --execution gpu" in command
+    assert "TOKEN" not in command
+    assert "git clone" not in command
+
+
+def test_build_task_command_rejects_non_sha_ref() -> None:
+    with pytest.raises(ValueError, match="SHA"):
+        submit_tutorials_beaker.build_task_command(_config("feat/tutorials"))
+
+
+def test_gpu_count_comes_from_manifest(tmp_path: Path) -> None:
+    manifest = tmp_path / "manifest.yaml"
+    manifest.write_text(
+        "tutorials:\n  - execution: cpu\n  - execution: gpu\n    gpu_count: 1\n  - execution: gpu\n    gpu_count: 2\n"
+    )
+
+    assert submit_tutorials_beaker.gpu_count_from_manifest(manifest) == 2
+
+
+def test_result_destination_rejects_parent_traversal(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="Unsafe"):
+        submit_tutorials_beaker._result_destination(tmp_path, "../secret")
