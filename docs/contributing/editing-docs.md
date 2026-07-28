@@ -103,6 +103,12 @@ Add every tutorial to `tutorials/manifest.yaml`. The manifest records whether
 the tutorial can run on a CPU, requires a GPU, is blocked on non-public data, or
 has external side effects that require manual execution.
 
+Tutorials classified as `cpu` or `gpu` must be portable: use deterministic
+synthetic inputs, files shipped in the repository, or fixed public downloads
+that disclose no local data. Manifest validation rejects absolute filesystem
+path literals in executable tutorial code. Classify a tutorial as `blocked` or
+`manual` until every required input has a portable source.
+
 Validate the manifest and convert every source:
 
 ```bash

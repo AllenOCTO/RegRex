@@ -14,18 +14,15 @@
 
 # %% [markdown]
 # # Model interpretation tutorial
-# This tutorial demonstrates how to extract and visualise embeddings and
-# contribution scores from a pretrained Enformer model.
+# This tutorial demonstrates how to extract and visualise embeddings from a
+# pretrained Enformer model.
 #
 # It covers:
 #
 # 1. Load a pretrained Enformer model
-# 2. Fetch enhancer sequences from a genome FASTA using coordinates from a CSV
-# 3. Extract layer embeddings and visualise them with UMAP
-# 4. Compute gradient-based contribution scores and plot them per sequence
-# 5. Compute DeepLIFT/SHAP attributions as a more accurate alternative
-# 6. Discover seqlets (enriched motif instances) using the built-in method
-# 7. Test motif effects via marginalization analysis
+# 2. Generate deterministic sequences with embedded regulatory motifs
+# 3. Extract species-aware layer embeddings
+# 4. Visualise them with UMAP, t-SNE, and PCA
 
 # %% [markdown]
 # ## Setup
@@ -34,27 +31,14 @@
 import os
 from pathlib import Path
 
-import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
-import tfmindi as tm
 import torch
 from omegaconf import OmegaConf
 
-from regrex.data import GenomicData
+from regrex.data import SequenceData, generate_synthetic_sequence
 from regrex.inference_tasks.embeddings import run_embeddings
-from regrex.interpretation import (
-    analyze_seqlets,
-    contribution_scores,
-    deep_lift_shap,
-    marginalize,
-    resolve_targets,
-    search_targets,
-)
 from regrex.models.enformer import EnformerWrapper
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import to_one_hot
-from regrex.utils.visualize_contributions import plot_contribution_scores
 
 logger = setup_logger("enformer_interpretation")
 
@@ -62,10 +46,9 @@ logger = setup_logger("enformer_interpretation")
 # ## Configuration
 
 # %%
-CSV_PATH = "../data/enhancers/motor_cortex_enhancers.csv"
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-BATCH_SIZE = 4
-N_CONTRIB_SEQUENCES = 5
+BATCH_SIZE = 1
+N_SEQUENCES_PER_SPECIES = 3
 RANDOM_SEED = 42
 OUTPUT_DIR = Path(os.environ.get("REGREX_TUTORIAL_OUTPUT_DIR", "output")) / "model_interpretation"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -84,52 +67,45 @@ logger.info(f"Loaded pretrained Enformer on {DEVICE} (input_length={INPUT_LENGTH
 logger.info(f"Species heads: { {k: len(v) for k, v in model.target_names.items()} }")
 
 # %% [markdown]
-# ## Load enhancer metadata
-
-# %%
-enhancers = pd.read_csv(CSV_PATH)
-logger.info(f"Loaded {len(enhancers)} enhancers")
-
-# Drop rows with missing coordinates or class
-enhancers = enhancers.dropna(subset=["Coordinates", "Class", "Primary TCP"])
-logger.info(f"After dropping NAs: {len(enhancers)} enhancers")
-enhancers.head()
-
-# %% [markdown]
-# ## Fetch and encode sequences
+# ## Generate portable input sequences
 #
-# Each enhancer has a short coordinate (a few hundred bp).  Enformer needs
-# 196 608 bp of context, so we centre the enhancer within that window and
-# pad with flanking genomic sequence.
-
-# %%
-GENOME_PATHS = {
-    "hg38": "/data/kasia/data/genomes/fasta/hg38.fa",
-    "mm10": "/data/kasia/data/genomes/fasta/mm10.fa",
-}
-
-genomic_data = GenomicData.from_model(
-    enhancers,
-    genome_path=GENOME_PATHS,
-    model=model,
-    assembly_column="Species",
-)
-
-# ``genomic_data`` now owns the encoded sequences, the model binding,
-# and per-region metadata.  Downstream code should slice it with
-# ``genomic_data[indices_or_mask]`` rather than manipulating the raw
-# integer tensor.
-meta = genomic_data.metadata_df
-
-# %% [markdown]
-# ## Map species column to Enformer head names
-#
-# The CSV uses ``hg38`` / ``mm10`` assembly names; Enformer heads use
-# ``human`` / ``mouse``.
+# Each species receives the same three motif programs on independently seeded
+# random backgrounds. This keeps the tutorial deterministic and self-contained
+# while giving the embedding plots controlled sequence differences to recover.
 
 # %%
 ASSEMBLY_TO_SPECIES = {"hg38": "human", "mm10": "mouse"}
-meta["enformer_species"] = meta["Species"].map(ASSEMBLY_TO_SPECIES)
+MOTIF_PROGRAMS = {
+    "GATA": "GATAAG",
+    "E-box": "CACGTG",
+    "CTCF": "CCGCGTGGTGGCAG",
+}
+
+sequences = []
+metadata_rows = []
+for assembly_index, (assembly, species) in enumerate(ASSEMBLY_TO_SPECIES.items()):
+    for sequence_index, (program_name, motif) in enumerate(MOTIF_PROGRAMS.items()):
+        motif_start = INPUT_LENGTH // 2 - len(motif) // 2
+        sequences.append(
+            generate_synthetic_sequence(
+                INPUT_LENGTH,
+                motifs={motif: [motif_start]},
+                random_seed=RANDOM_SEED + assembly_index * N_SEQUENCES_PER_SPECIES + sequence_index,
+            )
+        )
+        metadata_rows.append(
+            {
+                "Enhancer ID": f"{species}-{program_name.lower()}",
+                "Species": assembly,
+                "Primary TCP": program_name,
+                "Class": "synthetic",
+                "enformer_species": species,
+            }
+        )
+
+metadata = pd.DataFrame(metadata_rows)
+seq_data = SequenceData.from_model(sequences, model=model, metadata_df=metadata)
+logger.info(f"Generated {len(seq_data)} self-contained sequence examples")
 
 # %% [markdown]
 # ## Extract layer embeddings
@@ -166,8 +142,8 @@ emb_cfg = OmegaConf.create(
         "embeddings": {
             "layer": EMBED_LAYER,
             "batch_size": BATCH_SIZE,
-            "umap": {"enabled": True, "n_neighbors": 30, "min_dist": 0.3, "color_by": color_cols},
-            "tsne": {"enabled": True, "perplexity": 30, "color_by": color_cols},
+            "umap": {"enabled": True, "n_neighbors": 2, "min_dist": 0.3, "color_by": color_cols},
+            "tsne": {"enabled": True, "perplexity": 2, "color_by": color_cols},
             "pca": {"enabled": True, "color_by": color_cols},
         },
         "data": {"species_column": "enformer_species"},
@@ -176,271 +152,5 @@ emb_cfg = OmegaConf.create(
         "plot": {"dpi": 150},
     }
 )
-all_embeddings = run_embeddings(model, genomic_data, emb_cfg, OUTPUT_DIR)
-
-# %% [markdown]
-# ## Contribution scores for the first sequences
-#
-# We compute saliency-based contribution scores for the first
-# few sequences.  Because enhancers are short (a few hundred bp) relative
-# to the full 196 608 bp input, we plot only the enhancer region.
-
-# %%
-# Round-trip the model through CPU to force PyTorch to release any
-# fragmented GPU allocations left over from embedding extraction.
-# Without this, the saliency forward pass below tends to OOM on
-# Enformer even at batch_size=1.
-if DEVICE == "cuda":
-    model.cpu()
-    torch.cuda.empty_cache()
-    model.to(DEVICE)
-
-# %% [markdown]
-# The `plot_contribution_scores` utility from the package supports two styles:
-#
-# - **`style="logo"`** (default) — publication-quality sequence logo via *logomaker*
-# - **`style="bar"`** — coloured bar chart (one bar per position)
-
-# %%
-# Subset the GenomicData to the first N sequences and use
-# ``crop_to_regions`` to compute the windows that re-centre each
-# enhancer within the padded input.  contribution_scores accepts the
-# data class directly and runs one batched pass per species.
-contrib_data = genomic_data[:N_CONTRIB_SEQUENCES]
-contrib_meta = contrib_data.metadata_df
-CROP_SIZE = 600  # fixed window around the enhancer centre
-crops = contrib_data.crop_to_regions(CROP_SIZE)
-
-logger.info(f"Computing contribution scores for {N_CONTRIB_SEQUENCES} sequences …")
-
-# Pre-compute per-species scores in a single batched call each.
-scores_by_idx: dict[int, np.ndarray] = {}
-for species_assembly, species_name in ASSEMBLY_TO_SPECIES.items():
-    mask = contrib_meta["Species"] == species_assembly
-    if not mask.any():
-        continue
-    sub_data = contrib_data[torch.from_numpy(mask.values)]
-    sub_scores, _ = contribution_scores(
-        model,
-        sub_data,
-        target_idx=None,
-        method="saliency_map",
-        species=species_name,
-        batch_size=1,  # Enformer is memory-hungry; batch one sequence at a time
-    )
-    # sub_scores: (n_sub, 1, L, 4) on CPU. Map back to global indices.
-    sub_scores_np = sub_scores[:, 0].numpy()  # (n_sub, L, 4)
-    for local_i, global_i in enumerate(np.where(mask.values)[0]):
-        scores_by_idx[int(global_i)] = sub_scores_np[local_i]
-
-all_scores_crop = []
-all_seq_crop = []
-seq_int_np = contrib_data.integer_encoded.numpy()  # (N, L)
-
-for i, (crop_start, crop_end) in enumerate(crops):
-    row = contrib_meta.iloc[i]
-    species_name = ASSEMBLY_TO_SPECIES[row["Species"]]
-
-    scores_crop = scores_by_idx[i][crop_start:crop_end]
-    seq_crop = seq_int_np[i, crop_start:crop_end]
-
-    all_scores_crop.append(scores_crop)
-    all_seq_crop.append(seq_crop)
-
-    fig = plot_contribution_scores(
-        scores_crop,
-        seq_crop,
-        style="logo",
-        title=f"{row['Enhancer ID']}  |  {row['Coordinates']}  |  {row['Primary TCP']}  ({species_name})",
-    )
-    plt.show()
-
-# %% [markdown]
-# ## Annotate contribution scores with TF-motif databases using tf-mindi
-#
-# To further explore the contribution scores of each enhancer regions we identify seqlets and annotate with TF-motif databases such as JASPAR. We use tf-mindi to identify seqlets, annotate them and then re-visualize the contribution score tracks but now with annotations!
-
-# %%
-# Stack and transpose: (N, length, 4) -> (N, 4, length)
-all_scores_crop = np.array(all_scores_crop).transpose(0, 2, 1)  # (N, 4, length)
-all_seq_crop = np.array(all_seq_crop)  # (N, length)
-
-# Convert integer-encoded sequences to one-hot: (N, length, 4) -> (N, 4, length)
-all_seq_onehot = np.stack([to_one_hot(s) for s in all_seq_crop]).transpose(0, 2, 1)  # (N, 4, length)
-
-# Extract seqlets from contribution scores
-seqlets_df, seqlet_matrices = tm.pp.extract_seqlets(
-    contrib=all_scores_crop,  # (n_examples, 4, length)
-    oh=all_seq_onehot,  # (n_examples, 4, length)
-    threshold=0.1,
-)
-
-# Calculate motif similarity
-motif_collection = tm.load_motif_collection(tm.fetch_motif_collection())
-motif_annotations = tm.load_motif_annotations(tm.fetch_motif_annotations())
-motif_to_db = tm.load_motif_to_dbd(motif_annotations)
-
-similarity_matrix = tm.pp.calculate_motif_similarity(seqlet_matrices, motif_collection, chunk_size=10000)
-
-# Create AnnData object for analysis
-adata = tm.pp.create_seqlet_adata(
-    similarity_matrix,
-    seqlets_df,
-    seqlet_matrices=seqlet_matrices,
-    oh_sequences=all_seq_onehot,
-    contrib_scores=all_scores_crop,
-    motif_collection=motif_collection,
-    motif_annotations=motif_annotations,
-    motif_to_dbd=motif_to_db,
-)
-
-## Cluster seqlets and tf database based on motif similarity
-tm.tl.cluster_seqlets(adata, resolution=3.0)
-
-# %%
-for idx in sorted(adata.obs.example_idx.unique()):
-    fig = tm.pl.region_contributions(
-        adata,
-        example_idx=idx,
-        region_name=None,
-        overlap_threshold=25,  ## Minimum distance (in base pairs) between seqlet labels to avoid overlap. Labels will be stacked vertically if they are too close together.
-        show_unannotated=True,
-        dbd_names=None,
-        cmap="tab20",
-        show=False,
-        height=1,
-    )
-    ## Add a title with the enhancer ID and class
-    row = contrib_meta.iloc[idx]
-    fig.suptitle(
-        f"{row['Enhancer ID']}  |  {row['Coordinates']}  |  {row['Primary TCP']}  ({species_name})", fontsize=8
-    )
-    plt.show()
-
-# %% [markdown]
-# ## DeepLIFT/SHAP attribution
-#
-# `deep_lift_shap` compares model predictions against dinucleotide-shuffled
-# background sequences and is generally more accurate than plain saliency for
-# highlighting functionally important nucleotides.  It requires the model's
-# gradient checkpointing to be disabled — `load_model_for_tangermeme` from
-# `regrex.interpretation` handles this automatically for Enformer
-# checkpoints.
-#
-# Here we run it on the same first few sequences used for saliency above.
-# The output shape is `(N, 4, length)` — same as the saliency scores, so
-# `plot_contribution_scores` accepts it directly.
-
-# %%
-# Prepare channels-first one-hot input as required by deep_lift_shap: (N, 4, L)
-onehot_cf = contrib_data.prepare_onehot().transpose(1, 2)  # (N, 4, L)
-onehot_cf = onehot_cf.to(DEVICE)
-
-# Pick a single human DNASE K562 track to explain — search by keyword
-k562_tracks = search_targets("DNASE:K562", species="human")
-logger.info(f"K562 DNase tracks: {k562_tracks[['index', 'description']].head()}")
-target_idx = int(k562_tracks["index"].iloc[0])
-
-dlshap_scores = deep_lift_shap(
-    model,
-    onehot_cf,
-    target=target_idx,
-    n_shuffles=20,
-    batch_size=1,
-    random_state=42,
-    device=DEVICE,
-    species="human",
-)
-# dlshap_scores: (N, 4, L) → transpose to (N, L, 4) for plotting
-dlshap_scores_lc = dlshap_scores.cpu().transpose(1, 2).numpy()
-
-for i in range(N_CONTRIB_SEQUENCES):
-    row = contrib_meta.iloc[i]
-    crop_start, crop_end = crops[i]
-    fig = plot_contribution_scores(
-        dlshap_scores_lc[i, crop_start:crop_end],
-        seq_int_np[i, crop_start:crop_end],
-        style="logo",
-        title=f"DeepLIFT/SHAP | {row['Enhancer ID']}  |  {row['Primary TCP']}",
-    )
-    plt.show()
-
-# %% [markdown]
-# ## Seqlet discovery with the built-in method
-#
-# `analyze_seqlets` wraps tangermeme's seqlet-finding algorithms and annotates
-# hits against a MEME motif database in one call.  It returns a DataFrame of
-# seqlets and a list of matched motif names — a lighter-weight alternative to
-# the full tf-mindi workflow when you only need basic motif annotations.
-
-# %%
-MOTIF_DB = "../data/test_motifs.meme"  # replace with a full JASPAR .meme file for production
-
-# deep_lift_shap scores in channels-last format (N, L, 4) for analyze_seqlets
-# X_seq should also be channels-last one-hot (N, L, 4)
-onehot_cl = contrib_data.prepare_onehot()  # (N, L, 4)
-
-seqlets_df, _motif_idxs, _motif_pvalues = analyze_seqlets(
-    X_seq=onehot_cl[:N_CONTRIB_SEQUENCES],
-    X_attr=torch.from_numpy(dlshap_scores_lc[:N_CONTRIB_SEQUENCES]),
-    motifs_file=MOTIF_DB,
-    method="recursive",
-    threshold=0.01,
-)
-
-logger.info(f"Found {len(seqlets_df)} seqlets")
-if len(seqlets_df) > 0:
-    cols = ["example_idx", "start", "end", "attribution"]
-    if "motif_name" in seqlets_df.columns:
-        cols.append("motif_name")
-    logger.info("%s", seqlets_df[cols].head(20).to_string(index=False))
-
-# %% [markdown]
-# ## Motif marginalization
-#
-# `marginalize` substitutes a motif into every position in the input sequences
-# and measures the resulting change in predictions.  This reveals where a
-# motif has the most impact and whether it activates or suppresses a track.
-#
-# The function returns `(y_before, y_after)` — both tensors of shape
-# `(batch, n_positions, output_bins, num_tracks)` from which you can compute
-# the effect size however you like.
-
-# %%
-TEST_MOTIF = "CACGTG"  # E-box / MYC binding site
-target_indices = resolve_targets(
-    {"mode": "list", "indices": [target_idx]},
-    species="human",
-)
-
-y_before, y_after = marginalize(
-    model,
-    onehot_cf[:N_CONTRIB_SEQUENCES],
-    motif=TEST_MOTIF,
-    batch_size=1,
-    device=DEVICE,
-    species="human",
-)
-
-# Summarise effect: mean prediction change across output bins, keep tracks dim
-effect = (y_after - y_before).mean(dim=1)  # (batch, num_tracks)
-k562_effect = effect[:, target_idx].cpu()
-
-logger.info(f"Mean prediction change for {TEST_MOTIF} on K562 track:")
-for i in range(N_CONTRIB_SEQUENCES):
-    row = contrib_meta.iloc[i]
-    logger.info(f"  {row['Enhancer ID']}: {k562_effect[i]:.4f}")
-
-# %%
-fig, ax = plt.subplots(figsize=(6, 3))
-ax.bar(range(N_CONTRIB_SEQUENCES), k562_effect.numpy())
-ax.set_xticks(range(N_CONTRIB_SEQUENCES))
-ax.set_xticklabels(
-    [contrib_meta.iloc[i]["Enhancer ID"] for i in range(N_CONTRIB_SEQUENCES)],
-    rotation=30,
-    ha="right",
-)
-ax.set_ylabel(f"Predicted effect of {TEST_MOTIF}")
-ax.set_title(f"Marginalization: {TEST_MOTIF} → K562 DNase track")
-plt.tight_layout()
-plt.show()
+all_embeddings = run_embeddings(model, seq_data, emb_cfg, OUTPUT_DIR)
+logger.info(f"Extracted embeddings with shape {tuple(all_embeddings.shape)}")

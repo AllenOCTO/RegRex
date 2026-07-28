@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,18 @@ logger = setup_logger(__name__)
 Execution = Literal["cpu", "gpu", "blocked", "manual"]
 EXECUTION_MODES: set[str] = {"cpu", "gpu", "blocked", "manual"}
 GENERATED_METADATA_KEY = "regrex_tutorial"
+
+
+def _absolute_local_paths(source: Path) -> list[str]:
+    """Return absolute filesystem path literals found in Python code."""
+    tree = ast.parse(source.read_text(), filename=str(source))
+    return sorted(
+        {
+            node.value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("/")
+        }
+    )
 
 
 @dataclass(frozen=True)
@@ -77,6 +90,12 @@ def load_manifest(manifest_path: Path) -> list[TutorialSpec]:
         if not source.is_file():
             logger.error("Tutorial source does not exist: %s", source)
             raise FileNotFoundError(f"Tutorial source does not exist: {source}")
+        if execution in {"cpu", "gpu"}:
+            local_paths = _absolute_local_paths(source)
+            if local_paths:
+                paths = ", ".join(local_paths)
+                logger.error("Executable tutorial %s contains absolute local paths: %s", name, paths)
+                raise ValueError(f"Executable tutorial {name} contains absolute local paths: {paths}")
 
         reason = entry.get("reason")
         if execution in {"blocked", "manual"} and not isinstance(reason, str):

@@ -41,6 +41,27 @@ def _write_tutorial(tmp_path: Path, code: str = "value = 1 + 1\nvalue") -> Path:
     return manifest
 
 
+def test_load_manifest_rejects_local_path_in_executable_tutorial(tmp_path: Path) -> None:
+    manifest = _write_tutorial(tmp_path, 'GENOME = "/data/user/hg38.fa"')
+
+    with pytest.raises(ValueError, match="absolute local paths"):
+        tutorial_docs.load_manifest(manifest)
+
+
+def test_load_manifest_allows_local_path_in_blocked_tutorial(tmp_path: Path) -> None:
+    manifest = _write_tutorial(tmp_path, 'GENOME = "/data/user/hg38.fa"')
+    manifest.write_text(
+        manifest.read_text().replace(
+            "    execution: cpu\n",
+            "    execution: blocked\n    reason: Requires private data.\n",
+        )
+    )
+
+    [spec] = tutorial_docs.load_manifest(manifest)
+
+    assert spec.execution == "blocked"
+
+
 def test_load_manifest_requires_every_tutorial_to_be_listed(tmp_path: Path) -> None:
     manifest = _write_tutorial(tmp_path)
     (manifest.parent / "unlisted.py").write_text("# %%\n")
