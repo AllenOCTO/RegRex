@@ -475,9 +475,10 @@ class AlphaGenomeAdapter(BaseAdapter):
 
     def _init_tracks_head(self, model: BaseModel, num_tracks: int, modality: str, primary_resolution: int) -> None:
         """Binned readout: replace the modality's ``GenomeTracksHead`` and run the full backbone."""
+        from alphagenome_pytorch import AlphaGenome
         from alphagenome_pytorch.heads import GenomeTracksHead
 
-        ag_model = model.model  # the underlying alphagenome_pytorch.AlphaGenome
+        ag_model = cast(AlphaGenome, model.model)  # the underlying alphagenome_pytorch.AlphaGenome
 
         available_modalities = list(ag_model.heads.keys())
         if modality not in ag_model.heads:
@@ -521,7 +522,10 @@ class AlphaGenomeAdapter(BaseAdapter):
         in_channels: int,
     ) -> None:
         """Scalar readout: encoder only + shared ScalarReadoutHead -> ``(B, 1, C)``."""
-        self._encoder = model.model.encoder  # AlphaGenome encoder: (B, L, 4) -> (B, C, T)
+        from alphagenome_pytorch import AlphaGenome
+
+        ag_model = cast(AlphaGenome, model.model)
+        self._encoder: nn.Module = cast(nn.Module, ag_model.encoder)  # AlphaGenome encoder: (B, L, 4) -> (B, C, T)
         # ScalarReadoutHead validates pooling / n_bins / activation and the channel dim.
         self.readout = ScalarReadoutHead(
             in_channels=in_channels,
@@ -903,7 +907,7 @@ def get_adapter_for_model(
         ...     post_transformer_embed=False,
         ... )
     """
-    adapters = {
+    adapters: dict[str, Callable[..., BaseAdapter]] = {
         "enformer": EnformerAdapter,
         "borzoi": BorzoiAdapter,
         "alphagenome": AlphaGenomeAdapter,
