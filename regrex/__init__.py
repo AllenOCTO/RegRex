@@ -7,7 +7,7 @@ train and evaluate sequence-to-function models, interpret their predictions
 cell-type-specific enhancers, and predict the effects of non-coding variants.
 """
 
-__version__ = "0.3.1"  # x-release-please-version
+__version__ = "0.4.0"  # x-release-please-version
 
 # Import main submodules to make them accessible
 from . import evaluation, generating, hub, models, training, utils
