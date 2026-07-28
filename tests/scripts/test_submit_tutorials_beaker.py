@@ -28,18 +28,42 @@ def _config(commit_sha: str = "a" * 40):
     )
 
 
-def test_build_task_command_uses_immutable_public_archive() -> None:
+def test_build_task_command_uses_mounted_source_archive() -> None:
     command = submit_tutorials_beaker.build_task_command(_config())
 
-    assert f"/archive/{'a' * 40}.tar.gz" in command
+    assert "tar --extract --file /source/regrex-source.tar" in command
     assert "execute --execution gpu" in command
     assert "TOKEN" not in command
     assert "git clone" not in command
+    assert "github.com" not in command
 
 
 def test_build_task_command_rejects_non_sha_ref() -> None:
     with pytest.raises(ValueError, match="SHA"):
         submit_tutorials_beaker.build_task_command(_config("feat/tutorials"))
+
+
+def test_main_requires_source_archive(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "submit_tutorials_beaker.py",
+            "--commit-sha",
+            "a" * 40,
+            "--workspace",
+            "ai1/RegRex-CI",
+            "--budget",
+            "ai1/octo.ai",
+            "--image",
+            "kasia/regrex-ci",
+            "--cluster",
+            "ai1/octo.ai-aws-g6e",
+        ],
+    )
+
+    with pytest.raises(ValueError, match="source-archive"):
+        submit_tutorials_beaker.main()
 
 
 def test_gpu_count_comes_from_manifest(tmp_path: Path) -> None:

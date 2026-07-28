@@ -88,6 +88,28 @@ jobs:
           ref: dev
           persist-credentials: false
 
+      - name: Checkout requested tutorial source
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit_sha }}
+          path: target-source
+          persist-credentials: false
+
+      - name: Create exact source archive
+        env:
+          TARGET_COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          if [[ ! "$TARGET_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "commit_sha must be a full lowercase commit SHA" >&2
+            exit 1
+          fi
+          test "$(git -C target-source rev-parse HEAD)" = "$TARGET_COMMIT_SHA"
+          mkdir -p build/source
+          git -C target-source archive \
+            --format=tar \
+            --output="$GITHUB_WORKSPACE/build/source/regrex-source.tar" \
+            HEAD
+
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
@@ -108,6 +130,7 @@ jobs:
             --budget "$BEAKER_BUDGET" \
             --image "$BEAKER_IMAGE" \
             --cluster "$BEAKER_CLUSTER" \
+            --source-archive build/source/regrex-source.tar \
             --output-dir build/beaker-tutorials
 
       - name: Upload executed notebooks and site

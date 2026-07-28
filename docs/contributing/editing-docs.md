@@ -162,17 +162,14 @@ flowchart LR
     E --> F[Short-lived PR artifact]
 ```
 
-The Beaker task does not synchronize a branch with `git pull`. For this public
-repository, it downloads GitHub's immutable source archive for the requested full
-commit SHA and records that SHA in `commit-sha.txt`. This ensures the code that
-runs is exactly the version reviewed in the PR, without putting a GitHub token
-in the image or remote workload.
-
-If the repository becomes private, the trusted GitHub runner should package the
-selected commit, upload it as a Beaker dataset, and mount that dataset read-only
-in the task. Do not solve private access by adding a GitHub token to the runtime
-image. A read-only token can still expose the complete private repository to
-untrusted PR code.
+The trusted GitHub runner checks out the requested full commit SHA and creates a
+credential-free `git archive`. It uploads that archive as a temporary Beaker
+dataset and mounts it read-only at `/source`. The task records the SHA in
+`commit-sha.txt`, and the submission script deletes the source dataset after
+downloading the results. This ensures the code that runs is exactly the version
+reviewed in the PR without putting a GitHub token in the image or remote
+workload. A read-only token must not be exposed to tutorial code because it can
+still read the complete internal repository.
 
 The workflow currently uses:
 
@@ -185,7 +182,7 @@ The workflow currently uses:
 | GPU | 1 L40 |
 | Priority | Low |
 
-The `kasia/regrex-ci` image must contain `curl`, `tar`, `uv`, and a CUDA runtime,
+The `kasia/regrex-ci` image must contain `tar`, `uv`, and a CUDA runtime,
 and must not contain GitHub, Hugging Face, W&B, or Beaker credentials.
 
 #### GitHub configuration
@@ -204,9 +201,10 @@ does not read the Beaker secret.
 
 After reviewing the specification, run it again with `dry_run` disabled and
 approve the `tutorial-compute` environment. The execution job checks out the
-submission script from `dev`; the requested commit is downloaded only inside
-the credential-free Beaker task. Executed notebooks and the rendered site are
-uploaded as a GitHub artifact for 14 days.
+submission script from `dev`, packages the requested commit, and uses
+`BEAKER_TOKEN_TEMP` only to upload that source dataset and submit the job.
+Executed notebooks and the rendered site are uploaded as a GitHub artifact for
+14 days.
 
 #### Testing workflow changes before merge
 
