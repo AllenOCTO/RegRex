@@ -27,6 +27,8 @@ alignment end-to-end -- a misalignment would surface as a sequence mismatch.
 
 from __future__ import annotations
 
+import functools
+import multiprocessing as mp
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -327,6 +329,7 @@ def convert_species(
     chunk_size: int = 4,
     chunk_tracks: int | None = None,
     verify_every: int = 500,
+    n_workers: int = 1,
     limit: int | None = None,
 ) -> dict:
     """Convert one species of a TFRecord dataset into a RegRex zarr group.
@@ -366,7 +369,12 @@ def convert_species(
             splitting), which is optimal when training reads all tracks.
         verify_every: FASTA-verify every Nth record (0 disables). Verification decodes the
             TFRecord sequence and checks it matches the stored/extracted sequence.
-        limit: If set, only convert the first ``limit`` records (for testing).
+        n_workers: Parallel workers. ``>1`` dispatches one worker per shard across a process
+            pool (writing to distinct global indices; requires ``chunk_size=1`` so no two
+            workers touch the same chunk) -- essential for Borzoi, whose 93 MB targets are
+            CPU-bound to (de)compress. Relies on a constant records-per-shard (Basenji/Borzoi
+            guarantee this; short shards are caught per-shard).
+        limit: If set, only convert the first ``limit`` records (both paths; for testing).
 
     Returns:
         Summary dict with counts and per-split totals.
@@ -456,69 +464,106 @@ def convert_species(
     g.attrs["celltype_names"] = identifiers
     g.attrs["n_celltypes"] = num_targets
 
+    # Global index where each fold's records start (fold appearance order == zarr write order).
+    offsets, _off = {}, 0
+    for _lab in bed_labels:
+        offsets[_lab] = _off
+        _off += int((bed["split_label"] == _lab).sum())
+
     coords_rows: list[dict] = []
-    seq_buf: list[np.ndarray] = []
-    tgt_buf: list[np.ndarray] = []
-    running = 0
     mismatches = 0
-    done = False
 
-    def _flush() -> None:
-        # Write buffered records as a chunk-aligned block. Row-at-a-time writes into a
-        # (chunk_size, ...) array force a read-modify-write of each chunk object -- ruinous
-        # on GCS. Buffering to chunk_size keeps writes to one object each.
-        if not seq_buf:
-            return
-        seq_arr[running - len(seq_buf) : running] = np.stack(seq_buf)
-        tgt_arr[running - len(tgt_buf) : running] = np.stack(tgt_buf)
-        seq_buf.clear()
-        tgt_buf.clear()
+    if n_workers > 1:
+        if chunk_size != 1:
+            msg = f"n_workers>1 requires chunk_size=1 (got {chunk_size}); concurrent workers must not share a chunk"
+            logger.error(msg)
+            raise ValueError(msg)
+        rps = _records_per_shard(tfr_dir, bed_labels[0], genome_index)
+        logger.info(f"[{species_name}] parallel: {rps} records/shard, {n_workers} workers")
+        coords_rows, mismatches = _convert_parallel(
+            out_zarr,
+            species_name,
+            source,
+            tfr_dir,
+            genome_index,
+            bed,
+            bed_labels,
+            offsets,
+            split_map,
+            rps,
+            input_length,
+            tfr_seq_length,
+            target_bins,
+            num_targets,
+            target_dtype,
+            fasta_path,
+            n_workers,
+            verify_every,
+            limit,
+        )
+        running = len(coords_rows)
+    else:
+        seq_buf: list[np.ndarray] = []
+        tgt_buf: list[np.ndarray] = []
+        running = 0
+        done = False
 
-    for label in bed_labels:
-        bed_sub = bed[bed["split_label"] == label]
-        shards = _list_shards(tfr_dir, label, genome_index)
-        examples = _iter_examples(shards)
-        for row, (seq_raw, tgt_raw) in zip(bed_sub.itertuples(index=False), examples, strict=False):
-            chrom, start, end = str(row.chrom), int(row.start), int(row.end)
-            target = decode_target(tgt_raw, target_bins, num_targets)
+        def _flush() -> None:
+            # Write buffered records as a chunk-aligned block. Row-at-a-time writes into a
+            # (chunk_size, ...) array force a read-modify-write of each chunk object -- ruinous
+            # on GCS. Buffering to chunk_size keeps writes to one object each.
+            if not seq_buf:
+                return
+            seq_arr[running - len(seq_buf) : running] = np.stack(seq_buf)
+            tgt_arr[running - len(tgt_buf) : running] = np.stack(tgt_buf)
+            seq_buf.clear()
+            tgt_buf.clear()
 
-            if spec.seq_encoding == "onehot":
-                stored_idx, left_pad, right_pad = extract_padded_indices(fa, chrom, start, end, input_length)
-            else:
-                stored_idx = decode_sequence(seq_raw, spec.seq_encoding, tfr_seq_length)
-                left_pad = right_pad = 0
-                if input_length != tfr_seq_length:  # borzoi always equal, but keep general
+        for label in bed_labels:
+            bed_sub = bed[bed["split_label"] == label]
+            shards = _list_shards(tfr_dir, label, genome_index)
+            examples = _iter_examples(shards)
+            for row, (seq_raw, tgt_raw) in zip(bed_sub.itertuples(index=False), examples, strict=False):
+                chrom, start, end = str(row.chrom), int(row.start), int(row.end)
+                target = decode_target(tgt_raw, target_bins, num_targets)
+
+                if spec.seq_encoding == "onehot":
                     stored_idx, left_pad, right_pad = extract_padded_indices(fa, chrom, start, end, input_length)
+                else:
+                    stored_idx = decode_sequence(seq_raw, spec.seq_encoding, tfr_seq_length)
+                    left_pad = right_pad = 0
+                    if input_length != tfr_seq_length:  # borzoi always equal, but keep general
+                        stored_idx, left_pad, right_pad = extract_padded_indices(fa, chrom, start, end, input_length)
 
-            if verify_every and (running % verify_every == 0):
-                if not _verify_record(fa, spec, seq_raw, tfr_seq_length, chrom, start, end, input_length):
-                    mismatches += 1
+                if verify_every and (running % verify_every == 0):
+                    if not _verify_record(fa, spec, seq_raw, tfr_seq_length, chrom, start, end, input_length):
+                        mismatches += 1
 
-            seq_buf.append(stored_idx)
-            tgt_buf.append(target.astype(target_dtype))
-            coords_rows.append(
-                {
-                    "chrom": chrom,
-                    "start": start,
-                    "end": end,
-                    "id": f"{chrom}_{start}_{end}",
-                    "left_pad": left_pad,
-                    "right_pad": right_pad,
-                    "fold": label,
-                    "split": split_map[label],
-                }
-            )
-            running += 1
-            if len(seq_buf) == chunk_size:
-                _flush()
-            if running % 2000 == 0:
-                logger.info(f"[{species_name}] {running}/{n_total} records written")
-            if limit is not None and running >= limit:
-                done = True
+                seq_buf.append(stored_idx)
+                tgt_buf.append(target.astype(target_dtype))
+                coords_rows.append(
+                    {
+                        "chrom": chrom,
+                        "start": start,
+                        "end": end,
+                        "id": f"{chrom}_{start}_{end}",
+                        "left_pad": left_pad,
+                        "right_pad": right_pad,
+                        "fold": label,
+                        "split": split_map[label],
+                    }
+                )
+                running += 1
+                if len(seq_buf) == chunk_size:
+                    _flush()
+                if running % 2000 == 0:
+                    logger.info(f"[{species_name}] {running}/{n_total} records written")
+                if limit is not None and running >= limit:
+                    done = True
+                    break
+            if done:
                 break
-        if done:
-            break
-    _flush()  # remaining tail (< chunk_size)
+        _flush()  # remaining tail (< chunk_size)
 
     if fa is not None:
         fa.close()
@@ -533,7 +578,8 @@ def convert_species(
         logger.error(msg)
         raise ValueError(msg)
 
-    coords = pd.DataFrame(coords_rows)
+    # Explicit columns (drops the parallel path's internal "gidx" sort key).
+    coords = pd.DataFrame(coords_rows)[["chrom", "start", "end", "id", "left_pad", "right_pad", "fold", "split"]]
     id_list = coords["id"].tolist()
     max_id = max(MAX_ID_LEN, max(len(s) for s in id_list))
     id_arr = g.create_array("id", shape=(running,), chunks=(chunk_size,), dtype=f"U{max_id}", compressor=comp)
@@ -590,3 +636,148 @@ def _verify_record(
         logger.warning(f"seq mismatch at {chrom}:{start}-{end}: {n_diff}/{tfr_seq_length} bp differ")
         return False
     return True
+
+
+def _records_per_shard(tfr_dir: str, first_label: str, genome_index: int | None) -> int:
+    """Count records in the first shard (Basenji/Borzoi write a constant count per shard)."""
+    first_shard = _list_shards(tfr_dir, first_label, genome_index)[0]
+    return sum(1 for _ in _iter_examples([first_shard]))
+
+
+def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
+    """Worker: convert one TFRecord shard, writing records to their global zarr indices.
+
+    Each record maps to a distinct global index (``gstart + j``); with ``chunk_size=1`` every
+    write is a separate chunk object, so concurrent workers never touch the same chunk. Returns
+    ``(coords_rows, n_mismatches)``. Raises if the shard's record count != the expected bed slice
+    (a non-uniform middle shard would otherwise misalign the arrays).
+    """
+    import zarr as _zarr
+    from pyfaidx import Fasta as _Fasta
+
+    shard_path, fold_label, gstart, chroms, starts, ends, verify = task
+    spec = SOURCE_SPECS[cfg["source"]]
+    g = _zarr.open_group(cfg["zarr_root"], mode="r+")[cfg["species"]]
+    seq_arr, tgt_arr = g["seq"], g["target"]
+    fa = _Fasta(cfg["fasta_path"]) if cfg["fasta_path"] else None
+    input_length, tfr_seq_length = cfg["input_length"], cfg["tfr_seq_length"]
+    target_bins, num_targets, tdt = cfg["target_bins"], cfg["num_targets"], cfg["target_dtype"]
+
+    rows: list[dict] = []
+    mism = n = 0
+    for j, (seq_raw, tgt_raw) in enumerate(_iter_examples([shard_path])):
+        if j >= len(chroms):
+            break  # limit-truncated task (or extra records); process only the expected slice
+        chrom, start, end = str(chroms[j]), int(starts[j]), int(ends[j])
+        target = decode_target(tgt_raw, target_bins, num_targets)
+        if spec.seq_encoding == "onehot":
+            stored_idx, lp, rp = extract_padded_indices(fa, chrom, start, end, input_length)
+        else:
+            stored_idx = decode_sequence(seq_raw, spec.seq_encoding, tfr_seq_length)
+            lp = rp = 0
+            if input_length != tfr_seq_length:
+                stored_idx, lp, rp = extract_padded_indices(fa, chrom, start, end, input_length)
+        if verify and j == 0 and fa is not None:
+            if not _verify_record(fa, spec, seq_raw, tfr_seq_length, chrom, start, end, input_length):
+                mism += 1
+        seq_arr[gstart + j] = stored_idx
+        tgt_arr[gstart + j] = np.asarray(target).astype(tdt)
+        rows.append(
+            {
+                "gidx": gstart + j,
+                "chrom": chrom,
+                "start": start,
+                "end": end,
+                "id": f"{chrom}_{start}_{end}",
+                "left_pad": int(lp),
+                "right_pad": int(rp),
+                "fold": fold_label,
+            }
+        )
+        n += 1
+    if fa is not None:
+        fa.close()
+    if n != len(chroms):
+        msg = f"{shard_path}: {n} records, expected {len(chroms)} (non-uniform/short shard?)"
+        logger.error(msg)
+        raise ValueError(msg)
+    return rows, mism
+
+
+def _convert_parallel(
+    out_zarr,
+    species_name,
+    source,
+    tfr_dir,
+    genome_index,
+    bed,
+    bed_labels,
+    offsets,
+    split_map,
+    rps,
+    input_length,
+    tfr_seq_length,
+    target_bins,
+    num_targets,
+    target_dtype,
+    fasta_path,
+    n_workers,
+    verify_every,
+    limit=None,
+) -> tuple[list[dict], int]:
+    """Dispatch one worker per shard across a process pool; return (coords_rows, mismatches).
+
+    Shard *i* of a fold starts at within-fold offset ``i * rps`` (records/shard is constant),
+    so each shard's global index range is exact without a counting pass.
+    """
+    cfg = {
+        "zarr_root": str(out_zarr),
+        "species": species_name,
+        "source": source,
+        "input_length": input_length,
+        "tfr_seq_length": tfr_seq_length,
+        "target_bins": target_bins,
+        "num_targets": num_targets,
+        "target_dtype": target_dtype,
+        "fasta_path": str(fasta_path) if fasta_path else None,
+    }
+    verify_stride = max(1, verify_every // rps) if verify_every else 0
+    tasks = []
+    for label in bed_labels:
+        sub = bed[bed["split_label"] == label].reset_index(drop=True)
+        base = offsets[label]
+        for i, shard in enumerate(_list_shards(tfr_dir, label, genome_index)):
+            within = i * rps
+            if within >= len(sub) or (limit is not None and base + within >= limit):
+                break
+            count = min(rps, len(sub) - within)
+            if limit is not None:
+                count = min(count, limit - (base + within))
+            sl = sub.iloc[within : within + count]
+            verify = bool(verify_stride) and (i % verify_stride == 0)
+            tasks.append(
+                (
+                    shard,
+                    label,
+                    base + within,
+                    sl["chrom"].tolist(),
+                    sl["start"].to_numpy(),
+                    sl["end"].to_numpy(),
+                    verify,
+                )
+            )
+
+    logger.info(f"[{species_name}] {len(tasks)} shards across {n_workers} workers")
+    worker = functools.partial(_process_shard, cfg=cfg)
+    rows_all: list[dict] = []
+    mism = 0
+    with mp.get_context("spawn").Pool(n_workers) as pool:
+        for k, (rows, m) in enumerate(pool.imap_unordered(worker, tasks)):
+            rows_all.extend(rows)
+            mism += m
+            if (k + 1) % 200 == 0:
+                logger.info(f"[{species_name}] {k + 1}/{len(tasks)} shards done")
+    rows_all.sort(key=lambda r: r["gidx"])
+    for r in rows_all:
+        r["split"] = split_map[r["fold"]]
+    return rows_all, mism

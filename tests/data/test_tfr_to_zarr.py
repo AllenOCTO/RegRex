@@ -122,3 +122,45 @@ def test_assign_splits_from_folds_regenerates_column_without_arrays(tmp_path):
 def test_join_keeps_gs_url_intact():
     assert _join("gs://bucket/data", "tables", "x.parquet") == "gs://bucket/data/tables/x.parquet"
     assert _is_remote("gs://bucket/x") and not _is_remote("/local/x")
+
+
+def test_process_shard_writes_global_indices_and_guards_short_shard(tmp_path, monkeypatch):
+    """The parallel worker writes each record to gstart+j and fails loud on a short shard."""
+    import zarr
+
+    import regrex.data.tfr_to_zarr as m
+
+    root = zarr.open_group(str(tmp_path / "d.zarr"), mode="a")
+    g = root.require_group("sp")
+    g.create_array("seq", shape=(10, 8), chunks=(1, 8), dtype="int8")
+    g.create_array("target", shape=(10, 2, 3), chunks=(1, 2, 3), dtype="float16")
+
+    seqs = [np.array([0, 1, 2, 3, 0, 1, 2, 3], dtype=np.uint8), np.array([3, 2, 1, 0, 3, 2, 1, 0], dtype=np.uint8)]
+    tgts = [np.arange(6, dtype=np.float16), (np.arange(6) + 10).astype(np.float16)]
+    monkeypatch.setattr(
+        m, "_iter_examples", lambda shards: iter([(s.tobytes(), t.tobytes()) for s, t in zip(seqs, tgts, strict=True)])
+    )
+
+    cfg = {
+        "zarr_root": str(tmp_path / "d.zarr"),
+        "species": "sp",
+        "source": "borzoi",
+        "input_length": 8,
+        "tfr_seq_length": 8,
+        "target_bins": 2,
+        "num_targets": 3,
+        "target_dtype": "float16",
+        "fasta_path": None,
+    }
+    task = ("shard.tfr", "fold0", 5, ["chr1", "chr1"], np.array([0, 100]), np.array([8, 108]), False)
+    rows, mism = m._process_shard(task, cfg)
+    assert mism == 0 and [r["gidx"] for r in rows] == [5, 6]
+
+    gg = zarr.open_group(str(tmp_path / "d.zarr"), mode="r")["sp"]
+    np.testing.assert_array_equal(gg["seq"][5], seqs[0].astype(np.int8))
+    np.testing.assert_array_equal(np.asarray(gg["target"][6]), tgts[1].reshape(2, 3))
+
+    # Expected 3 records but the shard only yields 2 -> raise (would otherwise misalign).
+    short = ("s.tfr", "fold0", 0, ["c", "c", "c"], np.array([0, 0, 0]), np.array([8, 8, 8]), False)
+    with pytest.raises(ValueError, match="records, expected"):
+        m._process_shard(short, cfg)
