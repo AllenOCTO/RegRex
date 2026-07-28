@@ -15,8 +15,26 @@ from torch.utils.data import Dataset, Sampler
 from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
 from regrex.data.specificity import load_specificity_mask
 from regrex.utils.logger import setup_logger
+from regrex.utils.remote_paths import is_remote, rjoin, rparent
 
 logger = setup_logger(__name__)
+
+
+def _path_exists(path: str | Path) -> bool:
+    """Existence check that works for local paths and fsspec URLs (``gs://``)."""
+    if is_remote(path):
+        import fsspec
+
+        fs, _, _ = fsspec.get_fs_token_paths(str(path))
+        return fs.exists(str(path))
+    return Path(path).exists()
+
+
+def _default_tables_dir(zarr_root: str | Path, override: str | Path | None) -> str:
+    """Resolve the coords/tables directory: explicit override, else ``tables/`` beside the zarr."""
+    if override is not None:
+        return str(override)
+    return rjoin(rparent(zarr_root), "tables")
 
 
 def build_celltype_union_mapping(zarr_root: Path, species_list: list[str]) -> dict:
@@ -103,7 +121,7 @@ class SingleSpecieDataset(Dataset):
                 such as `ReverseComplement` operate on.
             verify_on_init: If True and split_config method is 'orthology', verify index correspondence on init
         """
-        self.zarr_root = Path(zarr_root)
+        self.zarr_root = zarr_root if is_remote(zarr_root) else Path(zarr_root)
         self.split = split
         self.species = species
 
@@ -210,14 +228,10 @@ class SingleSpecieDataset(Dataset):
             List of indices for windows on specified chromosomes
         """
         # Load coords — allow explicit override via split_config["tables_dir"]
-        tables_dir_override = split_config.get("tables_dir")
-        if tables_dir_override is not None:
-            tables_dir = Path(tables_dir_override)
-        else:
-            tables_dir = self.zarr_root.parent / "tables"
-        coords_path = tables_dir / f"{self.species}_coords.parquet"
+        tables_dir = _default_tables_dir(self.zarr_root, split_config.get("tables_dir"))
+        coords_path = rjoin(tables_dir, f"{self.species}_coords.parquet")
 
-        if not coords_path.exists():
+        if not _path_exists(coords_path):
             msg = f"Coords file not found: {coords_path}"
             logger.error(msg)
             raise FileNotFoundError(msg)
@@ -304,11 +318,9 @@ class SingleSpecieDataset(Dataset):
             msg = "'splits_dir' must be provided in split_config for orthology-based splitting."
             logger.error(msg)
             raise ValueError(msg)
-        if not isinstance(splits_dir, Path):
-            splits_dir = Path(splits_dir)
-        coords_path = splits_dir / f"{self.species}_coords.parquet"
+        coords_path = rjoin(splits_dir, f"{self.species}_coords.parquet")
 
-        if not coords_path.exists():
+        if not _path_exists(coords_path):
             raise FileNotFoundError(f"Coords file not found: {coords_path}")
 
         # Check if splits have been assigned
@@ -404,15 +416,14 @@ class SingleSpecieDataset(Dataset):
             f"({100.0 * after / max(1, before):.1f}%); sidecar={table_path}"
         )
 
-    def _resolve_specificity_table_path(self, split_config: dict, filt_cfg: dict) -> Path:
+    def _resolve_specificity_table_path(self, split_config: dict, filt_cfg: dict) -> str:
         """Resolve the specificity sidecar path, defaulting to the tables dir."""
         table_path = filt_cfg.get("table_path")
         if table_path is not None:
-            return Path(table_path)
+            return str(table_path)
 
-        tables_dir_override = split_config.get("tables_dir")
-        tables_dir = Path(tables_dir_override) if tables_dir_override is not None else self.zarr_root.parent / "tables"
-        return tables_dir / f"{self.species}_specificity.parquet"
+        tables_dir = _default_tables_dir(self.zarr_root, split_config.get("tables_dir"))
+        return rjoin(tables_dir, f"{self.species}_specificity.parquet")
 
     def _verify_index_correspondence(self, n_random_checks: int = 20, check_boundaries: bool = True):
         """
@@ -424,10 +435,10 @@ class SingleSpecieDataset(Dataset):
         """
         logger.info(f"[{self.species}][{self.split}] Verifying index correspondence...")
 
-        tables_dir = self.zarr_root.parent / "tables"
-        coords_path = tables_dir / f"{self.species}_coords.parquet"
+        tables_dir = _default_tables_dir(self.zarr_root, None)
+        coords_path = rjoin(tables_dir, f"{self.species}_coords.parquet")
 
-        if not coords_path.exists():
+        if not _path_exists(coords_path):
             logger.warning(f"Cannot verify: {coords_path} not found")
             return
 
@@ -579,7 +590,7 @@ class MultiSpecieRandomDataset(Dataset):
                 instances so per-species state (e.g. `StochasticShift`'s effective
                 `max_shift` after `validate`) can't leak across species.
         """
-        self.zarr_root = Path(zarr_root)
+        self.zarr_root = zarr_root if is_remote(zarr_root) else Path(zarr_root)
         self.split = split
         self.species_list = species_list
         self.seed = seed

@@ -114,6 +114,12 @@ s3 = [
     "boto3>=1.42.19",
     "s3fs>=2025.10.0",
 ]
+gcs = [
+    "gcsfs>=2025.10.0",
+]
+tf = [
+    "tensorflow>=2.21.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

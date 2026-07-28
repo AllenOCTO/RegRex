@@ -19,6 +19,7 @@ from regrex.data.zarr_dataset import (
     collate_multispecies_random,
 )
 from regrex.utils.logger import setup_logger
+from regrex.utils.remote_paths import is_remote
 
 logger = setup_logger(__name__)
 
@@ -70,7 +71,7 @@ class ZarrDataModule(L.LightningDataModule):
             else dict(split_config)
         )
 
-        self.zarr_root = Path(zarr_root)
+        self.zarr_root = zarr_root if is_remote(zarr_root) else Path(zarr_root)
         self.mode = mode
         self.split_config = split_config
         self.batch_size = batch_size
