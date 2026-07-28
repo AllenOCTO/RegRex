@@ -20,3 +20,4 @@ dropout_rate: 0.2
 attn_dropout: 0.05
 pos_dropout: 0.01
 use_checkpointing: false
+use_flash_attention: false  # requires `uv sync --group flash-attn`; falls back to standard attention if unavailable
