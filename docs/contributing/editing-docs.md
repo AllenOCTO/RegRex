@@ -162,12 +162,30 @@ GPU tutorial previews are submitted by
 submission code from the tutorial commit being executed.
 
 ```mermaid
-flowchart LR
-    A[Reviewed commit SHA] --> B[Approved GitHub environment]
-    B --> C[Trusted dev submission script]
-    C --> D[Credential-free Beaker task]
-    D --> E[Executed notebooks and MkDocs site]
-    E --> F[Short-lived PR artifact]
+flowchart TB
+    A["PR commit<br/>percent .py sources + manifest"]
+
+    subgraph GHA["GitHub Actions"]
+        B["CPU validation<br/>execute CPU tutorials + strict docs build"]
+        C["Manual GPU dispatch<br/>full 40-character SHA"]
+        D{"tutorial-compute<br/>human approval"}
+        E["Trusted submission tooling<br/>BEAKER_TOKEN_TEMP available here only"]
+        F["Archive exact SHA<br/>upload temporary source dataset"]
+        K["14-day preview artifact"]
+        L{"tutorial-preview<br/>human approval"}
+    end
+
+    subgraph BEAKER["Beaker: low-priority L40"]
+        G["Read-only /source mount<br/>no GitHub or Beaker credentials"]
+        H["Execute GPU tutorials<br/>build MkDocs site"]
+        I["ResultSpec: /output<br/>notebooks/ · site/ · tutorial-files/ · commit-sha.txt"]
+    end
+
+    A --> B --> K
+    A --> C --> D
+    D -->|approved| E --> F --> G --> H --> I --> K
+    K --> L
+    L -->|publish static files only| M["Browser preview<br/>/previews/pr-N/"]
 ```
 
 The trusted GitHub runner checks out the requested full commit SHA and creates a
