@@ -31,10 +31,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BEAKER_WORKSPACE: ai1/nautilex-ed
-  BEAKER_BUDGET: ai1/nautilex
-  BEAKER_IMAGE: kasia/ed-session
-  BEAKER_CLUSTER: ai1/octo-nautilex-aws-h100
+  BEAKER_WORKSPACE: ai1/RegRex-CI
+  BEAKER_BUDGET: ai1/octo.ai
+  BEAKER_IMAGE: kasia/regrex-ci
+  BEAKER_CLUSTER: ai1/octo.ai-aws-g6e
 
 jobs:
   dry-run:
@@ -95,7 +95,7 @@ jobs:
 
       - name: Submit workload and download results
         env:
-          BEAKER_TOKEN: ${{ secrets.BEAKER_TOKEN }}
+          BEAKER_TOKEN: ${{ secrets.BEAKER_TOKEN_TEMP }}
           TARGET_COMMIT_SHA: ${{ inputs.commit_sha }}
         run: |
           uv run --with 'beaker-py>=2.6,<3' \

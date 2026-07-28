@@ -20,10 +20,10 @@ def _config(commit_sha: str = "a" * 40):
     return submit_tutorials_beaker.BeakerTutorialConfig(
         repository="AllenOCTO/RegRex",
         commit_sha=commit_sha,
-        workspace="ai1/nautilex-ed",
-        budget="ai1/nautilex",
-        image="kasia/ed-session",
-        clusters=("ai1/octo-nautilex-aws-h100",),
+        workspace="ai1/RegRex-CI",
+        budget="ai1/octo.ai",
+        image="kasia/regrex-ci",
+        clusters=("ai1/octo.ai-aws-g6e",),
         gpu_count=1,
     )
 

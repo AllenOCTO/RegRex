@@ -274,61 +274,11 @@ beaker image create --name ed-experiment ed-experiment:cuda12.8-dev-ubuntu22.04-
 !!! warning
     Rotate the `GITHUB_TOKEN` PAT if it is ever exposed outside the team.
 
-!!! danger "Do not use this image for pull-request code"
-    The baked credential can be read by arbitrary code in the container. Automated
-    tutorial jobs must use a credential-free image and fetch the immutable public
+!!! danger "Do not use this image for untrusted code"
+    The baked credential can be read by arbitrary code in the container. CI
+    jobs that execute untrusted commits must use a credential-free image and fetch the immutable public
     source archive selected by the trusted submission workflow.
 
 ## Verifying your setup
 
 Walk through [Compose and submit, step by step](#compose-and-submit-step-by-step) with the image set to your own and submit the example task. Check that it runs successfully with GPU support — the task should reach the `running` state on your cluster and stream logs in the Beaker UI.
-
-## Automated tutorial rendering
-
-GPU tutorials are submitted by `.github/workflows/tutorials-beaker.yaml`. The
-GitHub runner holds the Beaker credential only long enough to submit, monitor,
-and download results. The remote task receives no GitHub or Beaker token.
-
-```mermaid
-flowchart LR
-    A[Reviewed commit SHA] --> B[Approved GitHub environment]
-    B --> C[Trusted dev submission script]
-    C --> D[Credential-free Beaker task]
-    D --> E[Executed notebooks and MkDocs site]
-    E --> F[Short-lived PR artifact]
-```
-
-### GitHub configuration
-
-1. Create a `tutorial-compute` environment.
-2. Add the maintainers who can authorize GPU spending as required reviewers.
-3. Prevent self-review and disable administrator bypass if repository policy
-   permits it.
-4. Store the Beaker user token as the environment secret `BEAKER_TOKEN`.
-5. Review the workspace, budget, image, and cluster values at the top of
-   `.github/workflows/tutorials-beaker.yaml`.
-
-The selected image must contain `curl`, `tar`, `uv`, and a CUDA runtime, and must
-not contain GitHub, Hugging Face, W&B, or Beaker credentials. The current
-workflow uses `kasia/ed-session`; verify that image before the first real run.
-
-### Running and reviewing a GPU preview
-
-Run **Run GPU Tutorials on Beaker** from the Actions tab with the full
-40-character commit SHA. Keep `dry_run` enabled first. The dry run constructs the
-Beaker v2 experiment specification with the pinned client and does not read the
-Beaker secret.
-
-After reviewing the specification, run it again with `dry_run` disabled and
-approve the `tutorial-compute` environment. The execution job deliberately
-checks out the submission script from `dev`; the requested commit is downloaded
-only inside the credential-free Beaker task. The resulting executed notebooks
-and rendered site are uploaded as a GitHub artifact for 14 days.
-
-### Testing workflow changes before merge
-
-During development, both tutorial workflows have a temporary push trigger for
-`feat/tutorial-docs-pipeline`. The ordinary workflow executes CPU tutorials and
-builds the site. The Beaker workflow performs only a dry run on branch pushes,
-so feature-branch workflow code never receives `BEAKER_TOKEN`. Remove both
-temporary push triggers before merging into `dev`.

@@ -130,3 +130,72 @@ ENABLE_GIT_COMMITTERS=false uv run mkdocs serve
 The generated notebooks in `docs/generated/tutorials/` record the SHA-256 hash
 of their percent-format source. The documentation build rejects executed
 notebooks whose source hash is stale.
+
+### Automated GPU previews
+
+GPU tutorial previews are submitted by
+`.github/workflows/tutorials-beaker.yaml`. The workflow separates trusted
+submission code from the tutorial commit being executed.
+
+```mermaid
+flowchart LR
+    A[Reviewed commit SHA] --> B[Approved GitHub environment]
+    B --> C[Trusted dev submission script]
+    C --> D[Credential-free Beaker task]
+    D --> E[Executed notebooks and MkDocs site]
+    E --> F[Short-lived PR artifact]
+```
+
+The Beaker task does not synchronize a branch with `git pull`. For this public
+repository, it downloads GitHub's immutable source archive for the requested full
+commit SHA and records that SHA in `commit-sha.txt`. This ensures the code that
+runs is exactly the version reviewed in the PR, without putting a GitHub token
+in the image or remote workload.
+
+If the repository becomes private, the trusted GitHub runner should package the
+selected commit, upload it as a Beaker dataset, and mount that dataset read-only
+in the task. Do not solve private access by adding a GitHub token to the runtime
+image. A read-only token can still expose the complete private repository to
+untrusted PR code.
+
+The workflow currently uses:
+
+| Setting | Value |
+|---------|-------|
+| Workspace | `ai1/RegRex-CI` |
+| Budget | `ai1/octo.ai` |
+| Image | `kasia/regrex-ci` |
+| Cluster | `ai1/octo.ai-aws-g6e` |
+| GPU | 1 L40 |
+| Priority | Low |
+
+The `kasia/regrex-ci` image must contain `curl`, `tar`, `uv`, and a CUDA runtime,
+and must not contain GitHub, Hugging Face, W&B, or Beaker credentials.
+
+#### GitHub configuration
+
+1. Create a `tutorial-compute` environment.
+2. Add the maintainers who can authorize GPU spending as required reviewers.
+3. Prevent self-review and disable administrator bypass if repository policy
+   permits it.
+4. Store the Beaker user token as the environment or repository secret
+   `BEAKER_TOKEN_TEMP`.
+
+Run **Run GPU Tutorials on Beaker** from the Actions tab with the full
+40-character commit SHA. Keep `dry_run` enabled first. The dry run constructs the
+Beaker v2 experiment specification at low priority with the pinned client and
+does not read the Beaker secret.
+
+After reviewing the specification, run it again with `dry_run` disabled and
+approve the `tutorial-compute` environment. The execution job checks out the
+submission script from `dev`; the requested commit is downloaded only inside
+the credential-free Beaker task. Executed notebooks and the rendered site are
+uploaded as a GitHub artifact for 14 days.
+
+#### Testing workflow changes before merge
+
+During development, both tutorial workflows have a temporary push trigger for
+`feat/tutorial-docs-pipeline`. The ordinary workflow executes CPU tutorials and
+builds the site. The Beaker workflow performs only a dry run on branch pushes,
+so feature-branch workflow code never receives `BEAKER_TOKEN_TEMP`. Remove both
+temporary push triggers before merging into `dev`.

@@ -92,7 +92,7 @@ def build_experiment_spec(config: BeakerTutorialConfig) -> object:
         name=f"tutorials-{config.commit_sha[:12]}",
         beaker_image=config.image,
         cluster=list(config.clusters),
-        priority=BeakerJobPriority.normal,
+        priority=BeakerJobPriority.low,
         command=["bash", "-c"],
         arguments=[build_task_command(config)],
         resources={"gpuCount": config.gpu_count},
