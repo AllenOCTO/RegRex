@@ -43,6 +43,9 @@ theme:
 
 plugins:
   - search
+  - mkdocs-jupyter:
+      execute: false
+      include_source: true
   - mkdocstrings:
       handlers:
         python:
@@ -103,6 +106,17 @@ nav:
   - Getting Started:
       - Installation: getting-started/installation.md
       - Quick Start: getting-started/quick-start.md
+  - Tutorials:
+      - Dilated CNN finetuning: generated/tutorials/dilated_cnn_finetuning.ipynb
+      - Implement a new model: generated/tutorials/implement_new_model.ipynb
+      - Inference fill strategies: generated/tutorials/inference_fill_strategies.ipynb
+      - Genomic region visualization: generated/tutorials/genomic_region_visualization.ipynb
+      - Gradient attribution: generated/tutorials/gradient_attribution.ipynb
+      - Marginalization analysis: generated/tutorials/marginalization_analysis.ipynb
+      - Model interpretation: generated/tutorials/model_interpretation.ipynb
+      - Dilated CNN inference: generated/tutorials/dilated_cnn_inference.ipynb
+      - Dilated CNN classification finetuning: generated/tutorials/dilated_cnn_classification_finetuning.ipynb
+      - Push a model to Hugging Face Hub: generated/tutorials/push_model_to_hub.ipynb
   - Guides:
       - Training: guides/training.md
       - Finetuning: guides/finetuning.md

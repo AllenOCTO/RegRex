@@ -147,7 +147,7 @@ def _status_cell(spec: TutorialSpec) -> nbformat.NotebookNode:
         detail = spec.reason
     else:
         detail = f"Run the `{spec.execution}` tutorial workflow to generate validated outputs."
-    text = f'!!! note "Tutorial execution status"\n    This source-only rendering has not been executed. {detail}'
+    text = f"> **Tutorial execution status:** This source-only rendering has not been executed. {detail}"
     return nbformat.v4.new_markdown_cell(text)
 
 

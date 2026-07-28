@@ -55,6 +55,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --group docs
 
+      - name: Prepare tutorial pages
+        run: uv run python scripts/tutorial_docs.py prepare
+
       - name: Build documentation (strict)
         env:
           ENABLE_GIT_COMMITTERS: false

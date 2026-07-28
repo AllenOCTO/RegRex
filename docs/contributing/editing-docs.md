@@ -95,23 +95,38 @@ Output goes to `site/`. The GitHub Pages deployment is configured to build from 
 
 ## Tutorials
 
-Tutorials in `tutorials/` are maintained as Jupytext percent-format `.py` scripts and mirrored to `.ipynb` notebooks.
+Tutorials in `tutorials/` are maintained only as Jupytext percent-format `.py`
+scripts. Generated `.ipynb` files and their outputs are build artifacts and
+must not be committed.
 
-The `.py` file is the source of truth in git because notebook JSON outputs can crowd diffs and make review harder.
+Add every tutorial to `tutorials/manifest.yaml`. The manifest records whether
+the tutorial can run on a CPU, requires a GPU, is blocked on non-public data, or
+has external side effects that require manual execution.
 
-When you edit a tutorial, keep both files synchronized:
-
-1. If you edit the `.py` file, regenerate the notebook.
-2. If you edit the `.ipynb` file, sync changes back to `.py` before committing.
-
-Convert script to notebook:
-
-```bash
-uv run jupytext --to notebook tutorials/my_tutorial.py
-```
-
-Sync notebook back to script:
+Validate the manifest and convert every source:
 
 ```bash
-uv run jupytext --to py:percent tutorials/my_tutorial.ipynb
+uv run python scripts/tutorial_docs.py validate
 ```
+
+Execute the portable CPU tutorials and build their rendered pages:
+
+```bash
+uv run python scripts/tutorial_docs.py execute \
+  --execution cpu \
+  --output-dir build/tutorials
+uv run python scripts/tutorial_docs.py prepare \
+  --executed-dir build/tutorials
+ENABLE_GIT_COMMITTERS=false uv run mkdocs build --strict
+```
+
+For a fast source-only documentation preview:
+
+```bash
+uv run python scripts/tutorial_docs.py prepare
+ENABLE_GIT_COMMITTERS=false uv run mkdocs serve
+```
+
+The generated notebooks in `docs/generated/tutorials/` record the SHA-256 hash
+of their percent-format source. The documentation build rejects executed
+notebooks whose source hash is stale.
