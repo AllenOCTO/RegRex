@@ -226,8 +226,15 @@ def extract_padded_indices(fa: Fasta, chrom: str, start: int, end: int, length: 
     return seq_to_indices(seq), left_pad, right_pad
 
 
-def _read_targets_txt(species_dir: str | Path, num_targets: int) -> tuple[list[str], list[str]]:
-    """Read ``targets.txt`` and return ``(identifiers, descriptions)``, asserting the count."""
+# Per-track columns from targets.txt needed to reproduce Borzoi's soft-clip ("squashed scale")
+# target transform and its inverse. The transform is baked into the stored TFRecord targets, so
+# values must be inverted per-track from these (never hard-coded: clip_soft/scale/sum_stat vary
+# by assay). See baskerville hound_data_read.py / borzoi-pytorch undo_squashed_scale.
+TRACK_PARAM_COLUMNS = ("clip", "clip_soft", "scale", "sum_stat", "strand_pair")
+
+
+def _read_targets_txt(species_dir: str | Path, num_targets: int) -> tuple[list[str], list[str], pd.DataFrame]:
+    """Read ``targets.txt``; return ``(identifiers, descriptions, targets_df)``, asserting the count."""
     targets = pd.read_csv(_join(species_dir, "targets.txt"), sep="\t")
     if len(targets) != num_targets:
         msg = f"targets.txt has {len(targets)} rows, statistics.json says num_targets={num_targets}"
@@ -235,7 +242,7 @@ def _read_targets_txt(species_dir: str | Path, num_targets: int) -> tuple[list[s
         raise ValueError(msg)
     identifiers = targets["identifier"].astype(str).tolist()
     descriptions = targets["description"].astype(str).tolist() if "description" in targets else identifiers
-    return identifiers, descriptions
+    return identifiers, descriptions, targets
 
 
 def _ordered_split_labels(labels: pd.Series) -> list[str]:
@@ -318,6 +325,7 @@ def convert_species(
     test_folds: Sequence[int] | None = None,
     tables_dir: str | Path | None = None,
     chunk_size: int = 4,
+    chunk_tracks: int | None = None,
     verify_every: int = 500,
     limit: int | None = None,
 ) -> dict:
@@ -351,7 +359,11 @@ def convert_species(
         test_folds: For fold-based sources, fold indices assigned to ``test``.
         tables_dir: Where to write ``<species>_coords.parquet``; defaults to a ``tables/``
             sibling of ``out_zarr``. Local path or fsspec URL.
-        chunk_size: Windows per zarr chunk (kept small for Borzoi's large per-record targets).
+        chunk_size: Windows per zarr chunk. Use 1 for Borzoi (a single record's target is
+            ~90 MB, so multi-record chunks are unwieldy and hurt random-access training).
+        chunk_tracks: Tracks per target chunk; defaults to ``min(512, num_targets)``. Pass
+            ``num_targets`` for Borzoi so each record's target is one chunk object (no track
+            splitting), which is optimal when training reads all tracks.
         verify_every: FASTA-verify every Nth record (0 disables). Verification decodes the
             TFRecord sequence and checks it matches the stored/extracted sequence.
         limit: If set, only convert the first ``limit`` records (for testing).
@@ -384,7 +396,7 @@ def convert_species(
             raise ValueError(msg)
         fa = Fasta(str(fasta_path))
 
-    identifiers, descriptions = _read_targets_txt(species_dir, num_targets)
+    identifiers, descriptions, targets_df = _read_targets_txt(species_dir, num_targets)
 
     bed = pd.read_csv(
         _join(species_dir, "sequences.bed"), sep="\t", header=None, names=["chrom", "start", "end", "split_label"]
@@ -421,10 +433,11 @@ def convert_species(
         "seq", shape=(n_total, input_length), chunks=(chunk_size, input_length), dtype="int8", compressor=comp
     )
     seq_arr.attrs["shift_pad"] = 0
+    track_chunk = min(512, num_targets) if chunk_tracks is None else min(chunk_tracks, num_targets)
     tgt_arr = g.create_array(
         "target",
         shape=(n_total, target_bins, num_targets),
-        chunks=(chunk_size, target_bins, min(512, num_targets)),
+        chunks=(chunk_size, target_bins, track_chunk),
         dtype=target_dtype,
         compressor=comp,
     )
@@ -435,6 +448,11 @@ def convert_species(
     tgt_arr.attrs["bin_size"] = bin_size
     tgt_arr.attrs["descriptions"] = descriptions
     tgt_arr.attrs["source"] = source
+    # Per-track transform params (for the Borzoi soft-clip inverse); stored so the transform is
+    # reproducible from the zarr alone. Values are already applied to the stored targets.
+    for col in TRACK_PARAM_COLUMNS:
+        if col in targets_df:
+            tgt_arr.attrs[f"track_{col}"] = targets_df[col].tolist()
     g.attrs["celltype_names"] = identifiers
     g.attrs["n_celltypes"] = num_targets
 
@@ -506,6 +524,12 @@ def convert_species(
         fa.close()
     if verify_every and mismatches:
         msg = f"[{species_name}] {mismatches} FASTA/TFRecord sequence mismatches -- alignment or genome build is wrong"
+        logger.error(msg)
+        raise ValueError(msg)
+    if limit is None and running != n_total:
+        # sequences.bed row count must equal the TFRecord record count; a shortfall means a
+        # missing/corrupt shard, which would silently truncate and misalign the arrays.
+        msg = f"[{species_name}] wrote {running} records but sequences.bed has {n_total} (missing/extra TFRecords?)"
         logger.error(msg)
         raise ValueError(msg)
 
