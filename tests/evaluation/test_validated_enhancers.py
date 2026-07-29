@@ -968,3 +968,27 @@ class TestBigWigSignalScoring:
         cfg = self._cfg(str(path), sequence_column="Sequence")
         with pytest.raises(ValueError, match="Coordinates"):
             load_validated_enhancer_entry(cfg, model=model)
+
+    def test_inverted_coordinate_recorded_as_invalid_coordinate(self, tmp_path: Path) -> None:
+        # A coordinate with end <= start is malformed, not a fetch failure.
+        model = self._model(tmp_path)
+        path = tmp_path / "enhancers.csv"
+        pd.DataFrame(
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "CellA", "Coordinates": "chr1:10-20"},
+                {"Enhancer ID": "e2", "Primary TCP": "CellB", "Coordinates": "chr1:20-10"},
+            ]
+        ).to_csv(path, index=False)
+        entry = load_validated_enhancer_entry(self._cfg(str(path)), model=model)
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+
+        assert result.per_row_table["enhancer_id"].tolist() == ["e1"]
+        assert result.skipped_table["drop_reason"].tolist() == ["invalid_coordinate"]
+        assert result.skipped_table["enhancer_id"].tolist() == ["e2"]
+
+
+def test_as_score_source_rejects_non_score_source() -> None:
+    from regrex.evaluation.score_source import as_score_source
+
+    with pytest.raises(TypeError, match="ScoreSource or BaseModel"):
+        as_score_source(object())

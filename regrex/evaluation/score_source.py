@@ -136,7 +136,11 @@ def as_score_source(obj: ScoreSource | BaseModel) -> ScoreSource:
     """
     if isinstance(obj, BaseModel):
         return SequenceScoreSource(obj)
-    return obj
+    if isinstance(obj, ScoreSource):
+        return obj
+    msg = f"Expected a ScoreSource or BaseModel, got {type(obj).__name__}."
+    logger.error(msg)
+    raise TypeError(msg)
 
 
 def build_score_source(
