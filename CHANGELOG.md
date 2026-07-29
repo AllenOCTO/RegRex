@@ -1,5 +1,69 @@
 # Changelog
 
+## [0.4.0](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.3.1...regrex-bio-v0.4.0) (2026-07-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* DilatedCNN classification checkpoints trained before this change reflect the diluted (unmasked) GAP behavior. With a content_mask the GAP now averages real positions only, so padded-input predictions change. Re-evaluate or retrain affected DilatedCNN classification models. Genomic full-window inputs (all-content mask) and mask-less calls are numerically unchanged.
+
+### Features
+
+* add multinomial Poisson loss ([#284](https://github.com/AllenOCTO/RegRex/issues/284)) ([6bd9e0e](https://github.com/AllenOCTO/RegRex/commit/6bd9e0e499992fe9dd07a7d0c1a4f8d24f1c752c))
+* add per-cell-type accuracy-by-model comparison plot ([#300](https://github.com/AllenOCTO/RegRex/issues/300)) ([176558b](https://github.com/AllenOCTO/RegRex/commit/176558bf2a82ad7f015b9d2709f9a402332d6548))
+* classification metrics ([#259](https://github.com/AllenOCTO/RegRex/issues/259)) ([5b9eb3b](https://github.com/AllenOCTO/RegRex/commit/5b9eb3b059ca2e4c3c4a6fe70eaf877e1b925ed1))
+* configurable inference fill strategies ([#309](https://github.com/AllenOCTO/RegRex/issues/309)) ([c7570d1](https://github.com/AllenOCTO/RegRex/commit/c7570d1d7605f6d3ea116a23c59ff8e99b1415e9))
+* CRESted-style specificity filter for fine-tuning ([#297](https://github.com/AllenOCTO/RegRex/issues/297)) ([e21c443](https://github.com/AllenOCTO/RegRex/commit/e21c443c1ff1bd3528886d0536b73c9cb3d713f6))
+* **data:** empty train_chroms uses all chromosomes not in val/test. Update yamls to set only val_chroms ([#302](https://github.com/AllenOCTO/RegRex/issues/302)) ([18e9ae7](https://github.com/AllenOCTO/RegRex/commit/18e9ae7f1e3883e549b0ac0e6b217e0577e1ae8e))
+* **data:** flexible split modes for sequence table data modules ([#318](https://github.com/AllenOCTO/RegRex/issues/318)) ([a60b5ce](https://github.com/AllenOCTO/RegRex/commit/a60b5cea3bbdc56a50565594bc4b573f02cb8cea))
+* **data:** sequence-to-label classification datamodule ([#276](https://github.com/AllenOCTO/RegRex/issues/276)) ([90a0a73](https://github.com/AllenOCTO/RegRex/commit/90a0a73bc5a6e2132f4cf429e251b1abc26a87c5))
+* **data:** sequence-to-value regression datamodule + lentiMPRA prep ([#306](https://github.com/AllenOCTO/RegRex/issues/306)) ([dd7904a](https://github.com/AllenOCTO/RegRex/commit/dd7904a923076cb8e4ee728574107860d875bcc0))
+* default pattern to centre crop long DNA ([#258](https://github.com/AllenOCTO/RegRex/issues/258)) ([71d8053](https://github.com/AllenOCTO/RegRex/commit/71d8053a02288224d9cff7d19f191e2601a3e6aa))
+* end-to-end DilatedCNN classifier finetuning ([#154](https://github.com/AllenOCTO/RegRex/issues/154)) ([#277](https://github.com/AllenOCTO/RegRex/issues/277)) ([259af88](https://github.com/AllenOCTO/RegRex/commit/259af8815f4ef7846d6d5ec2a7e22b594295ef08))
+* exclude fill from DilatedCNN GAP via content_mask (masked_mean) ([#308](https://github.com/AllenOCTO/RegRex/issues/308)) ([3193133](https://github.com/AllenOCTO/RegRex/commit/31931339f58c8ec9d2fb5dcb9b4dd4657d5c4403))
+* introduce content_mask decoupling validity from the pad value ([#305](https://github.com/AllenOCTO/RegRex/issues/305)) ([361d2a0](https://github.com/AllenOCTO/RegRex/commit/361d2a0dd3acd92a0b660baa0f20315935bc046e))
+* **loss:** add cross_entropy and bce loss configs for classification ([#255](https://github.com/AllenOCTO/RegRex/issues/255)) ([3ec2381](https://github.com/AllenOCTO/RegRex/commit/3ec2381e19248522927168a4181406ef795a2e0b))
+* **models:** configurable head_factory for finetuning adapters ([#253](https://github.com/AllenOCTO/RegRex/issues/253)) ([90527c7](https://github.com/AllenOCTO/RegRex/commit/90527c739e5f4664ee6519e456baff4be18f732f))
+* **models:** model-agnostic ScalarReadoutHead (masked pooling readout) ([#311](https://github.com/AllenOCTO/RegRex/issues/311)) ([76039e4](https://github.com/AllenOCTO/RegRex/commit/76039e47e76e449cb273707c509a9da71347d7d2))
+* port legacy checkpoint targets ([#257](https://github.com/AllenOCTO/RegRex/issues/257)) ([f5d26c5](https://github.com/AllenOCTO/RegRex/commit/f5d26c535fa2b565491d890bddfccabf848c759e))
+* stochastic shift-pad augmentation for zarr datasets ([#301](https://github.com/AllenOCTO/RegRex/issues/301)) ([950cb36](https://github.com/AllenOCTO/RegRex/commit/950cb369e7e0a8df22b6b5243de15ad8121dde1d))
+
+
+### Bug Fixes
+
+* CREsted dilated_cnn porting and regularization ([#291](https://github.com/AllenOCTO/RegRex/issues/291)) ([0d5c4c2](https://github.com/AllenOCTO/RegRex/commit/0d5c4c2f952e84dea0244e193023fd40b333c8bb))
+* **data:** validate split-column values and fail fast on empty train split ([#307](https://github.com/AllenOCTO/RegRex/issues/307)) ([5e14913](https://github.com/AllenOCTO/RegRex/commit/5e14913caa220bde3ce8fd162a74a80d417b6014))
+* **generator:** batch predictions to prevent OOM errors for large models ([#280](https://github.com/AllenOCTO/RegRex/issues/280)) ([59e700c](https://github.com/AllenOCTO/RegRex/commit/59e700ccc01e9bb700f58c7b5080bba2cbb28e1e))
+* **generator:** flatten output tensor to 3D when n_repeats &gt; 1 to pre… ([#281](https://github.com/AllenOCTO/RegRex/issues/281)) ([8ba8755](https://github.com/AllenOCTO/RegRex/commit/8ba87556eb2ed2a3952bae1312158b41eacd8343))
+* seqlets task respects cfg.device instead of always running on CPU ([#275](https://github.com/AllenOCTO/RegRex/issues/275)) ([1653ad5](https://github.com/AllenOCTO/RegRex/commit/1653ad58bf981ab0e049a4bf977381e1ca0f6477))
+
+
+### Documentation
+
+* unify tensor-shape notation across the codebase ([#312](https://github.com/AllenOCTO/RegRex/issues/312)) ([104098a](https://github.com/AllenOCTO/RegRex/commit/104098a4261a3119fa49a052fc1e367538be06cb))
+
+
+### Code Refactoring
+
+* **data:** extract SequenceTableDataModule base for file-backed … ([#296](https://github.com/AllenOCTO/RegRex/issues/296)) ([a2f05e0](https://github.com/AllenOCTO/RegRex/commit/a2f05e07fbc5a722218087475b4929fc4a3ee16f))
+* unify loss/metric bin-masking on content_mask ([#310](https://github.com/AllenOCTO/RegRex/issues/310)) ([883e4f9](https://github.com/AllenOCTO/RegRex/commit/883e4f9b3fbfad629fc1e1f60d2dbddaa08027ef))
+
+
+### Tests
+
+* replace hardcoded nucleotide 4 with NUM_BASES in tests ([#304](https://github.com/AllenOCTO/RegRex/issues/304)) ([f535997](https://github.com/AllenOCTO/RegRex/commit/f535997a3e3126a60fb588281cfee2d34487b8d1))
+
+
+### CI/CD
+
+* back-merge release version bumps from main into dev ([30c9911](https://github.com/AllenOCTO/RegRex/commit/30c9911fdb4787d35b3a22bd45a84ac826e85fb0))
+
+
+### Miscellaneous
+
+* add license ([#251](https://github.com/AllenOCTO/RegRex/issues/251)) ([d06dc49](https://github.com/AllenOCTO/RegRex/commit/d06dc49d659a45cde7bee58d3140b95b8c4e10b2))
+* update main with changes that landed on dev ([864bd65](https://github.com/AllenOCTO/RegRex/commit/864bd65a555b5670cb0caeeed775f94294b8c664))
+
 ## [0.3.1](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.3.0...regrex-bio-v0.3.1) (2026-07-01)
 
 
