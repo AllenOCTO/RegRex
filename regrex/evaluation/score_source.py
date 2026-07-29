@@ -1,6 +1,6 @@
 """Score sources: a uniform interface over the things that score enhancers.
 
-A :class:`ScoreSource` produces a ``(n_rows, n_tracks)`` score matrix for a
+A :class:`ScoreSource` produces a ``(N, C)`` score matrix for a
 validated-enhancer entry. Two concrete sources exist:
 
 - :class:`SequenceScoreSource` wraps a trained :class:`~regrex.models.base.BaseModel`
@@ -35,7 +35,7 @@ _BIGWIG_PREFIX = "bigwig:"
 
 @runtime_checkable
 class ScoreSource(Protocol):
-    """Produces a ``(n_rows, n_tracks)`` score matrix for a validated-enhancer entry."""
+    """Produces a ``(N, C)`` score matrix for a validated-enhancer entry."""
 
     @property
     def needs_sequence_input(self) -> bool:

@@ -297,6 +297,28 @@ def _resolve_shared_labels(scored_entries: list, entries: list[ValidatedEnhancer
     return shared
 
 
+def _resolve_shared_enhancer_ids(scored_entries: list) -> set[object] | None:
+    """Intersect enhancer IDs retained by every compared score source.
+
+    A single source keeps its full scored table. For multiple sources, an empty
+    intersection is an error because no head-to-head metric can be computed.
+    """
+    if len(scored_entries) <= 1:
+        return None
+    per_source = [set(scored.table[scored.entry.enhancer_id_column].tolist()) for scored in scored_entries]
+    shared = set.intersection(*per_source)
+    logger.info("Shared enhancer rows across %d sources: %d", len(scored_entries), len(shared))
+    for scored, enhancer_ids in zip(scored_entries, per_source, strict=True):
+        n_dropped = len(enhancer_ids - shared)
+        if n_dropped:
+            logger.info("  %s drops %d source-specific enhancer rows", scored.entry.name, n_dropped)
+    if not shared:
+        msg = "No enhancer rows were retained by every compared score source."
+        logger.error(msg)
+        raise ValueError(msg)
+    return shared
+
+
 def _run_validated_enhancer_evaluation(
     entries: list[ValidatedEnhancerEntry],
     cfg: DictConfig,
@@ -340,12 +362,18 @@ def _run_validated_enhancer_evaluation(
         return None
 
     shared_labels = _resolve_shared_labels(scored_entries, entries)
+    shared_enhancer_ids = _resolve_shared_enhancer_ids(scored_entries)
 
     summary_frames: list[pd.DataFrame] = []
     per_row_frames: list[pd.DataFrame] = []
     skipped_frames: list[pd.DataFrame] = []
     for scored in scored_entries:
-        result = finalize_validated_enhancer_entry(scored=scored, output_dir=output_dir, shared_labels=shared_labels)
+        result = finalize_validated_enhancer_entry(
+            scored=scored,
+            output_dir=output_dir,
+            shared_labels=shared_labels,
+            shared_enhancer_ids=shared_enhancer_ids,
+        )
         summary_frames.append(result.summary_table)
         per_row_frames.append(result.per_row_table)
         skipped_frames.append(result.skipped_table)

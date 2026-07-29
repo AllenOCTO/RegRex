@@ -45,6 +45,13 @@ class TestBigWigSignalReader:
         assert two_track_reader.summarize("track_a", "chr1", 0, 30, "mean") == pytest.approx(80.0 / 30.0)
         assert two_track_reader.summarize("track_b", "chr1", 0, 30, "mean") == pytest.approx(3.0)
 
+    def test_sparse_mean_treats_uncovered_bases_as_zero(self, tmp_path: Path) -> None:
+        sparse = _write_bigwig(tmp_path / "sparse.bw", [("chr1", 0, 10, 5.0)])
+        reader = BigWigSignalReader({"sparse": str(sparse)})
+
+        # Signal covers 10/100 bases, so the full-span mean is 5 * 10 / 100.
+        assert reader.summarize("sparse", "chr1", 0, 100, "mean") == pytest.approx(0.5)
+
     def test_summarize_max(self, two_track_reader: BigWigSignalReader) -> None:
         assert two_track_reader.summarize("track_a", "chr1", 0, 30, "max") == pytest.approx(5.0)
         assert two_track_reader.summarize("track_b", "chr1", 0, 30, "max") == pytest.approx(3.0)
@@ -96,6 +103,20 @@ class TestBigWigManifestLoading:
         manifest.write_text(yaml.safe_dump({"not_tracks": {}}))
         with pytest.raises(ValueError, match="non-empty 'tracks' mapping"):
             load_bigwig_reader(str(manifest))
+
+    def test_relative_track_path_resolves_from_manifest_directory(self, tmp_path: Path) -> None:
+        manifest_dir = tmp_path / "manifests"
+        tracks_dir = tmp_path / "tracks"
+        manifest_dir.mkdir()
+        tracks_dir.mkdir()
+        track = _write_bigwig(tracks_dir / "a.bw", [("chr1", 0, 30, 1.0)])
+        manifest = manifest_dir / "tracks.yaml"
+        manifest.write_text(yaml.safe_dump({"tracks": {"Astrocyte": "../tracks/a.bw"}}))
+
+        reader = load_bigwig_reader(manifest)
+
+        assert reader.summarize("Astrocyte", "chr1", 0, 30, "mean") == pytest.approx(1.0)
+        assert reader._paths["Astrocyte"] == str(track.resolve())
 
 
 class TestBuildScoreSource:

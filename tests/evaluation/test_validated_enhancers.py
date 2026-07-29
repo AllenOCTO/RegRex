@@ -24,6 +24,7 @@ from regrex.evaluation.metrics_registry import (
 )
 from regrex.evaluation.validated_enhancers import (
     _ScoredEntry,
+    _validate_scored_output,
     finalize_validated_enhancer_entry,
     model_output_subdir,
     run_validated_enhancer_eval,
@@ -751,6 +752,17 @@ class TestSharedTargetRestriction:
         assert top1 == pytest.approx(1.0)
         assert "track2" not in set(result.per_row_table["predicted_top1_track"])
 
+    def test_shared_enhancer_restriction_aligns_metric_rows(self, tmp_path: Path) -> None:
+        result = finalize_validated_enhancer_entry(
+            self._scored(),
+            output_dir=tmp_path,
+            shared_enhancer_ids={"e1", "e3"},
+        )
+
+        assert result.per_row_table["enhancer_id"].tolist() == ["e1", "e3"]
+        skipped = result.skipped_table.set_index("enhancer_id")
+        assert skipped.loc["e2", "drop_reason"] == "not_shared_enhancer"
+
     def test_run_eval_honors_restrict_to_shared_targets(self, tmp_path: Path) -> None:
         # restrict_to_shared_targets with a model missing track2: L2 is unsupported,
         # so its row is dropped and track2 is excluded from the ranking candidates.
@@ -835,6 +847,26 @@ class TestZeroTrackResolution:
         )
         with pytest.raises(ValueError, match="resolves to a model track"):
             finalize_validated_enhancer_entry(scored, output_dir=tmp_path, shared_labels=None)
+
+
+class TestScoreSourceOutputValidation:
+    TABLE = pd.DataFrame({"Enhancer ID": ["e1", "e2"]})
+    TRACKS = ["track_a", "track_b"]
+
+    def test_accepts_finite_matching_score_matrix(self) -> None:
+        _validate_scored_output(torch.ones((2, 2)), self.TABLE, self.TRACKS)
+
+    @pytest.mark.parametrize("shape", [(2,), (1, 2), (2, 1), (2, 2, 1)])
+    def test_rejects_shape_contract_violations(self, shape: tuple[int, ...]) -> None:
+        with pytest.raises(ValueError, match=r"shape \(N, C\)"):
+            _validate_scored_output(torch.ones(shape), self.TABLE, self.TRACKS)
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    def test_rejects_non_finite_scores(self, value: float) -> None:
+        scores = torch.ones((2, 2))
+        scores[0, 0] = value
+        with pytest.raises(ValueError, match="non-finite"):
+            _validate_scored_output(scores, self.TABLE, self.TRACKS)
 
 
 class TestSingleTableLoad:

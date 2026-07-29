@@ -134,23 +134,6 @@ class TestLoadModelValidation:
         with pytest.raises(ValueError, match="Invalid mode"):
             load_model("test-pretrained-model", mode="inference", registry_path=sample_registry)
 
-    def test_bigwig_registry_source_is_not_a_model(self, tmp_path):
-        registry = tmp_path / "registry.yaml"
-        registry.write_text(
-            yaml.safe_dump(
-                {
-                    "test-bigwig": {
-                        "description": "Measured signal",
-                        "architecture": "bigwig",
-                        "source": "bigwig",
-                        "path": "tracks.yaml",
-                    }
-                }
-            )
-        )
-        with pytest.raises(ValueError, match="Unsupported source 'bigwig'"):
-            load_model("test-bigwig", registry_path=registry)
-
 
 class TestLoadModelMode:
     """Tests that load_model puts the model in the requested mode."""

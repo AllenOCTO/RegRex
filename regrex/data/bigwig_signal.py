@@ -11,7 +11,9 @@ measured accessibility is scored head-to-head against trained models (see
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
+import numpy as np
 import pyBigWig
 import yaml
 
@@ -20,6 +22,92 @@ from regrex.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 _SUMMARY_METHODS = ("mean", "max")
+
+
+def bigwig_bins_intervals(
+    bw: pyBigWig.pyBigWig,
+    chrom: str,
+    start: int,
+    end: int,
+    T: int,
+    agg_name: Literal["mean", "sum"],
+    require_chrom: bool = True,
+) -> np.ndarray:
+    """Bin sparse bigWig signal into equal-width bins over ``[start, end)``.
+
+    Missing bases are treated as zero. Signal intervals are integrated by
+    base-pair overlap, so ``mean`` divides by the full bin width rather than
+    only the number of covered bases. This is the shared aggregation used by
+    training-data preparation and validated-enhancer bigWig scoring.
+    """
+    if agg_name not in ("mean", "sum"):
+        msg = f"Unsupported agg_name '{agg_name}'. Only 'mean' and 'sum' are currently supported."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    chroms = bw.chroms()
+    if chrom not in chroms:
+        alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
+        if alt in chroms:
+            chrom = alt
+        elif require_chrom:
+            msg = f"bigWig missing contig '{chrom}' (and alt '{alt}')"
+            logger.error(msg)
+            raise ValueError(msg)
+        else:
+            logger.warning(
+                "bigWig missing contig '%s' (and alt '%s') - returning zeros for %d bins. "
+                "This may indicate a chromosome name mismatch or missing data.",
+                chrom,
+                alt,
+                T,
+            )
+            return np.zeros(T, dtype=np.float32)
+
+    chrom_len = chroms[chrom]
+    if not (0 <= start < end <= chrom_len):
+        msg = (
+            f"Invalid interval for {chrom}: start={start}, end={end}, chromLen={chrom_len} "
+            "(must satisfy 0 <= start < end <= chromLen)"
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+    window_length = end - start
+    if window_length % T != 0:
+        msg = f"Window length {window_length} not divisible by T={T}"
+        logger.error(msg)
+        raise ValueError(msg)
+    bin_size = window_length // T
+
+    intervals = bw.intervals(chrom, start, end)
+    if intervals is None:
+        return np.zeros(T, dtype=np.float32)
+
+    out = np.zeros(T, dtype=np.float32)
+    for interval_start, interval_end, value in intervals:
+        interval_start = max(int(interval_start), start)
+        interval_end = min(int(interval_end), end)
+        if interval_end <= interval_start:
+            continue
+        value = float(value)
+
+        first_bin = (interval_start - start) // bin_size
+        last_bin = (interval_end - start - 1) // bin_size
+        if first_bin == last_bin:
+            out[first_bin] += value * (interval_end - interval_start)
+            continue
+
+        first_bin_end = start + (first_bin + 1) * bin_size
+        out[first_bin] += value * (first_bin_end - interval_start)
+        if last_bin > first_bin + 1:
+            out[first_bin + 1 : last_bin] += value * bin_size
+        last_bin_start = start + last_bin * bin_size
+        out[last_bin] += value * (interval_end - last_bin_start)
+
+    if agg_name == "mean":
+        out /= bin_size
+    return out
 
 
 class BigWigSignalReader:
@@ -70,11 +158,13 @@ class BigWigSignalReader:
     def summarize(self, name: str, chrom: str, start: int, end: int, summary: str) -> float | None:
         """Summarize one track's signal over ``chrom:start-end``.
 
-        Returns the interval ``summary`` (``"mean"`` or ``"max"``) for track
-        ``name``. Chromosome names are matched with and without a ``chr`` prefix.
-        Returns ``None`` when the chromosome is absent from the track or the
-        interval is empty/out of bounds (the row cannot be scored); an interval
-        with no covered bases yields ``0.0`` (no signal).
+        ``mean`` uses :func:`bigwig_bins_intervals` with one bin, matching
+        training-target preparation: uncovered bases contribute zero and the
+        integrated signal is divided by the full genomic span. ``max`` uses the
+        bigWig maximum over covered bases because a full-span denominator is not
+        meaningful for an extremum. Chromosome names are matched with and
+        without a ``chr`` prefix. Returns ``None`` for an absent chromosome or
+        invalid/out-of-bounds interval; no covered bases yields ``0.0``.
         """
         if summary not in _SUMMARY_METHODS:
             msg = f"Unsupported bigWig summary '{summary}'. Expected one of {_SUMMARY_METHODS}."
@@ -89,13 +179,14 @@ class BigWigSignalReader:
                 query_chrom = alt
             else:
                 return None
-        length = chroms[query_chrom]
-        clipped_start = max(0, int(start))
-        clipped_end = min(int(end), int(length))
-        if clipped_end <= clipped_start:
+        start = int(start)
+        end = int(end)
+        if not (0 <= start < end <= chroms[query_chrom]):
             return None
         try:
-            value = bw.stats(query_chrom, clipped_start, clipped_end, type=summary)[0]  # type: ignore[attr-defined]
+            if summary == "mean":
+                return float(bigwig_bins_intervals(bw, query_chrom, start, end, T=1, agg_name="mean")[0])
+            value = bw.stats(query_chrom, start, end, type="max")[0]  # type: ignore[attr-defined]
         except (RuntimeError, ValueError):
             return None
         return 0.0 if value is None else float(value)
@@ -134,7 +225,7 @@ def read_bigwig_tracks(path: str | Path) -> dict[str, str]:
     ValueError
         If the manifest has no non-empty ``tracks`` mapping.
     """
-    manifest_path = Path(path).expanduser()
+    manifest_path = Path(path).expanduser().resolve()
     if not manifest_path.is_file():
         msg = f"bigWig track manifest not found: {manifest_path}"
         logger.error(msg)
@@ -146,7 +237,13 @@ def read_bigwig_tracks(path: str | Path) -> dict[str, str]:
         msg = f"bigWig track manifest {manifest_path} must contain a non-empty 'tracks' mapping."
         logger.error(msg)
         raise ValueError(msg)
-    return {str(name): str(track_path) for name, track_path in tracks.items()}
+    resolved_tracks: dict[str, str] = {}
+    for name, track_path in tracks.items():
+        resolved = Path(str(track_path)).expanduser()
+        if not resolved.is_absolute():
+            resolved = manifest_path.parent / resolved
+        resolved_tracks[str(name)] = str(resolved.resolve())
+    return resolved_tracks
 
 
 def load_bigwig_reader(path: str | Path) -> BigWigSignalReader:

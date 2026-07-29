@@ -29,6 +29,7 @@ from regrex.evaluation.score_source import ScoreSource, as_score_source
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import validate_dna_sequence
+from regrex.utils.sequence_utils import parse_region
 
 logger = setup_logger(__name__)
 
@@ -327,22 +328,16 @@ def _score_from_fasta(
 
 
 def _parse_coordinate(coord: object) -> tuple[str, int, int] | None:
-    """Parse a ``chr:start-end`` string into ``(chrom, start, end)``.
+    """Parse a coordinate with :func:`regrex.utils.sequence_utils.parse_region`.
 
-    Commas in the coordinate are stripped. Returns ``None`` when the value is
-    not a well-formed coordinate (missing ``:``/``-``, non-integer bounds, or
-    ``end <= start``).
+    Returns ``None`` when the value is malformed or does not describe a
+    non-empty, non-negative half-open interval.
     """
-    text = str(coord).replace(",", "").strip()
-    if ":" not in text or "-" not in text:
-        return None
-    chrom, rest = text.split(":", 1)
-    start_str, _, end_str = rest.partition("-")
     try:
-        start, end = int(start_str), int(end_str)
-    except ValueError:
+        chrom, start, end = parse_region(str(coord).strip())
+    except (TypeError, ValueError):
         return None
-    if end <= start:
+    if not chrom or start < 0 or end <= start:
         return None
     return chrom, start, end
 
@@ -557,8 +552,31 @@ def score_validated_enhancer_entry(
     track_names = source.track_names(entry.species)
     table = table.reset_index(drop=True)
     scores, table = source.score(table=table, entry=entry, skipped=skipped_rows)
+    _validate_scored_output(scores=scores, table=table, track_names=track_names)
 
     return _ScoredEntry(entry=entry, table=table, scores=scores, track_names=track_names, skipped_rows=skipped_rows)
+
+
+def _validate_scored_output(scores: torch.Tensor, table: pd.DataFrame, track_names: list[str]) -> None:
+    """Validate the ``(N, C)`` contract returned by a score source."""
+    if not isinstance(scores, torch.Tensor):
+        msg = f"ScoreSource.score() must return scores as a torch.Tensor, got {type(scores).__name__}."
+        logger.error(msg)
+        raise TypeError(msg)
+    if not isinstance(table, pd.DataFrame):
+        msg = f"ScoreSource.score() must return a pandas DataFrame, got {type(table).__name__}."
+        logger.error(msg)
+        raise TypeError(msg)
+    expected_shape = (len(table), len(track_names))
+    if scores.ndim != 2 or tuple(scores.shape) != expected_shape:
+        msg = f"ScoreSource.score() must return scores with shape (N, C)={expected_shape}, got {tuple(scores.shape)}."
+        logger.error(msg)
+        raise ValueError(msg)
+    if not torch.isfinite(scores).all():
+        n_nonfinite = int((~torch.isfinite(scores)).sum().item())
+        msg = f"ScoreSource.score() returned {n_nonfinite} non-finite score value(s)."
+        logger.error(msg)
+        raise ValueError(msg)
 
 
 def _restrict_to_shared(scored: _ScoredEntry, shared_labels: set[str]) -> tuple[pd.DataFrame, torch.Tensor, list[str]]:
@@ -596,18 +614,46 @@ def _restrict_to_shared(scored: _ScoredEntry, shared_labels: set[str]) -> tuple[
     return table, scores[:, candidate_cols], candidate_names
 
 
+def _restrict_to_shared_enhancers(scored: _ScoredEntry, shared_enhancer_ids: set[object]) -> _ScoredEntry:
+    """Return ``scored`` restricted to enhancer IDs retained by every source."""
+    entry = scored.entry
+    keep = scored.table[entry.enhancer_id_column].isin(shared_enhancer_ids).to_numpy()
+    dropped = scored.table[~keep]
+    if len(dropped) > 0:
+        logger.info("Restricting to shared enhancer rows: dropping %d source-specific rows", len(dropped))
+        _record_skip(
+            rows=dropped,
+            enhancer_id_column=entry.enhancer_id_column,
+            target_column=entry.target_column,
+            drop_reason="not_shared_enhancer",
+            skipped=scored.skipped_rows,
+        )
+    return _ScoredEntry(
+        entry=entry,
+        table=scored.table[keep].reset_index(drop=True),
+        scores=scored.scores[keep],
+        track_names=scored.track_names,
+        skipped_rows=scored.skipped_rows,
+    )
+
+
 def finalize_validated_enhancer_entry(
     scored: _ScoredEntry,
     output_dir: Path,
     shared_labels: set[str] | None = None,
+    shared_enhancer_ids: set[object] | None = None,
 ) -> ValidatedEnhancerResult:
     """Compute metrics, the per-row table, and plots from a scored entry.
 
-    When ``shared_labels`` is given, both the scored rows and the ranking
+    When ``shared_enhancer_ids`` is given, rows retained only by this source are
+    removed before metrics are computed. When ``shared_labels`` is given, both
+    the remaining rows and the ranking
     candidate set are restricted to those labels, so top-1 / rank / specificity
     are comparable across models with different track vocabularies. When it is
     ``None`` the model's full track set is used (default single-model behaviour).
     """
+    if shared_enhancer_ids is not None:
+        scored = _restrict_to_shared_enhancers(scored, shared_enhancer_ids)
     entry = scored.entry
     skipped_rows = scored.skipped_rows
 

@@ -13,6 +13,7 @@ from omegaconf import DictConfig, OmegaConf
 from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
+from regrex.data.bigwig_signal import bigwig_bins_intervals
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
 from regrex.utils.sequence_utils import adjust_sequence_to_length
@@ -86,11 +87,9 @@ def translate_chromosome_name(chrom: str, mapping: dict, try_variants: bool = Tr
     if not mapping:
         return chrom
 
-    # Direct lookup
     if chrom in mapping:
         return mapping[chrom]
 
-    # Try chr/nochr variants
     if try_variants:
         if chrom.startswith("chr"):
             alt = chrom[3:]
@@ -101,7 +100,6 @@ def translate_chromosome_name(chrom: str, mapping: dict, try_variants: bool = Tr
             if alt in mapping:
                 return mapping[alt]
 
-    # No mapping found, return original
     return chrom
 
 
@@ -119,153 +117,22 @@ def compute_target_window(
     window, where ``left_pad``/``right_pad`` are synthetic padding beyond the
     chromosome ends and ``[new_start, new_end)`` are the real genomic bases.
     This returns the central ``target_length`` slice in genomic coordinates,
-    clamped to the real bases, plus the number of padded bases on each side
-    (the portion of the target slice falling outside the chromosome).
-
-    When ``target_length == seq_length`` the result equals the full window
-    ``(new_start, new_end, left_pad, right_pad)``, so the default binning is
-    unchanged.
-
-    Args:
-        new_start: Real-base start (0-based) of the stored window.
-        new_end: Real-base end (exclusive) of the stored window.
-        left_pad: Synthetic padding bases on the left.
-        right_pad: Synthetic padding bases on the right.
-        seq_length: Full stored sequence length (``new_end - new_start + pads``).
-        target_length: Width of the central region to score (``<= seq_length``).
-
-    Returns:
-        ``(tgt_start, tgt_end, tgt_left_pad, tgt_right_pad)``.
+    clamped to the real bases, plus the number of padded bases on each side.
     """
-    full_start = new_start - left_pad  # genomic coord of stored-seq index 0
+    full_start = new_start - left_pad
     full_end = full_start + seq_length
     assert full_end == new_end + right_pad, (
         f"Inconsistent window geometry: full_start({full_start}) + seq_length({seq_length}) "
         f"!= new_end({new_end}) + right_pad({right_pad})"
     )
     center = (full_start + full_end) // 2
-    t0 = center - target_length // 2
-    t1 = t0 + target_length
-    tgt_start = max(t0, new_start)
-    tgt_end = min(t1, new_end)
-    tgt_left_pad = max(0, tgt_start - t0)
-    tgt_right_pad = max(0, t1 - tgt_end)
-    return tgt_start, tgt_end, tgt_left_pad, tgt_right_pad
-
-
-def bigwig_bins_intervals(
-    bw: pyBigWig.pyBigWig,
-    chrom: str,
-    start: int,
-    end: int,
-    T: int,
-    agg_name: Literal["mean", "sum"],
-    require_chrom: bool = True,
-) -> np.ndarray:
-    """
-    Bin sparse bigWig signal into T equal-width bins over [start, end).
-
-    Key semantics (designed for ML targets):
-      - Missing data is treated as 0 (gaps in bigWig contribute 0).
-      - Uses bw.intervals(...) instead of bw.stats(...), avoiding None-heavy behavior on sparse tracks.
-      - Accumulates area under the curve (value * bp overlap):
-        * sum: returns area per bin (value * bp)
-        * mean: returns average value per base in bin (area / bin_size)
-
-    Args:
-      bw: open pyBigWig handle
-      chrom: contig name
-      start: 0-based start position of the genomic window.
-      end: 0-based exclusive end position of the genomic window.
-      T: number of bins (must evenly divide window length)
-      agg_name: "mean" | "sum"
-      require_chrom: if False, missing contig returns zeros
-
-    Returns:
-      np.ndarray: shape (T,), dtype float32
-
-    Note:
-      Currently only mean and sum are supported. Additional aggregations
-      (max, min, coverage) can be added if needed in the future.
-    """
-    if agg_name not in ("mean", "sum"):
-        msg = f"Unsupported agg_name '{agg_name}'. Only 'mean' and 'sum' are currently supported."
-        logger.error(msg)
-        raise ValueError(msg)
-
-    # Validate contig present, with chr<->nochr fallback
-    chroms = bw.chroms()
-    if chrom not in chroms:
-        alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
-        if alt in chroms:
-            chrom = alt
-        elif require_chrom:
-            msg = f"bigWig missing contig '{chrom}' (and alt '{alt}')"
-            logger.error(msg)
-            raise ValueError(msg)
-        else:
-            logger.warning(
-                f"bigWig missing contig '{chrom}' (and alt '{alt}') - returning zeros for {T} bins. "
-                "This may indicate a chromosome name mismatch or missing data."
-            )
-            return np.zeros(T, dtype=np.float32)
-
-    chrom_len = chroms[chrom]
-    if not (0 <= start < end <= chrom_len):
-        msg = (
-            f"Invalid interval for {chrom}: start={start}, end={end}, chromLen={chrom_len} "
-            "(must satisfy 0 <= start < end <= chromLen)"
-        )
-        logger.error(msg)
-        raise ValueError(msg)
-
-    L = end - start
-    if L % T != 0:
-        msg = f"Window length {L} not divisible by T={T}"
-        logger.error(msg)
-        raise ValueError(msg)
-    bin_size = L // T
-
-    # Fast path: if no intervals at all, return zeros
-    ivals = bw.intervals(chrom, start, end)
-    if ivals is None:
-        return np.zeros(T, dtype=np.float32)
-
-    # Sum/mean aggregation: accumulate area under curve
-    out = np.zeros(T, dtype=np.float32)
-
-    for s, e, v in ivals:
-        # Clamp to [start,end)
-        s = max(int(s), start)
-        e = min(int(e), end)
-        if e <= s:
-            continue
-        v = float(v)
-
-        b0 = (s - start) // bin_size
-        b1 = (e - start - 1) // bin_size
-
-        if b0 == b1:
-            # Interval fully within one bin
-            out[b0] += v * (e - s)
-        else:
-            # Interval spans multiple bins
-            # Left partial bin
-            left_end = start + (b0 + 1) * bin_size
-            out[b0] += v * (left_end - s)
-
-            # Middle full bins (if any)
-            if b1 > b0 + 1:
-                out[b0 + 1 : b1] += v * bin_size
-
-            # Right partial bin
-            right_start = start + b1 * bin_size
-            out[b1] += v * (e - right_start)
-
-    if agg_name == "mean":
-        out /= float(bin_size)
-
-    return out.astype(np.float32)
+    target_start = center - target_length // 2
+    target_end = target_start + target_length
+    clipped_start = max(target_start, new_start)
+    clipped_end = min(target_end, new_end)
+    target_left_pad = max(0, clipped_start - target_start)
+    target_right_pad = max(0, target_end - clipped_end)
+    return clipped_start, clipped_end, target_left_pad, target_right_pad
 
 
 @deprecated(

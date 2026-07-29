@@ -1,0 +1,36 @@
+sequence_length: 2114
+target_length: 500
+bin_size: 500
+batch_size: 2048
+chunk_size: 8
+n_workers: 16
+aggregation_method: mean
+store_seq_onehot: false
+shift_pad: 3
+alignment_dir: null
+out_zarr: /s3_data/data/nelson/DNASeq-model/data/zarr/M1/mouse/M1_mouse_DCNN_aug.zarr
+species:
+  mouse:
+    fasta: /s3_data/data/nelson/genomes/mouse/genome.fa
+    bed: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/merged_peaks.bed
+    chrom_mapping: null
+    bigwigs:
+      Astro: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/Astro.bw
+      Endo: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/Endo.bw
+      L2-3_IT: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/L2-3_IT.bw
+      L5-6_NP: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/L5-6_NP.bw
+      L5_ET: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/L5_ET.bw
+      L5_IT: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/L5_IT.bw
+      L6_CT: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/L6_CT.bw
+      L6_IT: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/L6_IT.bw
+      L6b: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/L6b.bw
+      Lamp5: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/Lamp5.bw
+      Micro-PVM: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/Micro-PVM.bw
+      OPC: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/OPC.bw
+      Oligo: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/Oligo.bw
+      Pvalb: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/Pvalb.bw
+      Sncg: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/Sncg.bw
+      Sst: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/Sst.bw
+      Sst_Chodl: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/Sst_Chodl.bw
+      VLMC: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/VLMC.bw
+      Vip: /s3_data/data/nelson/DNASeq-model/data/ATAC/M1/mouse/Vip.bw
