@@ -45,7 +45,7 @@
 # uv run python regrex/train.py -m --config-name config_finetune_classification_dilated_cnn \
 #   data.table_path=/path/to/L5ET_scoring_complete.csv \
 #   data.sequence_column=enhancer_sequence data.label_column=strength \
-#   data.fold=0,1,2,3,4
+#   data.splitter.fold=0,1,2,3,4
 # ```
 #
 # The rest of this tutorial runs the **same building blocks** programmatically so you
@@ -60,6 +60,7 @@ import torch.nn as nn
 from sklearn.metrics import auc, roc_curve
 
 from regrex.data.sequence_classification import SequenceClassificationDataModule
+from regrex.data.splitters import KFoldSplitter
 from regrex.models.head_adapters import DilatedCNNAdapter
 from regrex.models.model_zoo import load_model
 from regrex.training.freezing import apply_freezing_config
@@ -94,8 +95,7 @@ datamodule = SequenceClassificationDataModule(
     sequence_column=SEQUENCE_COLUMN,
     label_column=TARGET,
     input_length=INPUT_LENGTH,
-    n_splits=5,
-    fold=0,
+    splitter=KFoldSplitter(n_splits=5, fold=0),
     batch_size=16,
     num_workers=4,
 )

@@ -24,11 +24,11 @@ logger = setup_logger(__name__)
 class LabeledSequenceData(SequenceData):
     """A :class:`SequenceData` with an aligned integer class label per sequence.
 
-    Padding defaults to ``N`` (:data:`N_INDEX`) rather than ``SequenceData``'s ``-1``:
-    a single-bin GAP classifier masks out any bin that is mostly ``-1`` padding, which
-    would drop every short sequence, whereas ``N`` (one-hot ``[0, 0, 0, 0]``) keeps the
-    bin valid. This dilutes the GAP for short sequences in proportion to the pad
-    fraction — an interim behaviour until masked pooling lands.
+    Padding defaults to ``N`` (:data:`N_INDEX`) rather than ``SequenceData``'s ``-1``.
+    Masked pooling has since landed: a GAP model excludes fill from its pool via
+    ``content_mask`` (no dilution) and the loss-side bin mask keeps a single-bin sample
+    on any content (no drop), so the pad value no longer affects training. ``N`` padding
+    is retained only pending the follow-up flip to the pad-token.
     """
 
     def __init__(

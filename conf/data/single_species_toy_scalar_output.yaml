@@ -12,3 +12,6 @@ num_workers: 16
 drop_last: true
 pin_memory: false
 seed: ${seed}
+## Data augmentation settings
+augmentations:
+  - reverse_complement

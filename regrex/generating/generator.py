@@ -9,7 +9,7 @@ import os
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import torch
@@ -19,6 +19,9 @@ from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
+
+if TYPE_CHECKING:
+    from regrex.utils.fill_strategies import FillConfig
 from regrex.utils.sequence_encoding import one_hot_to_seq_torch
 from regrex.utils.track_utils import (
     create_target_vector,
@@ -245,6 +248,11 @@ def ledidi_with_callback(
         X_bar = X_bar[:, 0]  # type: ignore[call-overload]
         designers = [d[0] for d in designers]
         histories = None if not return_history else [h[0] for h in histories]
+    else:
+        # Flatten repeat and sample dims: (ny, n_repeats, n_samples, 4, L) -> (ny, n_repeats * n_samples, 4, L).
+        # The block below further squeezes ny to 3D when len(y_bar) == 1.
+        X_bar_t: torch.Tensor = X_bar  # type: ignore[assignment]
+        X_bar = X_bar_t.flatten(1, 2)  # type: ignore[assignment]
 
     if len(y_bar) == 1:
         X_bar = X_bar[0]
@@ -340,7 +348,7 @@ class LoggingWrapper(torch.nn.Module):
                     n_edits = (x.argmax(dim=1) != orig_expanded.argmax(dim=1)).float().sum(dim=1)
 
                     # Get predictions
-                    y = self.oracle(x)  # [B, n_tracks]
+                    y = self.oracle(x)  # (B, n_tracks)
 
                     # Compute sequence composition for first sample in batch
                     stats = compute_sequence_stats(x[0])
@@ -364,7 +372,7 @@ class LoggingWrapper(torch.nn.Module):
 
                     # Store sequence snapshot (just the first in batch)
                     if self.log_sequences:
-                        # Handle both single-track [B, 1] and multi-track [B, n_tracks]
+                        # Handle both single-track (B, 1) and multi-track (B, n_tracks)
                         pred_value = y[0].mean().item() if y[0].numel() > 1 else y[0].item()
                         self.sequence_snapshots.append(
                             {
@@ -377,6 +385,21 @@ class LoggingWrapper(torch.nn.Module):
 
         # Always call oracle
         return self.oracle(x)
+
+
+def _coerce_fill_config(raw: "Any") -> "FillConfig | None":
+    """Build a :class:`FillConfig` from a config value (mapping, FillConfig, or None)."""
+    from regrex.utils.fill_strategies import FillConfig
+
+    if raw is None or isinstance(raw, FillConfig):
+        return raw
+    if isinstance(raw, DictConfig):
+        raw = OmegaConf.to_container(raw, resolve=True)
+    if isinstance(raw, dict):
+        return FillConfig(**{str(k): v for k, v in raw.items()})
+    msg = f"`fill` must be a mapping or FillConfig, got {type(raw).__name__}."
+    logger.error(msg)
+    raise ValueError(msg)
 
 
 class DesignOracle(torch.nn.Module):
@@ -399,6 +422,7 @@ class DesignOracle(torch.nn.Module):
         reduce: str | None = "mean",
         padding_mode: str = "random",
         species: str = "human",
+        fill: "FillConfig | None" = None,
     ):
         super().__init__()
         self.model = model
@@ -406,6 +430,9 @@ class DesignOracle(torch.nn.Module):
         self.reduce = reduce
         self.padding_mode = padding_mode
         self.species = species
+        self.fill = fill
+        self._fill_template: torch.Tensor | None
+        self.register_buffer("_fill_template", None, persistent=False)
 
         # Freeze model parameters
         self.model.eval()
@@ -418,8 +445,14 @@ class DesignOracle(torch.nn.Module):
         logger.info(f"  Model: {model.__class__.__name__}")
         logger.info(f"  Target tracks: {n_tracks}")
         logger.info(f"  Reduce mode: {reduce}")
-        logger.info(f"  Padding mode: {padding_mode}")
+        logger.info(f"  Fill: {fill if fill is not None else f'padding_mode={padding_mode}'}")
         logger.info(f"  Species: {species}")
+        if fill is not None and fill.resample_each_call:
+            logger.warning(
+                "FillConfig.resample_each_call=True: context changes may contribute to the "
+                "optimization signal alongside insert edits. Prefer separate fixed-context "
+                "runs with different seeds or loci for context-sensitivity analysis."
+            )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
@@ -431,13 +464,51 @@ class DesignOracle(torch.nn.Module):
         Returns:
             ``(B, n_tracks)`` if reduce is set, else ``(B, design_bins, n_tracks)``.
         """
-        return self.model.predict_on_design(
-            x,
-            padding_mode=self.padding_mode,
-            reduce=self.reduce,
-            target_tracks=self.target_tracks,
-            species=self.species,
-        )
+        # Preserve the legacy call signature when no fill config is set, so
+        # implementations that predate the `fill` parameter keep working.
+        # `return_content_mask` is left False here, so the result is a Tensor.
+        if self.fill is not None:
+            if isinstance(self.model, BaseModel) and not self.fill.resample_each_call:
+                if self._fill_template is None:
+                    from regrex.utils.fill_strategies import fill_design_to_length
+
+                    template, _ = fill_design_to_length(
+                        x.permute(0, 2, 1),
+                        self.model.input_length,
+                        self.model.bin_size,
+                        self.fill,
+                    )
+                    self._fill_template = template.detach()
+                out = self.model.predict_on_design(
+                    x,
+                    reduce=self.reduce,
+                    target_tracks=self.target_tracks,
+                    species=self.species,
+                    fill=self.fill,
+                    fill_template=self._fill_template,
+                )
+            else:
+                if not isinstance(self.model, BaseModel) and not self.fill.resample_each_call:
+                    logger.warning(
+                        "Fixed generation context requires BaseModel; this custom model will "
+                        "materialize its fill on each predict_on_design call."
+                    )
+                out = self.model.predict_on_design(
+                    x,
+                    reduce=self.reduce,
+                    target_tracks=self.target_tracks,
+                    species=self.species,
+                    fill=self.fill,
+                )
+        else:
+            out = self.model.predict_on_design(
+                x,
+                padding_mode=self.padding_mode,
+                reduce=self.reduce,
+                target_tracks=self.target_tracks,
+                species=self.species,
+            )
+        return cast(torch.Tensor, out)
 
 
 class MultiModelDesignOracle(torch.nn.Module):
@@ -642,7 +713,7 @@ class LedidiGenerator:
         )
 
         # Move to device and add batch dimension
-        y_bar = y_bar.to(device).unsqueeze(0)  # [1, n_tracks]
+        y_bar = y_bar.to(device).unsqueeze(0)  # (1, n_tracks)
 
         # Get target tracks for oracle
         target_tracks = metadata["selected_tracks"]
@@ -685,7 +756,7 @@ class LedidiGenerator:
             raise ValueError(msg)
 
         # Convert to tensor
-        y_bar = torch.tensor(signals, device=device, dtype=torch.float32).unsqueeze(0)  # [1, n_tracks]
+        y_bar = torch.tensor(signals, device=device, dtype=torch.float32).unsqueeze(0)  # (1, n_tracks)
 
         # Create minimal metadata for compatibility
         metadata = {
@@ -747,7 +818,7 @@ class LedidiGenerator:
                         f"Consider increasing to {suggested_batch_size} for better GPU utilization."
                     )
 
-        X = self.sequence_provider.get_sequences(1)  # [1, 4, design_length]
+        X = self.sequence_provider.get_sequences(1)  # (1, 4, design_length)
         X = X.to(device)
         X.requires_grad = True
 
@@ -784,6 +855,7 @@ class LedidiGenerator:
                     reduce=config_i.get("reduce", "mean"),
                     padding_mode=config_i.get("padding_mode", "random"),
                     species=config_i.get("species", "human"),
+                    fill=_coerce_fill_config(config_i.get("fill")),
                 )
             )
             all_y_bars.append(y_bar_i)
@@ -794,7 +866,7 @@ class LedidiGenerator:
         if len(per_model_oracles) > 1:
             logger.info(f"Using {len(models)} models for multi-model oracle")
         oracle: torch.nn.Module = MultiModelDesignOracle(per_model_oracles)
-        y_bar = torch.cat(all_y_bars, dim=1)  # [1, total_n_tracks]
+        y_bar = torch.cat(all_y_bars, dim=1)  # (1, total_n_tracks)
         target_metadata: list[dict] = all_metadata
 
         # Wrap oracle with logging for real-time tracking
@@ -810,7 +882,7 @@ class LedidiGenerator:
 
         # Get original predictions (oracle handles padding)
         with torch.no_grad():
-            y_orig = oracle(X).to(device)  # [1, n_tracks]
+            y_orig = oracle(X).to(device)  # (1, n_tracks)
 
         logger.info(f"Original predictions: {y_orig.squeeze().cpu().numpy()}")
 
@@ -867,9 +939,19 @@ class LedidiGenerator:
 
         logger.info(f"Optimized sequence shape: {X_bar.shape}")
 
-        # Get final predictions (for all kept sequences)
-        with torch.no_grad():
-            y_hat = oracle(X_bar).to(device)  # All kept sequences
+        # Get final predictions in batches to avoid OOM for large models/many sequences
+        inference_batch_size = self.ledidi_params.get("batch_size", 16)
+        if not isinstance(inference_batch_size, int) or inference_batch_size <= 0:
+            msg = f"ledidi_params.batch_size must be a positive int, got {inference_batch_size!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        with torch.inference_mode():
+            y_hat = torch.cat(
+                [oracle(chunk).to(device) for chunk in torch.split(X_bar, inference_batch_size)],
+                dim=0,
+            )
+
         logger.info(f"Final predictions (best): {y_hat[0].squeeze().cpu().numpy()}")
         if y_hat.shape[0] > 1:
             logger.info(f"All {y_hat.shape[0]} final predictions:")
@@ -899,17 +981,21 @@ class LedidiGenerator:
                     reduce=configs[0].get("reduce", "mean"),
                     padding_mode=configs[0].get("padding_mode", "random"),
                     species=configs[0].get("species", "human"),
+                    fill=_coerce_fill_config(configs[0].get("fill")),
                 )
                 with torch.no_grad():
                     all_predictions_original = oracle_all(X).to(device)
-                    all_predictions_designed = oracle_all(X_bar).to(device)
+                    all_predictions_designed = torch.cat(
+                        [oracle_all(chunk).to(device) for chunk in torch.split(X_bar, inference_batch_size)],
+                        dim=0,
+                    )
                 logger.info(f"Computed all-track predictions: {all_predictions_designed.shape}")
 
         # Compute edit counts vs original
         n_sequences = X_bar.shape[0]
-        orig_indices = X.argmax(dim=1).cpu()  # [1, design_length]
-        designed_indices = X_bar.argmax(dim=1).cpu()  # [n_seqs, design_length]
-        edit_counts = (designed_indices != orig_indices.expand_as(designed_indices)).sum(dim=1)  # [n_seqs]
+        orig_indices = X.argmax(dim=1).cpu()  # (1, design_length)
+        designed_indices = X_bar.argmax(dim=1).cpu()  # (n_seqs, design_length)
+        edit_counts = (designed_indices != orig_indices.expand_as(designed_indices)).sum(dim=1)  # (n_seqs,)
         logger.info(f"Edit counts vs original: {edit_counts.cpu().numpy()}")
 
         # Compute sequence composition
@@ -983,7 +1069,7 @@ class LedidiGenerator:
         """Convert batch of one-hot tensors to list of nucleotide strings.
 
         Args:
-            one_hot_tensor: [B, 4, length] tensor
+            one_hot_tensor: (B, 4, L) tensor
 
         Returns:
             List of nucleotide sequence strings
@@ -1260,8 +1346,8 @@ class LedidiGenerator:
         """Analyze which positions changed during optimization."""
 
         # Convert to nucleotide indices
-        orig_indices = original_seq.argmax(dim=1).cpu().numpy()[0]  # [length]
-        designed_indices = designed_seq.argmax(dim=1).cpu().numpy()[0]  # [length]
+        orig_indices = original_seq.argmax(dim=1).cpu().numpy()[0]  # (L,)
+        designed_indices = designed_seq.argmax(dim=1).cpu().numpy()[0]  # (L,)
 
         # Find changed positions
         changed_mask = orig_indices != designed_indices
@@ -1300,13 +1386,13 @@ class LedidiGenerator:
         import seaborn as sns
 
         # Get predictions — ensure at least 1-D after squeeze for single-track cases
-        original_pred = np.atleast_1d(results["original_predictions"].squeeze().cpu().numpy())  # [n_tracks]
-        target_pred = np.atleast_1d(results["target_predictions"].squeeze().cpu().numpy())  # [n_tracks]
-        designed_preds = results["designed_predictions"].cpu().numpy()  # [n_seqs, n_tracks] or [n_tracks]
+        original_pred = np.atleast_1d(results["original_predictions"].squeeze().cpu().numpy())  # (n_tracks,)
+        target_pred = np.atleast_1d(results["target_predictions"].squeeze().cpu().numpy())  # (n_tracks,)
+        designed_preds = results["designed_predictions"].cpu().numpy()  # (n_seqs, n_tracks) or (n_tracks,)
 
         # Handle single vs multiple sequences
         if designed_preds.ndim == 1:
-            designed_preds = designed_preds[np.newaxis, :]  # [1, n_tracks]
+            designed_preds = designed_preds[np.newaxis, :]  # (1, n_tracks)
 
         # Get track names if available
         target_metadata = results.get("target_metadata", [])
@@ -1334,8 +1420,8 @@ class LedidiGenerator:
         # Build data matrix: rows are [Original, Target, Designed_1, Designed_2, ...]
         data_matrix = np.vstack(
             [
-                original_pred[np.newaxis, :],  # [1, n_tracks]
-                target_pred[np.newaxis, :],  # [1, n_tracks]
+                original_pred[np.newaxis, :],  # (1, n_tracks)
+                target_pred[np.newaxis, :],  # (1, n_tracks)
                 designed_preds[: min(5, n_seqs)],  # Top 5 designed sequences max
             ]
         )

@@ -1,0 +1,7 @@
+# Fill flanks with the uniform padding token (ONEHOT_PAD = [0.25, 0.25, 0.25, 0.25]).
+_target_: regrex.utils.fill_strategies.FillConfig
+strategy: pad_token
+placement: center
+include_fill_in_signal: null
+resample_each_call: false
+strategy_kwargs: {}

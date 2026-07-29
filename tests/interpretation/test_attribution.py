@@ -10,7 +10,7 @@ from regrex.interpretation import (
     integrated_gradients,
     saliency_map,
 )
-from regrex.utils.sequence_encoding import indices_to_seq
+from regrex.utils.sequence_encoding import NUM_BASES, indices_to_seq
 from tests.interpretation.conftest import ConvScalarModel, LinearScalarModel, MultiSpeciesModel
 
 SEQ_LEN = 64
@@ -35,7 +35,7 @@ def conv_model():
 @pytest.fixture()
 def sequences(linear_model):
     """Random SequenceData (B sequences of length SEQ_LEN), bound to ``linear_model``."""
-    raw = torch.randint(0, 4, (BATCH, SEQ_LEN))
+    raw = torch.randint(0, NUM_BASES, (BATCH, SEQ_LEN))
     seqs = [indices_to_seq(raw[i].numpy()) for i in range(BATCH)]
     return SequenceData.from_model(seqs, model=linear_model)
 
@@ -46,15 +46,15 @@ def sequences(linear_model):
 class TestSaliencyMap:
     def test_shape_single_target(self, linear_model, sequences):
         scores = saliency_map(linear_model, sequences, target_idx=0)
-        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+        assert scores.shape == (BATCH, 1, SEQ_LEN, NUM_BASES)
 
     def test_shape_multiple_targets(self, linear_model, sequences):
         scores = saliency_map(linear_model, sequences, target_idx=[0, 2])
-        assert scores.shape == (BATCH, 2, SEQ_LEN, 4)
+        assert scores.shape == (BATCH, 2, SEQ_LEN, NUM_BASES)
 
     def test_shape_all_targets(self, linear_model, sequences):
         scores = saliency_map(linear_model, sequences, target_idx=None)
-        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+        assert scores.shape == (BATCH, 1, SEQ_LEN, NUM_BASES)
 
     def test_nonzero_gradients(self, linear_model, sequences):
         """Linear model with ones-init should produce non-zero saliency."""
@@ -79,7 +79,7 @@ class TestIntegratedGradients:
             baseline_type="zeros",
             num_steps=5,
         )
-        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+        assert scores.shape == (BATCH, 1, SEQ_LEN, NUM_BASES)
 
     def test_shape_random_baseline(self, linear_model, sequences):
         scores = integrated_gradients(
@@ -90,7 +90,7 @@ class TestIntegratedGradients:
             num_baselines=3,
             num_steps=5,
         )
-        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+        assert scores.shape == (BATCH, 1, SEQ_LEN, NUM_BASES)
 
     def test_nonzero(self, linear_model, sequences):
         scores = integrated_gradients(
@@ -110,7 +110,7 @@ class TestIntegratedGradients:
             baseline_type="zeros",
             num_steps=3,
         )
-        assert scores.shape == (BATCH, 2, SEQ_LEN, 4)
+        assert scores.shape == (BATCH, 2, SEQ_LEN, NUM_BASES)
 
     def test_reproducible_with_seed(self, linear_model, sequences):
         kwargs = {"target_idx": 0, "baseline_type": "random", "num_baselines": 3, "num_steps": 3, "seed": 123}
@@ -125,7 +125,7 @@ class TestIntegratedGradients:
         ∫₀¹ ∇f(0 + α·x) dα = ∇f = 1 everywhere.
         IG = (x - 0) · 1 = x, i.e. the one-hot encoding.
         """
-        seq_tensor = torch.randint(0, 4, (1, SEQ_LEN))
+        seq_tensor = torch.randint(0, NUM_BASES, (1, SEQ_LEN))
         seq = SequenceData.from_model([indices_to_seq(seq_tensor[0].numpy())], model=linear_model)
         scores = integrated_gradients(
             linear_model,
@@ -134,8 +134,8 @@ class TestIntegratedGradients:
             baseline_type="zeros",
             num_steps=50,
         )
-        expected = seq.prepare_onehot().detach()  # (1, L, 4)
-        # scores shape: (1, 1, L, 4)
+        expected = seq.prepare_onehot().detach()  # (1, L, NUM_BASES)
+        # scores shape: (1, 1, L, NUM_BASES)
         torch.testing.assert_close(scores[0, 0], expected[0], atol=1e-4, rtol=1e-4)
 
 
@@ -145,11 +145,11 @@ class TestIntegratedGradients:
 class TestISM:
     def test_shape_single_target(self, conv_model, sequences):
         scores = in_silico_mutagenesis(conv_model, sequences, target_idx=0)
-        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+        assert scores.shape == (BATCH, 1, SEQ_LEN, NUM_BASES)
 
     def test_shape_all_targets(self, conv_model, sequences):
         scores = in_silico_mutagenesis(conv_model, sequences, target_idx=None)
-        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+        assert scores.shape == (BATCH, 1, SEQ_LEN, NUM_BASES)
 
     def test_identity_mutation_is_zero(self, conv_model):
         """Mutating to the same base should give ~0 score at that position."""
@@ -161,7 +161,7 @@ class TestISM:
 
     def test_multiple_targets(self, conv_model, sequences):
         scores = in_silico_mutagenesis(conv_model, sequences, target_idx=[0, 2])
-        assert scores.shape == (BATCH, 2, SEQ_LEN, 4)
+        assert scores.shape == (BATCH, 2, SEQ_LEN, NUM_BASES)
 
     def test_n_position_evaluates_all_four_bases(self, conv_model):
         """At an N position the WT one-hot is all-zero, so every A/C/G/T
@@ -177,7 +177,7 @@ class TestISM:
         # All four mutations at the N position must have been evaluated
         # (i.e. none are still at the initial zero placeholder).
         assert scores[0, 0, centre].abs().sum() > 0
-        for base in range(4):
+        for base in range(NUM_BASES):
             assert scores[0, 0, centre, base].abs().item() > 0, (
                 f"mutation N\u2192{base} at the N position was incorrectly skipped"
             )
@@ -207,8 +207,8 @@ class TestContributionScores:
             method=method,
             **extra,
         )
-        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
-        assert onehot.shape == (BATCH, SEQ_LEN, 4)
+        assert scores.shape == (BATCH, 1, SEQ_LEN, NUM_BASES)
+        assert onehot.shape == (BATCH, SEQ_LEN, NUM_BASES)
 
     def test_invalid_method_raises(self, conv_model, sequences):
         with pytest.raises(ValueError, match="Unsupported method"):
@@ -259,19 +259,19 @@ class TestMultiSpeciesValidation:
 
     @pytest.fixture()
     def sequences(self, multi_model):
-        raw = torch.randint(0, 4, (BATCH, SEQ_LEN))
+        raw = torch.randint(0, NUM_BASES, (BATCH, SEQ_LEN))
         seqs = [indices_to_seq(raw[i].numpy()) for i in range(BATCH)]
         return SequenceData.from_model(seqs, model=multi_model)
 
     def test_valid_human_track(self, multi_model, sequences):
         """Human head has 5 tracks, idx=4 should be valid."""
         scores = saliency_map(multi_model, sequences, target_idx=4, species="human")
-        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+        assert scores.shape == (BATCH, 1, SEQ_LEN, NUM_BASES)
 
     def test_valid_mouse_track(self, multi_model, sequences):
         """Mouse head has 3 tracks, idx=2 should be valid."""
         scores = saliency_map(multi_model, sequences, target_idx=2, species="mouse")
-        assert scores.shape == (BATCH, 1, SEQ_LEN, 4)
+        assert scores.shape == (BATCH, 1, SEQ_LEN, NUM_BASES)
 
     def test_out_of_range_mouse_track_raises(self, multi_model, sequences):
         """Mouse has 3 tracks, idx=4 should fail."""

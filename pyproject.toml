@@ -1,6 +1,6 @@
 [project]
 name = "regrex-bio"
-version = "0.2.0"
+version = "0.4.0"
 description = "RegRex: decoding the regex of regulatory DNA - train and evaluate sequence-to-function models, interpret their predictions, design synthetic cell-type-specific enhancers, and predict non-coding variant effects"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -182,7 +182,7 @@ ignore_errors = true
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py312"
 exclude = ["tutorials"]
 
 [tool.ruff.lint]

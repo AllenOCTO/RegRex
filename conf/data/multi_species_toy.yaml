@@ -14,3 +14,6 @@ pin_memory: true
 drop_last: true
 samples_per_specie: null
 seed: ${seed}
+## Data augmentation settings
+augmentations:
+  - reverse_complement

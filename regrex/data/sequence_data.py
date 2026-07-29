@@ -28,7 +28,7 @@ from regrex.utils.sequence_encoding import (
     seq_to_indices,
     validate_dna_sequence,
 )
-from regrex.utils.sequence_utils import center_pad_or_crop
+from regrex.utils.sequence_utils import center_pad_or_crop, content_mask_for_length
 
 if TYPE_CHECKING:
     from regrex.models.base import BaseModel
@@ -342,6 +342,29 @@ class SequenceData(BaseSequenceData):
         ``torch.Tensor`` with dtype ``torch.int64``.
         """
         return self._integer_encoded
+
+    @property
+    def content_mask(self) -> torch.Tensor:
+        """Boolean content mask, shape ``(N, L)``; ``True`` = real content, ``False`` = fill.
+
+        Polarity is fixed (``True`` = content, ``False`` = fill/padding; see
+        :data:`~regrex.utils.sequence_encoding.CONTENT_MASK_CONTENT`) and is *independent
+        of* ``pad_value``: it is derived from each sequence's original length and the
+        centre pad/crop geometry, so it is correct even when padding uses ``N``. There the
+        fill-value heuristic ``integer_encoded != PADDING_INDEX`` breaks down: with no
+        ``-1`` present it marks *every* position as content, so it cannot distinguish a
+        real ``N`` base (genuinely content) from an ``N`` pad (fill) and silently counts
+        the padding as content.
+
+        For containers built from a pre-encoded integer tensor
+        (:meth:`from_integer_encoded`) the raw lengths are unknown, so the mask falls
+        back to ``integer_encoded != PADDING_INDEX`` — correct because that path always
+        pads with :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`.
+        """
+        if self._raw_sequences is None:
+            return self._integer_encoded != PADDING_INDEX
+        masks = [torch.from_numpy(content_mask_for_length(orig, self._input_length)) for orig in self.original_lengths]
+        return torch.stack(masks)
 
     # ------------------------------------------------------------------ #
     # Metadata helpers

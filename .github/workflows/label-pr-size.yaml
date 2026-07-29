@@ -50,9 +50,10 @@ jobs:
             ];
             const ALL_LABELS = BUCKETS.map(b => b.label);
 
-            const files = await github.paginate(github.rest.pulls.listFiles, {
-              owner, repo, pull_number: number, per_page: 100,
-            });
+            const files = await github.paginate(
+              github.rest.pulls.listFiles,
+              { owner, repo, pull_number: number, per_page: 100 }
+            );
             const additions = files
               .filter(f => !isIgnored(f.filename) && !isTest(f.filename))
               .reduce((sum, f) => sum + f.additions, 0);
@@ -65,7 +66,11 @@ jobs:
             })).data.map(l => l.name);
 
             for (const stale of current.filter(l => ALL_LABELS.includes(l) && l !== target)) {
-              await github.rest.issues.removeLabel({ owner, repo, issue_number: number, name: stale });
+              try{
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: number, name: stale });
+              } catch (e) {
+                if (e.status !== 404) throw e;
+              }
             }
             if (!current.includes(target)) {
               await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: [target] });

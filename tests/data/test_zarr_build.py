@@ -973,3 +973,173 @@ class TestBedRegionMode:
         assert grp["target"].attrs["target_mode"] == "bed_region"
         np.testing.assert_allclose(grp["target"][0, 0, 0], 1.0, rtol=1e-5)
         np.testing.assert_allclose(grp["target"][1, 0, 0], 2.0, rtol=1e-5)
+
+
+class TestShiftPad:
+    """Integration tests for shift_pad build-time window widening (issue #72)."""
+
+    @pytest.fixture
+    def shift_pad_files(self, temp_dir):
+        """A single window comfortably interior to a large chromosome."""
+        fasta_path = temp_dir / "sp.fa"
+        with open(fasta_path, "w") as f:
+            f.write(">chr1\n" + "ACGT" * 50000 + "\n")
+        Fasta(str(fasta_path)).close()
+
+        bed_path = temp_dir / "sp.bed"
+        with open(bed_path, "w") as f:
+            f.write("chr1\t100000\t101000\n")
+
+        bw_path = temp_dir / "sp.bw"
+        bw = pyBigWig.open(str(bw_path), "w")
+        bw.addHeader([("chr1", 200000)])
+        bw.addEntries(["chr1"], [0], ends=[200000], values=[1.0])
+        bw.close()
+        return fasta_path, bed_path, bw_path
+
+    def _build(self, temp_dir, files, *, shift_pad, tag):
+        fasta_path, bed_path, bw_path = files
+        tables_dir = temp_dir / f"sp_tables_{tag}"
+        root = zarr.open_group(str(temp_dir / f"sp_{tag}.zarr"), mode="w")
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"L5_ET": str(bw_path)},
+            L=1000,
+            bin_size=100,
+            B=1,
+            tables_dir=tables_dir,
+            shift_pad=shift_pad,
+        )
+        return root["test"], tables_dir
+
+    def test_stored_width_and_attr(self, temp_dir, shift_pad_files):
+        """Stored seq width is L + 2*shift_pad, and shift_pad is recorded as an attr."""
+        grp, _ = self._build(temp_dir, shift_pad_files, shift_pad=10, tag="width")
+        assert grp["seq"].shape == (1, 1020)
+        assert grp["seq"].attrs["shift_pad"] == 10
+
+    def test_default_shift_pad_is_backward_compatible(self, temp_dir, shift_pad_files):
+        """shift_pad=0 (the default) reproduces the pre-#72 stored width exactly."""
+        grp, _ = self._build(temp_dir, shift_pad_files, shift_pad=0, tag="default")
+        assert grp["seq"].shape == (1, 1000)
+        assert grp["seq"].attrs["shift_pad"] == 0
+
+    def test_coords_describe_central_window_not_widened_extent(self, temp_dir, shift_pad_files):
+        """Coords keep meaning the central-L window, not the widened storage extent."""
+        _, tables_dir = self._build(temp_dir, shift_pad_files, shift_pad=10, tag="coords")
+        coords = pd.read_parquet(tables_dir / "test_coords.parquet")
+        assert coords.loc[0, "start"] == 100000
+        assert coords.loc[0, "end"] == 101000
+
+    def test_central_slice_matches_unwidened_sequence(self, temp_dir, shift_pad_files):
+        """The central L slice of a widened build equals the sequence from a shift_pad=0 build."""
+        shift_pad = 15
+        grp_wide, _ = self._build(temp_dir, shift_pad_files, shift_pad=shift_pad, tag="wide")
+        grp_narrow, _ = self._build(temp_dir, shift_pad_files, shift_pad=0, tag="narrow")
+        central = grp_wide["seq"][0, shift_pad : shift_pad + 1000]
+        np.testing.assert_array_equal(central, grp_narrow["seq"][0])
+
+    def test_chromosome_end_window_still_gets_full_width(self, temp_dir):
+        """A window at a chromosome end still comes out L_wide wide via the existing pad fill."""
+        fasta_path = temp_dir / "end.fa"
+        with open(fasta_path, "w") as f:
+            f.write(">chr1\n" + "ACGT" * 500 + "\n")  # 2000bp chromosome
+        Fasta(str(fasta_path)).close()
+
+        bed_path = temp_dir / "end.bed"
+        with open(bed_path, "w") as f:
+            f.write("chr1\t0\t1000\n")
+
+        bw_path = temp_dir / "end.bw"
+        bw = pyBigWig.open(str(bw_path), "w")
+        bw.addHeader([("chr1", 2000)])
+        bw.addEntries(["chr1"], [0], ends=[2000], values=[1.0])
+        bw.close()
+
+        root = zarr.open_group(str(temp_dir / "end.zarr"), mode="w")
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"L5_ET": str(bw_path)},
+            L=1000,
+            bin_size=100,
+            B=1,
+            tables_dir=temp_dir / "end_tables",
+            shift_pad=10,
+        )
+        assert root["test"]["seq"].shape == (1, 1020)
+
+    def test_negative_shift_pad_raises(self, temp_dir, shift_pad_files):
+        fasta_path, bed_path, bw_path = shift_pad_files
+        root = zarr.open_group(str(temp_dir / "neg.zarr"), mode="w")
+        with pytest.raises(ValueError, match="shift_pad=-1 must be >= 0"):
+            write_species(
+                root=root,
+                name="test",
+                fasta_path=str(fasta_path),
+                bed_path=str(bed_path),
+                bigwigs={"L5_ET": str(bw_path)},
+                L=1000,
+                bin_size=100,
+                B=1,
+                tables_dir=temp_dir / "neg_tables",
+                shift_pad=-1,
+            )
+
+    def test_build_from_cfg_defaults_shift_pad_to_zero(self, monkeypatch, temp_dir):
+        """Missing shift_pad in config should default to 0 (backward compatible)."""
+        captured_kwargs = {}
+
+        def fake_write_species(**kwargs):
+            captured_kwargs.update(kwargs)
+
+        monkeypatch.setattr(zarr_build_module, "write_species", fake_write_species)
+
+        cfg = {
+            "out_zarr": str(temp_dir / "dataset.zarr"),
+            "sequence_length": 1000,
+            "bin_size": 100,
+            "species": {
+                "test_species": {
+                    "fasta": str(temp_dir / "test.fa"),
+                    "bed": str(temp_dir / "test.bed"),
+                    "chrom_mapping": None,
+                    "bigwigs": {"Astrocyte": str(temp_dir / "test.bw")},
+                }
+            },
+        }
+
+        build_from_cfg(cfg)
+        assert captured_kwargs["shift_pad"] == 0
+
+    def test_build_from_cfg_respects_explicit_shift_pad(self, monkeypatch, temp_dir):
+        """Provided shift_pad in config should be forwarded to write_species."""
+        captured_kwargs = {}
+
+        def fake_write_species(**kwargs):
+            captured_kwargs.update(kwargs)
+
+        monkeypatch.setattr(zarr_build_module, "write_species", fake_write_species)
+
+        cfg = {
+            "out_zarr": str(temp_dir / "dataset.zarr"),
+            "sequence_length": 1000,
+            "bin_size": 100,
+            "shift_pad": 5,
+            "species": {
+                "test_species": {
+                    "fasta": str(temp_dir / "test.fa"),
+                    "bed": str(temp_dir / "test.bed"),
+                    "chrom_mapping": None,
+                    "bigwigs": {"Astrocyte": str(temp_dir / "test.bw")},
+                }
+            },
+        }
+
+        build_from_cfg(cfg)
+        assert captured_kwargs["shift_pad"] == 5

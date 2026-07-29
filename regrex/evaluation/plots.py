@@ -268,6 +268,80 @@ def plot_min_gap_per_celltype(per_row_positives: pd.DataFrame, out: Path) -> Non
     plt.close(fig)
 
 
+def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, model_col: str = "model") -> None:
+    """Grouped bar chart of per cell type top-1 accuracy, one bar per model.
+
+    A row is a hit when its predicted top-1 track is among the row's target
+    tracks (see :func:`_annotate_hits`); accuracy is the mean hit rate per
+    ``(model, target cell type)``. Cell types a model has no rows for are left
+    blank for that model. Gives an overall view of where each model — including
+    a measured-signal oracle — succeeds across cell types.
+
+    Args:
+        per_row_full: Combined per-row table across models (needs ``model_col``,
+            ``target_label``, ``predicted_top1_track``, and ``target_tracks``).
+        out: Output PNG path.
+        model_col: Column identifying the model.
+    """
+    # Deferred import avoids a module cycle (validated_enhancers imports this module).
+    from regrex.evaluation.validated_enhancers import model_output_subdir
+
+    required = {model_col, "target_label", "predicted_top1_track", "target_tracks"}
+    missing = required - set(per_row_full.columns)
+    if missing:
+        logger.warning("Skipping accuracy_per_celltype_by_model: missing columns %s", sorted(missing))
+        return
+
+    df = _annotate_hits(per_row_full)
+    labels = _ordered_labels(df)
+    models = sorted(df[model_col].dropna().unique().tolist())
+    if not labels or not models:
+        logger.warning("Skipping accuracy_per_celltype_by_model: no cell-type labels or models")
+        return
+
+    accuracy = (
+        df.groupby([model_col, "target_label"])["hit"]
+        .mean()
+        .unstack("target_label")
+        .reindex(index=models, columns=labels)
+    )
+    # Representative per-cell-type count for the x-axis annotation (max across
+    # models; equal for all when models share the same scored rows).
+    n_per_label = (
+        df.groupby([model_col, "target_label"])
+        .size()
+        .groupby("target_label")
+        .max()
+        .reindex(labels)
+        .fillna(0)
+        .astype(int)
+    )
+
+    x = np.arange(len(labels))
+    n_models = len(models)
+    width = 0.8 / n_models
+    cmap = plt.get_cmap("tab10")
+    fig, ax = plt.subplots(figsize=(max(8, 0.6 * len(labels) + 2), 5))
+    for i, model in enumerate(models):
+        # Skip NaNs (no rows for this model/label) to avoid matplotlib warnings.
+        values = accuracy.loc[model].to_numpy(dtype=float)
+        offsets = x + (i - (n_models - 1) / 2) * width
+        finite = np.isfinite(values)
+        ax.bar(offsets[finite], values[finite], width, color=cmap(i % 10), label=model_output_subdir(model))
+    ax.set_xticks(x)
+    ax.set_xticklabels(
+        [f"{label}\n(n={n})" for label, n in zip(labels, n_per_label.tolist(), strict=True)], rotation=45, ha="right"
+    )
+    ax.set_ylim(0, 1.0)
+    ax.set_ylabel("top-1 accuracy")
+    ax.set_title(f"Per cell type top-1 accuracy by model ({n_models} model{'s' if n_models != 1 else ''})")
+    ax.legend(loc="upper right", fontsize=8)
+    ax.grid(axis="y", linestyle=":", linewidth=0.5, alpha=0.6)
+    fig.tight_layout()
+    fig.savefig(out, dpi=300)
+    plt.close(fig)
+
+
 def plot_validated_enhancer_results(per_row: pd.DataFrame, output_dir: Path) -> list[Path]:
     """Generate validated-enhancer plots: confusion, ROC overall/per-cell-type, and min-gap violin.
 

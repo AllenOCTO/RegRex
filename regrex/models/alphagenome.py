@@ -28,6 +28,11 @@ ALPHAGENOME_DEFAULT_OUTPUT_BINS: int = 1_048_576 // 128  # 8192 at 128 bp resolu
 # Smaller window used for variant scoring and tiling inference.
 ALPHAGENOME_VARIANT_SCORING_INPUT_LENGTH: int = 131_072  # 2^17
 
+# Architectural minimum context. The transformer pair representation downsamples the
+# sequence by 2048 bp (alphagenome_pytorch: pair embeddings are (B, S//2048, S//2048, C)),
+# so a window below 2048 bp / 16 bins of 128 bp collapses the pair-bias grid.
+ALPHAGENOME_MIN_INPUT_LENGTH: int = 2_048
+
 # Published pretrained weights on HuggingFace Hub.
 ALPHAGENOME_HF_REPO: str = "gtca/alphagenome_pytorch"
 ALPHAGENOME_HF_FILES: tuple[str, ...] = (
@@ -58,7 +63,7 @@ class AlphaGenomeWrapper(BaseModel):
     - Outputs: per-modality predictions at 1 bp and/or 128 bp resolution.
 
     The wrapper exposes a **primary modality** and **primary resolution** so that
-    the existing training pipeline receives a plain ``(B, T, F)`` tensor.
+    the existing training pipeline receives a plain ``(B, output_bins, C)`` tensor.
     For multi-modality inference use the underlying ``self.model`` directly.
 
     Parameters
@@ -133,11 +138,11 @@ class AlphaGenomeWrapper(BaseModel):
 
         Args:
             x: Input sequence tensor.
-                 - Integer-encoded: ``[B, L]`` with values in {0..4, -1}.
-                 - One-hot: ``[B, L, 4]`` (channels-last).
+                 - Integer-encoded: ``(B, L)`` with values in {0..4, -1}.
+                 - One-hot: ``(B, L, 4)`` (channels-last).
 
         Returns:
-            torch.Tensor: Predictions ``[B, output_bins, num_tracks]`` for
+            torch.Tensor: Predictions ``(B, output_bins, C)`` for
                 ``primary_modality`` at ``primary_resolution``.
         """
         if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
@@ -180,7 +185,7 @@ class AlphaGenomeWrapper(BaseModel):
 
         Returns
         -------
-        Predictions ``(B, output_bins, num_tracks)`` for ``primary_modality``
+        Predictions ``(B, output_bins, C)`` for ``primary_modality``
         at ``primary_resolution``.
         """
         org_idx = self._get_organism_tensor(x.size(0), x.device)
@@ -250,6 +255,11 @@ class AlphaGenomeWrapper(BaseModel):
         }
 
     @property
+    def min_input_length(self) -> int:
+        """Architectural minimum context (2048 bp) set by the transformer pair-bias grid."""
+        return ALPHAGENOME_MIN_INPUT_LENGTH
+
+    @property
     def receptive_field(self) -> int:
         """
         Receptive field size in base pairs.
@@ -282,14 +292,14 @@ class AlphaGenomeWrapper(BaseModel):
         Convenience method for inference on sequences with automatic signal extraction.
 
         Args:
-            seq: Input sequence tensor ``[B, L, 4]`` (should match input_length).
+            seq: Input sequence tensor ``(B, L, 4)`` (should match input_length).
             metadata: Metadata dict from ``GenomicRegionProvider.get_sequence()``.
             species: Unused (AlphaGenome organism is set at construction time).
             extract_design: If True, extract only bins for the original design region.
 
         Returns:
             Tuple of ``(predictions, info_dict)``:
-                - predictions: ``[B, design_bins, tracks]`` or ``[B, output_bins, tracks]``.
+                - predictions: ``(B, design_bins, C)`` or ``(B, output_bins, C)``.
                 - info_dict: Dict with extraction details.
         """
         from regrex.utils.sequence_utils import compute_output_bin_mapping, extract_sequence_signal

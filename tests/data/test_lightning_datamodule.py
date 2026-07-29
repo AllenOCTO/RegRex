@@ -15,11 +15,12 @@ from regrex.data.lightning_datamodule import EnformerDataModule, ZarrDataModule
 class MockSingleSpecieDataset:
     """Mock single-species dataset."""
 
-    def __init__(self, zarr_root, split, species, split_config):
+    def __init__(self, zarr_root, split, species, split_config, augmentations=None):
         self.zarr_root = zarr_root
         self.split = split
         self.species = species
         self.split_config = split_config
+        self.augmentations = augmentations
         self.celltype_names = ["track1", "track2", "track3"]
 
     def __len__(self):
@@ -35,13 +36,23 @@ class MockSingleSpecieDataset:
 class MockMultiSpecieRandomDataset:
     """Mock multi-species random dataset."""
 
-    def __init__(self, zarr_root, split, species_list, split_config, samples_per_specie=None, seed=42):
+    def __init__(
+        self,
+        zarr_root,
+        split,
+        species_list,
+        split_config,
+        samples_per_specie=None,
+        seed=42,
+        augmentations=None,
+    ):
         self.zarr_root = zarr_root
         self.split = split
         self.species_list = species_list
         self.split_config = split_config
         self.samples_per_specie = samples_per_specie  # Keep None if None
         self.seed = seed
+        self.augmentations = augmentations
         self.celltype_names = {
             "human": ["track1", "track2"],
             "mouse": ["trackA", "trackB", "trackC"],
@@ -259,6 +270,67 @@ class TestSetup:
         assert isinstance(datamodule.train_dataset, MockSingleSpecieDataset)
         assert datamodule.train_dataset.split == "train"
         assert datamodule.val_dataset.split == "val"
+
+    def test_augmentations_reach_train_only_single_species(self, temp_paths, split_config):
+        """augmentations are forwarded to the train dataset only, never val."""
+        zarr_root = temp_paths
+
+        datamodule = ZarrDataModule(
+            zarr_root=zarr_root,
+            split_config=split_config,
+            mode="single-species",
+            species="Homo_sapiens",
+            batch_size=16,
+            num_workers=0,
+            augmentations=["reverse_complement", {"stochastic_shift": {"max_shift": 5, "p_no_shift": 0.4}}],
+        )
+
+        datamodule.setup(stage="train")
+
+        assert datamodule.train_dataset.augmentations == [
+            "reverse_complement",
+            {"stochastic_shift": {"max_shift": 5, "p_no_shift": 0.4}},
+        ]
+        assert datamodule.val_dataset.augmentations is None
+
+    def test_augmentations_reach_train_only_multi_species(self, temp_paths, split_config):
+        """augmentations are forwarded to the train dataset only, never val."""
+        zarr_root = temp_paths
+
+        datamodule = ZarrDataModule(
+            zarr_root=zarr_root,
+            split_config=split_config,
+            mode="multi-species",
+            species=["human", "mouse"],
+            batch_size=8,
+            num_workers=0,
+            augmentations=["reverse_complement", {"stochastic_shift": {"max_shift": 5, "p_no_shift": 0.4}}],
+        )
+
+        datamodule.setup(stage="train")
+
+        assert datamodule.train_dataset.augmentations == [
+            "reverse_complement",
+            {"stochastic_shift": {"max_shift": 5, "p_no_shift": 0.4}},
+        ]
+        assert datamodule.val_dataset.augmentations is None
+
+    def test_augmentations_default_off(self, temp_paths, split_config):
+        """Without explicit augmentations, train dataset stays unaugmented (backward compatible)."""
+        zarr_root = temp_paths
+
+        datamodule = ZarrDataModule(
+            zarr_root=zarr_root,
+            split_config=split_config,
+            mode="single-species",
+            species="Homo_sapiens",
+            batch_size=16,
+            num_workers=0,
+        )
+
+        datamodule.setup(stage="train")
+
+        assert datamodule.train_dataset.augmentations is None
 
     def test_single_species_setup_test(self, temp_paths, split_config):
         """Test single-species setup for testing."""
@@ -590,6 +662,7 @@ class TestHyperparameters:
             drop_last=True,
             samples_per_specie=100,
             seed=999,
+            augmentations=["reverse_complement", {"stochastic_shift": {"max_shift": 5, "p_no_shift": 0.4}}],
         )
 
         hparams = datamodule.hparams
@@ -601,6 +674,10 @@ class TestHyperparameters:
         assert hparams.drop_last is True
         assert hparams.samples_per_specie == 100
         assert hparams.seed == 999
+        assert hparams.augmentations == [
+            "reverse_complement",
+            {"stochastic_shift": {"max_shift": 5, "p_no_shift": 0.4}},
+        ]
 
 
 class TestEdgeCases:

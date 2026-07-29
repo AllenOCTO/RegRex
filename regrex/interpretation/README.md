@@ -202,7 +202,7 @@ uv run python regrex/inference.py \
 
 ```text
 outputs/YYYY-MM-DD/HH-MM-SS/inference/
-  ├── embeddings.npz              # (N, D) array + metadata
+  ├── embeddings.npz              # (N, embedding_dim) array + metadata
   ├── embeddings_umap.png         # If UMAP enabled
   ├── contributions.npz           # (N, L, 4) attributions + metadata
   ├── contributions_logo_*.png    # Logo plots per sequence

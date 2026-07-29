@@ -3,6 +3,7 @@ LightningDataModule for single-species and multi-species sequence-to-function tr
 """
 
 import warnings
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -10,6 +11,7 @@ import lightning as L
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
+from regrex.data.augmentations import Augmentation
 from regrex.data.zarr_dataset import (
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
@@ -38,6 +40,7 @@ class ZarrDataModule(L.LightningDataModule):
         drop_last: bool = False,
         samples_per_specie: int | None = None,  # for multi-species random sampling
         seed: int = 42,  # for multi-species random sampling
+        augmentations: Sequence[str | Mapping | Augmentation] | None = None,
     ):
         """Initialize the data module.
 
@@ -52,6 +55,12 @@ class ZarrDataModule(L.LightningDataModule):
             drop_last: Drop the last incomplete batch.
             samples_per_specie: Samples per species per epoch (multi-species only).
             seed: Random seed for multi-species sampling.
+            augmentations: Ordered list of augmentations applied to the train dataset
+                only; val/test are never augmented. Each entry is a bare name (e.g.
+                ``"reverse_complement"``) or a single-key mapping of name to its params
+                (e.g. ``{"stochastic_shift": {"max_shift": 4, "p_no_shift": 0.25}}``).
+                See `regrex.data.augmentations` for the registry and
+                `SingleSpecieDataset` for how the list is applied.
         """
         super().__init__()
         self.save_hyperparameters(ignore=["split_config"])
@@ -70,6 +79,7 @@ class ZarrDataModule(L.LightningDataModule):
         self.seed = seed
         self.pin_memory = pin_memory
         self.drop_last = drop_last
+        self.augmentations = augmentations
 
         # Normalize species to list
         if isinstance(species, str):
@@ -96,6 +106,7 @@ class ZarrDataModule(L.LightningDataModule):
                     split="train",
                     species=self.species[0],
                     split_config=self.split_config,
+                    augmentations=self.augmentations,
                 )
                 self.val_dataset = SingleSpecieDataset(
                     zarr_root=self.zarr_root,
@@ -111,6 +122,7 @@ class ZarrDataModule(L.LightningDataModule):
                     split_config=self.split_config,
                     samples_per_specie=self.samples_per_specie,
                     seed=self.seed,
+                    augmentations=self.augmentations,
                 )
                 self.val_dataset = MultiSpecieRandomDataset(
                     zarr_root=self.zarr_root,
