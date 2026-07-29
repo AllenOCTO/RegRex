@@ -471,7 +471,7 @@ class AlphaGenomeAdapter(BaseAdapter):
         if readout == "tracks":
             self._init_tracks_head(model, num_tracks, modality, primary_resolution)
         else:
-            self._init_scalar_head(model, num_tracks, pooling, n_bins, hidden_sizes, dropout, activation, in_channels)
+            self._init_scalar_head(num_tracks, pooling, n_bins, hidden_sizes, dropout, activation, in_channels)
 
     def _init_tracks_head(self, model: BaseModel, num_tracks: int, modality: str, primary_resolution: int) -> None:
         """Binned readout: replace the modality's ``GenomeTracksHead`` and run the full backbone."""
@@ -512,7 +512,6 @@ class AlphaGenomeAdapter(BaseAdapter):
 
     def _init_scalar_head(
         self,
-        model: BaseModel,
         num_tracks: int,
         pooling: str,
         n_bins: int | None,
@@ -521,11 +520,11 @@ class AlphaGenomeAdapter(BaseAdapter):
         activation: str,
         in_channels: int,
     ) -> None:
-        """Scalar readout: encoder only + shared ScalarReadoutHead -> ``(B, 1, C)``."""
-        from alphagenome_pytorch import AlphaGenome
+        """Scalar readout: encoder only + shared ScalarReadoutHead -> ``(B, 1, C)``.
 
-        ag_model = cast(AlphaGenome, model.model)
-        self._encoder: nn.Module = cast(nn.Module, ag_model.encoder)  # AlphaGenome encoder: (B, L, 4) -> (B, C, T)
+        The encoder is read from ``self.base_model.model`` at forward time rather than
+        stored here, so it is not registered as a duplicate submodule of the adapter.
+        """
         # ScalarReadoutHead validates pooling / n_bins / activation and the channel dim.
         self.readout = ScalarReadoutHead(
             in_channels=in_channels,
@@ -572,7 +571,12 @@ class AlphaGenomeAdapter(BaseAdapter):
         """
         if self._readout == "tracks":
             return self.adapted_model.forward_onehot(x, species=species)
-        trunk, _ = self._encoder(x)  # (B, C, T), channels-first
+        from alphagenome_pytorch import AlphaGenome
+
+        # Read the encoder through the wrapped model (already registered under
+        # base_model.model) rather than holding a second reference to it.
+        ag_model = cast(AlphaGenome, self.base_model.model)
+        trunk, _ = ag_model.encoder(x)  # (B, C, T), channels-first
         return self.readout(trunk.transpose(1, 2))  # -> (B, T, C) -> (B, 1, C)
 
     @property
