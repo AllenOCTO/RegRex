@@ -1,0 +1,4 @@
+interface:
+  display_name: "Code Review"
+  short_description: "Evidence-based, proportional code review"
+  default_prompt: "Use $code-review to review this pull request for actionable correctness and maintainability issues."
