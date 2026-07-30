@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import base64
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,14 @@ logger = setup_logger(__name__)
 Execution = Literal["cpu", "gpu", "blocked", "manual"]
 EXECUTION_MODES: set[str] = {"cpu", "gpu", "blocked", "manual"}
 GENERATED_METADATA_KEY = "regrex_tutorial"
+FIGURE_MIME_TYPES = {
+    ".gif": "image/gif",
+    ".jpeg": "image/jpeg",
+    ".jpg": "image/jpeg",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".webp": "image/webp",
+}
 
 
 def _absolute_local_paths(source: Path) -> list[str]:
@@ -46,6 +55,7 @@ class TutorialSpec:
     kernel: str
     timeout_minutes: int
     gpu_count: int
+    minimum_figures: int
     reason: str | None
 
 
@@ -112,6 +122,11 @@ def load_manifest(manifest_path: Path) -> list[TutorialSpec]:
             logger.error("Tutorial %s has invalid timeout_minutes %r", name, timeout_minutes)
             raise ValueError(f"Tutorial {name} must have a positive timeout_minutes")
 
+        minimum_figures = entry.get("minimum_figures", 0)
+        if not isinstance(minimum_figures, int) or minimum_figures < 0:
+            logger.error("Tutorial %s has invalid minimum_figures %r", name, minimum_figures)
+            raise ValueError(f"Tutorial {name} must have a non-negative minimum_figures")
+
         title = entry.get("title")
         kernel = entry.get("kernel", defaults.get("kernel", "python3"))
         if not isinstance(title, str) or not isinstance(kernel, str):
@@ -127,6 +142,7 @@ def load_manifest(manifest_path: Path) -> list[TutorialSpec]:
                 kernel=kernel,
                 timeout_minutes=timeout_minutes,
                 gpu_count=gpu_count,
+                minimum_figures=minimum_figures,
                 reason=reason,
             )
         )
@@ -170,6 +186,43 @@ def _status_cell(spec: TutorialSpec) -> nbformat.NotebookNode:
     return nbformat.v4.new_markdown_cell(text)
 
 
+def _append_saved_figures(notebook: nbformat.NotebookNode, figure_dir: Path) -> None:
+    """Embed saved tutorial figures in the executed notebook."""
+    figure_paths = sorted(
+        path for path in figure_dir.rglob("*") if path.is_file() and path.suffix.lower() in FIGURE_MIME_TYPES
+    )
+    if not figure_paths:
+        return
+
+    notebook.cells.append(nbformat.v4.new_markdown_cell("## Generated figures"))
+    for index, figure_path in enumerate(figure_paths, start=1):
+        mime_type = FIGURE_MIME_TYPES[figure_path.suffix.lower()]
+        if mime_type == "image/svg+xml":
+            figure_data = figure_path.read_text()
+        else:
+            figure_data = base64.b64encode(figure_path.read_bytes()).decode("ascii")
+        attachment_name = f"figure-{index}{figure_path.suffix.lower()}"
+        relative_path = figure_path.relative_to(figure_dir)
+        cell = nbformat.v4.new_markdown_cell(f"![Generated figure: {relative_path}](attachment:{attachment_name})")
+        cell.attachments = {attachment_name: {mime_type: figure_data}}
+        notebook.cells.append(cell)
+
+
+def _figure_count(notebook: nbformat.NotebookNode) -> int:
+    """Count notebook outputs and attachments containing a figure."""
+    output_figures = sum(
+        any(mime_type.startswith("image/") for mime_type in output.get("data", {}))
+        for cell in notebook.cells
+        for output in cell.get("outputs", [])
+    )
+    attachment_figures = sum(
+        any(mime_type.startswith("image/") for mime_type in bundle)
+        for cell in notebook.cells
+        for bundle in cell.get("attachments", {}).values()
+    )
+    return output_figures + attachment_figures
+
+
 def prepare_tutorials(manifest_path: Path, output_dir: Path, executed_dir: Path | None = None) -> list[Path]:
     """Create the generated notebooks consumed by MkDocs."""
     specs = load_manifest(manifest_path)
@@ -200,6 +253,7 @@ def execute_tutorials(
     output_dir: Path,
     execution: Literal["cpu", "gpu"],
     names: set[str] | None = None,
+    artifacts_dir: Path | None = None,
 ) -> list[Path]:
     """Execute tutorials configured for one runner class."""
     specs = load_manifest(manifest_path)
@@ -225,6 +279,17 @@ def execute_tutorials(
         logger.info("Executing tutorial %s", spec.name)
         try:
             client.execute()
+            if artifacts_dir is not None:
+                _append_saved_figures(notebook, artifacts_dir / spec.name)
+            figure_count = _figure_count(notebook)
+            if figure_count < spec.minimum_figures:
+                logger.error(
+                    "Tutorial %s produced %d figures; expected at least %d",
+                    spec.name,
+                    figure_count,
+                    spec.minimum_figures,
+                )
+                raise RuntimeError(f"Tutorial {spec.name} did not produce its expected figures")
         finally:
             nbformat.write(notebook, output_path)
         outputs.append(output_path)
@@ -243,6 +308,7 @@ def _build_parser() -> argparse.ArgumentParser:
     execute_parser = subparsers.add_parser("execute", help="Execute one tutorial runner class")
     execute_parser.add_argument("--execution", choices=("cpu", "gpu"), required=True)
     execute_parser.add_argument("--output-dir", type=Path, required=True)
+    execute_parser.add_argument("--artifacts-dir", type=Path)
     execute_parser.add_argument("--name", action="append", dest="names")
 
     subparsers.add_parser("validate", help="Validate the manifest and tutorial conversion")
@@ -255,7 +321,13 @@ def main() -> None:
     if args.command == "prepare":
         prepare_tutorials(args.manifest, args.output_dir, args.executed_dir)
     elif args.command == "execute":
-        execute_tutorials(args.manifest, args.output_dir, args.execution, set(args.names) if args.names else None)
+        execute_tutorials(
+            args.manifest,
+            args.output_dir,
+            args.execution,
+            set(args.names) if args.names else None,
+            args.artifacts_dir,
+        )
     else:
         specs = load_manifest(args.manifest)
         for spec in specs:

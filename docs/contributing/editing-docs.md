@@ -109,6 +109,42 @@ that disclose no local data. Manifest validation rejects absolute filesystem
 path literals in executable tutorial code. Classify a tutorial as `blocked` or
 `manual` until every required input has a portable source.
 
+### Tutorial readiness inventory
+
+The manifest status describes whether CI can execute a tutorial. Public-release
+readiness also requires a clear learning goal, representative inputs, visible
+expected results, bounded resource requirements, and no implicit side effects.
+
+| Tutorial | CI status | Current value | Work required for public release |
+|----------|-----------|---------------|----------------------------------|
+| Dilated CNN finetuning | CPU | Self-contained finetuning API scaffold | Either replace synthetic targets with a small public biological dataset and public checkpoint, or retain the explicit scaffold label; add an evaluation figure and expected result. |
+| Implement a new model | CPU | Self-contained `BaseModel` contract and gradient checks | Add a short expected-output summary; otherwise portable. |
+| Inference fill strategies | GPU | Reproducible synthetic comparison with a pretrained model | Record model-download/cache requirements, expected runtime and memory, and the interpretation of the plotted differences. |
+| Genomic region visualization | GPU | Exercises the complete plotting API with synthetic tracks | Keep the synthetic-data warning prominent; add a small public real-locus example when versioned public annotations are available. |
+| Gradient attribution | GPU | Compares attribution methods on deterministic synthetic motifs | Record runtime and peak GPU memory; add assertions or captions describing the expected motif-localized signal. |
+| Marginalization analysis | GPU | Demonstrates motif and position effects using synthetic sequences | Record runtime and peak GPU memory; state which qualitative result is expected from each plot. |
+| Model interpretation | GPU | Exercises embeddings and dimensionality-reduction APIs | Six synthetic sequences are not scientifically interpretable; replace them with a versioned public example dataset or label the page as an API mechanics demo. |
+| Dilated CNN inference | Blocked | Real AnnData-region inference workflow | Replace the private AnnData, hg38 FASTA, and checkpoint inputs with versioned public downloads. Prefer a small licensed reference slice over downloading a whole genome; pin checksums and cache paths. |
+| Dilated CNN classification finetuning | Blocked | Real multiclass finetuning workflow | Publish and version the benchmark table, document its license and schema, pin a checksum, and use a public starting checkpoint. |
+| Push model to Hugging Face Hub | Manual | Model-card preview plus Hub upload | Split the credential-free card/build validation from the opt-in upload, document token scope and destination ownership, and ensure CI never pushes. |
+
+Apply these requirements to every new or repaired tutorial:
+
+- Store only the percent-format `.py` source; never edit or commit generated notebooks.
+- Use repository data, deterministic synthetic data, or HTTPS downloads with a
+  stable version, license, checksum, and cache location.
+- Remove workstation, shared-filesystem, and private-bucket paths. Do not rely
+  on ambient Hugging Face, W&B, GitHub, or cloud credentials.
+- State prerequisites, runtime, CPU/GPU and memory needs, learning objective,
+  and the expected result before expensive cells run.
+- Display every important table and figure inline. Saving an artifact alone is
+  insufficient; the execution pipeline also embeds supported saved images.
+- Keep sample sizes small enough for documentation while preserving the
+  scientific behavior being taught. Seed every stochastic operation.
+- End with a concise interpretation and at least one check that would fail if
+  the demonstrated behavior regresses.
+- Verify links from the rendered versioned page, not only from the source file.
+
 Validate the manifest and convert every source:
 
 ```bash
@@ -120,7 +156,8 @@ Execute the portable CPU tutorials and build their rendered pages:
 ```bash
 uv run python scripts/tutorial_docs.py execute \
   --execution cpu \
-  --output-dir build/tutorials
+  --output-dir build/tutorials \
+  --artifacts-dir build/tutorial-files
 uv run python scripts/tutorial_docs.py prepare \
   --executed-dir build/tutorials
 ENABLE_GIT_COMMITTERS=false uv run mkdocs build --strict

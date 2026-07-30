@@ -16,26 +16,31 @@ tutorials:
     timeout_minutes: 10
 
   - name: inference_fill_strategies
+    minimum_figures: 1
     title: Inference fill strategies
     execution: gpu
     gpu_count: 1
 
   - name: genomic_region_visualization
+    minimum_figures: 1
     title: Genomic region visualization
     execution: gpu
     gpu_count: 1
 
   - name: gradient_attribution
+    minimum_figures: 1
     title: Gradient attribution
     execution: gpu
     gpu_count: 1
 
   - name: marginalization_analysis
+    minimum_figures: 1
     title: Marginalization analysis
     execution: gpu
     gpu_count: 1
 
   - name: model_interpretation
+    minimum_figures: 1
     title: Model interpretation
     execution: gpu
     gpu_count: 1

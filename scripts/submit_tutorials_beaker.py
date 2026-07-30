@@ -78,10 +78,10 @@ tar --extract --file /source/regrex-source.tar --directory /work/RegRex
 cd /work/RegRex
 echo {config.commit_sha} > /output/commit-sha.txt
 uv sync --group docs --group notebooks
-export MPLBACKEND=Agg
+export MPLBACKEND=module://matplotlib_inline.backend_inline
 export REGREX_TUTORIAL_OUTPUT_DIR=/output/tutorial-files
-uv run python scripts/tutorial_docs.py execute --execution cpu --output-dir /output/notebooks
-uv run python scripts/tutorial_docs.py execute --execution gpu --output-dir /output/notebooks
+uv run python scripts/tutorial_docs.py execute --execution cpu --output-dir /output/notebooks --artifacts-dir /output/tutorial-files
+uv run python scripts/tutorial_docs.py execute --execution gpu --output-dir /output/notebooks --artifacts-dir /output/tutorial-files
 uv run python scripts/tutorial_docs.py prepare --executed-dir /output/notebooks
 ENABLE_GIT_COMMITTERS=false ENABLE_GIT_REVISION_DATE=false uv run mkdocs build --strict --site-dir /output/site
 """

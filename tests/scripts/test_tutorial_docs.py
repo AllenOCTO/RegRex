@@ -100,3 +100,64 @@ def test_execute_tutorials_captures_outputs(tmp_path: Path) -> None:
 
     notebook = nbformat.read(output, as_version=4)
     assert notebook.cells[-1].outputs[0].text.strip() == "2"
+
+
+def test_execute_tutorials_embeds_saved_figures(tmp_path: Path) -> None:
+    artifacts_dir = tmp_path / "artifacts"
+    figure_dir = artifacts_dir / "example"
+    figure_dir.mkdir(parents=True)
+    (figure_dir / "plot.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (figure_dir / "plot.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'></svg>")
+    manifest = _write_tutorial(tmp_path, "print('done')")
+
+    [output] = tutorial_docs.execute_tutorials(
+        manifest,
+        tmp_path / "executed",
+        "cpu",
+        artifacts_dir=artifacts_dir,
+    )
+
+    notebook = nbformat.read(output, as_version=4)
+    assert notebook.cells[-3].source == "## Generated figures"
+    assert "Generated figure: plot.png" in notebook.cells[-2].source
+    assert notebook.cells[-2].attachments["figure-1.png"]["image/png"] == "iVBORw0KGgo="
+    assert "Generated figure: plot.svg" in notebook.cells[-1].source
+    assert notebook.cells[-1].attachments["figure-2.svg"]["image/svg+xml"].startswith("<svg")
+
+
+def test_execute_tutorials_captures_inline_figures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MPLBACKEND", "module://matplotlib_inline.backend_inline")
+    manifest = _write_tutorial(
+        tmp_path,
+        "import matplotlib.pyplot as plt\nplt.plot([0, 1], [0, 1])\nplt.show()",
+    )
+    manifest.write_text(
+        manifest.read_text().replace("    execution: cpu\n", "    execution: cpu\n    minimum_figures: 1\n")
+    )
+
+    [output] = tutorial_docs.execute_tutorials(manifest, tmp_path / "executed", "cpu")
+
+    notebook = nbformat.read(output, as_version=4)
+    mime_types = {
+        mime_type
+        for cell in notebook.cells
+        for output in cell.get("outputs", [])
+        for mime_type in output.get("data", {})
+    }
+    assert "image/png" in mime_types
+
+
+def test_execute_tutorials_rejects_missing_expected_figures(tmp_path: Path) -> None:
+    manifest = _write_tutorial(tmp_path, "print('no figure')")
+    manifest.write_text(
+        manifest.read_text().replace(
+            "    execution: cpu\n",
+            "    execution: cpu\n    minimum_figures: 1\n",
+        )
+    )
+
+    with pytest.raises(RuntimeError, match="expected figures"):
+        tutorial_docs.execute_tutorials(manifest, tmp_path / "executed", "cpu")

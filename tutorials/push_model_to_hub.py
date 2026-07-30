@@ -39,7 +39,7 @@ logger = setup_logger("push_model_to_hub")
 #
 # Authentication is resolved automatically from the `HF_TOKEN` environment
 # variable or the `.env` file. See the
-# [HuggingFace Hub guide](../docs/guides/huggingface-hub.md) for setup details.
+# [HuggingFace Hub guide](../../../guides/huggingface-hub/) for setup details.
 
 # %%
 # Replace with your actual checkpoint path and repo ID.

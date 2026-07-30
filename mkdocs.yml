@@ -163,4 +163,7 @@ extra:
 extra_css:
   - stylesheets/extra.css
 
+extra_javascript:
+  - javascripts/tutorial-code.js
+
 copyright: Copyright &copy; 2025 Allen Institute
