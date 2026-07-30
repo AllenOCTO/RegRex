@@ -42,3 +42,23 @@
   margin-top: 0;
   color: var(--md-primary-fg-color);
 }
+
+.tutorial-code-controls {
+  margin-bottom: 1rem;
+}
+
+.tutorial-code {
+  width: 100%;
+}
+
+.tutorial-code > summary {
+  color: var(--md-primary-fg-color);
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.35rem 0.6rem;
+}
+
+.tutorial-code > .jp-Cell-inputWrapper {
+  margin-top: 0.25rem;
+}
