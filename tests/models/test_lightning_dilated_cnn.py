@@ -401,3 +401,90 @@ class TestLossFunctionIntegration:
         module = BaseLightningModule(**single_species_config)
         loss = module.training_step(sample_single_batch, 0)
         assert loss.item() >= 0
+
+
+class TestSingleTrackPerTargetLogging:
+    """Regression: per-target metric logging must work when ``num_tracks == 1``.
+
+    torchmetrics squeezes a size-1 ``compute()`` result to 0-dim, so without the
+    ``torch.atleast_1d`` guard the per-target ``result[i]`` / ``value[i]`` logging raises
+    ``IndexError``. Single-cell-type MPRA is exactly this case. These fail before the fix.
+    """
+
+    @staticmethod
+    def _single_track_config():
+        return {
+            "mode": "single-species",
+            "species": "human",
+            "target_names": ["track_0"],  # one target -> num_tracks == 1
+            "model_config": {
+                "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
+                "seq_len": 1024,
+                "output_length": 1,
+            },
+            "optimizer_config": {"_target_": "torch.optim.Adam", "lr": 1e-4},
+            "scheduler_config": {"_target_": "torch.optim.lr_scheduler.StepLR", "step_size": 10, "gamma": 0.1},
+            "loss_fn_config": {"_target_": "torch.nn.MSELoss"},
+            "learning_rate": 1e-4,
+            # Per-target metric (is_per_target=True) on train and val exercises the
+            # single-track indexing path in both logging sites.
+            "train_metrics_config": [{"_target_": "regrex.training.metrics.PearsonCorrAcrossBatchPerTarget"}],
+            "val_metrics_config": [{"_target_": "regrex.training.metrics.PearsonCorrAcrossBatchPerTarget"}],
+        }
+
+    @staticmethod
+    def _batch():
+        return {
+            "seq": torch.randint(0, NUM_BASES, (4, 1024)),
+            "target": torch.randn(4, 1, 1),
+            "mask": torch.ones(4, 1, 1, dtype=torch.bool),
+        }
+
+    def test_train_step_single_track(self):
+        module = BaseLightningModule(**self._single_track_config())
+        logged: dict = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+        module.training_step(self._batch(), 0)
+        assert "train__corr__track_0" in logged
+        assert "train__corr" in logged
+
+    def test_val_epoch_end_single_track(self):
+        module = BaseLightningModule(**self._single_track_config())
+        logged: dict = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+        module.validation_step(self._batch(), 0)
+        module.on_validation_epoch_end()
+        assert "val__corr__track_0" in logged
+        assert "val__corr" in logged
+
+    def test_multi_species_single_track_per_species(self):
+        cfg = {
+            "mode": "multi-species",
+            "species": ["human", "mouse"],
+            "target_names": {"human": ["h0"], "mouse": ["m0"]},  # one track per species
+            "model_config": {
+                "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
+                "seq_len": 1024,
+                "output_length": 1,
+            },
+            "optimizer_config": {"_target_": "torch.optim.Adam", "lr": 1e-4},
+            "scheduler_config": {"_target_": "torch.optim.lr_scheduler.StepLR", "step_size": 10, "gamma": 0.1},
+            "loss_fn_config": {"_target_": "torch.nn.MSELoss"},
+            "learning_rate": 1e-4,
+            "train_metrics_config": [{"_target_": "regrex.training.metrics.PearsonCorrAcrossBatchPerTarget"}],
+            "val_metrics_config": [{"_target_": "regrex.training.metrics.PearsonCorrAcrossBatchPerTarget"}],
+        }
+
+        def _sp_batch():
+            return {
+                "seq": torch.randint(0, NUM_BASES, (4, 1024)),
+                "target": torch.randn(4, 1, 1),
+                "mask": torch.ones(4, 1, 1, dtype=torch.bool),
+            }
+
+        module = BaseLightningModule(**cfg)
+        logged: dict = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+        module.training_step({"human": _sp_batch(), "mouse": _sp_batch()}, 0)
+        assert "train__corr__human__h0" in logged
+        assert "train__corr__mouse__m0" in logged
