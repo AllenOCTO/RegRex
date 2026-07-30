@@ -54,3 +54,22 @@ def test_skips_when_datamodule_has_no_test_dataloader():
     trainer = MagicMock()
     _run_inloop_test(trainer, _NoTestStep(), object())  # no test_dataloader attr
     trainer.test.assert_not_called()
+
+
+class _StageGatedDataModule:
+    def __init__(self):
+        self._loader = None
+
+    def setup(self, stage=None):
+        if stage == "test":
+            self._loader = object()
+
+    def test_dataloader(self):
+        return self._loader
+
+
+def test_runs_when_test_split_requires_setup_stage_test():
+    trainer = MagicMock()
+    _run_inloop_test(trainer, _WithTestStep(), _StageGatedDataModule())
+    trainer.test.assert_called_once()
+    assert trainer.test.call_args.kwargs.get("ckpt_path") == "best"
