@@ -62,9 +62,9 @@ def run_second_stage[ModuleT: L.LightningModule](
         raise ValueError(msg)
 
     logger.info(f"Stage 2: reloading best Stage-1 checkpoint '{stage1_best_ckpt}' at lr={second_stage_lr}")
-    # weights_only=False: BaseLightningModule checkpoints carry non-tensor objects
-    # (hyper_parameters, callback/datamodule state) that torch's weights_only=True default
-    # refuses to unpickle. Matches the reload precedent in interpretation/tangermeme.
+    # weights_only=False: required for Lightning checkpoints that may embed non-tensor objects.
+    # NOTE: weights_only=False uses pickle under the hood — only load checkpoints you trust.
+    # Matches the reload precedent in interpretation/tangermeme.
     model = module_class.load_from_checkpoint(stage1_best_ckpt, learning_rate=second_stage_lr, weights_only=False)
 
     # Unfreeze the backbone group(s); the head is already trainable from Stage 1, so the
