@@ -1,0 +1,20 @@
+# Multi-species Enformer training data: basenji_barnyard TFRecords converted to zarr.
+# Human (5313 tracks) + mouse (1643 tracks); 196,608 bp input; 896 bins x 128 bp.
+# Built by regrex.data.tfr_to_zarr; splits are the official train/valid/test partition.
+_target_: regrex.data.lightning_datamodule.ZarrDataModule
+zarr_root: gs://s2f-data/datasets/multi-species/enformer_barnyard/dataset.zarr
+mode: multi-species
+species:
+  - human
+  - mouse
+split_config:
+  method: orthology
+  splits_dir: gs://s2f-data/datasets/multi-species/enformer_barnyard/tables
+batch_size: 1
+num_workers: 8
+pin_memory: true
+drop_last: true
+samples_per_specie: null
+seed: ${seed}
+augmentations:
+  - reverse_complement

@@ -114,6 +114,12 @@ s3 = [
     "boto3>=1.42.19",
     "s3fs>=2025.10.0",
 ]
+gcs = [
+    "gcsfs>=2025.10.0",
+]
+tf = [
+    "tensorflow>=2.21.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -172,6 +178,7 @@ exclude = [
 module = [
     "regrex.data.zarr_dataset",
     "regrex.data.zarr_build",
+    "regrex.data.tfr_to_zarr",
 ]
 ignore_errors = true
 
