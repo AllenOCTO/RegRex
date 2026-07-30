@@ -566,6 +566,17 @@ def convert_species(
                 if limit is not None and running >= limit:
                     done = True
                     break
+            # Exhaustion check (both directions): the shards for a split must hold exactly as many
+            # records as its sequences.bed rows. zip(strict=False) stops at bed exhaustion, so
+            # without this an extra/duplicate record (or a short bed) is silently dropped and the
+            # running==n_total guard still passes. Skipped under `limit` (deliberate truncation).
+            if limit is None and next(examples, None) is not None:
+                msg = (
+                    f"[{species_name}] split '{label}' has more TFRecord examples than "
+                    f"sequences.bed rows ({len(bed_sub)}) -- extra/duplicate records or wrong bed"
+                )
+                logger.error(msg)
+                raise ValueError(msg)
             if done:
                 break
         _flush()  # remaining tail (< chunk_size)
@@ -654,8 +665,10 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
 
     Each record maps to a distinct global index (``gstart + j``); with ``chunk_size=1`` every
     write is a separate chunk object, so concurrent workers never touch the same chunk. Returns
-    ``(coords_rows, n_mismatches)``. Raises if the shard's record count != the expected bed slice
-    (a non-uniform middle shard would otherwise misalign the arrays).
+    ``(coords_rows, n_mismatches)``. Raises if the shard holds a different number of records than
+    its expected bed slice -- **too few** (short/missing shard) or, unless ``cfg["allow_extra"]``
+    (the ``limit`` test path), **too many** (extra/duplicate record) -- either of which would
+    misalign the arrays.
     """
     import zarr as _zarr
     from pyfaidx import Fasta as _Fasta
@@ -670,10 +683,9 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
 
     rows: list[dict] = []
     mism = n = 0
-    for j, (seq_raw, tgt_raw) in enumerate(_iter_examples([shard_path])):
-        if j >= len(chroms):
-            break  # limit-truncated task (or extra records); process only the expected slice
-        chrom, start, end = str(chroms[j]), int(starts[j]), int(ends[j])
+    examples = _iter_examples([shard_path])
+    for seq_raw, tgt_raw in examples:
+        chrom, start, end = str(chroms[n]), int(starts[n]), int(ends[n])
         target = decode_target(tgt_raw, target_bins, num_targets)
         if spec.seq_encoding == "onehot":
             stored_idx, lp, rp = extract_padded_indices(fa, chrom, start, end, input_length)
@@ -682,14 +694,14 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
             lp = rp = 0
             if input_length != tfr_seq_length:
                 stored_idx, lp, rp = extract_padded_indices(fa, chrom, start, end, input_length)
-        if verify and j == 0 and fa is not None:
+        if verify and n == 0 and fa is not None:
             if not _verify_record(fa, spec, seq_raw, tfr_seq_length, chrom, start, end, input_length):
                 mism += 1
-        seq_arr[gstart + j] = stored_idx
-        tgt_arr[gstart + j] = np.asarray(target).astype(tdt)
+        seq_arr[gstart + n] = stored_idx
+        tgt_arr[gstart + n] = np.asarray(target).astype(tdt)
         rows.append(
             {
-                "gidx": gstart + j,
+                "gidx": gstart + n,
                 "chrom": chrom,
                 "start": start,
                 "end": end,
@@ -700,10 +712,18 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
             }
         )
         n += 1
+        if n == len(chroms):
+            break
+    # too few (short/missing shard) -> raise; too many (extra) -> raise unless limit-truncated
+    extra = None if cfg["allow_extra"] else next(examples, None)
     if fa is not None:
         fa.close()
     if n != len(chroms):
-        msg = f"{shard_path}: {n} records, expected {len(chroms)} (non-uniform/short shard?)"
+        msg = f"{shard_path}: {n} records, expected {len(chroms)} (short/missing shard?)"
+        logger.error(msg)
+        raise ValueError(msg)
+    if extra is not None:
+        msg = f"{shard_path}: more than the expected {len(chroms)} records (extra/duplicate record?)"
         logger.error(msg)
         raise ValueError(msg)
     return rows, mism
@@ -745,6 +765,7 @@ def _convert_parallel(
         "num_targets": num_targets,
         "target_dtype": target_dtype,
         "fasta_path": str(fasta_path) if fasta_path else None,
+        "allow_extra": limit is not None,  # `limit` deliberately truncates a shard's bed slice
     }
     verify_stride = max(1, verify_every // rps) if verify_every else 0
     tasks = []

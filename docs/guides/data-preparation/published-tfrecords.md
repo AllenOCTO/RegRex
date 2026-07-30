@@ -53,8 +53,26 @@ uv run python scripts/convert_published_tfrecords.py            # both datasets,
 uv run python scripts/validate_tfr_zarr.py --source borzoi ...  # fidelity vs source records
 ```
 
-The conversion was validated **bit-exact** against the source records for all four datasets
-(100% sequence + target exact-match, split counts match each `statistics.json`).
+Two layers of checking:
+
+- **Conversion self-guards counts** (both directions): each split/shard must hold exactly as many
+  records as its `sequences.bed` rows — a missing/short *or* extra/duplicate record fails the run,
+  so a mis-sharded or duplicated dataset cannot be written as valid.
+- **`validate_tfr_zarr.py`** compares source vs zarr and reports what it checked. Default is
+  **sampled** (`--n-per-split` records from the **first, middle, and last shard of every
+  split/fold**); on all four datasets the sampled records are exact (100% sequence + target
+  exact-match, max |diff| 0.0). Pass `--exhaustive` to compare **every** record and verify every
+  shard/offset/count. Read the reported `n_records_checked` / `n_shards_checked` to scope the claim
+  — the headline "100% exact-match" is over the sampled/exhaustive set actually verified, not an
+  unconditional guarantee.
+
+## Dataset parity vs. training parity
+
+This establishes **dataset** parity — sequences, transformed targets, track ordering, and the
+published partitions are preserved. It does **not** establish full **training** parity: the
+training pipeline still differs from the originals in sequence-shift augmentation, strand-aware
+reverse-complement target remapping, the Borzoi soft-clip transform (#325), and explicit
+`content_mask` (#328). Those are tracked separately.
 
 ## Source & licensing
 

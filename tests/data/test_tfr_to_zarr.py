@@ -151,6 +151,7 @@ def test_process_shard_writes_global_indices_and_guards_short_shard(tmp_path, mo
         "num_targets": 3,
         "target_dtype": "float16",
         "fasta_path": None,
+        "allow_extra": False,
     }
     task = ("shard.tfr", "fold0", 5, ["chr1", "chr1"], np.array([0, 100]), np.array([8, 108]), False)
     rows, mism = m._process_shard(task, cfg)
@@ -160,7 +161,15 @@ def test_process_shard_writes_global_indices_and_guards_short_shard(tmp_path, mo
     np.testing.assert_array_equal(gg["seq"][5], seqs[0].astype(np.int8))
     np.testing.assert_array_equal(np.asarray(gg["target"][6]), tgts[1].reshape(2, 3))
 
-    # Expected 3 records but the shard only yields 2 -> raise (would otherwise misalign).
+    # Too few: expected 3 records but the shard only yields 2 -> raise (would misalign).
     short = ("s.tfr", "fold0", 0, ["c", "c", "c"], np.array([0, 0, 0]), np.array([8, 8, 8]), False)
     with pytest.raises(ValueError, match="records, expected"):
         m._process_shard(short, cfg)
+
+    # Too many: expected 1 record but the shard yields 2 -> raise (extra/duplicate record).
+    extra = ("s.tfr", "fold0", 0, ["c"], np.array([0]), np.array([8]), False)
+    with pytest.raises(ValueError, match="extra/duplicate"):
+        m._process_shard(extra, cfg)
+    # ...unless the task was deliberately truncated by `limit`.
+    rows2, _ = m._process_shard(extra, {**cfg, "allow_extra": True})
+    assert len(rows2) == 1
