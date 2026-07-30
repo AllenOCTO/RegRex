@@ -161,3 +161,14 @@ def test_execute_tutorials_rejects_missing_expected_figures(tmp_path: Path) -> N
 
     with pytest.raises(RuntimeError, match="expected figures"):
         tutorial_docs.execute_tutorials(manifest, tmp_path / "executed", "cpu")
+
+
+def test_tutorial_code_controls_preserve_jupyter_cell_layout() -> None:
+    docs_dir = Path(__file__).parents[2] / "docs"
+    script = (docs_dir / "javascripts" / "tutorial-code.js").read_text()
+    stylesheet = (docs_dir / "stylesheets" / "extra.css").read_text()
+
+    assert ".jp-CodeCell > .jp-Cell-inputWrapper" in script
+    assert "codeBlock.replaceWith" not in script
+    assert ".tutorial-code > .jp-InputArea[hidden]" in stylesheet
+    assert "min-width: 0" in stylesheet
