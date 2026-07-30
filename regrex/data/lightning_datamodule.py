@@ -70,6 +70,12 @@ class ZarrDataModule(L.LightningDataModule):
             if hasattr(split_config, "_metadata")
             else dict(split_config)
         )
+        # Hydra passes list/dict args (e.g. species, augmentations) as OmegaConf objects.
+        # torch>=2.6 loads checkpoints with weights_only=True, which refuses to unpickle
+        # omegaconf globals -- leaving them here breaks checkpoint resume. Store plain types.
+        for _key, _val in list(self.hparams.items()):
+            if OmegaConf.is_config(_val):
+                self.hparams[_key] = OmegaConf.to_container(_val, resolve=True)
 
         self.zarr_root = zarr_root if is_remote(zarr_root) else Path(zarr_root)
         self.mode = mode

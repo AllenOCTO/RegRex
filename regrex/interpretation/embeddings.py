@@ -54,7 +54,7 @@ def extract_layer_embeddings(
 
     Returns
     -------
-    Concatenated activations on CPU, shape ``(B, ...)`` where the
+    Concatenated activations on CPU, shape ``(N, ...)`` where the
     trailing dimensions depend on the layer.
 
     Raises

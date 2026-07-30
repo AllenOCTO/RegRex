@@ -31,7 +31,7 @@ def marginalize(
 
     Args:
         model: PyTorch model (can be Lightning module)
-        X: Input sequences, shape (batch, 4, length)
+        X: Input sequences, shape (B, 4, L)
         motif: Either a string (e.g., "CTCAGTGATG") or one-hot encoded motif.
             String motifs typically use A/C/G/T; "N" is allowed and treated as a wildcard.
             Other non-ACGTN characters are passed through but will be treated as wildcards by tangermeme.
@@ -44,7 +44,7 @@ def marginalize(
         Tuple of (y_before, y_after):
             y_before: Predictions on original sequences
             y_after: Predictions after motif substitution
-            Both have shape (batch, n_positions, ...) where n_positions is the
+            Both have shape (B, n_positions, ...) where n_positions is the
             number of positions tested
 
     Raises:

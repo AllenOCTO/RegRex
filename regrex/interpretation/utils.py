@@ -92,15 +92,15 @@ def make_baselines(
 
     Returns
     -------
-    Baselines of shape ``(B, S, L, 4)`` where S is 1 for zeros or
-    ``num_samples`` for random.
+    Baselines of shape ``(B, n_baselines, L, 4)`` where n_baselines is 1 for
+    zeros or ``num_samples`` for random.
     """
     if baseline_type == "zeros":
         return torch.zeros_like(x_onehot).unsqueeze(1)  # (B, 1, L, 4)
 
     if baseline_type == "random":
-        B, L, D = x_onehot.shape
-        baselines = torch.zeros(B, num_samples, L, D, dtype=x_onehot.dtype, device=x_onehot.device)
+        B, L, num_bases = x_onehot.shape
+        baselines = torch.zeros(B, num_samples, L, num_bases, dtype=x_onehot.dtype, device=x_onehot.device)
         gen = torch.Generator(device=x_onehot.device)
         if seed is not None:
             gen.manual_seed(seed)

@@ -520,7 +520,7 @@ class SingleSpecieDataset(Dataset):
     def __getitem__(self, idx):
         zarr_idx = self.indices[idx]
 
-        # Load the full stored window: [input_length + 2 * shift_pad].
+        # Load the full stored window: (input_length + 2 * shift_pad).
         if self.sequences.dtype == np.uint8 or self.sequences.dtype == np.int8:
             # Indices mode - convert to int64 for embedding lookup
             stored_seq = torch.from_numpy(self.sequences[zarr_idx].astype(np.int64))
@@ -779,8 +779,8 @@ def collate_multispecies_random(batch_list):
 
     Output: Bundled batch
         {
-            specie1: {seq: (B,L), target: (B,D,C), ...},
-            specie2: {seq: (B,L), target: (B,D,C), ...},
+            specie1: {seq: (B,L), target: (B,output_bins,C), ...},
+            specie2: {seq: (B,L), target: (B,output_bins,C), ...},
             ...
         }
     """

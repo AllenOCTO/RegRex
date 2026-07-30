@@ -1,9 +1,9 @@
 """Tests for the shared :class:`SequenceTableDataModule` base.
 
-The K-fold path, table loading, and dataloaders are also exercised through
-``SequenceClassificationDataModule`` (see ``test_sequence_classification.py``); here we
-cover the base directly via a minimal concrete subclass, focusing on the split-column
-mode (used by the regression datamodule) and shared cleaning behavior.
+Split behaviour is exercised through the injected :class:`~regrex.data.splitters.Splitter`;
+see ``test_splitters.py`` for splitter-in-isolation tests.  Here we cover the base
+directly via a minimal concrete subclass, verifying table reading, cleaning, and
+dataloader assembly with all three splitter types.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import torch
 from torch.utils.data import Dataset
 
 from regrex.data.sequence_table import SequenceTableDataModule
+from regrex.data.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter
 
 
 class _TinyDataset(Dataset):
@@ -33,8 +34,14 @@ class _TinyDataset(Dataset):
 class _TableDM(SequenceTableDataModule):
     """Minimal concrete subclass wiring the base hooks to a trivial dataset."""
 
-    def __init__(self, table_path: str, **kwargs) -> None:
-        super().__init__(table_path=table_path, sequence_column="seq", input_length=8, **kwargs)
+    def __init__(self, table_path: str, splitter=None, **kwargs) -> None:
+        super().__init__(
+            table_path=table_path,
+            sequence_column="seq",
+            input_length=8,
+            splitter=splitter if splitter is not None else KFoldSplitter(),
+            **kwargs,
+        )
 
     def _target_columns(self) -> list[str]:
         return ["y"]
@@ -49,13 +56,18 @@ def _write(tmp_path, rows) -> str:
     return str(path)
 
 
+# ---------------------------------------------------------------------------
+# ColumnSplitter mode
+# ---------------------------------------------------------------------------
+
+
 def test_split_column_train_val_test(tmp_path):
     rows = (
         [{"seq": "ACGTACGT", "y": 1.0, "split": "train"}] * 5
         + [{"seq": "ACGTACGT", "y": 2.0, "split": "val"}] * 2
         + [{"seq": "ACGTACGT", "y": 3.0, "split": "test"}] * 3
     )
-    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    dm = _TableDM(_write(tmp_path, rows), splitter=ColumnSplitter("split"), batch_size=2)
     dm.setup()
     assert len(dm.train_dataset) == 5
     assert len(dm.val_dataset) == 2
@@ -67,7 +79,7 @@ def test_split_column_train_val_test(tmp_path):
 
 def test_split_column_is_case_insensitive(tmp_path):
     rows = [{"seq": "ACGTACGT", "y": 1.0, "split": "TRAIN"}] * 3 + [{"seq": "ACGTACGT", "y": 2.0, "split": "Val"}] * 2
-    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    dm = _TableDM(_write(tmp_path, rows), splitter=ColumnSplitter("split"), batch_size=2)
     dm.setup()
     assert len(dm.train_dataset) == 3
     assert len(dm.val_dataset) == 2
@@ -75,39 +87,10 @@ def test_split_column_is_case_insensitive(tmp_path):
 
 def test_split_column_no_test_group(tmp_path):
     rows = [{"seq": "ACGTACGT", "y": 1.0, "split": "train"}] * 4 + [{"seq": "ACGTACGT", "y": 2.0, "split": "val"}] * 2
-    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    dm = _TableDM(_write(tmp_path, rows), splitter=ColumnSplitter("split"), batch_size=2)
     dm.setup()
     assert dm.test_dataset is None
     assert dm.test_dataloader() is None
-
-
-def test_kfold_without_split_column(tmp_path):
-    rows = [{"seq": "ACGTACGT", "y": float(i)} for i in range(10)]
-    dm = _TableDM(_write(tmp_path, rows), n_splits=5, fold=0)
-    dm.setup()
-    assert len(dm.train_dataset) == 8
-    assert len(dm.val_dataset) == 2
-    assert dm.test_dataset is None  # K-fold has no test split
-
-
-def test_blank_sequence_row_dropped(tmp_path):
-    rows = [
-        {"seq": "ACGTACGT", "y": 1.0, "split": "train"},
-        {"seq": "", "y": 2.0, "split": "train"},
-        {"seq": "ACGT", "y": 3.0, "split": "val"},
-    ]
-    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
-    dm.setup()
-    assert len(dm.train_dataset) == 1  # blank-sequence row dropped
-
-
-def test_kfold_requires_n_splits_ge_2(tmp_path):
-    rows = [{"seq": "ACGTACGT", "y": 1.0}] * 4
-    try:
-        _TableDM(_write(tmp_path, rows), n_splits=1)
-    except ValueError:
-        return
-    raise AssertionError("expected ValueError for n_splits < 2 in K-fold mode")
 
 
 def test_unrecognized_split_value_warns(tmp_path, caplog):
@@ -117,7 +100,7 @@ def test_unrecognized_split_value_warns(tmp_path, caplog):
         + [{"seq": "ACGTACGT", "y": 2.0, "split": "val"}] * 2
         + [{"seq": "ACGTACGT", "y": 3.0, "split": "validation"}] * 2  # typo -> unrecognized
     )
-    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    dm = _TableDM(_write(tmp_path, rows), splitter=ColumnSplitter("split"), batch_size=2)
     with caplog.at_level(logging.WARNING):
         dm.setup()
     assert len(dm.train_dataset) == 3
@@ -129,6 +112,87 @@ def test_unrecognized_split_value_warns(tmp_path, caplog):
 def test_empty_train_split_raises(tmp_path):
     """An empty training split fails fast in setup(), not later in train_dataloader()."""
     rows = [{"seq": "ACGTACGT", "y": 1.0, "split": "val"}] * 3
-    dm = _TableDM(_write(tmp_path, rows), split_column="split", batch_size=2)
+    dm = _TableDM(_write(tmp_path, rows), splitter=ColumnSplitter("split"), batch_size=2)
     with pytest.raises(ValueError, match="Training split is empty"):
         dm.setup()
+
+
+# ---------------------------------------------------------------------------
+# KFoldSplitter mode
+# ---------------------------------------------------------------------------
+
+
+def test_kfold_without_split_column(tmp_path):
+    rows = [{"seq": "ACGTACGT", "y": float(i)} for i in range(10)]
+    dm = _TableDM(_write(tmp_path, rows), splitter=KFoldSplitter(n_splits=5, fold=0))
+    dm.setup()
+    assert len(dm.train_dataset) == 8
+    assert len(dm.val_dataset) == 2
+    assert dm.test_dataset is None  # K-fold has no test split
+
+
+def test_kfold_requires_n_splits_ge_2(tmp_path):
+    rows = [{"seq": "ACGTACGT", "y": 1.0}] * 4
+    with pytest.raises(ValueError, match="n_splits"):
+        _TableDM(_write(tmp_path, rows), splitter=KFoldSplitter(n_splits=1))
+
+
+# ---------------------------------------------------------------------------
+# RandomSplitter mode
+# ---------------------------------------------------------------------------
+
+
+def test_random_mode_val_fraction(tmp_path):
+    """val set size equals val_fraction * N."""
+    n = 100
+    rows = [{"seq": "ACGTACGT", "y": float(i)} for i in range(n)]
+    dm = _TableDM(_write(tmp_path, rows), splitter=RandomSplitter(val_fraction=0.2, n_splits=5, fold=0))
+    dm.setup()
+    assert len(dm.val_dataset) == 20
+    assert len(dm.train_dataset) == 80
+    assert dm.test_dataset is None
+
+
+def test_random_mode_different_folds_give_different_splits(tmp_path):
+    """Different fold indices select different random draws — val sets differ."""
+    rows = [{"seq": "ACGTACGT", "y": float(i)} for i in range(50)]
+    val_fingerprints = set()
+    for fold in range(3):
+        dm = _TableDM(_write(tmp_path, rows), splitter=RandomSplitter(val_fraction=0.2, n_splits=5, fold=fold))
+        dm.setup()
+        val_fingerprints.add(frozenset(dm.val_dataset.tgts))
+    assert len(val_fingerprints) >= 2
+
+
+def test_random_mode_no_test_split(tmp_path):
+    rows = [{"seq": "ACGTACGT", "y": float(i)} for i in range(20)]
+    dm = _TableDM(_write(tmp_path, rows), splitter=RandomSplitter(val_fraction=0.2, n_splits=3, fold=0))
+    dm.setup()
+    assert dm.test_dataset is None
+
+
+# ---------------------------------------------------------------------------
+# Table cleaning
+# ---------------------------------------------------------------------------
+
+
+def test_split_column_overlapping_sequence_column(tmp_path):
+    """A split_column that collides with the sequence column must not crash on duplicate
+    df columns; the keep-list is deduped so cleaning runs and the clear domain error wins."""
+    rows = [{"seq": "ACGTACGT", "y": 1.0}] * 4
+    dm = _TableDM(_write(tmp_path, rows), splitter=ColumnSplitter("seq"))
+    # DNA values match no train/val/test label -> every row dropped -> clear empty-train error
+    # (not a pandas "duplicate columns" / .str-on-DataFrame failure).
+    with pytest.raises(ValueError, match="Training split is empty"):
+        dm.setup()
+
+
+def test_blank_sequence_row_dropped(tmp_path):
+    rows = [
+        {"seq": "ACGTACGT", "y": 1.0, "split": "train"},
+        {"seq": "", "y": 2.0, "split": "train"},
+        {"seq": "ACGT", "y": 3.0, "split": "val"},
+    ]
+    dm = _TableDM(_write(tmp_path, rows), splitter=ColumnSplitter("split"), batch_size=2)
+    dm.setup()
+    assert len(dm.train_dataset) == 1  # blank-sequence row dropped

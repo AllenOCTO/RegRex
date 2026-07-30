@@ -1,7 +1,7 @@
 """Sequence-to-value regression data.
 
 Loads a table (CSV/TSV) of DNA sequences paired with one or more continuous target
-columns and serves integer-encoded sequences with ``(1, T)`` float targets for finetuning
+columns and serves integer-encoded sequences with ``(1, C)`` float targets for finetuning
 a GAP/scalar regressor (e.g. an AlphaGenome encoder + MLP head) with ``MSELoss`` and
 correlation metrics — the MPRA-activity counterpart of
 :class:`~regrex.data.sequence_classification.SequenceClassificationDataModule`.
@@ -12,10 +12,11 @@ continuous target hooks. Encoding is delegated to
 :class:`~regrex.data.regression_sequence_data.RegressionSequenceData`
 (a :class:`~regrex.data.sequence_data.SequenceData` subclass).
 
-Splitting is either by an explicit split column (e.g. lentiMPRA folds pre-mapped to
-train/val/test by ``scripts/mpra/prepare_lentimpra.py``) or K-fold when no split column is
-given. Targets are shaped ``(1, T)`` so ``process_single_batch``'s crop/mask path is a
-no-op and predictions/targets line up as ``(B, T)`` for ``MSELoss``.
+The split strategy is a :class:`~regrex.data.splitters.Splitter` passed at construction.
+:class:`~regrex.data.splitters.ColumnSplitter` is the typical choice for MPRA datasets
+with pre-defined folds. Targets are shaped
+``(1, C)`` so ``process_single_batch``'s crop/mask path is a no-op and predictions/targets
+line up as ``(B, C)`` for ``MSELoss``.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import pandas as pd
 
 from regrex.data.regression_sequence_data import RegressionSequenceData
 from regrex.data.sequence_table import SequenceItemDataset, SequenceTableDataModule
+from regrex.data.splitters import Splitter
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX
 
@@ -34,7 +36,7 @@ logger = setup_logger(__name__)
 
 
 class SequenceRegressionDataset(SequenceItemDataset):
-    """Per-item adapter over a ``RegressionSequenceData`` with continuous ``(1, T)`` targets.
+    """Per-item adapter over a ``RegressionSequenceData`` with continuous ``(1, C)`` targets.
 
     Serves ``{"seq", "target", "content_mask"}``; see :class:`SequenceItemDataset` for the
     shared item contract. ``celltype_names`` here are the target/track names.
@@ -47,8 +49,8 @@ class SequenceRegressionDataset(SequenceItemDataset):
 class SequenceRegressionDataModule(SequenceTableDataModule):
     """Sequence-to-value regression from a CSV/TSV table with continuous target column(s).
 
-    Split either by an explicit ``split_column`` (values train/val/test) or, when it is
-    ``None``, by K-fold (``fold`` held out for validation, no test split).
+    The split strategy is a :class:`~regrex.data.splitters.Splitter` instance.
+    See :mod:`regrex.data.splitters` for the three built-in strategies.
     """
 
     def __init__(
@@ -57,10 +59,8 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
         sequence_column: str,
         target_columns: str | list[str],
         input_length: int,
-        split_column: str | None = None,
-        split_labels: tuple[str, str, str] = ("train", "val", "test"),
-        n_splits: int = 5,
-        fold: int = 0,
+        splitter: Splitter,
+        *,
         batch_size: int = 16,
         num_workers: int = 0,
         pin_memory: bool = True,
@@ -76,16 +76,12 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
             sequence_column: Column holding DNA strings.
             target_columns: One column name or a list of continuous target columns.
             input_length: Model input length; sequences are center cropped/padded to it.
-            split_column: If set, split by this column's values (see ``split_labels``);
-                if ``None``, use stratification-free K-fold with ``n_splits``/``fold``.
-            split_labels: ``(train, val, test)`` values expected in ``split_column``.
-            n_splits: Number of folds (K-fold mode only).
-            fold: Held-out validation fold index (K-fold mode only).
+            splitter: Split strategy.  See :mod:`regrex.data.splitters`.
             batch_size: Samples per batch.
             num_workers: DataLoader worker processes.
             pin_memory: Pin memory for GPU transfer.
             drop_last: Drop the last (incomplete) training batch.
-            seed: Seed for the K-fold shuffle.
+            seed: Seed forwarded to the splitter for reproducibility.
             species: Species tag; read by ``train.py`` for interface parity.
             mode: Must be ``"single-species"`` (so ``cfg.mode = ${data.mode}`` resolves).
         """
@@ -93,10 +89,7 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
             table_path=table_path,
             sequence_column=sequence_column,
             input_length=input_length,
-            split_column=split_column,
-            split_labels=split_labels,
-            n_splits=n_splits,
-            fold=fold,
+            splitter=splitter,
             batch_size=batch_size,
             num_workers=num_workers,
             pin_memory=pin_memory,
@@ -105,7 +98,10 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
             species=species,
             mode=mode,
         )
-        self.save_hyperparameters()
+        self.save_hyperparameters(ignore=["splitter"])
+        # The Splitter object itself is ignored (it round-trips to a lifeless dict); record a
+        # human-readable summary so a checkpoint alone reveals which split produced it.
+        self.hparams["split"] = self.splitter.describe()
         self.target_columns = [target_columns] if isinstance(target_columns, str) else list(target_columns)
         if not self.target_columns:
             msg = "target_columns must be non-empty"

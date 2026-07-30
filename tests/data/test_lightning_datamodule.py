@@ -749,3 +749,22 @@ class TestEdgeCases:
 
         # Should create new datasets
         assert train_dataset_1 is not train_dataset_2
+
+
+def test_hparams_have_no_omegaconf_for_checkpoint_resume(tmp_path):
+    """Regression: OmegaConf args must be stored as plain types so checkpoints load under
+    torch>=2.6 weights_only=True (see #327)."""
+    from omegaconf import OmegaConf
+
+    dm = ZarrDataModule(
+        zarr_root="gs://bucket/dataset.zarr",
+        mode="multi-species",
+        species=OmegaConf.create(["human", "mouse"]),
+        split_config={"method": "orthology", "splits_dir": "gs://bucket/tables"},
+        augmentations=OmegaConf.create(["reverse_complement"]),
+    )
+    assert not any(OmegaConf.is_config(v) for v in dm.hparams.values())
+
+    ckpt = tmp_path / "hparams.ckpt"
+    torch.save(dict(dm.hparams), ckpt)
+    torch.load(ckpt, weights_only=True)  # must not raise (omegaconf globals would)
