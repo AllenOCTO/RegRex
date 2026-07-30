@@ -440,6 +440,7 @@ class TestAlphaGenomeAdapterFreezingStructure:
         adapter = object.__new__(AlphaGenomeAdapter)
         # BaseAdapter stores base_model via nn.Module; set the minimal state needed.
         nn.Module.__init__(adapter)
+        adapter._readout = "tracks"
         adapter._modality = modality
         return adapter
 
