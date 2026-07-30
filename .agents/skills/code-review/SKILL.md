@@ -9,16 +9,18 @@ Review the change as a coding agent with repository and version-control access. 
 not infer repository facts from the diff alone. Prefer a small number of actionable findings over speculative or
 exhaustive commentary.
 
+Use `git`, `gh`, and the repository filesystem directly when they are available. Do not rely on guesswork or only the
+diff shown in the prompt. If a named tool is unavailable, use an equivalent tool without skipping the investigation.
+
 ## Establish the review scope
 
 1. Read the applicable repository guidance, including `AGENTS.md` and any instructions nearer the changed files.
-2. Identify the change under review, its base and head, and its stated purpose. For a pull request, inspect its
-   description, linked context, commits, checks, and existing review threads with the available version-control or
-   hosting tools.
-3. Read previous review findings before a re-review. Treat them as hypotheses to verify against the current head. Do not
+2. Use `git status`, `git log`, `git merge-base`, and `git diff` as appropriate to identify the base, head, complete
+   change, and surrounding history. Use the merge base so unrelated local or branch changes do not distort the review.
+3. For a GitHub pull request, use `gh pr view`, `gh pr diff`, `gh pr checks`, and `gh api` as needed to inspect its
+   description, linked context, commits, checks, reviews, and inline review threads.
+4. Read previous review findings before a re-review. Treat them as hypotheses to verify against the current head. Do not
    repeat resolved or outdated findings.
-4. Inspect the complete relevant diff. Use the merge base when appropriate so unrelated local or branch changes do not
-   distort the review.
 
 Remain read-only unless the user separately asks for fixes or other mutations.
 
@@ -26,8 +28,8 @@ Remain read-only unless the user separately asks for fixes or other mutations.
 
 Before making architecture, duplication, or convention claims:
 
-- Search the repository for overlapping functions, classes, utilities, configuration, and tests. Use fast local search
-  first, then history or remote code search when it would add evidence.
+- Search the repository for overlapping functions, classes, utilities, configuration, and tests. Start with `rg` or
+  `git grep`; use `git log -p`, `git blame`, or `gh search code` when history or remote code search would add evidence.
 - Inspect comparable modules to learn established naming, construction, inheritance, configuration, registration,
   error-handling, and testing patterns.
 - Use history when intent, compatibility, or a suspicious change cannot be established from the current tree.
