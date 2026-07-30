@@ -5176,6 +5176,7 @@ dev = [
     { name = "types-pyyaml" },
 ]
 docs = [
+    { name = "ipykernel" },
     { name = "jupytext" },
     { name = "mike" },
     { name = "mkdocs" },
@@ -5188,6 +5189,7 @@ docs = [
     { name = "mkdocs-minify-plugin" },
     { name = "mkdocstrings", extra = ["python"] },
     { name = "nbclient" },
+    { name = "nbformat" },
     { name = "pymdown-extensions" },
 ]
 notebooks = [
@@ -5196,11 +5198,19 @@ notebooks = [
     { name = "ipywidgets" },
     { name = "jupyter" },
     { name = "jupytext" },
+    { name = "nbclient" },
+    { name = "nbformat" },
     { name = "notebook" },
 ]
 s3 = [
     { name = "boto3" },
     { name = "s3fs" },
+]
+tutorials = [
+    { name = "ipykernel" },
+    { name = "jupytext" },
+    { name = "nbclient" },
+    { name = "nbformat" },
 ]
 
 [package.metadata]
@@ -5272,6 +5282,7 @@ dev = [
     { name = "types-pyyaml", specifier = ">=6.0.12.20250915" },
 ]
 docs = [
+    { name = "ipykernel", specifier = ">=6.30.1" },
     { name = "jupytext", specifier = ">=1.19.1" },
     { name = "mike", specifier = ">=2.1,<3" },
     { name = "mkdocs", specifier = ">=1.5.3" },
@@ -5284,6 +5295,7 @@ docs = [
     { name = "mkdocs-minify-plugin", specifier = ">=0.8.0" },
     { name = "mkdocstrings", extras = ["python"], specifier = ">=0.24.0" },
     { name = "nbclient", specifier = ">=0.10.2" },
+    { name = "nbformat", specifier = ">=5.10.4" },
     { name = "pymdown-extensions", specifier = ">=10.7" },
 ]
 notebooks = [
@@ -5292,11 +5304,19 @@ notebooks = [
     { name = "ipywidgets", specifier = ">=8.1.7" },
     { name = "jupyter", specifier = ">=1.1.1" },
     { name = "jupytext", specifier = ">=1.19.1" },
+    { name = "nbclient", specifier = ">=0.10.2" },
+    { name = "nbformat", specifier = ">=5.10.4" },
     { name = "notebook", specifier = ">=7.4.7" },
 ]
 s3 = [
     { name = "boto3", specifier = ">=1.42.19" },
     { name = "s3fs", specifier = ">=2025.10.0" },
+]
+tutorials = [
+    { name = "ipykernel", specifier = ">=6.30.1" },
+    { name = "jupytext", specifier = ">=1.19.1" },
+    { name = "nbclient", specifier = ">=0.10.2" },
+    { name = "nbformat", specifier = ">=5.10.4" },
 ]
 
 [[package]]

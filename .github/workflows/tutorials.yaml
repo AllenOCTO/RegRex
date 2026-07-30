@@ -51,7 +51,7 @@ jobs:
           cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
-        run: uv sync --group dev --group docs --group notebooks
+        run: uv sync --group dev --group docs
 
       - name: Test tutorial tooling
         run: uv run pytest tests/scripts/test_tutorial_docs.py --no-cov
