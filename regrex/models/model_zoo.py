@@ -200,7 +200,6 @@ def _load_registered(
       :func:`~regrex.hub.push.push_to_hub` produces). Its location is
       inferred from ``path``: an ``s3://`` URI is downloaded from S3, otherwise
       ``path`` is treated as a HuggingFace repo ID.
-
     """
     source = entry["source"]
     architecture = entry["architecture"]

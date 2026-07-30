@@ -87,9 +87,11 @@ def translate_chromosome_name(chrom: str, mapping: dict, try_variants: bool = Tr
     if not mapping:
         return chrom
 
+    # Direct lookup
     if chrom in mapping:
         return mapping[chrom]
 
+    # Try chr/nochr variants
     if try_variants:
         if chrom.startswith("chr"):
             alt = chrom[3:]
@@ -100,6 +102,7 @@ def translate_chromosome_name(chrom: str, mapping: dict, try_variants: bool = Tr
             if alt in mapping:
                 return mapping[alt]
 
+    # No mapping found, return original
     return chrom
 
 
@@ -117,22 +120,38 @@ def compute_target_window(
     window, where ``left_pad``/``right_pad`` are synthetic padding beyond the
     chromosome ends and ``[new_start, new_end)`` are the real genomic bases.
     This returns the central ``target_length`` slice in genomic coordinates,
-    clamped to the real bases, plus the number of padded bases on each side.
+    clamped to the real bases, plus the number of padded bases on each side
+    (the portion of the target slice falling outside the chromosome).
+
+    When ``target_length == seq_length`` the result equals the full window
+    ``(new_start, new_end, left_pad, right_pad)``, so the default binning is
+    unchanged.
+
+    Args:
+        new_start: Real-base start (0-based) of the stored window.
+        new_end: Real-base end (exclusive) of the stored window.
+        left_pad: Synthetic padding bases on the left.
+        right_pad: Synthetic padding bases on the right.
+        seq_length: Full stored sequence length (``new_end - new_start + pads``).
+        target_length: Width of the central region to score (``<= seq_length``).
+
+    Returns:
+        ``(tgt_start, tgt_end, tgt_left_pad, tgt_right_pad)``.
     """
-    full_start = new_start - left_pad
+    full_start = new_start - left_pad  # genomic coord of stored-seq index 0
     full_end = full_start + seq_length
     assert full_end == new_end + right_pad, (
         f"Inconsistent window geometry: full_start({full_start}) + seq_length({seq_length}) "
         f"!= new_end({new_end}) + right_pad({right_pad})"
     )
     center = (full_start + full_end) // 2
-    target_start = center - target_length // 2
-    target_end = target_start + target_length
-    clipped_start = max(target_start, new_start)
-    clipped_end = min(target_end, new_end)
-    target_left_pad = max(0, clipped_start - target_start)
-    target_right_pad = max(0, target_end - clipped_end)
-    return clipped_start, clipped_end, target_left_pad, target_right_pad
+    t0 = center - target_length // 2
+    t1 = t0 + target_length
+    tgt_start = max(t0, new_start)
+    tgt_end = min(t1, new_end)
+    tgt_left_pad = max(0, tgt_start - t0)
+    tgt_right_pad = max(0, t1 - tgt_end)
+    return tgt_start, tgt_end, tgt_left_pad, tgt_right_pad
 
 
 @deprecated(

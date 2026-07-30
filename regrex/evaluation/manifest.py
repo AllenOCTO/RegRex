@@ -21,11 +21,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
+from regrex.data.bigwig_signal import BIGWIG_SUMMARY_METHODS, BigWigSummary
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
@@ -335,7 +336,7 @@ class ValidatedEnhancerEntry:
     class_column: str | None = None
     positive_class_prefixes: list[str] = field(default_factory=lambda: ["On_Target"])
     restrict_to_shared_targets: bool = False
-    signal_summary: str = "mean"
+    signal_summary: BigWigSummary = "mean"
 
 
 def load_table(table_path: Path) -> pd.DataFrame:
@@ -587,7 +588,7 @@ def _build_validated_enhancer_entry(
         raise ValueError(msg)
     model = str(raw["model"])
     signal_summary = str(raw.get("signal_summary", "mean"))
-    if signal_summary not in ("mean", "max"):
+    if signal_summary not in BIGWIG_SUMMARY_METHODS:
         msg = f"'signal_summary' must be 'mean' or 'max'; got {signal_summary!r}"
         logger.error(msg)
         raise ValueError(msg)
@@ -611,7 +612,7 @@ def _build_validated_enhancer_entry(
         class_column=str(raw["class_column"]) if raw.get("class_column") is not None else None,
         positive_class_prefixes=_normalize_positive_class_prefixes(raw),
         restrict_to_shared_targets=bool(raw.get("restrict_to_shared_targets", False)),
-        signal_summary=signal_summary,
+        signal_summary=cast("BigWigSummary", signal_summary),
     )
     return entry
 

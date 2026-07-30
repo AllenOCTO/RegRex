@@ -66,6 +66,19 @@ class TestBigWigSignalReader:
     def test_empty_interval_returns_none(self, two_track_reader: BigWigSignalReader) -> None:
         assert two_track_reader.summarize("track_a", "chr1", 20, 20, "mean") is None
 
+    def test_partially_out_of_bounds_interval_returns_none(self, two_track_reader: BigWigSignalReader) -> None:
+        assert two_track_reader.summarize("track_a", "chr1", 900, 1100, "mean") is None
+
+    def test_mean_reuses_cached_chromosome_sizes(self, two_track_reader: BigWigSignalReader) -> None:
+        handle = two_track_reader._handle("track_a")
+        handle_spy = MagicMock(wraps=handle)
+        two_track_reader._handles["track_a"] = handle_spy
+
+        two_track_reader.summarize("track_a", "chr1", 0, 30, "mean")
+        two_track_reader.summarize("track_a", "chr1", 0, 30, "mean")
+
+        assert handle_spy.chroms.call_count == 1
+
     def test_invalid_summary_raises(self, two_track_reader: BigWigSignalReader) -> None:
         with pytest.raises(ValueError, match="Unsupported bigWig summary"):
             two_track_reader.summarize("track_a", "chr1", 0, 10, "median")

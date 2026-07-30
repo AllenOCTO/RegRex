@@ -21,7 +21,8 @@ from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
-_SUMMARY_METHODS = ("mean", "max")
+BIGWIG_SUMMARY_METHODS = ("mean", "max")
+type BigWigSummary = Literal["mean", "max"]
 
 
 def bigwig_bins_intervals(
@@ -32,6 +33,7 @@ def bigwig_bins_intervals(
     T: int,
     agg_name: Literal["mean", "sum"],
     require_chrom: bool = True,
+    chroms: dict[str, int] | None = None,
 ) -> np.ndarray:
     """Bin sparse bigWig signal into equal-width bins over ``[start, end)``.
 
@@ -39,13 +41,28 @@ def bigwig_bins_intervals(
     base-pair overlap, so ``mean`` divides by the full bin width rather than
     only the number of covered bases. This is the shared aggregation used by
     training-data preparation and validated-enhancer bigWig scoring.
+
+    Args:
+        bw: Open pyBigWig handle.
+        chrom: Contig name, with automatic ``chr`` prefix fallback.
+        start: Zero-based start of the genomic window.
+        end: Zero-based exclusive end of the genomic window.
+        T: Number of bins; must evenly divide the window length.
+        agg_name: Aggregation to apply, either ``"mean"`` or ``"sum"``.
+        require_chrom: Whether a missing contig raises ``ValueError``. When
+            ``False``, a missing contig returns zeros.
+        chroms: Optional cached mapping of contig names to lengths.
+
+    Returns:
+        Aggregated signal with shape ``(T,)`` and dtype ``float32``.
     """
     if agg_name not in ("mean", "sum"):
         msg = f"Unsupported agg_name '{agg_name}'. Only 'mean' and 'sum' are currently supported."
         logger.error(msg)
         raise ValueError(msg)
 
-    chroms = bw.chroms()
+    if chroms is None:
+        chroms = bw.chroms()
     if chrom not in chroms:
         alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
         if alt in chroms:
@@ -155,7 +172,7 @@ class BigWigSignalReader:
             self._chroms[name] = chroms
         return chroms
 
-    def summarize(self, name: str, chrom: str, start: int, end: int, summary: str) -> float | None:
+    def summarize(self, name: str, chrom: str, start: int, end: int, summary: BigWigSummary) -> float | None:
         """Summarize one track's signal over ``chrom:start-end``.
 
         ``mean`` uses :func:`bigwig_bins_intervals` with one bin, matching
@@ -166,8 +183,8 @@ class BigWigSignalReader:
         without a ``chr`` prefix. Returns ``None`` for an absent chromosome or
         invalid/out-of-bounds interval; no covered bases yields ``0.0``.
         """
-        if summary not in _SUMMARY_METHODS:
-            msg = f"Unsupported bigWig summary '{summary}'. Expected one of {_SUMMARY_METHODS}."
+        if summary not in BIGWIG_SUMMARY_METHODS:
+            msg = f"Unsupported bigWig summary '{summary}'. Expected one of {BIGWIG_SUMMARY_METHODS}."
             logger.error(msg)
             raise ValueError(msg)
         bw = self._handle(name)
@@ -185,7 +202,17 @@ class BigWigSignalReader:
             return None
         try:
             if summary == "mean":
-                return float(bigwig_bins_intervals(bw, query_chrom, start, end, T=1, agg_name="mean")[0])
+                return float(
+                    bigwig_bins_intervals(
+                        bw,
+                        query_chrom,
+                        start,
+                        end,
+                        T=1,
+                        agg_name="mean",
+                        chroms=chroms,
+                    )[0]
+                )
             value = bw.stats(query_chrom, start, end, type="max")[0]  # type: ignore[attr-defined]
         except (RuntimeError, ValueError):
             return None

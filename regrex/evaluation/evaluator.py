@@ -326,11 +326,13 @@ def _run_validated_enhancer_evaluation(
     """Run validated natural enhancer evaluation for a list of entries.
 
     Scores every entry first (loading each model once, then freeing it), then —
-    when ``restrict_to_shared_targets`` is requested — intersects the labels each
-    model can predict and finalizes every entry against that shared set, so
-    metrics are comparable across models with different track vocabularies. The
-    per-entry summary, per-row, and skipped tables (each carrying a ``model``
-    column) are concatenated into a single combined result.
+    for multiple sources — unconditionally intersects the enhancer IDs retained
+    by every source. When ``restrict_to_shared_targets`` is requested, it also
+    intersects the labels each model can predict. Every entry is finalized
+    against those shared sets so metrics are comparable across sources with
+    different retained rows or track vocabularies. The per-entry summary,
+    per-row, and skipped tables (each carrying a ``model`` column) are
+    concatenated into a single combined result.
 
     Args:
         entries: Parsed validated-enhancer entries.
