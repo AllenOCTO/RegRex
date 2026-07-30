@@ -23,6 +23,7 @@ Usage examples::
         variant_effects.per_celltype_selection.top_k=50
 """
 
+import os
 from pathlib import Path
 
 import hydra
@@ -35,7 +36,7 @@ from omegaconf import DictConfig, OmegaConf
 from regrex.inference_tasks import run_variant_effects
 from regrex.utils.logger import setup_logger
 
-matplotlib.use("Agg")
+matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
 
 logger = setup_logger(__name__)
 

@@ -132,7 +132,7 @@ def test_execute_tutorials_captures_inline_figures(
     monkeypatch.setenv("MPLBACKEND", "module://matplotlib_inline.backend_inline")
     manifest = _write_tutorial(
         tmp_path,
-        "import matplotlib.pyplot as plt\nplt.plot([0, 1], [0, 1])\nplt.show()",
+        "import matplotlib.pyplot as plt\nfrom regrex.models import load_model\nplt.plot([0, 1], [0, 1])\nplt.show()",
     )
     manifest.write_text(
         manifest.read_text().replace("    execution: cpu\n", "    execution: cpu\n    minimum_figures: 1\n")
