@@ -51,9 +51,11 @@ def run_second_stage[ModuleT: L.LightningModule](
     Returns:
         The Stage-2 ``(model, trainer)`` — use them for the subsequent test pass.
     """
-    if not stage1_best_ckpt:
+    import os
+
+    if not stage1_best_ckpt or not os.path.isfile(stage1_best_ckpt):
         msg = (
-            "Stage 1 produced no best checkpoint; cannot start Stage 2. "
+            f"Stage 1 produced no best checkpoint at '{stage1_best_ckpt}'; cannot start Stage 2. "
             "Configure a ModelCheckpoint callback (with a monitored metric) for Stage 1."
         )
         logger.error(msg)
