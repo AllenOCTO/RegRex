@@ -101,12 +101,18 @@ def _run_inloop_test(trainer: L.Trainer, model: L.LightningModule, datamodule) -
     ``MisconfigurationException`` when a datamodule exposes a test split (e.g. sequence
     regression, whose fold-derived ``test`` split is a real dataloader).
     """
-    if not (hasattr(datamodule, "test_dataloader") and datamodule.test_dataloader() is not None):
+    if not hasattr(datamodule, "test_dataloader"):
         return
+
     if type(model).test_step is not L.LightningModule.test_step:  # model overrides test_step
+        # Some datamodules only build the test split in setup(stage="test") (e.g. ZarrDataModule).
+        if hasattr(datamodule, "setup"):
+            datamodule.setup(stage="test")
+        if datamodule.test_dataloader() is None:
+            return
         logger.info("Running test on best checkpoint...")
         trainer.test(model=model, datamodule=datamodule, ckpt_path="best")
-    else:
+    elif datamodule.test_dataloader() is not None:
         logger.info(
             "Test split present, but %s defines no test_step; skipping in-loop test. "
             "Evaluate the best checkpoint separately with regrex/inference.py.",
