@@ -21,7 +21,9 @@ import torch
 import torch.nn as nn
 
 from regrex.models.base import BaseModel
+from regrex.models.readout_head import ScalarReadoutHead
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import indices_to_onehot
 
 logger = setup_logger(__name__)
 
@@ -377,32 +379,54 @@ class BorzoiAdapter(BaseAdapter):
         }
 
 
+# AlphaGenome encoder channel dim (C in the encoder trunk (B, C, T)); default
+# in_channels for the scalar readout head. Overridable for a differently-sized backbone.
+ALPHAGENOME_ENCODER_DIM = 1536
+
+
 class AlphaGenomeAdapter(BaseAdapter):
     """
-    Adapter for AlphaGenome models.
+    Adapter for AlphaGenome models, with two readout modes.
 
-    Replaces the output head for a target modality with a new randomly-initialized
-    :class:`~alphagenome_pytorch.heads.GenomeTracksHead` for ``num_tracks`` output
-    tracks. The pretrained backbone (encoder, transformer tower, embedders) is
-    left intact and can be frozen via :func:`apply_freezing_config`.
+    ``readout="tracks"`` (default) — replaces the target-modality head with a fresh
+    :class:`~alphagenome_pytorch.heads.GenomeTracksHead` for ``num_tracks`` and runs the
+    full pretrained backbone (encoder + transformer tower + embedders), returning binned
+    ``(B, output_bins, C)``. This is genomic-track fine-tuning; the backbone can be frozen
+    via :func:`apply_freezing_config`.
 
-    The adapter preserves the :class:`AlphaGenomeWrapper` interface, so
-    :meth:`forward` and :meth:`forward_onehot` continue to accept integer-encoded
-    or one-hot sequences and return ``(B, output_bins, C)``.
+    ``readout="scalar"`` — runs only the AlphaGenome *encoder* and hands its per-bin
+    embedding to a shared :class:`~regrex.models.readout_head.ScalarReadoutHead` (masked
+    pooling + linear/MLP), returning one scalar per track ``(B, 1, C)`` — the MPRA
+    activity / scalar-regression readout (encoder resolution ~128 bp). The adapter's only
+    scalar-mode responsibility is the AlphaGenome-specific bit: extracting the encoder and
+    transposing its channels-first ``(B, C, T)`` output to the channels-last ``(B, T, C)``
+    the readout expects. Pooling, the MLP head, and their validation live in
+    ``ScalarReadoutHead``.
+
+    Either mode accepts integer-encoded or one-hot sequences via :meth:`forward` /
+    :meth:`forward_onehot`.
 
     Example:
         >>> from regrex.models.alphagenome import AlphaGenomeWrapper
         >>> pretrained = AlphaGenomeWrapper.from_pretrained()
-        >>> adapter = AlphaGenomeAdapter(pretrained, num_tracks=50, modality="atac")
-        >>> # Now adapter implements BaseModel and can be used for finetuning
+        >>> tracks = AlphaGenomeAdapter(pretrained, num_tracks=50, modality="atac")
+        >>> mpra = AlphaGenomeAdapter(pretrained, num_tracks=1, readout="scalar")  # MPRA
     """
 
     def __init__(
         self,
         model: BaseModel,
         num_tracks: int,
+        readout: str = "tracks",
         modality: str = "atac",
         primary_resolution: int = 128,
+        pooling: str = "mean",
+        n_bins: int | None = None,
+        hidden_sizes: list[int] | None = None,
+        dropout: float = 0.0,
+        activation: str = "relu",
+        in_channels: int = ALPHAGENOME_ENCODER_DIM,
+        input_length: int | None = None,
         **kwargs,
     ):
         """
@@ -411,11 +435,22 @@ class AlphaGenomeAdapter(BaseAdapter):
         Args:
             model: Pretrained :class:`~regrex.models.alphagenome.AlphaGenomeWrapper`.
             num_tracks: Number of output tracks for the new head.
-            modality: Assay modality whose head to replace
+            readout: ``"tracks"`` (binned ``GenomeTracksHead``, default) or ``"scalar"``
+                (encoder + ``ScalarReadoutHead`` -> one scalar per track).
+            modality: (tracks) Assay modality whose head to replace
                 (``"atac"`` | ``"dnase"`` | ``"rna_seq"`` | ``"procap"`` |
                 ``"cage"`` | ``"chip_tf"`` | ``"chip_histone"``).
-            primary_resolution: Output resolution in bp (1 or 128).
-                Must be supported by the chosen modality.
+            primary_resolution: (tracks) Output resolution in bp (1 or 128).
+            pooling: (scalar) ``"mean"`` (bin-count-agnostic; default) or ``"flatten"``
+                (needs ``n_bins`` and a fixed bin count — see ``ScalarReadoutHead``).
+            n_bins: (scalar) Fixed bin count for ``"flatten"``; ignored for ``"mean"``.
+            hidden_sizes: (scalar) MLP head hidden widths; empty/``None`` = single linear.
+            dropout: (scalar) Dropout after each hidden layer.
+            activation: (scalar) Hidden-layer activation, ``"relu"`` or ``"gelu"``.
+            in_channels: (scalar) Encoder per-bin channel dim (AlphaGenome = 1536).
+            input_length: (scalar) Expected input length in bp; overrides the large native
+                AlphaGenome ``input_length`` so downstream cropping/metadata reflect the
+                short MPRA construct. Delegates to the base model when ``None``.
             **kwargs: Additional kwargs (ignored, for interface compatibility).
         """
         super().__init__(model, num_tracks)
@@ -423,14 +458,27 @@ class AlphaGenomeAdapter(BaseAdapter):
         if kwargs:
             logger.debug(f"Ignoring unused kwargs for AlphaGenomeAdapter: {list(kwargs.keys())}")
 
-        from alphagenome_pytorch.heads import GenomeTracksHead
-
         from regrex.models.alphagenome import AlphaGenomeWrapper
 
         if not isinstance(model, AlphaGenomeWrapper):
             raise ValueError(f"AlphaGenomeAdapter expects an AlphaGenomeWrapper instance, got {type(model).__name__}")
+        if readout not in ("tracks", "scalar"):
+            raise ValueError(f"readout must be 'tracks' or 'scalar', got {readout!r}")
 
-        ag_model = model.model  # the underlying alphagenome_pytorch.AlphaGenome
+        self._readout = readout
+        self._input_length_override = input_length
+
+        if readout == "tracks":
+            self._init_tracks_head(model, num_tracks, modality, primary_resolution)
+        else:
+            self._init_scalar_head(num_tracks, pooling, n_bins, hidden_sizes, dropout, activation, in_channels)
+
+    def _init_tracks_head(self, model: BaseModel, num_tracks: int, modality: str, primary_resolution: int) -> None:
+        """Binned readout: replace the modality's ``GenomeTracksHead`` and run the full backbone."""
+        from alphagenome_pytorch import AlphaGenome
+        from alphagenome_pytorch.heads import GenomeTracksHead
+
+        ag_model = cast(AlphaGenome, model.model)  # the underlying alphagenome_pytorch.AlphaGenome
 
         available_modalities = list(ag_model.heads.keys())
         if modality not in ag_model.heads:
@@ -443,10 +491,8 @@ class AlphaGenomeAdapter(BaseAdapter):
                 f"Available resolutions: {existing_head.resolutions}"
             )
 
-        # Replace the head for this modality with a new one for our num_tracks.
         # in_channels=None lets GenomeTracksHead use AlphaGenome's canonical dims
-        # (3072 for 128 bp, TRUNK_DIM for 1 bp).
-        # num_organisms=2 keeps the same organism indexing as the backbone.
+        # (3072 for 128 bp, TRUNK_DIM for 1 bp); num_organisms keeps organism indexing.
         new_head = GenomeTracksHead(
             in_channels=None,
             num_tracks=num_tracks,
@@ -460,8 +506,39 @@ class AlphaGenomeAdapter(BaseAdapter):
         self._primary_resolution = primary_resolution
 
         logger.info(
-            f"Created AlphaGenomeAdapter: modality='{modality}', "
+            f"Created AlphaGenomeAdapter (tracks): modality='{modality}', "
             f"resolution={primary_resolution}bp, num_tracks={num_tracks}"
+        )
+
+    def _init_scalar_head(
+        self,
+        num_tracks: int,
+        pooling: str,
+        n_bins: int | None,
+        hidden_sizes: list[int] | None,
+        dropout: float,
+        activation: str,
+        in_channels: int,
+    ) -> None:
+        """Scalar readout: encoder only + shared ScalarReadoutHead -> ``(B, 1, C)``.
+
+        The encoder is read from ``self.base_model.model`` at forward time rather than
+        stored here, so it is not registered as a duplicate submodule of the adapter.
+        """
+        # ScalarReadoutHead validates pooling / n_bins / activation and the channel dim.
+        self.readout = ScalarReadoutHead(
+            in_channels=in_channels,
+            num_tracks=num_tracks,
+            pooling=pooling,
+            n_bins=n_bins,
+            hidden_sizes=hidden_sizes,
+            dropout=dropout,
+            activation=activation,
+        )
+        logger.info(
+            f"Created AlphaGenomeAdapter (scalar): pooling='{pooling}'"
+            + (f", n_bins={n_bins}" if pooling == "flatten" else "")
+            + f", num_tracks={num_tracks}"
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -472,9 +549,12 @@ class AlphaGenomeAdapter(BaseAdapter):
             x: Integer-encoded ``(B, L)`` or one-hot ``(B, L, 4)`` sequence.
 
         Returns:
-            Predictions ``(B, output_bins, C)``.
+            ``(B, output_bins, C)`` for ``readout="tracks"``, ``(B, 1, C)`` for
+            ``readout="scalar"``.
         """
-        return self.adapted_model.forward(x)
+        if self._readout == "tracks":
+            return self.adapted_model.forward(x)
+        return self.forward_onehot(indices_to_onehot(x))
 
     def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
         """
@@ -485,18 +565,51 @@ class AlphaGenomeAdapter(BaseAdapter):
             species: Unused; organism is fixed at wrapper construction time.
 
         Returns:
-            Predictions ``(B, output_bins, C)``.
+            ``(B, output_bins, C)`` for ``readout="tracks"``, ``(B, 1, C)`` for
+            ``readout="scalar"``. The scalar path extracts the encoder trunk ``(B, C, T)``
+            and transposes it to ``(B, T, C)`` for the readout; gradients are preserved.
         """
-        return self.adapted_model.forward_onehot(x, species=species)
+        if self._readout == "tracks":
+            return self.adapted_model.forward_onehot(x, species=species)
+        from alphagenome_pytorch import AlphaGenome
+
+        # Read the encoder through the wrapped model (already registered under
+        # base_model.model) rather than holding a second reference to it.
+        ag_model = cast(AlphaGenome, self.base_model.model)
+        trunk, _ = ag_model.encoder(x)  # (B, C, T), channels-first
+        return self.readout(trunk.transpose(1, 2))  # -> (B, T, C) -> (B, 1, C)
+
+    @property
+    def input_length(self) -> int:
+        """Expected input length; scalar mode may override the large native value."""
+        if self._input_length_override is not None:
+            return self._input_length_override
+        return self.base_model.input_length
+
+    @property
+    def bin_size(self) -> int:
+        """1 in scalar mode (one value per sequence); delegates in tracks mode."""
+        return 1 if self._readout == "scalar" else self.base_model.bin_size
+
+    @property
+    def output_bins(self) -> int:
+        """1 in scalar mode (one value per sequence); delegates in tracks mode."""
+        return 1 if self._readout == "scalar" else self.base_model.output_bins
 
     @property
     def freezing_structure(self) -> dict[str, list[str]]:
         """
         Named module groups for selective freezing.
 
-        Because :attr:`adapted_model` and :attr:`base_model` are the same object,
-        PyTorch registers it under ``base_model`` in :meth:`named_modules`.
-        All paths are prefixed accordingly.
+        Because :attr:`base_model` is registered under ``base_model`` in
+        :meth:`named_modules`, all backbone paths are prefixed accordingly.
+
+        Scalar mode (encoder + readout):
+
+        - ``backbone`` / ``encoder`` — the CNN sequence encoder.
+        - ``head`` — the ``ScalarReadoutHead`` (pooling + MLP).
+
+        Tracks mode (full backbone + track head):
 
         - ``backbone`` — entire AlphaGenome model.
         - ``encoder`` — CNN sequence encoder.
@@ -504,6 +617,12 @@ class AlphaGenomeAdapter(BaseAdapter):
         - ``embedders`` — output embedders and decoder (upstream of heads).
         - ``head`` — the replaced prediction head for the target modality.
         """
+        if self._readout == "scalar":
+            return {
+                "backbone": ["base_model.model.encoder"],
+                "encoder": ["base_model.model.encoder"],
+                "head": ["readout"],
+            }
         return {
             "backbone": ["base_model.model"],
             "encoder": ["base_model.model.encoder"],
@@ -752,6 +871,12 @@ class GenericHeadAdapter(BaseAdapter):
         return {group: [f"base_model.{p}" for p in patterns] for group, patterns in base_structure.items()}
 
 
+def _build_alphagenome_scalar_adapter(model: BaseModel, num_tracks: int, **kwargs: Any) -> AlphaGenomeAdapter:
+    """Registry alias: :class:`AlphaGenomeAdapter` in ``readout="scalar"`` (MPRA) mode."""
+    kwargs.setdefault("readout", "scalar")
+    return AlphaGenomeAdapter(model, num_tracks, **kwargs)
+
+
 # Adapter Registry
 def get_adapter_for_model(
     model: BaseModel,
@@ -766,7 +891,11 @@ def get_adapter_for_model(
         model: Pretrained model implementing BaseModel interface
         model_type: Type of adapter to create:
             - "enformer": Use EnformerAdapter (wraps HeadAdapterWrapper)
-            - "alphagenome": Use AlphaGenomeAdapter (future)
+            - "alphagenome": Use AlphaGenomeAdapter (readout="tracks": GenomeTracksHead,
+              binned (B, output_bins, num_tracks))
+            - "alphagenome_mpra": Use AlphaGenomeAdapter with readout="scalar" (encoder +
+              ScalarReadoutHead, output (B, 1, num_tracks))
+            - "dilated_cnn": Use DilatedCNNAdapter
             - "generic": Use GenericHeadAdapter (fallback)
         num_tracks: Number of output tracks for the new head
         **adapter_kwargs: Additional kwargs passed to adapter constructor
@@ -782,10 +911,11 @@ def get_adapter_for_model(
         ...     post_transformer_embed=False,
         ... )
     """
-    adapters = {
+    adapters: dict[str, Callable[..., BaseAdapter]] = {
         "enformer": EnformerAdapter,
         "borzoi": BorzoiAdapter,
         "alphagenome": AlphaGenomeAdapter,
+        "alphagenome_mpra": _build_alphagenome_scalar_adapter,
         "dilated_cnn": DilatedCNNAdapter,
         "generic": GenericHeadAdapter,
     }
