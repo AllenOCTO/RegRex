@@ -13,6 +13,7 @@ from omegaconf import DictConfig, OmegaConf
 from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
+from regrex.data.bigwig_signal import bigwig_bins_intervals
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
 from regrex.utils.sequence_utils import adjust_sequence_to_length
@@ -151,121 +152,6 @@ def compute_target_window(
     tgt_left_pad = max(0, tgt_start - t0)
     tgt_right_pad = max(0, t1 - tgt_end)
     return tgt_start, tgt_end, tgt_left_pad, tgt_right_pad
-
-
-def bigwig_bins_intervals(
-    bw: pyBigWig.pyBigWig,
-    chrom: str,
-    start: int,
-    end: int,
-    T: int,
-    agg_name: Literal["mean", "sum"],
-    require_chrom: bool = True,
-) -> np.ndarray:
-    """
-    Bin sparse bigWig signal into T equal-width bins over [start, end).
-
-    Key semantics (designed for ML targets):
-      - Missing data is treated as 0 (gaps in bigWig contribute 0).
-      - Uses bw.intervals(...) instead of bw.stats(...), avoiding None-heavy behavior on sparse tracks.
-      - Accumulates area under the curve (value * bp overlap):
-        * sum: returns area per bin (value * bp)
-        * mean: returns average value per base in bin (area / bin_size)
-
-    Args:
-      bw: open pyBigWig handle
-      chrom: contig name
-      start: 0-based start position of the genomic window.
-      end: 0-based exclusive end position of the genomic window.
-      T: number of bins (must evenly divide window length)
-      agg_name: "mean" | "sum"
-      require_chrom: if False, missing contig returns zeros
-
-    Returns:
-      np.ndarray: shape (T,), dtype float32
-
-    Note:
-      Currently only mean and sum are supported. Additional aggregations
-      (max, min, coverage) can be added if needed in the future.
-    """
-    if agg_name not in ("mean", "sum"):
-        msg = f"Unsupported agg_name '{agg_name}'. Only 'mean' and 'sum' are currently supported."
-        logger.error(msg)
-        raise ValueError(msg)
-
-    # Validate contig present, with chr<->nochr fallback
-    chroms = bw.chroms()
-    if chrom not in chroms:
-        alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
-        if alt in chroms:
-            chrom = alt
-        elif require_chrom:
-            msg = f"bigWig missing contig '{chrom}' (and alt '{alt}')"
-            logger.error(msg)
-            raise ValueError(msg)
-        else:
-            logger.warning(
-                f"bigWig missing contig '{chrom}' (and alt '{alt}') - returning zeros for {T} bins. "
-                "This may indicate a chromosome name mismatch or missing data."
-            )
-            return np.zeros(T, dtype=np.float32)
-
-    chrom_len = chroms[chrom]
-    if not (0 <= start < end <= chrom_len):
-        msg = (
-            f"Invalid interval for {chrom}: start={start}, end={end}, chromLen={chrom_len} "
-            "(must satisfy 0 <= start < end <= chromLen)"
-        )
-        logger.error(msg)
-        raise ValueError(msg)
-
-    L = end - start
-    if L % T != 0:
-        msg = f"Window length {L} not divisible by T={T}"
-        logger.error(msg)
-        raise ValueError(msg)
-    bin_size = L // T
-
-    # Fast path: if no intervals at all, return zeros
-    ivals = bw.intervals(chrom, start, end)
-    if ivals is None:
-        return np.zeros(T, dtype=np.float32)
-
-    # Sum/mean aggregation: accumulate area under curve
-    out = np.zeros(T, dtype=np.float32)
-
-    for s, e, v in ivals:
-        # Clamp to [start,end)
-        s = max(int(s), start)
-        e = min(int(e), end)
-        if e <= s:
-            continue
-        v = float(v)
-
-        b0 = (s - start) // bin_size
-        b1 = (e - start - 1) // bin_size
-
-        if b0 == b1:
-            # Interval fully within one bin
-            out[b0] += v * (e - s)
-        else:
-            # Interval spans multiple bins
-            # Left partial bin
-            left_end = start + (b0 + 1) * bin_size
-            out[b0] += v * (left_end - s)
-
-            # Middle full bins (if any)
-            if b1 > b0 + 1:
-                out[b0 + 1 : b1] += v * bin_size
-
-            # Right partial bin
-            right_start = start + b1 * bin_size
-            out[b1] += v * (e - right_start)
-
-    if agg_name == "mean":
-        out /= float(bin_size)
-
-    return out.astype(np.float32)
 
 
 @deprecated(

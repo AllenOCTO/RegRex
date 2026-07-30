@@ -17,6 +17,7 @@ from omegaconf import OmegaConf
 from regrex.evaluation.evaluator import (
     EvaluationResults,
     _compute_metrics_for_bundle,
+    _resolve_shared_enhancer_ids,
     _resolve_shared_labels,
     run_evaluation,
 )
@@ -257,3 +258,23 @@ class TestResolveSharedLabels:
         scored = [self._scored(a, ["t0"]), self._scored(b, ["t1"])]
         with pytest.raises(ValueError, match="no target label is shared"):
             _resolve_shared_labels(scored, [a, b])
+
+
+class TestResolveSharedEnhancerIds:
+    @staticmethod
+    def _scored(name: str, enhancer_ids: list[str]) -> SimpleNamespace:
+        entry = SimpleNamespace(name=name, enhancer_id_column="Enhancer ID")
+        table = pd.DataFrame({"Enhancer ID": enhancer_ids})
+        return SimpleNamespace(entry=entry, table=table)
+
+    def test_single_source_keeps_all_rows(self) -> None:
+        assert _resolve_shared_enhancer_ids([self._scored("a", ["e1", "e2"])]) is None
+
+    def test_intersects_rows_retained_by_every_source(self) -> None:
+        scored = [self._scored("a", ["e1", "e2"]), self._scored("b", ["e2", "e3"])]
+        assert _resolve_shared_enhancer_ids(scored) == {"e2"}
+
+    def test_empty_intersection_raises(self) -> None:
+        scored = [self._scored("a", ["e1"]), self._scored("b", ["e2"])]
+        with pytest.raises(ValueError, match="No enhancer rows"):
+            _resolve_shared_enhancer_ids(scored)
