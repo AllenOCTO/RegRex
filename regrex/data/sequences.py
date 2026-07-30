@@ -431,34 +431,30 @@ class GenomicRegionProvider(SequenceProvider):
             left_pad = (target_length - original_length) // 2
             right_pad = target_length - original_length - left_pad
 
-        # If adjusted_length > original_length, we need to pad the sequence itself first
+        expanded_start = start
+        expanded_end = end
+
+        # If adjusted_length > original_length, pad the analyzed region to whole bins first.
         if adjusted_length > original_length:
-            # Pad the sequence symmetrically to reach adjusted_length
             seq_pad_total = adjusted_length - original_length
             seq_left_pad = seq_pad_total // 2
             seq_right_pad = seq_pad_total - seq_left_pad
 
-            # Extract flanking genomic sequence if using genomic padding
-            if padding_mode == "genomic":
-                # Extract slightly more sequence from the genome to reach adjusted_length
-                left_flank_start = max(0, start - seq_left_pad)
-                left_flank_seq = str(self.genome[actual_chrom][left_flank_start:start].seq)
-                right_flank_end = min(chrom_length, end + seq_right_pad)
-                right_flank_seq = str(self.genome[actual_chrom][end:right_flank_end].seq)
+            seq_tensor = pad_sequence(
+                seq_tensor,
+                seq_left_pad,
+                seq_right_pad,
+                mode=padding_mode,
+                genome=self.genome if padding_mode == "genomic" else None,
+                chrom=actual_chrom if padding_mode == "genomic" else None,
+                start=start,
+                end=end,
+                chrom_length=chrom_length if padding_mode == "genomic" else None,
+            )
 
-                # Combine: left_flank + original + right_flank
-                seq_str = left_flank_seq + seq_str + right_flank_seq
-                seq_indices = seq_to_indices(seq_str)
-                seq_onehot = to_one_hot(seq_indices)
-                seq_tensor = torch.from_numpy(seq_onehot).unsqueeze(0).float()
-            else:
-                # Use specified padding mode (random or N)
-                seq_tensor = pad_sequence(
-                    seq_tensor,
-                    seq_left_pad,
-                    seq_right_pad,
-                    mode=padding_mode,
-                )
+            if padding_mode == "genomic":
+                expanded_start = max(0, start - seq_left_pad)
+                expanded_end = min(chrom_length, end + seq_right_pad)
 
             # Update metadata to reflect that original_length now includes this padding
             metadata["original_length"] = adjusted_length
@@ -472,8 +468,8 @@ class GenomicRegionProvider(SequenceProvider):
                 mode=padding_mode,
                 genome=self.genome if padding_mode == "genomic" else None,
                 chrom=actual_chrom if padding_mode == "genomic" else None,
-                start=start,
-                end=end,
+                start=expanded_start,
+                end=expanded_end,
                 chrom_length=chrom_length if padding_mode == "genomic" else None,
             )
 
@@ -489,14 +485,13 @@ class GenomicRegionProvider(SequenceProvider):
         return seq_tensor, metadata
 
     def get_sequences(self, batch_size: int = 1) -> torch.Tensor:
-        """
-        Get a batch of sequences from stored regions.
+        """Get a batch of sequences from stored regions.
 
         Args:
-            batch_size: Number of sequences to return
+            batch_size: Number of sequences to return.
 
         Returns:
-            Tensor of shape (batch_size, 4, length)
+            Channels-first one-hot sequences of shape (B, 4, L).
         """
         if not self.regions:
             msg = "No regions provided. Use get_sequence() with explicit region string or dict."
@@ -511,7 +506,7 @@ class GenomicRegionProvider(SequenceProvider):
             sequences.append(seq_tensor.squeeze(0))
 
         self.current_index = (self.current_index + batch_size) % len(self.regions)
-        return torch.stack(sequences)
+        return torch.stack(sequences).permute(0, 2, 1).contiguous()
 
     def get_metadata(self) -> dict:
         """Return metadata about genomic regions."""

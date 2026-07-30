@@ -14,7 +14,7 @@ import pytest
 import torch
 import torch.nn as nn
 
-from regrex.data.sequences import RandomSequenceProvider
+from regrex.data.sequences import GenomicRegionProvider, RandomSequenceProvider
 from regrex.generating.generator import (
     DesignOracle,
     LedidiGenerator,
@@ -139,6 +139,27 @@ class TestLedidiGenerator:
         assert results["designed_sequences"].shape == (1, 4, 2048)
         assert results["original_predictions"].shape == (1, 1)
         assert results["designed_predictions"].shape == (1, 1)
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_generate_with_genomic_region_provider(self, mock_ledidi_with_callback, tmp_path):
+        """Test that genomic regions reach generation as channels-first sequences."""
+        genome_path = tmp_path / "genome.fasta"
+        genome_path.write_text(">chr1\n" + "ACGT" * 64 + "\n")
+        provider = GenomicRegionProvider(
+            genome_path=str(genome_path),
+            regions=[{"chrom": "chr1", "start": 50, "end": 100}],
+        )
+        mock_ledidi_with_callback.side_effect = lambda _oracle, x, _target, **_kwargs: x.detach()
+        generator = LedidiGenerator(
+            models=[MockEnformer(track_value=1.0)],
+            sequence_provider=provider,
+            target_configs={"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
+        )
+
+        results = generator.generate()
+
+        assert results["original_sequences"].shape == (1, 4, 50)
+        assert results["designed_sequences"].shape == (1, 4, 50)
 
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_generate_with_history(self, mock_ledidi_with_callback):
