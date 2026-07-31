@@ -214,12 +214,10 @@ def read_bigwig_for_windows(
         agg_name: Aggregation method (``"mean"`` or ``"sum"``).
 
     Returns:
-        ``(targets, target_mask)`` where:
-
-        * ``targets`` — ``float32`` array of shape ``(n_windows, T)``.  Invalid bins are 0.
-        * ``target_mask`` — ``bool`` array of shape ``(n_windows, T)``.  ``True`` = valid
-          observation (fully within real genomic sequence).  ``False`` = synthetic padding
-          or query failure.
+        Tuple of ``(targets, target_mask)``. ``targets`` is a ``float32`` array of shape
+        ``(n_windows, T)`` with invalid bins set to 0. ``target_mask`` is a ``bool`` array
+        of the same shape; ``True`` = valid observation, ``False`` = synthetic padding or
+        query failure.
 
     Raises:
         ValueError: If ``L`` is not divisible by ``T``.
