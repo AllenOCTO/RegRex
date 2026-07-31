@@ -1127,6 +1127,7 @@ def test_training_loop_simulation(toy_zarr_data):
 # content_mask and target_mask in dataset items (DP-05)
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture
 def padded_zarr_data(tmp_path):
     """Zarr dataset with one padded window (left_pad=100) and one unpadded window."""
@@ -1144,18 +1145,20 @@ def padded_zarr_data(tmp_path):
     grp.create_array("target", data=np.abs(np.random.randn(N, T, C)).astype(np.float32))
     grp.attrs["celltype_names"] = [f"ct{i}" for i in range(C)]
 
-    coords_df = pd.DataFrame({
-        "chrom": ["chr1", "chr1"],
-        "start": [0, 5000],
-        "end": [1000, 6000],
-        "id": ["chr1_0_1000", "chr1_5000_6000"],
-        # First window: 100 bp left pad, 0 right pad
-        "left_pad": [100, 0],
-        "right_pad": [0, 0],
-        # Target invalidity: 1 left-invalid bin for the padded window
-        "tgt_n_left_invalid": [1, 0],
-        "tgt_n_right_invalid": [0, 0],
-    })
+    coords_df = pd.DataFrame(
+        {
+            "chrom": ["chr1", "chr1"],
+            "start": [0, 5000],
+            "end": [1000, 6000],
+            "id": ["chr1_0_1000", "chr1_5000_6000"],
+            # First window: 100 bp left pad, 0 right pad
+            "left_pad": [100, 0],
+            "right_pad": [0, 0],
+            # Target invalidity: 1 left-invalid bin for the padded window
+            "tgt_n_left_invalid": [1, 0],
+            "tgt_n_right_invalid": [0, 0],
+        }
+    )
     coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
 
     return {"zarr_root": zarr_root, "L": L, "T": T, "C": C}
@@ -1234,7 +1237,9 @@ def test_legacy_dataset_without_padding_columns_returns_all_valid_mask(tmp_path)
     grp.attrs["celltype_names"] = ["ct0", "ct1"]
 
     # Legacy parquet: no left_pad / right_pad columns
-    coords_df = pd.DataFrame({"chrom": ["chr1", "chr1"], "start": [0, 100], "end": [100, 200], "id": ["chr1_0_100", "chr1_100_200"]})
+    coords_df = pd.DataFrame(
+        {"chrom": ["chr1", "chr1"], "start": [0, 100], "end": [100, 200], "id": ["chr1_0_100", "chr1_100_200"]}
+    )
     coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
 
     ds = SingleSpecieDataset(

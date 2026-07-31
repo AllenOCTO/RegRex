@@ -1247,6 +1247,7 @@ class TestCentralWindowTargetMask:
 
     def _make_enformer_like_model(self, output_bins: int = 8, n_channels: int = 2, bin_size: int = 100):
         """Model whose output covers output_bins * bin_size bases centered in a wider input."""
+
         class _M(torch.nn.Module):
             def __init__(self):
                 super().__init__()
@@ -1256,6 +1257,7 @@ class TestCentralWindowTargetMask:
             def forward(self, seq):
                 B = seq.size(0)
                 return torch.rand(B, output_bins, n_channels).abs() * self.p.abs() + 0.1
+
         return _M()
 
     def test_explicit_target_mask_used_over_content_mask(self):
@@ -1288,12 +1290,11 @@ class TestCentralWindowTargetMask:
 
         device = torch.device("cpu")
         B, n_bins, C, bin_size = 2, 4, 1, 100
-        output_coverage = n_bins * bin_size   # 400
-        total_len = 800                        # input is 2× the output coverage
+        total_len = 800  # input is 2× the output coverage (n_bins * bin_size = 400)
 
         # Padding only in the outer flanks — never inside the target window.
         seq = torch.randint(0, 4, (B, total_len))
-        seq[:, :200] = PADDING_INDEX   # first 200 bp padded (outer left flank)
+        seq[:, :200] = PADDING_INDEX  # first 200 bp padded (outer left flank)
 
         # No explicit target_mask: should derive from content_mask with central crop.
         batch = {

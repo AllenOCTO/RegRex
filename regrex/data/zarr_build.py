@@ -241,8 +241,8 @@ def read_bigwig_for_windows(
 
     for k in range(n_windows):
         c = chroms[k]
-        s = int(starts[k])   # real genomic start
-        e = int(ends[k])     # real genomic end
+        s = int(starts[k])  # real genomic start
+        e = int(ends[k])  # real genomic end
         lpad = int(left_pads[k])
         rpad = int(right_pads[k])
 
@@ -277,7 +277,7 @@ def read_bigwig_for_windows(
             continue
 
         # Genomic coordinates of the contiguous valid bin range.
-        query_start = t0 + first_valid * bin_size   # >= s
+        query_start = t0 + first_valid * bin_size  # >= s
         query_end = t0 + last_valid_excl * bin_size  # <= e
         n_valid = last_valid_excl - first_valid
 

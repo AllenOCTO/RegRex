@@ -158,8 +158,16 @@ class SingleSpecieDataset(Dataset):
             if "left_pad" in _coords.columns and "right_pad" in _coords.columns:
                 lp = _coords["left_pad"].values.astype(np.int32)
                 rp = _coords["right_pad"].values.astype(np.int32)
-                nl = _coords["tgt_n_left_invalid"].values.astype(np.int32) if "tgt_n_left_invalid" in _coords.columns else np.zeros(len(_coords), dtype=np.int32)
-                nr = _coords["tgt_n_right_invalid"].values.astype(np.int32) if "tgt_n_right_invalid" in _coords.columns else np.zeros(len(_coords), dtype=np.int32)
+                nl = (
+                    _coords["tgt_n_left_invalid"].values.astype(np.int32)
+                    if "tgt_n_left_invalid" in _coords.columns
+                    else np.zeros(len(_coords), dtype=np.int32)
+                )
+                nr = (
+                    _coords["tgt_n_right_invalid"].values.astype(np.int32)
+                    if "tgt_n_right_invalid" in _coords.columns
+                    else np.zeros(len(_coords), dtype=np.int32)
+                )
                 self._padding = np.stack([lp, rp, nl, nr], axis=1)
             else:
                 logger.warning(
@@ -568,7 +576,12 @@ class SingleSpecieDataset(Dataset):
         T = target.shape[0]
 
         if self._padding is not None:
-            left_pad, right_pad, n_left_inv, n_right_inv = int(self._padding[zarr_idx, 0]), int(self._padding[zarr_idx, 1]), int(self._padding[zarr_idx, 2]), int(self._padding[zarr_idx, 3])
+            left_pad, right_pad, n_left_inv, n_right_inv = (
+                int(self._padding[zarr_idx, 0]),
+                int(self._padding[zarr_idx, 1]),
+                int(self._padding[zarr_idx, 2]),
+                int(self._padding[zarr_idx, 3]),
+            )
         else:
             left_pad = right_pad = n_left_inv = n_right_inv = 0
 

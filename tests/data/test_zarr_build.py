@@ -1210,8 +1210,12 @@ class TestDP05CoordinateCorrection:
         assert np.all(mask[0, 2:]), "Non-padded bins should be valid"
         # Bin 2 → genomic [200,300) → value 3; bin 3 → [300,400) → 4; … bin 9 → [900,1000) → 10
         expected_valid = np.arange(3, 11, dtype=np.float32)
-        np.testing.assert_allclose(targets[0, 2:], expected_valid, rtol=1e-5,
-                                   err_msg="Bin values must reflect correct 100-bp genomic intervals")
+        np.testing.assert_allclose(
+            targets[0, 2:],
+            expected_valid,
+            rtol=1e-5,
+            err_msg="Bin values must reflect correct 100-bp genomic intervals",
+        )
 
     def test_right_padding_correct_bin_coordinates(self, gradient_bigwig):
         """Right padding: retained bins map to correct genomic intervals."""
@@ -1278,7 +1282,8 @@ class TestDP05CoordinateCorrection:
 
     def test_bigwig_query_error_raises_runtime_error(self, temp_dir):
         """A technical BigWig read failure must raise RuntimeError, not silently zero."""
-        from unittest.mock import patch, MagicMock
+        from unittest.mock import patch
+
         import regrex.data.bigwig_signal as bw_signal
 
         def bad_bigwig_bins(*args, **kwargs):
@@ -1291,6 +1296,7 @@ class TestDP05CoordinateCorrection:
 
         with patch.object(bw_signal, "bigwig_bins_intervals", side_effect=bad_bigwig_bins):
             import regrex.data.zarr_build as zb
+
             with patch.object(zb, "bigwig_bins_intervals", side_effect=bad_bigwig_bins):
                 with pytest.raises(RuntimeError, match="BigWig query failed"):
                     read_bigwig_for_windows(

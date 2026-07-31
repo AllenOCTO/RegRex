@@ -42,7 +42,6 @@ The script is idempotent: running it twice produces the same result.
 
 import argparse
 import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -84,7 +83,9 @@ def _read_chrom_sizes(path: str) -> dict[str, int]:
 def _read_sequences_bed(path: str) -> pd.DataFrame:
     """Read the Borzoi sequences.bed (target-window coordinates, 3+1 columns)."""
     with _open_path(path) as fh:
-        df = pd.read_csv(fh, sep="\t", header=None, usecols=[0, 1, 2, 3], names=["chrom", "tgt_start", "tgt_end", "split"])
+        df = pd.read_csv(
+            fh, sep="\t", header=None, usecols=[0, 1, 2, 3], names=["chrom", "tgt_start", "tgt_end", "split"]
+        )
     return df
 
 
@@ -148,14 +149,16 @@ def build_padding_table(
 
         left_pad, right_pad = compute_padding(tgt_start, tgt_end, chrom_len)
 
-        rows.append({
-            "chrom": chrom,
-            "tgt_start": tgt_start,
-            "tgt_end": tgt_end,
-            "split": split,
-            "left_pad": left_pad,
-            "right_pad": right_pad,
-        })
+        rows.append(
+            {
+                "chrom": chrom,
+                "tgt_start": tgt_start,
+                "tgt_end": tgt_end,
+                "split": split,
+                "left_pad": left_pad,
+                "right_pad": right_pad,
+            }
+        )
 
     return pd.DataFrame(rows)
 
@@ -259,8 +262,7 @@ def repair_seq_encoding(
     # Build lookup: (chrom, tgt_start, tgt_end) → zarr row index.
     # The zarr parquet stores the TARGET window in its start/end columns.
     coord_lookup: dict[tuple[str, int, int], int] = {
-        (str(row["chrom"]), int(row["start"]), int(row["end"])): int(idx)
-        for idx, row in coords.iterrows()
+        (str(row["chrom"]), int(row["start"]), int(row["end"])): int(idx) for idx, row in coords.iterrows()
     }
 
     affected_rows: list[tuple[int, int, int]] = []  # (zarr_idx, left_pad, right_pad)
@@ -281,13 +283,12 @@ def repair_seq_encoding(
 
     if not apply:
         # Verify a sample of rows to confirm the issue exists
-        for zarr_idx, lp, rp in affected_rows[:5]:
+        for zarr_idx, lp, _rp in affected_rows[:5]:
             seq = seq_arr[zarr_idx]
             n4_left = int((seq[:lp] == N_INDEX).sum())
             n_pad_left = int((seq[:lp] == PADDING_INDEX).sum())
             logger.info(
-                f"  Row {zarr_idx}: left_pad={lp} → "
-                f"N_INDEX(4) count={n4_left}, PADDING_INDEX(-1) count={n_pad_left}"
+                f"  Row {zarr_idx}: left_pad={lp} → N_INDEX(4) count={n4_left}, PADDING_INDEX(-1) count={n_pad_left}"
             )
         logger.info("[DRY-RUN] Seq array not modified.")
         return 0, n_affected
@@ -295,8 +296,6 @@ def repair_seq_encoding(
     # Apply: patch in batches
     for start_i in range(0, n_affected, batch_size):
         batch = affected_rows[start_i : start_i + batch_size]
-        indices = [r[0] for r in batch]
-        # Read batch (zarr requires a sorted, contiguous-ish slice for efficiency)
         for zarr_idx, lp, rp in batch:
             seq = seq_arr[zarr_idx].copy()
             if lp > 0:
