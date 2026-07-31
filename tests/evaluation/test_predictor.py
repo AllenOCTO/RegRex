@@ -238,6 +238,21 @@ def test_changed_data_source_recomputes_cache(tmp_path: Path) -> None:
     assert model.calls == 2
 
 
+def test_changed_zarr_metadata_recomputes_cache(tmp_path: Path) -> None:
+    model = _CountingModel()
+    datamodule = _PredictionDataModule()
+    zarr_metadata = tmp_path / "dataset.zarr" / "species" / "target" / "zarr.json"
+    zarr_metadata.parent.mkdir(parents=True)
+    zarr_metadata.write_text('{"shape": [2, 1, 1]}')
+    config = {"zarr_root": str(tmp_path / "dataset.zarr")}
+    _predict(model, datamodule, tmp_path / "cache", config)
+
+    zarr_metadata.write_text('{"shape": [3, 1, 1]}')
+    _predict(model, datamodule, tmp_path / "cache", config)
+
+    assert model.calls == 2
+
+
 def test_changed_target_vocabulary_recomputes_cache(tmp_path: Path) -> None:
     model = _CountingModel()
     datamodule = _PredictionDataModule()
@@ -282,7 +297,10 @@ def test_legacy_cache_without_metadata_is_recomputed(tmp_path: Path) -> None:
     torch.testing.assert_close(torch.from_numpy(predictions), torch.ones((2, 1, 1)))
 
 
-def test_malformed_cache_arrays_are_recomputed(tmp_path: Path) -> None:
+def test_malformed_cache_arrays_are_recomputed(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     cache_dir = tmp_path / "cache"
     model = _CountingModel()
     datamodule = _PredictionDataModule()
@@ -302,6 +320,8 @@ def test_malformed_cache_arrays_are_recomputed(tmp_path: Path) -> None:
         cache_metadata=metadata,
     )
 
-    _predict(model, datamodule, cache_dir, config)
+    with caplog.at_level("ERROR", logger="regrex.evaluation.prediction_cache"):
+        _predict(model, datamodule, cache_dir, config)
 
     assert model.calls == 2
+    assert "cached predictions must have shape (N, output_bins, C)" in caplog.text

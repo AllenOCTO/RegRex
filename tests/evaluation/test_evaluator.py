@@ -30,10 +30,10 @@ class TestComputeMetricsForBundle:
     def bundle(self) -> PredBundle:
         """Synthetic PredBundle with known properties."""
         rng = np.random.default_rng(42)
-        N, L, C = 16, 32, 4
-        targets = rng.standard_normal((N, L, C)).astype(np.float32)
-        preds = (targets + rng.standard_normal((N, L, C)) * 0.2).astype(np.float32)
-        mask = np.ones((N, L, C), dtype=np.float32)
+        N, output_bins, C = 16, 32, 4
+        targets = rng.standard_normal((N, output_bins, C)).astype(np.float32)
+        preds = (targets + rng.standard_normal((N, output_bins, C)) * 0.2).astype(np.float32)
+        mask = np.ones((N, output_bins, C), dtype=np.float32)
         mask[:, -4:, :] = 0.0
 
         preds_collapsed = (preds * mask).sum(axis=1) / mask.sum(axis=1).clip(min=1)
@@ -128,11 +128,11 @@ class TestRunEvaluation:
 
         # Mock predictions
         rng = np.random.default_rng(42)
-        N, L, C = 8, 16, 3
+        N, output_bins, C = 8, 16, 3
         bundle = PredBundle(
-            preds=rng.standard_normal((N, L, C)).astype(np.float32),
-            targets=rng.standard_normal((N, L, C)).astype(np.float32),
-            mask=np.ones((N, L, C), dtype=np.float32),
+            preds=rng.standard_normal((N, output_bins, C)).astype(np.float32),
+            targets=rng.standard_normal((N, output_bins, C)).astype(np.float32),
+            mask=np.ones((N, output_bins, C), dtype=np.float32),
             preds_collapsed=rng.standard_normal((N, C)).astype(np.float32),
             targets_collapsed=rng.standard_normal((N, C)).astype(np.float32),
         )

@@ -18,6 +18,7 @@ from regrex.models.base import BaseModel
 from regrex.utils.versioning import get_git_info
 
 PREDICTION_CACHE_SCHEMA_VERSION = 3
+_HASH_CHUNK_SIZE_BYTES = 1024 * 1024
 _PATH_KEY_SUFFIXES = ("_path", "_root", "_dir")
 _ZARR_METADATA_NAMES = {".zarray", ".zattrs", ".zgroup", ".zmetadata", "zarr.json"}
 _UNSUPPORTED_CONFIG_VALUE = object()
@@ -45,7 +46,7 @@ def _sha256_file(path: Path) -> str:
     """Hash a file without loading the whole artifact into memory."""
     digest = hashlib.sha256()
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+        for chunk in iter(lambda: handle.read(_HASH_CHUNK_SIZE_BYTES), b""):
             digest.update(chunk)
     return digest.hexdigest()
 
