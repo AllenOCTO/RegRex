@@ -18,6 +18,7 @@ import pytest
 import torch
 
 from regrex.data.sequences import GenomicRegionProvider
+from regrex.utils.sequence_encoding import one_hot_to_seq_torch
 
 
 @pytest.fixture
@@ -196,6 +197,26 @@ class TestPaddingModes:
         assert metadata["left_pad"] % 128 == 0  # Aligned to bins
         assert metadata["padding_mode"] == "genomic"
 
+    def test_genomic_bin_alignment_and_final_padding_are_contiguous(self, tmp_path):
+        """Test that two-stage genomic padding fetches one contiguous window."""
+        genome_sequence = "A" * 50 + "C" * 50 + "G" * 50 + "T" * 50
+        genome_sequence *= 2
+        genome_path = tmp_path / "patterned.fasta"
+        genome_path.write_text(f">chr1\n{genome_sequence}\n")
+        provider = GenomicRegionProvider(
+            genome_path=str(genome_path),
+            sequence_length=256,
+            bin_size=128,
+            default_padding="genomic",
+        )
+
+        sequence, metadata = provider.get_sequence("chr1:150-200")
+
+        assert metadata["original_length"] == 128
+        assert metadata["left_pad"] == 0
+        assert metadata["right_pad"] == 128
+        assert one_hot_to_seq_torch(sequence.squeeze(0), channels_first=False) == genome_sequence[111:367]
+
     def test_random_padding(self, test_genome):
         """Test random padding mode."""
         provider = GenomicRegionProvider(genome_path=test_genome, sequence_length=200, default_padding="random")
@@ -314,8 +335,7 @@ class TestMultipleSequences:
         provider = GenomicRegionProvider(genome_path=test_genome, regions=regions)
         sequences = provider.get_sequences(batch_size=3)
 
-        # Shape is [B, L, 4] (channels-last)
-        assert sequences.shape == (3, 50, 4)
+        assert sequences.shape == (3, 4, 50)
 
     def test_cycling_regions(self, test_genome):
         """Test that regions cycle when batch_size exceeds available regions."""
@@ -326,7 +346,7 @@ class TestMultipleSequences:
         sequences = provider.get_sequences(batch_size=3)
 
         # Should cycle the same region 3 times
-        assert sequences.shape == (3, 50, 4)
+        assert sequences.shape == (3, 4, 50)
         assert torch.allclose(sequences[0], sequences[1])
         assert torch.allclose(sequences[0], sequences[2])
 
