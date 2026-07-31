@@ -253,5 +253,10 @@ def finalize_prediction_cache_identity(
 
 
 def serialize_cache_metadata(identity: Mapping[str, object], fingerprint: str) -> str:
-    """Serialize cache identity and digest for storage inside the NPZ file."""
-    return _canonical_json({"fingerprint": fingerprint, "identity": identity})
+    """Serialize non-sensitive cache metadata for storage inside the NPZ file."""
+    return _canonical_json(
+        {
+            "schema_version": identity["schema_version"],
+            "fingerprint": fingerprint,
+        }
+    )

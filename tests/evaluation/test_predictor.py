@@ -1,5 +1,6 @@
 """Regression tests for evaluation prediction cache invalidation."""
 
+import json
 from pathlib import Path
 
 import lightning as L
@@ -106,6 +107,23 @@ def test_matching_identity_reuses_cache(tmp_path: Path) -> None:
 
     assert model.calls == 1
     torch.testing.assert_close(torch.from_numpy(second), torch.from_numpy(first))
+
+
+def test_cache_metadata_does_not_persist_data_config(tmp_path: Path) -> None:
+    cache_dir = tmp_path / "cache"
+    _predict(
+        _CountingModel(),
+        _PredictionDataModule(),
+        cache_dir,
+        {"service_token": "sensitive-value"},
+    )
+
+    with np.load(cache_dir / "test_entry__test.npz", allow_pickle=False) as data:
+        metadata_raw = data["cache_metadata"].item()
+    metadata = json.loads(metadata_raw)
+
+    assert "sensitive-value" not in metadata_raw
+    assert set(metadata) == {"schema_version", "fingerprint"}
 
 
 def test_missing_data_identity_disables_cache_reuse(tmp_path: Path) -> None:
