@@ -114,6 +114,49 @@ class DilatedLikeModel(BaseModel):
         return {"backbone": ["conv_tower"], "head": ["output_linear"]}
 
 
+class MockBorzoiWrapper(BaseModel):
+    """Minimal BorzoiWrapper stand-in: a conv trunk plus a ``_heads`` ModuleDict of Conv1d
+    heads under ``.model``, matching what ``BorzoiAdapter`` manipulates — no download."""
+
+    def __init__(self, num_tracks: int = 10, species: tuple[str, ...] = ("human",), in_channels: int = 32):
+        super().__init__()
+        self.model = nn.Module()
+        self.model._heads = nn.ModuleDict({sp: nn.Conv1d(in_channels, num_tracks, kernel_size=1) for sp in species})
+        self._trunk = nn.Conv1d(4, in_channels, kernel_size=3, padding=1)
+        self._num_tracks = num_tracks
+        self._species = list(species)
+
+    def _run(self, x_onehot: torch.Tensor) -> dict[str, torch.Tensor]:
+        # x_onehot: (B, L, 4) -> trunk (B, C, L) -> per-species head (B, L, tracks)
+        h = self._trunk(x_onehot.transpose(1, 2))
+        return {sp: head(h).transpose(1, 2) for sp, head in self.model._heads.items()}
+
+    def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
+        from regrex.utils.sequence_encoding import indices_to_onehot
+
+        return self._run(indices_to_onehot(x))
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None):
+        out = self._run(x)
+        return out if species is None else out[species]
+
+    @property
+    def target_names(self) -> list[str]:
+        return [f"track_{i}" for i in range(self._num_tracks)]
+
+    @property
+    def input_length(self) -> int:
+        return 100
+
+    @property
+    def bin_size(self) -> int:
+        return 1
+
+    @property
+    def output_bins(self) -> int:
+        return self.input_length
+
+
 class TestAdapterRegistry:
     """Test adapter registry and generic adapter."""
 
@@ -303,6 +346,82 @@ class TestGenericHeadFactory:
         assert out.shape == (2, 1, 5)
 
 
+class TestBorzoiHeadFactory:
+    """Test the optional head_factory argument of BorzoiAdapter (#261)."""
+
+    def _conv_head(self, in_features: int, num_tracks: int) -> nn.Module:
+        """A channel-wise (Conv1d-like) custom head, as Borzoi's (B, C, L) contract requires."""
+        return nn.Sequential(
+            nn.Conv1d(in_features, 16, kernel_size=1), nn.ReLU(), nn.Conv1d(16, num_tracks, kernel_size=1)
+        )
+
+    def test_default_none_mirrors_conv1d_head(self):
+        """Without head_factory, the head is a fresh Conv1d(in_channels, num_tracks, 1)."""
+        from regrex.models.head_adapters import BorzoiAdapter
+
+        wrapper = MockBorzoiWrapper(num_tracks=10, in_channels=32)
+        BorzoiAdapter(wrapper, num_tracks=5)
+
+        head = wrapper.model._heads["human"]
+        assert isinstance(head, nn.Conv1d)
+        assert (head.in_channels, head.out_channels) == (32, 5)
+
+    def test_head_factory_builds_custom_head(self):
+        """A provided head_factory receives (in_channels, num_tracks) and is used directly."""
+        from regrex.models.head_adapters import BorzoiAdapter
+
+        received: dict[str, int] = {}
+
+        def conv_head(in_features: int, num_tracks: int) -> nn.Module:
+            received["in_features"] = in_features
+            received["num_tracks"] = num_tracks
+            return self._conv_head(in_features, num_tracks)
+
+        wrapper = MockBorzoiWrapper(num_tracks=10, in_channels=32)
+        adapter = BorzoiAdapter(wrapper, num_tracks=5, head_factory=conv_head)
+
+        assert received == {"in_features": 32, "num_tracks": 5}
+        assert isinstance(wrapper.model._heads["human"], nn.Sequential)
+        out = adapter(torch.randint(0, NUM_BASES, (2, 100)))
+        assert out.shape[0] == 2 and out.shape[-1] == 5
+
+    def test_head_factory_output_width_mismatch_raises(self):
+        """A factory head whose output width != num_tracks raises ValueError."""
+        from regrex.models.head_adapters import BorzoiAdapter
+
+        wrapper = MockBorzoiWrapper(num_tracks=10, in_channels=32)
+
+        def wrong_width_head(in_features: int, num_tracks: int) -> nn.Module:
+            return nn.Conv1d(in_features, num_tracks + 1, kernel_size=1)
+
+        with pytest.raises(ValueError, match="output width"):
+            BorzoiAdapter(wrapper, num_tracks=5, head_factory=wrong_width_head)
+
+    def test_head_factory_non_module_raises(self):
+        """A factory that does not return an nn.Module raises TypeError."""
+        from regrex.models.head_adapters import BorzoiAdapter
+
+        wrapper = MockBorzoiWrapper(num_tracks=10, in_channels=32)
+
+        with pytest.raises(TypeError, match="nn.Module"):
+            BorzoiAdapter(wrapper, num_tracks=5, head_factory=lambda in_features, num_tracks: (in_features, num_tracks))
+
+    def test_head_factory_flows_through_registry(self):
+        """head_factory passes through get_adapter_for_model kwargs to BorzoiAdapter."""
+        wrapper = MockBorzoiWrapper(num_tracks=10, in_channels=32)
+
+        adapter = get_adapter_for_model(
+            model=wrapper,
+            model_type="borzoi",
+            num_tracks=5,
+            head_factory=self._conv_head,
+        )
+        from regrex.models.head_adapters import BorzoiAdapter
+
+        assert isinstance(adapter, BorzoiAdapter)
+        assert isinstance(wrapper.model._heads["human"], nn.Sequential)
+
+
 class TestFreezingUtilities:
     """Test freezing utilities."""
 
@@ -440,6 +559,7 @@ class TestAlphaGenomeAdapterFreezingStructure:
         adapter = object.__new__(AlphaGenomeAdapter)
         # BaseAdapter stores base_model via nn.Module; set the minimal state needed.
         nn.Module.__init__(adapter)
+        adapter._readout = "tracks"
         adapter._modality = modality
         return adapter
 

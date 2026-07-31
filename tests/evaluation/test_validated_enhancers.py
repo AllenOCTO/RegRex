@@ -24,6 +24,7 @@ from regrex.evaluation.metrics_registry import (
 )
 from regrex.evaluation.validated_enhancers import (
     _ScoredEntry,
+    _validate_scored_output,
     finalize_validated_enhancer_entry,
     model_output_subdir,
     run_validated_enhancer_eval,
@@ -751,6 +752,17 @@ class TestSharedTargetRestriction:
         assert top1 == pytest.approx(1.0)
         assert "track2" not in set(result.per_row_table["predicted_top1_track"])
 
+    def test_shared_enhancer_restriction_aligns_metric_rows(self, tmp_path: Path) -> None:
+        result = finalize_validated_enhancer_entry(
+            self._scored(),
+            output_dir=tmp_path,
+            shared_enhancer_ids={"e1", "e3"},
+        )
+
+        assert result.per_row_table["enhancer_id"].tolist() == ["e1", "e3"]
+        skipped = result.skipped_table.set_index("enhancer_id")
+        assert skipped.loc["e2", "drop_reason"] == "not_shared_enhancer"
+
     def test_run_eval_honors_restrict_to_shared_targets(self, tmp_path: Path) -> None:
         # restrict_to_shared_targets with a model missing track2: L2 is unsupported,
         # so its row is dropped and track2 is excluded from the ranking candidates.
@@ -837,6 +849,26 @@ class TestZeroTrackResolution:
             finalize_validated_enhancer_entry(scored, output_dir=tmp_path, shared_labels=None)
 
 
+class TestScoreSourceOutputValidation:
+    TABLE = pd.DataFrame({"Enhancer ID": ["e1", "e2"]})
+    TRACKS = ["track_a", "track_b"]
+
+    def test_accepts_finite_matching_score_matrix(self) -> None:
+        _validate_scored_output(torch.ones((2, 2)), self.TABLE, self.TRACKS)
+
+    @pytest.mark.parametrize("shape", [(2,), (1, 2), (2, 1), (2, 2, 1)])
+    def test_rejects_shape_contract_violations(self, shape: tuple[int, ...]) -> None:
+        with pytest.raises(ValueError, match=r"shape \(N, C\)"):
+            _validate_scored_output(torch.ones(shape), self.TABLE, self.TRACKS)
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    def test_rejects_non_finite_scores(self, value: float) -> None:
+        scores = torch.ones((2, 2))
+        scores[0, 0] = value
+        with pytest.raises(ValueError, match="non-finite"):
+            _validate_scored_output(scores, self.TABLE, self.TRACKS)
+
+
 class TestSingleTableLoad:
     def test_run_loads_enhancer_table_once(self, tmp_path, monkeypatch) -> None:
         """validate + score share one loaded table rather than reading the file twice."""
@@ -862,3 +894,133 @@ class TestSingleTableLoad:
         monkeypatch.setattr(ve, "load_table", counting_load)
         run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
         assert calls["n"] == 1
+
+
+def _write_bigwig(path: Path, entries: list[tuple[int, int, float]], chrom_length: int = 1000) -> str:
+    """Write a single-chromosome bigWig from ``(start, end, value)`` intervals on chr1."""
+    import pyBigWig
+
+    bw = pyBigWig.open(str(path), "w")
+    bw.addHeader([("chr1", chrom_length)])
+    bw.addEntries(
+        ["chr1"] * len(entries),
+        [e[0] for e in entries],
+        ends=[e[1] for e in entries],
+        values=[e[2] for e in entries],
+    )
+    bw.close()
+    return str(path)
+
+
+class TestBigWigSignalScoring:
+    """End-to-end validated-enhancer scoring against a bigWig-signal oracle."""
+
+    def _model(self, tmp_path: Path):
+        from regrex.data.bigwig_signal import BigWigSignalReader
+        from regrex.evaluation.score_source import BigWigScoreSource
+
+        # track_a peaks on [10,20); track_b peaks on [100,110); flat 1.0 elsewhere.
+        a = _write_bigwig(tmp_path / "track_a.bw", [(0, 10, 1.0), (10, 20, 5.0), (20, 1000, 1.0)])
+        b = _write_bigwig(tmp_path / "track_b.bw", [(0, 100, 1.0), (100, 110, 5.0), (110, 1000, 1.0)])
+        return BigWigScoreSource(BigWigSignalReader({"track_a": str(a), "track_b": str(b)}))
+
+    def _table(self, tmp_path: Path) -> str:
+        path = tmp_path / "enhancers.csv"
+        pd.DataFrame(
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "CellA", "Coordinates": "chr1:10-20"},
+                {"Enhancer ID": "e2", "Primary TCP": "CellB", "Coordinates": "chr1:100-110"},
+            ]
+        ).to_csv(path, index=False)
+        return str(path)
+
+    def _cfg(self, table_path: str, **overrides: object) -> dict:
+        cfg = {
+            "entry_type": "validated_enhancer_eval",
+            "model": "dummy",
+            "enhancer_table": table_path,
+            "coord_column": "Coordinates",
+            "enhancer_id_column": "Enhancer ID",
+            "target_column": "Primary TCP",
+            "target_to_track": {"CellA": "track_a", "CellB": "track_b"},
+            "batch_size": 2,
+            "topk": 1,
+            "metrics": ["validated_enhancer_top1_accuracy"],
+        }
+        cfg.update(overrides)
+        return cfg
+
+    def test_scores_each_enhancer_at_its_peak_track(self, tmp_path: Path) -> None:
+        model = self._model(tmp_path)
+        entry = load_validated_enhancer_entry(self._cfg(self._table(tmp_path)), model=model)
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+
+        # Each enhancer's target track carries the highest signal -> perfect top-1.
+        top1 = result.summary_table.set_index("metric").loc["validated_enhancer_top1_accuracy", "value"]
+        assert top1 == pytest.approx(1.0)
+        assert set(result.per_row_table["predicted_top1_track"]) == {"track_a", "track_b"}
+        assert result.skipped_table.empty
+
+    def test_no_fasta_or_sequence_required(self, tmp_path: Path) -> None:
+        # Validation must not demand fasta/sequence_column for a bigWig oracle.
+        model = self._model(tmp_path)
+        entry = load_validated_enhancer_entry(self._cfg(self._table(tmp_path)), model=model)
+        assert not entry.fasta
+        assert entry.sequence_column is None
+
+    def test_max_summary_selected(self, tmp_path: Path) -> None:
+        model = self._model(tmp_path)
+        entry = load_validated_enhancer_entry(self._cfg(self._table(tmp_path), signal_summary="max"), model=model)
+        assert entry.signal_summary == "max"
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+        assert len(result.per_row_table) == 2
+
+    def test_offcontig_rows_recorded_as_fetch_failed(self, tmp_path: Path) -> None:
+        model = self._model(tmp_path)
+        path = tmp_path / "enhancers.csv"
+        pd.DataFrame(
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "CellA", "Coordinates": "chr1:10-20"},
+                {"Enhancer ID": "e2", "Primary TCP": "CellB", "Coordinates": "chrZ:100-110"},
+            ]
+        ).to_csv(path, index=False)
+        entry = load_validated_enhancer_entry(self._cfg(str(path)), model=model)
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+
+        assert result.per_row_table["enhancer_id"].tolist() == ["e1"]
+        assert result.skipped_table["drop_reason"].tolist() == ["fetch_failed"]
+        assert result.skipped_table["enhancer_id"].tolist() == ["e2"]
+
+    def test_coord_column_required_even_with_sequence_column(self, tmp_path: Path) -> None:
+        # A bigWig oracle is always scored by coordinate lookup, so coord_column
+        # must be validated even when sequence_column is set.
+        model = self._model(tmp_path)
+        path = tmp_path / "enhancers.csv"
+        pd.DataFrame([{"Enhancer ID": "e1", "Primary TCP": "CellA", "Sequence": "ACGT"}]).to_csv(path, index=False)
+        cfg = self._cfg(str(path), sequence_column="Sequence")
+        with pytest.raises(ValueError, match="Coordinates"):
+            load_validated_enhancer_entry(cfg, model=model)
+
+    def test_inverted_coordinate_recorded_as_invalid_coordinate(self, tmp_path: Path) -> None:
+        # A coordinate with end <= start is malformed, not a fetch failure.
+        model = self._model(tmp_path)
+        path = tmp_path / "enhancers.csv"
+        pd.DataFrame(
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "CellA", "Coordinates": "chr1:10-20"},
+                {"Enhancer ID": "e2", "Primary TCP": "CellB", "Coordinates": "chr1:20-10"},
+            ]
+        ).to_csv(path, index=False)
+        entry = load_validated_enhancer_entry(self._cfg(str(path)), model=model)
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+
+        assert result.per_row_table["enhancer_id"].tolist() == ["e1"]
+        assert result.skipped_table["drop_reason"].tolist() == ["invalid_coordinate"]
+        assert result.skipped_table["enhancer_id"].tolist() == ["e2"]
+
+
+def test_as_score_source_rejects_non_score_source() -> None:
+    from regrex.evaluation.score_source import as_score_source
+
+    with pytest.raises(TypeError, match="ScoreSource or BaseModel"):
+        as_score_source(object())
