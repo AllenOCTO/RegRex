@@ -21,6 +21,7 @@ from regrex.models.alphagenome import (
     ALPHAGENOME_DEFAULT_BIN_SIZE,
     ALPHAGENOME_DEFAULT_INPUT_LENGTH,
     ALPHAGENOME_DEFAULT_OUTPUT_BINS,
+    ALPHAGENOME_DEFAULT_PREDICTION_SPACE,
     ALPHAGENOME_HF_DEFAULT_FILE,
     ALPHAGENOME_HF_FILES,
     ALPHAGENOME_HF_REPO,
@@ -32,7 +33,7 @@ from regrex.models.alphagenome import (
     load_alphagenome_pretrained,
 )
 from regrex.models.base import BaseModel
-from regrex.utils.sequence_encoding import NUM_BASES
+from regrex.utils.sequence_encoding import NUM_BASES, indices_to_onehot
 
 _INPUT_LENGTH = 64  # small value for fast tests
 _BIN_SIZE = 128
@@ -151,6 +152,10 @@ class TestModelProperties:
         wrapper.target_names = ["track_a", "track_b"]
         assert wrapper.target_names == ["track_a", "track_b"]
 
+    def test_prediction_space_validation(self, mock_alphagenome_cls):
+        with pytest.raises(ValueError, match="prediction_space"):
+            AlphaGenomeWrapper(prediction_space="unknown")  # type: ignore[arg-type]
+
 
 class TestForwardPass:
     """Test forward() output shape and input handling."""
@@ -262,6 +267,68 @@ class TestForwardPass:
 
         assert received_org_idx[0] == [ALPHAGENOME_ORGANISM_MOUSE, ALPHAGENOME_ORGANISM_MOUSE]
 
+    @pytest.mark.parametrize(
+        ("prediction_space", "expected_space", "expected_flag", "expected_offset"),
+        [
+            (None, ALPHAGENOME_DEFAULT_PREDICTION_SPACE, False, 1.0),
+            ("model", "model", True, 10.0),
+        ],
+        ids=["default-experimental", "explicit-model"],
+    )
+    def test_forward_paths_share_prediction_space(
+        self,
+        mock_alphagenome_cls,
+        prediction_space,
+        expected_space,
+        expected_flag,
+        expected_offset,
+    ):
+        _, mock_instance = mock_alphagenome_cls
+        received_flags = []
+        num_tracks = 2
+
+        def _prediction_space_backend(
+            dna_sequence,
+            organism_index,
+            *,
+            resolutions,
+            heads,
+            channels_last,
+            return_scaled_predictions,
+        ):
+            received_flags.append(return_scaled_predictions)
+            offset = 10.0 if return_scaled_predictions else 1.0
+            predictions = dna_sequence[:, :_TEST_BINS, :num_tracks] + offset
+            return {heads[0]: {resolutions[0]: predictions}}
+
+        mock_instance.side_effect = _prediction_space_backend
+        kwargs = {} if prediction_space is None else {"prediction_space": prediction_space}
+        wrapper = AlphaGenomeWrapper(
+            input_length=_TEST_INPUT,
+            bin_size=_BIN_SIZE,
+            output_bins=_TEST_BINS,
+            **kwargs,
+        )
+        integer_input = torch.arange(2 * _TEST_INPUT).reshape(2, _TEST_INPUT) % NUM_BASES
+        onehot_input = indices_to_onehot(integer_input).requires_grad_(True)
+
+        integer_output = wrapper.forward(integer_input)
+        onehot_output = wrapper.forward_onehot(onehot_input)
+
+        assert wrapper.prediction_space == expected_space
+        assert received_flags == [expected_flag, expected_flag]
+        assert integer_output.shape == (2, _TEST_BINS, num_tracks)
+        torch.testing.assert_close(integer_output, onehot_output)
+        torch.testing.assert_close(
+            onehot_output,
+            onehot_input[:, :_TEST_BINS, :num_tracks] + expected_offset,
+        )
+
+        onehot_output.sum().backward()
+        assert onehot_input.grad is not None
+        assert torch.isfinite(onehot_input.grad).all()
+        assert torch.count_nonzero(onehot_input.grad) > 0
+
 
 class TestFromPretrained:
     """Test AlphaGenomeWrapper.from_pretrained class method."""
@@ -279,8 +346,10 @@ class TestFromPretrained:
             input_length=_TEST_INPUT,
             bin_size=_BIN_SIZE,
             output_bins=_TEST_BINS,
+            prediction_space="model",
         )
         assert isinstance(wrapper, AlphaGenomeWrapper)
+        assert wrapper.prediction_space == "model"
         assert wrapper.primary_modality == "atac"
         assert wrapper.primary_resolution == 128
         assert wrapper.input_length == _TEST_INPUT
@@ -310,8 +379,10 @@ class TestCreateFactory:
             input_length=_TEST_INPUT,
             bin_size=_BIN_SIZE,
             output_bins=_TEST_BINS,
+            prediction_space="model",
         )
         assert isinstance(wrapper, AlphaGenomeWrapper)
+        assert wrapper.prediction_space == "model"
 
     def test_create_alphagenome_injects_target_names(self, mock_alphagenome_cls):
         names = ["track_0", "track_1"]
@@ -460,8 +531,10 @@ class TestLoadAlphagenomePretrained:
             weights_path=str(fake_weights),
             primary_modality="atac",
             input_length=_TEST_INPUT,
+            prediction_space="model",
         )
         assert isinstance(wrapper, AlphaGenomeWrapper)
+        assert wrapper.prediction_space == "model"
 
     def test_output_bins_derived_from_input_length(self, fake_weights, mock_alphagenome_cls):
         wrapper = load_alphagenome_pretrained(
