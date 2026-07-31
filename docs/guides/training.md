@@ -82,6 +82,13 @@ same space.
     `forward_onehot()`. Standard training runs and scalar MPRA adapter runs are
     unaffected.
 
+    `prediction_space` is not stored in Lightning checkpoints — it comes from
+    the Hydra config at load time. If you trained with
+    `model.prediction_space=model`, set it explicitly when reloading the
+    checkpoint (e.g. `model=alphagenome_from_checkpoint
+    model.prediction_space=model`); otherwise the default `experimental` will
+    be used silently.
+
 ## Key configuration options
 
 ### Model
