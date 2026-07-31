@@ -187,7 +187,12 @@ def _save_cache(
     metadata = serialize_cache_metadata(cache_identity, fingerprint)
     temporary_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(dir=cache_file.parent, prefix=f".{cache_file.name}.", suffix=".tmp") as handle:
+        with tempfile.NamedTemporaryFile(
+            dir=cache_file.parent,
+            prefix=f".{cache_file.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
             temporary_path = Path(handle.name)
             np.savez_compressed(
                 handle,
@@ -200,7 +205,7 @@ def _save_cache(
             )
             handle.flush()
             os.fsync(handle.fileno())
-            temporary_path.replace(cache_file)
+        temporary_path.replace(cache_file)
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
