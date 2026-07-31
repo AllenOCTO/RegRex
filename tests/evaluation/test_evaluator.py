@@ -155,6 +155,8 @@ class TestRunEvaluation:
         assert len(result) == 2
         assert set(result["metric"]) == {"mae", "mse"}
         assert all(np.isfinite(result["mean"]))
+        assert mock_predict.call_args.kwargs["model_reference"].endswith("model.ckpt")
+        assert mock_predict.call_args.kwargs["data_config"]["_target_"] == "unittest.mock.MagicMock"
 
 
 class TestRunEvaluationCombined:
