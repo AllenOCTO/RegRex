@@ -42,11 +42,16 @@
 #
 # The reference genome (hg38 FASTA) is downloaded automatically when
 # `AUTO_DOWNLOAD_DATA=True`.
+#
+# **Hardware requirements:** both models require substantial GPU memory.
+# This notebook was developed using an H100. CPU-only inference is too slow.
 
 # %% [markdown]
 # ## Setup
+#
+# _Imports and logging setup — hidden for brevity._
 
-# %%
+# %% tags=["hide-cell"]
 from pathlib import Path
 import gzip
 import shutil
@@ -56,8 +61,12 @@ import matplotlib
 try:
     # Enable inline rendering when running inside a Jupyter notebook.
     get_ipython().run_line_magic("matplotlib", "inline")  # type: ignore[name-defined]
+    from IPython.display import display
 except (NameError, AttributeError):
     matplotlib.use("Agg")  # script mode: save to disk, don't display
+
+    def display(*args, **kwargs):  # type: ignore[misc]  # noqa: ARG001
+        pass
 
 # Use the DejaVu Sans math font set (always bundled with matplotlib) to avoid
 # warnings about missing STIX / Computer Modern fonts on systems where they are
@@ -71,7 +80,7 @@ import torch
 from pyfaidx import Fasta
 from scipy.stats import spearmanr
 
-from regrex.data.variant_data import VariantData, _normalise_chrom, grouped_max_scores, top_variant_idx
+from regrex.data.variant_data import VariantData, normalise_chrom, grouped_max_scores, top_variant_idx
 from regrex.interpretation import plot_variant_effect, rescale_variant_effect_axes
 from regrex.models.alphagenome import ALPHAGENOME_VARIANT_SCORING_INPUT_LENGTH, AlphaGenomeWrapper
 from regrex.models.enformer import EnformerWrapper
@@ -84,6 +93,9 @@ ALPHAGENOME_HF_REPO = "gtca/alphagenome_pytorch"
 
 # %% [markdown]
 # ## Configuration
+#
+# Set paths and runtime options before running. `GWAS_TSV_PATH` must point to
+# your downloaded GWAS export; all other parameters have sensible defaults.
 
 # %%
 AUTO_DOWNLOAD_DATA = True
@@ -135,8 +147,10 @@ logger.info("Device: %s", DEVICE)
 
 # %% [markdown]
 # ## Data provisioning helpers
+#
+# _Download and GWAS normalization helpers — hidden for brevity._
 
-# %%
+# %% tags=["hide-cell"]
 def _download_file(url: str, destination: Path) -> Path:
     """Download URL to destination path if destination does not already exist."""
     if destination.exists():
@@ -221,7 +235,7 @@ def _prepare_gwas_tsv(tsv_path: Path, output_dir: Path, fasta_path: Path) -> Pat
             continue
 
         n_unknown_alt += 1
-        chrom_key = _normalise_chrom(str(row["CHR_ID"]).strip(), fasta_keys)
+        chrom_key = normalise_chrom(str(row["CHR_ID"]).strip(), fasta_keys)
         pos_1based = int(row["CHR_POS"])
         if chrom_key is None or pos_1based <= 0:
             n_unknown_alt_skipped += 1
@@ -267,8 +281,10 @@ def _prepare_gwas_tsv(tsv_path: Path, output_dir: Path, fasta_path: Path) -> Pat
 
 # %% [markdown]
 # ## Provision inputs
+#
+# _Input resolution logic — hidden. Edit `GWAS_TSV_PATH` and `FASTA_PATH` in the Configuration cell above._
 
-# %%
+# %% tags=["hide-cell"]
 def _resolve_input_files() -> tuple[Path, Path]:
     """Resolve (GWAS/VCF input, FASTA), downloading the FASTA when needed."""
     fasta_path = Path(FASTA_PATH).expanduser()
@@ -325,6 +341,11 @@ logger.info("Resolved FASTA path: %s", FASTA_INPUT)
 
 # %% [markdown]
 # ## Load models
+#
+# Both models are loaded from pretrained checkpoints. Running them side-by-side
+# lets us ask whether their variant effect predictions agree — high concordance
+# across two architecturally distinct models is a stronger signal of functional
+# relevance than either model alone.
 
 # %%
 enformer = EnformerWrapper.from_pretrained()
@@ -348,9 +369,11 @@ alphagenome.eval()
 logger.info("AlphaGenome loaded: input_length=%d", alphagenome.input_length)
 
 # %% [markdown]
-# ## Load AlphaGenome assay metadata (built-in catalog first)
+# ## Load AlphaGenome assay metadata
+#
+# _Track metadata loading with fallback logic — hidden for brevity._
 
-# %%
+# %% tags=["hide-cell"]
 import importlib.resources as ilr
 
 ag_track_names: dict[str, list[str]] = {assay: [] for assay in ASSAYS}
@@ -401,8 +424,10 @@ except Exception as exc:
 
 # %% [markdown]
 # ## Build Enformer assay groups
+#
+# _Track index construction — hidden for brevity._
 
-# %%
+# %% tags=["hide-cell"]
 human_targets = enformer.target_names["human"]
 enf_track_indices: dict[str, list[int]] = {}
 enf_track_names: dict[str, list[str]] = {}
@@ -432,8 +457,14 @@ for assay, keywords in ENFORMER_ASSAY_KEYWORDS.items():
 
 # %% [markdown]
 # ## Load variants
+#
+# Sequences are extracted from the reference genome (hg38), centered on each
+# variant position, and stored as integer-encoded tensors. Each model receives
+# sequences matched to its own required input length.
+#
+# _`_load_variant_data` helper hidden for brevity._
 
-# %%
+# %% tags=["hide-cell"]
 def _load_variant_data(input_length: int) -> VariantData:
     """Load variants from resolved input path (VCF or normalized GWAS TSV)."""
     if VCF_PATH is not None:
@@ -450,7 +481,7 @@ def _load_variant_data(input_length: int) -> VariantData:
         max_variants=MAX_VARIANTS,
     )
 
-
+# %%
 vd_enformer = _load_variant_data(enformer.input_length)
 vd_alphagenome = _load_variant_data(alphagenome.input_length)
 
@@ -465,6 +496,14 @@ if len(vd_enformer) != len(vd_alphagenome):
 
 # %% [markdown]
 # ## Compute SAD scores
+#
+# For each variant we run a forward pass on the reference (WT) and alternative
+# (ALT) sequence, then sum the per-bin predictions across output bins to get a
+# single scalar per track. The difference ALT − WT is the SAD score.
+#
+# We also compute a **normalized SAD**: dividing each delta by the absolute
+# reference signal in the same region. This corrects for track-scale differences
+# that would otherwise dominate cross-model comparisons.
 
 # %%
 # Enformer: run once across all human tracks, then subset by assay.
@@ -557,6 +596,11 @@ for assay in ASSAYS:
 
 # %% [markdown]
 # ## Variant effect distributions
+#
+# Before ranking variants, we verify the SAD distributions look healthy: most
+# SNPs should be near-neutral (distribution centered near zero) with a heavy
+# tail of potentially functional variants. A bimodal or skewed distribution
+# can indicate data quality issues worth investigating before proceeding.
 
 # %%
 fig, axes = plt.subplots(len(ASSAYS), 2, figsize=(12, 3.5 * len(ASSAYS)))
@@ -592,10 +636,15 @@ for row_i, assay in enumerate(ASSAYS):
 fig.suptitle("Variant effect distributions (signed normalized SAD)", y=1.02)
 fig.tight_layout()
 fig.savefig(OUTPUT_DIR / "variant_effect_distributions.png", dpi=150, bbox_inches="tight")
-plt.show()
+display(fig)
 
 # %% [markdown]
 # ## Per-assay model similarity
+#
+# We compare the max|SAD| per variant across Enformer and AlphaGenome for each
+# assay type. High Spearman ρ indicates both models agree on which variants have
+# the largest predicted effect — agreement across two architecturally distinct
+# models is a stronger indicator of functional relevance than either alone.
 
 # %%
 enf_max = {assay: np.abs(enf_sad_norm[assay]).max(axis=1) for assay in ASSAYS}
@@ -631,7 +680,7 @@ for ax, assay in zip(axes, ASSAYS):
 fig.suptitle("Cross-model variant-effect concordance by assay", y=1.02)
 fig.tight_layout()
 fig.savefig(OUTPUT_DIR / "cross_model_assay_scatter.png", dpi=150, bbox_inches="tight")
-plt.show()
+display(fig)
 
 # Reuse top-track indices from effect-size ranking for downstream region plots.
 ASSAY = "chip_tf"
@@ -641,6 +690,11 @@ ag_top_track_local = int(np.argmax(np.abs(ag_sad_norm[ASSAY]).mean(axis=0)))
 
 # %% [markdown]
 # ## Top concordant variants across assays
+#
+# Variants are ranked by a joint score: the sum of max|SAD| across all five
+# assay types and both models. Variants that rank highly here are predicted as
+# functionally relevant by both models across multiple assay types — the most
+# compelling candidates for follow-up.
 
 # %%
 meta_df = vd_enformer.metadata_df.copy()
@@ -674,30 +728,19 @@ meta_df.head(10)[display_cols]
 # %% [markdown]
 # ## Genomic region plots around a top SNP (CHIP TF)
 #
-# We create one genomic region plot per model (Enformer and AlphaGenome), each
-# using that model's own top-scoring CHIP TF variant. Each plot has three signal
-# tracks from the existing `plot_variant_effect` helper:
+# Aggregate SAD scores tell us *which* variants matter; genomic region plots
+# show *how* and *where* the effect manifests. For each model we visualise the
+# WT and ALT track signals across the prediction window, plus the delta track,
+# for the top CHIP TF variant selected by that model.
 #
-# 1. WT / reference prediction
-# 2. ALT / risk prediction
-# 3. Delta (ALT - WT)
+# Two views are produced per model:
 #
-# For each model we export:
-#
-# 1. A zoomed central ~5 kb view around the SNP.
-# 2. A full-window view across the entire model input region.
+# - **Zoomed (~5 kb)** — focuses on the local chromatin context around the SNP.
+# - **Full window** — shows the complete model prediction span, useful for
+#   identifying long-range effects or checking whether the signal is genuinely
+#   centred on the variant.
 
-# %%
-ASSAY = "chip_tf"
-enf_track_local = enf_top_track_local
-ag_track_local = ag_top_track_local
-enf_track_global = enf_track_indices[ASSAY][enf_track_local]
-
-enf_variant_idx = top_variant_idx(enf_max[ASSAY], snp_group_ids)
-ag_variant_idx = top_variant_idx(ag_max[ASSAY], snp_group_ids)
-
-
-
+# %% tags=["hide-cell"]
 def _enformer_ref_alt_bins(idx: int, global_track_idx: int) -> tuple[np.ndarray, np.ndarray]:
     """Return WT and ALT per-bin predictions for one Enformer variant and track.
 
@@ -868,7 +911,7 @@ def _plot_model_variant(
         bin_size=bin_size,
     )
     fig.savefig(OUTPUT_DIR / f"{out_prefix}_zoom.png", dpi=150, bbox_inches="tight")
-    plt.show()
+    display(fig)
 
     # Full model window view
     fig = plot_variant_effect(
@@ -903,8 +946,16 @@ def _plot_model_variant(
         signal_percentile=100.0,
     )
     fig.savefig(OUTPUT_DIR / f"{out_prefix}_full.png", dpi=150, bbox_inches="tight")
-    plt.show()
+    display(fig)
 
+# %%
+ASSAY = "chip_tf"
+enf_track_local = enf_top_track_local
+ag_track_local = ag_top_track_local
+enf_track_global = enf_track_indices[ASSAY][enf_track_local]
+
+enf_variant_idx = top_variant_idx(enf_max[ASSAY], snp_group_ids)
+ag_variant_idx = top_variant_idx(ag_max[ASSAY], snp_group_ids)
 
 enf_track_name = enf_track_names[ASSAY][enf_track_local]
 ag_track_name = ag_track_names[ASSAY][ag_track_local]
@@ -936,6 +987,10 @@ _plot_model_variant(
 
 # %% [markdown]
 # ## Save outputs
+#
+# Results are written to `OUTPUT_DIR`: a TSV of per-variant scores for
+# inspection in a spreadsheet or downstream analysis, and per-assay `.npy`
+# arrays containing the full SAD matrices for programmatic use.
 
 # %%
 meta_df.to_csv(OUTPUT_DIR / "vep_comparison.tsv", sep="\t", index=False)

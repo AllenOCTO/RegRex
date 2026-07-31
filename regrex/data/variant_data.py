@@ -28,7 +28,7 @@ logger = setup_logger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def _normalise_chrom(chrom: str, fasta_keys: set[str]) -> str | None:
+def normalise_chrom(chrom: str, fasta_keys: set[str]) -> str | None:
     """Return the FASTA key matching chrom, tolerating chr-prefix differences.
 
     Tries *chrom* as-is, with a ``chr`` prefix added, and with a ``chr``
@@ -408,7 +408,7 @@ class VariantData(BaseSequenceData):
                         n_skipped_indel += 1
                         continue
 
-                    chrom = _normalise_chrom(record.chrom, fasta_keys)
+                    chrom = normalise_chrom(record.chrom, fasta_keys)
                     if chrom is None:
                         n_skipped_chrom += 1
                         continue
@@ -578,7 +578,7 @@ class VariantData(BaseSequenceData):
                     n_skipped += 1
                     continue
                 chrom_raw, pos, ref_from_col, alt_allele = parsed
-                chrom = _normalise_chrom(chrom_raw, fasta_keys)
+                chrom = normalise_chrom(chrom_raw, fasta_keys)
                 if chrom is None:
                     n_skipped += 1
                     continue
@@ -588,7 +588,7 @@ class VariantData(BaseSequenceData):
                 if chrom_raw in ("nan", "NaN", ""):
                     n_skipped += 1
                     continue
-                chrom = _normalise_chrom(chrom_raw, fasta_keys)
+                chrom = normalise_chrom(chrom_raw, fasta_keys)
                 if chrom is None:
                     n_skipped += 1
                     continue

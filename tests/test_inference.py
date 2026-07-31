@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from regrex.data.sequence_data import SequenceData
-from regrex.data.variant_data import _normalise_chrom
+from regrex.data.variant_data import normalise_chrom
 from regrex.data.variant_data import _parse_gwas_allele as _parse_risk_allele
 from regrex.inference import load_sequences_from_fasta, load_sequences_from_tabular
 from regrex.inference_tasks import (
@@ -1399,20 +1399,20 @@ class TestParseRiskAllele:
 
 class TestNormaliseChrom:
     def test_exact_match(self):
-        assert _normalise_chrom("chr1", {"chr1", "chr2"}) == "chr1"
+        assert normalise_chrom("chr1", {"chr1", "chr2"}) == "chr1"
 
     def test_adds_chr_prefix(self):
-        assert _normalise_chrom("1", {"chr1", "chr2"}) == "chr1"
+        assert normalise_chrom("1", {"chr1", "chr2"}) == "chr1"
 
     def test_strips_chr_prefix(self):
-        assert _normalise_chrom("chr1", {"1", "2"}) == "1"
+        assert normalise_chrom("chr1", {"1", "2"}) == "1"
 
     def test_no_match_returns_none(self):
-        assert _normalise_chrom("chrX", {"chr1"}) is None
+        assert normalise_chrom("chrX", {"chr1"}) is None
 
     def test_case_insensitive_prefix_strip(self):
         # 'CHR1' should strip to '1' and hit '1' in the set
-        assert _normalise_chrom("CHR1", {"1"}) == "1"
+        assert normalise_chrom("CHR1", {"1"}) == "1"
 
 
 # ---------------------------------------------------------------------------
