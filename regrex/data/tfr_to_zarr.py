@@ -536,9 +536,20 @@ def convert_species(
                     stored_idx, left_pad, right_pad = extract_padded_indices(fa, chrom, start, end, input_length)
                 else:
                     stored_idx = decode_sequence(seq_raw, spec.seq_encoding, tfr_seq_length)
-                    left_pad = right_pad = 0
-                    if input_length != tfr_seq_length:  # borzoi always equal, but keep general
+                    if input_length != tfr_seq_length:
+                        # Sequence must be re-extracted; FASTA required (checked above).
                         stored_idx, left_pad, right_pad = extract_padded_indices(fa, chrom, start, end, input_length)
+                    elif fa is not None:
+                        # input_length == tfr_seq_length (Borzoi): the TFRecord holds the full
+                        # window but may contain N-fill for positions before chromosome start
+                        # or after chromosome end.  Compute the actual padding geometrically
+                        # so content_mask can distinguish synthetic fill from real genomic N.
+                        _, left_pad, right_pad = extract_padded_indices(fa, chrom, start, end, input_length)
+                    else:
+                        # No FASTA: cannot determine whether window crosses contig boundaries.
+                        # Default to zero padding (conservative: treats all N bases as real).
+                        # Pass fasta_path to compute correct padding for boundary windows.
+                        left_pad = right_pad = 0
 
                 if verify_every and (running % verify_every == 0):
                     if not _verify_record(fa, spec, seq_raw, tfr_seq_length, chrom, start, end, input_length):
@@ -691,9 +702,14 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
             stored_idx, lp, rp = extract_padded_indices(fa, chrom, start, end, input_length)
         else:
             stored_idx = decode_sequence(seq_raw, spec.seq_encoding, tfr_seq_length)
-            lp = rp = 0
             if input_length != tfr_seq_length:
                 stored_idx, lp, rp = extract_padded_indices(fa, chrom, start, end, input_length)
+            elif fa is not None:
+                # Borzoi: compute padding geometrically even when sequences are decoded
+                # from TFRecord, so content_mask can identify synthetic N fill.
+                _, lp, rp = extract_padded_indices(fa, chrom, start, end, input_length)
+            else:
+                lp = rp = 0
         if verify and n == 0 and fa is not None:
             if not _verify_record(fa, spec, seq_raw, tfr_seq_length, chrom, start, end, input_length):
                 mism += 1

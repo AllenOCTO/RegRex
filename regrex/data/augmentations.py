@@ -96,6 +96,8 @@ class CenterCrop(Cropper):
 
     def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
         sample["seq"] = self._crop(sample["seq"])
+        if "content_mask" in sample:
+            sample["content_mask"] = self._crop(sample["content_mask"])
         return sample
 
 
@@ -116,6 +118,10 @@ class ReverseComplement(Augmentation):
         if torch.rand(1).item() < self.p:
             sample["seq"] = reverse_complement(sample["seq"])
             sample["target"] = sample["target"].flip(0)
+            if "content_mask" in sample:
+                sample["content_mask"] = sample["content_mask"].flip(0)
+            if "target_mask" in sample:
+                sample["target_mask"] = sample["target_mask"].flip(0)
             sample["reverse_complemented"] = True
         return sample
 
@@ -175,6 +181,8 @@ class StochasticShift(Cropper):
     def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
         shift = self._sample_shift()
         sample["seq"] = self._crop(sample["seq"], shift)
+        if "content_mask" in sample:
+            sample["content_mask"] = self._crop(sample["content_mask"], shift)
         sample["shift"] = shift
         return sample
 

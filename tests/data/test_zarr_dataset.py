@@ -1121,3 +1121,129 @@ def test_training_loop_simulation(toy_zarr_data):
             break
 
     assert batch_count > 0, "Should have at least one batch"
+
+
+# ---------------------------------------------------------------------------
+# content_mask and target_mask in dataset items (DP-05)
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def padded_zarr_data(tmp_path):
+    """Zarr dataset with one padded window (left_pad=100) and one unpadded window."""
+    zarr_root = tmp_path / "pad_test.zarr"
+    tables_dir = tmp_path / "tables"
+    tables_dir.mkdir(parents=True, exist_ok=True)
+
+    root = zarr.open_group(str(zarr_root), mode="w")
+    L, T, C = 1000, 8, 3
+    N = 2
+
+    grp = root.create_group("human")
+    seq_arr = grp.create_array("seq", data=np.random.randint(0, 5, size=(N, L), dtype=np.int8))
+    seq_arr.attrs["shift_pad"] = 0
+    grp.create_array("target", data=np.abs(np.random.randn(N, T, C)).astype(np.float32))
+    grp.attrs["celltype_names"] = [f"ct{i}" for i in range(C)]
+
+    coords_df = pd.DataFrame({
+        "chrom": ["chr1", "chr1"],
+        "start": [0, 5000],
+        "end": [1000, 6000],
+        "id": ["chr1_0_1000", "chr1_5000_6000"],
+        # First window: 100 bp left pad, 0 right pad
+        "left_pad": [100, 0],
+        "right_pad": [0, 0],
+        # Target invalidity: 1 left-invalid bin for the padded window
+        "tgt_n_left_invalid": [1, 0],
+        "tgt_n_right_invalid": [0, 0],
+    })
+    coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
+
+    return {"zarr_root": zarr_root, "L": L, "T": T, "C": C}
+
+
+def test_dataset_returns_content_mask(padded_zarr_data):
+    """SingleSpecieDataset.__getitem__ must return content_mask of shape (L,)."""
+    ds = SingleSpecieDataset(
+        zarr_root=padded_zarr_data["zarr_root"],
+        split="train",
+        species="human",
+        split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []},
+    )
+    sample = ds[0]
+    assert "content_mask" in sample
+    assert sample["content_mask"].shape == (padded_zarr_data["L"],)
+    assert sample["content_mask"].dtype == torch.bool
+
+
+def test_padded_window_content_mask_has_false_prefix(padded_zarr_data):
+    """Padded window (left_pad=100) must have 100 False values at the start of content_mask."""
+    ds = SingleSpecieDataset(
+        zarr_root=padded_zarr_data["zarr_root"],
+        split="train",
+        species="human",
+        split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []},
+    )
+    # Index 0 in the dataset corresponds to zarr row 0 (left_pad=100)
+    sample = ds[0]
+    assert sample["content_mask"][:100].all() == False, "First 100 positions should be padding (False)"  # noqa: E712
+    assert sample["content_mask"][100:].all(), "Remaining positions should be real (True)"
+
+
+def test_unpadded_window_content_mask_all_true(padded_zarr_data):
+    """Unpadded window must have all-True content_mask."""
+    ds = SingleSpecieDataset(
+        zarr_root=padded_zarr_data["zarr_root"],
+        split="train",
+        species="human",
+        split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []},
+    )
+    # Index 1 → zarr row 1 (no padding)
+    sample = ds[1]
+    assert sample["content_mask"].all(), "Unpadded window should have all-True content_mask"
+
+
+def test_dataset_returns_target_mask(padded_zarr_data):
+    """SingleSpecieDataset.__getitem__ must return target_mask of shape (T,)."""
+    ds = SingleSpecieDataset(
+        zarr_root=padded_zarr_data["zarr_root"],
+        split="train",
+        species="human",
+        split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []},
+    )
+    sample = ds[0]
+    assert "target_mask" in sample
+    assert sample["target_mask"].shape == (padded_zarr_data["T"],)
+    assert sample["target_mask"].dtype == torch.bool
+    # 1 left-invalid bin
+    assert not sample["target_mask"][0], "Bin 0 should be invalid (tgt_n_left_invalid=1)"
+    assert sample["target_mask"][1:].all(), "Bins 1+ should be valid"
+
+
+def test_legacy_dataset_without_padding_columns_returns_all_valid_mask(tmp_path):
+    """Zarr whose coords parquet lacks padding columns should return all-valid masks (legacy compat)."""
+    zarr_root = tmp_path / "legacy.zarr"
+    tables_dir = tmp_path / "tables"
+    tables_dir.mkdir(parents=True, exist_ok=True)
+
+    root = zarr.open_group(str(zarr_root), mode="w")
+    L, T, C = 100, 4, 2
+    grp = root.create_group("human")
+    seq_arr = grp.create_array("seq", data=np.random.randint(0, 5, size=(2, L), dtype=np.int8))
+    seq_arr.attrs["shift_pad"] = 0
+    grp.create_array("target", data=np.abs(np.random.randn(2, T, C)).astype(np.float32))
+    grp.attrs["celltype_names"] = ["ct0", "ct1"]
+
+    # Legacy parquet: no left_pad / right_pad columns
+    coords_df = pd.DataFrame({"chrom": ["chr1", "chr1"], "start": [0, 100], "end": [100, 200], "id": ["chr1_0_100", "chr1_100_200"]})
+    coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
+
+    ds = SingleSpecieDataset(
+        zarr_root=zarr_root,
+        split="train",
+        species="human",
+        split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []},
+    )
+    sample = ds[0]
+    assert "content_mask" in sample
+    assert sample["content_mask"].all(), "Legacy dataset: all-valid fallback"
+    assert sample["target_mask"].all(), "Legacy dataset: all-valid target fallback"

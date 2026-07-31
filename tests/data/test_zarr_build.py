@@ -255,12 +255,14 @@ class TestReadBigWigForWindows:
         left_pads = [0, 0]
         right_pads = [0, 0]
 
-        targets = read_bigwig_for_windows(
+        targets, target_mask = read_bigwig_for_windows(
             test_bigwig, chroms, starts, ends, left_pads, right_pads, T=10, L=1000, agg_name="mean"
         )
 
         assert targets.shape == (2, 10)
         assert np.all(targets == 2.0)
+        assert target_mask.shape == (2, 10)
+        assert np.all(target_mask)
 
     def test_padding_handling(self, test_bigwig):
         """Test that padded regions are zeroed out"""
@@ -272,13 +274,15 @@ class TestReadBigWigForWindows:
         L = 1000
         T = 10
 
-        targets = read_bigwig_for_windows(
+        targets, target_mask = read_bigwig_for_windows(
             test_bigwig, chroms, starts, ends, left_pads, right_pads, T=T, L=L, agg_name="mean"
         )
 
-        # First and last bins should be zeroed due to padding
+        # First and last bins should be zeroed/invalid due to padding
         assert targets[0, 0] == 0.0
         assert targets[0, -1] == 0.0
+        assert not target_mask[0, 0]
+        assert not target_mask[0, -1]
 
 
 class TestWriteSpeciesIntegration:
@@ -1143,3 +1147,204 @@ class TestShiftPad:
 
         build_from_cfg(cfg)
         assert captured_kwargs["shift_pad"] == 5
+
+
+class TestDP05CoordinateCorrection:
+    """Regression tests for DP-05: BigWig coordinate compression and error handling."""
+
+    @pytest.fixture
+    def gradient_bigwig(self, temp_dir):
+        """BigWig with distinct value per 100-bp bin so coordinate compression is detectable."""
+        bw_path = temp_dir / "gradient.bw"
+        bw = pyBigWig.open(str(bw_path), "w")
+        bw.addHeader([("chr1", 2000)])
+        # 10 bins of 100 bp each: bin i has value float(i + 1)
+        for i in range(10):
+            bw.addEntries(["chr1"], [i * 100], ends=[(i + 1) * 100], values=[float(i + 1)])
+        bw.close()
+        return str(bw_path)
+
+    def test_no_padding_correct_bin_values(self, gradient_bigwig):
+        """Baseline: no padding produces correct per-bin values."""
+        targets, mask = read_bigwig_for_windows(
+            bw_path=gradient_bigwig,
+            chroms=["chr1"],
+            starts=[0],
+            ends=[1000],
+            left_pads=[0],
+            right_pads=[0],
+            T=10,
+            L=1000,
+            agg_name="mean",
+        )
+        assert targets.shape == (1, 10)
+        assert mask.shape == (1, 10)
+        assert np.all(mask[0])
+        # Bin i should have mean = i + 1
+        expected = np.arange(1, 11, dtype=np.float32)
+        np.testing.assert_allclose(targets[0], expected, rtol=1e-5)
+
+    def test_left_padding_correct_bin_coordinates(self, gradient_bigwig):
+        """Left padding: retained bins reflect correct 100-bp-wide genomic intervals.
+
+        A 1000-bp conceptual window with 200 bp of left padding has a real span of
+        [200, 1000).  Bins 0-1 are padded/invalid.  Bins 2-9 map to genomic
+        [200,300), [300,400), …, [900,1000), which carry values 3, 4, …, 10.
+        The old (broken) code would bin [200,1000) into 10 bins of 80 bp each,
+        misassigning values and compressing coordinates.
+        """
+        targets, mask = read_bigwig_for_windows(
+            bw_path=gradient_bigwig,
+            chroms=["chr1"],
+            starts=[200],
+            ends=[1000],
+            left_pads=[200],
+            right_pads=[0],
+            T=10,
+            L=1000,
+            agg_name="mean",
+        )
+        assert targets.shape == (1, 10)
+        # Bins 0-1 are invalid (padded)
+        assert not np.any(mask[0, :2]), "Left-padded bins should be invalid"
+        assert np.all(mask[0, 2:]), "Non-padded bins should be valid"
+        # Bin 2 → genomic [200,300) → value 3; bin 3 → [300,400) → 4; … bin 9 → [900,1000) → 10
+        expected_valid = np.arange(3, 11, dtype=np.float32)
+        np.testing.assert_allclose(targets[0, 2:], expected_valid, rtol=1e-5,
+                                   err_msg="Bin values must reflect correct 100-bp genomic intervals")
+
+    def test_right_padding_correct_bin_coordinates(self, gradient_bigwig):
+        """Right padding: retained bins map to correct genomic intervals."""
+        targets, mask = read_bigwig_for_windows(
+            bw_path=gradient_bigwig,
+            chroms=["chr1"],
+            starts=[0],
+            ends=[800],
+            left_pads=[0],
+            right_pads=[200],
+            T=10,
+            L=1000,
+            agg_name="mean",
+        )
+        # Bins 8-9 are invalid (padded)
+        assert np.all(mask[0, :8]), "Non-padded bins should be valid"
+        assert not np.any(mask[0, 8:]), "Right-padded bins should be invalid"
+        # Bins 0-7 → [0,100), [100,200), …, [700,800) → values 1, 2, …, 8
+        np.testing.assert_allclose(targets[0, :8], np.arange(1, 9, dtype=np.float32), rtol=1e-5)
+
+    def test_both_padding_correct_bin_coordinates(self, gradient_bigwig):
+        """Both-side padding: middle bins retain correct genomic values."""
+        targets, mask = read_bigwig_for_windows(
+            bw_path=gradient_bigwig,
+            chroms=["chr1"],
+            starts=[100],
+            ends=[900],
+            left_pads=[100],
+            right_pads=[100],
+            T=10,
+            L=1000,
+            agg_name="mean",
+        )
+        # Bin 0 invalid (left pad), bin 9 invalid (right pad)
+        assert not mask[0, 0], "Bin 0 should be invalid (left padding)"
+        assert not mask[0, 9], "Bin 9 should be invalid (right padding)"
+        assert np.all(mask[0, 1:9]), "Middle bins should be valid"
+        # Bins 1-8 → [100,200), [200,300), …, [800,900) → values 2, 3, …, 9
+        np.testing.assert_allclose(targets[0, 1:9], np.arange(2, 10, dtype=np.float32), rtol=1e-5)
+
+    def test_valid_zero_coverage_is_not_masked(self, temp_dir):
+        """Uncovered BigWig regions (genuinely zero signal) remain zero and valid."""
+        bw_path = temp_dir / "partial.bw"
+        bw = pyBigWig.open(str(bw_path), "w")
+        bw.addHeader([("chr1", 1000)])
+        bw.addEntries(["chr1"], [300], ends=[400], values=[5.0])
+        bw.close()
+
+        targets, mask = read_bigwig_for_windows(
+            bw_path=str(bw_path),
+            chroms=["chr1"],
+            starts=[0],
+            ends=[1000],
+            left_pads=[0],
+            right_pads=[0],
+            T=10,
+            L=1000,
+            agg_name="mean",
+        )
+        assert np.all(mask[0]), "All bins valid (no padding)"
+        assert targets[0, 3] == pytest.approx(5.0)
+        assert targets[0, 0] == 0.0  # uncovered → valid zero
+        assert mask[0, 0], "Uncovered bin is still valid (zero signal, not padding)"
+
+    def test_bigwig_query_error_raises_runtime_error(self, temp_dir):
+        """A technical BigWig read failure must raise RuntimeError, not silently zero."""
+        from unittest.mock import patch, MagicMock
+        import regrex.data.bigwig_signal as bw_signal
+
+        def bad_bigwig_bins(*args, **kwargs):
+            raise RuntimeError("disk I/O error")
+
+        bw_path = temp_dir / "dummy.bw"
+        bw = pyBigWig.open(str(bw_path), "w")
+        bw.addHeader([("chr1", 1000)])
+        bw.close()
+
+        with patch.object(bw_signal, "bigwig_bins_intervals", side_effect=bad_bigwig_bins):
+            import regrex.data.zarr_build as zb
+            with patch.object(zb, "bigwig_bins_intervals", side_effect=bad_bigwig_bins):
+                with pytest.raises(RuntimeError, match="BigWig query failed"):
+                    read_bigwig_for_windows(
+                        bw_path=str(bw_path),
+                        chroms=["chr1"],
+                        starts=[0],
+                        ends=[1000],
+                        left_pads=[0],
+                        right_pads=[0],
+                        T=10,
+                        L=1000,
+                        agg_name="mean",
+                    )
+
+    def test_target_invalidity_in_coords_parquet(self, temp_dir):
+        """write_species stores tgt_n_left_invalid / tgt_n_right_invalid in coords."""
+        from pyfaidx import Fasta
+
+        fasta_path = temp_dir / "dp05.fa"
+        with open(fasta_path, "w") as f:
+            f.write(">chr1\n" + "A" * 1000 + "\n")  # 1000 bp chromosome
+        Fasta(str(fasta_path)).close()
+
+        # 600 bp BED entry centered at 700; adjust_sequence_to_length expands to L=1000
+        # → conceptual window [200, 1200), chromosome ends at 1000 → right_pad=200 (2 bins).
+        # adjust_sequence_to_length(chr1, 400, 1000, 1000, 1000) = (200, 1000, 0, 200).
+        bed_path = temp_dir / "dp05.bed"
+        with open(bed_path, "w") as f:
+            f.write("chr1\t400\t1000\n")
+
+        bw_path = temp_dir / "dp05.bw"
+        bw = pyBigWig.open(str(bw_path), "w")
+        bw.addHeader([("chr1", 1000)])
+        bw.addEntries(["chr1"], [200], ends=[1000], values=[1.0])
+        bw.close()
+
+        zarr_path = temp_dir / "dp05.zarr"
+        tables_dir = temp_dir / "dp05_tables"
+        root = zarr.open_group(str(zarr_path), mode="w")
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"CT": str(bw_path)},
+            L=1000,
+            bin_size=100,
+            B=1,
+            tables_dir=tables_dir,
+        )
+
+        coords = pd.read_parquet(tables_dir / "test_coords.parquet")
+        assert "tgt_n_left_invalid" in coords.columns
+        assert "tgt_n_right_invalid" in coords.columns
+        # right_pad=200 → 0 left-invalid, 2 right-invalid bins (each 100 bp)
+        assert int(coords.loc[0, "tgt_n_left_invalid"]) == 0
+        assert int(coords.loc[0, "tgt_n_right_invalid"]) == 2
