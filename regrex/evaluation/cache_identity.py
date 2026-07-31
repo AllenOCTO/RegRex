@@ -6,6 +6,7 @@ import hashlib
 import inspect
 import json
 from collections.abc import Mapping, Sequence, Sized
+from enum import Enum
 from pathlib import Path
 from typing import cast
 
@@ -14,12 +15,12 @@ import torch
 
 import regrex
 from regrex.models.base import BaseModel
-from regrex.training import batch_utils
 from regrex.utils.versioning import get_git_info
 
-PREDICTION_CACHE_SCHEMA_VERSION = 2
+PREDICTION_CACHE_SCHEMA_VERSION = 3
 _PATH_KEY_SUFFIXES = ("_path", "_root", "_dir")
 _ZARR_METADATA_NAMES = {".zarray", ".zattrs", ".zgroup", ".zmetadata", "zarr.json"}
+_UNSUPPORTED_CONFIG_VALUE = object()
 
 
 def _canonical_value(value: object) -> object:
@@ -126,21 +127,102 @@ def _model_state_fingerprint(model: BaseModel) -> str:
     return digest.hexdigest()
 
 
+def _stable_config_value(value: object) -> object:
+    """Return a deterministic constructor value or an unsupported sentinel."""
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, Enum):
+        return _stable_config_value(value.value)
+    if isinstance(value, torch.device | torch.dtype):
+        return str(value)
+    if value is None or isinstance(value, bool | int | float | str):
+        return value
+    if isinstance(value, Mapping):
+        result: dict[str, object] = {}
+        for key, item in sorted(value.items(), key=lambda pair: str(pair[0])):
+            canonical_item = _stable_config_value(item)
+            if canonical_item is _UNSUPPORTED_CONFIG_VALUE:
+                return _UNSUPPORTED_CONFIG_VALUE
+            result[str(key)] = canonical_item
+        return result
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
+        result_list: list[object] = []
+        for item in value:
+            canonical_item = _stable_config_value(item)
+            if canonical_item is _UNSUPPORTED_CONFIG_VALUE:
+                return _UNSUPPORTED_CONFIG_VALUE
+            result_list.append(canonical_item)
+        return result_list
+    return _UNSUPPORTED_CONFIG_VALUE
+
+
+def _model_constructor_config(model: BaseModel) -> dict[str, object]:
+    """Capture stable model attributes corresponding to constructor arguments."""
+    try:
+        parameters = inspect.signature(type(model).__init__).parameters.values()
+    except (TypeError, ValueError):
+        return {}
+
+    attributes = vars(model)
+    config: dict[str, object] = {}
+    for parameter in parameters:
+        if parameter.name == "self" or parameter.kind in (
+            inspect.Parameter.VAR_POSITIONAL,
+            inspect.Parameter.VAR_KEYWORD,
+        ):
+            continue
+        candidate_names = (
+            parameter.name,
+            f"_{parameter.name}",
+            f"_{parameter.name}_override",
+        )
+        for attribute_name in candidate_names:
+            if attribute_name not in attributes:
+                continue
+            value = _stable_config_value(attributes[attribute_name])
+            if value is not _UNSUPPORTED_CONFIG_VALUE:
+                config[attribute_name] = value
+    return config
+
+
+def _model_structure_identity(model: BaseModel) -> dict[str, object]:
+    """Identify parameterless modules and constructor-backed runtime configuration."""
+    modules = [
+        {
+            "name": name,
+            "class": f"{type(module).__module__}.{type(module).__qualname__}",
+            "extra_repr": module.extra_repr(),
+        }
+        for name, module in model.named_modules()
+    ]
+    return {
+        "modules": modules,
+        "constructor_config": _model_constructor_config(model),
+    }
+
+
+def _model_artifact_identity(model_reference: str | None) -> dict[str, object] | None:
+    """Identify a local model artifact when the manifest reference resolves to one."""
+    if model_reference is None or "://" in model_reference:
+        return None
+    path = Path(model_reference).expanduser()
+    if not path.is_file():
+        return None
+    return _path_identity(path)
+
+
 def _source_fingerprint(model: BaseModel) -> str:
-    """Hash prediction-path and model-class source for dirty-checkout safety."""
+    """Hash model-class and complete RegRex package source for dirty-checkout safety."""
     digest = hashlib.sha256()
-    source_objects = (
-        type(model),
-        batch_utils.process_single_batch,
-        batch_utils.process_multi_batch,
-    )
-    for source_object in source_objects:
-        try:
-            source = inspect.getsource(source_object)
-        except (OSError, TypeError):
-            source = repr(source_object)
-        digest.update(source.encode())
-    for source_path in (Path(__file__), Path(__file__).with_name("predictor.py")):
+    try:
+        model_source = inspect.getsource(type(model))
+    except (OSError, TypeError):
+        model_source = f"{type(model).__module__}.{type(model).__qualname__}"
+    digest.update(model_source.encode())
+
+    package_root = Path(regrex.__file__).resolve().parent
+    for source_path in sorted(package_root.rglob("*.py"), key=lambda path: path.relative_to(package_root).as_posix()):
+        digest.update(source_path.relative_to(package_root).as_posix().encode())
         digest.update(source_path.read_bytes())
     return digest.hexdigest()
 
@@ -213,8 +295,10 @@ def build_prediction_cache_identity(
         "schema_version": PREDICTION_CACHE_SCHEMA_VERSION,
         "model": {
             "reference": model_reference,
+            "artifact": _model_artifact_identity(model_reference),
             "class": f"{type(model).__module__}.{type(model).__qualname__}",
             "state_sha256": _model_state_fingerprint(model),
+            "structure": _model_structure_identity(model),
             "target_names": _canonical_value(model.target_names),
             "input_length": model.input_length,
             "bin_size": model.bin_size,

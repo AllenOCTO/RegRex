@@ -5,9 +5,11 @@ from pathlib import Path
 
 import lightning as L
 import numpy as np
+import pytest
 import torch
 from torch.utils.data import DataLoader, Dataset
 
+import regrex
 from regrex.evaluation.predictor import predict_and_cache
 from regrex.models.base import BaseModel
 
@@ -46,15 +48,18 @@ class _PredictionDataModule(L.LightningDataModule):
 class _CountingModel(BaseModel):
     """Model whose output and invocation count expose cache reuse."""
 
-    def __init__(self, value: float = 1.0) -> None:
+    def __init__(self, value: float = 1.0, scale: float = 1.0) -> None:
         super().__init__()
         self.weight = torch.nn.Parameter(torch.tensor(value))
+        self.scale = scale
+        self.output_activation: torch.nn.Module = torch.nn.Identity()
         self.calls = 0
         self.names = ["track_0"]
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         self.calls += 1
-        return self.weight.expand(x.shape[0], 1, 1)
+        output = (self.weight * self.scale).expand(x.shape[0], 1, 1)
+        return self.output_activation(output)
 
     def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
         return self.weight.expand(x.shape[0], 1, 1)
@@ -81,6 +86,7 @@ def _predict(
     datamodule: _PredictionDataModule,
     cache_dir: Path,
     data_config: dict[str, object],
+    model_reference: str = "test-model.ckpt",
 ) -> np.ndarray:
     """Run the shared test prediction and return its predictions."""
     bundles = predict_and_cache(
@@ -90,7 +96,7 @@ def _predict(
         splits=["test"],
         device=torch.device("cpu"),
         cache_dir=cache_dir,
-        model_reference="test-model.ckpt",
+        model_reference=model_reference,
         data_config=data_config,
     )
     return bundles["test"].preds
@@ -156,6 +162,66 @@ def test_changed_model_state_recomputes_cache(tmp_path: Path) -> None:
 
     assert model.calls == 2
     torch.testing.assert_close(torch.from_numpy(updated), torch.full((2, 1, 1), 2.0))
+
+
+def test_changed_parameterless_module_recomputes_cache(tmp_path: Path) -> None:
+    model = _CountingModel()
+    datamodule = _PredictionDataModule()
+    config: dict[str, object] = {"seed": 42}
+    _predict(model, datamodule, tmp_path / "cache", config)
+
+    model.output_activation = torch.nn.Softplus()
+    updated = _predict(model, datamodule, tmp_path / "cache", config)
+
+    assert model.calls == 2
+    expected = torch.full((2, 1, 1), torch.nn.functional.softplus(torch.tensor(1.0)))
+    torch.testing.assert_close(torch.from_numpy(updated), expected)
+
+
+def test_changed_constructor_config_recomputes_cache(tmp_path: Path) -> None:
+    model = _CountingModel()
+    datamodule = _PredictionDataModule()
+    config: dict[str, object] = {"seed": 42}
+    _predict(model, datamodule, tmp_path / "cache", config)
+
+    model.scale = 2.0
+    updated = _predict(model, datamodule, tmp_path / "cache", config)
+
+    assert model.calls == 2
+    torch.testing.assert_close(torch.from_numpy(updated), torch.full((2, 1, 1), 2.0))
+
+
+def test_changed_model_artifact_recomputes_cache(tmp_path: Path) -> None:
+    model = _CountingModel()
+    datamodule = _PredictionDataModule()
+    config: dict[str, object] = {"seed": 42}
+    model_path = tmp_path / "model.ckpt"
+    model_path.write_text("version one")
+    _predict(model, datamodule, tmp_path / "cache", config, str(model_path))
+
+    model_path.write_text("version two")
+    _predict(model, datamodule, tmp_path / "cache", config, str(model_path))
+
+    assert model.calls == 2
+
+
+def test_changed_package_source_recomputes_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    package_root = tmp_path / "regrex"
+    package_root.mkdir()
+    package_init = package_root / "__init__.py"
+    package_init.write_text("")
+    helper_source = package_root / "prediction_helper.py"
+    helper_source.write_text("MASK_THRESHOLD = 0.99\n")
+    monkeypatch.setattr(regrex, "__file__", str(package_init))
+    model = _CountingModel()
+    datamodule = _PredictionDataModule()
+    config: dict[str, object] = {"seed": 42}
+    _predict(model, datamodule, tmp_path / "cache", config)
+
+    helper_source.write_text("MASK_THRESHOLD = 0.50\n")
+    _predict(model, datamodule, tmp_path / "cache", config)
+
+    assert model.calls == 2
 
 
 def test_changed_data_source_recomputes_cache(tmp_path: Path) -> None:
