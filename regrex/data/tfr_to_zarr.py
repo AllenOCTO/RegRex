@@ -228,6 +228,29 @@ def extract_padded_indices(fa: Fasta, chrom: str, start: int, end: int, length: 
     return seq_to_indices(seq), left_pad, right_pad
 
 
+def _target_invalid_counts(
+    left_pad: int,
+    right_pad: int,
+    input_length: int,
+    target_bins: int,
+    bin_size: int,
+) -> tuple[int, int]:
+    """Return leading/trailing invalid target bins for a centered target window."""
+    target_length = target_bins * bin_size
+    outer_bases = input_length - target_length
+    if outer_bases < 0 or outer_bases % 2 != 0:
+        msg = f"Centered target length {target_length} is incompatible with input_length={input_length}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    target_offset = outer_bases // 2
+    target_left_pad = max(0, left_pad - target_offset)
+    target_right_pad = max(0, right_pad - target_offset)
+    n_left_invalid = min(target_bins, (target_left_pad + bin_size - 1) // bin_size)
+    n_right_invalid = min(target_bins, (target_right_pad + bin_size - 1) // bin_size)
+    return n_left_invalid, n_right_invalid
+
+
 # Per-track columns from targets.txt needed to reproduce Borzoi's soft-clip ("squashed scale")
 # target transform and its inverse. The transform is baked into the stored TFRecord targets, so
 # values must be inverted per-track from these (never hard-coded: clip_soft/scale/sum_stat vary
@@ -499,6 +522,7 @@ def convert_species(
             input_length,
             tfr_seq_length,
             target_bins,
+            bin_size,
             num_targets,
             target_dtype,
             fasta_path,
@@ -556,6 +580,9 @@ def convert_species(
                         # Pass fasta_path to compute correct padding for boundary windows.
                         left_pad = right_pad = 0
 
+                n_left_invalid, n_right_invalid = _target_invalid_counts(
+                    left_pad, right_pad, input_length, target_bins, bin_size
+                )
                 if verify_every and (running % verify_every == 0):
                     if not _verify_record(fa, spec, seq_raw, tfr_seq_length, chrom, start, end, input_length):
                         mismatches += 1
@@ -570,6 +597,8 @@ def convert_species(
                         "id": f"{chrom}_{start}_{end}",
                         "left_pad": left_pad,
                         "right_pad": right_pad,
+                        "tgt_n_left_invalid": n_left_invalid,
+                        "tgt_n_right_invalid": n_right_invalid,
                         "fold": label,
                         "split": split_map[label],
                     }
@@ -611,7 +640,20 @@ def convert_species(
         raise ValueError(msg)
 
     # Explicit columns (drops the parallel path's internal "gidx" sort key).
-    coords = pd.DataFrame(coords_rows)[["chrom", "start", "end", "id", "left_pad", "right_pad", "fold", "split"]]
+    coords = pd.DataFrame(coords_rows)[
+        [
+            "chrom",
+            "start",
+            "end",
+            "id",
+            "left_pad",
+            "right_pad",
+            "tgt_n_left_invalid",
+            "tgt_n_right_invalid",
+            "fold",
+            "split",
+        ]
+    ]
     id_list = coords["id"].tolist()
     max_id = max(MAX_ID_LEN, max(len(s) for s in id_list))
     id_arr = g.create_array("id", shape=(running,), chunks=(chunk_size,), dtype=f"U{max_id}", compressor=comp)
@@ -695,7 +737,8 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
     seq_arr, tgt_arr = g["seq"], g["target"]
     fa = _Fasta(cfg["fasta_path"]) if cfg["fasta_path"] else None
     input_length, tfr_seq_length = cfg["input_length"], cfg["tfr_seq_length"]
-    target_bins, num_targets, tdt = cfg["target_bins"], cfg["num_targets"], cfg["target_dtype"]
+    target_bins, bin_size = cfg["target_bins"], cfg["bin_size"]
+    num_targets, tdt = cfg["num_targets"], cfg["target_dtype"]
 
     rows: list[dict] = []
     mism = n = 0
@@ -718,6 +761,7 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
                 _, _, lp, rp, _ = adjust_sequence_to_length(_chrom_name, start, end, input_length, _chrom_len)
             else:
                 lp = rp = 0
+        n_left_invalid, n_right_invalid = _target_invalid_counts(lp, rp, input_length, target_bins, bin_size)
         if verify and n == 0 and fa is not None:
             if not _verify_record(fa, spec, seq_raw, tfr_seq_length, chrom, start, end, input_length):
                 mism += 1
@@ -732,6 +776,8 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
                 "id": f"{chrom}_{start}_{end}",
                 "left_pad": int(lp),
                 "right_pad": int(rp),
+                "tgt_n_left_invalid": n_left_invalid,
+                "tgt_n_right_invalid": n_right_invalid,
                 "fold": fold_label,
             }
         )
@@ -767,6 +813,7 @@ def _convert_parallel(
     input_length,
     tfr_seq_length,
     target_bins,
+    bin_size,
     num_targets,
     target_dtype,
     fasta_path,
@@ -786,6 +833,7 @@ def _convert_parallel(
         "input_length": input_length,
         "tfr_seq_length": tfr_seq_length,
         "target_bins": target_bins,
+        "bin_size": bin_size,
         "num_targets": num_targets,
         "target_dtype": target_dtype,
         "fasta_path": str(fasta_path) if fasta_path else None,

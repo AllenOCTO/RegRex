@@ -55,6 +55,7 @@ logger = setup_logger(__name__)
 BORZOI_INPUT_LENGTH = 524_288
 BORZOI_TARGET_LENGTH = 196_608
 BORZOI_TARGET_OFFSET = (BORZOI_INPUT_LENGTH - BORZOI_TARGET_LENGTH) // 2  # 163,840
+BORZOI_BIN_SIZE = 32
 
 
 def _open_path(path: str):
@@ -166,7 +167,7 @@ def repair_coords_parquet(
     padding_table: pd.DataFrame,
     apply: bool,
 ) -> tuple[int, int]:
-    """Update left_pad / right_pad in the human coords parquet.
+    """Update padding and target-invalidity columns in the human coords parquet.
 
     Args:
         parquet_path: GCS or local path to the parquet file.
@@ -209,6 +210,10 @@ def repair_coords_parquet(
     if apply:
         coords["left_pad"] = new_left.astype(np.int32)
         coords["right_pad"] = new_right.astype(np.int32)
+        target_left_pad = (new_left - BORZOI_TARGET_OFFSET).clip(lower=0)
+        target_right_pad = (new_right - BORZOI_TARGET_OFFSET).clip(lower=0)
+        coords["tgt_n_left_invalid"] = ((target_left_pad + BORZOI_BIN_SIZE - 1) // BORZOI_BIN_SIZE).astype(np.int32)
+        coords["tgt_n_right_invalid"] = ((target_right_pad + BORZOI_BIN_SIZE - 1) // BORZOI_BIN_SIZE).astype(np.int32)
         _write_parquet(parquet_path, coords)
         logger.info(f"Written updated parquet to {parquet_path}")
     else:

@@ -1222,8 +1222,8 @@ def test_dataset_returns_target_mask(padded_zarr_data):
     assert sample["target_mask"][1:].all(), "Bins 1+ should be valid"
 
 
-def test_legacy_dataset_without_padding_columns_returns_all_valid_mask(tmp_path):
-    """Zarr whose coords parquet lacks padding columns should return all-valid masks (legacy compat)."""
+def test_legacy_dataset_without_padding_columns_omits_target_mask(tmp_path):
+    """A legacy parquet without padding metadata cannot provide an explicit target mask."""
     zarr_root = tmp_path / "legacy.zarr"
     tables_dir = tmp_path / "tables"
     tables_dir.mkdir(parents=True, exist_ok=True)
@@ -1251,4 +1251,71 @@ def test_legacy_dataset_without_padding_columns_returns_all_valid_mask(tmp_path)
     sample = ds[0]
     assert "content_mask" in sample
     assert sample["content_mask"].all(), "Legacy dataset: all-valid fallback"
-    assert sample["target_mask"].all(), "Legacy dataset: all-valid target fallback"
+    assert "target_mask" not in sample
+
+
+def test_legacy_target_invalidity_falls_back_to_content_mask(tmp_path, caplog):
+    """Legacy padding columns still produce content_mask without overriding target validity."""
+    zarr_root = tmp_path / "legacy_target_mask.zarr"
+    tables_dir = tmp_path / "tables"
+    tables_dir.mkdir(parents=True, exist_ok=True)
+
+    root = zarr.open_group(str(zarr_root), mode="w")
+    grp = root.create_group("human")
+    seq_arr = grp.create_array("seq", data=np.zeros((1, 512), dtype=np.int8))
+    seq_arr.attrs["shift_pad"] = 0
+    grp.create_array("target", data=np.ones((1, 4, 2), dtype=np.float32))
+    grp.attrs["celltype_names"] = ["ct0", "ct1"]
+    pd.DataFrame(
+        {
+            "chrom": ["chr1"],
+            "start": [0],
+            "end": [512],
+            "id": ["chr1_0_512"],
+            "left_pad": [256],
+            "right_pad": [0],
+        }
+    ).to_parquet(tables_dir / "human_coords.parquet", index=False)
+
+    ds = SingleSpecieDataset(
+        zarr_root=zarr_root,
+        split="train",
+        species="human",
+        split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []},
+    )
+    sample = ds[0]
+
+    assert not sample["content_mask"][:256].any()
+    assert sample["content_mask"][256:].all()
+    assert "target_mask" not in sample
+    assert "target-invalidity columns" in caplog.text
+
+
+def test_coords_row_count_must_match_zarr(tmp_path):
+    """Padding metadata must preserve row correspondence with zarr arrays."""
+    zarr_root = tmp_path / "mismatched_coords.zarr"
+    tables_dir = tmp_path / "tables"
+    tables_dir.mkdir(parents=True, exist_ok=True)
+
+    root = zarr.open_group(str(zarr_root), mode="w")
+    grp = root.create_group("human")
+    grp.create_array("seq", data=np.zeros((2, 100), dtype=np.int8))
+    grp.create_array("target", data=np.ones((2, 4, 1), dtype=np.float32))
+    grp.attrs["celltype_names"] = ["ct0"]
+    pd.DataFrame(
+        {
+            "chrom": ["chr1"],
+            "start": [0],
+            "end": [100],
+            "left_pad": [0],
+            "right_pad": [0],
+        }
+    ).to_parquet(tables_dir / "human_coords.parquet", index=False)
+
+    with pytest.raises(ValueError, match="1 rows.*2"):
+        SingleSpecieDataset(
+            zarr_root=zarr_root,
+            split="train",
+            species="human",
+            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []},
+        )

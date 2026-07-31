@@ -1,3 +1,4 @@
+import math
 import multiprocessing as mp
 import time
 from pathlib import Path
@@ -223,8 +224,6 @@ def read_bigwig_for_windows(
         ValueError: If ``L`` is not divisible by ``T``.
         RuntimeError: On a bigwig query exception for any window.
     """
-    import math
-
     if L % T != 0:
         msg = f"L={L} must be divisible by T={T}"
         logger.error(msg)
@@ -634,17 +633,23 @@ def write_species(
             bw_time = time.time() - bw_time_start
 
             # Compute per-window invalid bin counts from batch_mask.
-            # We count leading and trailing False runs; intervening valid bins
-            # are not affected (query errors raise, so they never reach here).
-            import math as _math
+            # The parquet schema represents contiguous invalid edge runs, so fail
+            # loudly if a returned mask ever violates that geometry.
+            for k, window_mask in enumerate(batch_mask):
+                valid_bins = np.flatnonzero(window_mask)
+                if valid_bins.size == 0:
+                    all_tgt_n_left_invalid[i + k] = T
+                    all_tgt_n_right_invalid[i + k] = 0
+                    continue
 
-            bin_size_for_mask = (worker_target_len // T) if not bed_region_mode else 1
-            for k in range(b):
-                lpad_k = int(tgt_left_pads[i + k])
-                rpad_k = int(tgt_right_pads[i + k])
-                wt = worker_target_len  # conceptual target length
-                all_tgt_n_left_invalid[i + k] = _math.ceil(lpad_k / bin_size_for_mask) if lpad_k else 0
-                all_tgt_n_right_invalid[i + k] = T - (wt - rpad_k) // bin_size_for_mask if rpad_k else 0
+                first_valid = int(valid_bins[0])
+                last_valid_excl = int(valid_bins[-1]) + 1
+                if not window_mask[first_valid:last_valid_excl].all():
+                    msg = f"[{name}] target mask for row {i + k} has non-contiguous valid bins"
+                    logger.error(msg)
+                    raise ValueError(msg)
+                all_tgt_n_left_invalid[i + k] = first_valid
+                all_tgt_n_right_invalid[i + k] = T - last_valid_excl
 
             # Write
             write_time_start = time.time()
