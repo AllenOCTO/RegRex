@@ -83,6 +83,7 @@ Key `finetuning` options in `conf/config_finetune_alphagenome.yaml`:
 | `finetuning.pretrained_model.filename` | Safetensors file to load | `model_all_folds.safetensors` |
 | `finetuning.pretrained_model.primary_modality` | Assay modality for head init | `atac` |
 | `finetuning.pretrained_model.primary_resolution` | Output resolution (1 or 128 bp) | `128` |
+| `finetuning.pretrained_model.prediction_space` | Wrapper output space; see [training](training.md#alphagenome) | `experimental` |
 | `finetuning.adapter.modality` | Head modality (must match above) | `atac` |
 | `finetuning.freezing.unfreeze_groups` | Parameter groups to keep trainable | `[head]` |
 

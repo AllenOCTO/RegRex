@@ -40,6 +40,7 @@ finetuning:
     # Wrapper kwargs forwarded to AlphaGenomeWrapper.from_pretrained:
     primary_modality: atac                  # atac | dnase | rna_seq | procap | cage | chip_tf | chip_histone
     primary_resolution: 128                 # 1 or 128 bp
+    prediction_space: experimental          # raw BigWig target / inference space
 
   # 2. Replace the modality head with a new randomly-initialized head.
   adapter:
