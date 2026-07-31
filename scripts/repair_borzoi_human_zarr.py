@@ -47,6 +47,7 @@ import numpy as np
 import pandas as pd
 
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
 
 logger = setup_logger(__name__)
 
@@ -54,9 +55,6 @@ logger = setup_logger(__name__)
 BORZOI_INPUT_LENGTH = 524_288
 BORZOI_TARGET_LENGTH = 196_608
 BORZOI_TARGET_OFFSET = (BORZOI_INPUT_LENGTH - BORZOI_TARGET_LENGTH) // 2  # 163,840
-
-PADDING_INDEX = -1  # regrex convention for synthetic fill outside chromosome
-N_INDEX = 4  # genomic ambiguous base; should NOT appear in padding positions
 
 
 def _open_path(path: str):

@@ -544,7 +544,12 @@ def convert_species(
                         # window but may contain N-fill for positions before chromosome start
                         # or after chromosome end.  Compute the actual padding geometrically
                         # so content_mask can distinguish synthetic fill from real genomic N.
-                        _, left_pad, right_pad = extract_padded_indices(fa, chrom, start, end, input_length)
+                        # Use adjust_sequence_to_length (pure geometry) to avoid reading and
+                        # encoding the full ~524 kbp FASTA sequence when only pads are needed.
+                        _chrom_name, _chrom_len = _chrom_length(fa, chrom)
+                        _, _, left_pad, right_pad, _ = adjust_sequence_to_length(
+                            _chrom_name, start, end, input_length, _chrom_len
+                        )
                     else:
                         # No FASTA: cannot determine whether window crosses contig boundaries.
                         # Default to zero padding (conservative: treats all N bases as real).
@@ -707,7 +712,10 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
             elif fa is not None:
                 # Borzoi: compute padding geometrically even when sequences are decoded
                 # from TFRecord, so content_mask can identify synthetic N fill.
-                _, lp, rp = extract_padded_indices(fa, chrom, start, end, input_length)
+                # Use adjust_sequence_to_length (pure geometry) to avoid reading and
+                # encoding the full ~524 kbp FASTA sequence when only pads are needed.
+                _chrom_name, _chrom_len = _chrom_length(fa, chrom)
+                _, _, lp, rp, _ = adjust_sequence_to_length(_chrom_name, start, end, input_length, _chrom_len)
             else:
                 lp = rp = 0
         if verify and n == 0 and fa is not None:

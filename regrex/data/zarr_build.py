@@ -194,8 +194,8 @@ def read_bigwig_for_windows(
     Each window has a conceptual genomic interval of length ``L`` divided into ``T``
     equal bins of ``bin_size = L // T`` bp each.  When padding is present (``left_pads``
     or ``right_pads`` > 0) the real genomic span is shorter than ``L``: bins that fall
-    entirely outside the real span are marked invalid (``target_mask=False``) and their
-    signal is set to zero.  Bins fully inside the real span are queried at their correct
+    partly or fully outside the real span are marked invalid (``target_mask=False``) and
+    their signal is set to zero.  Bins fully inside the real span are queried at their correct
     ``bin_size``-wide genomic coordinates — not compressed into a shorter span.
 
     A technical bigwig query exception raises ``RuntimeError`` rather than silently
@@ -216,8 +216,8 @@ def read_bigwig_for_windows(
     Returns:
         Tuple of ``(targets, target_mask)``. ``targets`` is a ``float32`` array of shape
         ``(n_windows, T)`` with invalid bins set to 0. ``target_mask`` is a ``bool`` array
-        of the same shape; ``True`` = valid observation, ``False`` = synthetic padding or
-        query failure.
+        of the same shape; ``True`` = valid observation, ``False`` = bin is partly or fully
+        synthetic padding (query failures raise instead of returning False).
 
     Raises:
         ValueError: If ``L`` is not divisible by ``T``.
@@ -621,11 +621,10 @@ def write_species(
                 results = [read_bigwig_for_windows(*args) for args in worker_args]
 
             # Assemble results.  All tracks share the same geometric target_mask
-            # (derived from window padding, not per-track signal).  The mask for
-            # the batch is the intersection across tracks: a bin is valid only if
-            # every track query for that bin succeeded.
+            # (derived purely from window padding — query failures raise, so they
+            # never produce False in the mask).  Intersect across tracks so the
+            # final mask is consistent when per-track masks differ at boundary bins.
             tgt_batch = np.zeros((b, T, F), dtype=np.float32)
-            # Start all-valid; mark a bin invalid if any track's query failed.
             batch_mask = np.ones((b, T), dtype=bool)
 
             for f_idx, (track_targets, track_mask) in enumerate(results):

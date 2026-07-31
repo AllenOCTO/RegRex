@@ -91,18 +91,20 @@ def center_crop_target(
 
     Args:
         target: Target tensor ``(B, L, C)``.
-        mask: Optional mask tensor ``(B, L, C)``.
+        mask: Optional mask tensor ``(B, L)`` or ``(B, L, C)``.
         output_length: Desired temporal length after cropping.
 
     Returns:
         Tuple of (cropped_target, cropped_mask). Mask is ``None`` if input mask was ``None``.
+        Mask shape is preserved: 2-D input returns 2-D, 3-D returns 3-D.
     """
     target_center = target.size(1) // 2
     start = target_center - output_length // 2
     end = start + output_length
 
     if mask is not None:
-        return target[:, start:end, :], mask[:, start:end, :]
+        cropped_mask = mask[:, start:end] if mask.dim() == 2 else mask[:, start:end, :]
+        return target[:, start:end, :], cropped_mask
     else:
         return target[:, start:end, :], None
 

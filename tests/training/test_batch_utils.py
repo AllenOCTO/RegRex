@@ -12,7 +12,7 @@ from regrex.training.batch_utils import (
     process_single_batch,
     select_valid_bins,
 )
-from regrex.utils.sequence_encoding import NUM_BASES
+from regrex.utils.sequence_encoding import NUM_BASES, PADDING_INDEX
 
 
 class MockModel(torch.nn.Module):
@@ -286,7 +286,7 @@ class TestProcessSingleBatch:
         # Set a range well inside the target window to -1 so bins get masked.
         # bin_size defaults to 128 → ~78 bins are affected.
         target_win_start = 40960
-        batch["seq"][:, target_win_start + 1000 : target_win_start + 11000] = -1
+        batch["seq"][:, target_win_start + 1000 : target_win_start + 11000] = PADDING_INDEX
 
         loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
 
