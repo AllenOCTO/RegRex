@@ -614,14 +614,26 @@ class VariantData(BaseSequenceData):
                 n_skipped += 1
                 continue
 
-            if ref_from_col is not None and ref_from_col != ref_base:
+            if ref_from_col is not None and ref_from_col.upper() != ref_base.upper():
                 logger.warning(
-                    "Ref mismatch at %s:%d — variant_col says %r, FASTA says %r; using FASTA ref",
+                    "Skipping %s:%d — source REF=%r disagrees with FASTA base=%r",
                     chrom,
                     pos,
                     ref_from_col,
                     ref_base,
                 )
+                n_skipped += 1
+                continue
+
+            if alt_allele.upper() == ref_base.upper():
+                logger.warning(
+                    "Skipping %s:%d — alt allele %r equals FASTA reference; identity substitution",
+                    chrom,
+                    pos,
+                    alt_allele,
+                )
+                n_skipped += 1
+                continue
 
             wt_list.append(wt_t)
             alt_list.append(alt_t)

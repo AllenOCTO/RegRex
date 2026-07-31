@@ -362,6 +362,20 @@ class TestFromTsv:
         diffs = (wt != alt).nonzero(as_tuple=True)[0]
         assert len(diffs) == 1
 
+    def test_risk_allele_equals_fasta_ref_is_skipped(self, tmp_path, fasta_path):
+        """Regression: GWAS risk allele equal to FASTA REF is an identity substitution and must be excluded."""
+        tsv = tmp_path / "risk_is_ref.tsv"
+        # pos 100: CHROM_SEQ index 99, 99%4=3 -> "T"; risk allele T equals FASTA REF
+        pd.DataFrame(
+            {
+                "CHR_ID": ["1"],
+                "CHR_POS": [100],
+                "STRONGEST SNP-RISK ALLELE": ["rs1-T"],
+            }
+        ).to_csv(tsv, sep="\t", index=False)
+        vd = VariantData.from_tsv(tsv, fasta_path, INPUT_LENGTH)
+        assert len(vd) == 0
+
 
 # ---------------------------------------------------------------------------
 # _parse_variant_id
@@ -421,9 +435,10 @@ class TestFromTsvVariantCol:
         return path
 
     def test_loads_valid_snps(self, variant_tsv, fasta_path):
-        # "bad_row" is unparseable; chr1:300:A:A is ref==alt (but still a valid SNP format, gets loaded)
+        # Only chr1:100:T:A survives: chr1:200:G:C has a REF mismatch (FASTA has T),
+        # chr1:300:A:A also has a REF mismatch, and bad_row is unparseable.
         vd = VariantData.from_tsv(variant_tsv, fasta_path, INPUT_LENGTH, variant_col="variant")
-        assert len(vd) >= 2
+        assert len(vd) == 1
 
     def test_sequence_shape(self, variant_tsv, fasta_path):
         vd = VariantData.from_tsv(variant_tsv, fasta_path, INPUT_LENGTH, variant_col="variant")
@@ -466,6 +481,22 @@ class TestFromTsvVariantCol:
         vd = VariantData.from_tsv(path, fasta_path, INPUT_LENGTH, variant_col="variant")
         assert len(vd) == 1
         assert vd.metadata_df["chrom"].iloc[0] == "chr1"
+
+    def test_source_ref_mismatch_is_skipped(self, tmp_path, fasta_path):
+        """Regression: variant_col REF disagreeing with FASTA must be excluded (fails closed)."""
+        path = tmp_path / "mismatch.tsv"
+        # pos 100: FASTA has T (index 99, 99%4=3); source says G->A (G != T)
+        pd.DataFrame({"variant": ["chr1:100:G:A"]}).to_csv(path, sep="\t", index=False)
+        vd = VariantData.from_tsv(path, fasta_path, INPUT_LENGTH, variant_col="variant")
+        assert len(vd) == 0
+
+    def test_alt_equals_fasta_ref_is_skipped(self, tmp_path, fasta_path):
+        """Regression: ALT equal to FASTA REF is an identity substitution and must be excluded."""
+        path = tmp_path / "identity.tsv"
+        # pos 100: FASTA has T; ALT=T means WT==ALT and SAD would be exactly zero
+        pd.DataFrame({"variant": ["chr1:100:T:T"]}).to_csv(path, sep="\t", index=False)
+        vd = VariantData.from_tsv(path, fasta_path, INPUT_LENGTH, variant_col="variant")
+        assert len(vd) == 0
 
 
 # ---------------------------------------------------------------------------

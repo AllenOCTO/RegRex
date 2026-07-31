@@ -1446,7 +1446,7 @@ class TestRunVariantEffects:
     """Tests for the variant_effects inference task."""
 
     # Chromosome: 200 bp of repeating ACGT
-    CHROM_SEQ = "ACGT" * 50  # 200 bp; position 100 (1-based) → index 99, base = G
+    CHROM_SEQ = "ACGT" * 50  # 200 bp; position 100 (1-based) → index 99 → 99%4=3 → base T
 
     @pytest.fixture()
     def fasta_path(self, tmp_path: Path) -> Path:
@@ -1523,17 +1523,14 @@ class TestRunVariantEffects:
         assert "alt" in df.columns
         assert df["alt"].iloc[0] == "C"
 
-    def test_identity_mutation_gives_zero_delta(self, conv_model, tmp_path, fasta_path, tmp_path_factory):
-        """When the risk allele equals the reference base, delta must be 0."""
-
-        # Position 100 (1-based) in CHROM_SEQ = "ACGT" * 50 → index 99 → 99 % 4 = 3 → base T
-        # Use T as the risk allele → identity mutation → ALT == WT → delta == 0
+    def test_skips_risk_allele_equals_ref(self, conv_model, tmp_path, fasta_path):
+        """Risk allele equal to FASTA reference is an identity substitution and must be skipped."""
+        # CHROM_SEQ = "ACGT" * 50; position 100 (1-based) → index 99 → 99 % 4 = 3 → base T
         gwas_path = tmp_path / "gwas_identity.tsv"
         _make_gwas_df(**{"STRONGEST SNP-RISK ALLELE": ["rs1-T"]}).to_csv(gwas_path, sep="\t", index=False)
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_path)
         run_variant_effects(conv_model, cfg, tmp_path)
-        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
-        assert abs(df["delta_track_0"].iloc[0]) < 1e-6
+        assert not (tmp_path / "variant_effects.tsv").exists()
 
     def test_skips_indel_allele(self, conv_model, tmp_path, fasta_path):
         """Multi-base alleles (indels) should be skipped; output file absent or empty."""
