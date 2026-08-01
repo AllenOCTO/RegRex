@@ -14,6 +14,16 @@ investigation.
 
 Remain read-only unless the user separately asks for fixes or other mutations.
 
+## Review scope
+
+Default to `focused` review unless the user explicitly requests otherwise.
+
+- `focused`: changed lines, direct dependencies, PR ancestry, CI, and targeted tests.
+- `standard`: focused review plus affected integration paths.
+- `comprehensive`: broad repository investigation or specialist/subagent review. Requires explicit user opt-in.
+
+Do not launch specialist agents or perform repository-wide exploration in focused or standard mode unless a concrete unresolved finding requires it.
+
 ## Establish scope
 
 1. Read applicable repository guidance, including `AGENTS.md` and instructions nearer the changed files.
@@ -98,3 +108,12 @@ when the review surface supports inline comments.
 
 If no actionable issues remain, say so plainly and state that the change is ready from the review perspective. Do not
 invent a finding to justify the review. List material residual risks or validation gaps separately from confirmed issues.
+
+## Context efficiency
+
+- Never print an entire large source file when targeted symbols or excerpts suffice.
+- Download external files to `/tmp`, then inspect with `rg -n -C` or narrow `sed` ranges.
+- Default to at most 200 lines from a file per tool call.
+- Redirect verbose command output to a file and inspect only failures, matches, and final summaries.
+- Do not reread unchanged source. Maintain a compact evidence table.
+- Do not infer current-session actions from pre-existing repository or `/tmp` artifacts.

@@ -1,0 +1,12 @@
+.venv/
+data/
+wandb/
+hydraruns/
+checkpoints/
+.*_chache/
+*.ckpt
+*.safetensors
+*.zarr/
+site/
+htmlcov/
+.ipynb_checkpoints/
