@@ -1,16 +1,16 @@
 # Contributing to RegRex
 
-Thank you for your interest in contributing! Whether you're fixing a bug, improving documentation, adding a test, or building a new feature — we appreciate it.
+Thank you for contributing to RegRex. Contributions may include bug reports, documentation, tests, model and data integrations, training or evaluation improvements, and new research capabilities.
 
-## Ways to contribute
+## Before you start
 
-- **Report bugs** — open an issue with what you did, what happened, and what you expected
-- **Suggest features** — open an issue describing the use case and expected behavior
-- **Improve documentation** — fix typos, clarify guides, add examples
-- **Add tests** — better coverage helps everyone
-- **Contribute code** — bug fixes, new models, new features
+For a bug or focused improvement, open an issue or draft PR early if the intended behavior is unclear. For a new interface, architecture change, or work spanning several concerns, first write a short design note covering the problem, proposed approach, and important alternatives.
 
-## Getting started
+Keep changes small enough to review independently. Data handling, model architecture, losses, training, and evaluation are usually easier to review as separate PRs. If you find adjacent work, record it in an issue instead of expanding the current PR without discussion.
+
+## Development setup
+
+RegRex requires Python 3.12 or newer and uses `uv` for dependency management.
 
 ```bash
 git clone git@github.com:AllenOCTO/RegRex.git
@@ -19,111 +19,146 @@ uv sync --group dev
 uv run pre-commit install
 ```
 
-Make a branch from `main`:
+Optional dependency groups are defined in `pyproject.toml`. Install only those required for your work, for example `uv sync --group docs` for documentation or `uv sync --group notebooks` for tutorials.
+
+## Branch and pull-request workflow
+
+Normal development targets `dev`; `main` is the release branch. Do not base ordinary feature or bug-fix work on `main`.
+
+```bash
+git switch dev
+git pull --ff-only
+git switch -c feat/short-description
+```
+
+Use a short `<type>/<description>` branch name, for example:
 
 ```text
 feat/new-model
 fix/broken-dataloader
-docs/update-training-guide
+refactor/simplify-checkpoint-loading
 ```
 
-Run tests before pushing:
+Open the PR against `dev`. The repository squash-merges normal PRs, so the PR title becomes the commit that lands on `dev`. Releases from `main` and the subsequent `main` → `dev` back-merge are handled by repository automation.
 
-```bash
-uv run pytest
-uv run pre-commit run --all-files
-```
+### Stacked pull requests
 
-## Bug reports
-
-Before opening a new issue, check if one already exists. A good bug report includes:
-
-- What you did (ideally the commands or code you ran)
-- What happened (error message, unexpected output)
-- What you expected
-- Your environment (OS, Python version, GPU)
-
-## Commit messages
-
-We use [Conventional Commits](https://www.conventionalcommits.org/):
+When changes depend on one another, each PR should target its immediate prerequisite branch so reviewers see only that PR's work:
 
 ```text
-feat: add batch inference for protein embeddings
-fix: handle empty sequences in tokenizer
-refactor: simplify dataloader caching logic
-docs: update API reference for v2 endpoints
-test: add regression test for empty batch edge case
+dev
+└── PR A
+    └── PR B
+        └── PR C
 ```
 
-Keep the subject under 72 characters. If the "why" isn't obvious from the diff, add a body separated by a blank line. Reference issues when relevant (`fix: correct padding logic (#42)`).
+Explain the stack and merge order in each PR description. After a prerequisite merges, retarget the next PR to `dev`. A stacked PR should remain focused and independently understandable even when it cannot merge before its parent.
+
+## Commit messages and PR titles
+
+Use [Conventional Commits](https://www.conventionalcommits.org/) for commits and PR titles:
+
+| Prefix | Use | Example |
+| --- | --- | --- |
+| `feat:` | New user-facing capability | `feat: add AlphaGenome MPRA adapter` |
+| `fix:` | Correct incorrect behavior | `fix: preserve gradients in one-hot inference` |
+| `refactor:` | Internal change without behavior change | `refactor: share checkpoint loading logic` |
+| `docs:` | Documentation only | `docs: clarify fine-tuning workflow` |
+| `test:` | Tests only | `test: cover variable-length pooling` |
+| `chore:` | Maintenance, dependencies, or automation | `chore: update pre-commit hooks` |
+
+Use `!` or a `BREAKING CHANGE:` footer for an intentional breaking change, and document migration steps when checkpoints, configuration, or public interfaces are affected.
+
+Keep the subject under 72 characters and make it specific. Add a body when the reason or trade-off is not clear from the diff. Individual development commits may be imperfect while work is in progress, but the final PR title must be accurate because squash merge uses it for history and release notes.
 
 ## Pull requests
 
-Every PR description should answer:
+Use `.github/PULL_REQUEST_TEMPLATE.md`. Every PR should explain:
 
-1. **What** changed?
-2. **Why** this change? Link the issue if there is one.
-3. If you added an entry point or trained a model, describe **how you tested it** and what convinced you the outcome is correct.
-4. **Anything reviewers should watch for?** Edge cases, performance concerns, known limitations.
+1. What changed.
+2. Why the change is needed, with a linked issue when applicable.
+3. How it was tested and what evidence supports correctness.
+4. Edge cases, performance concerns, compatibility implications, and intentionally deferred work.
 
-A few sentences is fine. An empty PR puts the burden on the reviewer.
+Also:
 
-If you notice something that needs work but is outside the scope of the current PR, open an issue instead of expanding scope.
-
-### Before requesting review
-
-- **Self-review your own diff** — read it as if someone else wrote it. Especially important if you relied heavily on AI-assisted coding.
-- **Ask GitHub Copilot to review the PR.** It catches style issues, missing edge cases, and obvious bugs faster than a human reviewer. Treat it as a first-pass filter, not a replacement for human review.
-- **Make sure CI passes.**
-
-### PR size
-
-Small PRs get reviewed faster and reviewed better. If a PR grows large, consider splitting it.
-
-## Code style
-
-- Formatting and linting are handled by **ruff** (configured in `pyproject.toml`)
-- Type hints on public functions and non-trivial internal logic
-- `snake_case` for functions/variables, `PascalCase` for classes, `UPPER_SNAKE_CASE` for constants
-- Use the project logger (`regrex.utils.logger.setup_logger`), never `print`
-- Docstrings follow [Google style](https://google.github.io/styleguide/pyguide.html#38-comments-and-docstrings)
+- Keep the PR focused and self-review the complete diff.
+- Search for existing implementations before adding a new model, loss, metric, data utility, or helper.
+- Integrate through existing interfaces and configuration rather than adding disconnected one-off paths.
+- Request a GitHub Copilot review as an initial automated pass, then obtain human review.
+- Resolve or explicitly discuss review threads; do not mark unresolved feedback as complete merely because CI passes.
+- Disclose AI or coding-agent assistance and what it was used for.
+- Flag backwards-compatibility and checkpoint implications explicitly.
 
 ## Testing
 
-All new code should have tests. Bug fixes should include a regression test that fails before the fix and passes after.
+Every behavioral change requires focused tests. A bug fix requires a regression test that fails before the fix; new functionality requires tests of its public behavior. Prefer synthetic data, minimal mocking, and `torch.testing.assert_close()` for tensor comparisons.
+
+During development, run the narrowest relevant test target without enforcing repository-wide coverage:
 
 ```bash
-# Run all tests
-uv run pytest
-
-# Run a specific test file
-uv run pytest tests/models/test_base.py
-
-# With coverage
-uv run pytest --cov-report=html
+uv run pytest path/to/test_file.py -q --no-cov --tb=short
 ```
 
-Use synthetic data when possible. Avoid excessive mocking.
+Run the PR-equivalent quick suite when broader validation is warranted:
+
+```bash
+uv run pytest tests/ -m "not slow and not integration" --cov-fail-under=0
+```
+
+The full suite includes tests marked `slow` and `integration` and runs when changes land on `main`:
+
+```bash
+uv run pytest tests/
+```
+
+Partial test runs do not exercise the whole package, so an overall coverage-threshold failure from a partial run is not evidence that the changed code failed. Add `@pytest.mark.slow` to expensive tests and `@pytest.mark.integration` to tests requiring external resources.
+
+## Code quality checks
+
+Python conventions are defined in `.github/instructions/python.instructions.md`; formatter, linter, type-checker, and test settings are authoritative in `pyproject.toml` and `.pre-commit-config.yaml`.
+
+Before requesting review, run checks appropriate to the files you changed. Before merge, the required CI checks must pass.
+
+```bash
+uv run pre-commit run --all-files
+uv run mypy .
+```
+
+Pre-commit runs Ruff formatting and linting, standard file checks, lock-file validation, Markdown/YAML checks, and notebook cleaning. Do not manually work around tool configuration; update the authoritative configuration if a rule genuinely needs to change.
 
 ## Documentation
 
-- API docs are auto-generated from docstrings by [mkdocstrings](https://mkdocstrings.github.io/)
-- When you add a new public module or class, add a `:::` directive to the relevant `docs/api/*.md` page
-- Tutorials are authored as `.py` scripts (percent format) and converted to notebooks — edit the `.py` file, not the `.ipynb`
+Update user-facing documentation whenever behavior, configuration, an entry point, or a public interface changes. Extend an appropriate existing page where possible.
 
-Build docs locally:
+- API documentation is generated from docstrings with mkdocstrings. Add a `:::` directive to the appropriate `docs/api/*.md` page for new public APIs.
+- Tutorials use Jupytext percent-format `.py` files as their source of truth. Edit the `.py` source, not the generated `.ipynb`, and regenerate the notebook with `uv run jupytext --to notebook tutorials/my_tutorial.py` when required.
+- Add a new Markdown page only when the material does not fit an existing page, and register it in `mkdocs.yml`.
+
+Build documentation as CI does:
 
 ```bash
 uv sync --group docs
-ENABLE_GIT_COMMITTERS=false uv run mkdocs build
+ENABLE_GIT_COMMITTERS=false uv run mkdocs build --strict
 ```
 
-See [Editing Docs](https://reimagined-lamp-kznyv6q.pages.github.io/contributing/editing-docs/) and [Development](https://reimagined-lamp-kznyv6q.pages.github.io/contributing/development/) for the full guide.
+See [Editing docs](docs/contributing/editing-docs.md) and the [development guide](docs/contributing/development.md) for more detail.
 
-## Adding a new model
+## Adding models and dependencies
 
-All models implement the `BaseModel` interface in `regrex/models/base.py`. The full walkthrough (implementation, config, tests, docs) is in the [development guide](https://reimagined-lamp-kznyv6q.pages.github.io/contributing/development/#adding-a-new-model).
+All models implement `regrex.models.base.BaseModel`, including differentiable `forward_onehot()`, and return the canonical `(B, output_bins, C)` shape. Register new models through the existing model registry and Hydra configuration structure. If a variant differs only by configuration, add a preset rather than a new class. The [development guide](docs/contributing/development.md#adding-a-new-model) contains the implementation checklist.
 
-## Questions?
+Add dependencies to the narrowest appropriate group in `pyproject.toml`:
 
-If you're unsure how to approach something, open an issue or draft PR and ask. We'd rather help early than review a large surprise PR.
+- Runtime requirements belong in `[project.dependencies]`.
+- Test, lint, and typing tools belong in the `dev` group.
+- Documentation and notebook tools belong in their corresponding groups.
+- Heavy or platform-specific integrations belong in optional groups.
+
+Commit the resulting `pyproject.toml` and `uv.lock` changes together, and explain why a new dependency is justified.
+
+## Reporting bugs and asking questions
+
+Before opening an issue, check whether one already exists. Include the command or minimal code that reproduces the problem, the actual and expected behavior, relevant configuration, and environment details such as OS, Python version, accelerator, and package or checkpoint version.
+
+If you are unsure how to structure a contribution, open an issue or draft PR early. Early alignment is preferable to reviewing a large change built on a different assumption.

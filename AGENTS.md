@@ -190,7 +190,7 @@ Partial-run coverage failures are not implementation failures. Full coverage bel
 
 ### Code style, documentation, and contributions
 
-Python naming, type hints, docstrings, and documentation conventions are authoritative in `.github/instructions/python.instructions.md`. Formatting and lint rules live in `pyproject.toml` and pre-commit configuration.
+Python naming, type hints, docstrings, and test conventions are authoritative in `.github/instructions/python.instructions.md`. Documentation and contribution workflows are authoritative in `CONTRIBUTING.md`. Formatting and lint rules live in `pyproject.toml` and pre-commit configuration.
 
 Edit percent-format tutorial Python sources, never generated `.ipynb` files. Extend an appropriate existing documentation page instead of creating a new Markdown file when possible.
 
