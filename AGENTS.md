@@ -1,6 +1,6 @@
 # Project context: RegRex
 
-## What this is
+## Purpose and priorities
 
 RegRex is a modular framework for training, evaluating, interpreting, and running inference on sequence-to-function models that predict regulatory activity from DNA sequence. It also supports generative modeling and optimization of regulatory sequences, including synthetic enhancer design.
 
@@ -13,7 +13,7 @@ Scientific goals include:
 * Interpreting sequence-to-function models and the sequence features driving their predictions.
 * Supporting multiple model families, including DilatedCNN, Enformer, Borzoi, AlphaGenome, Ledidi, and diffusion-based models.
 
-## Technical priorities
+Technical priorities:
 
 * **Modularity:** Components should be independently replaceable and composable.
 * **Reproducibility:** Every experiment must be reproducible from configuration.
@@ -44,11 +44,11 @@ Key ML dependencies include:
 * `tangermeme`
 * `tfmindi`
 
-## Repository structure
+## Repository map
 
 The `regrex/` package is organized by concern:
 
-* `models/` — architectures, Lightning wrappers, `BaseModel`, and model registry
+* `models/` — architectures, Lightning wrappers, `BaseModel`, and the model registry
 * `data/` — loading, preprocessing, sequence providers, and Zarr datasets
 * `training/` — callbacks, schedulers, metrics, and batch utilities
 * `interpretation/` — attribution, in silico mutagenesis, and variant effects
@@ -58,22 +58,7 @@ The `regrex/` package is organized by concern:
 * `hub/` — model hub integration and model cards
 * `utils/` — logging, sequence encoding, versioning, and visualization
 
-Entry-point scripts live under `regrex/*.py`, including:
-
-* `train.py`
-* `evaluate.py`
-* `inference.py`
-* `generate.py`
-
-Other important directories:
-
-* `conf/` — Hydra configuration groups
-* `tests/` — mirrors the package structure
-* `scripts/` — utility scripts
-* `docs/` — MkDocs documentation
-* `tutorials/` — percent-format notebook sources
-
-Use the repository tree for file-level details. Keep this overview high-level so it does not drift.
+Entry points live under `regrex/*.py`, including `train.py`, `evaluate.py`, `inference.py`, and `generate.py`. Hydra configuration lives in `conf/`; `tests/` mirrors package structure; utilities live in `scripts/`; documentation lives in `docs/`; and percent-format tutorial sources live in `tutorials/`.
 
 ## Non-negotiable technical contracts
 
@@ -93,9 +78,7 @@ Canonical one-hot behavior:
 * N → `[0, 0, 0, 0]`
 * Padding → `[0.25, 0.25, 0.25, 0.25]`
 
-Authoritative constants and conversions live in `regrex.utils.sequence_encoding`.
-
-Always import and reuse them. Never hardcode or reimplement one-hot conversion. `indices_to_onehot()` is the canonical conversion.
+Authoritative constants and conversions live in `regrex.utils.sequence_encoding`. Always import and reuse them. Never hardcode or reimplement one-hot conversion; `indices_to_onehot()` is canonical.
 
 ### Tensor shape notation
 
@@ -103,7 +86,7 @@ Use these symbols consistently in docstrings, comments, and assertions:
 
 * `B` — mini-batch size
 * `N` — total samples or dataset rows
-* `L` — sequence length
+* `L` — sequence length; use named lengths such as `input_length` when specific
 * `C` — output tracks, cell types, or cell lines
 * `input_bins`, `output_bins` — write these names explicitly
 * Nucleotide axis — fixed size `4`, represented by `NUM_BASES` in code
@@ -117,9 +100,7 @@ Canonical shapes:
 * Channels-first one-hot input: `(B, 4, L)`
 * Model output: `(B, output_bins, C)`
 
-For other axes, use descriptive names such as `embedding_dim` or define the symbol in the docstring.
-
-Do not silently reshape, transpose, or broadcast tensors. Assert non-trivial shape invariants.
+For other axes, use descriptive names such as `embedding_dim` or define the symbol in the docstring. Do not silently reshape, transpose, or broadcast tensors. Assert non-trivial shape invariants.
 
 ### Model interface
 
@@ -132,27 +113,22 @@ Required forward paths:
 
 `forward_onehot()` must preserve gradients. Never detach tensors or use non-differentiable operations in this path.
 
-Model output must always use the canonical shape `(B, output_bins, C)`.
+Model output must always use `(B, output_bins, C)`. Required properties are `target_names`, `input_length`, `bin_size`, and `output_bins`.
 
-Required properties:
-
-* `target_names`
-* `input_length`
-* `bin_size`
-* `output_bins`
-
-### Configuration
+### Configuration and reproducibility
 
 Configuration is the single source of truth for experiment parameters.
 
 * Do not introduce magic numbers in code.
-* Model-specific sequence lengths, output dimensions, track counts, and bin counts belong in model configuration.
+* Sequence lengths, output dimensions, track counts, and bin counts belong in model configuration.
 * Compose configuration through Hydra groups under `conf/`.
-* New config parameters must have defaults so existing YAML files remain valid.
-* If a model variant differs only by configuration, add a config preset rather than a new class.
-* Pass functions only what they need. Do not pass both a full config and values already extracted from it.
+* New config parameters require defaults so existing YAML files remain valid.
+* If a model variant differs only by configuration, add a preset rather than a class.
+* Pass functions only what they need; do not pass both a full config and values already extracted from it.
+* All stochastic behavior—splitting, shuffling, initialization, augmentation, and sampling—must derive from the configured experiment seed. Keep mutable runtime state explicit and instance-scoped.
+* Log configuration and hyperparameters needed to reproduce experiments.
 
-### Logging and tracking
+### Logging, autograd, checkpoints, and data
 
 Use the project logger:
 
@@ -162,95 +138,36 @@ from regrex.utils.logger import setup_logger
 logger = setup_logger(__name__)
 ```
 
-Never use `print`.
+Never use `print`. Log error messages with `logger.error()` before raising so logs include readable source context. W&B keys use double underscores, for example `train__loss` and `eval__corr__{track_name}`.
 
-Before raising an exception, log the message with `logger.error()` so logs include readable source context.
+Additional safety contracts:
 
-Use:
-
-* `info` for progress
-* `warning` for recoverable conditions
-* `debug` for temporary diagnostics
-
-Remove temporary diagnostics before merging.
-
-W&B keys use double underscores to separate groups:
-
-```text
-train__loss
-eval__corr__{track_name}
-```
-
-### Training and checkpoint safety
-
+* `.item()`, `.numpy()`, and `.cpu()` must not break the graph or force host transfer in forward or training-step paths. Keep them to logging or callback boundaries.
 * Version checkpoints and include model architecture metadata.
-* Breaking checkpoint changes are acceptable when correcting broken behavior, but must be documented with migration guidance.
-* `.item()`, `.numpy()`, and `.cpu()` must not appear in forward or training-step paths unless strictly used outside differentiable computation.
-* Do not preserve broken behavior solely for backwards compatibility.
+* Document breaking checkpoint changes and provide migration guidance.
+* Correct broken behavior rather than preserving it solely for backwards compatibility.
 * Flag backwards-compatibility implications explicitly in PRs.
-
-### Data loading
-
-Zarr datasets use asynchronous I/O. Be careful with thread safety when adding custom loaders or writers.
-
-Avoid loading complete datasets, checkpoints, generated outputs, or experiment directories unless the task explicitly requires them.
+* Zarr datasets use asynchronous I/O; consider thread safety in loaders and writers.
+* Avoid loading complete datasets, checkpoints, or generated experiment outputs unless the task requires them.
 
 ## Implementation expectations
 
-### Scope
+### Scope, reuse, and integration
 
 Make the smallest change that fully solves the requested problem.
 
-* Name the modules and concerns affected before non-trivial work.
+* Name affected modules and concerns before non-trivial work.
 * Inspect changed code and direct dependencies first.
 * Do not expand scope without a concrete reason.
 * Mention adjacent issues briefly, but do not fix them unless asked.
 * Avoid unrelated refactoring.
 * Prefer small, independently reviewable PRs.
-
-If a change spans unrelated concerns such as data, model architecture, and loss design, split it unless the coupling is essential.
-
-Large or cross-cutting interface changes require a short design note covering:
-
-* Problem
-* Proposed approach
-* Alternatives considered
-
-Use `needs-design` and align through an issue or draft PR before implementation. See `CONTRIBUTING.md`.
-
-### Reuse and integration
-
-Search before writing.
-
-* Reuse existing models, losses, metrics, data utilities, and helpers.
-* Extend or parameterize existing implementations instead of duplicating them.
-* Integrate new functionality with `BaseModel`, Hydra composition, the model registry, and project logging.
-* Do not leave disconnected classes, duplicate utilities, or one-off code paths.
+* Search for existing models, losses, metrics, data utilities, and helpers before writing new ones.
+* Extend or parameterize existing components instead of duplicating them.
+* Integrate with `BaseModel`, Hydra, the model registry, and project logging where applicable.
 * Prefer vetted library implementations for standard functionality.
-* Add dependencies only when they provide clear value, and state that value briefly.
 
-### Code style
-
-Python conventions are defined in:
-
-```text
-.github/instructions/python.instructions.md
-```
-
-That file is the source of truth for Python naming, type hints, and docstrings.
-
-Formatting and linting rules live in `pyproject.toml` and pre-commit configuration.
-
-General expectations:
-
-* Correctness over cleverness.
-* Explicit behavior over implicit behavior.
-* Fail loudly rather than silently falling back.
-* Never swallow exceptions.
-* Avoid broad `except Exception` unless the exception is re-raised with meaningful context.
-* Use named constants and configuration instead of magic numbers.
-* Follow existing repository patterns.
-* Keep interfaces narrow and testable.
+Split work that spans unrelated concerns such as data, model architecture, and loss design unless their coupling is essential. Large or cross-cutting interface changes require a short design note covering the problem, proposed approach, and alternatives; align through an issue or draft PR before implementation.
 
 ### Testing
 
@@ -259,182 +176,42 @@ Every behavioral change requires focused tests.
 * New functionality requires unit tests.
 * Bug fixes require a regression test that fails before the fix.
 * Test inputs and outputs rather than internal implementation details.
-* Use synthetic data when possible.
-* Avoid excessive mocking.
+* Use synthetic data when possible and avoid excessive mocking.
 * Use `torch.testing.assert_close()` for tensor comparisons.
-* Keep tests short and focused.
-* Refactors that preserve public behavior should not require rewriting unrelated tests.
+* Refactors that preserve public behavior should not require unrelated test rewrites.
 
-For interactive work, run only the directly affected tests:
+For interactive work, run only directly affected tests:
 
 ```bash
 uv run pytest path/to/test_file.py -q --no-cov --tb=short
 ```
 
-Coverage failures from partial test runs are not implementation failures. Full coverage belongs in CI or full-suite runs.
+Partial-run coverage failures are not implementation failures. Full coverage belongs in CI or an explicitly requested full-suite run.
 
-### Documentation
+### Code style, documentation, and contributions
 
-Use concise Google-style docstrings for public functions and classes.
+Python naming, type hints, docstrings, and documentation conventions are authoritative in `.github/instructions/python.instructions.md`. Formatting and lint rules live in `pyproject.toml` and pre-commit configuration.
 
-* Start with a one-sentence summary.
-* Include Args and Returns only when non-obvious.
-* Comments should explain why, not restate what the code does.
-* Prefer executable examples, diagrams, and visualizations over redundant prose.
-* Do not create a new Markdown file when an appropriate existing page can be extended.
-* API documentation is generated through mkdocstrings.
+Edit percent-format tutorial Python sources, never generated `.ipynb` files. Extend an appropriate existing documentation page instead of creating a new Markdown file when possible.
 
-Tutorials are percent-format Python scripts converted to notebooks. Edit the Python source, never the generated `.ipynb`.
+Contribution workflow and Conventional Commits are authoritative in `CONTRIBUTING.md`. Valid prefixes include `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, and `chore:`. PR mechanics and disclosure requirements live in `.github/PULL_REQUEST_TEMPLATE.md`.
 
-Documentation should allow a new user to run inference within minutes.
+## Agent efficiency
 
-## Commands
+### Code review
 
-### Environment
+PR reviews must use the code-review skill, which owns review scope, finding thresholds, evidence requirements, and review-specific tool-output discipline.
 
-```bash
-uv sync
-uv sync --group dev
-uv run pre-commit install
-```
+### General efficiency
 
-### Testing
+* Begin with the narrowest evidence that can answer the question.
+* Inspect direct dependencies before broadening a search.
+* Use focused tests and rely on green CI for unrelated suites.
+* Avoid `.venv/`, `data/`, checkpoints, run outputs, generated docs, and experiment directories unless explicitly required.
+* Do not reread unchanged source; retain a compact evidence record instead.
+* Do not infer current-session activity from pre-existing workspace or temporary files.
+* Stop exploration once the requested outcome is achieved and material uncertainties have been reported.
 
-```bash
-uv run pytest
-uv run pytest -n 16 --dist=loadscope
-uv run pytest tests/models/
-uv run pytest path/to/test_file.py -q --no-cov --tb=short
-```
+Keep each complete tool result below approximately 300 lines or 6,000 tokens. Do not batch multiple substantial excerpts into one result. Store larger output under `/tmp` and return only targeted matches or summaries.
 
-## Linting and formatting
-
-```bash
-uv run pre-commit run --all-files
-uv run ruff check .
-uv run ruff format .
-```
-
-### Training and inference
-
-```bash
-uv run python regrex/train.py
-uv run python regrex/train.py --config-name config_finetune
-uv run python regrex/evaluate.py
-uv run python regrex/inference.py
-uv run python regrex/generate.py
-```
-
-Available fine-tuning presets include:
-
-* `config_finetune_borzoi`
-* `config_finetune_alphagenome`
-* `config_finetune_dilated_cnn`
-
-Hydra override example:
-
-```bash
-uv run python regrex/train.py \
-  data=single_species_toy \
-  trainer.max_epochs=5
-```
-
-### Documentation
-
-```bash
-uv sync --group docs
-ENABLE_GIT_COMMITTERS=false uv run mkdocs build
-ENABLE_GIT_COMMITTERS=false uv run mkdocs serve
-```
-
-## Review and agent efficiency
-
-### Review behavior
-
-PR reviews are diff-first.
-
-* Begin with PR metadata, ancestry, changed files, diff stat, and CI status.
-* Inspect changed lines and direct dependencies before searching elsewhere.
-* Analyze a stacked PR’s shared base once and reuse those conclusions.
-* Default to blocking and high-confidence findings.
-* Do not perform repository-wide exploration unless a concrete unresolved question requires it.
-* Use focused tests and trust green CI for unrelated suites.
-* Do not launch specialist agents or broad multi-agent review unless explicitly requested.
-* Do not treat pre-existing files under `/tmp` or the repository as evidence of actions performed in the current session.
-
-Detailed review checks live in:
-
-```text
-.github/instructions/code-review.instructions.md
-```
-
-The PR checklist lives in:
-
-```text
-.github/PULL_REQUEST_TEMPLATE.md
-```
-
-When opening or updating a PR:
-
-* Complete the scope and reuse checklist.
-* Flag backwards compatibility explicitly.
-* Request Copilot review where appropriate.
-* Disclose AI or agent tools used.
-
-Use Conventional Commits:
-
-```text
-feat:
-fix:
-refactor:
-chore:
-test:
-```
-
-Avoid `docs:` since it conflicts with the documentation generator.  Keep the subject under 72 characters. Add a body only when the rationale is not clear from the diff.
-
-### Tool-output discipline
-
-Avoid placing unnecessary raw output into model context.
-
-* Never emit an entire large source file when targeted symbols or excerpts suffice.
-* Download large external files to `/tmp`, then inspect them with `rg -n -C` or narrow `sed` ranges.
-* Default to no more than approximately 200 lines from one file per tool call.
-* Redirect verbose command output to a temporary file and inspect only failures, matches, and summaries.
-* Do not reread unchanged source. Maintain a compact evidence table instead.
-* Stop exploration once the user’s question can be answered confidently.
-
-Avoid scanning these paths unless explicitly required:
-
-```text
-.venv/
-data/
-wandb/
-hydraruns/
-checkpoints/
-site/
-htmlcov/
-.ipynb_checkpoints/
-```
-
-Likewise avoid loading:
-
-```text
-*.ckpt
-*.safetensors
-*.zarr/
-```
-
-### Task boundaries
-
-When work changes substantially—for example, from PR review to architecture planning, parity analysis, roadmap design, or experiment scheduling—produce a concise handoff and start a fresh thread.
-
-Use advanced reasoning models for architecture, scientific correctness, subtle integration behavior, and final review. Use cheaper models or direct tools for mechanical evidence gathering such as:
-
-* PR metadata
-* CI status
-* File inventories
-* Symbol extraction
-* Configuration extraction
-* Dataset row counts
-* Focused test execution
+When the task changes materially, provide a concise handoff and recommend continuing in a fresh thread.
