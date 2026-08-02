@@ -1,0 +1,11 @@
+# Create a fresh Basenji2 model (not pretrained).
+# Architecture matches Kelley et al. 2020; only the head size changes via target_names.
+_target_: regrex.models.basenji2.create_basenji2
+
+# target_names: null means injected at runtime from the data module.
+target_names: null
+
+# Architecture specs
+input_length: 131072  # Input sequence length in base pairs
+bin_size: 128         # Base pairs per output bin
+output_bins: 896      # After Cropping1D(64): 1024 - 2*64 = 896

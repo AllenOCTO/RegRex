@@ -32,6 +32,12 @@ with tensors of shape ``(B, L, C)`` (or ``(B, 1, C)`` for scalar-output models),
 making them interchangeable inside a single ``nn.ModuleList``.
 """
 
+import re
+from collections.abc import Mapping, Sequence
+from importlib.resources import files
+from pathlib import Path
+
+import pandas as pd
 import torch
 import torchmetrics
 from torchmetrics.classification import (
@@ -381,6 +387,94 @@ class PearsonCorrMeanAcrossBatchPerTarget(PearsonCorrAcrossBatchPerTarget):
     def compute(self) -> torch.Tensor:
         """Return scalar mean Pearson r across all targets."""
         return super().compute().mean()  # scalar
+
+
+class PearsonCorrFlatPerTarget(torchmetrics.Metric):
+    """Per-target Pearson r across all (sequence, bin) positions.
+
+    Correlates over the flattened ``(N * L)`` axis for each output track,
+    producing one Pearson value per track computed by pooling every valid bin
+    across every accumulated sequence.  Matches Fig. 1c of Avsec et al. (2021),
+    which reports Pearson r "across all 128-bp binned genomic positions in the
+    human test set" for each of 5,313 predicted tracks.
+
+    Distinct from :class:`PearsonCorrPerSequencePerTarget`, which averages
+    per-sequence correlations across ``N``.  For multi-bin models the two
+    quantities differ substantially.
+
+    Uses running per-target sums in ``float64`` (``sum(x)``, ``sum(x**2)``,
+    ``sum(x*y)``, ``count``) so state size is ``O(C)`` — safe for large
+    validation sets where storing the full ``(N * L, C)`` tensor is infeasible.
+    """
+
+    higher_is_better: bool = True
+    full_state_update: bool = True
+    log_key: str = "corr_flat"
+    is_per_target: bool = True
+
+    sum_p: torch.Tensor
+    sum_t: torch.Tensor
+    sum_pp: torch.Tensor
+    sum_tt: torch.Tensor
+    sum_pt: torch.Tensor
+    count: torch.Tensor
+
+    def __init__(self) -> None:
+        super().__init__()
+        # Scalar defaults; the (C,)-shaped tensors are allocated lazily on the first update.
+        for name in ("sum_p", "sum_t", "sum_pp", "sum_tt", "sum_pt", "count"):
+            self.add_state(name, default=torch.zeros(1, dtype=torch.float64), dist_reduce_fx="sum")
+
+    def _ensure_shape(self, num_targets: int, device: torch.device) -> None:
+        if self.sum_p.shape != (num_targets,):
+            for name in ("sum_p", "sum_t", "sum_pp", "sum_tt", "sum_pt", "count"):
+                setattr(self, name, torch.zeros(num_targets, dtype=torch.float64, device=device))
+
+    def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Accumulate one batch.
+
+        Args:
+            preds: ``(B, L, C)`` predictions.
+            target: ``(B, L, C)`` targets.
+            mask: Optional ``(B, L, C)`` validity mask.  Invalid positions
+                contribute zero to sums and zero to the count.
+        """
+        num_targets = preds.shape[-1]
+        self._ensure_shape(num_targets, preds.device)
+
+        p = preds.reshape(-1, num_targets).to(torch.float64)  # (B*L, C)
+        t = target.reshape(-1, num_targets).to(torch.float64)
+
+        if mask is not None:
+            m = mask.reshape(-1, num_targets).to(torch.float64)
+            p = p * m
+            t = t * m
+            count_batch = m.sum(dim=0)  # (C,)
+        else:
+            count_batch = torch.full((num_targets,), float(p.shape[0]), dtype=torch.float64, device=p.device)
+
+        self.sum_p += p.sum(dim=0)
+        self.sum_t += t.sum(dim=0)
+        self.sum_pp += (p * p).sum(dim=0)
+        self.sum_tt += (t * t).sum(dim=0)
+        self.sum_pt += (p * t).sum(dim=0)
+        self.count += count_batch
+
+    def compute(self) -> torch.Tensor:
+        """Return ``(C,)`` Pearson r per target across all accumulated positions."""
+        if self.sum_p.numel() <= 1:
+            return torch.tensor(0.0, device=self.device)
+
+        n = self.count.clamp(min=1.0)
+        mean_p = self.sum_p / n
+        mean_t = self.sum_t / n
+        var_p = (self.sum_pp / n - mean_p * mean_p).clamp(min=0.0)
+        var_t = (self.sum_tt / n - mean_t * mean_t).clamp(min=0.0)
+        cov = self.sum_pt / n - mean_p * mean_t
+
+        denom = (var_p * var_t).sqrt()
+        corr = torch.where(denom > 1e-8, cov / denom, torch.zeros_like(cov))
+        return torch.nan_to_num(corr, nan=0.0).to(torch.float32)  # (C,)
 
 
 class MaskedMeanAbsoluteError(torchmetrics.Metric):
@@ -897,3 +991,158 @@ class MultilabelF1Metric(_ClassificationMetric):
 
     def _make_inner(self, num_classes: int) -> torchmetrics.Metric:
         return MultilabelF1Score(num_labels=num_classes, average=None)
+
+
+def _resolve_label_table_path(path: str | Path) -> Path:
+    """Resolve a label-table path, falling back to the packaged ``regrex.data`` directory.
+
+    Args:
+        path: Filesystem path, or a path relative to the ``regrex.data`` package.
+
+    Returns:
+        An existing path to the table.
+
+    Raises:
+        FileNotFoundError: If neither location exists.
+    """
+    candidate = Path(path)
+    if candidate.exists():
+        return candidate
+
+    packaged = Path(str(files("regrex.data"))) / candidate
+    if packaged.exists():
+        return packaged
+
+    msg = f"Track label table not found at {candidate} or {packaged}"
+    logger.error(msg)
+    raise FileNotFoundError(msg)
+
+
+def load_track_label_map(
+    paths: str | Path | Sequence[str | Path],
+    key_column: str = "identifier",
+    label_column: str = "description",
+) -> dict[str, str]:
+    """Build a track-name to label lookup from one or more delimited metadata tables.
+
+    Track names carried by a dataset are often stable but opaque identifiers (e.g. an
+    ENCODE accession) that say nothing about the assay. This reads side-car tables that
+    pair each identifier with a richer label, so grouping can key off the label without
+    the data-loading path having to change. Lookup is by key, not by row order, so the
+    table need not be sorted to match the model's track axis.
+
+    A relative path that does not exist on disk is retried against the installed
+    ``regrex.data`` package, so configs can name shipped tables (e.g.
+    ``enformer_targets/targets_human.txt``) without depending on the working directory.
+
+    Args:
+        paths: One path, or several to merge (e.g. one table per species).
+        key_column: Column holding the track name used as the lookup key.
+        label_column: Column holding the label to group on.
+
+    Returns:
+        Mapping from track name to label.
+
+    Raises:
+        FileNotFoundError: If a path resolves to no readable table.
+        ValueError: If a table lacks either column, or a key appears twice with
+            conflicting labels.
+    """
+    path_list = [paths] if isinstance(paths, (str, Path)) else list(paths)
+    label_map: dict[str, str] = {}
+
+    for path in path_list:
+        table_path = _resolve_label_table_path(path)
+        table = pd.read_csv(table_path, sep=None, engine="python")
+        missing = {key_column, label_column} - set(table.columns)
+        if missing:
+            msg = f"{table_path} is missing column(s) {sorted(missing)}; found {list(table.columns)}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        for key, label in zip(table[key_column].astype(str), table[label_column].astype(str), strict=True):
+            previous = label_map.get(key)
+            if previous is not None and previous != label:
+                msg = f"Conflicting labels for track {key!r}: {previous!r} vs {label!r} (in {table_path})"
+                logger.error(msg)
+                raise ValueError(msg)
+            label_map[key] = label
+
+    logger.info(f"Loaded {len(label_map)} track labels from {len(path_list)} table(s)")
+    return label_map
+
+
+def parse_assay_groups(
+    target_names: list[str],
+    n_tokens: int = 1,
+    group_re: str | None = None,
+    name_to_label: Mapping[str, str] | None = None,
+) -> dict[str, list[int]]:
+    """Group track indices by label extracted from target names.
+
+    When *name_to_label* is given, each track name is first resolved through it, and the
+    grouping below is applied to the resulting label instead of the raw name. Names absent
+    from the mapping fall back to themselves, so a partial table degrades gracefully rather
+    than collapsing unmatched tracks into one bucket.
+
+    Two modes:
+
+    * **Regex** (``group_re`` is given): applies ``re.search(group_re, name)`` to
+      each track name and uses the first capture group as the label.  Tracks that
+      do not match are placed in ``"Other"``.  Useful when names lack a consistent
+      underscore-delimited structure (e.g. plain cell-type labels).
+    * **Token** (default): expects names formatted as
+      ``{description}__{identifier}``.  The label is formed from the first
+      *n_tokens* ``_``-delimited tokens of the description joined with ``_``.
+
+    Example::
+
+        >>> parse_assay_groups(["CHIP_seq_CTCF__ENC001", "DNase_seq__ENC002", "CHIP_seq_H3K4__ENC003"])
+        {'CHIP': [0, 2], 'DNase': [1]}
+        >>> parse_assay_groups(["CHIP_seq_CTCF__ENC001", "DNase_seq__ENC002"], n_tokens=2)
+        {'CHIP_seq': [0], 'DNase_seq': [1]}
+        >>> parse_assay_groups(["B_cell", "NK_cell", "B_cell_memory"], group_re="(B_cell|NK_cell)")
+        {'B_cell': [0, 2], 'NK_cell': [1]}
+        >>> parse_assay_groups(["CD8_T_cell", "B_cell"], group_re="(?P<T_NK>CD8)|(?P<B_cell>B_cell)")
+        {'T_NK': [0], 'B_cell': [1]}
+        >>> parse_assay_groups(["ENC001", "ENC002"], group_re="^([A-Z]+):",
+        ...                    name_to_label={"ENC001": "DNASE:liver", "ENC002": "CAGE:brain"})
+        {'DNASE': [0], 'CAGE': [1]}
+
+    Args:
+        target_names: Ordered list of track names.
+        n_tokens: Number of ``_``-delimited tokens from the description to use as
+            the label when *group_re* is not given.
+        group_re: Optional regex.  When set, each track name is searched with
+            ``re.search``.  If the regex contains named groups
+            (``(?P<label>...)``), the matched group name becomes the label;
+            otherwise the first capture group's text is used.  Non-matching
+            tracks are placed in ``"Other"``.
+        name_to_label: Optional lookup resolving each track name to a richer label
+            to group on (see :func:`load_track_label_map`).  Unlisted names fall
+            back to themselves.
+
+    Returns:
+        Mapping from label to sorted list of track indices.
+    """
+    if name_to_label is not None:
+        target_names = [name_to_label.get(name, name) for name in target_names]
+
+    groups: dict[str, list[int]] = {}
+    if group_re is not None:
+        pattern = re.compile(group_re)
+        has_named = bool(pattern.groupindex)
+        for i, name in enumerate(target_names):
+            m = pattern.search(name)
+            if m:
+                label = m.lastgroup if has_named else m.group(1)
+            else:
+                label = "Other"
+            groups.setdefault(label, []).append(i)
+    else:
+        for i, name in enumerate(target_names):
+            desc = name.split("__")[0] if "__" in name else name
+            tokens = desc.split("_")
+            label = "_".join(tokens[:n_tokens])
+            groups.setdefault(label, []).append(i)
+    return groups

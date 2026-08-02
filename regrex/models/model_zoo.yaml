@@ -90,3 +90,9 @@ borzoi-pretrained-3:
   architecture: borzoi
   source: pretrained
   path: "johahi/borzoi-replicate-3"
+
+basenji2-pretrained:
+  description: "Pretrained Basenji2 from Kelley et al. 2020 (Cross-species regulatory sequence activity prediction, https://doi.org/10.1371/journal.pcbi.1008050), weights from Zenodo (10.5281/zenodo.14969593)"
+  architecture: basenji2
+  source: pretrained
+  path: "zenodo:10.5281/zenodo.14969593"

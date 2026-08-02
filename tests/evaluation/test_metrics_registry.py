@@ -11,6 +11,8 @@ import torch
 
 from regrex.evaluation.metrics_registry import (
     METRIC_REGISTRY,
+    _pearson_across_genes_per_target,
+    _pearson_across_tracks_per_locus,
     _pearson_per_locus,
     _pearson_qn_centered_per_target,
     _r2_per_target,
@@ -22,6 +24,7 @@ from regrex.training.metrics import (
     MaskedCosineSimilarity,
     MaskedMeanAbsoluteError,
     MaskedMeanSquaredError,
+    PearsonCorrFlatPerTarget,
     PearsonCorrPerSequencePerTarget,
 )
 
@@ -213,6 +216,116 @@ class TestNumpyMetrics:
         result = compute_numpy_metric(spec, preds, targets)
         assert isinstance(result, np.ndarray)
         assert result.shape == (5,)
+
+
+class TestEnformerFig1Metrics:
+    """The three metrics that mirror the Pearson axes in Fig. 1 of Avsec et al. (2021)."""
+
+    @pytest.fixture()
+    def positive_collapsed_data(self) -> tuple[np.ndarray, np.ndarray]:
+        """Non-negative ``(N, C)`` collapsed data — required by log1p-based metrics."""
+        rng = np.random.default_rng(2137)
+        N, C = 64, 8
+        targets = rng.gamma(shape=1.5, scale=2.0, size=(N, C))
+        preds = targets + rng.standard_normal((N, C)) * 0.2
+        preds = np.clip(preds, 0.0, None)
+        return preds, targets
+
+    def test_pearson_across_genes_matches_scipy_on_log1p(
+        self, positive_collapsed_data: tuple[np.ndarray, np.ndarray]
+    ) -> None:
+        """Fig. 1b left analogue reduces to per-column Pearson on log1p values."""
+        from scipy.stats import pearsonr
+
+        preds, targets = positive_collapsed_data
+        result = _pearson_across_genes_per_target(preds, targets)
+
+        log_p = np.log1p(preds)
+        log_t = np.log1p(targets)
+        expected = np.array([pearsonr(log_p[:, c], log_t[:, c])[0] for c in range(preds.shape[1])])
+        np.testing.assert_allclose(result, expected, atol=1e-6)
+
+    def test_pearson_across_tracks_standardizes_per_column(
+        self, positive_collapsed_data: tuple[np.ndarray, np.ndarray]
+    ) -> None:
+        """Fig. 1b right — output must not depend on per-track scale/offset (paper's
+        z-score-per-experiment step)."""
+        preds, targets = positive_collapsed_data
+        baseline = _pearson_across_tracks_per_locus(preds, targets)
+
+        # Rescale a subset of tracks by a large factor and add an offset. Because the
+        # implementation z-scores each track across N, the per-locus correlation should
+        # be identical before and after the (log-domain-invariant) transformation.
+        # We apply the scaling in log-space to preserve the identity under log1p.
+        log_p = np.log1p(preds)
+        log_t = np.log1p(targets)
+        log_p[:, ::2] = log_p[:, ::2] * 100.0 + 5.0
+        log_t[:, ::2] = log_t[:, ::2] * 100.0 + 5.0
+        preds_rescaled = np.expm1(log_p)
+        targets_rescaled = np.expm1(log_t)
+
+        rescaled = _pearson_across_tracks_per_locus(preds_rescaled, targets_rescaled)
+        np.testing.assert_allclose(rescaled, baseline, atol=1e-8)
+        assert baseline.shape == (positive_collapsed_data[0].shape[0],)
+
+    def test_pearson_flat_per_target_matches_numpy_reference(self) -> None:
+        """Fig. 1c: flattening (N, L) then per-column Pearson matches a plain numpy call."""
+        torch.manual_seed(0)
+        N, L, C = 5, 32, 3
+        preds = torch.rand(N, L, C)
+        targets = preds + 0.15 * torch.randn(N, L, C)
+        mask = torch.ones(N, L, C)
+
+        spec = METRIC_REGISTRY["pearson_flat_per_target"]
+        registry_result = compute_torchmetrics_metric(spec, preds, targets, mask)
+
+        p_flat = preds.reshape(-1, C).numpy()
+        t_flat = targets.reshape(-1, C).numpy()
+        p_c = p_flat - p_flat.mean(axis=0, keepdims=True)
+        t_c = t_flat - t_flat.mean(axis=0, keepdims=True)
+        expected = (p_c * t_c).sum(axis=0) / np.sqrt((p_c**2).sum(axis=0) * (t_c**2).sum(axis=0))
+
+        np.testing.assert_allclose(registry_result.cpu().numpy(), expected, atol=1e-5)
+
+    def test_pearson_flat_per_target_respects_mask(self) -> None:
+        """Masked-out positions must not affect the correlation."""
+        torch.manual_seed(1)
+        N, L, C = 4, 16, 2
+        preds = torch.rand(N, L, C)
+        targets = preds.clone()
+
+        # Corrupt the last 4 bins of every sequence, then mask them out — result must
+        # equal the correlation on the un-corrupted subset.
+        preds_corrupt = preds.clone()
+        preds_corrupt[:, -4:, :] = torch.rand(N, 4, C) * 100.0
+        mask = torch.ones(N, L, C)
+        mask[:, -4:, :] = 0.0
+
+        metric = PearsonCorrFlatPerTarget()
+        metric.update(preds_corrupt, targets, mask)
+        masked = metric.compute()
+
+        metric_ref = PearsonCorrFlatPerTarget()
+        metric_ref.update(preds[:, :-4], targets[:, :-4], torch.ones(N, L - 4, C))
+        reference = metric_ref.compute()
+
+        torch.testing.assert_close(masked, reference, atol=1e-5, rtol=1e-5)
+
+    def test_pearson_flat_per_target_chunk_invariant(self) -> None:
+        """Chunk size is a memory knob only."""
+        torch.manual_seed(2)
+        N, L, C = 20, 8, 4
+        preds = torch.rand(N, L, C)
+        targets = preds + 0.2 * torch.randn(N, L, C)
+        mask = torch.ones(N, L, C)
+
+        spec = METRIC_REGISTRY["pearson_flat_per_target"]
+        torch.testing.assert_close(
+            compute_torchmetrics_metric(spec, preds, targets, mask, batch_size=3),
+            compute_torchmetrics_metric(spec, preds, targets, mask, batch_size=64),
+            atol=1e-5,
+            rtol=1e-5,
+        )
 
 
 class TestRegistryCompleteness:

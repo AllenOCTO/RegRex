@@ -32,6 +32,7 @@ from regrex.training.metrics import (
     MultilabelAveragePrecisionMetric,
     MultilabelF1Metric,
     PearsonCorrAcrossBatchPerTarget,
+    PearsonCorrFlatPerTarget,
     PearsonCorrPerSequencePerTarget,
     ZeroPenaltyMetric,
 )
@@ -181,6 +182,70 @@ def _pearson_qn_centered_per_target(preds: np.ndarray, targets: np.ndarray) -> n
     return np.nan_to_num(correlations, nan=0.0)
 
 
+def _pearson_across_genes_per_target(
+    preds: np.ndarray,
+    targets: np.ndarray,
+) -> np.ndarray:
+    """Per-target Pearson across sequences on log-transformed collapsed scalars.
+
+    For each track, correlates predicted vs measured summaries across the N
+    sequences after a ``log1p`` transform.  Analogue of the "across genes"
+    correlation in Fig. 1b (left) of Avsec et al. (2021); uses the bin-averaged
+    scalar produced by :func:`predictor._collapse_to_scalar` in place of the
+    paper's 3-bin TSS sum, which requires gene annotations not tracked by the
+    zarr stores in this project.
+
+    Args:
+        preds: ``(N, C)`` non-negative predictions.
+        targets: ``(N, C)`` non-negative targets.
+
+    Returns:
+        ``(C,)`` Pearson correlations.
+    """
+    log_preds = np.log1p(np.clip(preds, 0.0, None))
+    log_targets = np.log1p(np.clip(targets, 0.0, None))
+
+    pred_c = log_preds - log_preds.mean(axis=0, keepdims=True)
+    target_c = log_targets - log_targets.mean(axis=0, keepdims=True)
+
+    cov = (pred_c * target_c).sum(axis=0)
+    denom = np.sqrt((pred_c**2).sum(axis=0) * (target_c**2).sum(axis=0))
+    corr = np.where(denom > 1e-8, cov / denom, 0.0)
+    return np.nan_to_num(corr, nan=0.0)
+
+
+def _pearson_across_tracks_per_locus(
+    preds: np.ndarray,
+    targets: np.ndarray,
+) -> np.ndarray:
+    """Per-locus Pearson across tracks after log1p + per-track z-score.
+
+    For each sequence, correlates predicted vs measured values across the C
+    tracks — one Pearson per locus, measuring tissue-specificity.  Matches
+    Fig. 1b (right) of Avsec et al. (2021): both inputs are ``log1p``-
+    transformed, then each track is standardized to zero mean and unit variance
+    across the N sequences ("Values for each CAGE experiment were standardized
+    to have zero mean and variance of 1 across genes"), so that no single
+    high-magnitude track dominates the per-locus correlation.
+
+    Args:
+        preds: ``(N, C)`` non-negative predictions.
+        targets: ``(N, C)`` non-negative targets.
+
+    Returns:
+        ``(N,)`` per-locus Pearson correlations.
+    """
+    log_preds = np.log1p(np.clip(preds, 0.0, None))
+    log_targets = np.log1p(np.clip(targets, 0.0, None))
+
+    p_std = log_preds.std(axis=0, ddof=0)
+    t_std = log_targets.std(axis=0, ddof=0)
+    log_preds = (log_preds - log_preds.mean(axis=0)) / np.where(p_std > 1e-8, p_std, 1.0)
+    log_targets = (log_targets - log_targets.mean(axis=0)) / np.where(t_std > 1e-8, t_std, 1.0)
+
+    return _pearson_per_locus(log_preds, log_targets)
+
+
 # ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
@@ -200,6 +265,13 @@ METRIC_REGISTRY: dict[str, MetricSpec] = {
         higher_is_better=True,
         is_per_target=True,
         torchmetrics_class=PearsonCorrAcrossBatchPerTarget,
+    ),
+    "pearson_flat_per_target": MetricSpec(
+        engine="torchmetrics",
+        input_view="per_bin_masked",
+        higher_is_better=True,
+        is_per_target=True,
+        torchmetrics_class=PearsonCorrFlatPerTarget,
     ),
     "mae": MetricSpec(
         engine="torchmetrics",
@@ -271,6 +343,20 @@ METRIC_REGISTRY: dict[str, MetricSpec] = {
         higher_is_better=True,
         is_per_target=True,
         numpy_fn=_pearson_qn_centered_per_target,
+    ),
+    "pearson_across_genes_per_target": MetricSpec(
+        engine="numpy",
+        input_view="collapsed_scalar",
+        higher_is_better=True,
+        is_per_target=True,
+        numpy_fn=_pearson_across_genes_per_target,
+    ),
+    "pearson_across_tracks_per_locus": MetricSpec(
+        engine="numpy",
+        input_view="collapsed_scalar",
+        higher_is_better=True,
+        is_per_target=False,
+        numpy_fn=_pearson_across_tracks_per_locus,
     ),
     # --- Classification (torchmetrics) — num_classes inferred from C at compute time.
     # Fed the (N, 1, C) logits view; the wrappers squeeze and activate internally.

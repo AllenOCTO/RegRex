@@ -251,9 +251,14 @@ def _load_pretrained_weights(
 
         return BorzoiWrapper.from_pretrained(repo_id, token=token)
 
+    if architecture == "basenji2":
+        from regrex.models.basenji2 import Basenji2Wrapper
+
+        return Basenji2Wrapper.from_pretrained()
+
     msg = (
         f"Pretrained-weight loading not supported for architecture '{architecture}'. "
-        "Supported architectures: 'enformer', 'borzoi'."
+        "Supported architectures: 'enformer', 'borzoi', 'basenji2'."
     )
     logger.error(msg)
     raise ValueError(msg)
@@ -375,6 +380,13 @@ def _build_from_architecture(
         from regrex.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
 
         return load_dilated_cnn_from_lightning_checkpoint(checkpoint_path, map_location=device)
+
+    if architecture == "basenji2":
+        from regrex.models.basenji2 import load_basenji2_from_lightning_checkpoint
+
+        # load_basenji2_from_lightning_checkpoint is typed -> nn.Module for parity
+        # with other loaders; zoo entries are always BaseModel.
+        return cast(BaseModel, load_basenji2_from_lightning_checkpoint(checkpoint_path, map_location=device))
 
     # AlphaGenome (no dedicated loader) and any other architecture: reconstruct
     # generically from the Lightning module.

@@ -1,0 +1,11 @@
+# Load pretrained Basenji2 (Kelley et al. 2020) — weights downloaded from Zenodo automatically.
+# Targets file must be present at regrex/data/basenji2_targets/targets_human.tsv;
+# override targets_path to point to a different file.
+_target_: regrex.models.basenji2.Basenji2Wrapper.from_pretrained
+
+targets_path: null  # null = use bundled regrex/data/basenji2_targets/targets_human.tsv
+
+# Architecture specs for the published Basenji2 model
+input_length: 131072  # Input sequence length in base pairs
+bin_size: 128         # Base pairs per output bin
+output_bins: 896      # After Cropping1D(64): 1024 - 2*64 = 896

@@ -2,6 +2,8 @@
 test pearson correlation function and torchmetrics wrappers
 """
 
+from pathlib import Path
+
 import pytest
 import torch
 from scipy.stats import pearsonr
@@ -24,6 +26,8 @@ from regrex.training.metrics import (
     PearsonCorrMeanPerTarget,
     PearsonCorrPerSequencePerTarget,
     ZeroPenaltyMetric,
+    load_track_label_map,
+    parse_assay_groups,
     pearson_correlation_across_batch,
     pearson_correlation_per_sequence_per_target,
 )
@@ -32,6 +36,107 @@ from regrex.training.metrics import (
 def _onehot(indices: list[int], num_classes: int) -> torch.Tensor:
     """One-hot targets in the [B, 1, C] classification shape."""
     return torch.nn.functional.one_hot(torch.tensor(indices), num_classes).unsqueeze(1).float()
+
+
+class TestParseAssayGroups:
+    def test_groups_by_first_token(self) -> None:
+        names = ["CHIP_seq_CTCF__ENC001", "DNase_seq__ENC002", "CHIP_seq_H3K4__ENC003"]
+        groups = parse_assay_groups(names)
+        assert groups == {"CHIP": [0, 2], "DNase": [1]}
+
+    def test_names_without_double_underscore(self) -> None:
+        names = ["ATAC_seq", "CHIP_seq", "ATAC_broad"]
+        groups = parse_assay_groups(names)
+        assert groups == {"ATAC": [0, 2], "CHIP": [1]}
+
+    def test_names_without_underscore(self) -> None:
+        names = ["CAGE", "CAGE", "DNase"]
+        groups = parse_assay_groups(names)
+        assert groups == {"CAGE": [0, 1], "DNase": [2]}
+
+    def test_preserves_index_order(self) -> None:
+        names = [f"CHIP_track{i}__id{i}" for i in range(5)]
+        groups = parse_assay_groups(names)
+        assert groups == {"CHIP": [0, 1, 2, 3, 4]}
+
+    def test_empty_input(self) -> None:
+        assert parse_assay_groups([]) == {}
+
+    def test_group_re_basic(self) -> None:
+        names = ["B_cell", "NK_cell", "Core_B_cell_memory", "T_cell"]
+        groups = parse_assay_groups(names, group_re="(B_cell|NK_cell|T_cell)")
+        assert groups == {"B_cell": [0, 2], "NK_cell": [1], "T_cell": [3]}
+
+    def test_group_re_nonmatching_goes_to_other(self) -> None:
+        names = ["B_cell", "Unknown_type"]
+        groups = parse_assay_groups(names, group_re="(B_cell|NK_cell)")
+        assert groups == {"B_cell": [0], "Other": [1]}
+
+    def test_group_re_overrides_n_tokens(self) -> None:
+        # When group_re is set, n_tokens is ignored
+        names = ["CHIP_seq__ENC001", "DNase_seq__ENC002"]
+        groups = parse_assay_groups(names, n_tokens=99, group_re="(CHIP|DNase)")
+        assert groups == {"CHIP": [0], "DNase": [1]}
+
+    def test_group_re_named_groups(self) -> None:
+        names = ["CD8_T_cell", "Core_naive_B_cell", "Core_CD14_monocyte", "Unknown"]
+        groups = parse_assay_groups(
+            names,
+            group_re="(?P<T_NK>CD8|CD4|NK)|(?P<B_cell>B_cell|Plasma)|(?P<Myeloid>monocyte|cDC|pDC)",
+        )
+        assert groups == {"T_NK": [0], "B_cell": [1], "Myeloid": [2], "Other": [3]}
+
+    def test_name_to_label_resolves_opaque_names(self) -> None:
+        names = ["ENC001", "ENC002", "ENC003"]
+        label_map = {"ENC001": "DNASE:liver", "ENC002": "CAGE:brain", "ENC003": "DNASE:lung"}
+        groups = parse_assay_groups(names, group_re="^([A-Z]+):", name_to_label=label_map)
+        assert groups == {"DNASE": [0, 2], "CAGE": [1]}
+
+    def test_name_to_label_falls_back_to_raw_name(self) -> None:
+        names = ["ENC001", "DNASE:lung"]
+        groups = parse_assay_groups(names, group_re="^([A-Z]+):", name_to_label={"ENC001": "CAGE:brain"})
+        assert groups == {"CAGE": [0], "DNASE": [1]}
+
+
+class TestLoadTrackLabelMap:
+    @staticmethod
+    def _write_table(path: Path, rows: list[tuple[str, str]]) -> None:
+        lines = ["identifier\tdescription", *(f"{i}\t{d}" for i, d in rows)]
+        path.write_text("\n".join(lines) + "\n")
+
+    def test_merges_multiple_tables(self, tmp_path: Path) -> None:
+        a, b = tmp_path / "a.txt", tmp_path / "b.txt"
+        self._write_table(a, [("ENC001", "DNASE:liver")])
+        self._write_table(b, [("ENC002", "CAGE:brain")])
+        assert load_track_label_map([a, b]) == {"ENC001": "DNASE:liver", "ENC002": "CAGE:brain"}
+
+    def test_single_path_accepted(self, tmp_path: Path) -> None:
+        table = tmp_path / "a.txt"
+        self._write_table(table, [("ENC001", "DNASE:liver")])
+        assert load_track_label_map(table) == {"ENC001": "DNASE:liver"}
+
+    def test_conflicting_labels_raise(self, tmp_path: Path) -> None:
+        a, b = tmp_path / "a.txt", tmp_path / "b.txt"
+        self._write_table(a, [("ENC001", "DNASE:liver")])
+        self._write_table(b, [("ENC001", "CAGE:brain")])
+        with pytest.raises(ValueError, match="Conflicting labels"):
+            load_track_label_map([a, b])
+
+    def test_missing_column_raises(self, tmp_path: Path) -> None:
+        table = tmp_path / "a.txt"
+        table.write_text("identifier\tnotes\nENC001\tliver\n")
+        with pytest.raises(ValueError, match="missing column"):
+            load_track_label_map(table)
+
+    def test_missing_file_raises(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError, match="not found"):
+            load_track_label_map(tmp_path / "absent.txt")
+
+    def test_resolves_packaged_table(self) -> None:
+        """Relative paths fall back to the shipped regrex.data tables."""
+        label_map = load_track_label_map("enformer_targets/targets_human.txt")
+        assert len(label_map) == 5313
+        assert label_map["ENCFF833POA"].startswith("DNASE:")
 
 
 class TestPearsonCorrelationPerSamplePerCelltype:
