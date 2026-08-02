@@ -1,0 +1,19 @@
+# Example bigWig track manifest for a signal-oracle score source.
+#
+# Maps each cell-type/track name to a bigWig file of measured signal (e.g.
+# ATAC-seq coverage). The track names become the source's track vocabulary and are
+# what `target_to_track` maps onto in a validated-enhancer manifest — exactly
+# like a checkpoint model's track vocabulary.
+#
+# Load it with the `bigwig:` prefix, e.g. in an eval manifest:
+#   model: bigwig:conf/eval/example_bigwig_tracks.yaml
+
+tracks:
+  L2_3_IT: /data/atac/basal_ganglia/human/L2_3_IT.bw
+  L4_IT: /data/atac/basal_ganglia/human/L4_IT.bw
+  L5_ET: /data/atac/basal_ganglia/human/L5_ET.bw
+  L5_IT: /data/atac/basal_ganglia/human/L5_IT.bw
+  L6_CT: /data/atac/basal_ganglia/human/L6_CT.bw
+  Pvalb: /data/atac/basal_ganglia/human/Pvalb.bw
+  Sst: /data/atac/basal_ganglia/human/Sst.bw
+  Vip: /data/atac/basal_ganglia/human/Vip.bw

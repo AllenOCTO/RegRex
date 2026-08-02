@@ -21,13 +21,17 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
+from regrex.data.bigwig_signal import BIGWIG_SUMMARY_METHODS, BigWigSummary
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
+
+if TYPE_CHECKING:
+    from regrex.evaluation.score_source import ScoreSource
 
 logger = setup_logger(__name__)
 
@@ -306,6 +310,11 @@ class ValidatedEnhancerEntry:
             one of its mapped tracks is in ``model.target_names``; with this flag
             set, mapped tracks absent from a model are dropped (logged) instead of
             raising. Set once at the shared ``manifest`` level.
+        signal_summary: Interval summary (``"mean"`` or ``"max"``) applied when the
+            model is a bigWig-signal oracle
+            (:class:`~regrex.evaluation.score_source.BigWigScoreSource`); each
+            enhancer's score per track is that statistic over its coordinate
+            span. Ignored by checkpoint/pretrained models. Defaults to ``"mean"``.
     """
 
     entry_type: str
@@ -327,6 +336,7 @@ class ValidatedEnhancerEntry:
     class_column: str | None = None
     positive_class_prefixes: list[str] = field(default_factory=lambda: ["On_Target"])
     restrict_to_shared_targets: bool = False
+    signal_summary: BigWigSummary = "mean"
 
 
 def load_table(table_path: Path) -> pd.DataFrame:
@@ -389,17 +399,26 @@ def _normalize_track_value(label: str, value: object) -> list[str]:
 
 
 def validate_validated_enhancer_entry(
-    entry: ValidatedEnhancerEntry, model: BaseModel, table: pd.DataFrame | None = None
+    entry: ValidatedEnhancerEntry, model: ScoreSource | BaseModel, table: pd.DataFrame | None = None
 ) -> None:
     """Validate table/mapping consistency for a validated-enhancer entry.
 
-    Pass ``table`` to reuse an already-loaded enhancer table (the scoring path
-    loads it too); it is loaded from ``entry.enhancer_table`` when omitted.
+    ``model`` may be a :class:`~regrex.evaluation.score_source.ScoreSource` or a
+    plain :class:`~regrex.models.base.BaseModel` (wrapped automatically). Pass
+    ``table`` to reuse an already-loaded enhancer table (the scoring path loads
+    it too); it is loaded from ``entry.enhancer_table`` when omitted.
     """
+    from regrex.evaluation.score_source import as_score_source
+
+    source = as_score_source(model)
     table = load_table(entry.enhancer_table) if table is None else table
 
+    # bigWig-signal oracle sources are scored by genomic-coordinate lookup, so they
+    # always require coord_column regardless of sequence_column.
+    is_signal_model = not source.needs_sequence_input
+
     required_columns = [entry.enhancer_id_column, entry.target_column]
-    if entry.sequence_column is None:
+    if is_signal_model or entry.sequence_column is None:
         required_columns.append(entry.coord_column)
     else:
         required_columns.append(entry.sequence_column)
@@ -409,7 +428,10 @@ def validate_validated_enhancer_entry(
         logger.error(msg)
         raise ValueError(msg)
 
-    if entry.sequence_column is None:
+    # bigWig-signal oracle sources are scored by genomic-coordinate lookup, so they
+    # need neither a sequence column nor FASTA(s); they only require coord_column
+    # (validated above). Skip the sequence/FASTA requirement checks for them.
+    if entry.sequence_column is None and not is_signal_model:
         if not entry.fasta:
             msg = (
                 "validated_enhancer_eval entry must declare either 'sequence_column' "
@@ -455,7 +477,7 @@ def validate_validated_enhancer_entry(
         logger.error(msg)
         raise ValueError(msg)
 
-    known_tracks = set(resolve_track_names(model=model, species=entry.species))
+    known_tracks = set(source.track_names(entry.species))
     mapped_tracks = {track for tracks in entry.target_to_track.values() for track in tracks}
     unknown_tracks = sorted(mapped_tracks - known_tracks)
     if unknown_tracks:
@@ -565,6 +587,11 @@ def _build_validated_enhancer_entry(
         logger.error(msg)
         raise ValueError(msg)
     model = str(raw["model"])
+    signal_summary = str(raw.get("signal_summary", "mean"))
+    if signal_summary not in BIGWIG_SUMMARY_METHODS:
+        msg = f"'signal_summary' must be 'mean' or 'max'; got {signal_summary!r}"
+        logger.error(msg)
+        raise ValueError(msg)
     entry = ValidatedEnhancerEntry(
         entry_type=str(raw.get("entry_type", "validated_enhancer_eval")),
         model=model,
@@ -585,22 +612,24 @@ def _build_validated_enhancer_entry(
         class_column=str(raw["class_column"]) if raw.get("class_column") is not None else None,
         positive_class_prefixes=_normalize_positive_class_prefixes(raw),
         restrict_to_shared_targets=bool(raw.get("restrict_to_shared_targets", False)),
+        signal_summary=cast("BigWigSummary", signal_summary),
     )
     return entry
 
 
 def load_validated_enhancer_entry(
-    entry_cfg: Mapping[str, object] | DictConfig, model: BaseModel
+    entry_cfg: Mapping[str, object] | DictConfig, model: ScoreSource | BaseModel
 ) -> ValidatedEnhancerEntry:
     """Create and validate a :class:`ValidatedEnhancerEntry` from config.
 
     Convenience wrapper that builds the entry
     (:func:`_build_validated_enhancer_entry`) and validates it against a
-    loaded model (:func:`validate_validated_enhancer_entry`).
+    loaded model or score source (:func:`validate_validated_enhancer_entry`).
 
     Args:
         entry_cfg: Raw config mapping (Hydra ``DictConfig`` or plain dict).
-        model: Loaded model; used to validate ``target_to_track`` values.
+        model: Loaded model or score source; used to validate
+            ``target_to_track`` values.
 
     Returns:
         Validated :class:`ValidatedEnhancerEntry`.

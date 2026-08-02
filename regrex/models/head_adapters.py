@@ -249,6 +249,7 @@ class BorzoiAdapter(BaseAdapter):
         model: BaseModel,
         num_tracks: int,
         species: str | None = None,
+        head_factory: Callable[[int, int], nn.Module] | None = None,
         **kwargs,
     ):
         """
@@ -259,11 +260,24 @@ class BorzoiAdapter(BaseAdapter):
             num_tracks: Number of output tracks for new head
             species: Species head to replace. If None, automatically selects:
                      - "human" if available, otherwise first available species
+            head_factory: Optional ``(in_features, num_tracks) -> nn.Module`` callable
+                          that builds the replacement head. Borzoi's head operates in
+                          conv format ``(B, C, L)``, so a custom head must be channel-wise
+                          (Conv1d-like), not a ``Linear`` over flattened features. When
+                          ``None`` (default), the pretrained ``Conv1d(in_channels,
+                          num_tracks, kernel_size=1)`` head is mirrored.
             **kwargs: Additional kwargs (ignored, for compatibility with other adapters)
+
+        Raises:
+            TypeError: If ``head_factory`` does not return an ``nn.Module``.
+            ValueError: If the model lacks Borzoi head structure, the requested
+                ``species`` is unavailable, or a ``head_factory`` head's output width
+                does not match ``num_tracks``.
         """
         super().__init__(model, num_tracks)
 
-        # Warn about unused kwargs (e.g., post_transformer_embed from Enformer configs)
+        # Warn about unused kwargs (e.g., post_transformer_embed from Enformer configs).
+        # head_factory is now an explicit parameter, so it is never silently swallowed here.
         if kwargs:
             logger.debug(f"Ignoring unused kwargs for BorzoiAdapter: {list(kwargs.keys())}")
 
@@ -298,15 +312,17 @@ class BorzoiAdapter(BaseAdapter):
 
         self.species = species
 
-        # Replace the head with a new randomly initialized one
-        # Borzoi heads are Conv1d(1920, num_tracks, 1)
+        # Replace the head with a new randomly initialized one.
+        # Borzoi heads are Conv1d(1920, num_tracks, 1); a custom head_factory head must
+        # likewise be channel-wise (operates on conv-format (B, C, L)).
         old_head = cast(nn.Conv1d, borzoi_heads[species])
         in_channels: int = old_head.in_channels  # Should be 1920
 
-        new_head = nn.Conv1d(
-            in_channels=in_channels,
-            out_channels=num_tracks,
-            kernel_size=1,
+        new_head = build_replacement_head(
+            in_channels,
+            num_tracks,
+            default_factory=lambda: nn.Conv1d(in_channels=in_channels, out_channels=num_tracks, kernel_size=1),
+            head_factory=head_factory,
         )
 
         # Replace the head in the ModuleDict
@@ -316,7 +332,8 @@ class BorzoiAdapter(BaseAdapter):
         self.adapted_model = model
 
         logger.info(
-            f"Created BorzoiAdapter for species '{species}' with {num_tracks} output tracks (in_channels={in_channels})"
+            f"Created BorzoiAdapter for species '{species}' with {num_tracks} output tracks "
+            f"(in_channels={in_channels}, head={type(new_head).__name__})"
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -739,6 +756,53 @@ def _infer_head_out_width(module: nn.Module) -> int | None:
     return None
 
 
+def build_replacement_head(
+    in_features: int,
+    num_tracks: int,
+    default_factory: Callable[[], nn.Module],
+    head_factory: Callable[[int, int], nn.Module] | None = None,
+) -> nn.Module:
+    """Build a replacement prediction head, honoring an optional custom factory.
+
+    Shared by the adapters so the ``head_factory`` contract (build, type-check, and
+    output-width validation) lives in one place rather than being reimplemented per
+    adapter.
+
+    When ``head_factory`` is given it is called as ``head_factory(in_features,
+    num_tracks)`` and validated. When ``None``, ``default_factory`` builds the head
+    (each adapter's mirror-the-old-head behavior).
+
+    Args:
+        in_features: Input width passed to ``head_factory`` — channels for a Conv1d
+            head, in-features for a Linear head.
+        num_tracks: Required output width ``C`` of the new head.
+        default_factory: Zero-arg callable building the default head when no
+            ``head_factory`` is supplied.
+        head_factory: Optional ``(in_features, num_tracks) -> nn.Module`` builder.
+
+    Returns:
+        The replacement head module.
+
+    Raises:
+        TypeError: If ``head_factory`` does not return an ``nn.Module``.
+        ValueError: If the ``head_factory`` head's terminal Linear/Conv1d output width
+            is determinable and does not equal ``num_tracks``.
+    """
+    if head_factory is None:
+        return default_factory()
+    new_head = head_factory(in_features, num_tracks)
+    if not isinstance(new_head, nn.Module):
+        msg = f"head_factory must return an nn.Module, got {type(new_head).__name__}."
+        logger.error(msg)
+        raise TypeError(msg)
+    out_width = _infer_head_out_width(new_head)
+    if out_width is not None and out_width != num_tracks:
+        msg = f"head_factory produced a head with output width {out_width}, expected num_tracks={num_tracks}."
+        logger.error(msg)
+        raise ValueError(msg)
+    return new_head
+
+
 class GenericHeadAdapter(BaseAdapter):
     """
     Generic adapter that replaces the final prediction head.
@@ -818,30 +882,21 @@ class GenericHeadAdapter(BaseAdapter):
         else:
             raise ValueError(f"Unsupported head type: {type(old_head)}. Use a model-specific adapter instead.")
 
-        new_head: nn.Module
-        if head_factory is not None:
-            new_head = head_factory(in_features, num_tracks)
-            if not isinstance(new_head, nn.Module):
-                msg = f"head_factory must return an nn.Module, got {type(new_head).__name__}."
-                logger.error(msg)
-                raise TypeError(msg)
-            out_width = _infer_head_out_width(new_head)
-            if out_width is not None and out_width != num_tracks:
-                msg = f"head_factory produced a head with output width {out_width}, expected num_tracks={num_tracks}."
-                logger.error(msg)
-                raise ValueError(msg)
-        elif isinstance(old_head, nn.Conv1d):
-            new_head = nn.Conv1d(
-                in_features,
-                num_tracks,
-                kernel_size=old_head.kernel_size[0],
-                stride=old_head.stride[0],
-                padding=old_head.padding if isinstance(old_head.padding, str) else old_head.padding[0],
-            )
-        else:
+        def _default_head() -> nn.Module:
+            # Mirror the old head's type; model-specific adapters (or head_factory) can
+            # do better for complex heads.
+            if isinstance(old_head, nn.Conv1d):
+                return nn.Conv1d(
+                    in_features,
+                    num_tracks,
+                    kernel_size=old_head.kernel_size[0],
+                    stride=old_head.stride[0],
+                    padding=old_head.padding if isinstance(old_head.padding, str) else old_head.padding[0],
+                )
             # Linear old head, or Sequential fallback: a plain Linear replacement.
-            # Model-specific adapters (or head_factory) can do better for complex heads.
-            new_head = nn.Linear(in_features, num_tracks)
+            return nn.Linear(in_features, num_tracks)
+
+        new_head = build_replacement_head(in_features, num_tracks, _default_head, head_factory)
 
         # Replace the head
         setattr(model, head_attr_name, new_head)

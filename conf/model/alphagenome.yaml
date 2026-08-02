@@ -19,6 +19,9 @@ organism_index: 0
 primary_modality: atac
 # Resolution in bp returned from forward(): 1 | 128
 primary_resolution: 128
+# Raw BigWig targets and user-facing inference use experimental signal units.
+# Use model only with a loss that scales targets into AlphaGenome model space.
+prediction_space: experimental
 # Number of organisms the model supports
 num_organisms: 2
 

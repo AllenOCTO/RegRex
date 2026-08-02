@@ -316,7 +316,9 @@ class BaseLightningModule(L.LightningModule):
                 metric.reset()  # type: ignore[operator]
                 log_key = getattr(metric, "log_key", type(metric).__name__.lower())
                 if getattr(metric, "is_per_target", False):
-                    # value is (C,) — log per-target and mean
+                    # value is (C,); torchmetrics squeezes a size-1 result to 0-dim, so
+                    # restore the target axis before indexing (single-track models).
+                    value = torch.atleast_1d(value)
                     if isinstance(names, list):
                         for i, name in enumerate(names):
                             self.log(
@@ -393,6 +395,7 @@ class BaseLightningModule(L.LightningModule):
                     metric.reset()  # type: ignore[operator]
                     log_key = getattr(metric, "log_key", type(metric).__name__.lower())
                     if getattr(metric, "is_per_target", False):
+                        value = torch.atleast_1d(value)  # size-1 result is squeezed to 0-dim by torchmetrics
                         if isinstance(names, list):
                             for i, name in enumerate(names):
                                 self.log(
@@ -465,6 +468,7 @@ class BaseLightningModule(L.LightningModule):
             base = f"{prefix}__{log_key}__{sp}" if sp else f"{prefix}__{log_key}"
 
             if getattr(metric, "is_per_target", False):
+                result = torch.atleast_1d(result)  # size-1 result is squeezed to 0-dim by torchmetrics
                 if isinstance(names, list):
                     for i, name in enumerate(names):
                         self.log(
