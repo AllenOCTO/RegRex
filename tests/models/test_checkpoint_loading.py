@@ -280,14 +280,15 @@ class TestLoadModelFromPretrainedLocalCheckpoint:
         assert result is fake_model
 
     @patch("regrex.models.model_zoo.load_model")
-    def test_explicit_architecture_is_backward_compatible(self, mock_load_model):
-        """Existing configs may still pass architecture while auto-detection owns dispatch."""
+    def test_huggingface_preset_fields_are_backward_compatible(self, mock_load_model):
+        """Local overrides may retain HuggingFace fields from a shared Hydra preset."""
         from regrex.models.checkpoint_utils import load_model_from_pretrained
 
         load_model_from_pretrained(
             "/models/model.ckpt",
             source="local_checkpoint",
             architecture="dilated_cnn",
+            filename="model.ckpt",
         )
 
         mock_load_model.assert_called_once_with("/models/model.ckpt", device=None, mode="train")

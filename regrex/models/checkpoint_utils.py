@@ -142,7 +142,10 @@ def load_model_from_pretrained(
     elif source == "local_checkpoint":
         from regrex.models.model_zoo import load_model
 
+        # Shared Hydra presets may retain HuggingFace-only fields when callers
+        # override only source and model_name for a local checkpoint.
         model_kwargs.pop("architecture", None)
+        model_kwargs.pop("filename", None)
         map_location = model_kwargs.pop("map_location", None)
         if model_kwargs:
             msg = f"Unsupported local_checkpoint options: {sorted(model_kwargs)}"
