@@ -35,6 +35,9 @@ def load_model_from_pretrained(
       Requires ``filename`` and ``architecture`` kwargs (e.g. ``"dilated_cnn"``).
       The checkpoint is downloaded via :func:`huggingface_hub.hf_hub_download` and
       loaded with the architecture-specific loader.
+    - ``"local_checkpoint"`` — Lightning ``.ckpt`` on the local filesystem. ``model_name``
+      is the path to the ``.ckpt`` file; requires an ``architecture`` kwarg
+      (e.g. ``"dilated_cnn"``). Loaded with the architecture-specific loader.
     - ``"alphagenome"`` — AlphaGenome weights hosted on HuggingFace Hub or local file.
 
     Args:
@@ -134,6 +137,37 @@ def load_model_from_pretrained(
 
         logger.info(f"Successfully loaded {type(model).__name__} from HuggingFace checkpoint")
         return model
+    elif source == "local_checkpoint":
+        architecture = model_kwargs.pop("architecture", None)
+        map_location = model_kwargs.pop("map_location", None)
+
+        if architecture is None:
+            raise ValueError(
+                "source='local_checkpoint' requires an 'architecture' kwarg (e.g. architecture='dilated_cnn')."
+            )
+
+        logger.info(f"Loading {architecture} from local Lightning checkpoint: {model_name}")
+
+        if architecture == "dilated_cnn":
+            from regrex.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
+
+            model = load_dilated_cnn_from_lightning_checkpoint(model_name, map_location=map_location)
+        elif architecture == "enformer":
+            from regrex.models.enformer import load_enformer_from_lightning_checkpoint
+
+            model = load_enformer_from_lightning_checkpoint(model_name, map_location=map_location)
+        elif architecture == "borzoi":
+            from regrex.models.borzoi import load_borzoi_from_lightning_checkpoint
+
+            model = load_borzoi_from_lightning_checkpoint(model_name, map_location=map_location)
+        else:
+            raise ValueError(
+                f"Unsupported architecture '{architecture}' for source='local_checkpoint'. "
+                f"Supported architectures: ['dilated_cnn', 'enformer', 'borzoi']."
+            )
+
+        logger.info(f"Successfully loaded {type(model).__name__} from local checkpoint")
+        return model
     elif source == "alphagenome":
         from pathlib import Path as _Path
 
@@ -152,5 +186,6 @@ def load_model_from_pretrained(
         return model
     else:
         raise ValueError(
-            f"Unknown source '{source}'. Supported sources: ['huggingface', 'huggingface_checkpoint', 'alphagenome']"
+            f"Unknown source '{source}'. Supported sources: "
+            "['huggingface', 'huggingface_checkpoint', 'local_checkpoint', 'alphagenome']"
         )
