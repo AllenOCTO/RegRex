@@ -52,8 +52,7 @@ matmul_precision:
 mode: ${data.mode}
 name: ???
 
-# Fine-tuning configuration for DilatedCNN (three-step: load pretrained ->
-# adapter -> freeze). Mirrors config_finetune_dilated_cnn.yaml.
+# Fine-tuning configuration for DilatedCNN (load pretrained -> freeze).
 finetuning:
   # 1. Pretrained DilatedCNN (Lightning .ckpt from HuggingFace Hub).
   pretrained_model:
@@ -63,9 +62,9 @@ finetuning:
     filename: model.ckpt
     architecture: dilated_cnn
 
-  # 2. DilatedCNNAdapter replaces output_linear; num_tracks inferred from data.
-  adapter:
-    model_type: dilated_cnn
+  # 2. Keep the pretrained architecture and every loaded weight unchanged. An
+  # adapter is only needed when the output tracks or prediction head change.
+  adapter: null
 
   # 3. Freeze nothing — fine-tune the entire model end to end. An empty
   #    freeze_groups leaves all parameters trainable.

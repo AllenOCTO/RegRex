@@ -115,7 +115,7 @@ class BaseLightningModule(L.LightningModule):
         self.mode = mode
         self.species = species if isinstance(species, (list, ListConfig)) else [species]
 
-        # Finetuning mode: load pretrained model, apply adapter, apply freezing
+        # Finetuning mode: load pretrained model, optionally adapt it, apply freezing
         if finetuning_config is not None:
             self.model: BaseModel = self._build_finetuning_model(finetuning_config, target_names)
         else:
@@ -164,17 +164,17 @@ class BaseLightningModule(L.LightningModule):
         """
         Build model for finetuning mode.
 
-        Loads pretrained model, applies adapter, and applies freezing.
+        Loads a pretrained model, optionally applies an adapter, and applies freezing.
 
         Args:
             finetuning_config: Dict with keys:
                 - pretrained_model: config for loading pretrained model
-                - adapter: config for adapter (model_type, num_tracks, etc.)
+                - adapter: optional config for changing the prediction interface
                 - freezing: config for freezing (freeze_groups or unfreeze_groups)
             target_names: Target names for the new head
 
         Returns:
-            Model ready for finetuning (with adapter and freezing applied)
+            Model ready for finetuning
         """
         from regrex.models.head_adapters import get_adapter_for_model
         from regrex.training.freezing import apply_freezing_config
@@ -196,12 +196,7 @@ class BaseLightningModule(L.LightningModule):
 
         logger.info(f"Loaded pretrained model: {type(pretrained_model).__name__}")
 
-        # 2. Apply adapter
-        adapter_config = finetuning_config.get("adapter", {})
-        if not adapter_config:
-            raise ValueError("finetuning_config must contain 'adapter' section")
-
-        # Determine number of tracks
+        # 2. Validate the single-species output contract
         if isinstance(target_names, dict):
             raise NotImplementedError(
                 "Finetuning with mode='multi-species' is not yet supported. "
@@ -211,29 +206,39 @@ class BaseLightningModule(L.LightningModule):
             )
         num_tracks = len(target_names)
 
-        model_type = adapter_config.get("model_type", "generic")
-        adapter_kwargs = {k: v for k, v in adapter_config.items() if k != "model_type"}
+        # 3. Adapt only when the prediction interface needs to change. With no
+        # adapter, preserve the loaded module and every pretrained parameter exactly.
+        adapter_config = finetuning_config.get("adapter")
+        if adapter_config:
+            model_type = adapter_config.get("model_type", "generic")
+            adapter_kwargs = {k: v for k, v in adapter_config.items() if k != "model_type"}
+            finetuning_model = get_adapter_for_model(
+                model=pretrained_model,
+                model_type=model_type,
+                num_tracks=num_tracks,
+                **adapter_kwargs,
+            )
+            finetuning_model.target_names = target_names
+            logger.info(f"Applied {model_type} adapter with {num_tracks} output tracks")
+        else:
+            pretrained_target_names = pretrained_model.target_names
+            if isinstance(pretrained_target_names, dict) or list(pretrained_target_names) != list(target_names):
+                raise ValueError(
+                    "Finetuning without an adapter requires the pretrained model and dataset "
+                    "to have identical target names in the same order. Configure an adapter "
+                    "when the prediction interface changes."
+                )
+            finetuning_model = pretrained_model
+            logger.info(f"Using pretrained model unchanged with {num_tracks} output tracks")
 
-        adapted_model = get_adapter_for_model(
-            model=pretrained_model,
-            model_type=model_type,
-            num_tracks=num_tracks,
-            **adapter_kwargs,
-        )
-
-        # Set target_names on the adapted model for logging
-        adapted_model.target_names = target_names
-
-        logger.info(f"Applied {model_type} adapter with {num_tracks} output tracks")
-
-        # 3. Apply freezing
+        # 4. Apply freezing
         freezing_config = finetuning_config.get("freezing")
         if freezing_config:
-            apply_freezing_config(adapted_model, freezing_config)
+            apply_freezing_config(finetuning_model, freezing_config)
         else:
             logger.warning("No freezing config provided - all parameters will be trainable")
 
-        return cast(BaseModel, adapted_model)
+        return cast(BaseModel, finetuning_model)
 
     # ------------------------------------------------------------------
     # Forward

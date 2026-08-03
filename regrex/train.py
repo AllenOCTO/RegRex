@@ -8,8 +8,8 @@ a ``finetuning`` section in the config:
 * **Training from scratch** (default): uses ``conf/config_train.yaml``. Models are
   instantiated via a factory function referenced by ``_target_`` in the model config.
 * **Finetuning**: pass ``--config-name config_finetune`` (or any config with a
-  ``finetuning`` section). The pretrained model is loaded, an adapter head is applied,
-  and parameter groups are selectively frozen according to the config.
+    ``finetuning`` section). The pretrained model is loaded, optionally adapted when its
+    prediction interface changes, and selectively frozen according to the config.
 
 To add a new model for training from scratch:
 
@@ -84,8 +84,10 @@ def main(cfg: DictConfig):
                 logger.info(f"  Pretrained model: {pretrained_cfg.model_name}")
             elif "checkpoint_path" in pretrained_cfg:
                 logger.info(f"  Checkpoint: {pretrained_cfg.checkpoint_path}")
-        if "adapter" in cfg.finetuning:
+        if cfg.finetuning.get("adapter"):
             logger.info(f"  Adapter type: {cfg.finetuning.adapter.get('model_type', 'generic')}")
+        else:
+            logger.info("  Adapter: none (pretrained model is used unchanged)")
         if "freezing" in cfg.finetuning:
             if "freeze_groups" in cfg.finetuning.freezing:
                 logger.info(f"  Freeze groups: {cfg.finetuning.freezing.freeze_groups}")
