@@ -528,7 +528,7 @@ class AlphaGenomeAdapter(BaseAdapter):
         )
 
     @staticmethod
-    def _resolve_pooling(pooling: PoolingStrategy | dict | None) -> PoolingStrategy:
+    def _resolve_pooling(pooling: PoolingStrategy | Mapping[str, Any] | None) -> PoolingStrategy:
         """Resolve the ``pooling`` argument to a :class:`PoolingStrategy`.
 
         ``None`` -> :class:`MeanPool`; a strategy object -> itself; a Hydra config mapping
@@ -554,7 +554,7 @@ class AlphaGenomeAdapter(BaseAdapter):
     def _init_scalar_head(
         self,
         num_tracks: int,
-        pooling: PoolingStrategy | dict | None,
+        pooling: PoolingStrategy | Mapping[str, Any] | None,
         hidden_sizes: list[int] | None,
         dropout: float,
         activation: str,
