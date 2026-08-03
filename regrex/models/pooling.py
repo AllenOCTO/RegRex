@@ -6,6 +6,7 @@ cycle; it depends only on :mod:`torch` and the project logger.
 """
 
 import torch
+from torch import nn
 
 from regrex.utils.logger import setup_logger
 
@@ -53,3 +54,153 @@ def masked_mean(x: torch.Tensor, mask: torch.Tensor, dim: int, keepdim: bool = F
     numerator = (x * mask).sum(dim=dim, keepdim=keepdim)
     denominator = mask.sum(dim=dim, keepdim=keepdim).clamp(min=1)
     return numerator / denominator
+
+
+def _apply_bin_mask(x: torch.Tensor, bin_mask: torch.Tensor | None) -> torch.Tensor:
+    """Zero out fill bins so they contribute nothing to a subsequent reshape/pool.
+
+    ``x`` is ``(B, input_bins, in_channels)``; ``bin_mask`` is ``(B, input_bins)`` bool
+    (``True`` = content). ``None`` leaves ``x`` unchanged.
+    """
+    if bin_mask is None:
+        return x
+    return x * bin_mask.unsqueeze(-1).to(device=x.device, dtype=x.dtype)
+
+
+class PoolingStrategy(nn.Module):
+    """Collapse a per-bin representation ``(B, input_bins, in_channels)`` to a fixed
+    ``(B, feature_dim)`` vector for :class:`~regrex.models.readout_head.ScalarReadoutHead`.
+
+    Subclasses implement :meth:`feature_dim` — so the readout head can size its MLP before
+    any forward — and :meth:`forward`. ``forward`` receives channels-last ``x`` and an
+    optional ``bin_mask`` ``(B, input_bins)`` bool (``True`` = real content; ``None`` = all
+    content). All strategies are fully differentiable (no host-synchronising ops), so they
+    are safe in ``forward`` / ``forward_onehot`` and training paths.
+    """
+
+    def feature_dim(self, in_channels: int) -> int:
+        """Return the pooled feature width for a given input channel count."""
+        raise NotImplementedError
+
+    def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
+        raise NotImplementedError
+
+
+class MeanPool(PoolingStrategy):
+    """Masked global mean over the bin axis -> ``(B, in_channels)``.
+
+    Bin-count-agnostic: works for any ``input_bins`` and is the safe choice when the bin
+    count varies between samples.
+    """
+
+    def feature_dim(self, in_channels: int) -> int:
+        return in_channels
+
+    def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
+        if bin_mask is None:
+            return x.mean(dim=1)  # unmasked: every position counts
+        return masked_mean(x, bin_mask.unsqueeze(-1), dim=1)
+
+
+class FlattenPool(PoolingStrategy):
+    """Center-crop or pad the bin axis to ``n_bins`` and flatten -> ``(B, n_bins * in_channels)``.
+
+    Position-preserving. Assumes a fixed ``input_bins`` across train and inference: the
+    crop offset is ``(input_bins - n_bins) // 2``, so a varying bin count misaligns the
+    MLP's position-specific weights. Masked bins are zeroed before the reshape. When
+    ``input_bins > n_bins`` the crop drops edge bins and logs a one-time warning (usually a
+    sign of an ``n_bins`` misconfiguration); when ``input_bins < n_bins`` it center-pads.
+    """
+
+    def __init__(self, n_bins: int) -> None:
+        super().__init__()
+        if n_bins < 1:
+            msg = f"FlattenPool requires n_bins >= 1, got {n_bins}."
+            logger.error(msg)
+            raise ValueError(msg)
+        self.n_bins = n_bins
+        self._crop_warned = False  # crop warning fires once per instance
+
+    def feature_dim(self, in_channels: int) -> int:
+        return in_channels * self.n_bins
+
+    def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
+        batch, length, channels = x.shape
+        x = _apply_bin_mask(x, bin_mask)
+        if length > self.n_bins:
+            if not self._crop_warned:
+                logger.warning(
+                    "FlattenPool center-crops input_bins=%d to n_bins=%d, discarding %d edge bin(s); "
+                    "off-center content is lost. This usually signals an n_bins misconfiguration.",
+                    length,
+                    self.n_bins,
+                    length - self.n_bins,
+                )
+                self._crop_warned = True
+            start = (length - self.n_bins) // 2
+            x = x[:, start : start + self.n_bins, :]
+        elif length < self.n_bins:
+            left = (self.n_bins - length) // 2
+            right = self.n_bins - length - left
+            x = nn.functional.pad(x, (0, 0, left, right))  # pad the bin axis (dim=1)
+        return x.reshape(batch, self.n_bins * channels)
+
+
+class CenterCropPool(PoolingStrategy):
+    """Strict center-crop the bin axis to ``n_bins`` and flatten -> ``(B, n_bins * in_channels)``.
+
+    Unlike :class:`FlattenPool` it never pads: ``input_bins`` must be ``>= n_bins`` (raises
+    otherwise). Use when you want to keep exactly the central ``n_bins`` and treat a short
+    input as a configuration error rather than silently padding.
+    """
+
+    def __init__(self, n_bins: int) -> None:
+        super().__init__()
+        if n_bins < 1:
+            msg = f"CenterCropPool requires n_bins >= 1, got {n_bins}."
+            logger.error(msg)
+            raise ValueError(msg)
+        self.n_bins = n_bins
+
+    def feature_dim(self, in_channels: int) -> int:
+        return in_channels * self.n_bins
+
+    def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
+        batch, length, channels = x.shape
+        if length < self.n_bins:
+            msg = f"CenterCropPool requires input_bins ({length}) >= n_bins ({self.n_bins})."
+            logger.error(msg)
+            raise ValueError(msg)
+        x = _apply_bin_mask(x, bin_mask)
+        start = (length - self.n_bins) // 2
+        x = x[:, start : start + self.n_bins, :]
+        return x.reshape(batch, self.n_bins * channels)
+
+
+class AdaptiveAvgPool(PoolingStrategy):
+    """Adaptive-average-pool the bin axis to a fixed ``output_bins`` and flatten ->
+    ``(B, output_bins * in_channels)``.
+
+    Resamples any ``input_bins`` to ``output_bins`` (no crop/pad edge loss), so it tolerates
+    a varying bin count while still keeping some positional resolution. Masked bins are
+    zeroed before pooling; the average is not renormalised by the mask (fill contributes 0),
+    which is exact when there is no fill (the MPRA case) and an approximation otherwise.
+    """
+
+    def __init__(self, output_bins: int) -> None:
+        super().__init__()
+        if output_bins < 1:
+            msg = f"AdaptiveAvgPool requires output_bins >= 1, got {output_bins}."
+            logger.error(msg)
+            raise ValueError(msg)
+        self.output_bins = output_bins
+
+    def feature_dim(self, in_channels: int) -> int:
+        return in_channels * self.output_bins
+
+    def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
+        batch, _length, channels = x.shape
+        x = _apply_bin_mask(x, bin_mask)
+        # (B, T, C) -> (B, C, T) -> adaptive pool -> (B, C, output_bins) -> (B, output_bins, C)
+        pooled = nn.functional.adaptive_avg_pool1d(x.transpose(1, 2), self.output_bins).transpose(1, 2)
+        return pooled.reshape(batch, self.output_bins * channels)

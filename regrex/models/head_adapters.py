@@ -14,13 +14,14 @@ All adapters:
 """
 
 from abc import abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 import torch
 import torch.nn as nn
 
 from regrex.models.base import BaseModel
+from regrex.models.pooling import MeanPool, PoolingStrategy
 from regrex.models.readout_head import ScalarReadoutHead
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_onehot
@@ -437,8 +438,7 @@ class AlphaGenomeAdapter(BaseAdapter):
         readout: str = "tracks",
         modality: str = "atac",
         primary_resolution: int = 128,
-        pooling: str = "mean",
-        n_bins: int | None = None,
+        pooling: PoolingStrategy | dict | None = None,
         hidden_sizes: list[int] | None = None,
         dropout: float = 0.0,
         activation: str = "relu",
@@ -458,9 +458,9 @@ class AlphaGenomeAdapter(BaseAdapter):
                 (``"atac"`` | ``"dnase"`` | ``"rna_seq"`` | ``"procap"`` |
                 ``"cage"`` | ``"chip_tf"`` | ``"chip_histone"``).
             primary_resolution: (tracks) Output resolution in bp (1 or 128).
-            pooling: (scalar) ``"mean"`` (bin-count-agnostic; default) or ``"flatten"``
-                (needs ``n_bins`` and a fixed bin count — see ``ScalarReadoutHead``).
-            n_bins: (scalar) Fixed bin count for ``"flatten"``; ignored for ``"mean"``.
+            pooling: (scalar) A :class:`~regrex.models.pooling.PoolingStrategy` collapsing
+                the encoder bin axis (e.g. ``MeanPool()``, ``FlattenPool(n_bins=2)``,
+                ``AdaptiveAvgPool(4)``, ``CenterCropPool(2)``). Defaults to ``MeanPool()``.
             hidden_sizes: (scalar) MLP head hidden widths; empty/``None`` = single linear.
             dropout: (scalar) Dropout after each hidden layer.
             activation: (scalar) Hidden-layer activation, ``"relu"`` or ``"gelu"``.
@@ -488,7 +488,7 @@ class AlphaGenomeAdapter(BaseAdapter):
         if readout == "tracks":
             self._init_tracks_head(model, num_tracks, modality, primary_resolution)
         else:
-            self._init_scalar_head(num_tracks, pooling, n_bins, hidden_sizes, dropout, activation, in_channels)
+            self._init_scalar_head(num_tracks, pooling, hidden_sizes, dropout, activation, in_channels)
 
     def _init_tracks_head(self, model: BaseModel, num_tracks: int, modality: str, primary_resolution: int) -> None:
         """Binned readout: replace the modality's ``GenomeTracksHead`` and run the full backbone."""
@@ -527,11 +527,34 @@ class AlphaGenomeAdapter(BaseAdapter):
             f"resolution={primary_resolution}bp, num_tracks={num_tracks}"
         )
 
+    @staticmethod
+    def _resolve_pooling(pooling: PoolingStrategy | dict | None) -> PoolingStrategy:
+        """Resolve the ``pooling`` argument to a :class:`PoolingStrategy`.
+
+        ``None`` -> :class:`MeanPool`; a strategy object -> itself; a Hydra config mapping
+        (``{_target_: ..., ...}``, as it arrives from a finetuning config) -> instantiated.
+        """
+        if pooling is None:
+            return MeanPool()
+        if isinstance(pooling, PoolingStrategy):
+            return pooling
+        if not isinstance(pooling, Mapping):
+            msg = f"pooling must be a PoolingStrategy or a config mapping, got {type(pooling).__name__}."
+            logger.error(msg)
+            raise ValueError(msg)
+        import hydra
+
+        resolved = hydra.utils.instantiate(pooling)
+        if not isinstance(resolved, PoolingStrategy):
+            msg = f"pooling config must instantiate a PoolingStrategy, got {type(resolved).__name__}."
+            logger.error(msg)
+            raise ValueError(msg)
+        return resolved
+
     def _init_scalar_head(
         self,
         num_tracks: int,
-        pooling: str,
-        n_bins: int | None,
+        pooling: PoolingStrategy | dict | None,
         hidden_sizes: list[int] | None,
         dropout: float,
         activation: str,
@@ -542,20 +565,18 @@ class AlphaGenomeAdapter(BaseAdapter):
         The encoder is read from ``self.base_model.model`` at forward time rather than
         stored here, so it is not registered as a duplicate submodule of the adapter.
         """
-        # ScalarReadoutHead validates pooling / n_bins / activation and the channel dim.
+        resolved_pooling = self._resolve_pooling(pooling)
+        # ScalarReadoutHead validates the pooling object, activation, and the channel dim.
         self.readout = ScalarReadoutHead(
             in_channels=in_channels,
             num_tracks=num_tracks,
-            pooling=pooling,
-            n_bins=n_bins,
+            pooling=resolved_pooling,
             hidden_sizes=hidden_sizes,
             dropout=dropout,
             activation=activation,
         )
         logger.info(
-            f"Created AlphaGenomeAdapter (scalar): pooling='{pooling}'"
-            + (f", n_bins={n_bins}" if pooling == "flatten" else "")
-            + f", num_tracks={num_tracks}"
+            f"Created AlphaGenomeAdapter (scalar): pooling={type(resolved_pooling).__name__}, num_tracks={num_tracks}"
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:

@@ -10,10 +10,16 @@ _target_: regrex.models.readout_head.ScalarReadoutHead
 in_channels: 1536   # backbone per-bin channel dim (e.g. AlphaGenome encoder = 1536)
 num_tracks: 2       # C — number of output tracks (e.g. cell types)
 
-# "mean": masked mean over the bin axis (any input_bins, no hardcoded bin count).
-# "flatten": position-preserving; requires n_bins (crop/pad target).
-pooling: mean
-n_bins: null        # only used by pooling: flatten (e.g. 2 for lentiMPRA 230 bp)
+# Pooling is a PoolingStrategy object (Hydra-instantiated). Swap it to pick the behaviour:
+#   MeanPool         — masked mean over bins (any input_bins, no bin count)
+#   FlattenPool      — center-crop/pad to n_bins + flatten (position-preserving; needs n_bins)
+#   CenterCropPool   — strict center-crop to n_bins + flatten (errors if input_bins < n_bins)
+#   AdaptiveAvgPool  — adaptive-avg-pool to output_bins + flatten (resamples any input_bins)
+pooling:
+  _target_: regrex.models.pooling.MeanPool
+  # e.g. flatten to 2 bins instead:
+  #   _target_: regrex.models.pooling.FlattenPool
+  #   n_bins: 2
 
 # MLP head: [Linear -> Dropout -> act]* -> Linear(num_tracks).
 # Empty hidden_sizes => single linear layer.
