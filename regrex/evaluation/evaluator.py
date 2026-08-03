@@ -234,6 +234,8 @@ def _run_stage1_evaluation(
             splits=entry.splits,
             device=device,
             cache_dir=cache_dir,
+            model_reference=entry.model,
+            data_config=cast(dict[str, object], OmegaConf.to_container(data_cfg, resolve=True)),
             species_list=entry.eval_species,
             use_cache=use_cache,
         )
