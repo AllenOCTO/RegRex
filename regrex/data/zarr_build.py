@@ -1,3 +1,4 @@
+import math
 import multiprocessing as mp
 import time
 from pathlib import Path
@@ -188,64 +189,105 @@ def read_bigwig_for_windows(
     T: int,
     L: int,
     agg_name: Literal["mean", "sum"],
-) -> np.ndarray:
-    """
-    Read a single bigwig file for a batch of windows.
-    Designed to be called in parallel via multiprocessing.
+) -> tuple[np.ndarray, np.ndarray]:
+    """Read a single bigwig file for a batch of windows, binning in conceptual coordinates.
+
+    Each window has a conceptual genomic interval of length ``L`` divided into ``T``
+    equal bins of ``bin_size = L // T`` bp each.  When padding is present (``left_pads``
+    or ``right_pads`` > 0) the real genomic span is shorter than ``L``: bins that fall
+    partly or fully outside the real span are marked invalid (``target_mask=False``) and
+    their signal is set to zero.  Bins fully inside the real span are queried at their correct
+    ``bin_size``-wide genomic coordinates — not compressed into a shorter span.
+
+    A technical bigwig query exception raises ``RuntimeError`` rather than silently
+    producing a zero row, so corrupt-data failures are detectable.  Successfully
+    queried uncovered regions remain zero as intended.
 
     Args:
         bw_path: Path to the bigwig file.
-        chroms: List of chromosome names.
-        starts: List of start positions.
-        ends: List of end positions.
-        left_pads: List of left padding values.
-        right_pads: List of right padding values.
-        T: Number of bins.
-        L: Length of the window.
-        agg_name: Aggregation method ("mean" or "sum").
+        chroms: Chromosome name per window.
+        starts: Real genomic start (0-based) per window (after chromosome clamping).
+        ends: Real genomic end (exclusive) per window.
+        left_pads: Bp of synthetic left padding per window (``starts[k] - conceptual_start``).
+        right_pads: Bp of synthetic right padding per window (``conceptual_end - ends[k]``).
+        T: Number of target bins.
+        L: Conceptual target-window length in bp; must equal ``T * bin_size``.
+        agg_name: Aggregation method (``"mean"`` or ``"sum"``).
 
     Returns:
-        np.ndarray: targets of shape (n_windows, T)
-    """
+        Tuple of ``(targets, target_mask)``. ``targets`` is a ``float32`` array of shape
+        ``(n_windows, T)`` with invalid bins set to 0. ``target_mask`` is a ``bool`` array
+        of the same shape; ``True`` = valid observation, ``False`` = bin is partly or fully
+        synthetic padding (query failures raise instead of returning False).
 
-    # Open bigwig
+    Raises:
+        ValueError: If ``L`` is not divisible by ``T``.
+        RuntimeError: On a bigwig query exception for any window.
+    """
+    if L % T != 0:
+        msg = f"L={L} must be divisible by T={T}"
+        logger.error(msg)
+        raise ValueError(msg)
+    bin_size = L // T
+
     bw = pyBigWig.open(bw_path)
 
     n_windows = len(chroms)
     targets = np.zeros((n_windows, T), dtype=np.float32)
+    target_mask = np.ones((n_windows, T), dtype=bool)
 
     for k in range(n_windows):
         c = chroms[k]
-        s = int(starts[k])
-        e = int(ends[k])
+        s = int(starts[k])  # real genomic start
+        e = int(ends[k])  # real genomic end
         lpad = int(left_pads[k])
         rpad = int(right_pads[k])
 
+        if lpad == 0 and rpad == 0:
+            # Fast path: no padding — bin the full real span directly.
+            try:
+                targets[k] = bigwig_bins_intervals(bw, c, s, e, T, agg_name=agg_name, require_chrom=False)
+            except Exception as exc:
+                msg = f"BigWig query failed for '{bw_path}' window {c}:{s}-{e}: {exc}"
+                logger.error(msg)
+                raise RuntimeError(msg) from exc
+            continue
+
+        # Conceptual start of this window in genomic coordinates (may be < 0).
+        t0 = s - lpad
+
+        # Determine valid bin range.  Bin i spans [t0 + i*bin_size, t0 + (i+1)*bin_size).
+        # A bin is fully valid iff its entire span lies within [s, e):
+        #   t0 + i*bin_size >= s  →  i >= lpad / bin_size  →  i >= ceil(lpad / bin_size)
+        #   t0 + (i+1)*bin_size <= e  →  (i+1)*bin_size <= L - rpad  →  i < (L - rpad) / bin_size
+        first_valid = math.ceil(lpad / bin_size)
+        last_valid_excl = (L - rpad) // bin_size  # floor: bin must fit entirely within real span
+
+        # Mark padded/boundary bins invalid.
+        if first_valid > 0:
+            target_mask[k, :first_valid] = False
+        if last_valid_excl < T:
+            target_mask[k, last_valid_excl:] = False
+
+        if first_valid >= last_valid_excl:
+            # Entire window is padded; nothing to query.
+            continue
+
+        # Genomic coordinates of the contiguous valid bin range.
+        query_start = t0 + first_valid * bin_size  # >= s
+        query_end = t0 + last_valid_excl * bin_size  # <= e
+        n_valid = last_valid_excl - first_valid
+
         try:
-            vals = bigwig_bins_intervals(bw, c, s, e, T, agg_name=agg_name, require_chrom=False)
-
-            # If we have padding, zero out bins for padded regions
-            if lpad > 0 or rpad > 0:
-                left_frac = lpad / L
-                right_frac = rpad / L
-
-                left_bins = int(np.round(left_frac * T))
-                right_bins = int(np.round(right_frac * T))
-
-                if left_bins > 0:
-                    vals[:left_bins] = 0
-                if right_bins > 0:
-                    vals[-right_bins:] = 0
-
-            targets[k] = vals
-
-        except Exception as e:
-            msg = f"Error reading bigwig '{bw_path}' for window {c}:{s}-{e}: {e}"
+            vals = bigwig_bins_intervals(bw, c, query_start, query_end, n_valid, agg_name=agg_name, require_chrom=False)
+            targets[k, first_valid:last_valid_excl] = vals
+        except Exception as exc:
+            msg = f"BigWig query failed for '{bw_path}' bins {c}:{query_start}-{query_end}: {exc}"
             logger.error(msg)
-            pass
+            raise RuntimeError(msg) from exc
 
     bw.close()
-    return targets
+    return targets, target_mask
 
 
 def write_species(
@@ -480,6 +522,11 @@ def write_species(
     g.attrs["celltype_names"] = celltype_names
     g.attrs["n_celltypes"] = len(celltype_names)
 
+    # Counts (N,) that accumulate as batches are processed. Stored in coords to
+    # let the dataset reconstruct target_mask without reading back the full target array.
+    all_tgt_n_left_invalid = np.zeros(N, dtype=np.int32)
+    all_tgt_n_right_invalid = np.zeros(N, dtype=np.int32)
+
     logger.debug(f"[{name}] Starting processing with {n_workers} workers")
 
     try:
@@ -572,13 +619,37 @@ def write_species(
                 # Single-threaded fallback
                 results = [read_bigwig_for_windows(*args) for args in worker_args]
 
-            # Assemble results
+            # Assemble results.  All tracks share the same geometric target_mask
+            # (derived purely from window padding — query failures raise, so they
+            # never produce False in the mask).  Intersect across tracks so the
+            # final mask is consistent when per-track masks differ at boundary bins.
             tgt_batch = np.zeros((b, T, F), dtype=np.float32)
+            batch_mask = np.ones((b, T), dtype=bool)
 
-            for f_idx, targets in enumerate(results):
-                tgt_batch[:, :, f_idx] = targets
+            for f_idx, (track_targets, track_mask) in enumerate(results):
+                tgt_batch[:, :, f_idx] = track_targets
+                batch_mask &= track_mask
 
             bw_time = time.time() - bw_time_start
+
+            # Compute per-window invalid bin counts from batch_mask.
+            # The parquet schema represents contiguous invalid edge runs, so fail
+            # loudly if a returned mask ever violates that geometry.
+            for k, window_mask in enumerate(batch_mask):
+                valid_bins = np.flatnonzero(window_mask)
+                if valid_bins.size == 0:
+                    all_tgt_n_left_invalid[i + k] = T
+                    all_tgt_n_right_invalid[i + k] = 0
+                    continue
+
+                first_valid = int(valid_bins[0])
+                last_valid_excl = int(valid_bins[-1]) + 1
+                if not window_mask[first_valid:last_valid_excl].all():
+                    msg = f"[{name}] target mask for row {i + k} has non-contiguous valid bins"
+                    logger.error(msg)
+                    raise ValueError(msg)
+                all_tgt_n_left_invalid[i + k] = first_valid
+                all_tgt_n_right_invalid[i + k] = T - last_valid_excl
 
             # Write
             write_time_start = time.time()
@@ -596,7 +667,8 @@ def write_species(
     finally:
         fa.close()
 
-    # coords/ids parquet
+    # coords/ids parquet — includes target-invalidity counts so the dataset can
+    # reconstruct target_mask without re-reading the target array.
     tables_dir.mkdir(parents=True, exist_ok=True)
     coords = pd.DataFrame(
         {
@@ -606,6 +678,11 @@ def write_species(
             "id": id_list,
             "left_pad": left_pads,
             "right_pad": right_pads,
+            # Number of edge-bins invalid due to target-window padding.
+            # A bin is invalid if its conceptual span falls partly or fully outside
+            # the real genomic region.  All-valid datasets have these as zero.
+            "tgt_n_left_invalid": all_tgt_n_left_invalid,
+            "tgt_n_right_invalid": all_tgt_n_right_invalid,
         }
     )
     output_coords = tables_dir / f"{name}_coords.parquet"

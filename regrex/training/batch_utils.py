@@ -91,18 +91,20 @@ def center_crop_target(
 
     Args:
         target: Target tensor ``(B, L, C)``.
-        mask: Optional mask tensor ``(B, L, C)``.
+        mask: Optional mask tensor ``(B, L)`` or ``(B, L, C)``.
         output_length: Desired temporal length after cropping.
 
     Returns:
         Tuple of (cropped_target, cropped_mask). Mask is ``None`` if input mask was ``None``.
+        Mask shape is preserved: 2-D input returns 2-D, 3-D returns 3-D.
     """
     target_center = target.size(1) // 2
     start = target_center - output_length // 2
     end = start + output_length
 
     if mask is not None:
-        return target[:, start:end, :], mask[:, start:end, :]
+        cropped_mask = mask[:, start:end] if mask.dim() == 2 else mask[:, start:end, :]
+        return target[:, start:end, :], cropped_mask
     else:
         return target[:, start:end, :], None
 
@@ -313,14 +315,39 @@ def process_single_batch(
 
     # Center crop target if needed FIRST
     if output.size(1) < target.size(1):
-        target = center_crop_target(target=target, mask=None, output_length=output.size(1))[0]
+        target, target_mask_from_item = center_crop_target(
+            target=target,
+            mask=batch.get("target_mask"),
+            output_length=output.size(1),
+        )
         logger.debug("Target shape after cropping: %s", target.shape)
+    else:
+        target_mask_from_item = batch.get("target_mask")
 
     # Get bin_size from model if available, default to 128
     bin_size = getattr(model, "bin_size", 128)
 
-    # Create bin-level mask from the resolved content mask (now with correct output size)
-    mask = bin_mask_from_content_mask(content_mask, output.size(1), output.size(2), bin_size)
+    # Build the bin-level loss mask from explicit target_mask when available.
+    # When absent (legacy or unpadded batches), derive it from content_mask.
+    # IMPORTANT: for models whose input window is wider than the scored target
+    # window (e.g. Enformer 196 kbp input / 114 kbp target, Borzoi 524 kbp / 197 kbp),
+    # pooling the full-input content_mask to target bins produces incorrect results
+    # because the outer-input padding falls outside the target window.  Always crop
+    # content_mask to the central output_bins * bin_size region before pooling.
+    if target_mask_from_item is not None:
+        target_mask_t = target_mask_from_item.to(device, non_blocking=True).bool()
+        # Expand to (B, output_bins, C)
+        mask = target_mask_t.unsqueeze(-1).expand(output.size(0), output.size(1), output.size(2))
+    else:
+        output_coverage = output.size(1) * bin_size
+        seq_len = content_mask.size(1)
+        if seq_len > output_coverage:
+            # Crop to the central output_coverage bases; matches the model's scored region.
+            cm_start = (seq_len - output_coverage) // 2
+            content_mask_for_target = content_mask[:, cm_start : cm_start + output_coverage]
+        else:
+            content_mask_for_target = content_mask
+        mask = bin_mask_from_content_mask(content_mask_for_target, output.size(1), output.size(2), bin_size)
     logger.debug(
         "Mask shape: %s, created with n_bins=%s, n_channels=%s, bin_size=%s",
         mask.shape,
@@ -386,13 +413,29 @@ def process_multi_batch(
 
         # Center crop target if needed FIRST
         if output.size(1) < target.size(1):
-            target, _ = center_crop_target(target=target, mask=None, output_length=output.size(1))
+            target, target_mask_from_item = center_crop_target(
+                target=target, mask=batch.get("target_mask"), output_length=output.size(1)
+            )
+        else:
+            target_mask_from_item = batch.get("target_mask")
 
         # Get bin_size from model if available, default to 128
         bin_size = getattr(model, "bin_size", 128)
 
-        # Create bin-level mask from the resolved content mask (now with correct output size)
-        mask = bin_mask_from_content_mask(content_mask, output.size(1), output.size(2), bin_size)
+        # Build the bin-level loss mask; prefer explicit target_mask, else derive
+        # from content_mask cropped to the central output region (see process_single_batch).
+        if target_mask_from_item is not None:
+            target_mask_t = target_mask_from_item.to(device, non_blocking=True).bool()
+            mask = target_mask_t.unsqueeze(-1).expand(output.size(0), output.size(1), output.size(2))
+        else:
+            output_coverage = output.size(1) * bin_size
+            seq_len = content_mask.size(1)
+            if seq_len > output_coverage:
+                cm_start = (seq_len - output_coverage) // 2
+                content_mask_for_target = content_mask[:, cm_start : cm_start + output_coverage]
+            else:
+                content_mask_for_target = content_mask
+            mask = bin_mask_from_content_mask(content_mask_for_target, output.size(1), output.size(2), bin_size)
 
         # Apply mask to exclude padded regions from loss, preserving the track
         # axis so profile losses (CosineMSELogLoss) can compare across cell types.
