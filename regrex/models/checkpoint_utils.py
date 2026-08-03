@@ -35,9 +35,9 @@ def load_model_from_pretrained(
       Requires ``filename`` and ``architecture`` kwargs (e.g. ``"dilated_cnn"``).
       The checkpoint is downloaded via :func:`huggingface_hub.hf_hub_download` and
       loaded with the architecture-specific loader.
-    - ``"local_checkpoint"`` — Lightning ``.ckpt`` on the local filesystem. ``model_name``
-      is the path to the ``.ckpt`` file; requires an ``architecture`` kwarg
-      (e.g. ``"dilated_cnn"``). Loaded with the architecture-specific loader.
+        - ``"local_checkpoint"`` — Lightning ``.ckpt`` on the local filesystem. ``model_name``
+            is the path to the ``.ckpt`` file. Architecture is auto-detected from checkpoint
+            metadata by the unified model loader.
     - ``"alphagenome"`` — AlphaGenome weights hosted on HuggingFace Hub or local file.
 
     Args:
@@ -45,12 +45,14 @@ def load_model_from_pretrained(
             (e.g. ``"EleutherAI/enformer-official-rough"``,
             ``"johahi/borzoi-replicate-0"``, ``"your-org/dilated-cnn-human"``).
         source: Source type — ``"huggingface"``, ``"huggingface_checkpoint"``,
-            or ``"alphagenome"``.
+            ``"local_checkpoint"``, or ``"alphagenome"``.
         model_type: Required for ``source="huggingface"``. Explicitly specifies the model
             architecture: ``"enformer"`` or ``"borzoi"``.
         **model_kwargs: Additional kwargs passed to the underlying loader.
             For ``"huggingface_checkpoint"``: ``filename`` (str, default ``"model.ckpt"``)
             and ``architecture`` (str, e.g. ``"dilated_cnn"``).
+            For ``"local_checkpoint"``: ``map_location`` (str, optional). An
+            ``architecture`` value is accepted for backward compatibility but ignored.
 
     Returns:
         Model instance implementing BaseModel interface
@@ -138,36 +140,17 @@ def load_model_from_pretrained(
         logger.info(f"Successfully loaded {type(model).__name__} from HuggingFace checkpoint")
         return model
     elif source == "local_checkpoint":
-        architecture = model_kwargs.pop("architecture", None)
+        from regrex.models.model_zoo import load_model
+
+        model_kwargs.pop("architecture", None)
         map_location = model_kwargs.pop("map_location", None)
+        if model_kwargs:
+            msg = f"Unsupported local_checkpoint options: {sorted(model_kwargs)}"
+            logger.error(msg)
+            raise ValueError(msg)
 
-        if architecture is None:
-            raise ValueError(
-                "source='local_checkpoint' requires an 'architecture' kwarg (e.g. architecture='dilated_cnn')."
-            )
-
-        logger.info(f"Loading {architecture} from local Lightning checkpoint: {model_name}")
-
-        if architecture == "dilated_cnn":
-            from regrex.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
-
-            model = load_dilated_cnn_from_lightning_checkpoint(model_name, map_location=map_location)
-        elif architecture == "enformer":
-            from regrex.models.enformer import load_enformer_from_lightning_checkpoint
-
-            model = load_enformer_from_lightning_checkpoint(model_name, map_location=map_location)
-        elif architecture == "borzoi":
-            from regrex.models.borzoi import load_borzoi_from_lightning_checkpoint
-
-            model = load_borzoi_from_lightning_checkpoint(model_name, map_location=map_location)
-        else:
-            raise ValueError(
-                f"Unsupported architecture '{architecture}' for source='local_checkpoint'. "
-                f"Supported architectures: ['dilated_cnn', 'enformer', 'borzoi']."
-            )
-
-        logger.info(f"Successfully loaded {type(model).__name__} from local checkpoint")
-        return model
+        logger.info(f"Loading local Lightning checkpoint: {model_name}")
+        return load_model(model_name, device=map_location, mode="train")
     elif source == "alphagenome":
         from pathlib import Path as _Path
 

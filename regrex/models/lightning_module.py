@@ -223,11 +223,24 @@ class BaseLightningModule(L.LightningModule):
         else:
             pretrained_target_names = pretrained_model.target_names
             if isinstance(pretrained_target_names, dict) or list(pretrained_target_names) != list(target_names):
-                raise ValueError(
+                pretrained_summary = (
+                    pretrained_target_names
+                    if isinstance(pretrained_target_names, dict)
+                    else list(pretrained_target_names)[:10]
+                )
+                pretrained_length = (
+                    "multi-species" if isinstance(pretrained_target_names, dict) else len(pretrained_target_names)
+                )
+                msg = (
                     "Finetuning without an adapter requires the pretrained model and dataset "
                     "to have identical target names in the same order. Configure an adapter "
                     "when the prediction interface changes."
                 )
+                logger.error(
+                    f"{msg} Pretrained targets={pretrained_summary} (count={pretrained_length}); "
+                    f"dataset targets={list(target_names)[:10]} (count={len(target_names)})."
+                )
+                raise ValueError(msg)
             finetuning_model = pretrained_model
             logger.info(f"Using pretrained model unchanged with {num_tracks} output tracks")
 
