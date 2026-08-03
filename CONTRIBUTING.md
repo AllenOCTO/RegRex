@@ -34,14 +34,65 @@ uv run pytest
 uv run pre-commit run --all-files
 ```
 
-## Bug reports
+## Opening issues
 
-Before opening a new issue, check if one already exists. A good bug report includes:
+Issues are the queue for work we may prioritize and execute, not a place to save empty
+ideas. Before opening one, search open and closed issues and check the current `dev`
+branch. Add evidence to an existing issue when it already represents the same outcome.
 
-- What you did (ideally the commands or code you ran)
-- What happened (error message, unexpected output)
-- What you expected
-- Your environment (OS, Python version, GPU)
+Open an issue when you have at least one of the following:
+
+- Incorrect behavior in a supported workflow.
+- A concrete user, engineering, or scientific outcome worth scheduling.
+- A specific design decision that blocks planned work.
+
+Do not open an empty placeholder, copy a review comment without explaining its impact,
+or propose “investigate X” without stating the decision or evidence that would complete
+the investigation.
+
+### Choose the smallest suitable form
+
+| Form | Use it for |
+|---|---|
+| **Bug report** | Existing supported behavior is incorrect. |
+| **Work proposal** | One feature, maintenance task, documentation item, integration, or experiment with a known outcome. |
+| **Design decision** | An unresolved interface, architecture, or scientific-method choice blocks implementation. |
+
+Every issue must explain the need, define one scoped outcome, state when it is done, and
+link relevant evidence or existing work. Maintainers assign priority and effort during
+triage; reporters should describe impact and constraints instead of guessing labels.
+
+Use consistent, searchable titles such as:
+
+```text
+bug(data): preserve target coordinates near chromosome boundaries
+feat(inference): export predictions as BigWig
+docs(tutorials): add an executable generation example
+experiment(parity): reproduce published Borzoi performance
+design(models): define the custom-head adapter contract
+```
+
+### Parents, subissues, and duplicates
+
+- Create a parent issue only when one outcome requires multiple independently closable
+  deliverables. Use GitHub's formal subissues rather than copying a second checklist.
+- A subissue owns its detailed scope, acceptance criteria, and implementation discussion.
+  Close a completed subissue even while its parent remains open.
+- Keep the parent open until all required subissues are closed or explicitly removed or
+  reparented. Use related links—not parentage—for optional or adjacent work.
+- When two issues request the same outcome, move unique evidence to one canonical issue
+  and close the duplicate. A duplicate is not a subissue.
+- PRs should normally close the leaf issue and reference the parent as `Part of #N`.
+
+### Human and LLM-assisted reports
+
+The submitter remains responsible for the issue, including an LLM-generated draft:
+
+- Verify claims against the current repository; do not file speculative diagnoses as fact.
+- Cite commands, configs, files/functions, runs, papers, or datasets that support the claim.
+- Separate observed facts, interpretation, and proposed changes.
+- Prefer one actionable issue over a broad inventory of loosely related work.
+- Do not invent severity, effort, publication priority, or `agent-friendly` status.
 
 ## Commit messages
 
