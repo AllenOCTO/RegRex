@@ -438,7 +438,7 @@ class AlphaGenomeAdapter(BaseAdapter):
         readout: str = "tracks",
         modality: str = "atac",
         primary_resolution: int = 128,
-        pooling: PoolingStrategy | dict | None = None,
+        pooling: PoolingStrategy | Mapping[str, Any] | None = None,
         hidden_sizes: list[int] | None = None,
         dropout: float = 0.0,
         activation: str = "relu",
