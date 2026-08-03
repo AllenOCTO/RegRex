@@ -200,6 +200,6 @@ class TestAdaptiveAvgPool:
 @pytest.mark.parametrize("pooling", _STRATEGIES)
 def test_all_are_pooling_strategy_and_differentiable(pooling):
     assert isinstance(pooling, PoolingStrategy)
-    x = torch.randn(3, 5, 6, requires_grad=True)
+    x = torch.randn(3, 2, 6, requires_grad=True)
     pooling(x).sum().backward()
     assert x.grad is not None and torch.isfinite(x.grad).all()
