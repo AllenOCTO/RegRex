@@ -282,6 +282,8 @@ def test_widen_stored_sequence_rejects_coords_row_mismatch(tmp_path):
     root = zarr.open_group(str(tmp_path / "d.zarr"), mode="a")
     g = root.require_group("sp")
     g.create_array("seq", shape=(3, 64), chunks=(1, 64), dtype="int8").attrs["shift_pad"] = 0
+    # `target` is the row-count source of truth (it survives an interrupted widen).
+    g.create_array("target", shape=(3, 2, 3), chunks=(1, 2, 3), dtype="float16")
     g.create_array("id", shape=(3,), chunks=(1,), dtype="U100")[:] = np.array(["a", "b", "c"], dtype="U100")
     tables = tmp_path / "tables"
     tables.mkdir()
@@ -290,3 +292,72 @@ def test_widen_stored_sequence_rejects_coords_row_mismatch(tmp_path):
     )
     with pytest.raises(ValueError, match="coords has 1 rows but seq has 3"):
         widen_stored_sequence(tmp_path / "d.zarr", "sp", fasta, shift_pad=4, tables_dir=tables)
+
+
+def _mini_store(tmp_path, n=4, input_length=64, with_seq=True, seq_width=None, shift_pad_attr=0):
+    """Build a minimal store (target/id/coords, optional seq) for widen resume tests."""
+    import pandas as pd
+    import zarr
+
+    from regrex.data.tfr_to_zarr import extract_padded_indices
+
+    genome = "".join(np.random.default_rng(3).choice(list("ACGT"), size=2000))
+    fasta = _write_fasta(tmp_path, genome)
+    fa = Fasta(str(fasta))
+    windows = [(200 + 100 * i, 264 + 100 * i) for i in range(n)]
+    g = zarr.open_group(str(tmp_path / "d.zarr"), mode="a").require_group("sp")
+    g.create_array("target", shape=(n, 2, 3), chunks=(2, 2, 3), dtype="float16")[:] = np.arange(
+        n * 6, dtype=np.float16
+    ).reshape(n, 2, 3)
+    ids = [f"chr1_{s}_{e}" for s, e in windows]
+    g.create_array("id", shape=(n,), chunks=(2,), dtype="U100")[:] = np.array(ids, dtype="U100")
+    if with_seq:
+        w = seq_width or input_length
+        arr = g.create_array("seq", shape=(n, w), chunks=(2, w), dtype="int8")
+        arr.attrs["shift_pad"] = shift_pad_attr
+        for i, (s, e) in enumerate(windows):
+            arr[i], _, _ = extract_padded_indices(fa, "chr1", s, e, w)
+    tables = tmp_path / "tables"
+    tables.mkdir(exist_ok=True)
+    pd.DataFrame(
+        {"chrom": ["chr1"] * n, "start": [s for s, _ in windows], "end": [e for _, e in windows], "id": ids}
+    ).to_parquet(tables / "sp_coords.parquet", index=False)
+    return fasta, tables, windows
+
+
+def test_widen_resumes_when_seq_was_deleted(tmp_path):
+    """An interrupted widen leaves no seq array; the rerun rebuilds it from coords + FASTA."""
+    import zarr
+
+    from regrex.data.tfr_to_zarr import extract_padded_indices, widen_stored_sequence
+
+    fasta, tables, windows = _mini_store(tmp_path, with_seq=False)
+    # Cannot derive the model input length with seq gone -> must be told.
+    with pytest.raises(ValueError, match="pass input_length"):
+        widen_stored_sequence(tmp_path / "d.zarr", "sp", fasta, shift_pad=8, tables_dir=tables)
+
+    widen_stored_sequence(tmp_path / "d.zarr", "sp", fasta, shift_pad=8, tables_dir=tables, input_length=64)
+
+    g = zarr.open_group(str(tmp_path / "d.zarr"), mode="r")["sp"]
+    assert g["seq"].shape == (4, 64 + 16) and int(g["seq"].attrs["shift_pad"]) == 8
+    fa = Fasta(str(fasta))
+    expected, _, _ = extract_padded_indices(fa, "chr1", *windows[0], 80)
+    np.testing.assert_array_equal(np.asarray(g["seq"][0]), expected)
+
+
+def test_widen_refills_partially_written_array(tmp_path):
+    """A rerun over an already-widened (possibly partial) array refills rather than skipping."""
+    import zarr
+
+    from regrex.data.tfr_to_zarr import extract_padded_indices, widen_stored_sequence
+
+    fasta, tables, windows = _mini_store(tmp_path, seq_width=80, shift_pad_attr=8)
+    g = zarr.open_group(str(tmp_path / "d.zarr"), mode="r+")["sp"]
+    g["seq"][3] = 0  # simulate a row the interrupted run never wrote
+
+    widen_stored_sequence(tmp_path / "d.zarr", "sp", fasta, shift_pad=8, tables_dir=tables, input_length=64)
+
+    g2 = zarr.open_group(str(tmp_path / "d.zarr"), mode="r")["sp"]
+    fa = Fasta(str(fasta))
+    expected, _, _ = extract_padded_indices(fa, "chr1", *windows[3], 80)
+    np.testing.assert_array_equal(np.asarray(g2["seq"][3]), expected)  # would still be zeros if skipped
