@@ -120,6 +120,13 @@ def main() -> None:
         help="flank (bp) stored each side of the model input for stochastic shift "
         f"(default {SHIFT_PAD}; the published models shift by up to 3 bp)",
     )
+    p.add_argument(
+        "--chunk-size",
+        type=int,
+        default=None,
+        help="rows per zarr chunk (overrides the per-dataset default); 1 is required for "
+        "--n-workers>1 and is also the best layout for random-access training",
+    )
     p.add_argument("--limit", type=int, default=None, help="convert only the first N records (testing)")
     args = p.parse_args()
 
@@ -163,7 +170,7 @@ def main() -> None:
                 bin_size=spec["bin_size"],
                 fasta_path=f"{args.fasta_dir.rstrip('/')}/{fasta_file}",
                 target_dtype=args.target_dtype,
-                chunk_size=spec["chunk_size"],
+                chunk_size=args.chunk_size if args.chunk_size is not None else spec["chunk_size"],
                 chunk_tracks=spec["chunk_tracks"],
                 n_workers=n_workers,
                 shift_pad=args.shift_pad,
