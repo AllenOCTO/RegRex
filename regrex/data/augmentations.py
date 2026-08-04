@@ -25,6 +25,8 @@ from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import reverse_complement
 
 if TYPE_CHECKING:
+    import zarr
+
     from regrex.data.zarr_dataset import SingleSpecieDataset
 
 logger = setup_logger(__name__)
@@ -117,13 +119,14 @@ class ReverseComplement(Augmentation):
 
     def validate(self, dataset: "SingleSpecieDataset") -> None:
         """Cache and validate optional target track-pairing metadata."""
-        raw_strand_pair = dataset.targets.attrs.get("track_strand_pair")
+        targets = cast("zarr.Array", dataset.targets)
+        raw_strand_pair = targets.attrs.get("track_strand_pair")
         if raw_strand_pair is None:
             self.strand_pair = None
             return
 
         strand_pair = torch.as_tensor(raw_strand_pair, dtype=torch.long)
-        num_tracks = dataset.targets.shape[-1]
+        num_tracks = targets.shape[-1]
         if strand_pair.ndim != 1 or strand_pair.numel() != num_tracks:
             msg = (
                 "track_strand_pair must contain one index per target track; "
