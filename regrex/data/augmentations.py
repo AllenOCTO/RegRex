@@ -103,7 +103,7 @@ class CenterCrop(Cropper):
 
 @register_augmentation
 class ReverseComplement(Augmentation):
-    """Randomly reverse-complement the sequence and flip the target's bin axis to match."""
+    """Randomly reverse-complement sequence and target bins, swapping stranded tracks."""
 
     name = "reverse_complement"
 
@@ -113,11 +113,42 @@ class ReverseComplement(Augmentation):
             logger.error(msg)
             raise ValueError(msg)
         self.p = p
+        self.strand_pair: torch.Tensor | None = None
+
+    def validate(self, dataset: "SingleSpecieDataset") -> None:
+        """Cache and validate optional target track-pairing metadata."""
+        raw_strand_pair = dataset.targets.attrs.get("track_strand_pair")
+        if raw_strand_pair is None:
+            self.strand_pair = None
+            return
+
+        strand_pair = torch.as_tensor(raw_strand_pair, dtype=torch.long)
+        num_tracks = dataset.targets.shape[-1]
+        if strand_pair.ndim != 1 or strand_pair.numel() != num_tracks:
+            msg = (
+                "track_strand_pair must contain one index per target track; "
+                f"expected {num_tracks}, got shape {tuple(strand_pair.shape)}"
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        if torch.any((strand_pair < 0) | (strand_pair >= num_tracks)):
+            msg = f"track_strand_pair indices must be in [0, {num_tracks - 1}]"
+            logger.error(msg)
+            raise ValueError(msg)
+        if not torch.equal(strand_pair[strand_pair], torch.arange(num_tracks)):
+            msg = "track_strand_pair must map every track to itself or a reciprocal partner"
+            logger.error(msg)
+            raise ValueError(msg)
+        self.strand_pair = strand_pair
 
     def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
+        """Reverse-complement a sample with target shape (output_bins, C) when sampled."""
         if torch.rand(1).item() < self.p:
             sample["seq"] = reverse_complement(sample["seq"])
-            sample["target"] = sample["target"].flip(0)
+            target = sample["target"].flip(0)
+            if self.strand_pair is not None:
+                target = target.index_select(-1, self.strand_pair)
+            sample["target"] = target
             if "content_mask" in sample:
                 sample["content_mask"] = sample["content_mask"].flip(0)
             if "target_mask" in sample:
