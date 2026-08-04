@@ -353,7 +353,8 @@ def widen_stored_sequence(
         shift_pad: Flank (bp) to store on each side of the model input.
         tables_dir: Coords location; defaults to a ``tables/`` sibling of ``zarr_root``.
         n_workers: Parallel worker processes (batches are chunk-aligned, so writes never overlap).
-        batch_size: Rows per task; rounded up to a multiple of the array's chunk size.
+        batch_size: Rows per task; rounded **down** to a multiple of the array's chunk size (and
+            never below one chunk), so tasks stay chunk-aligned and workers never share a chunk.
         n_spot_checks: Rows sampled for the before/after central-window equality check.
 
     Returns:
