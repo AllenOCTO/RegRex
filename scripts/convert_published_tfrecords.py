@@ -46,6 +46,10 @@ logger = setup_logger("convert_published_tfrecords")
 # costs ~3 MB per dataset (int8) and leaves room to experiment without rebuilding.
 SHIFT_PAD = 32
 
+# Default worker count for --mode widen (FASTA re-extraction is IO/CPU light per row, so a
+# moderate pool saturates it); overridden by an explicit --n-workers.
+WIDEN_WORKERS = 16
+
 # Per-dataset build parameters. `species` entries are (group_name, source_subdir, genome_index,
 # fasta_filename); Basenji shards embed a genome index (human=0/mouse=1), Borzoi does not (None).
 DATASETS = {
@@ -137,7 +141,9 @@ def main() -> None:
                     group_name,
                     fasta_path=f"{args.fasta_dir.rstrip('/')}/{fasta_file}",
                     shift_pad=args.shift_pad,
-                    n_workers=n_workers if n_workers > 1 else 16,
+                    # Honour an explicit --n-workers; otherwise use the widen default rather than
+                    # the per-dataset count, which is tuned for the convert path.
+                    n_workers=args.n_workers if args.n_workers is not None else WIDEN_WORKERS,
                 )
                 logger.info(f"=== widen {name}:{group_name} done: {summary} ===")
             continue

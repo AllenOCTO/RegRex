@@ -218,3 +218,75 @@ def test_shift_pad_central_window_matches_at_contig_start(tmp_path):
     narrow, _, _ = extract_padded_indices(fa, "chr1", 0, 200, input_length)
     wide, _, _ = extract_padded_indices(fa, "chr1", 0, 200, input_length + 2 * shift_pad)
     np.testing.assert_array_equal(wide[shift_pad : shift_pad + input_length], narrow)
+
+
+def test_widen_stored_sequence_rewrites_only_seq(tmp_path):
+    """End-to-end migration: seq widens, central model input is preserved, target/id untouched."""
+    import pandas as pd
+    import zarr
+
+    from regrex.data.tfr_to_zarr import extract_padded_indices, widen_stored_sequence
+
+    rng = np.random.default_rng(7)
+    genome = "".join(rng.choice(list("ACGT"), size=4000))
+    fasta = _write_fasta(tmp_path, genome)
+    fa = Fasta(str(fasta))
+
+    input_length, shift_pad, n = 256, 8, 5
+    windows = [(500 + 300 * i, 700 + 300 * i) for i in range(n)]
+
+    root = zarr.open_group(str(tmp_path / "d.zarr"), mode="a")
+    g = root.require_group("sp")
+    seq = g.create_array("seq", shape=(n, input_length), chunks=(2, input_length), dtype="int8")
+    seq.attrs["shift_pad"] = 0
+    for i, (s, e) in enumerate(windows):
+        seq[i], _, _ = extract_padded_indices(fa, "chr1", s, e, input_length)
+    tgt = g.create_array("target", shape=(n, 2, 3), chunks=(2, 2, 3), dtype="float16")
+    tgt[:] = np.arange(n * 6, dtype=np.float16).reshape(n, 2, 3)
+    ids = [f"chr1_{s}_{e}" for s, e in windows]
+    id_arr = g.create_array("id", shape=(n,), chunks=(2,), dtype="U100")
+    id_arr[:] = np.array(ids, dtype="U100")
+
+    tables = tmp_path / "tables"
+    tables.mkdir()
+    pd.DataFrame(
+        {"chrom": ["chr1"] * n, "start": [s for s, _ in windows], "end": [e for _, e in windows], "id": ids}
+    ).to_parquet(tables / "sp_coords.parquet", index=False)
+
+    before_seq = np.asarray(zarr.open_group(str(tmp_path / "d.zarr"), mode="r")["sp"]["seq"][:])
+    before_tgt = np.asarray(zarr.open_group(str(tmp_path / "d.zarr"), mode="r")["sp"]["target"][:])
+
+    summary = widen_stored_sequence(
+        tmp_path / "d.zarr", "sp", fasta, shift_pad=shift_pad, tables_dir=tables, n_workers=1, batch_size=2
+    )
+
+    g2 = zarr.open_group(str(tmp_path / "d.zarr"), mode="r")["sp"]
+    assert g2["seq"].shape == (n, input_length + 2 * shift_pad)
+    assert int(g2["seq"].attrs["shift_pad"]) == shift_pad
+    # The central window -- the unshifted model input -- must be byte-identical.
+    np.testing.assert_array_equal(np.asarray(g2["seq"][:])[:, shift_pad : shift_pad + input_length], before_seq)
+    # Everything else is left alone.
+    np.testing.assert_array_equal(np.asarray(g2["target"][:]), before_tgt)
+    assert [str(x) for x in g2["id"][:]] == ids
+    assert summary["new_width"] == input_length + 2 * shift_pad
+
+
+def test_widen_stored_sequence_rejects_coords_row_mismatch(tmp_path):
+    """A coords/zarr length mismatch must fail loudly rather than mis-map windows to rows."""
+    import pandas as pd
+    import zarr
+
+    from regrex.data.tfr_to_zarr import widen_stored_sequence
+
+    fasta = _write_fasta(tmp_path, "ACGT" * 500)
+    root = zarr.open_group(str(tmp_path / "d.zarr"), mode="a")
+    g = root.require_group("sp")
+    g.create_array("seq", shape=(3, 64), chunks=(1, 64), dtype="int8").attrs["shift_pad"] = 0
+    g.create_array("id", shape=(3,), chunks=(1,), dtype="U100")[:] = np.array(["a", "b", "c"], dtype="U100")
+    tables = tmp_path / "tables"
+    tables.mkdir()
+    pd.DataFrame({"chrom": ["chr1"], "start": [0], "end": [64], "id": ["a"]}).to_parquet(
+        tables / "sp_coords.parquet", index=False
+    )
+    with pytest.raises(ValueError, match="coords has 1 rows but seq has 3"):
+        widen_stored_sequence(tmp_path / "d.zarr", "sp", fasta, shift_pad=4, tables_dir=tables)
