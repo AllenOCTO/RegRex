@@ -144,6 +144,8 @@ def main() -> None:
                     # Honour an explicit --n-workers; otherwise use the widen default rather than
                     # the per-dataset count, which is tuned for the convert path.
                     n_workers=args.n_workers if args.n_workers is not None else WIDEN_WORKERS,
+                    # Lets an interrupted run resume even when `seq` was left deleted.
+                    input_length=spec["input_length"],
                 )
                 logger.info(f"=== widen {name}:{group_name} done: {summary} ===")
             continue

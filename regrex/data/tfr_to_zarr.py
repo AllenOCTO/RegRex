@@ -332,6 +332,7 @@ def widen_stored_sequence(
     n_workers: int = 1,
     batch_size: int = 256,
     n_spot_checks: int = 64,
+    input_length: int | None = None,
 ) -> dict:
     """Re-store an existing dataset's ``seq`` with ``shift_pad`` flank, leaving targets untouched.
 
@@ -356,6 +357,8 @@ def widen_stored_sequence(
         batch_size: Rows per task; rounded **down** to a multiple of the array's chunk size (and
             never below one chunk), so tasks stay chunk-aligned and workers never share a chunk.
         n_spot_checks: Rows sampled for the before/after central-window equality check.
+        input_length: Model input length. Normally derived from the stored array; required only
+            when resuming a run that left `seq` deleted, since it cannot be derived then.
 
     Returns:
         Summary dict with the old/new widths and the number of rows verified.
@@ -366,15 +369,48 @@ def widen_stored_sequence(
         raise ValueError(msg)
 
     g = zarr.open_group(str(zarr_root), mode="r+")[species]
-    old_seq = g["seq"]
-    old_pad = int(old_seq.attrs.get("shift_pad", 0))
-    n_records, old_width = old_seq.shape
-    input_length = old_width - 2 * old_pad
+    # `target` is the surviving source of truth for the row count: an interrupted widen can leave
+    # `seq` missing (it is deleted before being recreated at the new width), but never `target`.
+    n_records = g["target"].shape[0]
+    old_seq = g["seq"] if "seq" in g else None
+
+    if old_seq is not None:
+        old_pad = int(old_seq.attrs.get("shift_pad", 0))
+        old_width = old_seq.shape[1]
+        derived = old_width - 2 * old_pad
+        if input_length is not None and input_length != derived:
+            msg = f"[{species}] input_length={input_length} but stored seq implies {derived}"
+            logger.error(msg)
+            raise ValueError(msg)
+        input_length = derived
+        chunk_rows = old_seq.chunks[0]
+        if old_seq.shape[0] != n_records:
+            msg = f"[{species}] seq has {old_seq.shape[0]} rows but target has {n_records}"
+            logger.error(msg)
+            raise ValueError(msg)
+    else:
+        # Resuming an interrupted widen: rebuild `seq` from scratch. Its width cannot be derived
+        # (the array is gone), so the caller must supply the model input length.
+        if input_length is None:
+            msg = f"[{species}] seq array is missing (interrupted widen?); pass input_length to rebuild it"
+            logger.error(msg)
+            raise ValueError(msg)
+        old_pad, old_width = 0, None
+        # convert_species uses one chunk_size for both arrays, so target's row-chunking is the
+        # right convention to restore.
+        chunk_rows = g["target"].chunks[0]
+        logger.warning(f"[{species}] seq array missing; rebuilding it at shift_pad={shift_pad}")
+
     l_wide = input_length + 2 * shift_pad
-    chunk_rows = old_seq.chunks[0]
-    if l_wide == old_width:
-        logger.info(f"[{species}] already stored at shift_pad={shift_pad}; nothing to do")
-        return {"species": species, "unchanged": True, "width": old_width}
+    # Same width => the chunk keys are unchanged, so rows can be overwritten without deleting the
+    # array. Completeness of a pre-existing array cannot be proven, so this path always refills
+    # rather than skipping (a partially-filled resume would otherwise be silently accepted).
+    recreate = old_seq is None or old_width != l_wide
+    if not recreate:
+        logger.warning(
+            f"[{species}] seq already {l_wide} wide; refilling every row (cannot verify a partial "
+            "previous run) -- no delete needed"
+        )
 
     tables_dir = tables_dir if tables_dir is not None else _join(_rparent(str(zarr_root)), "tables")
     coords = pd.read_parquet(_join(tables_dir, f"{species}_coords.parquet"))
@@ -382,27 +418,37 @@ def widen_stored_sequence(
         msg = f"[{species}] coords has {len(coords)} rows but seq has {n_records}"
         logger.error(msg)
         raise ValueError(msg)
-    # Coords row i must describe zarr row i; the stored ids make that checkable.
-    ids = g["id"]
-    for i in (0, n_records // 2, n_records - 1):
+    # Coords row i must describe zarr row i; the stored ids make that checkable when present
+    # (an interrupted convert can leave `id` unwritten -- it is created last).
+    ids = g["id"] if "id" in g else None
+    for i in () if ids is None else (0, n_records // 2, n_records - 1):
         if str(ids[i]) != str(coords.iloc[i]["id"]):
             msg = f"[{species}] id mismatch at row {i}: zarr {ids[i]!r} vs coords {coords.iloc[i]['id']!r}"
             logger.error(msg)
             raise ValueError(msg)
 
     # Hold a spread-out sample of the current sequences so the rewrite can be proven non-destructive.
+    # Only meaningful when widening a complete array: a rebuilt or refilled one has nothing
+    # trustworthy to compare against (see `recreate` above).
     check_idx = sorted({int(i) for i in np.linspace(0, n_records - 1, min(n_spot_checks, n_records))})
-    before = {i: np.asarray(old_seq[i])[old_pad : old_pad + input_length].copy() for i in check_idx}
+    can_verify = old_seq is not None and old_width != l_wide
+    before = (
+        {i: np.asarray(old_seq[i])[old_pad : old_pad + input_length].copy() for i in check_idx} if can_verify else {}
+    )
     logger.info(
-        f"[{species}] widening seq {old_width} -> {l_wide} (shift_pad {old_pad} -> {shift_pad}) "
+        f"[{species}] storing seq at {l_wide} (shift_pad {shift_pad}, was {old_width}/{old_pad}) "
         f"for {n_records} records; targets untouched"
     )
 
     comp = Blosc(cname="zstd", clevel=5, shuffle=2)
-    del g["seq"]
-    new_seq = g.create_array(
-        "seq", shape=(n_records, l_wide), chunks=(chunk_rows, l_wide), dtype="int8", compressor=comp
-    )
+    if recreate:
+        if old_seq is not None:
+            del g["seq"]
+        new_seq = g.create_array(
+            "seq", shape=(n_records, l_wide), chunks=(chunk_rows, l_wide), dtype="int8", compressor=comp
+        )
+    else:
+        new_seq = old_seq
     new_seq.attrs["shift_pad"] = shift_pad
 
     step = max(chunk_rows, (batch_size // chunk_rows) * chunk_rows)  # chunk-aligned batches
