@@ -190,6 +190,7 @@ These checks are the PR checklist in [.github/PULL_REQUEST_TEMPLATE.md](.github/
 * **Correctness over cleverness.** Explicit over implicit. Fail loudly over silent fallbacks.
 * **Efficiency matters** — write efficient code, but never sacrifice correctness for performance. Numerical approximations are fine if by design and documented.
 * **Do only what is asked.** If you notice an adjacent issue, mention it in one line but do not fix it unless asked. Never expand scope without approval.
+* **Create actionable issues only.** Follow the issue guidance in [CONTRIBUTING.md](CONTRIBUTING.md): search first, verify claims against current `dev`, use the provided form, and define one scoped outcome with completion evidence. Never create empty or speculative placeholders. Use formal subissues for required deliverables, related links for adjacent work, and close duplicates in favor of one canonical issue.
 * **Be concise.** Do not add comments that restate the code, tests longer than needed, or docs with filler text. Every line should earn its place.
 * **Reproducibility.** Set random seeds where relevant. Log configuration and hyperparameters. Avoid hidden global state.
 * **Never swallow exceptions** or use broad `except Exception` without re-raising. Use `logger.error()` before raising — it provides readable context with source location.
