@@ -17,4 +17,10 @@ drop_last: true
 samples_per_specie: null
 seed: ${seed}
 augmentations:
+  # Basenji2/Enformer/Borzoi: shift the input by up to 3 bp and reverse-complement (reversing
+  # targets).  p_no_shift=0.142857 (=1/7) makes the draw uniform over {-3..+3}, matching
+  # Basenji's augment_shift=3.  Requires the stored shift flank (shift_pad>=3).
+  - stochastic_shift:
+      max_shift: 3
+      p_no_shift: 0.142857
   - reverse_complement

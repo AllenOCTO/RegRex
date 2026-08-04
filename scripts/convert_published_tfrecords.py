@@ -36,14 +36,33 @@ import os
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
 
-from regrex.data.tfr_to_zarr import convert_species
+from regrex.data.tfr_to_zarr import convert_species, widen_stored_sequence
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger("convert_published_tfrecords")
 
+# Flank stored each side of the model input so the dataset-side stochastic shift crops within
+# real genomic sequence. Basenji2/Enformer/Borzoi all train with shifts of up to 3 bp; 32 bp
+# costs ~3 MB per dataset (int8) and leaves room to experiment without rebuilding.
+SHIFT_PAD = 32
+
 # Per-dataset build parameters. `species` entries are (group_name, source_subdir, genome_index,
 # fasta_filename); Basenji shards embed a genome index (human=0/mouse=1), Borzoi does not (None).
 DATASETS = {
+    # Same barnyard TFRecords as `enformer`, stored at Basenji2's native 131,072 bp input
+    # (targets are identical: the published 896 x 128 bp central window).
+    "basenji": {
+        "source": "enformer",
+        "src_subdir": "basenji_barnyard/data",
+        "out_name": "basenji_barnyard_131k",
+        "input_length": 131072,
+        "bin_size": 128,
+        "chunk_size": 8,
+        "chunk_tracks": None,
+        "n_workers": 1,
+        "fold_split": None,
+        "species": [("human", "human", 0, "hg38.fa"), ("mouse", "mouse", 1, "mouse.fa")],
+    },
     "enformer": {
         "source": "enformer",
         "src_subdir": "basenji_barnyard/data",
@@ -73,7 +92,14 @@ DATASETS = {
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--dataset", choices=["enformer", "borzoi", "both"], default="both")
+    p.add_argument("--dataset", choices=["basenji", "enformer", "borzoi", "all"], default="all")
+    p.add_argument(
+        "--mode",
+        choices=["convert", "widen"],
+        default="convert",
+        help="'convert' builds the dataset from the TFRecords; 'widen' only re-stores an existing "
+        "dataset's seq array with the shift flank (targets untouched)",
+    )
     p.add_argument("--species", choices=["human", "mouse", "both"], default="both")
     p.add_argument("--src-root", default="/scratch/kasia", help="parent of basenji_barnyard/ and borzoi-paper/")
     p.add_argument(
@@ -83,15 +109,38 @@ def main() -> None:
     p.add_argument("--n-workers", type=int, default=None, help="override the per-dataset worker count")
     p.add_argument("--verify-every", type=int, default=2000, help="sampled FASTA sequence check (0 disables)")
     p.add_argument("--target-dtype", default="float16")
+    p.add_argument(
+        "--shift-pad",
+        type=int,
+        default=SHIFT_PAD,
+        help="flank (bp) stored each side of the model input for stochastic shift "
+        f"(default {SHIFT_PAD}; the published models shift by up to 3 bp)",
+    )
     p.add_argument("--limit", type=int, default=None, help="convert only the first N records (testing)")
     args = p.parse_args()
 
-    datasets = ["enformer", "borzoi"] if args.dataset == "both" else [args.dataset]
+    datasets = ["basenji", "enformer", "borzoi"] if args.dataset == "all" else [args.dataset]
     for name in datasets:
         spec = DATASETS[name]
         out_zarr = f"{args.out_root.rstrip('/')}/{spec['out_name']}/dataset.zarr"
         n_workers = args.n_workers if args.n_workers is not None else spec["n_workers"]
         species = spec["species"] if args.species == "both" else [s for s in spec["species"] if s[0] == args.species]
+
+        if args.mode == "widen":
+            # Migrate an already-converted dataset to a stored shift flank. Only `seq` is
+            # rewritten (re-extracted from FASTA at the coords); target/id/coords are untouched,
+            # and the central model-input window is verified unchanged on a sampled set of rows.
+            for group_name, _src_subdir, _genome_index, fasta_file in species:
+                logger.info(f"=== widen {name}:{group_name} -> shift_pad={args.shift_pad} ({out_zarr}) ===")
+                summary = widen_stored_sequence(
+                    out_zarr,
+                    group_name,
+                    fasta_path=f"{args.fasta_dir.rstrip('/')}/{fasta_file}",
+                    shift_pad=args.shift_pad,
+                    n_workers=n_workers if n_workers > 1 else 16,
+                )
+                logger.info(f"=== widen {name}:{group_name} done: {summary} ===")
+            continue
 
         for group_name, src_subdir, genome_index, fasta_file in species:
             species_dir = f"{args.src_root.rstrip('/')}/{spec['src_subdir']}/{src_subdir}"
@@ -109,6 +158,7 @@ def main() -> None:
                 chunk_size=spec["chunk_size"],
                 chunk_tracks=spec["chunk_tracks"],
                 n_workers=n_workers,
+                shift_pad=args.shift_pad,
                 verify_every=args.verify_every,
                 limit=args.limit,
                 **(spec["fold_split"] or {}),
