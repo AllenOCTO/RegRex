@@ -5,6 +5,8 @@ exact parameters used to build the canonical GCS datasets, so the conversion is 
 documented in one place (rather than in ad-hoc run scripts).
 
 Datasets:
+  * ``basenji`` (``basenji_barnyard``): the same records/targets/splits as ``enformer``,
+    stored at Basenji2's native 131,072 bp input.
   * ``enformer`` (Basenji2 "barnyard", ``basenji_barnyard``): human 5313 / mouse 1643 tracks,
     196,608 bp input (re-extracted from FASTA; records store 131,072 bp one-hot), 896x128 bp bins,
     official train/valid/test splits.
@@ -18,12 +20,14 @@ Sequences are FASTA-verified against the records on a sampled subset during the 
 (``verify_every``). Fidelity of a finished dataset can be checked with
 ``scripts/validate_tfr_zarr.py``.
 
-Example (default: rebuild both, human+mouse, straight to the canonical GCS paths):
-    uv run python scripts/convert_published_tfrecords.py
+Example (all three datasets, human+mouse, to the canonical GCS paths):
+    uv run python scripts/convert_published_tfrecords.py \
+        --src-root /path/to/downloads --fasta-dir /path/to/genomes/fasta
 
-    # just Borzoi human, to a local dir, 64 workers, first 5000 records (smoke):
+    # just Borzoi human, to a local dir, parallel, first 5000 records (smoke):
     uv run python scripts/convert_published_tfrecords.py --dataset borzoi --species human \
-        --out-root /scratch/tmp/zarr --n-workers 64 --limit 5000
+        --src-root /path/to/downloads --fasta-dir /path/to/genomes/fasta \
+        --out-root /scratch/tmp/zarr --chunk-size 1 --n-workers 48 --limit 5000
 
 Requires the ``tf`` and (for ``gs://`` I/O) ``gcs`` dependency groups:
     uv sync --group tf --group gcs
@@ -36,7 +40,7 @@ import os
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
 
-from regrex.data.tfr_to_zarr import convert_species, widen_stored_sequence
+from regrex.data.tfr_to_zarr import convert_species
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger("convert_published_tfrecords")
@@ -46,9 +50,6 @@ logger = setup_logger("convert_published_tfrecords")
 # costs ~3 MB per dataset (int8) and leaves room to experiment without rebuilding.
 SHIFT_PAD = 32
 
-# Default worker count for --mode widen (FASTA re-extraction is IO/CPU light per row, so a
-# moderate pool saturates it); overridden by an explicit --n-workers.
-WIDEN_WORKERS = 16
 
 # Per-dataset build parameters. `species` entries are (group_name, source_subdir, genome_index,
 # fasta_filename); Basenji shards embed a genome index (human=0/mouse=1), Borzoi does not (None).
@@ -97,19 +98,14 @@ DATASETS = {
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--dataset", choices=["basenji", "enformer", "borzoi", "all"], default="all")
-    p.add_argument(
-        "--mode",
-        choices=["convert", "widen"],
-        default="convert",
-        help="'convert' builds the dataset from the TFRecords; 'widen' only re-stores an existing "
-        "dataset's seq array with the shift flank (targets untouched)",
-    )
     p.add_argument("--species", choices=["human", "mouse", "both"], default="both")
-    p.add_argument("--src-root", default="/scratch/kasia", help="parent of basenji_barnyard/ and borzoi-paper/")
+    p.add_argument(
+        "--src-root", required=True, help="parent of the downloaded basenji_barnyard/ and borzoi-paper/ trees"
+    )
     p.add_argument(
         "--out-root", default="gs://s2f-data/datasets/multi-species", help="parent of the output .zarr stores"
     )
-    p.add_argument("--fasta-dir", default="/scratch/kasia/genomes/fasta", help="local genome FASTAs (pyfaidx)")
+    p.add_argument("--fasta-dir", required=True, help="directory holding the genome FASTAs (pyfaidx, indexed)")
     p.add_argument("--n-workers", type=int, default=None, help="override the per-dataset worker count")
     p.add_argument("--verify-every", type=int, default=2000, help="sampled FASTA sequence check (0 disables)")
     p.add_argument("--target-dtype", default="float16")
@@ -136,26 +132,6 @@ def main() -> None:
         out_zarr = f"{args.out_root.rstrip('/')}/{spec['out_name']}/dataset.zarr"
         n_workers = args.n_workers if args.n_workers is not None else spec["n_workers"]
         species = spec["species"] if args.species == "both" else [s for s in spec["species"] if s[0] == args.species]
-
-        if args.mode == "widen":
-            # Migrate an already-converted dataset to a stored shift flank. Only `seq` is
-            # rewritten (re-extracted from FASTA at the coords); target/id/coords are untouched,
-            # and the central model-input window is verified unchanged on a sampled set of rows.
-            for group_name, _src_subdir, _genome_index, fasta_file in species:
-                logger.info(f"=== widen {name}:{group_name} -> shift_pad={args.shift_pad} ({out_zarr}) ===")
-                summary = widen_stored_sequence(
-                    out_zarr,
-                    group_name,
-                    fasta_path=f"{args.fasta_dir.rstrip('/')}/{fasta_file}",
-                    shift_pad=args.shift_pad,
-                    # Honour an explicit --n-workers; otherwise use the widen default rather than
-                    # the per-dataset count, which is tuned for the convert path.
-                    n_workers=args.n_workers if args.n_workers is not None else WIDEN_WORKERS,
-                    # Lets an interrupted run resume even when `seq` was left deleted.
-                    input_length=spec["input_length"],
-                )
-                logger.info(f"=== widen {name}:{group_name} done: {summary} ===")
-            continue
 
         for group_name, src_subdir, genome_index, fasta_file in species:
             species_dir = f"{args.src_root.rstrip('/')}/{spec['src_subdir']}/{src_subdir}"
