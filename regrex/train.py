@@ -92,6 +92,34 @@ def _validate_two_stage_config(cfg: DictConfig, is_finetuning: bool) -> None:
         raise ValueError(msg)
 
 
+def _run_inloop_test(trainer: L.Trainer, model: L.LightningModule, datamodule) -> None:
+    """Run an in-loop test on the best checkpoint only if the model defines ``test_step``.
+
+    Held-out prediction/evaluation lives in ``regrex/inference.py``; the shared
+    :class:`~regrex.models.lightning_module.BaseLightningModule` has no ``test_step``, so for
+    the common case this logs a pointer to that entrypoint and skips — avoiding a
+    ``MisconfigurationException`` when a datamodule exposes a test split (e.g. sequence
+    regression, whose fold-derived ``test`` split is a real dataloader).
+    """
+    if not hasattr(datamodule, "test_dataloader"):
+        return
+
+    if type(model).test_step is not L.LightningModule.test_step:  # model overrides test_step
+        # Some datamodules only build the test split in setup(stage="test") (e.g. ZarrDataModule).
+        if hasattr(datamodule, "setup"):
+            datamodule.setup(stage="test")
+        if datamodule.test_dataloader() is None:
+            return
+        logger.info("Running test on best checkpoint...")
+        trainer.test(model=model, datamodule=datamodule, ckpt_path="best")
+    elif datamodule.test_dataloader() is not None:
+        logger.info(
+            "Test split present, but %s defines no test_step; skipping in-loop test. "
+            "Evaluate the best checkpoint separately with regrex/inference.py.",
+            type(model).__name__,
+        )
+
+
 @hydra.main(version_base=None, config_path="../conf", config_name="config_train")
 def main(cfg: DictConfig):
     """Main entry point for training and finetuning."""
@@ -238,10 +266,9 @@ def main(cfg: DictConfig):
             ),
         )
 
-    # Test on best model if test dataset exists
-    if hasattr(datamodule, "test_dataloader") and datamodule.test_dataloader() is not None:
-        logger.info("Running test...")
-        trainer.test(model=model, datamodule=datamodule, ckpt_path="best")
+    # Held-out evaluation lives in regrex/inference.py; only run an in-loop test if the
+    # model defines a test_step (BaseLightningModule does not).
+    _run_inloop_test(trainer, model, datamodule)
 
     logger.info(f"{'Finetuning' if is_finetuning else 'Training'} complete!")
 
