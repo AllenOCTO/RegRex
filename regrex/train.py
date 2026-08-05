@@ -70,11 +70,36 @@ def _instantiate_callbacks(cfg: DictConfig, ckpt_subdir: str | None = None) -> l
     return callbacks
 
 
+def _validate_two_stage_config(cfg: DictConfig, is_finetuning: bool) -> None:
+    """Preflight-validate the ``two_stage`` config so an invalid setup fails before Stage 1.
+
+    Raises (before any ``trainer.fit``) when ``two_stage.enabled`` but the run cannot perform
+    Stage 2: not a finetuning config, or a missing ``second_stage_lr`` / ``second_stage_epochs``.
+    A no-op when two-stage is absent or disabled. (The best-Stage-1-checkpoint check can only
+    happen after Stage 1 and stays in ``run_second_stage``.)
+    """
+    two_stage = cfg.get("two_stage")
+    if two_stage is None or not two_stage.get("enabled", False):
+        return
+    if not is_finetuning:
+        msg = "two_stage finetuning requires a finetuning config (a freezable pretrained backbone)."
+        logger.error(msg)
+        raise ValueError(msg)
+    missing = [key for key in ("second_stage_lr", "second_stage_epochs") if two_stage.get(key) is None]
+    if missing:
+        msg = f"two_stage.enabled requires {missing} to be set."
+        logger.error(msg)
+        raise ValueError(msg)
+
+
 @hydra.main(version_base=None, config_path="../conf", config_name="config_train")
 def main(cfg: DictConfig):
     """Main entry point for training and finetuning."""
     load_dotenv()
     is_finetuning = cfg.get("finetuning") is not None
+
+    # Preflight: reject an invalid two-stage config now, before Stage 1 spends any compute.
+    _validate_two_stage_config(cfg, is_finetuning)
 
     hydra_cfg = HydraConfig.get()
     # The "model" defaults key is only present in training configs, not finetuning ones.
@@ -193,10 +218,8 @@ def main(cfg: DictConfig):
     # backbone group(s), and continue training the whole model at second_stage_lr.
     two_stage = cfg.get("two_stage")
     if two_stage is not None and two_stage.get("enabled", False):
-        if not is_finetuning:
-            msg = "two_stage finetuning requires a finetuning config (a freezable pretrained backbone)."
-            logger.error(msg)
-            raise ValueError(msg)
+        # Config was preflighted before Stage 1 (see _validate_two_stage_config); only the
+        # best-checkpoint existence can fail here, and that is guarded in run_second_stage.
         stage1_best = trainer.checkpoint_callback.best_model_path if trainer.checkpoint_callback else ""
         model, trainer = run_second_stage(
             stage1_best_ckpt=stage1_best,

@@ -1,4 +1,4 @@
-"""Tests for two-stage finetuning: run_second_stage + train._instantiate_callbacks."""
+"""Tests for two-stage finetuning: preflight validation, run_second_stage, _instantiate_callbacks."""
 
 import lightning as L
 import pytest
@@ -150,3 +150,50 @@ class TestInstantiateCallbacksSubdir:
         )
         callbacks = _instantiate_callbacks(cfg)
         assert str(callbacks[0].dirpath).endswith("ckpts")
+
+
+class TestTwoStagePreflight:
+    """Preflight validation rejects an invalid two_stage config BEFORE Stage 1.
+
+    ``_validate_two_stage_config`` runs at the top of ``train.main()`` (before
+    ``trainer.fit``), so a raise here means an invalid configuration never starts
+    training — no Stage-1 compute is wasted.
+    """
+
+    @staticmethod
+    def _cfg(**two_stage):
+        return OmegaConf.create({"two_stage": two_stage} if two_stage else {})
+
+    def test_enabled_without_finetuning_raises(self):
+        from regrex.train import _validate_two_stage_config
+
+        cfg = self._cfg(enabled=True, second_stage_lr=1e-5, second_stage_epochs=10)
+        with pytest.raises(ValueError, match="finetuning"):
+            _validate_two_stage_config(cfg, is_finetuning=False)
+
+    def test_missing_second_stage_lr_raises(self):
+        from regrex.train import _validate_two_stage_config
+
+        cfg = self._cfg(enabled=True, second_stage_epochs=10)
+        with pytest.raises(ValueError, match="second_stage_lr"):
+            _validate_two_stage_config(cfg, is_finetuning=True)
+
+    def test_missing_second_stage_epochs_raises(self):
+        from regrex.train import _validate_two_stage_config
+
+        cfg = self._cfg(enabled=True, second_stage_lr=1e-5)
+        with pytest.raises(ValueError, match="second_stage_epochs"):
+            _validate_two_stage_config(cfg, is_finetuning=True)
+
+    def test_valid_config_passes(self):
+        from regrex.train import _validate_two_stage_config
+
+        cfg = self._cfg(enabled=True, second_stage_lr=1e-5, second_stage_epochs=10)
+        _validate_two_stage_config(cfg, is_finetuning=True)  # no raise
+
+    def test_disabled_or_absent_is_noop(self):
+        from regrex.train import _validate_two_stage_config
+
+        # Disabled two_stage, or no two_stage block at all, never raises — even without finetuning.
+        _validate_two_stage_config(self._cfg(enabled=False), is_finetuning=False)
+        _validate_two_stage_config(self._cfg(), is_finetuning=False)
