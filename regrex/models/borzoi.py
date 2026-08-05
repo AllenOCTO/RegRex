@@ -75,7 +75,16 @@ class BorzoiWrapper(BaseModel):
                     "falling back to standard attention. Install with `uv sync --group flash-attn`."
                 )
             else:
-                borzoi_kwargs["flashed"] = True
+                try:
+                    import flash_attn  # noqa: F401
+                except (ImportError, OSError) as exc:
+                    logger.warning(
+                        "use_flash_attention=True but flash-attn could not be imported (%s); "
+                        "falling back to standard attention. Install with `uv sync --group flash-attn`.",
+                        exc,
+                    )
+                else:
+                    borzoi_kwargs["flashed"] = True
 
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
