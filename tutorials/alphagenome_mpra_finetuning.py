@@ -79,6 +79,8 @@ QUICK = os.environ.get("TUTORIAL_QUICK") == "1"
 REPO = Path.cwd()
 while not (REPO / "scripts" / "mpra" / "prepare_lentimpra.py").exists() and REPO != REPO.parent:
     REPO = REPO.parent
+if not (REPO / "scripts" / "mpra" / "prepare_lentimpra.py").exists():
+    raise FileNotFoundError("Could not find scripts/mpra/prepare_lentimpra.py; run this tutorial from within the RegRex repository.")
 DATA_DIR = REPO / "data" / "lentimpra"
 RUN_DIR = REPO / "outputs" / f"alphagenome_mpra_{CELL_TYPE}"
 RAW_CSV = DATA_DIR / f"{CELL_TYPE}_all.csv"  # prep output (both strands)
