@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from regrex.models.pooling import (
-    AdaptiveAvgPool,
+    AdaptiveAvgPoolFlatten,
     CenterCropPool,
     FlattenPool,
     MeanPool,
@@ -98,7 +98,7 @@ def test_mask_moved_to_x_device():
 # Pooling strategies: (B, input_bins, in_channels) -> (B, feature_dim)
 # ---------------------------------------------------------------------------
 
-_STRATEGIES = [MeanPool(), FlattenPool(2), CenterCropPool(2), AdaptiveAvgPool(3)]
+_STRATEGIES = [MeanPool(), FlattenPool(2), CenterCropPool(2), AdaptiveAvgPoolFlatten(3)]
 
 
 class TestFeatureDim:
@@ -112,7 +112,7 @@ class TestFeatureDim:
         assert CenterCropPool(2).feature_dim(8) == 16
 
     def test_adaptive(self):
-        assert AdaptiveAvgPool(4).feature_dim(8) == 32  # output_bins * in_channels
+        assert AdaptiveAvgPoolFlatten(4).feature_dim(8) == 32  # output_bins * in_channels
 
 
 class TestMeanPool:
@@ -141,31 +141,22 @@ class TestMeanPool:
 
 class TestFlattenPool:
     def test_shape(self):
-        assert FlattenPool(4)(torch.randn(2, 10, 8)).shape == (2, 32)
-
-    def test_zeroes_fill_bins(self):
-        x = torch.randn(1, 4, 3)
-        mask = torch.tensor([[True, True, False, False]])
-        flat = FlattenPool(4)(x, mask)
-        torch.testing.assert_close(flat, (x * mask.unsqueeze(-1)).reshape(1, 12))
-        torch.testing.assert_close(flat[:, 6:], torch.zeros(1, 6))  # the two masked bins are zero
+        assert FlattenPool(4)(torch.randn(2, 4, 8)).shape == (2, 32)  # fixed-length: input_bins == n_bins
 
     def test_preserves_position(self):
         x = torch.randn(1, 4, 3)
         assert not torch.allclose(FlattenPool(4)(x), FlattenPool(4)(x[:, [1, 0, 2, 3], :]))
 
-    def test_center_crop_and_pad(self):
-        cropped = FlattenPool(3)(torch.arange(5 * 2, dtype=torch.float32).reshape(1, 5, 2))  # crop 5 -> center 3
-        torch.testing.assert_close(cropped, torch.arange(2, 8, dtype=torch.float32).reshape(1, 6))
-        padded = FlattenPool(3)(torch.ones(1, 1, 2))  # pad 1 -> centered in 3
-        torch.testing.assert_close(padded, torch.tensor([[0.0, 0.0, 1.0, 1.0, 0.0, 0.0]]))
+    def test_raises_when_input_bins_mismatch(self):
+        # Fixed-length: fail loudly instead of silently cropping (longer) or padding (shorter).
+        with pytest.raises(ValueError, match="fixed-length"):
+            FlattenPool(3)(torch.randn(1, 5, 2))
+        with pytest.raises(ValueError, match="fixed-length"):
+            FlattenPool(3)(torch.randn(1, 1, 2))
 
-    def test_crop_warns_only_once_per_instance(self, caplog):
-        p = FlattenPool(3)
-        with caplog.at_level("WARNING", logger="regrex.models.pooling"):
-            p(torch.randn(1, 5, 2))
-            p(torch.randn(1, 5, 2))
-        assert caplog.text.count("center-crops") == 1
+    def test_raises_on_bin_mask(self):
+        with pytest.raises(ValueError, match="bin_mask"):
+            FlattenPool(4)(torch.randn(1, 4, 3), torch.ones(1, 4, dtype=torch.bool))
 
     def test_requires_positive_n_bins(self):
         with pytest.raises(ValueError, match="n_bins"):
@@ -186,15 +177,15 @@ class TestCenterCropPool:
             CenterCropPool(-1)
 
 
-class TestAdaptiveAvgPool:
+class TestAdaptiveAvgPoolFlatten:
     def test_resamples_any_length_to_fixed_size(self):
-        p = AdaptiveAvgPool(4)
+        p = AdaptiveAvgPoolFlatten(4)
         assert p(torch.randn(2, 7, 8)).shape == (2, 32)  # downsample
         assert p(torch.randn(2, 3, 8)).shape == (2, 32)  # upsample a short input
 
     def test_requires_positive_output_bins(self):
         with pytest.raises(ValueError, match="output_bins"):
-            AdaptiveAvgPool(0)
+            AdaptiveAvgPoolFlatten(0)
 
 
 @pytest.mark.parametrize("pooling", _STRATEGIES)

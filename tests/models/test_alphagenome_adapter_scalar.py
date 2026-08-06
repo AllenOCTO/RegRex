@@ -19,7 +19,7 @@ from regrex.models.head_adapters import (
     AlphaGenomeAdapter,
     get_adapter_for_model,
 )
-from regrex.models.pooling import AdaptiveAvgPool, FlattenPool, MeanPool
+from regrex.models.pooling import AdaptiveAvgPoolFlatten, FlattenPool, MeanPool
 from regrex.models.readout_head import ScalarReadoutHead
 
 from .test_alphagenome_wrapper import _BIN_SIZE, _TEST_BINS, _TEST_INPUT, mock_alphagenome_cls  # noqa: F401
@@ -105,9 +105,9 @@ class TestReadoutDelegation:
         adapter = _scalar_adapter(
             ag_wrapper,
             num_tracks=1,
-            pooling={"_target_": "regrex.models.pooling.AdaptiveAvgPool", "output_bins": 2},
+            pooling={"_target_": "regrex.models.pooling.AdaptiveAvgPoolFlatten", "output_bins": 2},
         )
-        assert isinstance(adapter.readout.pooling, AdaptiveAvgPool)
+        assert isinstance(adapter.readout.pooling, AdaptiveAvgPoolFlatten)
         assert adapter.readout.head.in_features == ALPHAGENOME_ENCODER_DIM * 2
 
     def test_mlp_head_is_sequential(self, ag_wrapper):

@@ -24,7 +24,7 @@ def test_shape_contract_with_and_without_mask():
 def test_flatten_pooling_shape_contract():
     """A flatten pooling strategy also yields (B, 1, C)."""
     head = ScalarReadoutHead(in_channels=8, num_tracks=3, pooling=FlattenPool(4))
-    assert head(torch.randn(2, 10, 8)).shape == (2, 1, 3)
+    assert head(torch.randn(2, 4, 8)).shape == (2, 1, 3)  # FlattenPool is fixed-length: input_bins == n_bins
 
 
 def test_head_is_sized_from_pooling_feature_dim():

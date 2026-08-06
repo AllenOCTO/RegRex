@@ -76,6 +76,12 @@ class PoolingStrategy(nn.Module):
     optional ``bin_mask`` ``(B, input_bins)`` bool (``True`` = real content; ``None`` = all
     content). All strategies are fully differentiable (no host-synchronising ops), so they
     are safe in ``forward`` / ``forward_onehot`` and training paths.
+
+    ``bin_mask`` is a forward-looking hook: the AlphaGenome scalar adapter does **not** yet
+    supply one (it always calls the head with ``bin_mask=None``), so today every strategy
+    sees the full bin axis as content. Wiring a base-pair content mask down to encoder-bin
+    resolution is tracked in issue #260; until then the mask-aware branches are exercised
+    only by unit tests that pass a ``bin_mask`` directly.
     """
 
     def feature_dim(self, in_channels: int) -> int:
@@ -103,13 +109,17 @@ class MeanPool(PoolingStrategy):
 
 
 class FlattenPool(PoolingStrategy):
-    """Center-crop or pad the bin axis to ``n_bins`` and flatten -> ``(B, n_bins * in_channels)``.
+    """Flatten a fixed ``n_bins`` bin axis -> ``(B, n_bins * in_channels)``.
 
-    Position-preserving. Assumes a fixed ``input_bins`` across train and inference: the
-    crop offset is ``(input_bins - n_bins) // 2``, so a varying bin count misaligns the
-    MLP's position-specific weights. Masked bins are zeroed before the reshape. When
-    ``input_bins > n_bins`` the crop drops edge bins and logs a one-time warning (usually a
-    sign of an ``n_bins`` misconfiguration); when ``input_bins < n_bins`` it center-pads.
+    Position-preserving and **fixed-length**: ``input_bins`` must equal ``n_bins`` exactly.
+    Each output feature is tied to a specific bin position, so a mismatched or varying bin
+    count would silently misalign the MLP's position-specific weights — instead of
+    cropping or padding, :meth:`forward` raises. Use :class:`CenterCropPool` when you
+    deliberately want to keep the central ``n_bins`` of a longer input.
+
+    A ``bin_mask`` is not supported (zeroing individual bins is incoherent with fixed
+    position-specific weights); passing one raises. See :class:`PoolingStrategy` on the
+    unwired ``bin_mask`` hook (#260).
     """
 
     def __init__(self, n_bins: int) -> None:
@@ -119,30 +129,23 @@ class FlattenPool(PoolingStrategy):
             logger.error(msg)
             raise ValueError(msg)
         self.n_bins = n_bins
-        self._crop_warned = False  # crop warning fires once per instance
 
     def feature_dim(self, in_channels: int) -> int:
         return in_channels * self.n_bins
 
     def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
         batch, length, channels = x.shape
-        x = _apply_bin_mask(x, bin_mask)
-        if length > self.n_bins:
-            if not self._crop_warned:
-                logger.warning(
-                    "FlattenPool center-crops input_bins=%d to n_bins=%d, discarding %d edge bin(s); "
-                    "off-center content is lost. This usually signals an n_bins misconfiguration.",
-                    length,
-                    self.n_bins,
-                    length - self.n_bins,
-                )
-                self._crop_warned = True
-            start = (length - self.n_bins) // 2
-            x = x[:, start : start + self.n_bins, :]
-        elif length < self.n_bins:
-            left = (self.n_bins - length) // 2
-            right = self.n_bins - length - left
-            x = nn.functional.pad(x, (0, 0, left, right))  # pad the bin axis (dim=1)
+        if length != self.n_bins:
+            msg = (
+                f"FlattenPool is fixed-length: input_bins ({length}) must equal n_bins "
+                f"({self.n_bins}). Use CenterCropPool to crop a longer input, or fix n_bins."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        if bin_mask is not None:
+            msg = "FlattenPool does not support bin_mask (fixed position-specific weights); pass bin_mask=None."
+            logger.error(msg)
+            raise ValueError(msg)
         return x.reshape(batch, self.n_bins * channels)
 
 
@@ -177,20 +180,25 @@ class CenterCropPool(PoolingStrategy):
         return x.reshape(batch, self.n_bins * channels)
 
 
-class AdaptiveAvgPool(PoolingStrategy):
-    """Adaptive-average-pool the bin axis to a fixed ``output_bins`` and flatten ->
+class AdaptiveAvgPoolFlatten(PoolingStrategy):
+    """Adaptive-average-pool the bin axis to a fixed ``output_bins``, then flatten ->
     ``(B, output_bins * in_channels)``.
 
     Resamples any ``input_bins`` to ``output_bins`` (no crop/pad edge loss), so it tolerates
-    a varying bin count while still keeping some positional resolution. Masked bins are
-    zeroed before pooling; the average is not renormalised by the mask (fill contributes 0),
-    which is exact when there is no fill (the MPRA case) and an approximation otherwise.
+    a varying bin count while still keeping some positional resolution, and flattens the
+    result (hence the ``Flatten`` suffix — it is not a mean).
+
+    Pooling spans the **full** bin axis. Masked bins are zeroed before pooling; the average
+    is not renormalised by the mask (fill contributes 0), which is exact when there is no
+    fill (the current MPRA case, where ``bin_mask`` is always ``None``) and an approximation
+    otherwise. Per-sample *valid-span* pooling (resampling only each sample's content bins)
+    is deferred until the ``bin_mask`` hook is wired end-to-end (#260).
     """
 
     def __init__(self, output_bins: int) -> None:
         super().__init__()
         if output_bins < 1:
-            msg = f"AdaptiveAvgPool requires output_bins >= 1, got {output_bins}."
+            msg = f"AdaptiveAvgPoolFlatten requires output_bins >= 1, got {output_bins}."
             logger.error(msg)
             raise ValueError(msg)
         self.output_bins = output_bins

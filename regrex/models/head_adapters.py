@@ -460,7 +460,7 @@ class AlphaGenomeAdapter(BaseAdapter):
             primary_resolution: (tracks) Output resolution in bp (1 or 128).
             pooling: (scalar) A :class:`~regrex.models.pooling.PoolingStrategy` collapsing
                 the encoder bin axis (e.g. ``MeanPool()``, ``FlattenPool(n_bins=2)``,
-                ``AdaptiveAvgPool(4)``, ``CenterCropPool(2)``). Defaults to ``MeanPool()``.
+                ``AdaptiveAvgPoolFlatten(4)``, ``CenterCropPool(2)``). Defaults to ``MeanPool()``.
             hidden_sizes: (scalar) MLP head hidden widths; empty/``None`` = single linear.
             dropout: (scalar) Dropout after each hidden layer.
             activation: (scalar) Hidden-layer activation, ``"relu"`` or ``"gelu"``.
@@ -615,6 +615,8 @@ class AlphaGenomeAdapter(BaseAdapter):
         # base_model.model) rather than holding a second reference to it.
         ag_model = cast(AlphaGenome, self.base_model.model)
         trunk, _ = ag_model.encoder(x)  # (B, C, T), channels-first
+        # bin_mask is left None: the bp content mask is not yet reduced to encoder-bin
+        # resolution (hook tracked in #260), so pooling sees the full bin axis as content.
         return self.readout(trunk.transpose(1, 2))  # -> (B, T, C) -> (B, 1, C)
 
     @property

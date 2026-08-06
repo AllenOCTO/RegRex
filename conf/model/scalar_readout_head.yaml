@@ -11,10 +11,10 @@ in_channels: 1536   # backbone per-bin channel dim (e.g. AlphaGenome encoder = 1
 num_tracks: 2       # C — number of output tracks (e.g. cell types)
 
 # Pooling is a PoolingStrategy object (Hydra-instantiated). Swap it to pick the behaviour:
-#   MeanPool         — masked mean over bins (any input_bins, no bin count)
-#   FlattenPool      — center-crop/pad to n_bins + flatten (position-preserving; needs n_bins)
-#   CenterCropPool   — strict center-crop to n_bins + flatten (errors if input_bins < n_bins)
-#   AdaptiveAvgPool  — adaptive-avg-pool to output_bins + flatten (resamples any input_bins)
+#   MeanPool                — masked mean over bins (any input_bins, no bin count)
+#   FlattenPool             — flatten a fixed n_bins (position-preserving; errors if input_bins != n_bins)
+#   CenterCropPool          — strict center-crop to n_bins + flatten (errors if input_bins < n_bins)
+#   AdaptiveAvgPoolFlatten  — adaptive-avg-pool to output_bins + flatten (resamples any input_bins)
 pooling:
   _target_: regrex.models.pooling.MeanPool
   # e.g. flatten to 2 bins instead:

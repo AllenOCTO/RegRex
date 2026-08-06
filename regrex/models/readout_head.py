@@ -73,7 +73,7 @@ class ScalarReadoutHead(nn.Module):
     (:class:`~regrex.models.pooling.MeanPool`,
     :class:`~regrex.models.pooling.FlattenPool`,
     :class:`~regrex.models.pooling.CenterCropPool`,
-    :class:`~regrex.models.pooling.AdaptiveAvgPool`, …). It maps
+    :class:`~regrex.models.pooling.AdaptiveAvgPoolFlatten`, …). It maps
     ``(B, input_bins, in_channels)`` -> ``(B, feature_dim)`` and reports ``feature_dim`` so
     the MLP head is sized before any forward. New pooling behaviours plug in by adding a
     strategy, not by editing this head.
@@ -85,7 +85,7 @@ class ScalarReadoutHead(nn.Module):
         in_channels: Input channel count (backbone per-bin embedding width).
         num_tracks: Output track count ``C``.
         pooling: A :class:`~regrex.models.pooling.PoolingStrategy` that collapses the bin
-            axis (e.g. ``MeanPool()``, ``FlattenPool(n_bins=2)``, ``AdaptiveAvgPool(4)``).
+            axis (e.g. ``MeanPool()``, ``FlattenPool(n_bins=2)``, ``AdaptiveAvgPoolFlatten(4)``).
         hidden_sizes: MLP hidden-layer widths; empty/``None`` means a single linear layer.
         dropout: Dropout probability after each hidden layer.
         activation: Hidden-layer activation, ``"relu"`` or ``"gelu"``.
