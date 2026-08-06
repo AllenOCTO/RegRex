@@ -182,8 +182,10 @@ def pooled_pearson(preds: torch.Tensor, targets: torch.Tensor) -> float:
     return metric.compute().item()
 
 
-stage1_ckpt = next((RUN_DIR / "checkpoints").glob("epoch=*.ckpt"))
-stage2_ckpt = next((RUN_DIR / "checkpoints" / "stage2").glob("epoch=*.ckpt"))
+stage1_ckpt = max((RUN_DIR / "checkpoints").glob("*.ckpt"), key=lambda p: p.stat().st_mtime, default=None)
+stage2_ckpt = max((RUN_DIR / "checkpoints" / "stage2").glob("*.ckpt"), key=lambda p: p.stat().st_mtime, default=None)
+if stage1_ckpt is None or stage2_ckpt is None:
+    raise FileNotFoundError(f"No stage checkpoint(s) found under {RUN_DIR / 'checkpoints'}; did training finish successfully?")
 p1, t1 = predict_test(stage1_ckpt)
 p2, t2 = predict_test(stage2_ckpt)
 r_probe, r_finetune = pooled_pearson(p1, t1), pooled_pearson(p2, t2)
