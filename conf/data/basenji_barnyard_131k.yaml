@@ -4,14 +4,14 @@
 # stored input window differs (131,072 here vs Enformer's 196,608).
 # Built by regrex.data.tfr_to_zarr; splits are the official train/valid/test partition.
 _target_: regrex.data.lightning_datamodule.ZarrDataModule
-zarr_root: gs://s2f-data/datasets/multi-species/basenji_barnyard_131k/dataset.zarr
+zarr_root: ???
 mode: multi-species
 species:
   - human
   - mouse
 split_config:
   method: orthology
-  splits_dir: gs://s2f-data/datasets/multi-species/basenji_barnyard_131k/tables
+  splits_dir: ???
 batch_size: 1
 num_workers: 8
 pin_memory: true
