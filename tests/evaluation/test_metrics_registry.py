@@ -327,6 +327,36 @@ class TestEnformerFig1Metrics:
             rtol=1e-5,
         )
 
+    def test_pearson_flat_per_target_single_target(self) -> None:
+        """Regression: single-target (C == 1) heads must compute a real correlation,
+        not fall back to 0.0 because the state tensor happens to have ``numel() == 1``.
+        """
+        torch.manual_seed(3)
+        N, L = 6, 10
+        preds = torch.rand(N, L, 1)
+        targets = preds + 0.1 * torch.randn(N, L, 1)
+
+        metric = PearsonCorrFlatPerTarget()
+        metric.update(preds, targets)
+        result = metric.compute()
+
+        p_flat = preds.reshape(-1).numpy()
+        t_flat = targets.reshape(-1).numpy()
+        p_c = p_flat - p_flat.mean()
+        t_c = t_flat - t_flat.mean()
+        expected = (p_c * t_c).sum() / np.sqrt((p_c**2).sum() * (t_c**2).sum())
+
+        # torchmetrics.Metric.compute() squeezes single-element tensors, so with
+        # C == 1 we get a scalar rather than a (1,) tensor. The critical property is
+        # that a real correlation was computed rather than the buggy 0.0 fallback.
+        assert result.numel() == 1
+        np.testing.assert_allclose(result.reshape(-1).cpu().numpy(), [expected], atol=1e-5)
+
+    def test_pearson_flat_per_target_empty_state(self) -> None:
+        """No updates → return zeros without invoking division-by-zero."""
+        result = PearsonCorrFlatPerTarget().compute()
+        assert torch.equal(result, torch.zeros_like(result))
+
 
 class TestRegistryCompleteness:
     """Test that the registry is well-formed."""

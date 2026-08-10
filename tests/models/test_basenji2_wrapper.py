@@ -29,14 +29,28 @@ def mock_basenji2_cls():
         mock_model = Mock()
 
         def _forward(x, return_only_embeddings=False):
-            # Basenji2 takes (B, 4, L) and returns (B, output_bins, C)
+            # Basenji2 takes (B, 4, L) and returns (B, output_bins, C).
+            # Multiply by a per-batch scalar derived from x so autograd links the
+            # output back to x — otherwise gradient-preservation tests trivially
+            # pass on a disconnected zeros tensor.
             B = x.shape[0]
-            out = torch.zeros(B, _BINS, _C)
-            if x.requires_grad:
-                out = out.requires_grad_(True)
-            return out
+            scale = x.reshape(B, -1).sum(dim=-1).view(B, 1, 1)  # (B, 1, 1)
+            return torch.zeros(B, _BINS, _C, device=x.device) + 0.0 * scale
 
         mock_model.side_effect = _forward
+
+        # Multi-head construction reads trunk output width from the placeholder head
+        # and swaps the head module out; provide a real int and a real callable trunk.
+        _TRUNK_CHANNELS = 1536
+        mock_model.model.head.final.block = [None, Mock(in_features=_TRUNK_CHANNELS), None]
+
+        def _trunk(x):
+            B = x.shape[0]
+            scale = x.reshape(B, -1).sum(dim=-1).view(B, 1, 1)
+            return torch.zeros(B, _TRUNK_CHANNELS, _BINS, device=x.device) + 0.0 * scale
+
+        mock_model.model.trunk = _trunk
+
         mock_cls.return_value = mock_model
         yield mock_cls
 
@@ -145,6 +159,57 @@ class TestForwardOnehot:
         x = torch.randn(1, _INPUT_L, NUM_BASES, requires_grad=True)
         out = w.forward_onehot(x)
         assert out.requires_grad
+        out.sum().backward()
+        assert x.grad is not None
+
+
+class TestOutputShapeValidation:
+    def test_wrong_bin_count_raises(self, mock_basenji2_cls):
+        """If the underlying model returns a different bin count than configured,
+        forward must raise rather than silently propagating a mis-shaped tensor."""
+        w = Basenji2Wrapper()
+        # Replace the mock's side_effect so the model returns the wrong bin count.
+        mock_basenji2_cls.return_value.side_effect = lambda x, **_: torch.zeros(x.shape[0], _BINS + 1, _C)
+        with pytest.raises(ValueError, match="Expected Basenji2 head output shape"):
+            w.forward(torch.randn(2, _INPUT_L, NUM_BASES))
+
+
+class TestMultiSpeciesForward:
+    def test_forward_returns_dict_per_species(self, mock_basenji2_cls):
+        w = Basenji2Wrapper(
+            output_heads={"human": 5, "mouse": 3},
+            input_length=_INPUT_L,
+            bin_size=_BIN,
+            output_bins=_BINS,
+        )
+        x = torch.randn(2, _INPUT_L, NUM_BASES)
+        out = w.forward(x)
+        assert isinstance(out, dict)
+        assert set(out) == {"human", "mouse"}
+        assert out["human"].shape == (2, _BINS, 5)
+        assert out["mouse"].shape == (2, _BINS, 3)
+
+    def test_forward_onehot_requires_species_for_multi_head(self, mock_basenji2_cls):
+        w = Basenji2Wrapper(
+            output_heads={"human": 5, "mouse": 3},
+            input_length=_INPUT_L,
+            bin_size=_BIN,
+            output_bins=_BINS,
+        )
+        x = torch.randn(1, _INPUT_L, NUM_BASES)
+        with pytest.raises(ValueError, match="requires 'species'"):
+            w.forward_onehot(x)
+
+    def test_forward_onehot_selects_species(self, mock_basenji2_cls):
+        w = Basenji2Wrapper(
+            output_heads={"human": 5, "mouse": 3},
+            input_length=_INPUT_L,
+            bin_size=_BIN,
+            output_bins=_BINS,
+        )
+        x = torch.randn(2, _INPUT_L, NUM_BASES)
+        out = w.forward_onehot(x, species="mouse")
+        assert out.shape == (2, _BINS, 3)
 
 
 class TestFreezingStructure:
@@ -178,6 +243,46 @@ class TestCreateBasenji2:
         assert w.input_length == 65536
         assert w.bin_size == 64
         assert w.output_bins == 1024
+
+    def test_species_list_accepted_and_ignored(self, mock_basenji2_cls):
+        # BaseLightningModule injects species_list uniformly for all factories;
+        # single-species Basenji2 must accept it and normalize the head name.
+        names = [f"t{i}" for i in range(3)]
+        w = create_basenji2(
+            target_names=names,
+            species_list=["head"],
+            input_length=_INPUT_L,
+            bin_size=_BIN,
+            output_bins=_BINS,
+        )
+        assert isinstance(w, Basenji2Wrapper)
+        assert w.target_names == names
+        assert w.is_single_head is True
+
+    def test_multi_species_dict_target_names(self, mock_basenji2_cls):
+        # Multi-species barnyard-style config: dict target_names + species_list of length > 1.
+        target_names = {"human": [f"h{i}" for i in range(4)], "mouse": [f"m{i}" for i in range(2)]}
+        w = create_basenji2(
+            target_names=target_names,
+            species_list=["human", "mouse"],
+            input_length=_INPUT_L,
+            bin_size=_BIN,
+            output_bins=_BINS,
+        )
+        assert isinstance(w, Basenji2Wrapper)
+        assert w.is_single_head is False
+        assert w.output_heads == {"human": 4, "mouse": 2}
+        assert w.target_names == target_names
+
+    def test_multi_species_list_raises(self, mock_basenji2_cls):
+        with pytest.raises(ValueError, match="target_names must be a dict"):
+            create_basenji2(
+                target_names=["a", "b"],
+                species_list=["human", "mouse"],
+                input_length=_INPUT_L,
+                bin_size=_BIN,
+                output_bins=_BINS,
+            )
 
 
 class TestPredictOnSequence:

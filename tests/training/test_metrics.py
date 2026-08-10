@@ -97,6 +97,14 @@ class TestParseAssayGroups:
         groups = parse_assay_groups(names, group_re="^([A-Z]+):", name_to_label={"ENC001": "CAGE:brain"})
         assert groups == {"CAGE": [0], "DNASE": [1]}
 
+    def test_invalid_n_tokens_raises(self) -> None:
+        with pytest.raises(ValueError, match="n_tokens must be >= 1"):
+            parse_assay_groups(["CHIP_seq_CTCF__ENC001"], n_tokens=0)
+
+    def test_group_re_without_capture_group_raises(self) -> None:
+        with pytest.raises(ValueError, match="capture group"):
+            parse_assay_groups(["B_cell"], group_re="B_cell")
+
 
 class TestLoadTrackLabelMap:
     @staticmethod

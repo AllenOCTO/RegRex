@@ -254,6 +254,11 @@ def _load_pretrained_weights(
     if architecture == "basenji2":
         from regrex.models.basenji2 import Basenji2Wrapper
 
+        # Basenji2 weights are fetched from Zenodo by basenji2_pytorch; the registry
+        # `path` is informational (documents provenance) and cannot redirect the fetch.
+        logger.debug(
+            f"Basenji2 loads weights from Zenodo via basenji2_pytorch; registry path={repo_id!r} is informational only."
+        )
         return Basenji2Wrapper.from_pretrained()
 
     msg = (

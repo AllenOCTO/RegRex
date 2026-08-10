@@ -462,8 +462,11 @@ class PearsonCorrFlatPerTarget(torchmetrics.Metric):
 
     def compute(self) -> torch.Tensor:
         """Return ``(C,)`` Pearson r per target across all accumulated positions."""
-        if self.sum_p.numel() <= 1:
-            return torch.tensor(0.0, device=self.device)
+        # `sum_p` is scalar-shaped only before the first update; using `numel() <= 1`
+        # to detect "no updates yet" would also swallow legitimate single-target (C == 1)
+        # heads. Check `count` instead so we cover both empty and C == 1 correctly.
+        if torch.all(self.count == 0):
+            return torch.zeros_like(self.sum_p, dtype=torch.float32)
 
         n = self.count.clamp(min=1.0)
         mean_p = self.sum_p / n
@@ -1132,6 +1135,10 @@ def parse_assay_groups(
     if group_re is not None:
         pattern = re.compile(group_re)
         has_named = bool(pattern.groupindex)
+        if not has_named and pattern.groups < 1:
+            msg = f"group_re must contain at least one capture group or named group; got {group_re!r}"
+            logger.error(msg)
+            raise ValueError(msg)
         for i, name in enumerate(target_names):
             m = pattern.search(name)
             if m:
@@ -1140,6 +1147,10 @@ def parse_assay_groups(
                 label = "Other"
             groups.setdefault(label, []).append(i)
     else:
+        if n_tokens < 1:
+            msg = f"n_tokens must be >= 1, got {n_tokens}"
+            logger.error(msg)
+            raise ValueError(msg)
         for i, name in enumerate(target_names):
             desc = name.split("__")[0] if "__" in name else name
             tokens = desc.split("_")
