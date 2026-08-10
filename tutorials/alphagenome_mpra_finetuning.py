@@ -21,6 +21,8 @@
 # (full fine-tune). Background and results writeup:
 # [genomicsxai.github.io/blogs/2026-002](https://genomicsxai.github.io/blogs/2026-002/).
 #
+# *By Alan Murphy, Alejandra Durán, and Peter K. Koo.*
+#
 # Every piece is standard regrex functionality:
 #
 # * data — `scripts/mpra/prepare_lentimpra.py` (download + 281 bp construct + fold split) →
@@ -51,9 +53,6 @@
 # %% [markdown]
 # ## Setup
 # %%
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -71,16 +70,9 @@ torch.manual_seed(2301)
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 CELL_TYPE = "HepG2"  # also available in human_legnet: K562, WTC11
-# QUICK=1 runs a fast end-to-end smoke (1 epoch/stage, a few batches) to check the pipeline.
-# Leave it unset for the faithful reference recipe (config defaults: 100/50 epochs, early stopping).
-QUICK = os.environ.get("TUTORIAL_QUICK") == "1"
 
-# Resolve the repo root so the script + data paths work regardless of the notebook's cwd.
+# Run this tutorial from the repo root.
 REPO = Path.cwd()
-while not (REPO / "scripts" / "mpra" / "prepare_lentimpra.py").exists() and REPO != REPO.parent:
-    REPO = REPO.parent
-if not (REPO / "scripts" / "mpra" / "prepare_lentimpra.py").exists():
-    raise FileNotFoundError("Could not find scripts/mpra/prepare_lentimpra.py; run this tutorial from within the RegRex repository.")
 DATA_DIR = REPO / "data" / "lentimpra"
 RUN_DIR = REPO / "outputs" / f"alphagenome_mpra_{CELL_TYPE}"
 RAW_CSV = DATA_DIR / f"{CELL_TYPE}_all.csv"  # prep output (both strands)
@@ -92,20 +84,18 @@ CSV = DATA_DIR / f"{CELL_TYPE}_train.csv"  # forward-strand-only, model-ready
 # `prepare_lentimpra.py` downloads the human_legnet table, appends the minimal
 # promoter + barcode so each 230 bp CRE becomes the **281 bp** reporter construct the assay
 # actually measures, and derives a `split` from the cross-validation `fold` (fold 10 → test,
-# fold 1 → val, else train). We then keep one orientation per CRE (`rev == 0`), matching the
-# reference — this is what makes the test fold 12,298 sequences.
+# fold 1 → val, else train). Run it from the repo root:
+#
+# ```bash
+# uv run python scripts/mpra/prepare_lentimpra.py \
+#   --cell-type HepG2 --data-dir data/lentimpra --out data/lentimpra/HepG2_all.csv
+# ```
+#
+# We then keep one orientation per CRE (`rev == 0`), matching the reference — this is what
+# makes the test fold 12,298 sequences.
 # %%
-subprocess.run(
-    [
-        sys.executable,
-        str(REPO / "scripts/mpra/prepare_lentimpra.py"),
-        "--cell-type", CELL_TYPE,
-        "--data-dir", str(DATA_DIR),
-        "--out", str(RAW_CSV),
-    ],
-    cwd=REPO,
-    check=True,
-)
+if not RAW_CSV.exists():
+    raise FileNotFoundError(f"{RAW_CSV} not found — run the prepare_lentimpra.py command above first.")
 df = pd.read_csv(RAW_CSV)
 n_before = len(df)
 df = df[df["rev"] == 0].reset_index(drop=True)  # forward strand only
@@ -119,6 +109,7 @@ logger.info(f"Split sizes: {df['split'].value_counts().to_dict()}")
 # The datamodule center-crops/pads sequences to `input_length=281` (padding with neutral `N`)
 # and yields integer-encoded sequences `[B, L]` plus one scalar activity per sequence `[B, 1, 1]`.
 # %%
+# Map the CSV's sequence/target/split columns into the datamodule and crop/pad to the 281 bp construct.
 datamodule = SequenceRegressionDataModule(
     table_path=str(CSV),
     sequence_column="seq",
@@ -142,24 +133,19 @@ logger.info(
 # are orchestrated by `regrex/train.py` from `config_finetune_alphagenome_mpra.yaml`, which
 # pins the reference hyperparameters: 281 bp input, `flatten` pooling over 3 encoder bins,
 # a `[1024]` hidden head with 0.1 dropout, a constant LR of 3e-4 in both stages, effective
-# batch 1024, and best-by-val checkpoint selection. Rather than reimplement that here, we
-# invoke the real entrypoint (needs a GPU).
-# %%
-overrides = [
-    "--config-name", "config_finetune_alphagenome_mpra",
-    f"data.table_path={CSV}",
-    f"hydra.run.dir={RUN_DIR}",
-]
-if QUICK:
-    overrides += [
-        "trainer.max_epochs=1",
-        "two_stage.second_stage_epochs=1",
-        "+trainer.limit_train_batches=4",
-        "+trainer.limit_val_batches=4",
-        "+trainer.num_sanity_val_steps=0",
-        "callbacks.early_stopping.patience=1",
-    ]
-subprocess.run([sys.executable, str(REPO / "regrex/train.py"), *overrides], cwd=REPO, check=True)
+# batch 1024, and best-by-val checkpoint selection. Rather than reimplement that here, run the
+# real entrypoint from the repo root (needs a GPU):
+#
+# ```bash
+# uv run python regrex/train.py \
+#   --config-name config_finetune_alphagenome_mpra \
+#   data.table_path=data/lentimpra/HepG2_train.csv \
+#   hydra.run.dir=outputs/alphagenome_mpra_HepG2
+# ```
+#
+# To smoke-test the pipeline fast, append:
+# `trainer.max_epochs=1 two_stage.second_stage_epochs=1 +trainer.limit_train_batches=4
+# +trainer.limit_val_batches=4 +trainer.num_sanity_val_steps=0 callbacks.early_stopping.patience=1`.
 
 # %% [markdown]
 # ## Evaluate on the held-out test fold
@@ -184,10 +170,10 @@ def pooled_pearson(preds: torch.Tensor, targets: torch.Tensor) -> float:
     return metric.compute().item()
 
 
-stage1_ckpt = max((RUN_DIR / "checkpoints").glob("*.ckpt"), key=lambda p: p.stat().st_mtime, default=None)
-stage2_ckpt = max((RUN_DIR / "checkpoints" / "stage2").glob("*.ckpt"), key=lambda p: p.stat().st_mtime, default=None)
+stage1_ckpt = next((RUN_DIR / "checkpoints").glob("epoch=*.ckpt"), None)
+stage2_ckpt = next((RUN_DIR / "checkpoints" / "stage2").glob("epoch=*.ckpt"), None)
 if stage1_ckpt is None or stage2_ckpt is None:
-    raise FileNotFoundError(f"No stage checkpoint(s) found under {RUN_DIR / 'checkpoints'}; did training finish successfully?")
+    raise FileNotFoundError(f"No stage-1/stage-2 checkpoints under {RUN_DIR} — run the train.py command above first.")
 p1, t1 = predict_test(stage1_ckpt)
 p2, t2 = predict_test(stage2_ckpt)
 r_probe, r_finetune = pooled_pearson(p1, t1), pooled_pearson(p2, t2)
