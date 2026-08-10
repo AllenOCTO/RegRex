@@ -12,11 +12,6 @@ on:
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/tutorials.yaml'
-  push:
-    # Temporary branch trigger for testing this workflow before merge.
-    # Remove this push trigger before merging into dev.
-    branches:
-      - feat/tutorial-docs-pipeline
   workflow_dispatch:
 
 permissions:

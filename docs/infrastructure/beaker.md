@@ -274,11 +274,6 @@ beaker image create --name ed-experiment ed-experiment:cuda12.8-dev-ubuntu22.04-
 !!! warning
     Rotate the `GITHUB_TOKEN` PAT if it is ever exposed outside the team.
 
-!!! danger "Do not use this image for untrusted code"
-    The baked credential can be read by arbitrary code in the container. CI
-    jobs that execute untrusted commits must use a credential-free image and fetch the immutable public
-    source archive selected by the trusted submission workflow.
-
 ## Verifying your setup
 
 Walk through [Compose and submit, step by step](#compose-and-submit-step-by-step) with the image set to your own and submit the example task. Check that it runs successfully with GPU support — the task should reach the `running` state on your cluster and stream logs in the Beaker UI.

@@ -1,16 +1,6 @@
 name: Run Tutorials on Beaker
 
 on:
-  push:
-    # Temporary dry-run trigger for validating the Beaker specification.
-    # Remove this push trigger before merging into dev.
-    branches:
-      - feat/tutorial-docs-pipeline
-    paths:
-      - 'tutorials/manifest.yaml'
-      - 'scripts/submit_tutorials_beaker.py'
-      - 'tests/scripts/test_submit_tutorials_beaker.py'
-      - '.github/workflows/tutorials-beaker.yaml'
   workflow_dispatch:
     inputs:
       commit_sha:
@@ -44,7 +34,7 @@ env:
 jobs:
   dry-run:
     name: Validate Beaker workload
-    if: github.event_name == 'push' || inputs.dry_run
+    if: inputs.dry_run
     runs-on: ubuntu-latest
     steps:
       - name: Checkout workflow source
@@ -94,8 +84,7 @@ jobs:
       - name: Checkout trusted submission tooling
         uses: actions/checkout@v6
         with:
-          # Temporary while this workflow is reviewed; restore `dev` before merge.
-          ref: feat/tutorial-docs-pipeline
+          ref: dev
           persist-credentials: false
 
       - name: Checkout requested tutorial source
