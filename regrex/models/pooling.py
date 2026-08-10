@@ -188,11 +188,13 @@ class AdaptiveAvgPoolFlatten(PoolingStrategy):
     a varying bin count while still keeping some positional resolution, and flattens the
     result (hence the ``Flatten`` suffix — it is not a mean).
 
-    Pooling spans the **full** bin axis. Masked bins are zeroed before pooling; the average
-    is not renormalised by the mask (fill contributes 0), which is exact when there is no
-    fill (the current MPRA case, where ``bin_mask`` is always ``None``) and an approximation
-    otherwise. Per-sample *valid-span* pooling (resampling only each sample's content bins)
-    is deferred until the ``bin_mask`` hook is wired end-to-end (#260).
+    Pooling spans the **full** bin axis, so it is only correct when every bin is content.
+    A ``bin_mask`` is **not supported** and raises: with padding, adaptive pooling over the
+    full axis would shift the pooling windows and denominator (e.g. valid ``[1, 3]`` padded
+    to four bins pools to ``1.0`` for ``output_bins=1``, not the valid-span ``2.0``), so
+    silently accepting a mask would return biased values. Per-sample *valid-span* pooling
+    (resampling only each sample's content bins) is deferred until the ``bin_mask`` hook is
+    wired end-to-end (#260); until then the current MPRA path passes ``bin_mask=None``.
     """
 
     def __init__(self, output_bins: int) -> None:
@@ -208,7 +210,14 @@ class AdaptiveAvgPoolFlatten(PoolingStrategy):
 
     def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
         batch, _length, channels = x.shape
-        x = _apply_bin_mask(x, bin_mask)
+        if bin_mask is not None:
+            msg = (
+                "AdaptiveAvgPoolFlatten does not support bin_mask: it pools over the full bin "
+                "axis, so a mask would bias the result (valid-span pooling is deferred, #260). "
+                "Pass bin_mask=None."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
         # (B, T, C) -> (B, C, T) -> adaptive pool -> (B, C, output_bins) -> (B, output_bins, C)
         pooled = nn.functional.adaptive_avg_pool1d(x.transpose(1, 2), self.output_bins).transpose(1, 2)
         return pooled.reshape(batch, self.output_bins * channels)

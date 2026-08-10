@@ -187,6 +187,12 @@ class TestAdaptiveAvgPoolFlatten:
         with pytest.raises(ValueError, match="output_bins"):
             AdaptiveAvgPoolFlatten(0)
 
+    def test_raises_on_bin_mask(self):
+        # Pooling spans the full axis; a mask would bias the result (valid-span deferred, #260),
+        # so it must fail loudly rather than silently return a padding-dependent value.
+        with pytest.raises(ValueError, match="bin_mask"):
+            AdaptiveAvgPoolFlatten(1)(torch.randn(1, 4, 3), torch.ones(1, 4, dtype=torch.bool))
+
 
 @pytest.mark.parametrize("pooling", _STRATEGIES)
 def test_all_are_pooling_strategy_and_differentiable(pooling):
