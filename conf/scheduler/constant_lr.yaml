@@ -1,0 +1,7 @@
+# Constant learning rate — no warmup, no decay. Implemented as a LinearLR held at the
+# base LR for its whole (1-step) schedule, so the optimizer's `lr` never changes.
+# Use when a recipe specifies a flat LR (e.g. AlphaGenome lentiMPRA finetuning).
+_target_: torch.optim.lr_scheduler.LinearLR
+start_factor: 1.0
+end_factor: 1.0
+total_iters: 1
