@@ -62,8 +62,8 @@ class BorzoiWrapper(BaseModel):
             dim: Model hidden dimension.
             use_flash_attention: Use flash-attention kernels (``flashzoi``) instead of
                 standard attention. Requires the optional ``flash-attn`` package
-                (``uv sync --group flash-attn``); falls back to standard attention
-                with a warning if it is not installed.
+                (run ``uv sync`` first, then ``uv sync --group flash-attn``); falls
+                back to standard attention with a warning if it is not installed.
             **borzoi_kwargs: Extra kwargs forwarded to ``Borzoi.from_hparams``.
         """
         super().__init__()
@@ -72,7 +72,8 @@ class BorzoiWrapper(BaseModel):
             if importlib.util.find_spec("flash_attn") is None:
                 logger.warning(
                     "use_flash_attention=True but flash-attn is not installed; "
-                    "falling back to standard attention. Install with `uv sync --group flash-attn`."
+                    "falling back to standard attention. Run `uv sync` first, then "
+                    "`uv sync --group flash-attn`."
                 )
             else:
                 try:
@@ -80,7 +81,8 @@ class BorzoiWrapper(BaseModel):
                 except (ImportError, OSError) as exc:
                     logger.warning(
                         "use_flash_attention=True but flash-attn could not be imported (%s); "
-                        "falling back to standard attention. Install with `uv sync --group flash-attn`.",
+                        "falling back to standard attention. Run `uv sync` first, then "
+                        "`uv sync --group flash-attn`.",
                         exc,
                     )
                 else:

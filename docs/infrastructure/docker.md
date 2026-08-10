@@ -81,14 +81,15 @@ instead compiles against whatever torch actually resolves, at the cost of a slow
 docker build -f Dockerfile.flash-attn -t regrex:flash-attn .
 
 docker run --rm --gpus all regrex:flash-attn \
-  uv run python -c "import torch, flash_attn; print(torch.__version__, flash_attn.__version__)"
+  uv run --no-sync python -c "import torch, flash_attn; print(torch.__version__, flash_attn.__version__)"
 ```
 
 The slow part only happens once, at image build time. `flash-attn` is a normal
-`uv.lock`-pinned package once built — any later `uv sync --group flash-attn` (e.g. in
-a container started from this image, or a derived Dockerfile `FROM regrex:flash-attn`)
-just audits the venv against the lockfile, sees it already satisfied, and returns in
-under a second. It does not re-download or recompile.
+`uv.lock`-pinned package once built — any later
+`uv sync --frozen --no-dev --group flash-attn` (e.g. in a container started from this
+image, or a derived Dockerfile `FROM regrex:flash-attn`) just audits the venv against
+the lockfile, sees it already satisfied, and returns in under a second. It does not
+re-download or recompile.
 
 !!! warning "Slow build"
     Compiling flash-attn's CUDA kernels typically takes 15–40+ minutes depending on

@@ -15,7 +15,7 @@
 #
 # Run (needs the NVIDIA Container Toolkit on the host):
 #   docker run --rm --gpus all regrex:flash-attn \
-#     uv run python -c "import torch, flash_attn; print(torch.__version__, flash_attn.__version__)"
+#     uv run --no-sync python -c "import torch, flash_attn; print(torch.__version__, flash_attn.__version__)"
 FROM nvidia/cuda:12.8.0-devel-ubuntu22.04
 
 SHELL ["/bin/bash", "-c"]

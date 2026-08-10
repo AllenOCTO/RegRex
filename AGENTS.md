@@ -129,7 +129,7 @@ For an axis not covered, use a descriptive name (`n_samples`, `embedding_dim`) o
 
 ```bash
 # Environment setup
-uv sync                                    # install all dependencies
+uv sync                                    # install core runtime dependencies
 uv sync --group dev                        # include dev tools
 uv run pre-commit install                  # set up pre-commit hooks
 
