@@ -53,6 +53,9 @@
 # %% [markdown]
 # ## Setup
 # %%
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -69,14 +72,34 @@ logger = setup_logger("alphagenome_mpra_finetuning")
 torch.manual_seed(2301)
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
+TUTORIAL_MODE = os.environ.get("REGREX_TUTORIAL_MODE", "preview")
+if TUTORIAL_MODE not in {"preview", "full"}:
+    msg = f"REGREX_TUTORIAL_MODE must be 'preview' or 'full', got {TUTORIAL_MODE!r}"
+    logger.error(msg)
+    raise ValueError(msg)
+PREVIEW = TUTORIAL_MODE == "preview"
+
 CELL_TYPE = "HepG2"  # also available in human_legnet: K562, WTC11
 
-# Run this tutorial from the repo root.
-REPO = Path.cwd()
+
+def find_repo_root(start: Path) -> Path:
+    """Find the repository root from a notebook or command-line working directory."""
+    for candidate in (start, *start.parents):
+        if (candidate / "scripts" / "mpra" / "prepare_lentimpra.py").is_file():
+            return candidate
+    msg = f"Could not find the RegRex repository above {start}"
+    logger.error(msg)
+    raise FileNotFoundError(msg)
+
+
+REPO = find_repo_root(Path.cwd().resolve())
 DATA_DIR = REPO / "data" / "lentimpra"
-RUN_DIR = REPO / "outputs" / f"alphagenome_mpra_{CELL_TYPE}"
+RUN_DIR = REPO / "outputs" / f"alphagenome_mpra_{CELL_TYPE}_{TUTORIAL_MODE}"
 RAW_CSV = DATA_DIR / f"{CELL_TYPE}_all.csv"  # prep output (both strands)
 CSV = DATA_DIR / f"{CELL_TYPE}_train.csv"  # forward-strand-only, model-ready
+TUTORIAL_BATCH_SIZE = 1 if PREVIEW else 64
+PREVIEW_TEST_BATCHES = 8
+logger.info("Running the %s tutorial in %s mode on %s", CELL_TYPE, TUTORIAL_MODE, DEVICE)
 
 # %% [markdown]
 # ## Data — download, build the 281 bp construct, keep forward strand
@@ -95,12 +118,30 @@ CSV = DATA_DIR / f"{CELL_TYPE}_train.csv"  # forward-strand-only, model-ready
 # makes the test fold 12,298 sequences.
 # %%
 if not RAW_CSV.exists():
-    raise FileNotFoundError(f"{RAW_CSV} not found — run the prepare_lentimpra.py command above first.")
+    subprocess.run(
+        [
+            sys.executable,
+            str(REPO / "scripts" / "mpra" / "prepare_lentimpra.py"),
+            "--cell-type",
+            CELL_TYPE,
+            "--data-dir",
+            str(DATA_DIR),
+            "--out",
+            str(RAW_CSV),
+        ],
+        cwd=REPO,
+        check=True,
+    )
 df = pd.read_csv(RAW_CSV)
 n_before = len(df)
 df = df[df["rev"] == 0].reset_index(drop=True)  # forward strand only
 df.to_csv(CSV, index=False)
-logger.info(f"Kept {len(df)}/{n_before} forward-strand rows; construct length = {len(df['seq'].iloc[0])} bp")
+logger.info(
+    "Kept %d/%d forward-strand rows; construct length = %d bp",
+    len(df),
+    n_before,
+    len(df["seq"].iloc[0]),
+)
 logger.info(f"Split sizes: {df['split'].value_counts().to_dict()}")
 
 # %% [markdown]
@@ -116,8 +157,8 @@ datamodule = SequenceRegressionDataModule(
     target_columns=["mean_value"],
     input_length=281,
     splitter=ColumnSplitter(split_column="split"),
-    batch_size=64,
-    num_workers=4,
+    batch_size=TUTORIAL_BATCH_SIZE,
+    num_workers=0 if PREVIEW else 4,
 )
 datamodule.setup()
 batch = next(iter(datamodule.train_dataloader()))
@@ -133,32 +174,61 @@ logger.info(
 # are orchestrated by `regrex/train.py` from `config_finetune_alphagenome_mpra.yaml`, which
 # pins the reference hyperparameters: 281 bp input, `flatten` pooling over 3 encoder bins,
 # a `[1024]` hidden head with 0.1 dropout, a constant LR of 3e-4 in both stages, effective
-# batch 1024, and best-by-val checkpoint selection. Rather than reimplement that here, run the
-# real entrypoint from the repo root (needs a GPU):
+# batch 1024, and best-by-val checkpoint selection. This cell invokes that real entrypoint
+# rather than duplicating its training logic.
 #
-# ```bash
-# uv run python regrex/train.py \
-#   --config-name config_finetune_alphagenome_mpra \
-#   data.table_path=data/lentimpra/HepG2_train.csv \
-#   hydra.run.dir=outputs/alphagenome_mpra_HepG2
-# ```
-#
-# To smoke-test the pipeline fast, append:
-# `trainer.max_epochs=1 two_stage.second_stage_epochs=1 +trainer.limit_train_batches=4
-# +trainer.limit_val_batches=4 +trainer.num_sanity_val_steps=0 callbacks.early_stopping.patience=1`.
+# Published previews set `REGREX_TUTORIAL_MODE=preview`: one training and validation batch
+# per stage, batch size 1, and one epoch per stage. These smoke-test metrics do **not** claim
+# to reproduce the reference result. Set `REGREX_TUTORIAL_MODE=full` to use the configured
+# 100/50 epochs and evaluate the complete held-out fold.
+# %%
+train_command = [
+    sys.executable,
+    str(REPO / "regrex" / "train.py"),
+    "--config-name",
+    "config_finetune_alphagenome_mpra",
+    f"data.table_path={CSV}",
+    f"hydra.run.dir={RUN_DIR}",
+]
+if PREVIEW:
+    train_command.extend(
+        [
+            "data.batch_size=1",
+            "data.num_workers=0",
+            "data.pin_memory=false",
+            "trainer.max_epochs=1",
+            "trainer.accumulate_grad_batches=1",
+            "trainer.enable_progress_bar=false",
+            "trainer.enable_model_summary=false",
+            "+trainer.limit_train_batches=1",
+            "+trainer.limit_val_batches=1",
+            "+trainer.num_sanity_val_steps=0",
+            "callbacks.early_stopping.patience=1",
+            "two_stage.second_stage_epochs=1",
+        ]
+    )
+subprocess.run(train_command, cwd=REPO, check=True)
+
+# %% [markdown]
+# The preview deliberately checks orchestration, checkpointing, reload/unfreeze, inference,
+# and plotting with minimal compute. Use full mode for scientifically comparable metrics.
+
 
 # %% [markdown]
 # ## Evaluate on the held-out test fold
 #
-# We load each stage's best-by-val checkpoint and predict the whole test split, then score
-# with `PearsonCorrAcrossBatchPerTarget`.
+# We load each stage's best-by-val checkpoint and score with
+# `PearsonCorrAcrossBatchPerTarget`. Preview mode uses the first eight test sequences; full
+# mode uses the complete test split.
 # %%
 def predict_test(ckpt: Path) -> tuple[torch.Tensor, torch.Tensor]:
-    """Return (predictions, targets) over the full test split for a checkpoint."""
+    """Return predictions and targets with shape ``(N, 1, 1)`` for a checkpoint."""
     model = load_model(str(ckpt)).to(DEVICE).eval()
     preds, targets = [], []
     with torch.no_grad():
-        for b in datamodule.test_dataloader():
+        for batch_index, b in enumerate(datamodule.test_dataloader()):
+            if PREVIEW and batch_index >= PREVIEW_TEST_BATCHES:
+                break
             preds.append(model(b["seq"].to(DEVICE)).cpu())
             targets.append(b["target"])
     return torch.cat(preds), torch.cat(targets)
@@ -170,15 +240,31 @@ def pooled_pearson(preds: torch.Tensor, targets: torch.Tensor) -> float:
     return metric.compute().item()
 
 
-stage1_ckpt = next((RUN_DIR / "checkpoints").glob("epoch=*.ckpt"), None)
-stage2_ckpt = next((RUN_DIR / "checkpoints" / "stage2").glob("epoch=*.ckpt"), None)
-if stage1_ckpt is None or stage2_ckpt is None:
-    raise FileNotFoundError(f"No stage-1/stage-2 checkpoints under {RUN_DIR} — run the train.py command above first.")
+def latest_checkpoint(directory: Path) -> Path:
+    """Return the newest checkpoint in a training-stage directory."""
+    checkpoints = list(directory.glob("*.ckpt"))
+    if not checkpoints:
+        msg = f"No checkpoint found in {directory}"
+        logger.error(msg)
+        raise FileNotFoundError(msg)
+    return max(checkpoints, key=lambda checkpoint: checkpoint.stat().st_mtime)
+
+
+stage1_ckpt = latest_checkpoint(RUN_DIR / "checkpoints")
+stage2_ckpt = latest_checkpoint(RUN_DIR / "checkpoints" / "stage2")
 p1, t1 = predict_test(stage1_ckpt)
 p2, t2 = predict_test(stage2_ckpt)
 r_probe, r_finetune = pooled_pearson(p1, t1), pooled_pearson(p2, t2)
-logger.info(f"Test Pearson — Stage 1 (probe): {r_probe:.3f}   Stage 2 (fine-tuned): {r_finetune:.3f}")
+if not all(torch.isfinite(tensor).all() for tensor in (p1, t1, p2, t2)):
+    msg = "Evaluation produced non-finite predictions or targets"
+    logger.error(msg)
+    raise RuntimeError(msg)
+scope = f"first {len(t2)} test sequences (preview smoke test)" if PREVIEW else "complete held-out test fold"
+logger.info("%s Pearson — Stage 1: %.3f  Stage 2: %.3f", scope, r_probe, r_finetune)
 logger.info("Reference (alphagenome_FT_MPRA HepG2): 0.864 probe / 0.887 fine-tuned")
+pd.DataFrame(
+    {"stage": ["Stage 1 (probe)", "Stage 2 (fine-tuned)"], "Pearson r": [r_probe, r_finetune]},
+).style.format({"Pearson r": "{:.3f}"}).set_caption(scope)
 
 # %% [markdown]
 # ## Predicted vs measured — fine-tuned model, test fold
@@ -188,7 +274,18 @@ meas = t2.flatten().numpy()
 fig, ax = plt.subplots(figsize=(5, 5))
 ax.scatter(meas, pred, s=3, alpha=0.15)
 ax.axline((meas.mean(), meas.mean()), slope=1, color="k", ls="--", alpha=0.4, label="y = x")
-ax.set(xlabel="measured activity", ylabel="predicted activity", title=f"{CELL_TYPE} test fold — Pearson r = {r_finetune:.3f}")
+plot_scope = "preview subset" if PREVIEW else "held-out test fold"
+ax.set(
+    xlabel="measured activity",
+    ylabel="predicted activity",
+    title=f"{CELL_TYPE} {plot_scope} — Pearson r = {r_finetune:.3f}",
+)
 ax.legend(loc="upper left", fontsize=8)
 fig.tight_layout()
 plt.show()
+
+# %% [markdown]
+# In preview mode, this scatter plot verifies the complete executable path and is not an
+# estimate of full-fold performance. In full mode, compare the two-stage Pearson values with
+# the published ~0.864 probe / ~0.887 fine-tuned reference; normal variation is expected from
+# hardware and dependency differences.

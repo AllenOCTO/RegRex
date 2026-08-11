@@ -10,6 +10,15 @@ tutorials:
     execution: cpu
     timeout_minutes: 10
 
+  - name: alphagenome_mpra_finetuning
+    title: AlphaGenome lentiMPRA finetuning
+    execution: gpu
+    gpu_count: 1
+    timeout_minutes: 60
+    minimum_figures: 1
+    environment:
+      REGREX_TUTORIAL_MODE: preview
+
   - name: implement_new_model
     title: Implement a new model
     execution: cpu

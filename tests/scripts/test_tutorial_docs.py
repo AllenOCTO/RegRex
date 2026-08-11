@@ -70,6 +70,19 @@ def test_load_manifest_requires_every_tutorial_to_be_listed(tmp_path: Path) -> N
         tutorial_docs.load_manifest(manifest)
 
 
+def test_load_manifest_rejects_non_string_environment_values(tmp_path: Path) -> None:
+    manifest = _write_tutorial(tmp_path)
+    manifest.write_text(
+        manifest.read_text().replace(
+            "    execution: cpu\n",
+            "    execution: cpu\n    environment:\n      TUTORIAL_LIMIT: 1\n",
+        )
+    )
+
+    with pytest.raises(ValueError, match="environment must map strings to strings"):
+        tutorial_docs.load_manifest(manifest)
+
+
 def test_prepare_tutorials_adds_source_status_and_hash(tmp_path: Path) -> None:
     manifest = _write_tutorial(tmp_path)
 
@@ -79,6 +92,7 @@ def test_prepare_tutorials_adds_source_status_and_hash(tmp_path: Path) -> None:
     assert "has not been executed" in notebook.cells[0].source
     assert notebook.metadata["regrex_tutorial"]["source"] == "example.py"
     assert len(notebook.metadata["regrex_tutorial"]["source_sha256"]) == 64
+    assert notebook.metadata["regrex_tutorial"]["environment"] == {}
 
 
 def test_prepare_tutorials_rejects_stale_executed_notebook(tmp_path: Path) -> None:
@@ -93,6 +107,22 @@ def test_prepare_tutorials_rejects_stale_executed_notebook(tmp_path: Path) -> No
     assert executed.is_file()
 
 
+def test_prepare_tutorials_rejects_notebook_from_different_environment(tmp_path: Path) -> None:
+    manifest = _write_tutorial(tmp_path, "import os\nprint(os.environ['TUTORIAL_MODE'])")
+    manifest.write_text(
+        manifest.read_text().replace(
+            "    execution: cpu\n",
+            "    execution: cpu\n    environment:\n      TUTORIAL_MODE: preview\n",
+        )
+    )
+    executed_dir = tmp_path / "executed"
+    tutorial_docs.execute_tutorials(manifest, executed_dir, "cpu")
+    manifest.write_text(manifest.read_text().replace("TUTORIAL_MODE: preview", "TUTORIAL_MODE: full"))
+
+    with pytest.raises(ValueError, match="stale"):
+        tutorial_docs.prepare_tutorials(manifest, tmp_path / "generated", executed_dir)
+
+
 def test_execute_tutorials_captures_outputs(tmp_path: Path) -> None:
     manifest = _write_tutorial(tmp_path, "print(1 + 1)")
 
@@ -100,6 +130,21 @@ def test_execute_tutorials_captures_outputs(tmp_path: Path) -> None:
 
     notebook = nbformat.read(output, as_version=4)
     assert notebook.cells[-1].outputs[0].text.strip() == "2"
+
+
+def test_execute_tutorials_sets_manifest_environment(tmp_path: Path) -> None:
+    manifest = _write_tutorial(tmp_path, "import os\nprint(os.environ['TUTORIAL_MODE'])")
+    manifest.write_text(
+        manifest.read_text().replace(
+            "    execution: cpu\n",
+            "    execution: cpu\n    environment:\n      TUTORIAL_MODE: preview\n",
+        )
+    )
+
+    [output] = tutorial_docs.execute_tutorials(manifest, tmp_path / "executed", "cpu")
+
+    notebook = nbformat.read(output, as_version=4)
+    assert notebook.cells[-1].outputs[0].text.strip() == "preview"
 
 
 def test_execute_tutorials_embeds_saved_figures(tmp_path: Path) -> None:

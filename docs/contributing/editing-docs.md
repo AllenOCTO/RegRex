@@ -103,6 +103,10 @@ Add every tutorial to `tutorials/manifest.yaml`. The manifest records whether
 the tutorial can run on a CPU, requires a GPU, is blocked on non-public data, or
 has external side effects that require manual execution.
 
+Use a manifest `environment` mapping for explicit, bounded documentation modes.
+Those values are recorded in notebook provenance, passed only to that tutorial's
+kernel, and invalidate artifacts generated with different execution settings.
+
 Tutorials classified as `cpu` or `gpu` must be portable: use deterministic
 synthetic inputs, files shipped in the repository, or fixed public downloads
 that disclose no local data. Manifest validation rejects absolute filesystem
@@ -118,6 +122,7 @@ expected results, bounded resource requirements, and no implicit side effects.
 | Tutorial | CI status | Current value | Work required for public release |
 |----------|-----------|---------------|----------------------------------|
 | Dilated CNN finetuning | CPU | Self-contained finetuning API scaffold | Either replace synthetic targets with a small public biological dataset and public checkpoint, or retain the explicit scaffold label; add an evaluation figure and expected result. |
+| AlphaGenome lentiMPRA finetuning | GPU | Executes data preparation, two-stage training, checkpoint reload, held-out inference, and plotting in a bounded preview mode | Pin the human_legnet input to an immutable revision with a checksum before publication; run full mode for scientifically comparable metrics and record runtime and peak GPU memory. |
 | Implement a new model | CPU | Self-contained `BaseModel` contract and gradient checks | Add a short expected-output summary; otherwise portable. |
 | Inference fill strategies | GPU | Reproducible synthetic comparison with a pretrained model | Record model-download/cache requirements, expected runtime and memory, and the interpretation of the plotted differences. |
 | Genomic region visualization | GPU | Exercises the complete plotting API with synthetic tracks | Keep the synthetic-data warning prominent; add a small public real-locus example when versioned public annotations are available. |

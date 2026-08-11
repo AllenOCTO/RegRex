@@ -9,9 +9,12 @@ Pooling and the MLP head belong to ScalarReadoutHead and are covered by
 ``tests/integration/test_unified_finetuning.py``.
 """
 
+from pathlib import Path
+
 import pytest
 import torch
 import torch.nn as nn
+from omegaconf import OmegaConf
 
 from regrex.models.alphagenome import AlphaGenomeWrapper
 from regrex.models.head_adapters import (
@@ -109,6 +112,15 @@ class TestReadoutDelegation:
         )
         assert isinstance(adapter.readout.pooling, AdaptiveAvgPoolFlatten)
         assert adapter.readout.head.in_features == ALPHAGENOME_ENCODER_DIM * 2
+
+    def test_mpra_finetuning_config_uses_pooling_strategy(self, ag_wrapper):
+        config_path = Path(__file__).parents[2] / "conf" / "config_finetune_alphagenome_mpra.yaml"
+        config = OmegaConf.load(config_path)
+
+        adapter = _scalar_adapter(ag_wrapper, pooling=config.finetuning.adapter.pooling)
+
+        assert isinstance(adapter.readout.pooling, FlattenPool)
+        assert adapter.readout.head.in_features == ALPHAGENOME_ENCODER_DIM * 3
 
     def test_mlp_head_is_sequential(self, ag_wrapper):
         adapter = _scalar_adapter(ag_wrapper, num_tracks=2, hidden_sizes=[64])

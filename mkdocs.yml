@@ -111,6 +111,7 @@ nav:
       - Quick Start: getting-started/quick-start.md
   - Tutorials:
       - Dilated CNN finetuning: generated/tutorials/dilated_cnn_finetuning.ipynb
+      - AlphaGenome lentiMPRA finetuning: generated/tutorials/alphagenome_mpra_finetuning.ipynb
       - Implement a new model: generated/tutorials/implement_new_model.ipynb
       - Inference fill strategies: generated/tutorials/inference_fill_strategies.ipynb
       - Genomic region visualization: generated/tutorials/genomic_region_visualization.ipynb

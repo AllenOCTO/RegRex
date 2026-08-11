@@ -6,6 +6,7 @@ import argparse
 import ast
 import base64
 import hashlib
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -56,6 +57,7 @@ class TutorialSpec:
     timeout_minutes: int
     gpu_count: int
     minimum_figures: int
+    environment: dict[str, str]
     reason: str | None
 
 
@@ -127,6 +129,13 @@ def load_manifest(manifest_path: Path) -> list[TutorialSpec]:
             logger.error("Tutorial %s has invalid minimum_figures %r", name, minimum_figures)
             raise ValueError(f"Tutorial {name} must have a non-negative minimum_figures")
 
+        environment = entry.get("environment", {})
+        if not isinstance(environment, dict) or not all(
+            isinstance(key, str) and isinstance(value, str) for key, value in environment.items()
+        ):
+            logger.error("Tutorial %s has invalid environment %r", name, environment)
+            raise ValueError(f"Tutorial {name} environment must map strings to strings")
+
         title = entry.get("title")
         kernel = entry.get("kernel", defaults.get("kernel", "python3"))
         if not isinstance(title, str) or not isinstance(kernel, str):
@@ -143,6 +152,7 @@ def load_manifest(manifest_path: Path) -> list[TutorialSpec]:
                 timeout_minutes=timeout_minutes,
                 gpu_count=gpu_count,
                 minimum_figures=minimum_figures,
+                environment=dict(environment),
                 reason=reason,
             )
         )
@@ -161,6 +171,7 @@ def _source_notebook(spec: TutorialSpec) -> nbformat.NotebookNode:
     notebook = jupytext.read(spec.source)
     notebook.metadata[GENERATED_METADATA_KEY] = {
         "execution": spec.execution,
+        "environment": spec.environment,
         "source": spec.source.name,
         "source_sha256": _source_hash(spec.source),
     }
@@ -171,7 +182,7 @@ def _validate_executed_notebook(spec: TutorialSpec, notebook_path: Path) -> nbfo
     notebook = nbformat.read(notebook_path, as_version=4)
     metadata = notebook.metadata.get(GENERATED_METADATA_KEY, {})
     expected_hash = _source_hash(spec.source)
-    if metadata.get("source_sha256") != expected_hash:
+    if metadata.get("source_sha256") != expected_hash or metadata.get("environment", {}) != spec.environment:
         logger.error("Executed notebook %s does not match %s", notebook_path, spec.source)
         raise ValueError(f"Executed notebook is stale: {notebook_path}")
     return notebook
@@ -278,7 +289,7 @@ def execute_tutorials(
         output_path = output_dir / f"{spec.name}.ipynb"
         logger.info("Executing tutorial %s", spec.name)
         try:
-            client.execute()
+            client.execute(env={**os.environ, **spec.environment})
             if artifacts_dir is not None:
                 _append_saved_figures(notebook, artifacts_dir / spec.name)
             figure_count = _figure_count(notebook)
