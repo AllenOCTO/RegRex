@@ -26,6 +26,7 @@ Usage examples::
         task=embeddings
 """
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +44,7 @@ from regrex.data.sequence_data import SequenceData
 from regrex.inference_tasks import run_embeddings
 from regrex.utils.logger import setup_logger
 
-matplotlib.use("Agg")
+matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
 
 logger = setup_logger(__name__)
 

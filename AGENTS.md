@@ -211,6 +211,9 @@ PR reviews must use the code-review skill, which owns review scope, finding thre
 * Do not reread unchanged source; retain a compact evidence record instead.
 * Do not infer current-session activity from pre-existing workspace or temporary files.
 * Stop exploration once the requested outcome is achieved and material uncertainties have been reported.
+* Prefer explicit, correct failures over clever or silent fallbacks.
+* Create only actionable issues. Follow [CONTRIBUTING.md](CONTRIBUTING.md): search first, verify against current `dev`, and define one scoped outcome with completion evidence.
+* Keep comments, tests, and documentation concise; every line should earn its place.
 
 Keep each complete tool result below approximately 300 lines or 6,000 tokens. Do not batch multiple substantial excerpts into one result. Store larger output under `/tmp` and return only targeted matches or summaries.
 

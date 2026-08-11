@@ -236,3 +236,103 @@ class TestStochasticShiftCall:
         shifts = [aug._sample_shift() for _ in range(2000)]
         zero_frac = np.mean(np.array(shifts) == 0)
         assert 0.4 < zero_frac < 0.6
+
+
+class TestMaskPropagation:
+    """content_mask and target_mask must be propagated by all augmentations."""
+
+    def _sample_with_masks(self, seq_len: int = 20, n_bins: int = 8, shift_pad: int = 0) -> dict:
+        """Build a sample dict with distinct content_mask and target_mask."""
+        seq = torch.arange(seq_len, dtype=torch.int64)
+        content_mask = torch.ones(seq_len, dtype=torch.bool)
+        content_mask[:2] = False  # 2 left-padded bases
+        target_mask = torch.ones(n_bins, dtype=torch.bool)
+        target_mask[-1] = False  # 1 right-invalid target bin
+        target = torch.rand(n_bins, 3)
+        return {
+            "seq": seq,
+            "content_mask": content_mask,
+            "target": target,
+            "target_mask": target_mask,
+            "shift": 0,
+            "reverse_complemented": False,
+        }
+
+    def test_center_crop_propagates_content_mask(self):
+        """CenterCrop applies the same crop to content_mask as to seq."""
+        ds = _dataset(shift_pad=5, input_length=10)
+        aug = CenterCrop()
+        aug.validate(ds)
+
+        seq_len = 20  # shift_pad=5 on each side + input_length=10
+        sample = self._sample_with_masks(seq_len=seq_len)
+        original_mask = sample["content_mask"].clone()
+        out = aug(sample)
+
+        assert out["seq"].shape == (10,)
+        assert "content_mask" in out
+        assert out["content_mask"].shape == (10,)
+        # The crop window is [5, 15]; content_mask was all-True from index 2 on in the full mask.
+        # After cropping [5:15]: original_mask[5:15]
+        torch.testing.assert_close(out["content_mask"], original_mask[5:15])
+
+    def test_stochastic_shift_propagates_content_mask(self):
+        """StochasticShift applies the same offset crop to content_mask as to seq."""
+        ds = _dataset(shift_pad=5, input_length=10)
+        aug = StochasticShift(max_shift=5, p_no_shift=0.0)
+        aug.validate(ds)
+
+        seq_len = 20
+        torch.manual_seed(42)
+        for _ in range(10):
+            sample = self._sample_with_masks(seq_len=seq_len)
+            original_mask = sample["content_mask"].clone()
+            original_seq = sample["seq"].clone()
+            out = aug(sample)
+            shift = out["shift"]
+            start = 5 + shift
+            torch.testing.assert_close(out["seq"], original_seq[start : start + 10])
+            assert "content_mask" in out
+            torch.testing.assert_close(out["content_mask"], original_mask[start : start + 10])
+
+    def test_reverse_complement_flips_content_mask(self):
+        """ReverseComplement flips content_mask along the sequence axis."""
+        aug = ReverseComplement(p=1.0)
+        sample = self._sample_with_masks()
+        original_mask = sample["content_mask"].clone()
+        out = aug(sample)
+
+        assert out["reverse_complemented"]
+        assert "content_mask" in out
+        torch.testing.assert_close(out["content_mask"], original_mask.flip(0))
+
+    def test_reverse_complement_flips_target_mask(self):
+        """ReverseComplement flips target_mask along the bin axis."""
+        aug = ReverseComplement(p=1.0)
+        sample = self._sample_with_masks()
+        original_tmask = sample["target_mask"].clone()
+        out = aug(sample)
+
+        assert "target_mask" in out
+        torch.testing.assert_close(out["target_mask"], original_tmask.flip(0))
+
+    def test_reverse_complement_no_flip_when_not_applied(self):
+        """With p=0, content_mask and target_mask are unchanged."""
+        aug = ReverseComplement(p=0.0)
+        sample = self._sample_with_masks()
+        original_cm = sample["content_mask"].clone()
+        original_tm = sample["target_mask"].clone()
+        out = aug(sample)
+
+        assert not out["reverse_complemented"]
+        torch.testing.assert_close(out["content_mask"], original_cm)
+        torch.testing.assert_close(out["target_mask"], original_tm)
+
+    def test_sample_without_masks_is_unchanged(self):
+        """Augmentations are backward-compatible with samples that lack masks."""
+        ds = _dataset(shift_pad=5, input_length=10)
+        aug = CenterCrop()
+        aug.validate(ds)
+        sample = {"seq": torch.arange(20, dtype=torch.int64), "shift": 0}
+        out = aug(sample)
+        assert "content_mask" not in out  # no mask was injected

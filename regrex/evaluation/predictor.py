@@ -5,7 +5,7 @@ logic as training (``process_single_batch`` / ``process_multi_batch``) to
 ensure identical center-cropping and masking behavior.
 """
 
-from dataclasses import dataclass
+from collections.abc import Mapping
 from pathlib import Path
 
 import lightning as L
@@ -13,30 +13,17 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from regrex.evaluation.cache_identity import (
+    build_dataset_cache_identity,
+    build_prediction_cache_identity,
+    finalize_prediction_cache_identity,
+)
+from regrex.evaluation.prediction_cache import PredBundle, _cache_path, _load_cache, _save_cache
 from regrex.models.base import BaseModel
 from regrex.training.batch_utils import process_multi_batch, process_single_batch
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
-
-
-@dataclass
-class PredBundle:
-    """Container for prediction results on a single split.
-
-    Attributes:
-        preds: Full predictions ``(N, L, C)`` — native model output shape.
-        targets: Full targets ``(N, L, C)`` — center-cropped to match output.
-        mask: Validity mask ``(N, L, C)`` — from sequence padding.
-        preds_collapsed: Bin-averaged predictions ``(N, C)`` for scalar metrics.
-        targets_collapsed: Bin-averaged targets ``(N, C)`` for scalar metrics.
-    """
-
-    preds: np.ndarray
-    targets: np.ndarray
-    mask: np.ndarray
-    preds_collapsed: np.ndarray
-    targets_collapsed: np.ndarray
 
 
 def _collapse_to_scalar(
@@ -46,8 +33,8 @@ def _collapse_to_scalar(
     """Average over the bin dimension with masking to produce (N, C).
 
     Args:
-        tensor: ``(N, L, C)`` array.
-        mask: ``(N, L, C)`` boolean mask.
+        tensor: ``(N, output_bins, C)`` array.
+        mask: ``(N, output_bins, C)`` boolean mask.
 
     Returns:
         ``(N, C)`` bin-averaged values.
@@ -114,11 +101,6 @@ def _get_eval_dataloader(datamodule: L.LightningDataModule, split: str) -> DataL
     return new_loader
 
 
-def _cache_path(cache_dir: Path, entry_name: str, split: str) -> Path:
-    """Construct cache file path for a given entry and split."""
-    return cache_dir / f"{entry_name}__{split}.npz"
-
-
 def predict_and_cache(
     model: BaseModel,
     datamodule: L.LightningDataModule,
@@ -128,6 +110,9 @@ def predict_and_cache(
     cache_dir: Path,
     species_list: list[str] | None = None,
     use_cache: bool = True,
+    *,
+    model_reference: str | None = None,
+    data_config: Mapping[str, object] | None = None,
 ) -> dict[str, PredBundle]:
     """Run model predictions on specified splits, caching results.
 
@@ -143,12 +128,19 @@ def predict_and_cache(
         cache_dir: Directory for ``.npz`` cache files.
         species_list: Species list for multi-species models (None for single).
         use_cache: Whether to load from cache if available.
+        model_reference: Manifest model reference used to load ``model``.
+        data_config: Fully resolved data-module configuration. Cache reuse is
+            disabled when omitted because the dataset identity is incomplete.
 
     Returns:
         Dict mapping split name to :class:`PredBundle`.
     """
     cache_dir.mkdir(parents=True, exist_ok=True)
     results: dict[str, PredBundle] = {}
+    cache_reuse_enabled = use_cache and data_config is not None
+    if use_cache and data_config is None:
+        logger.warning("Prediction cache reuse disabled because data_config was not provided.")
+    base_cache_identity = build_prediction_cache_identity(model, model_reference, data_config or {})
 
     # Dummy loss for process_*_batch — we discard the loss value.
     # Cannot use nn.Identity() because loss_fn is called as loss_fn(preds, targets).
@@ -156,22 +148,22 @@ def predict_and_cache(
 
     for split in splits:
         cache_file = _cache_path(cache_dir, entry_name, split)
+        loader = _get_eval_dataloader(datamodule, split)
+        cache_identity, cache_fingerprint = finalize_prediction_cache_identity(
+            base_cache_identity,
+            split,
+            build_dataset_cache_identity(loader.dataset),
+            species_list,
+        )
 
         # Try loading from cache
-        if use_cache and cache_file.exists():
-            logger.info("Loading cached predictions: %s", cache_file)
-            data = np.load(str(cache_file))
-            results[split] = PredBundle(
-                preds=data["preds"],
-                targets=data["targets"],
-                mask=data["mask"],
-                preds_collapsed=data["preds_collapsed"],
-                targets_collapsed=data["targets_collapsed"],
-            )
-            continue
+        if cache_reuse_enabled and cache_file.exists():
+            cached_bundle = _load_cache(cache_file, cache_fingerprint)
+            if cached_bundle is not None:
+                results[split] = cached_bundle
+                continue
 
         logger.info("Running predictions for entry='%s', split='%s'", entry_name, split)
-        loader = _get_eval_dataloader(datamodule, split)
 
         all_preds = []
         all_targets = []
@@ -212,22 +204,16 @@ def predict_and_cache(
         )
 
         # Save to cache
-        np.savez_compressed(
-            str(cache_file),
+        bundle = PredBundle(
             preds=preds,
             targets=targets,
             mask=mask,
             preds_collapsed=preds_collapsed,
             targets_collapsed=targets_collapsed,
         )
+        _save_cache(cache_file, bundle, cache_identity, cache_fingerprint)
         logger.info("Cached predictions to: %s", cache_file)
 
-        results[split] = PredBundle(
-            preds=preds,
-            targets=targets,
-            mask=mask,
-            preds_collapsed=preds_collapsed,
-            targets_collapsed=targets_collapsed,
-        )
+        results[split] = bundle
 
     return results

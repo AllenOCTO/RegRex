@@ -3,7 +3,7 @@ data/
 wandb/
 hydraruns/
 checkpoints/
-.*_chache/
+.*_cache/
 *.ckpt
 *.safetensors
 *.zarr/

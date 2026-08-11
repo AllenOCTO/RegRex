@@ -228,6 +228,76 @@ def extract_padded_indices(fa: Fasta, chrom: str, start: int, end: int, length: 
     return seq_to_indices(seq), left_pad, right_pad
 
 
+def _stored_seq_and_pads(
+    fa: Fasta | None,
+    spec: SourceSpec,
+    seq_raw: bytes,
+    chrom: str,
+    start: int,
+    end: int,
+    input_length: int,
+    tfr_seq_length: int,
+    shift_pad: int,
+) -> tuple[np.ndarray, int, int]:
+    """Build the stored sequence for one record, plus the central window's pad counts.
+
+    The stored sequence spans ``input_length + 2 * shift_pad`` bp (the model input plus the flank
+    the dataset-side stochastic shift crops within), while the returned ``(left_pad, right_pad)``
+    describe the **central** ``input_length`` window -- the geometry coords and target validity are
+    defined on. This mirrors :func:`regrex.data.zarr_build.write_species`, where both windows share
+    the same midpoint so the central ``input_length`` slice of the stored array is exactly the
+    unshifted model input.
+
+    The record's own sequence can only be used when it already spans the full stored width, i.e.
+    an ``index``-encoded source at ``input_length == tfr_seq_length`` with ``shift_pad == 0``;
+    otherwise the sequence is re-extracted from the genome FASTA.
+    """
+    l_wide = input_length + 2 * shift_pad
+    needs_extraction = spec.seq_encoding == "onehot" or input_length != tfr_seq_length or shift_pad > 0
+    if needs_extraction:
+        if fa is None:
+            msg = f"FASTA required to build a {l_wide} bp stored sequence (input {input_length}, shift_pad {shift_pad})"
+            logger.error(msg)
+            raise ValueError(msg)
+        stored_idx, _, _ = extract_padded_indices(fa, chrom, start, end, l_wide)
+    else:
+        stored_idx = decode_sequence(seq_raw, spec.seq_encoding, tfr_seq_length)
+
+    # Pads for the central input_length window: pure geometry, so this stays cheap even when the
+    # sequence itself came from the record (no need to read/encode the FASTA slice again).
+    if fa is not None:
+        name, chrom_len = _chrom_length(fa, chrom)
+        _, _, left_pad, right_pad, _ = adjust_sequence_to_length(name, start, end, input_length, chrom_len)
+    else:
+        # No FASTA: cannot tell whether the window crosses a contig boundary. Conservative choice
+        # (treat every base as real); pass fasta_path to get correct pads for boundary windows.
+        left_pad = right_pad = 0
+    return stored_idx, left_pad, right_pad
+
+
+def _target_invalid_counts(
+    left_pad: int,
+    right_pad: int,
+    input_length: int,
+    target_bins: int,
+    bin_size: int,
+) -> tuple[int, int]:
+    """Return leading/trailing invalid target bins for a centered target window."""
+    target_length = target_bins * bin_size
+    outer_bases = input_length - target_length
+    if outer_bases < 0 or outer_bases % 2 != 0:
+        msg = f"Centered target length {target_length} is incompatible with input_length={input_length}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    target_offset = outer_bases // 2
+    target_left_pad = max(0, left_pad - target_offset)
+    target_right_pad = max(0, right_pad - target_offset)
+    n_left_invalid = min(target_bins, (target_left_pad + bin_size - 1) // bin_size)
+    n_right_invalid = min(target_bins, (target_right_pad + bin_size - 1) // bin_size)
+    return n_left_invalid, n_right_invalid
+
+
 # Per-track columns from targets.txt needed to reproduce Borzoi's soft-clip ("squashed scale")
 # target transform and its inverse. The transform is baked into the stored TFRecord targets, so
 # values must be inverted per-track from these (never hard-coded: clip_soft/scale/sum_stat vary
@@ -326,6 +396,7 @@ def convert_species(
     val_folds: Sequence[int] | None = None,
     test_folds: Sequence[int] | None = None,
     tables_dir: str | Path | None = None,
+    shift_pad: int = 0,
     chunk_size: int = 4,
     chunk_tracks: int | None = None,
     verify_every: int = 500,
@@ -362,6 +433,12 @@ def convert_species(
         test_folds: For fold-based sources, fold indices assigned to ``test``.
         tables_dir: Where to write ``<species>_coords.parquet``; defaults to a ``tables/``
             sibling of ``out_zarr``. Local path or fsspec URL.
+        shift_pad: Flank (bp) stored on each side of ``input_length`` so the dataset-side
+            stochastic-shift augmentation crops within real genomic sequence instead of padding.
+            The stored ``seq`` is ``input_length + 2*shift_pad`` wide and its central
+            ``input_length`` window is the unshifted model input; coords and target validity stay
+            defined on that central window. ``>0`` requires ``fasta_path`` for every source (the
+            records carry no flank beyond their own window) and caps the usable ``max_shift``.
         chunk_size: Windows per zarr chunk. Use 1 for Borzoi (a single record's target is
             ~90 MB, so multi-record chunks are unwieldy and hurt random-access training).
         chunk_tracks: Tracks per target chunk; defaults to ``min(512, num_targets)``. Pass
@@ -399,9 +476,17 @@ def convert_species(
     # genome (one-hot sources, or a wider input_length than the record stores). Verification also
     # needs a FASTA, but it is optional: if requested without one (e.g. Borzoi's default
     # verify_every with no fasta_path), skip verification with a warning rather than failing.
-    structurally_needs_fasta = spec.seq_encoding == "onehot" or input_length != tfr_seq_length
+    if shift_pad < 0:
+        msg = f"shift_pad={shift_pad} must be >= 0"
+        logger.error(msg)
+        raise ValueError(msg)
+    # shift_pad>0 also forces re-extraction: the records hold no flank beyond their own window.
+    structurally_needs_fasta = spec.seq_encoding == "onehot" or input_length != tfr_seq_length or shift_pad > 0
     if structurally_needs_fasta and fasta_path is None:
-        msg = f"source {source!r} with input_length={input_length} requires fasta_path (sequence is re-extracted)"
+        msg = (
+            f"source {source!r} with input_length={input_length}, shift_pad={shift_pad} requires "
+            "fasta_path (sequence is re-extracted)"
+        )
         logger.error(msg)
         raise ValueError(msg)
     if verify_every and fasta_path is None:
@@ -442,10 +527,11 @@ def convert_species(
         if arr in g:
             del g[arr]
 
-    seq_arr = g.create_array(
-        "seq", shape=(n_total, input_length), chunks=(chunk_size, input_length), dtype="int8", compressor=comp
-    )
-    seq_arr.attrs["shift_pad"] = 0
+    # Stored width includes the shift flank; the reader recovers input_length as
+    # seq.shape[1] - 2*shift_pad and crops the central window (offset 0 == unshifted model input).
+    l_wide = input_length + 2 * shift_pad
+    seq_arr = g.create_array("seq", shape=(n_total, l_wide), chunks=(chunk_size, l_wide), dtype="int8", compressor=comp)
+    seq_arr.attrs["shift_pad"] = shift_pad
     track_chunk = min(512, num_targets) if chunk_tracks is None else min(chunk_tracks, num_targets)
     tgt_arr = g.create_array(
         "target",
@@ -499,11 +585,13 @@ def convert_species(
             input_length,
             tfr_seq_length,
             target_bins,
+            bin_size,
             num_targets,
             target_dtype,
             fasta_path,
             n_workers,
             verify_every,
+            shift_pad,
             limit,
         )
         running = len(coords_rows)
@@ -532,14 +620,13 @@ def convert_species(
                 chrom, start, end = str(row.chrom), int(row.start), int(row.end)
                 target = decode_target(tgt_raw, target_bins, num_targets)
 
-                if spec.seq_encoding == "onehot":
-                    stored_idx, left_pad, right_pad = extract_padded_indices(fa, chrom, start, end, input_length)
-                else:
-                    stored_idx = decode_sequence(seq_raw, spec.seq_encoding, tfr_seq_length)
-                    left_pad = right_pad = 0
-                    if input_length != tfr_seq_length:  # borzoi always equal, but keep general
-                        stored_idx, left_pad, right_pad = extract_padded_indices(fa, chrom, start, end, input_length)
+                stored_idx, left_pad, right_pad = _stored_seq_and_pads(
+                    fa, spec, seq_raw, chrom, start, end, input_length, tfr_seq_length, shift_pad
+                )
 
+                n_left_invalid, n_right_invalid = _target_invalid_counts(
+                    left_pad, right_pad, input_length, target_bins, bin_size
+                )
                 if verify_every and (running % verify_every == 0):
                     if not _verify_record(fa, spec, seq_raw, tfr_seq_length, chrom, start, end, input_length):
                         mismatches += 1
@@ -554,6 +641,8 @@ def convert_species(
                         "id": f"{chrom}_{start}_{end}",
                         "left_pad": left_pad,
                         "right_pad": right_pad,
+                        "tgt_n_left_invalid": n_left_invalid,
+                        "tgt_n_right_invalid": n_right_invalid,
                         "fold": label,
                         "split": split_map[label],
                     }
@@ -595,7 +684,20 @@ def convert_species(
         raise ValueError(msg)
 
     # Explicit columns (drops the parallel path's internal "gidx" sort key).
-    coords = pd.DataFrame(coords_rows)[["chrom", "start", "end", "id", "left_pad", "right_pad", "fold", "split"]]
+    coords = pd.DataFrame(coords_rows)[
+        [
+            "chrom",
+            "start",
+            "end",
+            "id",
+            "left_pad",
+            "right_pad",
+            "tgt_n_left_invalid",
+            "tgt_n_right_invalid",
+            "fold",
+            "split",
+        ]
+    ]
     id_list = coords["id"].tolist()
     max_id = max(MAX_ID_LEN, max(len(s) for s in id_list))
     id_arr = g.create_array("id", shape=(running,), chunks=(chunk_size,), dtype=f"U{max_id}", compressor=comp)
@@ -679,7 +781,8 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
     seq_arr, tgt_arr = g["seq"], g["target"]
     fa = _Fasta(cfg["fasta_path"]) if cfg["fasta_path"] else None
     input_length, tfr_seq_length = cfg["input_length"], cfg["tfr_seq_length"]
-    target_bins, num_targets, tdt = cfg["target_bins"], cfg["num_targets"], cfg["target_dtype"]
+    target_bins, bin_size = cfg["target_bins"], cfg["bin_size"]
+    num_targets, tdt = cfg["num_targets"], cfg["target_dtype"]
 
     rows: list[dict] = []
     mism = n = 0
@@ -687,13 +790,10 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
     for seq_raw, tgt_raw in examples:
         chrom, start, end = str(chroms[n]), int(starts[n]), int(ends[n])
         target = decode_target(tgt_raw, target_bins, num_targets)
-        if spec.seq_encoding == "onehot":
-            stored_idx, lp, rp = extract_padded_indices(fa, chrom, start, end, input_length)
-        else:
-            stored_idx = decode_sequence(seq_raw, spec.seq_encoding, tfr_seq_length)
-            lp = rp = 0
-            if input_length != tfr_seq_length:
-                stored_idx, lp, rp = extract_padded_indices(fa, chrom, start, end, input_length)
+        stored_idx, lp, rp = _stored_seq_and_pads(
+            fa, spec, seq_raw, chrom, start, end, input_length, tfr_seq_length, cfg["shift_pad"]
+        )
+        n_left_invalid, n_right_invalid = _target_invalid_counts(lp, rp, input_length, target_bins, bin_size)
         if verify and n == 0 and fa is not None:
             if not _verify_record(fa, spec, seq_raw, tfr_seq_length, chrom, start, end, input_length):
                 mism += 1
@@ -708,6 +808,8 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
                 "id": f"{chrom}_{start}_{end}",
                 "left_pad": int(lp),
                 "right_pad": int(rp),
+                "tgt_n_left_invalid": n_left_invalid,
+                "tgt_n_right_invalid": n_right_invalid,
                 "fold": fold_label,
             }
         )
@@ -743,11 +845,13 @@ def _convert_parallel(
     input_length,
     tfr_seq_length,
     target_bins,
+    bin_size,
     num_targets,
     target_dtype,
     fasta_path,
     n_workers,
     verify_every,
+    shift_pad=0,
     limit=None,
 ) -> tuple[list[dict], int]:
     """Dispatch one worker per shard across a process pool; return (coords_rows, mismatches).
@@ -762,9 +866,11 @@ def _convert_parallel(
         "input_length": input_length,
         "tfr_seq_length": tfr_seq_length,
         "target_bins": target_bins,
+        "bin_size": bin_size,
         "num_targets": num_targets,
         "target_dtype": target_dtype,
         "fasta_path": str(fasta_path) if fasta_path else None,
+        "shift_pad": shift_pad,
         "allow_extra": limit is not None,  # `limit` deliberately truncates a shard's bed slice
     }
     verify_stride = max(1, verify_every // rps) if verify_every else 0

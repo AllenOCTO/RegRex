@@ -8,6 +8,7 @@ from regrex.data.tfr_to_zarr import (
     _build_fold_split_map,
     _is_remote,
     _join,
+    _target_invalid_counts,
     assign_splits_from_folds,
     decode_sequence,
     decode_target,
@@ -92,6 +93,16 @@ def test_extract_padded_indices_pads_beyond_contig_end(tmp_path):
     assert (idx == N_INDEX).sum() == 60
 
 
+def test_target_invalid_counts_use_centered_target_geometry():
+    """Only input padding that reaches the centered target invalidates bins."""
+    input_length = 524_288
+    target_bins = 6_144
+    bin_size = 32
+
+    assert _target_invalid_counts(153_840, 0, input_length, target_bins, bin_size) == (0, 0)
+    assert _target_invalid_counts(163_841, 163_872, input_length, target_bins, bin_size) == (1, 1)
+
+
 def test_build_fold_split_map_cross_validation():
     labels = [f"fold{i}" for i in range(8)]
     m = _build_fold_split_map(labels, val_folds=[4], test_folds=[3])
@@ -148,14 +159,17 @@ def test_process_shard_writes_global_indices_and_guards_short_shard(tmp_path, mo
         "input_length": 8,
         "tfr_seq_length": 8,
         "target_bins": 2,
+        "bin_size": 4,
         "num_targets": 3,
         "target_dtype": "float16",
         "fasta_path": None,
+        "shift_pad": 0,
         "allow_extra": False,
     }
     task = ("shard.tfr", "fold0", 5, ["chr1", "chr1"], np.array([0, 100]), np.array([8, 108]), False)
     rows, mism = m._process_shard(task, cfg)
     assert mism == 0 and [r["gidx"] for r in rows] == [5, 6]
+    assert rows[0]["tgt_n_left_invalid"] == rows[0]["tgt_n_right_invalid"] == 0
 
     gg = zarr.open_group(str(tmp_path / "d.zarr"), mode="r")["sp"]
     np.testing.assert_array_equal(gg["seq"][5], seqs[0].astype(np.int8))
@@ -173,3 +187,34 @@ def test_process_shard_writes_global_indices_and_guards_short_shard(tmp_path, mo
     # ...unless the task was deliberately truncated by `limit`.
     rows2, _ = m._process_shard(extra, {**cfg, "allow_extra": True})
     assert len(rows2) == 1
+
+
+@pytest.mark.parametrize("shift_pad", [3, 32])
+def test_shift_pad_preserves_central_model_input(tmp_path, shift_pad):
+    """The central input_length window of a shift_pad-widened extraction is the unwidened one.
+
+    This is what lets stochastic shift crop at offset 0 and get exactly the model input, and what
+    makes widening an existing dataset safe (targets/coords stay valid).
+    """
+    rng = np.random.default_rng(1)
+    genome = "".join(rng.choice(list("ACGT"), size=5000))
+    fa = Fasta(str(_write_fasta(tmp_path, genome)))
+    start, end, input_length = 2000, 2600, 1024
+
+    narrow, lp, rp = extract_padded_indices(fa, "chr1", start, end, input_length)
+    wide, _, _ = extract_padded_indices(fa, "chr1", start, end, input_length + 2 * shift_pad)
+
+    assert wide.shape == (input_length + 2 * shift_pad,)
+    np.testing.assert_array_equal(wide[shift_pad : shift_pad + input_length], narrow)
+    assert (lp, rp) == (0, 0)
+
+
+def test_shift_pad_central_window_matches_at_contig_start(tmp_path):
+    """Same invariant where the window runs off the contig and both extractions pad."""
+    genome = "ACGT" * 300  # 1200 bp
+    fa = Fasta(str(_write_fasta(tmp_path, genome)))
+    input_length, shift_pad = 800, 16
+    # Window at the very start: both narrow and wide need left padding.
+    narrow, _, _ = extract_padded_indices(fa, "chr1", 0, 200, input_length)
+    wide, _, _ = extract_padded_indices(fa, "chr1", 0, 200, input_length + 2 * shift_pad)
+    np.testing.assert_array_equal(wide[shift_pad : shift_pad + input_length], narrow)

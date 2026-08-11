@@ -9,9 +9,12 @@ Pooling and the MLP head belong to ScalarReadoutHead and are covered by
 ``tests/integration/test_unified_finetuning.py``.
 """
 
+from pathlib import Path
+
 import pytest
 import torch
 import torch.nn as nn
+from omegaconf import OmegaConf
 
 from regrex.models.alphagenome import AlphaGenomeWrapper
 from regrex.models.head_adapters import (
@@ -19,6 +22,7 @@ from regrex.models.head_adapters import (
     AlphaGenomeAdapter,
     get_adapter_for_model,
 )
+from regrex.models.pooling import AdaptiveAvgPoolFlatten, FlattenPool, MeanPool
 from regrex.models.readout_head import ScalarReadoutHead
 
 from .test_alphagenome_wrapper import _BIN_SIZE, _TEST_BINS, _TEST_INPUT, mock_alphagenome_cls  # noqa: F401
@@ -63,7 +67,7 @@ class TestOutputShape:
         assert adapter.forward_onehot(_onehot(4)).shape == (4, 1, 3)
 
     def test_flatten_output_shape(self, ag_wrapper):
-        adapter = _scalar_adapter(ag_wrapper, num_tracks=2, pooling="flatten", n_bins=_STUB_BINS)
+        adapter = _scalar_adapter(ag_wrapper, num_tracks=2, pooling=FlattenPool(_STUB_BINS))
         assert adapter.forward_onehot(_onehot(4)).shape == (4, 1, 2)
 
     def test_integer_forward_matches_shape(self, ag_wrapper):
@@ -89,13 +93,34 @@ class TestReadoutDelegation:
     def test_head_is_scalar_readout_head(self, ag_wrapper):
         assert isinstance(_scalar_adapter(ag_wrapper).readout, ScalarReadoutHead)
 
-    def test_mean_feature_dim(self, ag_wrapper):
-        adapter = _scalar_adapter(ag_wrapper, num_tracks=2, pooling="mean")
+    def test_default_pooling_is_mean(self, ag_wrapper):
+        adapter = _scalar_adapter(ag_wrapper, num_tracks=2)  # no pooling -> MeanPool
+        assert isinstance(adapter.readout.pooling, MeanPool)
         assert adapter.readout.head.in_features == ALPHAGENOME_ENCODER_DIM
 
-    def test_flatten_feature_dim(self, ag_wrapper):
-        adapter = _scalar_adapter(ag_wrapper, num_tracks=2, pooling="flatten", n_bins=_STUB_BINS)
+    def test_pooling_object_passed_through(self, ag_wrapper):
+        adapter = _scalar_adapter(ag_wrapper, num_tracks=2, pooling=FlattenPool(_STUB_BINS))
+        assert isinstance(adapter.readout.pooling, FlattenPool)
         assert adapter.readout.head.in_features == ALPHAGENOME_ENCODER_DIM * _STUB_BINS
+
+    def test_pooling_config_dict_is_instantiated(self, ag_wrapper):
+        # The finetuning config passes pooling as a plain {_target_: ...} mapping.
+        adapter = _scalar_adapter(
+            ag_wrapper,
+            num_tracks=1,
+            pooling={"_target_": "regrex.models.pooling.AdaptiveAvgPoolFlatten", "output_bins": 2},
+        )
+        assert isinstance(adapter.readout.pooling, AdaptiveAvgPoolFlatten)
+        assert adapter.readout.head.in_features == ALPHAGENOME_ENCODER_DIM * 2
+
+    def test_mpra_finetuning_config_uses_pooling_strategy(self, ag_wrapper):
+        config_path = Path(__file__).parents[2] / "conf" / "config_finetune_alphagenome_mpra.yaml"
+        config = OmegaConf.load(config_path)
+
+        adapter = _scalar_adapter(ag_wrapper, pooling=config.finetuning.adapter.pooling)
+
+        assert isinstance(adapter.readout.pooling, FlattenPool)
+        assert adapter.readout.head.in_features == ALPHAGENOME_ENCODER_DIM * 3
 
     def test_mlp_head_is_sequential(self, ag_wrapper):
         adapter = _scalar_adapter(ag_wrapper, num_tracks=2, hidden_sizes=[64])
@@ -149,13 +174,10 @@ class TestValidation:
         with pytest.raises(ValueError, match="readout"):
             AlphaGenomeAdapter(ag_wrapper, num_tracks=1, readout="bogus")
 
-    def test_rejects_bad_pooling(self, ag_wrapper):
-        with pytest.raises(ValueError, match="pooling"):
-            _scalar_adapter(ag_wrapper, pooling="max")
-
-    def test_flatten_requires_n_bins(self, ag_wrapper):
-        with pytest.raises(ValueError, match="n_bins"):
-            _scalar_adapter(ag_wrapper, pooling="flatten")
+    def test_rejects_non_strategy_pooling(self, ag_wrapper):
+        # A legacy string is no longer accepted — pooling must be a PoolingStrategy or config.
+        with pytest.raises(ValueError, match="PoolingStrategy"):
+            _scalar_adapter(ag_wrapper, pooling="mean")
 
     def test_rejects_bad_activation(self, ag_wrapper):
         with pytest.raises(ValueError, match="activation"):

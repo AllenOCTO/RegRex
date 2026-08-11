@@ -35,6 +35,7 @@ Usage examples::
         data.file_path=my_sequences.fa
 """
 
+import os
 from pathlib import Path
 
 import hydra
@@ -54,7 +55,7 @@ from regrex.inference_tasks import (
 )
 from regrex.utils.logger import setup_logger
 
-matplotlib.use("Agg")
+matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
 
 logger = setup_logger(__name__)
 

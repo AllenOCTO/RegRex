@@ -82,6 +82,12 @@ def validate(
     n_records, target_bins, num_targets = tgt_arr.shape
     stats = pd.read_json(rjoin(species_dir, "statistics.json"), typ="series").to_dict()
     tfr_seq_length = int(stats["seq_length"])  # 131072 (Enformer) / 524288 (Borzoi)
+    shift_pad = int(seq_arr.attrs.get("shift_pad", 0))
+    stored_width = input_length + 2 * shift_pad
+    if seq_arr.shape[1] != stored_width:
+        msg = f"seq width {seq_arr.shape[1]} != input_length {input_length} + 2*shift_pad {shift_pad}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     coords = pd.read_parquet(rjoin(tables, f"{species}_coords.parquet"))
     base = _split_base_offsets(coords)
@@ -115,13 +121,12 @@ def validate(
                 z_tgt = np.asarray(tgt_arr[zi]).astype(np.float32)  # (T, F)
                 s_tgt = decode_target(tgt_raw, target_bins, num_targets).astype(np.float32)
 
-                z_seq = np.asarray(seq_arr[zi])  # int8 (input_length,)
+                # Stored width is input_length + 2*shift_pad; the record's window sits centered
+                # inside it, so skip the shift flank plus the input/record length difference.
+                z_seq = np.asarray(seq_arr[zi])  # int8 (input_length + 2*shift_pad,)
                 s_idx = decode_sequence(seq_raw, spec.seq_encoding, tfr_seq_length)
-                if source == "borzoi":
-                    z_central = z_seq
-                else:
-                    offb = (input_length - tfr_seq_length) // 2
-                    z_central = z_seq[offb : offb + tfr_seq_length]
+                offb = shift_pad + (input_length - tfr_seq_length) // 2
+                z_central = z_seq[offb : offb + tfr_seq_length]
                 seq_match = float((z_central == s_idx).mean())
 
                 diff = np.abs(z_tgt - s_tgt)

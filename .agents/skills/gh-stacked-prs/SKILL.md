@@ -102,7 +102,7 @@ gh stack rebase
 gh stack push
 ```
 
-4. Retest affected upper layers and verify their diffs.
+1. Retest affected upper layers and verify their diffs.
 
 Use `gh stack sync` to reconcile with remote/trunk state, especially after prerequisite PRs merge.
 

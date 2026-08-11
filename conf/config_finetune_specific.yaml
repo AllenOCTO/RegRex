@@ -18,7 +18,7 @@
 #         uv run python regrex/train.py --config-name config_finetune_specific \
 #             name=my_specific_finetune \
 #             data.zarr_root=/path/to/dataset.zarr \
-#             finetuning.pretrained_model.model_name=your-org/dilated-cnn-mouse
+#             finetuning.pretrained_model.name=/path/to/model.ckpt
 #
 # The data preset (single_species_specific) intersects each split's indices with
 # the sidecar's `is_specific` mask. Everything else mirrors
@@ -52,20 +52,17 @@ matmul_precision:
 mode: ${data.mode}
 name: ???
 
-# Fine-tuning configuration for DilatedCNN (three-step: load pretrained ->
-# adapter -> freeze). Mirrors config_finetune_dilated_cnn.yaml.
+# Fine-tuning configuration for DilatedCNN (load pretrained -> freeze).
 finetuning:
-  # 1. Pretrained DilatedCNN (Lightning .ckpt from HuggingFace Hub).
+  # 1. Pretrained RegRex model (local checkpoint, registered model, or Hub repository).
   pretrained_model:
-    _target_: regrex.models.checkpoint_utils.load_model_from_pretrained
-    model_name: ???  # HuggingFace repo ID, e.g. "your-org/dilated-cnn-mouse"
-    source: huggingface_checkpoint
-    filename: model.ckpt
-    architecture: dilated_cnn
+    _target_: regrex.models.load_model
+    name: ???
+    mode: train
 
-  # 2. DilatedCNNAdapter replaces output_linear; num_tracks inferred from data.
-  adapter:
-    model_type: dilated_cnn
+  # 2. Keep the pretrained architecture and every loaded weight unchanged. An
+  # adapter is only needed when the output tracks or prediction head change.
+  adapter: null
 
   # 3. Freeze nothing — fine-tune the entire model end to end. An empty
   #    freeze_groups leaves all parameters trainable.
