@@ -20,19 +20,26 @@ from regrex.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-def load_target_metadata(species: str = "human") -> pd.DataFrame:
+#: Packaged ``targets.txt`` directories, keyed by the model whose published tracks they describe.
+TARGETS_DIRS = {"enformer": "enformer_targets", "borzoi": "borzoi_targets"}
+
+
+def load_target_metadata(species: str = "human", source: str = "enformer") -> pd.DataFrame:
     """
-    Load track metadata from Enformer targets file.
+    Load track metadata from a packaged targets file.
 
     Args:
         species: Species name ('human' or 'mouse')
+        source: Which published track set to read, one of :data:`TARGETS_DIRS`. Borzoi's
+            table additionally carries the ``clip_soft`` and ``strand_pair`` columns needed
+            by :class:`regrex.data.target_transforms.SoftClipParams`.
 
     Returns:
         DataFrame with columns: index, genome, identifier, file, clip, scale, sum_stat, description
 
     Raises:
         FileNotFoundError: If targets file doesn't exist
-        ValueError: If species is not recognized
+        ValueError: If species or source is not recognized
 
     Examples:
         >>> metadata = load_target_metadata("human")
@@ -42,11 +49,13 @@ def load_target_metadata(species: str = "human") -> pd.DataFrame:
     """
     if species not in ["human", "mouse"]:
         raise ValueError(f"Species must be 'human' or 'mouse', got '{species}'")
+    if source not in TARGETS_DIRS:
+        raise ValueError(f"Source must be one of {sorted(TARGETS_DIRS)}, got '{source}'")
 
     # Look for targets file in standard locations
     from importlib.resources import files
 
-    targets_file = Path(str(files("regrex.data") / "enformer_targets" / f"targets_{species}.txt"))
+    targets_file = Path(str(files("regrex.data") / TARGETS_DIRS[source] / f"targets_{species}.txt"))
 
     if not targets_file.exists():
         raise FileNotFoundError(

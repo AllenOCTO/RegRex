@@ -42,8 +42,49 @@ Output: `gs://s2f-data/datasets/multi-species/{enformer_barnyard,borzoi_paper}/d
   sequence, used directly.
 - `target` `(N, bins, tracks)` float16, plus per-track attrs `celltype_names`, `descriptions`, and
   (Borzoi) the soft-clip params `clip`/`clip_soft`/`scale`/`sum_stat`/`strand_pair` needed to invert
-  the squashed-scale transform (see #325).
+  the squashed-scale transform (see [Target space](#target-space)).
 - Coords parquet: `chrom,start,end,id,left_pad,right_pad,fold,split`.
+
+## Target space
+
+Borzoi targets are not raw coverage. Coverage spans orders of magnitude, so baskerville
+compresses it at data-writing time (`hound_data_read.py`, `--transform_old`) and stores the
+compressed values. A Borzoi head therefore predicts in that compressed space, and its loss
+expects targets there too. Per track:
+
+```text
+v = pooled_coverage ** power                                  # power 0.75 for sum_sqrt only
+v = v if v <= clip_soft else clip_soft + sqrt(v - clip_soft)  # soft clip
+v = clip(v, -clip, clip)                                      # hard clip (lossy)
+y = scale * v
+```
+
+`regrex.data.target_transforms.BorzoiSquashedScale` implements this and its inverse, driven by
+`SoftClipParams` built either from the zarr `target` attrs or from a packaged `targets.txt`
+(`load_target_metadata(species, source="borzoi")`).
+
+Three things to know:
+
+- **Parameters are per track and must not be hard-coded.** The published human tracks use at
+  least 14 distinct `(sum_stat, clip_soft, scale, clip)` combinations. `borzoi-pytorch`'s
+  `undo_squashed_scale` defaults (`clip_soft=384, track_scale=0.01, track_transform=3/4`)
+  describe 89 of 7611 tracks; applied to the 4401 `mean` ATAC/DNase/ChIP tracks they are wrong.
+  Any track subsetting must carry the parameters along via `SoftClipParams.select()`.
+- **Zarrs built from these TFRecords are already squashed** — nothing to apply. Targets binned
+  from bigWigs by `zarr_build.py` are *not*, and must be squashed before they can train or
+  fine-tune a Borzoi head.
+- **The inverse amplifies.** Undoing the compression stretches errors along with values: a 1%
+  error in model space becomes roughly 3–5% in coverage space near the ceiling, and the hard
+  clip is not recoverable at all. Predictions are deliberately not clamped to the target
+  ceiling — that ceiling is an artifact of how targets were written, not a bound on the signal,
+  and clamping would flatter metrics in exactly the high-signal regions. The inverse runs at
+  float32 or better regardless of input dtype.
+
+Only the `old` variant is implemented, matching the published data and weights. The `new`
+variant reorders the scale step and adds ±1 offsets to smooth the derivative at zero and at the
+soft-clip knee; requesting it raises rather than silently producing a different target space.
+AlphaGenome uses a third parameterization, already implemented upstream in
+`alphagenome_pytorch.heads`.
 
 ## Reproduce & verify
 

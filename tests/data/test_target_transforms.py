@@ -1,0 +1,298 @@
+"""Tests for Borzoi's per-track soft-clip ("squashed scale") target transform."""
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+from borzoi_pytorch.pytorch_borzoi_utils import undo_squashed_scale
+
+from regrex.data.target_transforms import (
+    INVERSE_DTYPE,
+    BorzoiSquashedScale,
+    SoftClipParams,
+    TargetTransform,
+)
+from regrex.interpretation.target_utils import load_target_metadata
+
+# The distinct (sum_stat, clip_soft, scale, clip) groups in the published human targets.txt.
+# borzoi-pytorch's undo_squashed_scale defaults (384, 0.01, 3/4) match only the fifth row, so
+# a single hard-coded parameter set would mis-scale the other ~7500 tracks.
+PARAM_GROUPS = [
+    ("mean", 32.0, 2.0, 128.0),
+    ("sum", 64.0, 1.0, 256.0),
+    ("sum", 96.0, 0.01, 384.0),
+    ("sum", 384.0, 1.0, 768.0),
+    ("sum_sqrt", 384.0, 0.01, 768.0),
+    ("sum_sqrt", 384.0, 0.3, 768.0),
+]
+
+
+def make_params(groups=PARAM_GROUPS) -> SoftClipParams:
+    """Build params with one track per (sum_stat, clip_soft, scale, clip) group."""
+    return SoftClipParams.from_targets_df(
+        pd.DataFrame(
+            {
+                "identifier": [f"track{i}" for i in range(len(groups))],
+                "sum_stat": [g[0] for g in groups],
+                "clip_soft": [g[1] for g in groups],
+                "scale": [g[2] for g in groups],
+                "clip": [g[3] for g in groups],
+            }
+        )
+    )
+
+
+def coverage_below_hard_clip(params: SoftClipParams, n_bins: int = 16) -> torch.Tensor:
+    """Raw coverage ``(1, n_bins, C)`` spanning 0 up to each track's invertible ceiling.
+
+    The forward hard-clips at ``clip`` (in post-power, pre-scale units), so only coverage
+    below that bound survives a round trip.
+    """
+    max_coverage = ((params.clip - params.clip_soft) ** 2 + params.clip_soft) ** (1.0 / params.power)
+    fractions = torch.linspace(0.0, 1.0, n_bins, dtype=torch.float64).view(1, -1, 1)
+    return (fractions * max_coverage.view(1, 1, -1)).to(torch.float64)
+
+
+class TestRoundTrip:
+    def test_round_trip_recovers_coverage_for_every_param_group(self):
+        params = make_params()
+        transform = BorzoiSquashedScale(params)
+        coverage = coverage_below_hard_clip(params)
+
+        recovered = transform.inverse(transform.forward(coverage))
+
+        torch.testing.assert_close(recovered, coverage, rtol=1e-6, atol=1e-6)
+
+    def test_round_trip_over_all_published_human_tracks(self):
+        """Real per-track params, including the odd non-round sum_sqrt scales."""
+        params = SoftClipParams.from_targets_df(load_target_metadata("human", source="borzoi"))
+        transform = BorzoiSquashedScale(params)
+        coverage = coverage_below_hard_clip(params, n_bins=4)
+
+        recovered = transform.inverse(transform.forward(coverage))
+
+        assert params.num_tracks == 7611
+        torch.testing.assert_close(recovered, coverage, rtol=1e-5, atol=1e-5)
+
+    def test_hard_clip_is_lossy_above_the_ceiling(self):
+        """Coverage above ``clip`` saturates; documented, not a defect."""
+        params = make_params([("sum", 64.0, 1.0, 256.0)])
+        transform = BorzoiSquashedScale(params)
+        # (clip - clip_soft)**2 + clip_soft is the largest invertible coverage value.
+        ceiling = (256.0 - 64.0) ** 2 + 64.0
+        above = torch.tensor([[[ceiling * 2]]], dtype=torch.float64)
+
+        squashed = transform.forward(above)
+        recovered = transform.inverse(squashed)
+
+        torch.testing.assert_close(squashed, torch.tensor([[[256.0]]], dtype=torch.float64))
+        torch.testing.assert_close(recovered, torch.tensor([[[ceiling]]], dtype=torch.float64))
+        assert recovered.item() < above.item()
+
+
+class TestBorzoiPytorchParity:
+    def test_inverse_matches_undo_squashed_scale(self):
+        """Parity with borzoi-pytorch on the single group its defaults describe."""
+        params = make_params([("sum_sqrt", 384.0, 0.01, 768.0)])
+        transform = BorzoiSquashedScale(params)
+        x = torch.linspace(0.0, 7.68, 64, dtype=torch.float32).view(1, -1, 1)
+
+        ours = transform.inverse(x)
+        theirs = undo_squashed_scale(x, clip_soft=384, track_transform=3 / 4, track_scale=0.01, old_transform=True)
+
+        torch.testing.assert_close(ours, theirs)
+
+    def test_defaults_are_wrong_for_mean_tracks(self):
+        """Motivates per-track params: the library defaults mis-scale ATAC/DNase/ChIP badly."""
+        params = make_params([("mean", 32.0, 2.0, 128.0)])
+        transform = BorzoiSquashedScale(params)
+        x = torch.full((1, 4, 1), 100.0)
+
+        ours = transform.inverse(x)
+        defaults = undo_squashed_scale(x, clip_soft=384, track_transform=3 / 4, track_scale=0.01, old_transform=True)
+
+        assert not torch.allclose(ours, defaults)
+
+
+class TestPerTrackHeterogeneity:
+    def test_power_applies_only_to_sum_sqrt_tracks(self):
+        params = make_params([("mean", 32.0, 1.0, 128.0), ("sum_sqrt", 32.0, 1.0, 128.0)])
+        transform = BorzoiSquashedScale(params)
+        # Below clip_soft the forward reduces to ``scale * v ** power``, isolating the power.
+        x = torch.full((1, 1, 2), 16.0, dtype=torch.float64)
+
+        squashed = transform.forward(x)
+
+        torch.testing.assert_close(squashed[0, 0, 0], torch.tensor(16.0, dtype=torch.float64))
+        torch.testing.assert_close(squashed[0, 0, 1], torch.tensor(16.0**0.75, dtype=torch.float64))
+
+    def test_tracks_are_transformed_independently(self):
+        """One track's values must not influence another's -- catches axis mix-ups."""
+        params = make_params()
+        transform = BorzoiSquashedScale(params)
+        coverage = coverage_below_hard_clip(params)
+
+        full = transform.forward(coverage)
+        per_track = torch.cat(
+            [
+                BorzoiSquashedScale(params.select([i])).forward(coverage[..., i : i + 1])
+                for i in range(params.num_tracks)
+            ],
+            dim=-1,
+        )
+
+        torch.testing.assert_close(full, per_track)
+
+
+class TestParamsLoading:
+    def test_from_zarr_attrs_matches_from_targets_df(self):
+        df = pd.DataFrame(
+            {
+                "identifier": ["a", "b"],
+                "sum_stat": ["mean", "sum_sqrt"],
+                "clip_soft": [32.0, 384.0],
+                "scale": [2.0, 0.3],
+                "clip": [128.0, 768.0],
+            }
+        )
+        attrs = {
+            "celltype_names": ["a", "b"],
+            "track_clip": [128.0, 768.0],
+            "track_clip_soft": [32.0, 384.0],
+            "track_scale": [2.0, 0.3],
+            "track_sum_stat": ["mean", "sum_sqrt"],
+        }
+
+        from_attrs = SoftClipParams.from_zarr_attrs(attrs)
+        from_df = SoftClipParams.from_targets_df(df)
+
+        assert from_attrs.track_names == from_df.track_names
+        for field in ("clip", "clip_soft", "scale", "power"):
+            torch.testing.assert_close(getattr(from_attrs, field), getattr(from_df, field))
+
+    def test_from_zarr_attrs_raises_when_params_absent(self):
+        """A store written without the params cannot be un-squashed; defaults would be wrong."""
+        with pytest.raises(KeyError, match="track_clip_soft"):
+            SoftClipParams.from_zarr_attrs({"celltype_names": ["a"], "track_clip": [128.0]})
+
+    def test_from_targets_df_raises_on_missing_column(self):
+        df = pd.DataFrame({"identifier": ["a"], "sum_stat": ["mean"], "clip": [128.0], "scale": [2.0]})
+        with pytest.raises(KeyError, match="clip_soft"):
+            SoftClipParams.from_targets_df(df)
+
+    def test_borzoi_targets_carry_clip_soft_but_enformer_targets_do_not(self):
+        assert "clip_soft" in load_target_metadata("human", source="borzoi").columns
+        assert "clip_soft" not in load_target_metadata("human", source="enformer").columns
+
+    def test_unknown_source_raises(self):
+        with pytest.raises(ValueError, match="Source must be one of"):
+            load_target_metadata("human", source="alphagenome")
+
+
+class TestSelect:
+    def test_select_by_name_subsets_and_reorders(self):
+        params = make_params()
+        names = [params.track_names[3], params.track_names[0]]
+
+        selected = params.select(names)
+
+        assert selected.track_names == tuple(names)
+        torch.testing.assert_close(selected.clip, params.clip[[3, 0]])
+        torch.testing.assert_close(selected.power, params.power[[3, 0]])
+
+    def test_select_by_index_matches_select_by_name(self):
+        params = make_params()
+
+        by_index = params.select([2, 5])
+        by_name = params.select([params.track_names[2], params.track_names[5]])
+
+        assert by_index.track_names == by_name.track_names
+        torch.testing.assert_close(by_index.scale, by_name.scale)
+
+    def test_select_accepts_numpy_indices(self):
+        params = make_params()
+        assert params.select(np.array([1, 0])).track_names == (params.track_names[1], params.track_names[0])
+
+    @pytest.mark.parametrize(
+        ("tracks", "error"),
+        [
+            (["nope"], KeyError),
+            ([99], IndexError),
+            (["track0", 1], TypeError),
+            ([], ValueError),
+        ],
+    )
+    def test_select_rejects_bad_input(self, tracks, error):
+        with pytest.raises(error):
+            make_params().select(tracks)
+
+
+class TestValidation:
+    def test_track_axis_mismatch_raises(self):
+        transform = BorzoiSquashedScale(make_params())
+        with pytest.raises(ValueError, match="track axis mismatch"):
+            transform.forward(torch.zeros(1, 4, 3))
+
+    def test_non_3d_input_raises(self):
+        transform = BorzoiSquashedScale(make_params([("mean", 32.0, 2.0, 128.0)]))
+        with pytest.raises(ValueError, match="3-D"):
+            transform.forward(torch.zeros(4, 1))
+
+    @pytest.mark.parametrize("direction", ["forward", "inverse"])
+    def test_negative_values_raise_rather_than_producing_nan(self, direction):
+        transform = BorzoiSquashedScale(make_params([("sum_sqrt", 384.0, 0.3, 768.0)]))
+        x = torch.tensor([[[1.0], [-0.5]]])
+
+        with pytest.raises(ValueError, match="negative values"):
+            getattr(transform, direction)(x)
+
+    def test_new_variant_is_not_implemented(self):
+        with pytest.raises(NotImplementedError, match="transform_old|'new'"):
+            BorzoiSquashedScale(make_params(), variant="new")
+
+    def test_params_reject_ragged_fields(self):
+        with pytest.raises(ValueError, match="match track_names"):
+            SoftClipParams(
+                clip=torch.ones(2),
+                clip_soft=torch.ones(3),
+                scale=torch.ones(2),
+                power=torch.ones(2),
+                track_names=("a", "b"),
+            )
+
+    def test_params_reject_duplicate_track_names(self):
+        with pytest.raises(ValueError, match="unique"):
+            SoftClipParams(
+                clip=torch.ones(2),
+                clip_soft=torch.ones(2),
+                scale=torch.ones(2),
+                power=torch.ones(2),
+                track_names=("a", "a"),
+            )
+
+
+class TestDtype:
+    def test_inverse_upcasts_reduced_precision_input(self):
+        """bfloat16 carries ~3 significant digits; the inverse output spans ~1e7."""
+        params = make_params([("sum_sqrt", 384.0, 0.01, 768.0)])
+        transform = BorzoiSquashedScale(params)
+        x = torch.full((1, 2, 1), 7.0, dtype=torch.bfloat16)
+
+        out = transform.inverse(x)
+
+        assert out.dtype == INVERSE_DTYPE
+        torch.testing.assert_close(out, transform.inverse(x.to(INVERSE_DTYPE)))
+
+    def test_forward_preserves_input_dtype(self):
+        transform = BorzoiSquashedScale(make_params())
+        coverage = coverage_below_hard_clip(make_params()).to(torch.float32)
+        assert transform.forward(coverage).dtype == torch.float32
+
+    def test_float64_is_not_downcast_by_the_inverse(self):
+        transform = BorzoiSquashedScale(make_params())
+        x = torch.zeros(1, 2, len(PARAM_GROUPS), dtype=torch.float64)
+        assert transform.inverse(x).dtype == torch.float64
+
+
+def test_satisfies_target_transform_protocol():
+    assert isinstance(BorzoiSquashedScale(make_params()), TargetTransform)
