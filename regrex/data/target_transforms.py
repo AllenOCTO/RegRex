@@ -30,9 +30,9 @@ are -- :data:`PUBLISHED_RECIPE` (what the released Borzoi artifacts use) and
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Sized
 from dataclasses import dataclass
-from typing import Literal, NamedTuple, Protocol, runtime_checkable
+from typing import Literal, NamedTuple, Protocol, cast, runtime_checkable
 
 import numpy as np
 import pandas as pd
@@ -262,6 +262,22 @@ class SoftClipParams:
             )
             logger.error(msg)
             raise KeyError(msg)
+
+        # Length disagreement means the attrs describe a different track set than the store's
+        # tracks -- name the culprits rather than letting pandas raise "All arrays must be of
+        # the same length", which says nothing about which attr drifted.
+        lengths = {key: len(cast("Sized", attrs[key])) for key in (*required, "celltype_names")}
+        n_tracks = lengths["celltype_names"]
+        mismatched = {key: n for key, n in lengths.items() if n != n_tracks}
+        if mismatched:
+            msg = (
+                f"zarr target attrs describe inconsistent track counts: celltype_names has "
+                f"{n_tracks} entries but {mismatched} differ. The store's parameter attrs are out "
+                "of sync with its tracks; rebuild it, or pass an explicit transform spec."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
         as_frame = pd.DataFrame(
             {
                 "clip": list(attrs[f"{ZARR_ATTR_PREFIX}clip"]),  # type: ignore[call-overload]

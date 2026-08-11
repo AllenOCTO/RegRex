@@ -176,6 +176,22 @@ class TestParamsLoading:
         with pytest.raises(KeyError, match="track_clip_soft"):
             SoftClipParams.from_zarr_attrs({"celltype_names": ["a"], "track_clip": [128.0]})
 
+    def test_inconsistent_attr_lengths_name_the_offending_attr(self):
+        """A bare pandas 'All arrays must be of the same length' would not say which drifted."""
+        attrs = {
+            "celltype_names": ["a", "b"],
+            "track_clip": [128.0, 768.0],
+            "track_clip_soft": [32.0],
+            "track_scale": [2.0, 0.3],
+            "track_sum_stat": ["mean", "sum_sqrt"],
+        }
+
+        with pytest.raises(ValueError, match="inconsistent track counts") as excinfo:
+            SoftClipParams.from_zarr_attrs(attrs)
+
+        assert "track_clip_soft" in str(excinfo.value)
+        assert "celltype_names has 2" in str(excinfo.value)
+
     def test_from_targets_df_raises_on_missing_column(self):
         df = pd.DataFrame({"identifier": ["a"], "sum_stat": ["mean"], "clip": [128.0], "scale": [2.0]})
         with pytest.raises(KeyError, match="clip_soft"):
