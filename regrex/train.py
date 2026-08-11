@@ -80,7 +80,9 @@ def main(cfg: DictConfig):
         logger.info("Finetuning configuration:")
         if "pretrained_model" in cfg.finetuning:
             pretrained_cfg = cfg.finetuning.pretrained_model
-            if "model_name" in pretrained_cfg:
+            if "name" in pretrained_cfg:
+                logger.info(f"  Pretrained model: {pretrained_cfg.name}")
+            elif "model_name" in pretrained_cfg:
                 logger.info(f"  Pretrained model: {pretrained_cfg.model_name}")
             elif "checkpoint_path" in pretrained_cfg:
                 logger.info(f"  Checkpoint: {pretrained_cfg.checkpoint_path}")
