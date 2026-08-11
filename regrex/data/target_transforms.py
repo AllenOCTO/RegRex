@@ -19,8 +19,13 @@ bin ourselves from bigWigs do not, and must be squashed before they can train or
 Borzoi head.
 
 The parameters vary per track and must never be hard-coded: across the 7611 published human
-tracks, ``(sum_stat, clip_soft, scale, clip)`` takes at least six distinct combinations, and
-``borzoi-pytorch``'s ``undo_squashed_scale`` defaults match only the smallest of them.
+tracks, ``(sum_stat, clip_soft, scale, clip)`` takes 14 distinct combinations, and
+``borzoi-pytorch``'s ``undo_squashed_scale`` defaults match only 89 of those tracks.
+
+Recipe naming: baskerville distinguishes its two squash recipes by a flag (``--transform_old``)
+whose name says when it was added rather than what it does. This module names them for what they
+are -- :data:`PUBLISHED_RECIPE` (what the released Borzoi artifacts use) and
+:data:`SMOOTHED_RECIPE` -- and :data:`SQUASH_RECIPES` maps each back to the baskerville flag.
 """
 
 from __future__ import annotations
@@ -36,6 +41,9 @@ import torch
 from regrex.utils.logger import setup_logger
 
 __all__ = [
+    "PUBLISHED_RECIPE",
+    "SMOOTHED_RECIPE",
+    "SQUASH_RECIPES",
     "BorzoiSquashedScale",
     "SoftClipParams",
     "TargetTransform",
@@ -53,14 +61,37 @@ NO_POWER = 1.0
 SUM_STAT_COLUMN = "sum_stat"
 SUM_SQRT = "sum_sqrt"
 
+#: Summary statistics baskerville emits, mapped to the power applied before soft-clipping.
+#: An unrecognized label is an error rather than a default: a typo silently scaling RNA-seq
+#: like ATAC produces plausible-looking, wrong targets.
+SUM_STAT_POWERS = {"mean": NO_POWER, "sum": NO_POWER, SUM_SQRT: SUM_SQRT_POWER}
+
 #: Prefix under which :mod:`regrex.data.tfr_to_zarr` stores the per-track parameters on the
 #: zarr ``target`` array attrs.
 ZARR_ATTR_PREFIX = "track_"
 
-#: Minimum precision for the inverse. Un-squashing amplifies: a value at the stored ceiling
+type SquashRecipe = Literal["published", "smoothed"]
+
+#: The recipe the released Borzoi data and weights were built with: power, then soft-clip,
+#: then hard-clip, then scale. Baskerville calls this ``--transform_old``; ``borzoi-pytorch``
+#: calls it ``undo_squashed_scale(old_transform=True)``.
+PUBLISHED_RECIPE: SquashRecipe = "published"
+
+#: Baskerville's later revision: scale first, then a ``(v + 1) ** power - 1`` power step and a
+#: soft-clip offset by 1. The offsets remove the infinite derivatives the published recipe has
+#: at zero and at the soft-clip knee. Not implemented -- no released Borzoi artifact uses it.
+SMOOTHED_RECIPE: SquashRecipe = "smoothed"
+
+#: Recipe names accepted by :class:`BorzoiSquashedScale`, mapped to the baskerville flag they
+#: correspond to, so this codebase can be cross-referenced against Calico's.
+SQUASH_RECIPES = {PUBLISHED_RECIPE: "--transform_old", SMOOTHED_RECIPE: "(baskerville default)"}
+
+#: Minimum precision for both directions. Un-squashing amplifies: a value at the stored ceiling
 #: maps to ~8e6 for the ``sum_sqrt`` groups, and bfloat16 carries ~3 significant digits, so
-#: inverting in a reduced-precision dtype would quantize the result in steps of thousands.
-INVERSE_DTYPE = torch.float32
+#: transforming in a reduced-precision dtype would quantize the result in steps of thousands.
+#: Integer inputs are upcast for the same reason -- and because the parameters themselves
+#: (``scale`` of 0.3, ``power`` of 0.75) would truncate to zero in an integer dtype.
+COMPUTE_DTYPE = torch.float32
 
 
 @runtime_checkable
@@ -93,11 +124,17 @@ def _power_from_sum_stat(sum_stat: Sequence[str]) -> torch.Tensor:
     """Map per-track ``sum_stat`` labels to the power applied before soft-clipping.
 
     Only ``sum_sqrt`` tracks take the 0.75 power; ``sum`` and ``mean`` tracks skip it.
+
+    Raises:
+        ValueError: On any label outside :data:`SUM_STAT_POWERS`. Defaulting an unknown
+            label to "no power" would scale those tracks wrongly but plausibly.
     """
-    return torch.tensor(
-        [SUM_SQRT_POWER if str(s) == SUM_SQRT else NO_POWER for s in sum_stat],
-        dtype=torch.float64,
-    )
+    unknown = sorted({str(s) for s in sum_stat} - set(SUM_STAT_POWERS))
+    if unknown:
+        msg = f"unknown sum_stat {unknown}; expected one of {sorted(SUM_STAT_POWERS)}"
+        logger.error(msg)
+        raise ValueError(msg)
+    return torch.tensor([SUM_STAT_POWERS[str(s)] for s in sum_stat], dtype=torch.float64)
 
 
 @dataclass(frozen=True)
@@ -136,6 +173,38 @@ class SoftClipParams:
             raise ValueError(msg)
         if len(set(self.track_names)) != len(self.track_names):
             msg = "SoftClipParams.track_names must be unique; select() resolves names positionally"
+            logger.error(msg)
+            raise ValueError(msg)
+        self._validate_values()
+
+    def _validate_values(self) -> None:
+        """Reject parameter values that would corrupt targets rather than fail visibly.
+
+        ``scale`` of 0 writes all-zero targets and makes the inverse divide by zero;
+        ``clip < clip_soft`` clips away the entire soft-clip branch; non-finite values
+        propagate as NaN through every downstream metric.
+        """
+        for field_name in ("clip", "clip_soft", "scale", "power"):
+            values = getattr(self, field_name)
+            if not torch.isfinite(values).all():
+                bad = [self.track_names[i] for i in torch.nonzero(~torch.isfinite(values)).flatten().tolist()]
+                msg = f"{field_name} must be finite; non-finite on tracks {bad[:5]}"
+                logger.error(msg)
+                raise ValueError(msg)
+        for field_name in ("scale", "power"):
+            values = getattr(self, field_name)
+            if not bool((values > 0).all()):
+                bad = [self.track_names[i] for i in torch.nonzero(values <= 0).flatten().tolist()]
+                msg = f"{field_name} must be > 0; non-positive on tracks {bad[:5]}"
+                logger.error(msg)
+                raise ValueError(msg)
+        if not bool((self.clip_soft >= 0).all()):
+            msg = "clip_soft must be >= 0"
+            logger.error(msg)
+            raise ValueError(msg)
+        if not bool((self.clip >= self.clip_soft).all()):
+            bad = [self.track_names[i] for i in torch.nonzero(self.clip < self.clip_soft).flatten().tolist()]
+            msg = f"clip must be >= clip_soft; violated on tracks {bad[:5]}"
             logger.error(msg)
             raise ValueError(msg)
 
@@ -290,29 +359,32 @@ class BorzoiSquashedScale:
     signal, and clamping would shrink the boldest predictions in exactly the high-signal
     regions metrics should be honest about.
 
-    Only the ``old_transform`` variant is implemented, matching the published Borzoi data and
-    weights (``--transform_old``, ``borzoi-pytorch`` ``undo_squashed_scale(old_transform=True)``).
+    Two recipes exist upstream; only :data:`PUBLISHED_RECIPE` is implemented, because it is the
+    one the released Borzoi data and weights were made with. See :data:`SQUASH_RECIPES`.
 
     Args:
         params: Per-track parameters aligned to the ``C`` axis of the tensors passed in.
-        variant: Recipe variant; only ``"old"`` is supported.
+        recipe: Which recipe to apply; only ``"published"`` is supported.
 
     Shape:
         * input/output: ``(B, output_bins, C)``, with ``C == params.num_tracks``.
     """
 
-    def __init__(self, params: SoftClipParams, variant: Literal["old", "new"] = "old") -> None:
-        if variant != "old":
+    def __init__(self, params: SoftClipParams, recipe: SquashRecipe = PUBLISHED_RECIPE) -> None:
+        if recipe != PUBLISHED_RECIPE:
             msg = (
-                f"variant={variant!r} is not implemented. The published Borzoi data and weights use "
-                "the 'old' transform (baskerville --transform_old); the 'new' variant reorders the "
-                "scale step and adds +/-1 offsets, so applying it to 'old' data would silently "
-                "produce a different target space."
+                f"recipe={recipe!r} is not implemented. The released Borzoi data and weights use "
+                f"{PUBLISHED_RECIPE!r} (baskerville --transform_old); {SMOOTHED_RECIPE!r} applies the "
+                "scale before the power and adds +/-1 offsets, so using it on published data would "
+                "silently produce a different target space."
             )
             logger.error(msg)
             raise NotImplementedError(msg)
         self.params = params
-        self.variant = variant
+        self.recipe = recipe
+        # Parameters live on CPU in float64; evaluation calls this per batch with CUDA tensors,
+        # so cache the broadcast-shaped copies per (device, dtype) instead of re-transferring.
+        self._broadcast_cache: dict[tuple[torch.device, torch.dtype], _BroadcastParams] = {}
 
     def _broadcast(self, x: torch.Tensor) -> _BroadcastParams:
         """Validate ``x`` against the parameters and return them shaped ``(1, 1, C)``."""
@@ -338,23 +410,40 @@ class BorzoiSquashedScale:
             )
             logger.error(msg)
             raise ValueError(msg)
-        params = self.params.to(device=x.device, dtype=x.dtype)
-        return _BroadcastParams(
-            clip=params.clip.view(1, 1, -1),
-            clip_soft=params.clip_soft.view(1, 1, -1),
-            scale=params.scale.view(1, 1, -1),
-            power=params.power.view(1, 1, -1),
-        )
+        key = (x.device, x.dtype)
+        if key not in self._broadcast_cache:
+            params = self.params.to(device=x.device, dtype=x.dtype)
+            self._broadcast_cache[key] = _BroadcastParams(
+                clip=params.clip.view(1, 1, -1),
+                clip_soft=params.clip_soft.view(1, 1, -1),
+                scale=params.scale.view(1, 1, -1),
+                power=params.power.view(1, 1, -1),
+            )
+        return self._broadcast_cache[key]
+
+    @staticmethod
+    def _to_compute_dtype(x: torch.Tensor) -> torch.Tensor:
+        """Upcast to at least :data:`COMPUTE_DTYPE`.
+
+        Integer inputs must not stay integral: the parameters are cast to the input dtype for
+        broadcasting, so ``scale=0.3`` and ``power=0.75`` would truncate to 0 and silently
+        turn valid integer coverage into zeros.
+        """
+        if not x.dtype.is_floating_point or x.dtype.itemsize < COMPUTE_DTYPE.itemsize:
+            return x.to(COMPUTE_DTYPE)
+        return x
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Squash raw pooled coverage into Borzoi's target space.
 
         Args:
-            x: Non-negative pooled coverage ``(B, output_bins, C)``.
+            x: Non-negative pooled coverage ``(B, output_bins, C)``. Integer and
+                reduced-precision inputs are upcast to :data:`COMPUTE_DTYPE`.
 
         Returns:
-            Squashed targets ``(B, output_bins, C)``, same dtype as ``x``.
+            Squashed targets ``(B, output_bins, C)``, in the computation dtype.
         """
+        x = self._to_compute_dtype(x)
         p = self._broadcast(x)
         v = x**p.power
         v = torch.where(v > p.clip_soft, p.clip_soft + torch.sqrt(v - p.clip_soft), v)
@@ -364,18 +453,18 @@ class BorzoiSquashedScale:
     def inverse(self, x: torch.Tensor) -> torch.Tensor:
         """Un-squash Borzoi-space values back to pooled coverage.
 
-        Computed at :data:`INVERSE_DTYPE` precision or better and returned in that dtype:
+        Computed at :data:`COMPUTE_DTYPE` precision or better and returned in that dtype:
         the result spans several orders of magnitude more than the input, so a reduced
         precision input dtype would quantize it coarsely.
 
         Args:
-            x: Non-negative squashed values ``(B, output_bins, C)``.
+            x: Non-negative squashed values ``(B, output_bins, C)``. Integer and
+                reduced-precision inputs are upcast to :data:`COMPUTE_DTYPE`.
 
         Returns:
             Pooled coverage ``(B, output_bins, C)``.
         """
-        if not x.dtype.is_floating_point or x.dtype.itemsize < INVERSE_DTYPE.itemsize:
-            x = x.to(INVERSE_DTYPE)
+        x = self._to_compute_dtype(x)
         p = self._broadcast(x)
         v = x / p.scale
         v = torch.where(v > p.clip_soft, (v - p.clip_soft) ** 2 + p.clip_soft, v)

@@ -7,7 +7,8 @@ import torch
 from borzoi_pytorch.pytorch_borzoi_utils import undo_squashed_scale
 
 from regrex.data.target_transforms import (
-    INVERSE_DTYPE,
+    COMPUTE_DTYPE,
+    SMOOTHED_RECIPE,
     BorzoiSquashedScale,
     SoftClipParams,
     TargetTransform,
@@ -246,9 +247,9 @@ class TestValidation:
         with pytest.raises(ValueError, match="negative values"):
             getattr(transform, direction)(x)
 
-    def test_new_variant_is_not_implemented(self):
-        with pytest.raises(NotImplementedError, match="transform_old|'new'"):
-            BorzoiSquashedScale(make_params(), variant="new")
+    def test_smoothed_recipe_is_not_implemented(self):
+        with pytest.raises(NotImplementedError, match="transform_old|smoothed"):
+            BorzoiSquashedScale(make_params(), recipe=SMOOTHED_RECIPE)
 
     def test_params_reject_ragged_fields(self):
         with pytest.raises(ValueError, match="match track_names"):
@@ -280,8 +281,8 @@ class TestDtype:
 
         out = transform.inverse(x)
 
-        assert out.dtype == INVERSE_DTYPE
-        torch.testing.assert_close(out, transform.inverse(x.to(INVERSE_DTYPE)))
+        assert out.dtype == COMPUTE_DTYPE
+        torch.testing.assert_close(out, transform.inverse(x.to(COMPUTE_DTYPE)))
 
     def test_forward_preserves_input_dtype(self):
         transform = BorzoiSquashedScale(make_params())
@@ -296,3 +297,82 @@ class TestDtype:
 
 def test_satisfies_target_transform_protocol():
     assert isinstance(BorzoiSquashedScale(make_params()), TargetTransform)
+
+
+class TestParamValidation:
+    """Values that would corrupt targets must fail at construction, not at write time."""
+
+    @pytest.mark.parametrize("bad_stat", ["sum_sqrt ", "SUM_SQRT", "max", ""])
+    def test_unknown_sum_stat_raises(self, bad_stat):
+        with pytest.raises(ValueError, match="unknown sum_stat"):
+            make_params([(bad_stat, 32.0, 2.0, 128.0)])
+
+    @pytest.mark.parametrize("scale", [0.0, -1.0])
+    def test_non_positive_scale_raises(self, scale):
+        """scale=0 writes all-zero targets and makes the inverse divide by zero."""
+        with pytest.raises(ValueError, match="scale must be > 0"):
+            make_params([("mean", 32.0, scale, 128.0)])
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf")])
+    def test_non_finite_params_raise(self, value):
+        with pytest.raises(ValueError, match="must be finite"):
+            make_params([("mean", value, 2.0, 128.0)])
+
+    def test_clip_below_clip_soft_raises(self):
+        with pytest.raises(ValueError, match="clip must be >= clip_soft"):
+            make_params([("mean", 128.0, 2.0, 32.0)])
+
+    def test_negative_clip_soft_raises(self):
+        with pytest.raises(ValueError, match="clip_soft must be >= 0"):
+            make_params([("mean", -1.0, 2.0, 128.0)])
+
+    def test_published_human_targets_pass_validation(self):
+        assert SoftClipParams.from_targets_df(load_target_metadata("human", source="borzoi")).num_tracks == 7611
+
+
+class TestIntegerInput:
+    """Integer coverage must not be silently zeroed by integer-truncated parameters."""
+
+    @pytest.mark.parametrize("direction", ["forward", "inverse"])
+    @pytest.mark.parametrize("dtype", [torch.int64, torch.int32])
+    def test_integer_input_is_upcast_not_truncated(self, direction, dtype):
+        params = make_params([("sum_sqrt", 384.0, 0.3, 768.0)])
+        transform = BorzoiSquashedScale(params)
+        x = torch.full((1, 2, 1), 10, dtype=dtype)
+
+        out = getattr(transform, direction)(x)
+
+        assert out.dtype == COMPUTE_DTYPE
+        torch.testing.assert_close(out, getattr(transform, direction)(x.to(COMPUTE_DTYPE)))
+        assert bool((out > 0).all())
+
+    def test_integer_forward_matches_float_forward(self):
+        params = make_params()
+        transform = BorzoiSquashedScale(params)
+        x = torch.arange(1, 1 + 2 * params.num_tracks, dtype=torch.int64).reshape(1, 2, params.num_tracks)
+
+        torch.testing.assert_close(transform.forward(x), transform.forward(x.to(torch.float32)))
+
+
+class TestBroadcastCache:
+    def test_params_are_converted_once_per_device_and_dtype(self):
+        transform = BorzoiSquashedScale(make_params())
+        x32 = coverage_below_hard_clip(make_params()).to(torch.float32)
+
+        transform.forward(x32)
+        cached = transform._broadcast_cache[(x32.device, x32.dtype)]
+        transform.forward(x32)
+
+        assert transform._broadcast_cache[(x32.device, x32.dtype)] is cached
+        transform.forward(x32.to(torch.float64))
+        assert len(transform._broadcast_cache) == 2
+
+    def test_cached_params_do_not_leak_across_dtypes(self):
+        params = make_params()
+        transform = BorzoiSquashedScale(params)
+        coverage = coverage_below_hard_clip(params)
+
+        as_float64 = transform.forward(coverage)
+        as_float32 = transform.forward(coverage.to(torch.float32))
+
+        torch.testing.assert_close(as_float32.to(torch.float64), as_float64, rtol=1e-6, atol=1e-4)

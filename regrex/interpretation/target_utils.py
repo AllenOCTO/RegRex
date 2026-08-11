@@ -48,9 +48,13 @@ def load_target_metadata(species: str = "human", source: str = "enformer") -> pd
         >>> print(k562_tracks[['index', 'description']].head())
     """
     if species not in ["human", "mouse"]:
-        raise ValueError(f"Species must be 'human' or 'mouse', got '{species}'")
+        msg = f"Species must be 'human' or 'mouse', got '{species}'"
+        logger.error(msg)
+        raise ValueError(msg)
     if source not in TARGETS_DIRS:
-        raise ValueError(f"Source must be one of {sorted(TARGETS_DIRS)}, got '{source}'")
+        msg = f"Source must be one of {sorted(TARGETS_DIRS)}, got '{source}'"
+        logger.error(msg)
+        raise ValueError(msg)
 
     # Look for targets file in standard locations
     from importlib.resources import files
@@ -58,9 +62,9 @@ def load_target_metadata(species: str = "human", source: str = "enformer") -> pd
     targets_file = Path(str(files("regrex.data") / TARGETS_DIRS[source] / f"targets_{species}.txt"))
 
     if not targets_file.exists():
-        raise FileNotFoundError(
-            f"Target metadata file not found: {targets_file}\nThis file is needed for pattern-based target selection."
-        )
+        msg = f"Target metadata file not found: {targets_file}\nThis file is needed for pattern-based target selection."
+        logger.error(msg)
+        raise FileNotFoundError(msg)
 
     logger.info(f"Loading target metadata from {targets_file}")
     metadata = pd.read_csv(targets_file, sep="\t")

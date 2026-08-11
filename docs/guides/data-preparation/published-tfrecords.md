@@ -80,9 +80,11 @@ Three things to know:
   and clamping would flatter metrics in exactly the high-signal regions. The inverse runs at
   float32 or better regardless of input dtype.
 
-Only the `old` variant is implemented, matching the published data and weights. The `new`
-variant reorders the scale step and adds ±1 offsets to smooth the derivative at zero and at the
-soft-clip knee; requesting it raises rather than silently producing a different target space.
+Two recipes exist upstream. Only `published` is implemented — the one the released Borzoi data
+and weights were built with (baskerville `--transform_old`). The `smoothed` recipe applies the
+scale before the power and adds ±1 offsets that remove the infinite derivatives `published` has
+at zero and at the soft-clip knee; requesting it raises rather than silently producing a
+different target space.
 AlphaGenome uses a third parameterization, already implemented upstream in
 `alphagenome_pytorch.heads`.
 
