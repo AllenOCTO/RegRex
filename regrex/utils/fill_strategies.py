@@ -205,7 +205,9 @@ def _fill_dinucleotide_shuffle(ctx: FillContext) -> tuple[torch.Tensor, torch.Te
         raise ValueError(msg)
 
     n_copies = math.ceil(total / design_len)
-    source_cf = ctx.source.permute(0, 2, 1).contiguous()  # (B, 4, L)
+    # Tangermeme converts the tensor to NumPy internally, so shuffling must run
+    # on CPU even when the model and design are on a GPU.
+    source_cf = ctx.source.permute(0, 2, 1).contiguous().cpu()  # (B, 4, L)
     shuffled = dinucleotide_shuffle(source_cf, n=n_copies, random_state=ctx.seed)  # (B, n_copies, 4, L)
     batch = shuffled.shape[0]
     stream = shuffled.permute(0, 2, 1, 3).reshape(batch, NUM_BASES, n_copies * design_len)  # (B, 4, n_copies*L)

@@ -19,8 +19,8 @@
 # strategies** change the predicted signal for the *same* insert, using a
 # pretrained model from the model zoo (`enformer-pretrained`).
 #
-# See [`regrex.utils.fill_strategies`](../regrex/utils/fill_strategies.py) and
-# the [inference guide](../docs/guides/inference.md#filling-short-sequences-at-inference).
+# See the [utility API](../../../api/utils/) and the
+# [inference guide](../../../guides/inference/#filling-short-sequences-at-inference).
 
 # %% [markdown]
 # ## Setup

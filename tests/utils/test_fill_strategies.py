@@ -142,6 +142,20 @@ class TestReproducibility:
 
 
 class TestDinucleotideComposition:
+    @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is required")
+    def test_cuda_design_returns_cuda_fill(self):
+        design = _onehot_design(torch.randint(0, 4, (1, 64))).cuda()
+
+        padded, mask = fill_design_to_length(
+            design,
+            192,
+            1,
+            FillConfig(strategy="dinucleotide_shuffle", seed=1),
+        )
+
+        assert padded.device.type == "cuda"
+        assert mask.device.type == "cuda"
+
     def test_flank_preserves_dinucleotide_composition(self):
         # design_len=64, bin_size=1 -> no inner gap; target=192 -> left_pad=right_pad=64,
         # so each flank is exactly one full dinucleotide shuffle of the design.

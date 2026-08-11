@@ -1,10 +1,11 @@
 """Callback that logs predicted vs. target track plots to W&B."""
 
+import os
 from typing import Any
 
 import matplotlib
 
-matplotlib.use("Agg")  # headless backend — must be set before importing pyplot
+matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
 import lightning as L
 import matplotlib.pyplot as plt
 import numpy as np

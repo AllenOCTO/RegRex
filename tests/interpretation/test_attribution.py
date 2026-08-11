@@ -118,6 +118,16 @@ class TestIntegratedGradients:
         s2 = integrated_gradients(linear_model, sequences, **kwargs)
         torch.testing.assert_close(s1, s2)
 
+    def test_microbatch_matches_full_path_batch(self, linear_model, sequences):
+        kwargs = {
+            "target_idx": 0,
+            "baseline_type": "zeros",
+            "num_steps": 5,
+        }
+        microbatched = integrated_gradients(linear_model, sequences, batch_size=1, **kwargs)
+        full_batch = integrated_gradients(linear_model, sequences, batch_size=6, **kwargs)
+        torch.testing.assert_close(microbatched, full_batch)
+
     def test_analytical_ig_on_linear_model(self, linear_model):
         """For f(x) = sum(x) (all-ones weights), standard IG with zero baseline equals x.
 

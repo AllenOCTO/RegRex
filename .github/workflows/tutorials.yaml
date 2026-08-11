@@ -1,0 +1,88 @@
+name: Validate Tutorials
+
+on:
+  pull_request:
+    paths:
+      - 'tutorials/**'
+      - 'scripts/tutorial_docs.py'
+      - 'tests/scripts/test_tutorial_docs.py'
+      - 'regrex/**'
+      - 'data/**'
+      - 'mkdocs.yml'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/tutorials.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tutorial-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate tutorial sources and build docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: ".python-version"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install dependencies
+        run: uv sync --group dev --group docs
+
+      - name: Test tutorial tooling
+        run: uv run pytest tests/scripts/test_tutorial_docs.py --no-cov
+
+      - name: Validate tutorial sources
+        run: uv run python scripts/tutorial_docs.py validate
+
+      - name: Build source-only documentation
+        env:
+          ENABLE_GIT_COMMITTERS: false
+        run: |
+          uv run python scripts/tutorial_docs.py prepare
+          uv run mkdocs build --strict
+
+      - name: Upload source-only documentation
+        id: preview
+        uses: actions/upload-artifact@v7
+        with:
+          name: tutorial-source-docs-${{ github.sha }}
+          path: site/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Add reviewer instructions
+        env:
+          PREVIEW_URL: ${{ steps.preview.outputs.artifact-url }}
+        run: |
+          {
+            echo "## Source-only tutorial documentation"
+            echo
+            echo "Download the [documentation artifact]($PREVIEW_URL), unzip it, then run:"
+            echo
+            echo '```bash'
+            echo "python -m http.server 8000 --directory site"
+            echo '```'
+            echo
+            echo "Open http://localhost:8000/ and select the tutorial from the navigation."
+            echo "Run the approved Beaker workflow for a preview with validated outputs."
+          } >> "$GITHUB_STEP_SUMMARY"
