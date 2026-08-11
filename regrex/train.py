@@ -21,6 +21,20 @@ To finetune a pretrained model::
 
     uv run python regrex/train.py --config-name config_finetune
     uv run python regrex/train.py --config-name config_finetune_borzoi
+
+**Two-stage finetuning** (optional): add a ``two_stage`` block to a finetuning config to
+run a frozen-backbone head probe (Stage 1) followed by a reload-best + unfreeze + continue
+pass (Stage 2), matching the lentiMPRA reference recipe. Stage 1 uses the normal
+``finetuning.freezing`` (e.g. ``unfreeze_groups: [head]``) and ``trainer.max_epochs``; then
+the best Stage-1 checkpoint is reloaded, ``unfreeze_groups`` are unfrozen, and the whole
+model is trained for ``second_stage_epochs`` at ``second_stage_lr`` (see
+:func:`regrex.training.two_stage.run_second_stage`)::
+
+    two_stage:
+      enabled: true
+      second_stage_lr: 1e-5
+      second_stage_epochs: 50
+      unfreeze_groups: [encoder]
 """
 
 import hydra
@@ -31,9 +45,79 @@ from omegaconf import DictConfig, OmegaConf
 
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
+from regrex.training.two_stage import run_second_stage
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+def _instantiate_callbacks(cfg: DictConfig, ckpt_subdir: str | None = None) -> list:
+    """Instantiate callbacks from ``cfg.callbacks``.
+
+    When ``ckpt_subdir`` is given, any callback exposing a ``dirpath`` (e.g.
+    ModelCheckpoint) is redirected to that subdirectory — used to keep Stage-2
+    checkpoints separate from Stage 1 in two-stage finetuning.
+    """
+    callbacks: list = []
+    if "callbacks" in cfg:
+        for callback_name, callback_cfg in cfg.callbacks.items():
+            if callback_cfg is None:  # allow disabling a callback with null
+                continue
+            if ckpt_subdir is not None and callback_cfg.get("dirpath") is not None:
+                callback_cfg = OmegaConf.merge(callback_cfg, {"dirpath": f"{callback_cfg.dirpath}/{ckpt_subdir}"})
+            callbacks.append(hydra.utils.instantiate(callback_cfg))
+            logger.info(f"  Added callback: {callback_name}")
+    return callbacks
+
+
+def _validate_two_stage_config(cfg: DictConfig, is_finetuning: bool) -> None:
+    """Preflight-validate the ``two_stage`` config so an invalid setup fails before Stage 1.
+
+    Raises (before any ``trainer.fit``) when ``two_stage.enabled`` but the run cannot perform
+    Stage 2: not a finetuning config, or a missing ``second_stage_lr`` / ``second_stage_epochs``.
+    A no-op when two-stage is absent or disabled. (The best-Stage-1-checkpoint check can only
+    happen after Stage 1 and stays in ``run_second_stage``.)
+    """
+    two_stage = cfg.get("two_stage")
+    if two_stage is None or not two_stage.get("enabled", False):
+        return
+    if not is_finetuning:
+        msg = "two_stage finetuning requires a finetuning config (a freezable pretrained backbone)."
+        logger.error(msg)
+        raise ValueError(msg)
+    missing = [key for key in ("second_stage_lr", "second_stage_epochs") if two_stage.get(key) is None]
+    if missing:
+        msg = f"two_stage.enabled requires {missing} to be set."
+        logger.error(msg)
+        raise ValueError(msg)
+
+
+def _run_inloop_test(trainer: L.Trainer, model: L.LightningModule, datamodule) -> None:
+    """Run an in-loop test on the best checkpoint only if the model defines ``test_step``.
+
+    Held-out prediction/evaluation lives in ``regrex/inference.py``; the shared
+    :class:`~regrex.models.lightning_module.BaseLightningModule` has no ``test_step``, so for
+    the common case this logs a pointer to that entrypoint and skips — avoiding a
+    ``MisconfigurationException`` when a datamodule exposes a test split (e.g. sequence
+    regression, whose fold-derived ``test`` split is a real dataloader).
+    """
+    if not hasattr(datamodule, "test_dataloader"):
+        return
+
+    if type(model).test_step is not L.LightningModule.test_step:  # model overrides test_step
+        # Some datamodules only build the test split in setup(stage="test") (e.g. ZarrDataModule).
+        if hasattr(datamodule, "setup"):
+            datamodule.setup(stage="test")
+        if datamodule.test_dataloader() is None:
+            return
+        logger.info("Running test on best checkpoint...")
+        trainer.test(model=model, datamodule=datamodule, ckpt_path="best")
+    elif datamodule.test_dataloader() is not None:
+        logger.info(
+            "Test split present, but %s defines no test_step; skipping in-loop test. "
+            "Evaluate the best checkpoint separately with regrex/inference.py.",
+            type(model).__name__,
+        )
 
 
 @hydra.main(version_base=None, config_path="../conf", config_name="config_train")
@@ -41,6 +125,9 @@ def main(cfg: DictConfig):
     """Main entry point for training and finetuning."""
     load_dotenv()
     is_finetuning = cfg.get("finetuning") is not None
+
+    # Preflight: reject an invalid two-stage config now, before Stage 1 spends any compute.
+    _validate_two_stage_config(cfg, is_finetuning)
 
     hydra_cfg = HydraConfig.get()
     # The "model" defaults key is only present in training configs, not finetuning ones.
@@ -112,12 +199,7 @@ def main(cfg: DictConfig):
 
     # Instantiate callbacks
     logger.info("Setting up callbacks...")
-    callbacks = []
-    if "callbacks" in cfg:
-        for callback_name, callback_cfg in cfg.callbacks.items():
-            if callback_cfg is not None:  # Allow disabling callbacks with null
-                callbacks.append(hydra.utils.instantiate(callback_cfg))
-                logger.info(f"  Added callback: {callback_name}")
+    callbacks = _instantiate_callbacks(cfg)
 
     # Instantiate logger (with W&B run continuity when a previous run_id exists)
     lightning_logger = setup_logger_with_wandb_resume(cfg)
@@ -152,7 +234,7 @@ def main(cfg: DictConfig):
     if datamodule.test_dataset is not None:
         logger.info(f"  Test dataset size: {len(datamodule.test_dataset)}")
 
-    # Fit
+    # Fit (Stage 1 when two-stage finetuning is enabled)
     logger.info(f"Starting {'finetuning' if is_finetuning else 'training'}...")
     trainer.fit(
         model=model,
@@ -160,10 +242,33 @@ def main(cfg: DictConfig):
         ckpt_path=resolve_ckpt_path(cfg),
     )
 
-    # Test on best model if test dataset exists
-    if hasattr(datamodule, "test_dataloader") and datamodule.test_dataloader() is not None:
-        logger.info("Running test...")
-        trainer.test(model=model, datamodule=datamodule, ckpt_path="best")
+    # Stage 2 (two-stage finetuning): reload the best Stage-1 checkpoint, unfreeze the
+    # backbone group(s), and continue training the whole model at second_stage_lr.
+    two_stage = cfg.get("two_stage")
+    if two_stage is not None and two_stage.get("enabled", False):
+        # Config was preflighted before Stage 1 (see _validate_two_stage_config); only the
+        # best-checkpoint existence can fail here, and that is guarded in run_second_stage.
+        stage1_best = trainer.checkpoint_callback.best_model_path if trainer.checkpoint_callback else ""
+        model, trainer = run_second_stage(
+            stage1_best_ckpt=stage1_best,
+            module_class=BaseLightningModule,
+            second_stage_lr=two_stage.second_stage_lr,
+            second_stage_epochs=two_stage.second_stage_epochs,
+            unfreeze_groups=list(two_stage.get("unfreeze_groups", ["encoder"])),
+            datamodule=datamodule,
+            # Stage 2 gets fresh callbacks in a stage2/ subdir so its checkpoints don't
+            # collide with Stage 1's (which stay in the run's base checkpoint dir).
+            make_trainer=lambda max_epochs: hydra.utils.instantiate(
+                cfg.trainer,
+                callbacks=_instantiate_callbacks(cfg, ckpt_subdir="stage2"),
+                logger=lightning_logger,
+                max_epochs=max_epochs,
+            ),
+        )
+
+    # Held-out evaluation lives in regrex/inference.py; only run an in-loop test if the
+    # model defines a test_step (BaseLightningModule does not).
+    _run_inloop_test(trainer, model, datamodule)
 
     logger.info(f"{'Finetuning' if is_finetuning else 'Training'} complete!")
 

@@ -1,7 +1,7 @@
 """AlphaGenome wrapper for single-organism pretraining and finetuning."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import torch
 import torch.nn as nn
@@ -48,6 +48,10 @@ ALPHAGENOME_HF_DEFAULT_FILE: str = "model_all_folds.safetensors"
 ALPHAGENOME_ORGANISM_HUMAN: int = 0
 ALPHAGENOME_ORGANISM_MOUSE: int = 1
 
+AlphaGenomePredictionSpace = Literal["experimental", "model"]
+ALPHAGENOME_DEFAULT_PREDICTION_SPACE: AlphaGenomePredictionSpace = "experimental"
+ALPHAGENOME_PREDICTION_SPACES: tuple[AlphaGenomePredictionSpace, ...] = ("experimental", "model")
+
 
 class AlphaGenomeWrapper(BaseModel):
     """
@@ -84,6 +88,10 @@ class AlphaGenomeWrapper(BaseModel):
         Number of output bins at ``primary_resolution``.
     gradient_checkpointing
         Enable gradient checkpointing to reduce GPU memory usage.
+    prediction_space
+        Prediction space returned by both forward paths. ``"experimental"``
+        matches RegRex's raw BigWig target and inference contract; ``"model"``
+        is for losses that also scale targets into AlphaGenome model space.
     """
 
     def __init__(
@@ -96,6 +104,7 @@ class AlphaGenomeWrapper(BaseModel):
         output_bins: int = ALPHAGENOME_DEFAULT_OUTPUT_BINS,
         gradient_checkpointing: bool = False,
         num_organisms: int = 2,
+        prediction_space: AlphaGenomePredictionSpace = ALPHAGENOME_DEFAULT_PREDICTION_SPACE,
     ):
         """Initialize AlphaGenome wrapper.
 
@@ -108,6 +117,9 @@ class AlphaGenomeWrapper(BaseModel):
             output_bins: Number of output bins at ``primary_resolution``.
             gradient_checkpointing: Enable gradient checkpointing.
             num_organisms: Number of organisms in the model (default: 2).
+            prediction_space: Output space for both forward paths. ``"experimental"``
+                returns measured-signal units; ``"model"`` returns the space used
+                by AlphaGenome losses after targets are scaled.
         """
         super().__init__()
 
@@ -118,11 +130,21 @@ class AlphaGenomeWrapper(BaseModel):
         self._bin_size = bin_size
         self._output_bins = output_bins
         self._target_names: list[str] = []
+        self._set_prediction_space(prediction_space)
 
         self.model = AlphaGenome(
             num_organisms=num_organisms,
             gradient_checkpointing=gradient_checkpointing,
         )
+
+    def _set_prediction_space(self, prediction_space: AlphaGenomePredictionSpace) -> None:
+        """Resolve the configured prediction space to AlphaGenome's upstream flag."""
+        if prediction_space not in ALPHAGENOME_PREDICTION_SPACES:
+            msg = f"prediction_space must be one of {ALPHAGENOME_PREDICTION_SPACES}, got {prediction_space!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+        self._prediction_space = prediction_space
+        self._return_scaled_predictions = prediction_space == "model"
 
     def _get_organism_tensor(self, batch_size: int, device: torch.device) -> torch.Tensor:
         """Create a batch-sized organism index tensor."""
@@ -166,6 +188,7 @@ class AlphaGenomeWrapper(BaseModel):
             resolutions=(self._primary_resolution,),
             heads=(self._primary_modality,),
             channels_last=True,
+            return_scaled_predictions=self._return_scaled_predictions,
         )
         return outputs[self._primary_modality][self._primary_resolution]
 
@@ -195,7 +218,7 @@ class AlphaGenomeWrapper(BaseModel):
             resolutions=(self._primary_resolution,),
             heads=(self._primary_modality,),
             channels_last=True,
-            return_scaled_predictions=True,
+            return_scaled_predictions=self._return_scaled_predictions,
         )
         return outputs[self._primary_modality][self._primary_resolution]
 
@@ -232,6 +255,11 @@ class AlphaGenomeWrapper(BaseModel):
     def primary_resolution(self) -> int:
         """Primary resolution in bp returned from forward."""
         return self._primary_resolution
+
+    @property
+    def prediction_space(self) -> AlphaGenomePredictionSpace:
+        """Prediction space returned by both forward paths."""
+        return self._prediction_space
 
     @property
     def freezing_structure(self) -> dict[str, list[str]]:
@@ -331,6 +359,7 @@ class AlphaGenomeWrapper(BaseModel):
         repo_id: str = ALPHAGENOME_HF_REPO,
         filename: str = ALPHAGENOME_HF_DEFAULT_FILE,
         cache_dir: str | Path | None = None,
+        prediction_space: AlphaGenomePredictionSpace = ALPHAGENOME_DEFAULT_PREDICTION_SPACE,
         **kwargs,
     ) -> "AlphaGenomeWrapper":
         """
@@ -360,6 +389,8 @@ class AlphaGenomeWrapper(BaseModel):
                 Passed as ``local_dir`` to :func:`~huggingface_hub.hf_hub_download`.
                 If ``None``, uses the HuggingFace default cache
                 (``~/.cache/huggingface/hub``).
+            prediction_space: Output space for both forward paths. ``"experimental"``
+                matches measured signal; ``"model"`` requires scaled targets.
             **kwargs: Additional kwargs (ignored, for interface compatibility).
 
         Returns:
@@ -415,6 +446,7 @@ class AlphaGenomeWrapper(BaseModel):
         wrapper._bin_size = bin_size
         wrapper._output_bins = output_bins
         wrapper._target_names = []
+        wrapper._set_prediction_space(prediction_space)
 
         logger.debug(
             f"AlphaGenomeWrapper loaded: modality={primary_modality}, "
@@ -435,6 +467,7 @@ def create_alphagenome(
     # ignored kwargs injected by BaseLightningModule / Hydra
     target_names: Any = None,
     species_list: Any = None,
+    prediction_space: AlphaGenomePredictionSpace = ALPHAGENOME_DEFAULT_PREDICTION_SPACE,
     **kwargs,
 ) -> AlphaGenomeWrapper:
     """
@@ -453,6 +486,7 @@ def create_alphagenome(
         num_organisms: Number of organisms supported by the model.
         target_names: Injected by Lightning module at runtime; unused here.
         species_list: Injected by Lightning module at runtime; unused here.
+        prediction_space: Output space for both forward paths.
         **kwargs: Forwarded to ``AlphaGenomeWrapper`` (ignored, for compatibility).
 
     Returns:
@@ -470,6 +504,7 @@ def create_alphagenome(
         output_bins=output_bins,
         gradient_checkpointing=gradient_checkpointing,
         num_organisms=num_organisms,
+        prediction_space=prediction_space,
     )
 
     if target_names is not None:
@@ -498,6 +533,7 @@ def load_alphagenome_pretrained(
     primary_resolution: int = ALPHAGENOME_DEFAULT_BIN_SIZE,
     organism_index: int = ALPHAGENOME_ORGANISM_HUMAN,
     track_metadata_path: str | Path | None = None,
+    prediction_space: AlphaGenomePredictionSpace = ALPHAGENOME_DEFAULT_PREDICTION_SPACE,
     **kwargs,
 ) -> AlphaGenomeWrapper:
     """Load pretrained AlphaGenome weights and populate ``target_names`` from track metadata.
@@ -524,6 +560,7 @@ def load_alphagenome_pretrained(
             ``track_metadata_human.parquet`` file shipped with
             ``alphagenome_pytorch``.  When ``None`` the file is located
             automatically via ``importlib.resources``.
+        prediction_space: Output space for both forward paths.
         **kwargs: Ignored (Hydra compatibility).
 
     Returns:
@@ -545,6 +582,7 @@ def load_alphagenome_pretrained(
         bin_size=bin_size,
         output_bins=output_bins,
         organism_index=organism_index,
+        prediction_space=prediction_space,
     )
 
     # --- Populate target_names from alphagenome_pytorch track metadata ---

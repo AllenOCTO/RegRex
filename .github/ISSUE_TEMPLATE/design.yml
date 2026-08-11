@@ -1,0 +1,64 @@
+name: Design decision
+description: Resolve a concrete interface, architecture, or scientific-method decision before implementation.
+title: "design: "
+labels:
+  - needs-design
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form only when an unresolved decision blocks planned work. Close it once the decision is recorded and implementation work is represented by actionable issues or subissues.
+
+  - type: textarea
+    id: decision
+    attributes:
+      label: Decision to make
+      description: State the single decision and the work it blocks.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Context and constraints
+      description: Cite current code/contracts and relevant scientific, compatibility, data, or compute constraints. Distinguish facts from assumptions.
+    validations:
+      required: true
+
+  - type: textarea
+    id: options
+    attributes:
+      label: Options and trade-offs
+      description: Describe the viable options and their meaningful costs or risks.
+    validations:
+      required: true
+
+  - type: textarea
+    id: recommendation
+    attributes:
+      label: Recommended direction
+      description: Give a recommendation when you have one, including why it best fits RegRex.
+
+  - type: textarea
+    id: done
+    attributes:
+      label: Decision complete when
+      description: Define the evidence or agreement needed and the implementation issues/subissues that should follow.
+    validations:
+      required: true
+
+  - type: textarea
+    id: relationships
+    attributes:
+      label: Related work
+      description: Link the parent issue, blocked issues, relevant PRs, code, papers, or prior discussion.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: verified
+    attributes:
+      label: Submission check
+      options:
+        - label: I searched for an existing decision and verified any LLM-generated claims against the current repository.
+          required: true
