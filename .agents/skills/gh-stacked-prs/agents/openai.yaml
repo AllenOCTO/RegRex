@@ -1,0 +1,4 @@
+interface:
+  display_name: "GitHub Stacked PRs"
+  short_description: "Create and manage dependent GitHub PR stacks"
+  default_prompt: "Use $gh-stacked-prs to split these dependent changes into a reviewable GitHub PR stack."
