@@ -152,6 +152,5 @@ def load_model_from_pretrained(
         return model
     else:
         raise ValueError(
-            f"Unknown source '{source}'. Supported sources: "
-            "['huggingface', 'huggingface_checkpoint', 'alphagenome']"
+            f"Unknown source '{source}'. Supported sources: ['huggingface', 'huggingface_checkpoint', 'alphagenome']"
         )
