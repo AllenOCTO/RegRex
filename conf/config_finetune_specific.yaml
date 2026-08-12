@@ -8,13 +8,17 @@
 #
 # Workflow:
 #   1. Build the zarr in peak-regression mode with `zarr_build.py` (scalar target).
-#   2. Pretrain a DilatedCNN on all peaks with `config_train.yaml`.
-#   3. Compute the specificity sidecar once:
+#   2. Normalize target tracks and inspect the generated weight plot:
+#         uv run python scripts/normalize_peaks.py \
+#             preprocess.zarr_root=/path/to/dataset.zarr \
+#             preprocess.species='[mouse]'
+#   3. Compute the specificity sidecar from the normalized targets:
 #         uv run python scripts/compute_specificity.py \
 #             preprocess=specificity \
 #             preprocess.zarr_root=/path/to/dataset.zarr \
 #             preprocess.species='[mouse]'
-#   4. Fine-tune on specific peaks:
+#   4. Pretrain a DilatedCNN on all normalized peaks with `config_train.yaml`.
+#   5. Fine-tune on normalized specific peaks:
 #         uv run python regrex/train.py --config-name config_finetune_specific \
 #             name=my_specific_finetune \
 #             data.zarr_root=/path/to/dataset.zarr \

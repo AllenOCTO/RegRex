@@ -1,0 +1,27 @@
+# One-time, in-place normalization for continuous scalar peak targets.
+#
+# Run this after building the zarr and before computing specificity:
+#   uv run python scripts/normalize_peaks.py \
+#       preprocess.zarr_root=/path/to/dataset.zarr \
+#       preprocess.species='[mouse]'
+
+# Required path to a built zarr with targets shaped (N, 1, C).
+zarr_root: ???
+
+# Species groups to normalize.
+species: [mouse]
+
+# Parameters corresponding to normalize_peaks peak selection.
+peak_threshold: 0.0
+gini_std_threshold: 1.0
+top_k_percent: 0.01
+
+# Number of regions read and written per block.
+chunk_size: 8192
+
+# Generate a bar plot from the weights stored in target metadata.
+plot:
+  enabled: true
+  # Defaults to `<zarr_root>.parent/plots` when null.
+  output_dir: null
+  dpi: 300

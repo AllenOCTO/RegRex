@@ -3,6 +3,8 @@
 # Computes a per-region scalar (Gini or proportion) across cell types and a
 # boolean `is_specific` flag, written to
 # `<tables_dir>/<species>_specificity.parquet` (default: `<zarr_root>.parent/tables`).
+# If peak normalization is used, run it before this command. The sidecar stores
+# the target-normalization fingerprint and must be recomputed after any change.
 #
 # Typical invocation:
 #   uv run python scripts/compute_specificity.py \

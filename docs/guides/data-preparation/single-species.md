@@ -238,7 +238,41 @@ dataset.zarr/
     └── Homo_sapiens_coords.parquet  # Window coordinates
 ```
 
-### 6. Verify the dataset
+### 6. Normalize scalar peak targets (optional)
+
+For continuous peak-regression datasets whose targets have shape
+`(n_windows, 1, n_celltypes)`, per-cell-type scaling can be estimated from
+broadly active regions among each cell type's strongest peaks and applied to
+the target array in place:
+
+```bash
+uv run python scripts/normalize_peaks.py \
+  preprocess.zarr_root=/path/to/output/dataset.zarr \
+  preprocess.species='[Homo_sapiens]'
+```
+
+The operation is applied once and recorded in the target's zarr attributes.
+By default it also writes
+`/path/to/output/plots/Homo_sapiens_peak_normalization_weights.png`. Configure
+the calculation and plot under `conf/preprocess/normalize_peaks.yaml`.
+
+Run normalization before computing a specificity sidecar or training a model.
+A specificity sidecar records the target-normalization fingerprint and is
+rejected if the zarr is normalized afterward.
+
+To regenerate only the visualization from an already normalized zarr:
+
+```python
+from regrex.data.peak_normalization import plot_normalization_weights
+
+plot_normalization_weights(
+    "/path/to/output/dataset.zarr",
+    "Homo_sapiens",
+    "/path/to/output/plots/Homo_sapiens_peak_normalization_weights.png",
+)
+```
+
+### 7. Verify the dataset
 
 You can verify the dataset was created correctly by checking dimensions:
 

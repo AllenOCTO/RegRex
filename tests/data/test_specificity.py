@@ -10,6 +10,7 @@ import pyarrow.parquet as pq
 import pytest
 import zarr
 
+from regrex.data.peak_normalization import PEAK_NORMALIZATION_ATTR
 from regrex.data.specificity import (
     _gini_1d,
     aggregate_target,
@@ -208,6 +209,7 @@ def test_compute_specificity_end_to_end(specific_zarr, tmp_path):
     assert meta["rule"] == "std"
     assert meta["std_threshold"] == 0.0
     assert meta["n_total"] == len(df)
+    assert meta["target_normalization_fingerprint"] is None
 
     # Round-trip through parquet, including custom metadata.
     out_path = tmp_path / "tables" / f"{specific_zarr['species']}_specificity.parquet"
@@ -303,6 +305,29 @@ def test_load_specificity_mask_detects_id_mismatch(specific_zarr, tmp_path):
     zarr_group = zarr.open(str(specific_zarr["zarr_root"]), mode="r")[species]
     with pytest.raises(ValueError, match="id mismatch"):
         load_specificity_mask(out, zarr_group["id"], species=species)
+
+
+def test_load_specificity_mask_detects_stale_target_normalization(specific_zarr, tmp_path):
+    species = specific_zarr["species"]
+    df, meta = compute_specificity(
+        zarr_root=specific_zarr["zarr_root"],
+        species=species,
+        std_threshold=0.0,
+    )
+    out = tmp_path / "specificity.parquet"
+    write_specificity_parquet(df, meta, out)
+
+    group = zarr.open_group(str(specific_zarr["zarr_root"]), mode="a")[species]
+    target = group["target"]
+    target.attrs[PEAK_NORMALIZATION_ATTR] = {"status": "complete", "weights": [1.0, 1.0, 1.0, 1.0]}
+
+    with pytest.raises(ValueError, match="normalization does not match"):
+        load_specificity_mask(
+            out,
+            group["id"],
+            species=species,
+            zarr_target_array=target,
+        )
 
 
 # ---------------------------------------------------------------------------

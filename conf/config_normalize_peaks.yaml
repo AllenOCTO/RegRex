@@ -1,0 +1,4 @@
+defaults:
+  - preprocess: normalize_peaks
+  - override hydra/job_logging: custom
+  - _self_

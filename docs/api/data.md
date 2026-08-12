@@ -49,6 +49,13 @@ usage patterns.
       show_source: true
       members_order: source
 
+## Peak normalization
+
+::: regrex.data.peak_normalization
+    options:
+      show_source: true
+      members_order: source
+
 ## Sequence providers
 
 ::: regrex.data.sequences.SequenceProvider

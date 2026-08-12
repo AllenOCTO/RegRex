@@ -252,6 +252,18 @@ def compute_specificity(
     target_arr = cast(zarr.Array, grp["target"])  # (N, output_bins, C)
     ids = cast(np.ndarray, cast(zarr.Array, grp["id"])[:])
 
+    from regrex.data.peak_normalization import get_peak_normalization_metadata, peak_normalization_fingerprint
+
+    normalization_metadata = get_peak_normalization_metadata(target_arr)
+    if normalization_metadata is not None and normalization_metadata.get("status") != "complete":
+        msg = (
+            f"[{species}] target normalization status is "
+            f"'{normalization_metadata.get('status', 'unknown')}', not 'complete'"
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    target_normalization_fingerprint = peak_normalization_fingerprint(target_arr)
+
     n, n_bins, n_tracks = target_arr.shape
     logger.info(
         f"[{species}] target shape=(N={n}, output_bins={n_bins}, C={n_tracks}); aggregator={aggregator}; streaming in chunks of {chunk_size}"
@@ -299,6 +311,7 @@ def compute_specificity(
         "score_mean": stats["mean"],
         "score_std": stats["std"],
         "score_threshold": stats["threshold"],
+        "target_normalization_fingerprint": target_normalization_fingerprint,
     }
     return df, meta
 
@@ -347,6 +360,7 @@ def load_specificity_mask(
     zarr_id_array: zarr.Array | np.ndarray,
     species: str,
     n_random_checks: int = 20,
+    zarr_target_array: zarr.Array | None = None,
 ) -> np.ndarray:
     """Load the boolean specificity mask and verify id alignment against zarr.
 
@@ -355,6 +369,8 @@ def load_specificity_mask(
         zarr_id_array: The zarr ``id`` array (or an equivalent numpy array).
         species: Species name (used only in log/error messages).
         n_random_checks: Number of random positions to sample-verify.
+        zarr_target_array: Optional target array used to verify that the sidecar
+            was computed from the current normalization state.
 
     Returns:
         Boolean mask of shape ``(N,)`` aligned to the zarr rows.
@@ -370,6 +386,34 @@ def load_specificity_mask(
         raise FileNotFoundError(msg)
 
     df = pd.read_parquet(table_path, columns=["id", "is_specific"])
+
+    if zarr_target_array is not None:
+        from regrex.data.peak_normalization import (
+            get_peak_normalization_metadata,
+            peak_normalization_fingerprint,
+        )
+
+        normalization_metadata = get_peak_normalization_metadata(zarr_target_array)
+        if normalization_metadata is not None and normalization_metadata.get("status") != "complete":
+            msg = (
+                f"[{species}] target normalization status is "
+                f"'{normalization_metadata.get('status', 'unknown')}', not 'complete'"
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        parquet_metadata = pq.read_metadata(table_path).metadata or {}
+        raw_provenance = parquet_metadata.get(b"regrex_specificity")
+        provenance = json.loads(raw_provenance.decode("utf-8")) if raw_provenance is not None else {}
+        sidecar_fingerprint = provenance.get("target_normalization_fingerprint")
+        target_fingerprint = peak_normalization_fingerprint(zarr_target_array)
+        if sidecar_fingerprint != target_fingerprint:
+            msg = (
+                f"[{species}] specificity sidecar normalization does not match the current target. "
+                "Recompute the sidecar after normalizing the zarr."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
 
     zarr_len = int(zarr_id_array.shape[0])
     if len(df) != zarr_len:
