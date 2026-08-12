@@ -256,6 +256,19 @@ By default it also writes
 `/path/to/output/plots/Homo_sapiens_peak_normalization_weights.png`. Configure
 the calculation and plot under `conf/preprocess/normalize_peaks.yaml`.
 
+Preview the weights without changing the zarr:
+
+```python
+from regrex.data.peak_normalization import normalize_peaks
+
+statistics = normalize_peaks(
+  "/path/to/output/dataset.zarr",
+  "Homo_sapiens",
+  inplace=False,
+)
+weights = statistics["weights"]
+```
+
 Run normalization before computing a specificity sidecar or training a model.
 If targets are normalized later, recompute any existing specificity sidecar.
 

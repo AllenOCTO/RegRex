@@ -18,7 +18,6 @@ PEAK_NORMALIZATION_ATTR = "peak_normalization"
 
 __all__ = [
     "PEAK_NORMALIZATION_ATTR",
-    "compute_peak_normalization_weights",
     "get_peak_normalization_metadata",
     "normalize_peaks",
     "plot_normalization_weights",
@@ -240,46 +239,6 @@ def _compute_weights(
     }
 
 
-def compute_peak_normalization_weights(
-    zarr_root: Path | str,
-    species: str,
-    peak_threshold: float = 0.0,
-    gini_std_threshold: float = 1.0,
-    top_k_percent: float = 0.01,
-    chunk_size: int = 8192,
-) -> dict:
-    """Compute CREsted-style per-track weights without modifying target values.
-
-    Args:
-        zarr_root: Path to the zarr root.
-        species: Species group containing ``target`` with shape ``(N, 1, C)``.
-        peak_threshold: Minimum target value considered a peak.
-        gini_std_threshold: Standard deviations below mean Gini used to select
-            broadly active peaks.
-        top_k_percent: Fraction of each track's peaks considered for scaling.
-        chunk_size: Number of regions read per block.
-
-    Returns:
-        JSON-serializable normalization statistics and weights.
-    """
-    _validate_parameters(peak_threshold, gini_std_threshold, top_k_percent, chunk_size)
-    _, target_array, track_names = _open_scalar_target(zarr_root, species, mode="r")
-    existing = get_peak_normalization_metadata(target_array)
-    if existing is not None:
-        msg = f"[{species}] target already has '{PEAK_NORMALIZATION_ATTR}' metadata"
-        logger.error(msg)
-        raise ValueError(msg)
-    return _compute_weights(
-        target_array,
-        track_names,
-        species=species,
-        peak_threshold=peak_threshold,
-        gini_std_threshold=gini_std_threshold,
-        top_k_percent=top_k_percent,
-        chunk_size=chunk_size,
-    )
-
-
 def normalize_peaks(
     zarr_root: Path | str,
     species: str,
@@ -287,12 +246,14 @@ def normalize_peaks(
     gini_std_threshold: float = 1.0,
     top_k_percent: float = 0.01,
     chunk_size: int = 8192,
+    inplace: bool = True,
 ) -> dict:
-    """Normalize scalar zarr targets in place using CREsted-style weights.
+    """Compute CREsted-style weights and optionally normalize scalar zarr targets.
 
     All weights and output-range checks are completed before target values are
-    changed. The target records an ``in_progress`` marker before chunked writes
-    and complete provenance afterward; any existing marker prevents reapplication.
+    changed. When ``inplace=True``, the target records an ``in_progress`` marker
+    before chunked writes and complete provenance afterward; any existing marker
+    prevents reapplication.
 
     Args:
         zarr_root: Path to the zarr root.
@@ -302,9 +263,12 @@ def normalize_peaks(
             broadly active peaks.
         top_k_percent: Fraction of each track's peaks considered for scaling.
         chunk_size: Number of regions read and written per block.
+        inplace: Apply weights to the target and store provenance when ``True``;
+            only compute and return normalization statistics when ``False``.
 
     Returns:
-        Normalization provenance stored on the target array.
+        JSON-serializable normalization statistics and weights. Applied
+        provenance fields are included when ``inplace=True``.
 
     References:
         Kempynck, N., De Winter, S., Blaauw, C.H. *et al.* CREsted: modeling
@@ -313,7 +277,7 @@ def normalize_peaks(
         https://doi.org/10.1038/s41592-026-03057-2
     """
     _validate_parameters(peak_threshold, gini_std_threshold, top_k_percent, chunk_size)
-    _, target_array, track_names = _open_scalar_target(zarr_root, species, mode="a")
+    _, target_array, track_names = _open_scalar_target(zarr_root, species, mode="a" if inplace else "r")
     existing = get_peak_normalization_metadata(target_array)
     if existing is not None:
         status = existing.get("status", "unknown")
@@ -330,6 +294,9 @@ def normalize_peaks(
         top_k_percent=top_k_percent,
         chunk_size=chunk_size,
     )
+    if not inplace:
+        return metadata
+
     weights = np.asarray(metadata["weights"], dtype=np.float64).reshape(1, 1, -1)
 
     in_progress = dict(metadata)

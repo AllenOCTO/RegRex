@@ -8,7 +8,6 @@ import zarr
 
 from regrex.data.peak_normalization import (
     PEAK_NORMALIZATION_ATTR,
-    compute_peak_normalization_weights,
     normalize_peaks,
     plot_normalization_weights,
 )
@@ -37,28 +36,33 @@ def peak_zarr(tmp_path):
     return zarr_root, species, target_matrix
 
 
-def test_compute_weights_is_chunk_size_independent(peak_zarr):
-    zarr_root, species, _ = peak_zarr
+def test_normalize_peaks_preview_is_chunk_size_independent(peak_zarr):
+    zarr_root, species, original = peak_zarr
 
-    full = compute_peak_normalization_weights(
+    full = normalize_peaks(
         zarr_root,
         species,
         gini_std_threshold=0.0,
         top_k_percent=1.0,
         chunk_size=100,
+        inplace=False,
     )
-    chunked = compute_peak_normalization_weights(
+    chunked = normalize_peaks(
         zarr_root,
         species,
         gini_std_threshold=0.0,
         top_k_percent=1.0,
         chunk_size=2,
+        inplace=False,
     )
 
     np.testing.assert_allclose(full["weights"], [1.0, 2.0, 4.0])
     np.testing.assert_allclose(chunked["weights"], full["weights"])
     np.testing.assert_allclose(chunked["top_peak_means"], [9.5, 4.75, 2.375])
     assert chunked["broad_top_peak_counts"] == [2, 2, 2]
+    target = zarr.open_group(str(zarr_root), mode="r")[species]["target"]
+    np.testing.assert_array_equal(target[:, 0, :], original)
+    assert PEAK_NORMALIZATION_ATTR not in target.attrs
 
 
 def test_normalize_peaks_scales_targets_and_records_metadata(peak_zarr):

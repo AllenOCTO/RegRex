@@ -49,6 +49,7 @@ def run(cfg: dict) -> list[Path]:
             gini_std_threshold=gini_std_threshold,
             top_k_percent=top_k_percent,
             chunk_size=chunk_size,
+            inplace=True,
         )
         if plot_enabled:
             plot_path = plot_dir / f"{species}_peak_normalization_weights.png"
