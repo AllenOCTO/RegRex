@@ -108,7 +108,7 @@ class TestModelProperties:
 
     def test_default_output_bins(self, mock_borzoi_from_hparams):
         """Test default output_bins when not specified."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=196608, bin_size=32)
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=524288, bin_size=32)
         assert wrapper.output_bins == 6144  # BORZOI_DEFAULT_OUTPUT_BINS
 
     def test_custom_parameters(self, mock_borzoi_from_hparams):
