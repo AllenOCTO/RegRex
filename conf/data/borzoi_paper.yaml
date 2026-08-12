@@ -24,5 +24,5 @@ augmentations:
   # Basenji's augment_shift=3.  Requires the stored shift flank (shift_pad>=3).
   - stochastic_shift:
       max_shift: 3
-      p_no_shift: 0.142857\
+      p_no_shift: 0.142857
   - reverse_complement

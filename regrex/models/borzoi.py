@@ -1,5 +1,6 @@
 """Borzoi wrapper."""
 
+import importlib.util
 from pathlib import Path
 
 import torch
@@ -42,6 +43,7 @@ class BorzoiWrapper(BaseModel):
         bin_size: int = BORZOI_DEFAULT_BIN_SIZE,
         output_bins: int = BORZOI_DEFAULT_OUTPUT_BINS,
         dim: int = BORZOI_DEFAULT_DIM,
+        use_flash_attention: bool = False,
         **borzoi_kwargs,
     ):
         """Initialize Borzoi wrapper.
@@ -58,9 +60,33 @@ class BorzoiWrapper(BaseModel):
             bin_size: Base pairs per output bin.
             output_bins: Number of output bins.
             dim: Model hidden dimension.
+            use_flash_attention: Use flash-attention kernels (``flashzoi``) instead of
+                standard attention. Requires the optional ``flash-attn`` package
+                (run ``uv sync`` first, then ``uv sync --group flash-attn``); falls
+                back to standard attention with a warning if it is not installed.
             **borzoi_kwargs: Extra kwargs forwarded to ``Borzoi.from_hparams``.
         """
         super().__init__()
+
+        if use_flash_attention:
+            if importlib.util.find_spec("flash_attn") is None:
+                logger.warning(
+                    "use_flash_attention=True but flash-attn is not installed; "
+                    "falling back to standard attention. Run `uv sync` first, then "
+                    "`uv sync --group flash-attn`."
+                )
+            else:
+                try:
+                    import flash_attn  # noqa: F401
+                except (ImportError, OSError) as exc:
+                    logger.warning(
+                        "use_flash_attention=True but flash-attn could not be imported (%s); "
+                        "falling back to standard attention. Run `uv sync` first, then "
+                        "`uv sync --group flash-attn`.",
+                        exc,
+                    )
+                else:
+                    borzoi_kwargs["flashed"] = True
 
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1

@@ -784,3 +784,34 @@ class TestMultiSpeciesFinetuningGuard:
         ):
             with pytest.raises(NotImplementedError, match="multi-species"):
                 module._build_finetuning_model(finetuning_config, dict_target_names)
+
+
+class TestFinetuningWithoutAdapter:
+    """Direct finetuning preserves a compatible pretrained model unchanged."""
+
+    @staticmethod
+    def _build(model: BaseModel, target_names: list[str]) -> BaseModel:
+        from regrex.models.lightning_module import BaseLightningModule
+
+        module = object.__new__(BaseLightningModule)
+        finetuning_config = {
+            "pretrained_model": {"_target_": "dummy"},
+            "adapter": None,
+            "freezing": {"freeze_groups": []},
+        }
+        with patch("regrex.models.lightning_module.hydra.utils.instantiate", return_value=model):
+            return module._build_finetuning_model(finetuning_config, target_names)
+
+    def test_returns_exact_pretrained_model(self):
+        model = MockModel(num_tracks=5)
+
+        result = self._build(model, model.target_names)
+
+        assert result is model
+        assert result.classifier is model.classifier
+
+    def test_rejects_different_target_names(self):
+        model = MockModel(num_tracks=5)
+
+        with pytest.raises(ValueError, match="without an adapter requires.*identical target names"):
+            self._build(model, ["different", *model.target_names[1:]])

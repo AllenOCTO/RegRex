@@ -9,6 +9,7 @@ Test coverage includes:
 - Error handling
 """
 
+import sys
 from unittest.mock import Mock, patch
 
 import pytest
@@ -653,6 +654,69 @@ class TestModelDimParameter:
 
         call_kwargs = mock_borzoi_from_hparams.call_args[1]
         assert call_kwargs["bins_to_return"] == 16, "bins_to_return should match output_bins"
+
+
+class TestFlashAttention:
+    """Test use_flash_attention opt-in and fallback behavior."""
+
+    def test_disabled_by_default(self, mock_borzoi_from_hparams):
+        """flashed kwarg should not be passed when use_flash_attention is False."""
+        BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        call_kwargs = mock_borzoi_from_hparams.call_args[1]
+        assert "flashed" not in call_kwargs
+
+    def test_falls_back_with_warning_when_unavailable(self, mock_borzoi_from_hparams, caplog):
+        """Should warn and use standard attention if flash-attn isn't installed."""
+        with patch("regrex.models.borzoi.importlib.util.find_spec", return_value=None):
+            with caplog.at_level("WARNING"):
+                BorzoiWrapper(
+                    output_heads={"human": 4},
+                    input_length=128,
+                    bin_size=32,
+                    output_bins=8,
+                    use_flash_attention=True,
+                )
+
+        call_kwargs = mock_borzoi_from_hparams.call_args[1]
+        assert "flashed" not in call_kwargs
+        assert "flash-attn is not installed" in caplog.text
+
+    def test_enables_flashed_when_available(self, mock_borzoi_from_hparams):
+        """Should forward flashed=True to Borzoi.from_hparams when flash-attn is installed."""
+        with (
+            patch("regrex.models.borzoi.importlib.util.find_spec", return_value=Mock()),
+            patch.dict(sys.modules, {"flash_attn": Mock()}),
+        ):
+            BorzoiWrapper(
+                output_heads={"human": 4},
+                input_length=128,
+                bin_size=32,
+                output_bins=8,
+                use_flash_attention=True,
+            )
+
+        call_kwargs = mock_borzoi_from_hparams.call_args[1]
+        assert call_kwargs["flashed"] is True
+
+    def test_falls_back_with_warning_when_import_fails(self, mock_borzoi_from_hparams, caplog):
+        """Should warn and fall back if flash-attn is found but fails to import (e.g. ABI mismatch)."""
+        with (
+            patch("regrex.models.borzoi.importlib.util.find_spec", return_value=Mock()),
+            patch.dict(sys.modules, {"flash_attn": None}),
+            caplog.at_level("WARNING"),
+        ):
+            BorzoiWrapper(
+                output_heads={"human": 4},
+                input_length=128,
+                bin_size=32,
+                output_bins=8,
+                use_flash_attention=True,
+            )
+
+        call_kwargs = mock_borzoi_from_hparams.call_args[1]
+        assert "flashed" not in call_kwargs
+        assert "flash-attn could not be imported" in caplog.text
 
 
 class TestPredictOnDesign:
