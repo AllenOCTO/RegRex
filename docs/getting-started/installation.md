@@ -42,12 +42,25 @@ Dependencies are organized into groups so you only install what you need:
 | `docs` | `uv sync --group docs` | MkDocs, mkdocstrings |
 | `s3` | `uv sync --group s3` | boto3 + s3fs, for loading checkpoints from `s3://` |
 | `crested` | `uv sync --group crested` | CREsted + TensorFlow |
+| `flash-attn` | Two-stage install below | FlashAttention kernels for Borzoi |
 
 Install multiple groups at once:
 
 ```bash
 uv sync --group dev --group notebooks
 ```
+
+!!! warning "FlashAttention requires a two-stage install"
+    `flash-attn` is compiled against the installed PyTorch version, so install core
+    dependencies before selecting its group:
+
+    ```bash
+    uv sync
+    uv sync --group flash-attn
+    ```
+
+    This requires a CUDA development environment with `nvcc`; alternatively, use the
+    dedicated [flash-attn Docker image](../infrastructure/docker.md#optional-flash-attn-image).
 
 !!! note "Only needed for S3"
     The `s3` group is required to load checkpoints from `s3://` URIs (via
@@ -58,10 +71,11 @@ uv sync --group dev --group notebooks
 !!! note "No need for `crested` group"
     The `crested` group is used for porting CREsted models to RegRex. It requires TensorFlow and is not needed for training or inference with the built-in PyTorch models, so most users can skip it.
 
-You can install all but crested with:
+You can install all general-purpose groups while excluding the special framework and
+source-build groups with:
 
 ```bash
-uv sync --all-groups --no-group crested
+uv sync --all-groups --no-group crested --no-group flash-attn
 ```
 
 ## Verify installation
