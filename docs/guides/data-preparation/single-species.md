@@ -241,9 +241,10 @@ dataset.zarr/
 ### 6. Normalize scalar peak targets (optional)
 
 For continuous peak-regression datasets whose targets have shape
-`(n_windows, 1, n_celltypes)`, per-cell-type scaling can be estimated from
-broadly active regions among each cell type's strongest peaks and applied to
-the target array in place:
+`(N, 1, C)`, where `N` is the number of windows and `C` is the number of
+cell types, per-cell-type scaling can be estimated from broadly active
+regions among each cell type's strongest peaks and applied to the target
+array in place:
 
 ```bash
 uv run python scripts/normalize_peaks.py \
