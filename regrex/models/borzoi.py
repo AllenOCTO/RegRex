@@ -18,7 +18,7 @@ logger = setup_logger(__name__)
 # All call sites should prefer config-provided values over these.
 BORZOI_DEFAULT_INPUT_LENGTH: int = 524_288
 BORZOI_DEFAULT_BIN_SIZE: int = 32
-# Central 196608 bp / 32 bp bins; the uncropped grid (524288/32 = 16384) is never returned.
+# Published Borzoi scores the central 196,608 bp = 6,144 bins (32 bp/bin); 16,384 bins is the full 524,288/32 grid.
 BORZOI_DEFAULT_OUTPUT_BINS: int = 6_144
 BORZOI_DEFAULT_DIM: int = 1536  # This is the default model dimension used in the original Borzoi architecture
 
