@@ -95,14 +95,8 @@ When a lower layer changes:
 
 1. Edit and test that layer.
 2. Commit the focused change.
-3. Run:
-
-```bash
-gh stack rebase
-gh stack push
-```
-
-1. Retest affected upper layers and verify their diffs.
+3. Run `gh stack rebase` and `gh stack push`
+4. Retest affected upper layers and verify their diffs.
 
 Use `gh stack sync` to reconcile with remote/trunk state, especially after prerequisite PRs merge.
 
