@@ -97,7 +97,7 @@ same space.
 |----------|-------------|
 | `model=enformer` | Enformer architecture (196,608 bp input, 896 output bins) |
 | `model=dilated_cnn` | Dilated CNN (2,114 bp input, GAP pooling, 1 output bin) |
-| `model=borzoi` | Borzoi architecture (524,288 bp input, 16,384 output bins) |
+| `model=borzoi` | Borzoi architecture (524,288 bp input, 6,144 output bins) |
 | `model=alphagenome` | AlphaGenome architecture (1,048,576 bp input, 8,192 output bins) |
 
 ### Data

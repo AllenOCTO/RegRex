@@ -22,8 +22,8 @@ Output: `gs://s2f-data/datasets/multi-species/{enformer_barnyard,borzoi_paper}/d
 
 - **Bins / cropping.** The scored output is **6,144 bins** (central 196,608 bp), not 16,384.
   16,384 = 524,288 / 32 is the *uncropped* grid; the released model crops to 6,144
-  (`borzoi-pytorch` `bins_to_return`). `conf/model/borzoi.yaml` currently says `output_bins: 16384`
-  and must be overridden to `6144` until fixed (see #323).
+  (`borzoi-pytorch` `bins_to_return`). `conf/model/borzoi.yaml` sets `output_bins: 6144`
+  to match.
 - **Tracks.** **All** tracks are ingested (no subset): 7,611 human / 2,608 mouse, stranded.
 - **Storage / chunking.** Targets stored `float16` (lossless from source — the records are already
   float16). `chunk_size=1` so each ~93 MB record is one chunk object (optimal for random-access

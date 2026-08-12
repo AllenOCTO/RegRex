@@ -8,7 +8,7 @@ species_list: null
 # Model input/output specifications
 input_length: 524288  # Input sequence length in base pairs
 bin_size: 32          # Base pairs per output bin
-output_bins: 16384     # Number of output bins (target_length)
+output_bins: 6144     # Central 196608 bp / 32 bp bins (Borzoi center-crops from the uncropped 16384-bin grid)
 dim: 1536      # Model dimension (hidden size)
 
 # other model hyperparameters
