@@ -76,10 +76,10 @@ def test_normalize_peaks_scales_targets_and_records_metadata(peak_zarr):
     np.testing.assert_allclose(target[:, 0, :], original * np.array([1.0, 2.0, 4.0]))
     assert metadata["status"] == "complete"
     assert metadata["celltype_names"] == ["high", "middle", "low"]
-    assert len(metadata["fingerprint"]) == 64
     assert "crested_reference_version" not in metadata
     assert "algorithm" not in metadata
     assert "implementation" not in metadata
+    assert "fingerprint" not in metadata
     assert target.attrs[PEAK_NORMALIZATION_ATTR] == metadata
 
     with pytest.raises(ValueError, match="already exists"):

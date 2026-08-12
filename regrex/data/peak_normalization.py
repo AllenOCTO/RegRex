@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, cast
@@ -23,7 +21,6 @@ __all__ = [
     "compute_peak_normalization_weights",
     "get_peak_normalization_metadata",
     "normalize_peaks",
-    "peak_normalization_fingerprint",
     "plot_normalization_weights",
 ]
 
@@ -38,23 +35,6 @@ def get_peak_normalization_metadata(target_array: zarr.Array) -> dict | None:
         logger.error(msg)
         raise ValueError(msg)
     return dict(metadata)
-
-
-def _metadata_fingerprint(metadata: dict) -> str:
-    payload = {key: value for key, value in metadata.items() if key != "fingerprint"}
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def peak_normalization_fingerprint(target_array: zarr.Array) -> str | None:
-    """Return a stable fingerprint of target normalization, or ``None`` when raw."""
-    metadata = get_peak_normalization_metadata(target_array)
-    if metadata is None:
-        return None
-    fingerprint = metadata.get("fingerprint")
-    if fingerprint is not None:
-        return str(fingerprint)
-    return _metadata_fingerprint(metadata)
 
 
 def _open_scalar_target(
@@ -367,7 +347,6 @@ def normalize_peaks(
     metadata["status"] = "complete"
     metadata["completed_at"] = datetime.now(UTC).isoformat()
     metadata["regrex_version"] = regrex.__version__
-    metadata["fingerprint"] = _metadata_fingerprint(metadata)
     target_array.attrs[PEAK_NORMALIZATION_ATTR] = metadata
     logger.info(f"[{species}] normalized {n_regions:,} regions across {len(track_names)} tracks")
     return metadata

@@ -257,8 +257,7 @@ By default it also writes
 the calculation and plot under `conf/preprocess/normalize_peaks.yaml`.
 
 Run normalization before computing a specificity sidecar or training a model.
-A specificity sidecar records the target-normalization fingerprint and is
-rejected if the zarr is normalized afterward.
+If targets are normalized later, recompute any existing specificity sidecar.
 
 To regenerate only the visualization from an already normalized zarr:
 

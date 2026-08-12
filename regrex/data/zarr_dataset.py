@@ -455,7 +455,6 @@ class SingleSpecieDataset(Dataset):
             table_path=table_path,
             zarr_id_array=self.specie_group["id"],
             species=self.species,
-            zarr_target_array=self.specie_group["target"],
         )
 
         before = len(self.indices)
