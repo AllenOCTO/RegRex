@@ -150,6 +150,15 @@ only when the model, data, code, split, species, and ordered target vocabulary
 all match; otherwise that head is re-predicted. Delete the cache directory to
 force re-computation.
 
+### Programmatic prediction access
+
+``predict_and_cache()`` returns an ordered ``PredictionBundles`` collection.
+Iterate over it for all ``(split, species)`` bundles or use an exact key such
+as ``bundles[("test", "human")]``. Existing single-head callers can continue
+to use ``bundles["test"]``, ``items()``, ``keys()``, and ``values()``.
+A split-only lookup fails when several heads share that split, preventing an
+implicit merge or overwrite.
+
 ## Architecture
 
 The evaluation harness is structured as:

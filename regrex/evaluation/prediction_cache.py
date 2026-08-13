@@ -4,7 +4,7 @@ import json
 import os
 import tempfile
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from zipfile import BadZipFile
 
@@ -39,8 +39,8 @@ class PredBundle:
     mask: np.ndarray
     preds_collapsed: np.ndarray
     targets_collapsed: np.ndarray
-    split: str
-    target_names: list[str]
+    split: str = ""
+    target_names: list[str] = field(default_factory=list)
     species: str | None = None
 
 
