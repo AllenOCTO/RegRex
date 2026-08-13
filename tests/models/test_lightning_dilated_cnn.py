@@ -488,3 +488,131 @@ class TestSingleTrackPerTargetLogging:
         module.training_step({"human": _sp_batch(), "mouse": _sp_batch()}, 0)
         assert "train__corr__human__h0" in logged
         assert "train__corr__mouse__m0" in logged
+
+
+# ---------------------------------------------------------------------------
+# Per-track logging threshold & assay grouping (#329)
+# ---------------------------------------------------------------------------
+
+
+class TestPerTrackLoggingThreshold:
+    """Verify the module gates per-track W&B keys correctly around the threshold."""
+
+    @staticmethod
+    def _cfg(n_tracks: int, threshold: int, group_re: str | None = None) -> dict:
+        return {
+            "mode": "single-species",
+            "species": "human",
+            "target_names": [f"DNASE_track_{i}" if i % 2 else f"CAGE_track_{i}" for i in range(n_tracks)],
+            "model_config": {
+                "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
+                "seq_len": 1024,
+                "output_length": 1,
+            },
+            "optimizer_config": {"_target_": "torch.optim.Adam", "lr": 1e-4},
+            "scheduler_config": {"_target_": "torch.optim.lr_scheduler.StepLR", "step_size": 10, "gamma": 0.1},
+            "loss_fn_config": {"_target_": "torch.nn.MSELoss"},
+            "learning_rate": 1e-4,
+            "per_track_logging_threshold": threshold,
+            "assay_group_re": group_re,
+            "train_metrics_config": [{"_target_": "regrex.training.metrics.PearsonCorrAcrossBatchPerTarget"}],
+            "val_metrics_config": [{"_target_": "regrex.training.metrics.PearsonCorrAcrossBatchPerTarget"}],
+        }
+
+    @staticmethod
+    def _batch(n_tracks: int) -> dict:
+        return {
+            "seq": torch.randint(0, NUM_BASES, (4, 1024)),
+            "target": torch.randn(4, 1, n_tracks),
+            "mask": torch.ones(4, 1, n_tracks, dtype=torch.bool),
+        }
+
+    def test_below_threshold_logs_per_track_keys(self):
+        """With n_tracks <= threshold, every track gets its own scalar key."""
+        module = BaseLightningModule(**self._cfg(n_tracks=4, threshold=20))
+        logged: dict = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+        module.training_step(self._batch(4), 0)
+
+        per_track_keys = [k for k in logged if k.startswith("train__corr__")]
+        # 4 tracks each get their own key alongside the mean.
+        assert len(per_track_keys) == 4
+        assert "train__corr" in logged
+
+    def test_above_threshold_without_grouping_logs_only_aggregate(self):
+        """With n_tracks > threshold and no grouping configured, only the mean is logged."""
+        module = BaseLightningModule(**self._cfg(n_tracks=8, threshold=4))
+        logged: dict = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+        module.training_step(self._batch(8), 0)
+
+        assert "train__corr" in logged
+        per_track_keys = [k for k in logged if k.startswith("train__corr__")]
+        assert per_track_keys == []
+
+    def test_above_threshold_with_grouping_logs_per_assay_means(self):
+        """Above the threshold, an explicit ``assay_group_re`` produces per-assay keys."""
+        module = BaseLightningModule(**self._cfg(n_tracks=8, threshold=4, group_re="^(DNASE|CAGE)"))
+        logged: dict = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+        module.training_step(self._batch(8), 0)
+
+        assert "train__corr__DNASE" in logged
+        assert "train__corr__CAGE" in logged
+        # No per-track keys — grouping replaces them entirely.
+        per_track_keys = [
+            k for k in logged if k.startswith("train__corr__") and k not in {"train__corr__DNASE", "train__corr__CAGE"}
+        ]
+        assert per_track_keys == []
+
+
+class TestPerTargetHistoryCollection:
+    """Verify per-target CPU accumulation is opt-in (#329 perf gate)."""
+
+    @staticmethod
+    def _cfg() -> dict:
+        return {
+            "mode": "single-species",
+            "species": "human",
+            "target_names": [f"track_{i}" for i in range(4)],
+            "model_config": {
+                "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
+                "seq_len": 1024,
+                "output_length": 1,
+            },
+            "optimizer_config": {"_target_": "torch.optim.Adam", "lr": 1e-4},
+            "scheduler_config": {"_target_": "torch.optim.lr_scheduler.StepLR", "step_size": 10, "gamma": 0.1},
+            "loss_fn_config": {"_target_": "torch.nn.MSELoss"},
+            "learning_rate": 1e-4,
+            "train_metrics_config": [{"_target_": "regrex.training.metrics.PearsonCorrAcrossBatchPerTarget"}],
+            "val_metrics_config": [{"_target_": "regrex.training.metrics.PearsonCorrAcrossBatchPerTarget"}],
+        }
+
+    @staticmethod
+    def _batch() -> dict:
+        return {
+            "seq": torch.randint(0, NUM_BASES, (4, 1024)),
+            "target": torch.randn(4, 1, 4),
+            "mask": torch.ones(4, 1, 4, dtype=torch.bool),
+        }
+
+    def test_history_collection_off_by_default(self):
+        """Without opt-in, ``_train_step_per_target`` stays empty and no epoch dict is populated."""
+        module = BaseLightningModule(**self._cfg())
+        module.log = lambda *a, **kw: None
+        module.training_step(self._batch(), 0)
+        module.on_train_epoch_end()
+
+        assert module._train_step_per_target["human"] == {}
+        assert module._latest_train_per_target == {}
+
+    def test_history_collection_after_opt_in(self):
+        """After ``enable_per_target_history()``, epoch-level per-target values appear."""
+        module = BaseLightningModule(**self._cfg())
+        module.log = lambda *a, **kw: None
+        module.enable_per_target_history()
+        module.training_step(self._batch(), 0)
+        module.on_train_epoch_end()
+
+        assert "corr" in module._latest_train_per_target["human"]
+        assert module._latest_train_per_target["human"]["corr"].shape == (4,)

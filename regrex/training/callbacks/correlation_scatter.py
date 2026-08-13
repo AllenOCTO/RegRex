@@ -22,8 +22,14 @@ class CorrelationScatterCallback(L.Callback):
     Each point is one track. Falls back to a val-only histogram when epoch-level
     training correlations are not yet available (e.g. first epoch).
 
-    Reads ``_latest_val_corrs`` and ``_latest_train_epoch_corrs`` stored by
-    :class:`~regrex.models.lightning_module.BaseLightningModule` after each epoch.
+    Reads ``_latest_val_per_target`` and ``_latest_train_per_target`` populated by
+    :class:`~regrex.models.lightning_module.BaseLightningModule`. The callback runs
+    on ``on_train_epoch_end`` (which fires *after* ``on_validation_epoch_end`` in
+    Lightning's per-epoch flow) so both dicts reflect the just-finished epoch.
+
+    The module only accumulates per-target vectors when this callback opts in via
+    :meth:`~regrex.models.lightning_module.BaseLightningModule.enable_per_target_history`
+    in ``setup``, so plain training runs pay nothing.
 
     Designed for large multi-track models (Enformer, Borzoi) where per-track W&B
     scalars are suppressed by ``per_track_logging_threshold``.
@@ -60,8 +66,25 @@ class CorrelationScatterCallback(L.Callback):
         self.metric_key = metric_key
         self.group_re = group_re
 
-    def on_validation_epoch_end(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
-        """Create and log correlation scatter plots per assay group."""
+    def setup(self, trainer: L.Trainer, pl_module: L.LightningModule, stage: str) -> None:
+        """Opt the module in to per-step per-target accumulation.
+
+        Without this the module skips the per-step device→host copy of ``(C,)``
+        correlation vectors, keeping default training runs cheap.
+        """
+        enable = getattr(pl_module, "enable_per_target_history", None)
+        if callable(enable):
+            enable()
+
+    def on_train_epoch_end(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
+        """Create and log correlation scatter plots per assay group.
+
+        Runs at the end of the training epoch so both the module's
+        ``_latest_val_per_target`` (populated in ``on_validation_epoch_end``,
+        which fires earlier in the epoch) and ``_latest_train_per_target``
+        (populated in the module's ``on_train_epoch_end``, which callbacks
+        follow) reflect the just-finished epoch.
+        """
         if trainer.current_epoch % self.log_every_n_epochs != 0:
             return
         if not trainer.logger:
@@ -97,15 +120,19 @@ class CorrelationScatterCallback(L.Callback):
                 (train_c.numpy() if hasattr(train_c, "numpy") else np.asarray(train_c)) if train_c is not None else None
             )
 
+            # Grouping precedence: (1) explicit module grouping, (2) callback regex,
+            # (3) single "all" bucket. When the module has no explicit grouping the
+            # callback's regex must win over the module's method (which would only
+            # fall back to token splitting).
             _assay_groups = getattr(pl_module, "assay_groups", None)
             _has_grouping = bool(getattr(pl_module, "has_assay_grouping", False))
-            if callable(_assay_groups) and (_has_grouping or self.group_re is not None):
+            if callable(_assay_groups) and _has_grouping:
                 groups = _assay_groups(names, sp if mode != "single-species" else "")
             elif self.group_re is not None:
                 groups = parse_assay_groups(names, self.group_n_tokens, self.group_re)
             else:
-                # No explicit assay grouping configured — plot a single "all" histogram
-                # covering every track rather than inventing groups from opaque names.
+                # No explicit grouping and no callback regex — plot one figure over
+                # all tracks rather than inventing groups from opaque names.
                 groups = {"all": list(range(len(names)))}
             for assay, indices in groups.items():
                 if len(indices) < self.min_group_size:
@@ -141,7 +168,12 @@ class CorrelationScatterCallback(L.Callback):
         epoch: int,
         metric_key: str = "corr",
     ) -> plt.Figure:
-        """Build a histogram of per-track metric values for one assay group.
+        """Build a train-vs-val correlation scatter plot for one assay group.
+
+        Each point is one track; the ``y=x`` reference line highlights the
+        generalisation gap. Falls back to a validation-only histogram when
+        training values are not available yet (e.g. sanity-check pass, or
+        first epoch before ``on_train_epoch_end`` has fired).
 
         Args:
             val_corrs: ``(n_tracks,)`` validation metric values.
@@ -156,21 +188,34 @@ class CorrelationScatterCallback(L.Callback):
         """
         # Figure() bypasses pyplot's global registry, so many figures per epoch
         # don't trip matplotlib's `figure.max_open_warning`.
-        fig = Figure(figsize=(5, 3))
+        fig = Figure(figsize=(4, 4) if train_corrs is not None else (5, 3))
         ax = fig.subplots()
         n = len(val_corrs)
-        all_vals = np.concatenate([val_corrs, train_corrs]) if train_corrs is not None else val_corrs
-        lo = float(np.nanmin(all_vals)) - 0.05
-        hi = float(np.nanmax(all_vals)) + 0.05
-        bins: list[float] = list(np.linspace(max(lo, -1.05), min(hi, 1.05), min(n + 1, 20)))
+
         if train_corrs is not None:
-            ax.hist(train_corrs, bins=bins, alpha=0.5, label="Train", color="steelblue", edgecolor="none")
-        ax.hist(val_corrs, bins=bins, alpha=0.7, label="Val", color="coral", edgecolor="none")
-        if train_corrs is not None:
-            ax.legend(fontsize=8)
-        ax.axvline(0, color="black", linewidth=0.6, linestyle="--", alpha=0.4)
-        ax.set_xlabel(metric_key)
-        ax.set_ylabel("Tracks")
+            # True scatter: train (x) vs val (y), one point per track, plus y=x reference.
+            all_vals = np.concatenate([val_corrs, train_corrs])
+            lo = float(np.nanmin(all_vals)) - 0.05
+            hi = float(np.nanmax(all_vals)) + 0.05
+            lo = max(lo, -1.05)
+            hi = min(hi, 1.05)
+            ax.scatter(train_corrs, val_corrs, s=12, alpha=0.6, color="steelblue", edgecolor="none")
+            ax.plot([lo, hi], [lo, hi], color="black", linewidth=0.6, linestyle="--", alpha=0.4)
+            ax.set_xlim(lo, hi)
+            ax.set_ylim(lo, hi)
+            ax.set_xlabel(f"train {metric_key}")
+            ax.set_ylabel(f"val {metric_key}")
+            ax.set_aspect("equal", adjustable="box")
+        else:
+            # Fallback: val-only histogram (first epoch before train values exist).
+            lo = float(np.nanmin(val_corrs)) - 0.05
+            hi = float(np.nanmax(val_corrs)) + 0.05
+            bins: list[float] = list(np.linspace(max(lo, -1.05), min(hi, 1.05), min(n + 1, 20)))
+            ax.hist(val_corrs, bins=bins, alpha=0.7, label="Val", color="coral", edgecolor="none")
+            ax.axvline(0, color="black", linewidth=0.6, linestyle="--", alpha=0.4)
+            ax.set_xlabel(f"val {metric_key}")
+            ax.set_ylabel("Tracks")
+
         ax.set_title(f"{assay} (n={n}, epoch {epoch})")
         fig.tight_layout()
         return fig

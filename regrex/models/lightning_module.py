@@ -122,9 +122,22 @@ class BaseLightningModule(L.LightningModule):
         self.assay_group_n_tokens = assay_group_n_tokens
         self.assay_group_re = assay_group_re
         # Paths (not the resolved dict) are the hyperparameter, so checkpoints stay small.
-        self.assay_group_label_map = (
-            load_track_label_map(assay_group_label_table) if assay_group_label_table is not None else None
-        )
+        # Loading is best-effort: if the label table cannot be resolved (e.g. when a
+        # checkpoint is loaded on a machine where the original path no longer exists),
+        # grouping silently degrades to regex/token fallbacks or a single "all" bucket.
+        self.assay_group_label_map: dict[str, str] | None
+        if assay_group_label_table is not None:
+            try:
+                self.assay_group_label_map = load_track_label_map(assay_group_label_table)
+            except (FileNotFoundError, OSError) as exc:
+                logger.warning(
+                    "Could not load assay_group_label_table=%r (%s); assay grouping will fall back to regex/tokens.",
+                    assay_group_label_table,
+                    exc,
+                )
+                self.assay_group_label_map = None
+        else:
+            self.assay_group_label_map = None
         # Assay grouping is resolved once per track-name list; regrouping every step would
         # re-run one regex per track (thousands for Enformer/Borzoi) inside the training loop.
         self._assay_group_cache: dict[str, dict[str, list[int]]] = {}
@@ -172,10 +185,24 @@ class BaseLightningModule(L.LightningModule):
             self.train_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in train_metrics_config])
             self.val_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in val_metrics_config])
 
-        # Per-step per-target accumulation (used by CorrelationScatterCallback)
+        # Per-step per-target accumulation (used by CorrelationScatterCallback).
+        # Collection is gated: it's only populated when a callback opts in via
+        # `enable_per_target_history()`, so default training runs don't pay for
+        # per-step device→host copies of (C,) tensors.
+        self._collect_per_target_history: bool = False
         self._train_step_per_target: dict[str, dict[str, list[torch.Tensor]]] = {sp: {} for sp in self.species}
         self._latest_train_per_target: dict[str, dict[str, torch.Tensor]] = {}
         self._latest_val_per_target: dict[str, dict[str, torch.Tensor]] = {}
+
+    def enable_per_target_history(self) -> None:
+        """Opt in to per-step per-target CPU accumulation.
+
+        Callbacks that need the epoch-level per-target correlation vectors
+        (see :class:`~regrex.training.callbacks.correlation_scatter.CorrelationScatterCallback`)
+        must call this in their ``setup`` hook. Default training runs skip the
+        accumulation entirely.
+        """
+        self._collect_per_target_history = True
 
     def _build_finetuning_model(
         self,
@@ -359,7 +386,7 @@ class BaseLightningModule(L.LightningModule):
                     # restore the target axis before indexing (single-track models).
                     value = torch.atleast_1d(value)
                     n_tracks = len(names) if isinstance(names, list) else 0
-                    if isinstance(value, torch.Tensor) and value.dim() > 0:
+                    if self._collect_per_target_history and isinstance(value, torch.Tensor) and value.dim() > 0:
                         # Accumulate all per-target metrics for epoch-level scatter callback
                         self._train_step_per_target[self.species[0]].setdefault(log_key, []).append(
                             value.detach().cpu()
@@ -490,7 +517,7 @@ class BaseLightningModule(L.LightningModule):
                     if getattr(metric, "is_per_target", False):
                         value = torch.atleast_1d(value)  # size-1 result is squeezed to 0-dim by torchmetrics
                         n_tracks = len(names) if isinstance(names, list) else 0
-                        if isinstance(value, torch.Tensor) and value.dim() > 0:
+                        if self._collect_per_target_history and isinstance(value, torch.Tensor) and value.dim() > 0:
                             self._train_step_per_target[sp].setdefault(log_key, []).append(value.detach().cpu())
                         if isinstance(names, list) and n_tracks <= self.per_track_logging_threshold:
                             for i, name in enumerate(names):
@@ -642,7 +669,17 @@ class BaseLightningModule(L.LightningModule):
                 )
 
     def on_train_epoch_end(self) -> None:
-        """Average per-step per-target tensors into epoch-level values for the scatter callback."""
+        """Average per-step per-target tensors into epoch-level values for the scatter callback.
+
+        Note:
+            This averages per-step ``metric.compute()`` outputs, which is exact for
+            per-sequence-then-per-target metrics (e.g. ``PearsonCorrPerSequencePerTarget``)
+            but only approximates the true epoch value for across-batch metrics
+            (e.g. ``PearsonCorrAcrossBatchPerTarget``). The scatter callback treats
+            this as a diagnostic view, not a headline metric.
+        """
+        if not self._collect_per_target_history:
+            return
         for sp in self.species:
             sp_steps = self._train_step_per_target.get(sp, {})
             self._latest_train_per_target[sp] = {

@@ -57,7 +57,7 @@ _NAMES = ["ENC000", "ENC001", "ENC002", "ENC003"]
 
 def _run(module) -> dict:
     trainer = _FakeTrainer()
-    CorrelationScatterCallback(log_every_n_epochs=1, min_group_size=2).on_validation_epoch_end(trainer, module)
+    CorrelationScatterCallback(log_every_n_epochs=1, min_group_size=2).on_train_epoch_end(trainer, module)
     return trainer.logger.experiment.logged
 
 
@@ -80,7 +80,7 @@ def test_skips_groups_below_min_size() -> None:
 
 
 def test_falls_back_to_single_all_bucket_without_grouping() -> None:
-    """Without module grouping and no callback regex, plot one histogram over all tracks."""
+    """Without module grouping and no callback regex, plot one figure over all tracks."""
     names = ["CHIP_a__i0", "CHIP_b__i1", "DNase_a__i2", "DNase_b__i3"]
     module = _FakeModule(names, None)
     logged = _run(module)
@@ -95,19 +95,50 @@ def test_callback_group_re_applied_when_module_lacks_grouping() -> None:
     names = ["CHIP_a__i0", "CHIP_b__i1", "DNase_a__i2", "DNase_b__i3"]
     module = _FakeModule(names, None)
     trainer = _FakeTrainer()
-    CorrelationScatterCallback(
-        log_every_n_epochs=1, min_group_size=2, group_re="^(CHIP|DNase)"
-    ).on_validation_epoch_end(trainer, module)
+    CorrelationScatterCallback(log_every_n_epochs=1, min_group_size=2, group_re="^(CHIP|DNase)").on_train_epoch_end(
+        trainer, module
+    )
     logged = trainer.logger.experiment.logged
 
     assert "val__corr_scatter__CHIP" in logged
     assert "val__corr_scatter__DNase" in logged
 
 
+def test_module_grouping_wins_over_callback_group_re() -> None:
+    """When the module has explicit grouping, callback ``group_re`` is ignored."""
+    module = _FakeModule(_NAMES, {"DNASE": [0, 2], "CAGE": [1, 3]})
+    trainer = _FakeTrainer()
+    CorrelationScatterCallback(log_every_n_epochs=1, min_group_size=2, group_re="^(ENC0)").on_train_epoch_end(
+        trainer, module
+    )
+    logged = trainer.logger.experiment.logged
+
+    assert "val__corr_scatter__DNASE" in logged
+    assert "val__corr_scatter__CAGE" in logged
+    # regex-derived group must NOT appear
+    assert "val__corr_scatter__ENC0" not in logged
+
+
 def test_no_plots_off_interval() -> None:
     module = _FakeModule(_NAMES, {"DNASE": [0, 2], "CAGE": [1, 3]})
     trainer = _FakeTrainer(epoch=3)
-    CorrelationScatterCallback(log_every_n_epochs=5).on_validation_epoch_end(trainer, module)
+    CorrelationScatterCallback(log_every_n_epochs=5).on_train_epoch_end(trainer, module)
 
     assert trainer.logger.experiment.logged == {}
     assert module.calls == []
+
+
+def test_setup_opts_module_in_to_history_collection() -> None:
+    """The callback must flip the module's collection flag so per-target vectors are stored."""
+
+    class _Recorder:
+        def __init__(self) -> None:
+            self.enabled = False
+
+        def enable_per_target_history(self) -> None:
+            self.enabled = True
+
+    module = _Recorder()
+    CorrelationScatterCallback().setup(_FakeTrainer(), module, stage="fit")
+
+    assert module.enabled is True
