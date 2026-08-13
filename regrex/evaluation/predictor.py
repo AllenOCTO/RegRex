@@ -7,6 +7,7 @@ different species/heads are kept in separate bundles: each carries its own
 split, head identity, and ordered target vocabulary.
 """
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,8 +62,9 @@ def _resolve_head_vocabularies(model: BaseModel, species_list: list[str] | None)
         track names, in ``species_list`` order.
 
     Raises:
-        ValueError: If the model's vocabulary cannot be attributed to the
-            requested heads without guessing.
+        ValueError: If ``species_list`` is empty, blank, or repeats a species, or
+            if the model's vocabulary cannot be attributed to the requested heads
+            without guessing.
     """
     target_names = model.target_names
 
@@ -78,6 +80,19 @@ def _resolve_head_vocabularies(model: BaseModel, species_list: list[str] | None)
 
     if not species_list:
         msg = "'eval_species' must name at least one species when it is set."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    if any(not species.strip() for species in species_list):
+        # A blank name would also collide with the empty-string sentinel that marks
+        # single-head bundles in the cache.
+        msg = f"'eval_species' entries must be non-blank names; got {species_list}."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    duplicates = sorted({species for species, count in Counter(species_list).items() if count > 1})
+    if duplicates:
+        msg = f"'eval_species' must list each species once; duplicated: {duplicates}."
         logger.error(msg)
         raise ValueError(msg)
 

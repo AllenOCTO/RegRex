@@ -516,6 +516,21 @@ class TestSpeciesHeadIdentity:
         with pytest.raises(ValueError, match="must name at least one species"):
             _predict_multi(model, _MultiSpeciesDataModule({"hg38": 1}), tmp_path / "cache", [])
 
+    def test_duplicate_species_is_rejected(self, tmp_path: Path) -> None:
+        model = _MultiHeadModel({"hg38": ["h0"], "mm10": ["m0"]})
+
+        with pytest.raises(ValueError, match="duplicated: \\['hg38'\\]"):
+            _predict_multi(
+                model, _MultiSpeciesDataModule({"hg38": 1, "mm10": 1}), tmp_path / "cache", ["hg38", "mm10", "hg38"]
+            )
+
+    @pytest.mark.parametrize("blank", ["", "   "])
+    def test_blank_species_name_is_rejected(self, tmp_path: Path, blank: str) -> None:
+        model = _MultiHeadModel({"hg38": ["h0"]})
+
+        with pytest.raises(ValueError, match="must be non-blank names"):
+            _predict_multi(model, _MultiSpeciesDataModule({"hg38": 1}), tmp_path / "cache", ["hg38", blank])
+
     def test_species_without_data_is_rejected(self, tmp_path: Path) -> None:
         model = _MultiHeadModel({"hg38": ["h0"], "mm10": ["m0"]})
 
