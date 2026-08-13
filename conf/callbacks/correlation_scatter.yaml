@@ -1,0 +1,6 @@
+_target_: regrex.training.callbacks.CorrelationScatterCallback
+log_every_n_epochs: 5
+min_group_size: 2
+group_n_tokens: 1  # 1=assay family (CHIP), 2=assay+modality (CHIP_seq). Ignored when group_re is set.
+metric_key: corr   # log_key of the per-target metric to plot; e.g. corr, ccc
+group_re: null     # regex with one capture group, e.g. "(B_cell|NK_cell|T_cell|Myeloid)"

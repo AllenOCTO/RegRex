@@ -46,6 +46,7 @@ from regrex.training.batch_utils import (
     process_multi_batch,
     process_single_batch,
 )
+from regrex.training.metrics import load_track_label_map, parse_assay_groups
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -80,6 +81,10 @@ class BaseLightningModule(L.LightningModule):
         learning_rate: float,
         train_metrics_config: list[dict],
         val_metrics_config: list[dict],
+        per_track_logging_threshold: int = 20,
+        assay_group_n_tokens: int = 1,
+        assay_group_re: str | None = None,
+        assay_group_label_table: str | list[str] | None = None,
         finetuning_config: dict | None = None,
     ):
         super().__init__()
@@ -108,10 +113,21 @@ class BaseLightningModule(L.LightningModule):
                 "finetuning_config": _to_plain(finetuning_config),
                 "species": [species] if isinstance(species, str) else list(_to_plain(species)),
                 "target_names": _to_plain(target_names),
+                "assay_group_label_table": _to_plain(assay_group_label_table),
             }
         )
 
         self.learning_rate = learning_rate
+        self.per_track_logging_threshold = per_track_logging_threshold
+        self.assay_group_n_tokens = assay_group_n_tokens
+        self.assay_group_re = assay_group_re
+        # Paths (not the resolved dict) are the hyperparameter, so checkpoints stay small.
+        self.assay_group_label_map = (
+            load_track_label_map(assay_group_label_table) if assay_group_label_table is not None else None
+        )
+        # Assay grouping is resolved once per track-name list; regrouping every step would
+        # re-run one regex per track (thousands for Enformer/Borzoi) inside the training loop.
+        self._assay_group_cache: dict[str, dict[str, list[int]]] = {}
         self.mode = mode
         self.species = species if isinstance(species, (list, ListConfig)) else [species]
 
@@ -155,6 +171,11 @@ class BaseLightningModule(L.LightningModule):
         else:
             self.train_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in train_metrics_config])
             self.val_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in val_metrics_config])
+
+        # Per-step per-target accumulation (used by CorrelationScatterCallback)
+        self._train_step_per_target: dict[str, dict[str, list[torch.Tensor]]] = {sp: {} for sp in self.species}
+        self._latest_train_per_target: dict[str, dict[str, torch.Tensor]] = {}
+        self._latest_val_per_target: dict[str, dict[str, torch.Tensor]] = {}
 
     def _build_finetuning_model(
         self,
@@ -337,11 +358,31 @@ class BaseLightningModule(L.LightningModule):
                     # value is (C,); torchmetrics squeezes a size-1 result to 0-dim, so
                     # restore the target axis before indexing (single-track models).
                     value = torch.atleast_1d(value)
-                    if isinstance(names, list):
+                    n_tracks = len(names) if isinstance(names, list) else 0
+                    if isinstance(value, torch.Tensor) and value.dim() > 0:
+                        # Accumulate all per-target metrics for epoch-level scatter callback
+                        self._train_step_per_target[self.species[0]].setdefault(log_key, []).append(
+                            value.detach().cpu()
+                        )
+                    if isinstance(names, list) and n_tracks <= self.per_track_logging_threshold:
                         for i, name in enumerate(names):
                             self.log(
                                 f"train__{log_key}__{name}",
                                 value[i],
+                                prog_bar=False,
+                                on_step=True,
+                                on_epoch=True,
+                                sync_dist=True,
+                            )
+                    elif (
+                        isinstance(names, list)
+                        and n_tracks > self.per_track_logging_threshold
+                        and self.has_assay_grouping
+                    ):
+                        for assay, indices in self.assay_groups(names).items():
+                            self.log(
+                                f"train__{log_key}__{assay}",
+                                value[torch.tensor(indices, device=value.device)].mean(),
                                 prog_bar=False,
                                 on_step=True,
                                 on_epoch=True,
@@ -370,6 +411,40 @@ class BaseLightningModule(L.LightningModule):
                 metric.update(output, target, mask)  # type: ignore[operator]
 
         return loss
+
+    @property
+    def has_assay_grouping(self) -> bool:
+        """True when the user explicitly configured assay grouping via regex or label table.
+
+        When False and ``n_tracks > per_track_logging_threshold``, per-track/per-group
+        logging is skipped entirely — only the aggregate mean (already logged by every
+        branch) survives. This avoids inventing meaningless groups from opaque track names.
+        """
+        return self.assay_group_re is not None or self.assay_group_label_map is not None
+
+    def assay_groups(self, names: list[str], cache_key: str = "") -> dict[str, list[int]]:
+        """Return ``{group_label: track indices}`` for *names*, grouped once and cached.
+
+        Shared by per-assay scalar logging and by plotting callbacks so both group tracks
+        identically. Grouping is cached because it runs one regex per track (thousands for
+        Enformer/Borzoi) and would otherwise repeat every training step.
+
+        Args:
+            names: Ordered track names for one output head.
+            cache_key: Identifies the head (species name, or ``""`` for single-species).
+
+        Returns:
+            Mapping from group label to the list of track indices in that group.
+        """
+        cached = self._assay_group_cache.get(cache_key)
+        if cached is None:
+            cached = parse_assay_groups(
+                names, self.assay_group_n_tokens, self.assay_group_re, self.assay_group_label_map
+            )
+            self._assay_group_cache[cache_key] = cached
+            sizes = ", ".join(f"{label}={len(idx)}" for label, idx in sorted(cached.items()))
+            logger.info(f"Assay grouping for {len(names)} tracks -> {len(cached)} groups: {sizes}")
+        return cached
 
     def _target_names_for_species(self, sp: str) -> list[str]:
         """Return target names for *sp*, handling both dict and list formats."""
@@ -414,11 +489,28 @@ class BaseLightningModule(L.LightningModule):
                     log_key = getattr(metric, "log_key", type(metric).__name__.lower())
                     if getattr(metric, "is_per_target", False):
                         value = torch.atleast_1d(value)  # size-1 result is squeezed to 0-dim by torchmetrics
-                        if isinstance(names, list):
+                        n_tracks = len(names) if isinstance(names, list) else 0
+                        if isinstance(value, torch.Tensor) and value.dim() > 0:
+                            self._train_step_per_target[sp].setdefault(log_key, []).append(value.detach().cpu())
+                        if isinstance(names, list) and n_tracks <= self.per_track_logging_threshold:
                             for i, name in enumerate(names):
                                 self.log(
                                     f"train__{log_key}__{sp}__{name}",
                                     value[i],
+                                    prog_bar=False,
+                                    on_step=True,
+                                    on_epoch=True,
+                                    sync_dist=True,
+                                )
+                        elif (
+                            isinstance(names, list)
+                            and n_tracks > self.per_track_logging_threshold
+                            and self.has_assay_grouping
+                        ):
+                            for assay, indices in self.assay_groups(names, sp).items():
+                                self.log(
+                                    f"train__{log_key}__{sp}__{assay}",
+                                    value[torch.tensor(indices, device=value.device)].mean(),
                                     prog_bar=False,
                                     on_step=True,
                                     on_epoch=True,
@@ -487,11 +579,24 @@ class BaseLightningModule(L.LightningModule):
 
             if getattr(metric, "is_per_target", False):
                 result = torch.atleast_1d(result)  # size-1 result is squeezed to 0-dim by torchmetrics
-                if isinstance(names, list):
+                n_tracks = len(names) if isinstance(names, list) else 0
+                if isinstance(names, list) and n_tracks <= self.per_track_logging_threshold:
                     for i, name in enumerate(names):
                         self.log(
                             f"{base}__{name}",
                             result[i],
+                            prog_bar=False,
+                            on_epoch=True,
+                            sync_dist=True,
+                        )
+                elif (
+                    isinstance(names, list) and n_tracks > self.per_track_logging_threshold and self.has_assay_grouping
+                ):
+                    # Log per-assay-group means rather than one key per track
+                    for assay, indices in self.assay_groups(names, sp or "").items():
+                        self.log(
+                            f"{base}__{assay}",
+                            result[torch.tensor(indices, device=result.device)].mean(),
                             prog_bar=False,
                             on_epoch=True,
                             sync_dist=True,
@@ -503,6 +608,10 @@ class BaseLightningModule(L.LightningModule):
                     on_epoch=True,
                     sync_dist=True,
                 )
+                # Store all per-target results for CorrelationScatterCallback
+                if isinstance(result, torch.Tensor) and result.dim() > 0:
+                    target_key = sp if sp is not None else self.species[0]
+                    self._latest_val_per_target.setdefault(target_key, {})[log_key] = result.detach().cpu()
             else:
                 self.log(
                     base,
@@ -531,6 +640,15 @@ class BaseLightningModule(L.LightningModule):
                 self._compute_and_log_metrics(
                     cast(nn.ModuleList, self.val_metrics_per_species[sp]), names, prefix="val", sp=sp
                 )
+
+    def on_train_epoch_end(self) -> None:
+        """Average per-step per-target tensors into epoch-level values for the scatter callback."""
+        for sp in self.species:
+            sp_steps = self._train_step_per_target.get(sp, {})
+            self._latest_train_per_target[sp] = {
+                key: torch.stack(steps).mean(dim=0) for key, steps in sp_steps.items() if steps
+            }
+            self._train_step_per_target[sp] = {}
 
     # ------------------------------------------------------------------
     # Optimizer / scheduler

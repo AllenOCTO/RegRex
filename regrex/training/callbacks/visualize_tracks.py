@@ -13,7 +13,10 @@ import torch
 import wandb
 
 from regrex.training.batch_utils import center_crop_target
+from regrex.utils.logger import setup_logger
 from regrex.utils.visualize_tracks import create_track_plot
+
+logger = setup_logger(__name__)
 
 
 class VisualizeTracksCallback(L.Callback):
@@ -26,13 +29,62 @@ class VisualizeTracksCallback(L.Callback):
         n_samples: Number of samples to visualize per epoch.
         log_every_n_epochs: How often to generate plots.
         seed: Random seed for reproducible sampling.
+        track_names: Explicit track names to plot (resolved per-species). When
+            set, only these tracks are drawn — the primary knob for large heads
+            like Enformer/Borzoi where plotting every track produces an
+            unreadable figure.
+        max_tracks: Fallback cap when ``track_names`` is not set. If a species
+            has more tracks than this, the plot is skipped with a warning
+            rather than producing a figure with thousands of subplots.
     """
 
-    def __init__(self, n_samples: int = 3, log_every_n_epochs: int = 1, seed: int = 42):
+    def __init__(
+        self,
+        n_samples: int = 3,
+        log_every_n_epochs: int = 1,
+        seed: int = 42,
+        track_names: list[str] | None = None,
+        max_tracks: int = 8,
+    ):
         super().__init__()
         self.n_samples = n_samples
         self.log_every_n_epochs = log_every_n_epochs
         self.rng = np.random.RandomState(seed)
+        self.track_names = list(track_names) if track_names is not None else None
+        self.max_tracks = max_tracks
+        # Skip-once per (species, epoch) to keep the log signal to noise reasonable.
+        self._skip_warned: set[str] = set()
+
+    def _select_tracks(self, celltype_names: list[str], species: str = "") -> list[int] | None:
+        """Return the track indices to plot, or None to skip this species/head.
+
+        - Explicit ``track_names`` → keep only those present in ``celltype_names``.
+        - Otherwise, plot everything if ``len <= max_tracks``; else skip.
+        """
+        if self.track_names is not None:
+            name_to_idx = {n: i for i, n in enumerate(celltype_names)}
+            indices = [name_to_idx[n] for n in self.track_names if n in name_to_idx]
+            if not indices and species not in self._skip_warned:
+                logger.warning(
+                    "VisualizeTracksCallback: none of track_names=%s found for %r; skipping.",
+                    self.track_names,
+                    species or "(single-species)",
+                )
+                self._skip_warned.add(species)
+                return None
+            return indices
+        if len(celltype_names) <= self.max_tracks:
+            return list(range(len(celltype_names)))
+        if species not in self._skip_warned:
+            logger.warning(
+                "VisualizeTracksCallback: %d tracks for %r exceeds max_tracks=%d and no "
+                "track_names configured; skipping track plot. Set `track_names: [...]` to opt in.",
+                len(celltype_names),
+                species or "(single-species)",
+                self.max_tracks,
+            )
+            self._skip_warned.add(species)
+        return None
 
     def on_validation_epoch_start(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
         """Reset sample buffers for the new epoch."""
@@ -157,14 +209,18 @@ class VisualizeTracksCallback(L.Callback):
         elif not isinstance(celltype_names, list):
             celltype_names = list(celltype_names) if celltype_names else []
 
-        # Create and log plots
+        indices = self._select_tracks(celltype_names)
+        if not indices:
+            return
+        selected_names = [celltype_names[i] for i in indices]
+
         assert isinstance(self.sample_data, list), "sample_data should be a list for single-species mode"
         for sample_idx, sample in enumerate(self.sample_data):
             title_prefix = f"Epoch {trainer.current_epoch}"
             fig = create_track_plot(
-                output=sample["output"],
-                target=sample["target"],
-                celltype_names=celltype_names,
+                output=sample["output"][:, indices],
+                target=sample["target"][:, indices],
+                celltype_names=selected_names,
                 sample_idx=sample_idx,
                 title_prefix=title_prefix,
             )
@@ -191,14 +247,18 @@ class VisualizeTracksCallback(L.Callback):
             else:
                 celltype_names = list(target_names) if target_names else []
 
-            # Create and log plots for this species
+            indices = self._select_tracks(celltype_names, species)
+            if not indices:
+                continue
+            selected_names = [celltype_names[i] for i in indices]
+
             assert isinstance(self.sample_data, dict), "sample_data should be a dict for multi-species mode"
             for sample_idx, sample in enumerate(self.sample_data[species]):
                 title_prefix = f"{species} - Epoch {trainer.current_epoch}"
                 fig = create_track_plot(
-                    output=sample["output"],
-                    target=sample["target"],
-                    celltype_names=celltype_names,
+                    output=sample["output"][:, indices],
+                    target=sample["target"][:, indices],
+                    celltype_names=selected_names,
                     sample_idx=sample_idx,
                     title_prefix=title_prefix,
                 )

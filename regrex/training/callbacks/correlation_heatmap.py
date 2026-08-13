@@ -1,10 +1,8 @@
 """Callback that logs a per-cell-type correlation heatmap to W&B."""
 
-import os
-
 import matplotlib
 
-matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
+matplotlib.use("Agg")  # headless backend — must be set before importing pyplot
 import lightning as L
 import matplotlib.pyplot as plt
 import numpy as np
@@ -53,10 +51,9 @@ class CorrelationHeatmapCallback(L.Callback):
             return
 
         # Log to wandb
-        if trainer.logger:
-            trainer.logger.experiment.log(  # type: ignore[attr-defined]
-                {"val__correlation_heatmap": wandb.Image(fig), "epoch": trainer.current_epoch}
-            )
+        experiment = getattr(getattr(trainer, "logger", None), "experiment", None)
+        if experiment is not None and hasattr(experiment, "log"):
+            experiment.log({"val__correlation_heatmap": wandb.Image(fig), "epoch": trainer.current_epoch})
 
         plt.close(fig)
 
@@ -69,7 +66,8 @@ class CorrelationHeatmapCallback(L.Callback):
         celltypes = list(correlations.keys())
         values = list(correlations.values())
 
-        fig, ax = plt.subplots(figsize=(12, max(6, len(celltypes) * 0.3)))
+        # Cap row height so heatmaps with many assay groups remain readable
+        fig, ax = plt.subplots(figsize=(12, max(4, min(len(celltypes) * 0.4, 40))))
         data = np.array(values).reshape(-1, 1)
 
         sns.heatmap(
@@ -97,26 +95,29 @@ class CorrelationHeatmapCallback(L.Callback):
         Returns:
             Matplotlib figure.
         """
-        # Organize by species
+        # Organize by species — keys are either "<label>" (single-species) or
+        # "<species>__<label>" (multi-species, using __ separator matching W&B key convention).
         from collections import defaultdict
 
         species_correlations: dict[str, dict[str, float]] = defaultdict(dict)
 
         for key, value in correlations.items():
-            # Parse "species/celltype" format
-            parts = key.split("/", 1)
-            if len(parts) == 2:
-                species, celltype = parts
-                species_correlations[species][celltype] = value
-            else:
-                # Single species format - assign to first species
+            matched = False
+            for sp in species_list:
+                prefix = sp + "__"
+                if key.startswith(prefix):
+                    species_correlations[sp][key[len(prefix) :]] = value
+                    matched = True
+                    break
+            if not matched:
                 species_correlations[species_list[0]][key] = value
 
         # Create subplots
         n_species = len(species_correlations)
-        # get the maximum number of cell types across species
         max_celltypes = max(len(corr_dict) for corr_dict in species_correlations.values())
-        fig, axes = plt.subplots(1, n_species, figsize=(6 * n_species, max(10, max_celltypes * 0.3)))
+        # Cap height so large assay-group heatmaps remain legible
+        row_height = min(max_celltypes * 0.4, 40)
+        fig, axes = plt.subplots(1, n_species, figsize=(6 * n_species, max(6, row_height)))
         if n_species == 1:
             axes = [axes]
 

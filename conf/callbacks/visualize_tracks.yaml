@@ -2,3 +2,10 @@ _target_: regrex.training.callbacks.VisualizeTracksCallback
 n_samples: 3
 log_every_n_epochs: 1
 seed: ${seed}
+# Skip the plot when a species has more tracks than this and no explicit
+# `track_names` list is given (large heads like Enformer/Borzoi produce
+# thousands of subplots per figure otherwise).
+max_tracks: 8
+# Optional list of track names to plot (resolved per-species). Set this to
+# opt into visualization for large-head models.
+track_names: null

@@ -198,6 +198,10 @@ def main(cfg: DictConfig):
         learning_rate=cfg.learning_rate,
         train_metrics_config=cfg.metrics.train_metrics,
         val_metrics_config=cfg.metrics.val_metrics,
+        per_track_logging_threshold=cfg.get("per_track_logging_threshold", 20),
+        assay_group_n_tokens=cfg.get("assay_group_n_tokens", 1),
+        assay_group_re=cfg.get("assay_group_re", None),
+        assay_group_label_table=cfg.get("assay_group_label_table", None),
         finetuning_config=cfg.get("finetuning"),
     )
 
