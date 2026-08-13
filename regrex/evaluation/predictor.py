@@ -2,10 +2,13 @@
 
 Runs model inference over dataloader splits using the same batch processing
 logic as training (``process_single_batch`` / ``process_multi_batch``) to
-ensure identical center-cropping and masking behavior.
+ensure identical center-cropping and masking behavior. Predictions from
+different species/heads are kept in separate bundles: each carries its own
+split, head identity, and ordered target vocabulary.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import lightning as L
@@ -18,7 +21,7 @@ from regrex.evaluation.cache_identity import (
     build_prediction_cache_identity,
     finalize_prediction_cache_identity,
 )
-from regrex.evaluation.prediction_cache import PredBundle, _cache_path, _load_cache, _save_cache
+from regrex.evaluation.prediction_cache import PredBundle, _cache_path, _load_cache, _save_cache, _validate_bundle
 from regrex.models.base import BaseModel
 from regrex.training.batch_utils import process_multi_batch, process_single_batch
 from regrex.utils.logger import setup_logger
@@ -43,6 +46,157 @@ def _collapse_to_scalar(
     masked = tensor * mask
     count = mask.sum(axis=1).clip(min=1)  # (N, C)
     return masked.sum(axis=1) / count
+
+
+def _resolve_head_vocabularies(model: BaseModel, species_list: list[str] | None) -> dict[str | None, list[str]]:
+    """Map every evaluated head to its ordered track vocabulary.
+
+    Args:
+        model: Loaded model whose ``target_names`` declares the vocabularies.
+        species_list: Species requested by the manifest entry, or ``None`` for
+            single-head evaluation.
+
+    Returns:
+        Ordered mapping from head (``None`` for single-head evaluation) to its
+        track names, in ``species_list`` order.
+
+    Raises:
+        ValueError: If the model's vocabulary cannot be attributed to the
+            requested heads without guessing.
+    """
+    target_names = model.target_names
+
+    if species_list is None:
+        if isinstance(target_names, dict):
+            msg = (
+                f"Model declares per-species target vocabularies {sorted(target_names)} but the entry "
+                "sets no 'eval_species'; name the head(s) to evaluate so predictions keep their identity."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        return {None: list(target_names)}
+
+    if not species_list:
+        msg = "'eval_species' must name at least one species when it is set."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    if isinstance(target_names, dict):
+        missing = [species for species in species_list if species not in target_names]
+        if missing:
+            msg = (
+                f"Requested eval_species {missing} have no head in the model; available heads: {sorted(target_names)}."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        return {species: list(target_names[species]) for species in species_list}
+
+    if len(species_list) > 1:
+        msg = (
+            f"Model declares a single flat target vocabulary of {len(target_names)} tracks, which cannot be "
+            f"attributed to the {len(species_list)} requested eval_species {species_list}."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return {species_list[0]: list(target_names)}
+
+
+def _run_inference(
+    model: BaseModel,
+    loader: DataLoader,
+    device: torch.device,
+    heads: list[str | None],
+    split: str,
+) -> dict[str | None, tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """Run one inference pass, keeping each head's outputs separate.
+
+    Args:
+        model: Model to evaluate.
+        loader: Deterministic evaluation dataloader.
+        device: Device to run inference on.
+        heads: Heads to predict for; ``[None]`` selects the single-species path.
+        split: Split being evaluated, used for error messages.
+
+    Returns:
+        Mapping from head to its ``(preds, targets, mask)`` arrays, each of
+        shape ``(N, output_bins, C)`` with ``C`` the width of that head.
+
+    Raises:
+        ValueError: If a requested species contributed no batches.
+    """
+    # Dummy loss for process_*_batch — we discard the loss value.
+    # Cannot use nn.Identity() because loss_fn is called as loss_fn(preds, targets).
+    dummy_loss = torch.nn.MSELoss()
+    collected: dict[str | None, list[tuple[np.ndarray, np.ndarray, np.ndarray]]] = {head: [] for head in heads}
+    single_head = heads == [None]
+    species_list = [head for head in heads if head is not None]
+
+    model.eval()
+    with torch.no_grad():
+        for batch in loader:
+            if single_head:
+                _, output, target, mask = process_single_batch(batch, model, dummy_loss, device)
+                collected[None].append(
+                    (output.cpu().float().numpy(), target.cpu().float().numpy(), mask.cpu().float().numpy())
+                )
+                continue
+
+            _, sp_outputs, sp_targets, sp_masks = process_multi_batch(batch, model, dummy_loss, device, species_list)
+            for species in species_list:
+                if species not in sp_outputs:
+                    continue
+                collected[species].append(
+                    (
+                        sp_outputs[species].cpu().float().numpy(),
+                        sp_targets[species].cpu().float().numpy(),
+                        sp_masks[species].cpu().float().numpy(),
+                    )
+                )
+
+    results: dict[str | None, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    for head, batches in collected.items():
+        if not batches:
+            msg = f"Species '{head}' produced no batches in split '{split}'; the dataset provides no data for it."
+            logger.error(msg)
+            raise ValueError(msg)
+        results[head] = (
+            np.concatenate([preds for preds, _, _ in batches], axis=0),
+            np.concatenate([targets for _, targets, _ in batches], axis=0),
+            np.concatenate([mask for _, _, mask in batches], axis=0),
+        )
+    return results
+
+
+def _build_bundle(
+    arrays: tuple[np.ndarray, np.ndarray, np.ndarray],
+    split: str,
+    species: str | None,
+    target_names: Sequence[str],
+) -> PredBundle:
+    """Assemble and validate a bundle for one head from its concatenated arrays."""
+    preds, targets, mask = arrays
+    bundle = PredBundle(
+        preds=preds,
+        targets=targets,
+        mask=mask,
+        preds_collapsed=_collapse_to_scalar(preds, mask),
+        targets_collapsed=_collapse_to_scalar(targets, mask),
+        split=split,
+        target_names=list(target_names),
+        species=species,
+    )
+    _validate_bundle(bundle)
+    return bundle
+
+
+@dataclass
+class _PendingHead:
+    """A head that must be predicted because no valid cache was found."""
+
+    cache_file: Path
+    identity: dict[str, object]
+    fingerprint: str
+    target_names: list[str]
 
 
 def _get_eval_dataloader(datamodule: L.LightningDataModule, split: str) -> DataLoader:
@@ -113,11 +267,14 @@ def predict_and_cache(
     *,
     model_reference: str | None = None,
     data_config: Mapping[str, object] | None = None,
-) -> dict[str, PredBundle]:
-    """Run model predictions on specified splits, caching results.
+) -> list[PredBundle]:
+    """Run model predictions on specified splits, caching results per head.
 
     Uses ``process_single_batch`` / ``process_multi_batch`` from training
-    utilities to ensure identical center-cropping and mask construction.
+    utilities to ensure identical center-cropping and mask construction. Each
+    evaluated species/head yields its own bundle and its own cache file, so
+    heads of different width — or of equal width but different vocabulary —
+    are never combined.
 
     Args:
         model: Trained model implementing :class:`BaseModel`.
@@ -126,94 +283,70 @@ def predict_and_cache(
         splits: List of splits to predict on.
         device: Device to run inference on.
         cache_dir: Directory for ``.npz`` cache files.
-        species_list: Species list for multi-species models (None for single).
+        species_list: Species/heads to evaluate (None for single-head models).
         use_cache: Whether to load from cache if available.
         model_reference: Manifest model reference used to load ``model``.
         data_config: Fully resolved data-module configuration. Cache reuse is
             disabled when omitted because the dataset identity is incomplete.
 
     Returns:
-        Dict mapping split name to :class:`PredBundle`.
+        One :class:`PredBundle` per (split, head), ordered by ``splits`` and
+        then by ``species_list``.
+
+    Raises:
+        ValueError: If the requested heads cannot be resolved against the
+            model's target vocabulary, or a requested species has no data.
     """
+    head_vocabularies = _resolve_head_vocabularies(model, species_list)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    results: dict[str, PredBundle] = {}
+    results: list[PredBundle] = []
     cache_reuse_enabled = use_cache and data_config is not None
     if use_cache and data_config is None:
         logger.warning("Prediction cache reuse disabled because data_config was not provided.")
     base_cache_identity = build_prediction_cache_identity(model, model_reference, data_config or {})
 
-    # Dummy loss for process_*_batch — we discard the loss value.
-    # Cannot use nn.Identity() because loss_fn is called as loss_fn(preds, targets).
-    dummy_loss = torch.nn.MSELoss()
-
     for split in splits:
-        cache_file = _cache_path(cache_dir, entry_name, split)
         loader = _get_eval_dataloader(datamodule, split)
-        cache_identity, cache_fingerprint = finalize_prediction_cache_identity(
-            base_cache_identity,
-            split,
-            build_dataset_cache_identity(loader.dataset),
-            species_list,
-        )
+        dataset_identity = build_dataset_cache_identity(loader.dataset)
 
-        # Try loading from cache
-        if cache_reuse_enabled and cache_file.exists():
-            cached_bundle = _load_cache(cache_file, cache_fingerprint)
-            if cached_bundle is not None:
-                results[split] = cached_bundle
-                continue
+        split_bundles: dict[str | None, PredBundle] = {}
+        pending: dict[str | None, _PendingHead] = {}
+        for species, target_names in head_vocabularies.items():
+            cache_file = _cache_path(cache_dir, entry_name, split, species)
+            cache_identity, cache_fingerprint = finalize_prediction_cache_identity(
+                base_cache_identity,
+                split,
+                dataset_identity,
+                species,
+                target_names,
+            )
+            if cache_reuse_enabled and cache_file.exists():
+                cached_bundle = _load_cache(cache_file, cache_fingerprint, split, species, target_names)
+                if cached_bundle is not None:
+                    split_bundles[species] = cached_bundle
+                    continue
+            pending[species] = _PendingHead(cache_file, cache_identity, cache_fingerprint, target_names)
 
-        logger.info("Running predictions for entry='%s', split='%s'", entry_name, split)
+        if pending:
+            logger.info(
+                "Running predictions for entry='%s', split='%s', heads=%s",
+                entry_name,
+                split,
+                list(pending),
+            )
+            predictions = _run_inference(model, loader, device, list(pending), split)
+            for species, head in pending.items():
+                bundle = _build_bundle(predictions[species], split, species, head.target_names)
+                logger.info(
+                    "Predictions complete for head %r: %d samples, shape %s",
+                    species,
+                    bundle.preds.shape[0],
+                    bundle.preds.shape,
+                )
+                _save_cache(head.cache_file, bundle, head.identity, head.fingerprint)
+                logger.info("Cached predictions to: %s", head.cache_file)
+                split_bundles[species] = bundle
 
-        all_preds = []
-        all_targets = []
-        all_masks = []
-
-        model.eval()
-        with torch.no_grad():
-            for batch in loader:
-                if species_list is not None:
-                    # Multi-species path
-                    _, sp_outputs, sp_targets, sp_masks = process_multi_batch(
-                        batch, model, dummy_loss, device, species_list
-                    )
-                    # Concatenate species outputs for now (stage 1 = same-species eval)
-                    for sp in species_list:
-                        if sp in sp_outputs:
-                            all_preds.append(sp_outputs[sp].cpu().float().numpy())
-                            all_targets.append(sp_targets[sp].cpu().float().numpy())
-                            all_masks.append(sp_masks[sp].cpu().float().numpy())
-                else:
-                    # Single-species path
-                    _, batch_output, batch_target, batch_mask = process_single_batch(batch, model, dummy_loss, device)
-                    all_preds.append(batch_output.cpu().float().numpy())
-                    all_targets.append(batch_target.cpu().float().numpy())
-                    all_masks.append(batch_mask.cpu().float().numpy())
-
-        preds = np.concatenate(all_preds, axis=0)
-        targets = np.concatenate(all_targets, axis=0)
-        mask = np.concatenate(all_masks, axis=0)
-
-        preds_collapsed = _collapse_to_scalar(preds, mask)
-        targets_collapsed = _collapse_to_scalar(targets, mask)
-
-        logger.info(
-            "Predictions complete: %d samples, shape %s",
-            preds.shape[0],
-            preds.shape,
-        )
-
-        # Save to cache
-        bundle = PredBundle(
-            preds=preds,
-            targets=targets,
-            mask=mask,
-            preds_collapsed=preds_collapsed,
-            targets_collapsed=targets_collapsed,
-        )
-        _save_cache(cache_file, bundle, cache_identity, cache_fingerprint)
-        logger.info("Cached predictions to: %s", cache_file)
-
-        results[split] = bundle
+        results.extend(split_bundles[species] for species in head_vocabularies)
 
     return results

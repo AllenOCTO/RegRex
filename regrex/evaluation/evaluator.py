@@ -98,7 +98,7 @@ def _compute_metrics_for_bundle(
     """Compute requested metrics on a prediction bundle.
 
     Args:
-        bundle: Prediction results for one split.
+        bundle: Prediction results for one split and one model head.
         metric_names: List of metric keys from :data:`METRIC_REGISTRY`.
         device: Device for torchmetrics computation.
         metric_batch_size: Chunk size for torchmetrics updates (bounds peak memory).
@@ -185,6 +185,8 @@ def _run_stage1_evaluation(
 
     For each entry × split: loads model, instantiates datamodule, runs prediction
     (with caching), computes metrics, and collects results into a tidy DataFrame.
+    Each evaluated species/head contributes its own rows, tagged with the head
+    identity and its ordered target vocabulary.
 
     Args:
         entries: Parsed Stage 1 evaluation entries.
@@ -193,7 +195,8 @@ def _run_stage1_evaluation(
 
     Returns:
         Tidy DataFrame with columns: ``model``, ``dataset``, ``split``,
-        ``metric``, ``mean``, ``median``, ``std``, ``n_tracks``.
+        ``species``, ``metric``, ``mean``, ``median``, ``std``, ``n_tracks``,
+        ``target_names``.
     """
     device = torch.device(cfg.get("device", "cpu"))
     seed = cfg.get("seed", 42)
@@ -240,8 +243,8 @@ def _run_stage1_evaluation(
             use_cache=use_cache,
         )
 
-        # Compute metrics per split
-        for split, bundle in bundles.items():
+        # Compute metrics per (split, head)
+        for bundle in bundles:
             metric_results = _compute_metrics_for_bundle(bundle, entry.metrics, device, metric_batch_size)
 
             for result in metric_results:
@@ -249,12 +252,14 @@ def _run_stage1_evaluation(
                     {
                         "model": entry.name,
                         "dataset": entry.dataset,
-                        "split": split,
+                        "split": bundle.split,
+                        "species": bundle.species,
                         "metric": result["metric"],
                         "mean": result["mean"],
                         "median": result["median"],
                         "std": result["std"],
                         "n_tracks": result["n_tracks"],
+                        "target_names": list(bundle.target_names),
                     }
                 )
 

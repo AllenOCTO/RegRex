@@ -1,4 +1,4 @@
-"""Regression tests for evaluation prediction cache invalidation."""
+"""Regression tests for evaluation prediction caching and species/head identity."""
 
 import json
 from pathlib import Path
@@ -10,7 +10,7 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 import regrex
-from regrex.evaluation.predictor import predict_and_cache
+from regrex.evaluation.predictor import PredBundle, predict_and_cache
 from regrex.models.base import BaseModel
 
 
@@ -81,6 +81,104 @@ class _CountingModel(BaseModel):
         return 1
 
 
+class _MultiSpeciesDataset(Dataset):
+    """Dataset yielding one nested batch dict per species, with per-species widths."""
+
+    def __init__(self, track_counts: dict[str, int]) -> None:
+        self.track_counts = track_counts
+        self.species_list = list(track_counts)
+        self.sequences = torch.zeros((2, 4), dtype=torch.long)
+        self.indices = [0, 1]
+
+    def __len__(self) -> int:
+        return len(self.sequences)
+
+    def __getitem__(self, index: int) -> dict[str, dict[str, torch.Tensor]]:
+        return {
+            species: {
+                "seq": self.sequences[index],
+                "target": torch.zeros((1, n_tracks)),
+                "content_mask": torch.ones(4, dtype=torch.bool),
+            }
+            for species, n_tracks in self.track_counts.items()
+        }
+
+
+class _MultiSpeciesDataModule(L.LightningDataModule):
+    """Data module exposing one multi-species test split."""
+
+    def __init__(self, track_counts: dict[str, int]) -> None:
+        super().__init__()
+        self.test_dataset = _MultiSpeciesDataset(track_counts)
+
+    def test_dataloader(self) -> DataLoader:
+        return DataLoader(self.test_dataset, batch_size=2)
+
+
+class _MultiHeadModel(BaseModel):
+    """Model with one head per species, each emitting a species-specific value.
+
+    Mirrors the wrapper models: ``forward`` always returns a ``{head: output}``
+    dict, while ``target_names`` is a flat list for a single head (named
+    ``"head"``, as Borzoi does) and a per-species dict otherwise.
+    """
+
+    def __init__(self, vocabularies: dict[str, list[str]] | list[str]) -> None:
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.tensor(1.0))
+        self.names = vocabularies
+        self.calls = 0
+
+    def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
+        self.calls += 1
+        heads = self.names if isinstance(self.names, dict) else {"head": self.names}
+        return {
+            species: (self.weight * float(offset + 1)).expand(x.shape[0], 1, len(names))
+            for offset, (species, names) in enumerate(heads.items())
+        }
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+        raise NotImplementedError
+
+    @property
+    def target_names(self) -> list[str] | dict[str, list[str]]:
+        return self.names
+
+    @property
+    def input_length(self) -> int:
+        return 4
+
+    @property
+    def bin_size(self) -> int:
+        return 4
+
+    @property
+    def output_bins(self) -> int:
+        return 1
+
+
+def _predict_multi(
+    model: _MultiHeadModel,
+    datamodule: _MultiSpeciesDataModule,
+    cache_dir: Path,
+    species_list: list[str] | None,
+    use_cache: bool = True,
+) -> list[PredBundle]:
+    """Run a multi-species prediction with a stable cache identity."""
+    return predict_and_cache(
+        model=model,
+        datamodule=datamodule,
+        entry_name="multi_entry",
+        splits=["test"],
+        device=torch.device("cpu"),
+        cache_dir=cache_dir,
+        species_list=species_list,
+        use_cache=use_cache,
+        model_reference="multi-model.ckpt",
+        data_config={"seed": 42},
+    )
+
+
 def _predict(
     model: _CountingModel,
     datamodule: _PredictionDataModule,
@@ -99,7 +197,10 @@ def _predict(
         model_reference=model_reference,
         data_config=data_config,
     )
-    return bundles["test"].preds
+    assert len(bundles) == 1
+    assert bundles[0].split == "test"
+    assert bundles[0].species is None
+    return bundles[0].preds
 
 
 def test_matching_identity_reuses_cache(tmp_path: Path) -> None:
@@ -317,6 +418,9 @@ def test_malformed_cache_arrays_are_recomputed(
         mask=malformed,
         preds_collapsed=malformed,
         targets_collapsed=malformed,
+        split=np.array("test"),
+        target_names=np.array(["track_0"], dtype=np.str_),
+        species=np.array(""),
         cache_metadata=metadata,
     )
 
@@ -325,3 +429,106 @@ def test_malformed_cache_arrays_are_recomputed(
 
     assert model.calls == 2
     assert "cached predictions must have shape (N, output_bins, C)" in caplog.text
+
+
+class TestSpeciesHeadIdentity:
+    """Multi-species predictions stay separated by species/head (issue #344)."""
+
+    def test_unequal_head_widths_stay_separate(self, tmp_path: Path) -> None:
+        vocabularies = {"hg38": ["h0", "h1", "h2"], "mm10": ["m0", "m1"]}
+        model = _MultiHeadModel(vocabularies)
+
+        bundles = _predict_multi(
+            model, _MultiSpeciesDataModule({"hg38": 3, "mm10": 2}), tmp_path / "cache", ["hg38", "mm10"]
+        )
+
+        assert [bundle.species for bundle in bundles] == ["hg38", "mm10"]
+        assert [bundle.preds.shape for bundle in bundles] == [(2, 1, 3), (2, 1, 2)]
+        assert [bundle.target_names for bundle in bundles] == [vocabularies["hg38"], vocabularies["mm10"]]
+        assert all(bundle.split == "test" for bundle in bundles)
+        # Each head keeps its own values rather than being pooled into one array.
+        torch.testing.assert_close(torch.from_numpy(bundles[0].preds), torch.ones((2, 1, 3)))
+        torch.testing.assert_close(torch.from_numpy(bundles[1].preds), torch.full((2, 1, 2), 2.0))
+
+    def test_equal_width_heads_are_not_silently_combined(self, tmp_path: Path) -> None:
+        vocabularies = {"hg38": ["shared_0", "shared_1"], "mm10": ["other_0", "other_1"]}
+        model = _MultiHeadModel(vocabularies)
+
+        bundles = _predict_multi(
+            model, _MultiSpeciesDataModule({"hg38": 2, "mm10": 2}), tmp_path / "cache", ["hg38", "mm10"]
+        )
+
+        assert len(bundles) == 2
+        # Samples are not stacked across heads: each bundle keeps the dataset's N.
+        assert [bundle.preds.shape[0] for bundle in bundles] == [2, 2]
+        assert bundles[0].target_names != bundles[1].target_names
+
+    def test_each_head_caches_and_reuses_separately(self, tmp_path: Path) -> None:
+        cache_dir = tmp_path / "cache"
+        model = _MultiHeadModel({"hg38": ["h0"], "mm10": ["m0", "m1"]})
+        datamodule = _MultiSpeciesDataModule({"hg38": 1, "mm10": 2})
+
+        first = _predict_multi(model, datamodule, cache_dir, ["hg38", "mm10"])
+        calls_after_first = model.calls
+        second = _predict_multi(model, datamodule, cache_dir, ["hg38", "mm10"])
+
+        assert (cache_dir / "multi_entry__test__hg38.npz").exists()
+        assert (cache_dir / "multi_entry__test__mm10.npz").exists()
+        assert model.calls == calls_after_first  # everything served from cache
+        assert [bundle.species for bundle in second] == [bundle.species for bundle in first]
+        assert [bundle.target_names for bundle in second] == [bundle.target_names for bundle in first]
+        assert [bundle.split for bundle in second] == ["test", "test"]
+
+    def test_changed_head_vocabulary_recomputes_cache(self, tmp_path: Path) -> None:
+        cache_dir = tmp_path / "cache"
+        model = _MultiHeadModel({"hg38": ["h0"], "mm10": ["m0", "m1"]})
+        datamodule = _MultiSpeciesDataModule({"hg38": 1, "mm10": 2})
+        _predict_multi(model, datamodule, cache_dir, ["hg38", "mm10"])
+        calls_after_first = model.calls
+
+        model.names = {"hg38": ["h0"], "mm10": ["renamed_0", "renamed_1"]}
+        bundles = _predict_multi(model, datamodule, cache_dir, ["hg38", "mm10"])
+
+        assert model.calls > calls_after_first
+        assert bundles[1].target_names == ["renamed_0", "renamed_1"]
+
+    def test_unknown_species_is_rejected(self, tmp_path: Path) -> None:
+        model = _MultiHeadModel({"hg38": ["h0"]})
+
+        with pytest.raises(ValueError, match="have no head in the model"):
+            _predict_multi(model, _MultiSpeciesDataModule({"hg38": 1}), tmp_path / "cache", ["hg38", "rn7"])
+
+    def test_flat_vocabulary_cannot_serve_multiple_heads(self, tmp_path: Path) -> None:
+        model = _MultiHeadModel(["t0", "t1"])
+
+        with pytest.raises(ValueError, match="single flat target vocabulary"):
+            _predict_multi(model, _MultiSpeciesDataModule({"hg38": 2, "mm10": 2}), tmp_path / "cache", ["hg38", "mm10"])
+
+    def test_multi_head_model_requires_eval_species(self, tmp_path: Path) -> None:
+        model = _MultiHeadModel({"hg38": ["h0"], "mm10": ["m0"]})
+
+        with pytest.raises(ValueError, match="no 'eval_species'"):
+            _predict_multi(model, _MultiSpeciesDataModule({"hg38": 1, "mm10": 1}), tmp_path / "cache", None)
+
+    def test_empty_eval_species_is_rejected(self, tmp_path: Path) -> None:
+        model = _MultiHeadModel({"hg38": ["h0"]})
+
+        with pytest.raises(ValueError, match="must name at least one species"):
+            _predict_multi(model, _MultiSpeciesDataModule({"hg38": 1}), tmp_path / "cache", [])
+
+    def test_species_without_data_is_rejected(self, tmp_path: Path) -> None:
+        model = _MultiHeadModel({"hg38": ["h0"], "mm10": ["m0"]})
+
+        with pytest.raises(ValueError, match="produced no batches"):
+            _predict_multi(model, _MultiSpeciesDataModule({"hg38": 1}), tmp_path / "cache", ["hg38", "mm10"])
+
+    def test_single_requested_species_uses_flat_vocabulary(self, tmp_path: Path) -> None:
+        cache_dir = tmp_path / "cache"
+        model = _MultiHeadModel(["t0", "t1"])
+
+        bundles = _predict_multi(model, _MultiSpeciesDataModule({"head": 2}), cache_dir, ["head"])
+
+        assert len(bundles) == 1
+        assert bundles[0].species == "head"
+        assert bundles[0].target_names == ["t0", "t1"]
+        assert (cache_dir / "multi_entry__test__head.npz").exists()

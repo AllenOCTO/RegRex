@@ -17,7 +17,7 @@ import regrex
 from regrex.models.base import BaseModel
 from regrex.utils.versioning import get_git_info
 
-PREDICTION_CACHE_SCHEMA_VERSION = 3
+PREDICTION_CACHE_SCHEMA_VERSION = 4
 _HASH_CHUNK_SIZE_BYTES = 1024 * 1024
 _PATH_KEY_SUFFIXES = ("_path", "_root", "_dir")
 _ZARR_METADATA_NAMES = {".zarray", ".zattrs", ".zgroup", ".zmetadata", "zarr.json"}
@@ -322,15 +322,28 @@ def finalize_prediction_cache_identity(
     base_identity: Mapping[str, object],
     split: str,
     dataset_identity: Mapping[str, object],
-    species_list: list[str] | None,
+    species: str | None,
+    target_names: Sequence[str],
 ) -> tuple[dict[str, object], str]:
-    """Add split-specific inputs and return the identity with its SHA-256 digest."""
+    """Add split- and head-specific inputs, returning the identity and its digest.
+
+    Args:
+        base_identity: Model, data, and code identity shared by all splits.
+        split: Split being evaluated.
+        dataset_identity: Identity of the split's resolved dataset.
+        species: Head being evaluated (``None`` for single-head evaluation).
+        target_names: Ordered track vocabulary of that head.
+
+    Returns:
+        The full cache identity and its SHA-256 digest.
+    """
     identity = {
         **base_identity,
         "evaluation": {
             "split": split,
             "dataset": dataset_identity,
-            "species_list": species_list,
+            "species": species,
+            "target_names": list(target_names),
         },
     }
     fingerprint = hashlib.sha256(_canonical_json(identity).encode()).hexdigest()

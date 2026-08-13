@@ -65,8 +65,19 @@ manifest:
 |-------|---------|-------------|
 | `splits` | `[test]` | Which data splits to evaluate |
 | `metrics` | `[pearson_per_target, mae, mse, cosine]` | Metrics to compute |
-| `eval_species` | `null` | Species to evaluate (multi-species datasets) |
+| `eval_species` | `null` | Species/heads to evaluate (multi-species datasets) |
 | `model_species` | `null` | Head to route predictions (multi-species models) |
+
+### Multi-species entries
+
+Each species listed in `eval_species` is evaluated as its own head: predictions
+are never pooled across heads, and every result row carries the `species` it
+came from together with that head's ordered `target_names`. Heads are resolved
+against the model's `target_names`, and the run fails loudly when identity is
+ambiguous or unsatisfiable — a requested species with no matching head, a model
+that exposes per-species heads while the entry sets no `eval_species`, a flat
+target vocabulary requested for more than one species, or a species the dataset
+provides no data for.
 
 ## Available Metrics
 
@@ -122,15 +133,22 @@ and `classification_multilabel` presets under `conf/metrics/`.
 The evaluator produces:
 
 - **`summary.parquet`** — Tidy table with columns: `model`, `dataset`, `split`,
-  `metric`, `mean`, `median`, `std`, `n_tracks`
-- **`summary.csv`** — Same data in CSV format
-- **W&B logging** (opt-in) — Metrics logged as `eval__{metric}__{model}__{split}`
+  `species`, `metric`, `mean`, `median`, `std`, `n_tracks`, `target_names`
+  (`species` is empty and `target_names` holds the model's flat vocabulary for
+  single-head entries)
+- **`summary.csv`** — Same data in CSV format, with `target_names` joined by `;`
+- **W&B logging** (opt-in) — Metrics logged as `eval__{metric}__{model}__{split}`,
+  suffixed with `__{species}` for multi-species entries
 
 ## Prediction Caching
 
-Predictions are cached to `cache/eval/<entry_name>__<split>.npz`. On subsequent
-runs with `use_cache: true`, cached predictions are loaded directly without
-re-running inference. Delete the cache directory to force re-computation.
+Predictions are cached to `cache/eval/<entry_name>__<split>.npz`, or
+`cache/eval/<entry_name>__<split>__<species>.npz` for multi-species entries —
+one file per head. On subsequent runs with `use_cache: true`, cached
+predictions are loaded directly without re-running inference. A cache is reused
+only when the model, data, code, split, species, and ordered target vocabulary
+all match; otherwise that head is re-predicted. Delete the cache directory to
+force re-computation.
 
 ## Architecture
 

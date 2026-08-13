@@ -25,6 +25,24 @@ from regrex.evaluation.manifest import EvaluationManifest, ValidatedEnhancerEntr
 from regrex.evaluation.predictor import PredBundle
 
 
+def _synthetic_bundle(split: str, species: str | None, target_names: list[str], n_samples: int = 8) -> PredBundle:
+    """Build a bundle of ``(n_samples, 4, len(target_names))`` random predictions."""
+    rng = np.random.default_rng(len(target_names))
+    shape = (n_samples, 4, len(target_names))
+    preds = rng.standard_normal(shape).astype(np.float32)
+    targets = rng.standard_normal(shape).astype(np.float32)
+    return PredBundle(
+        preds=preds,
+        targets=targets,
+        mask=np.ones(shape, dtype=np.float32),
+        preds_collapsed=preds.mean(axis=1),
+        targets_collapsed=targets.mean(axis=1),
+        split=split,
+        target_names=target_names,
+        species=species,
+    )
+
+
 class TestComputeMetricsForBundle:
     @pytest.fixture()
     def bundle(self) -> PredBundle:
@@ -45,6 +63,8 @@ class TestComputeMetricsForBundle:
             mask=mask,
             preds_collapsed=preds_collapsed,
             targets_collapsed=targets_collapsed,
+            split="test",
+            target_names=[f"track_{index}" for index in range(C)],
         )
 
     def test_torchmetrics_produces_results(self, bundle: PredBundle) -> None:
@@ -135,8 +155,10 @@ class TestRunEvaluation:
             mask=np.ones((N, output_bins, C), dtype=np.float32),
             preds_collapsed=rng.standard_normal((N, C)).astype(np.float32),
             targets_collapsed=rng.standard_normal((N, C)).astype(np.float32),
+            split="test",
+            target_names=[f"track_{index}" for index in range(C)],
         )
-        mock_predict.return_value = {"test": bundle}
+        mock_predict.return_value = [bundle]
 
         with patch("regrex.evaluation.evaluator.instantiate") as mock_inst:
             mock_dm = MagicMock()
@@ -155,8 +177,42 @@ class TestRunEvaluation:
         assert len(result) == 2
         assert set(result["metric"]) == {"mae", "mse"}
         assert all(np.isfinite(result["mean"]))
+        # Single-head entries carry no species identity but keep their vocabulary.
+        assert result["species"].isna().all()
+        assert result["target_names"].iloc[0] == ["track_0", "track_1", "track_2"]
         assert mock_predict.call_args.kwargs["model_reference"].endswith("model.ckpt")
         assert mock_predict.call_args.kwargs["data_config"]["_target_"] == "unittest.mock.MagicMock"
+
+    @patch("regrex.evaluation.evaluator.load_model")
+    @patch("regrex.evaluation.evaluator._resolve_data_config")
+    @patch("regrex.evaluation.evaluator.predict_and_cache")
+    def test_multi_species_rows_carry_head_identity(
+        self,
+        mock_predict: MagicMock,
+        mock_resolve_cfg: MagicMock,
+        mock_load_model: MagicMock,
+        mock_cfg: dict,
+        mock_manifest: EvaluationManifest,
+    ) -> None:
+        """Heads of different width produce separately identified rows."""
+        mock_load_model.return_value = MagicMock()
+        mock_resolve_cfg.return_value = OmegaConf.create({"_target_": "unittest.mock.MagicMock"})
+        mock_predict.return_value = [
+            _synthetic_bundle(split="test", species="hg38", target_names=["h0", "h1", "h2"]),
+            _synthetic_bundle(split="test", species="mm10", target_names=["m0", "m1"]),
+        ]
+
+        with patch("regrex.evaluation.evaluator.instantiate"):
+            result = run_evaluation(mock_manifest, mock_cfg).stage1
+
+        assert result is not None
+        assert len(result) == 4  # 2 heads x (mae + mse)
+        assert set(result["species"]) == {"hg38", "mm10"}
+        hg38_row = result[result["species"] == "hg38"].iloc[0]
+        mm10_row = result[result["species"] == "mm10"].iloc[0]
+        assert hg38_row["target_names"] == ["h0", "h1", "h2"]
+        assert mm10_row["target_names"] == ["m0", "m1"]
+        assert (hg38_row["n_tracks"], mm10_row["n_tracks"]) == (3, 2)
 
 
 class TestRunEvaluationCombined:
