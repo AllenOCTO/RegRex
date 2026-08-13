@@ -21,9 +21,11 @@ from regrex.data.augmentations import (
 )
 
 
-def _dataset(shift_pad=0, input_length=10, species="human"):
+def _dataset(shift_pad=0, input_length=10, species="human", strand_pair=None, num_tracks=3):
     """Minimal stand-in for SingleSpecieDataset — validate() only reads these attrs."""
-    return SimpleNamespace(species=species, shift_pad=shift_pad, input_length=input_length)
+    target_attrs = {} if strand_pair is None else {"track_strand_pair": strand_pair}
+    targets = SimpleNamespace(shape=(1, 1, num_tracks), attrs=target_attrs)
+    return SimpleNamespace(species=species, shift_pad=shift_pad, input_length=input_length, targets=targets)
 
 
 class TestRegistry:
@@ -107,6 +109,7 @@ class TestReverseComplement:
 
     def test_p_one_always_flips(self):
         aug = ReverseComplement(p=1.0)
+        aug.validate(_dataset(num_tracks=2))
         seq = torch.tensor([0, 0, 1, 2])
         target = torch.zeros(4, 2)
         target[0] = 1.0
@@ -117,6 +120,31 @@ class TestReverseComplement:
         assert out["reverse_complemented"] is True
         torch.testing.assert_close(out["target"], target.flip(0))
         assert not torch.equal(out["seq"], seq)
+
+    def test_swaps_stranded_target_tracks(self):
+        aug = ReverseComplement(p=1.0)
+        aug.validate(_dataset(strand_pair=[1, 0, 2]))
+        target = torch.arange(12).reshape(4, 3)
+
+        out = aug({"seq": torch.tensor([0, 1, 2, 3]), "target": target})
+
+        torch.testing.assert_close(out["target"], target.flip(0)[:, [1, 0, 2]])
+
+    def test_self_paired_tracks_only_reverse_bins(self):
+        aug = ReverseComplement(p=1.0)
+        aug.validate(_dataset(strand_pair=[0, 1, 2]))
+        target = torch.arange(12).reshape(4, 3)
+
+        out = aug({"seq": torch.tensor([0, 1, 2, 3]), "target": target})
+
+        torch.testing.assert_close(out["target"], target.flip(0))
+
+    @pytest.mark.parametrize("strand_pair", [[0, 1], [0, 1, 3], [1, 2, 0]])
+    def test_invalid_strand_pair_metadata_raises(self, strand_pair):
+        aug = ReverseComplement()
+
+        with pytest.raises(ValueError, match="track_strand_pair"):
+            aug.validate(_dataset(strand_pair=strand_pair))
 
     def test_p_zero_never_flips(self):
         aug = ReverseComplement(p=0.0)

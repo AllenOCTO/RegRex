@@ -48,6 +48,10 @@ build-backend = "hatchling.build"
 
 [tool.uv]
 package = true
+default-groups = []
+# flash-attn's setup.py imports torch at build time, so install core dependencies
+# before selecting the flash-attn group rather than building it in isolation.
+no-build-isolation-package = ["flash-attn"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["regrex"]
@@ -126,6 +130,19 @@ gcs = [
 ]
 tf = [
     "tensorflow>=2.21.0",
+]
+flash-attn = [
+    # Enables borzoi-pytorch's flashzoi attention path (BorzoiWrapper use_flash_attention=True).
+    # Built from source against whatever torch this project has resolved -- confirmed (see #111)
+    # that Dao-AILab's prebuilt wheels are ABI-pinned to specific torch minor versions and raise
+    # "undefined symbol" against anything else, so a prebuilt wheel can't track our unbounded
+    # "torch>=2.8.0". Building from source avoids that at the cost of a slow (~15-40 min) build.
+    # Requires: install core dependencies first with `uv sync`; use a CUDA *devel* image/host
+    # with nvcc on PATH matching the CUDA major version torch was built against (see
+    # Dockerfile.flash-attn); and set TORCH_CUDA_ARCH_LIST for your GPU(s) before
+    # `uv sync --group flash-attn` (see tool.uv.no-build-isolation-package).
+    "flash-attn",
+    "ninja>=1.11.1",
 ]
 
 [tool.pytest.ini_options]
