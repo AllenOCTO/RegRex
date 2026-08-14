@@ -1629,7 +1629,7 @@ class LedidiGenerator:
                 ).astype(np.float32)
             suffix = "" if len(runs) == 1 else f"_repeat{repeat_index + 1}"
             output_path = self.output_path / f"optimization_trajectory{suffix}.npz"
-            np.savez_compressed(output_path, **arrays)
+            np.savez_compressed(output_path, **cast(dict[str, Any], arrays))
             paths.append(output_path)
             logger.info(f"Saved optimization trajectory to {output_path}")
         return paths
