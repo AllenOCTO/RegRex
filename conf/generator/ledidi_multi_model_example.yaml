@@ -50,6 +50,8 @@ ledidi_params:
   n_samples: 10
   tau: 1.0
   l: 0              # input loss weight (0 = focus entirely on output loss)
+  edit_penalty_mode: count  # count, fraction, or budget_fraction
+  edit_budget_fraction: null
   batch_size: 4
   max_iter: 100
   early_stopping_iter: 10

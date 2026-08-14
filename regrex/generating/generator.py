@@ -5,6 +5,7 @@ This module contains the main generator class that orchestrates the sequence
 design workflow using any model as an oracle and various sequence providers.
 """
 
+import csv
 import os
 import time
 from collections.abc import Callable
@@ -882,6 +883,84 @@ class LedidiGenerator:
 
         return prepared_targets
 
+    def _rank_candidates(
+        self,
+        original: torch.Tensor,
+        candidates: torch.Tensor,
+        predictions: torch.Tensor,
+        targets: torch.Tensor,
+        output_loss: torch.nn.Module | None,
+    ) -> tuple[torch.Tensor, torch.Tensor, dict[str, torch.Tensor] | None]:
+        """Rank discrete candidates by budget feasibility and objective loss."""
+        if output_loss is None:
+            return candidates, predictions, None
+
+        with torch.inference_mode():
+            if isinstance(output_loss, TargetObjective):
+                output_scores = output_loss.per_sequence_loss(predictions, targets)
+                target_attainment = output_loss.per_target_attainment(predictions, targets)
+                target_losses = output_loss.per_target_loss(predictions, targets)
+            else:
+                output_scores = torch.stack(
+                    [output_loss(predictions[i : i + 1], targets).reshape(()) for i in range(predictions.shape[0])]
+                )
+                target_attainment = torch.empty(
+                    predictions.shape[0],
+                    0,
+                    device=predictions.device,
+                )
+                target_losses = torch.empty_like(target_attainment)
+
+        original_indices = original.argmax(dim=1)
+        candidate_indices = candidates.argmax(dim=1)
+        edit_counts = (candidate_indices != original_indices.expand_as(candidate_indices)).sum(dim=1)
+        edit_fractions = edit_counts / candidates.shape[-1]
+
+        edit_mode = self.ledidi_params.get("edit_penalty_mode", "count")
+        edit_budget = self.ledidi_params.get("edit_budget_fraction")
+        if edit_mode == "count":
+            edit_penalties = edit_counts.to(output_scores.dtype)
+        elif edit_mode == "fraction":
+            edit_penalties = edit_fractions
+        else:
+            if edit_budget is None:
+                msg = "edit_budget_fraction is required when edit_penalty_mode='budget_fraction'"
+                logger.error(msg)
+                raise ValueError(msg)
+            edit_penalties = torch.relu(edit_fractions - float(edit_budget))
+
+        feasible = (
+            edit_fractions <= float(edit_budget)
+            if edit_mode == "budget_fraction" and edit_budget is not None
+            else torch.ones_like(edit_fractions, dtype=torch.bool)
+        )
+        total_scores = output_scores + float(self.ledidi_params.get("l", 0.0)) * edit_penalties
+
+        order = sorted(
+            range(candidates.shape[0]),
+            key=lambda i: (
+                not bool(feasible[i].item()),
+                float(total_scores[i].item()),
+                int(edit_counts[i].item()),
+            ),
+        )
+        order_tensor = torch.tensor(order, device=candidates.device)
+        candidates = candidates.index_select(0, order_tensor)
+        predictions = predictions.index_select(0, order_tensor)
+
+        scores = {
+            "original_index": torch.tensor(order, dtype=torch.long),
+            "output_loss": output_scores.index_select(0, order_tensor).detach().cpu(),
+            "edit_count": edit_counts.index_select(0, order_tensor).detach().cpu(),
+            "edit_fraction": edit_fractions.index_select(0, order_tensor).detach().cpu(),
+            "edit_penalty": edit_penalties.index_select(0, order_tensor).detach().cpu(),
+            "total_score": total_scores.index_select(0, order_tensor).detach().cpu(),
+            "feasible": feasible.index_select(0, order_tensor).detach().cpu(),
+            "target_attainment": target_attainment.index_select(0, order_tensor).detach().cpu(),
+            "target_loss": target_losses.index_select(0, order_tensor).detach().cpu(),
+        }
+        return candidates, predictions, scores
+
     def generate(self, target_indices: int | list | None = None) -> dict[str, Any]:
         """Run the full Ledidi sequence-design workflow.
 
@@ -1041,6 +1120,8 @@ class LedidiGenerator:
             X_bar = result
             history = None
 
+        X_bar = X_bar.to(device)
+
         # Log how many sequences were generated
         n_sequences = X_bar.shape[0]
         if n_sequences > 1:
@@ -1060,6 +1141,14 @@ class LedidiGenerator:
                 [oracle(chunk).to(device) for chunk in torch.split(X_bar, inference_batch_size)],
                 dim=0,
             )
+
+        X_bar, y_hat, candidate_scores = self._rank_candidates(
+            X,
+            X_bar,
+            y_hat,
+            y_bar,
+            output_loss,
+        )
 
         logger.info(f"Final predictions (best): {y_hat[0].squeeze().cpu().numpy()}")
         if y_hat.shape[0] > 1:
@@ -1144,6 +1233,7 @@ class LedidiGenerator:
             "original_stats": original_stats,
             "designed_stats": designed_stats,
             "optimization_history": history,
+            "candidate_scores": candidate_scores,
             "sequence_snapshots": sequence_snapshots,
             "sequence_metadata": self.sequence_provider.get_metadata(),
             "target_metadata": target_metadata,
@@ -1260,6 +1350,55 @@ class LedidiGenerator:
             "n_specified_tracks": sum(m.get("n_specified_tracks", 0) for m in target_metadata),
             "n_total_tracks": offset,
         }
+
+    def _save_candidate_scores(self, results: dict[str, Any]) -> Path | None:
+        """Save ranked candidate metrics as a tab-separated table."""
+        scores = results.get("candidate_scores")
+        if not scores:
+            return None
+
+        metadata = self._aggregate_metadata(results.get("target_metadata", []))
+        names = metadata.get("track_names_resolved") or []
+        n_targets = scores["target_attainment"].shape[1]
+        if len(names) != n_targets:
+            names = [f"target_{i}" for i in range(n_targets)]
+
+        score_path = self.output_path / "candidate_scores.tsv"
+        base_columns = [
+            "rank",
+            "original_index",
+            "feasible",
+            "output_loss",
+            "edit_count",
+            "edit_fraction",
+            "edit_penalty",
+            "total_score",
+        ]
+        attainment_columns = [f"attainment__{i}__{name}" for i, name in enumerate(names)]
+        with open(score_path, "w", newline="") as handle:
+            writer = csv.DictWriter(
+                handle,
+                fieldnames=base_columns + attainment_columns,
+                delimiter="\t",
+            )
+            writer.writeheader()
+            for i in range(scores["total_score"].shape[0]):
+                row = {
+                    "rank": i + 1,
+                    "original_index": int(scores["original_index"][i].item()),
+                    "feasible": bool(scores["feasible"][i].item()),
+                    "output_loss": float(scores["output_loss"][i].item()),
+                    "edit_count": int(scores["edit_count"][i].item()),
+                    "edit_fraction": float(scores["edit_fraction"][i].item()),
+                    "edit_penalty": float(scores["edit_penalty"][i].item()),
+                    "total_score": float(scores["total_score"][i].item()),
+                }
+                for j, column in enumerate(attainment_columns):
+                    row[column] = float(scores["target_attainment"][i, j].item())
+                writer.writerow(row)
+
+        logger.info(f"Saved ranked candidate scores to {score_path}")
+        return score_path
 
     def _save_sequences(
         self,
@@ -1410,12 +1549,14 @@ class LedidiGenerator:
                 f.write(designed_seq + "\n")
 
         logger.info(f"Saved FASTA to {fasta_path}")
+        score_path = self._save_candidate_scores(results)
         logger.info("Sequence saving complete!")
 
         return {
             "original": str(original_path),
             "designed": [str(p) for p in designed_paths],
             "fasta": str(fasta_path),
+            "scores": str(score_path) if score_path is not None else None,
             "evolution": str(self.output_path / "sequence_evolution.txt")
             if results.get("sequence_snapshots")
             else None,

@@ -2688,3 +2688,46 @@ class TestModelDerivedTargets:
             "track_1": 2.5,
             "track_3": 2.5,
         }
+        assert results["save_paths"]["scores"] == str(tmp_path / "candidate_scores.tsv")
+        assert (tmp_path / "candidate_scores.tsv").is_file()
+
+
+class TestCandidateRanking:
+    def test_fractional_budget_ranks_feasible_candidates_first(self) -> None:
+        model = MockEnformer(output_shape=(1, 1))
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=RandomSequenceProvider(length=4),
+            target_configs={"tracks": [0], "signals": [1.0]},
+            ledidi_params={
+                "edit_penalty_mode": "budget_fraction",
+                "edit_budget_fraction": 0.25,
+                "l": 1.0,
+            },
+        )
+        objective = TargetObjective(goal_mode="fixed", loss="threshold")
+        targets = objective.prepare_targets(torch.zeros(1, 1), torch.ones(1, 1))
+        generator.ledidi_params["output_loss"] = objective
+
+        original = torch.zeros(1, 4, 4)
+        original[:, 0, :] = 1.0
+        candidates = original.expand(3, -1, -1).clone()
+        candidates[0, 0, :2] = 0.0
+        candidates[0, 1, :2] = 1.0
+        candidates[1, 0, 0] = 0.0
+        candidates[1, 1, 0] = 1.0
+        predictions = torch.tensor([[0.9], [0.8], [0.7]])
+
+        ranked_sequences, ranked_predictions, scores = generator._rank_candidates(
+            original,
+            candidates,
+            predictions,
+            targets,
+            objective,
+        )
+
+        assert scores is not None
+        torch.testing.assert_close(scores["original_index"], torch.tensor([1, 2, 0]))
+        torch.testing.assert_close(scores["feasible"], torch.tensor([True, True, False]))
+        torch.testing.assert_close(ranked_predictions, torch.tensor([[0.8], [0.7], [0.9]]))
+        assert (ranked_sequences[0].argmax(dim=0) != original[0].argmax(dim=0)).sum() == 1
