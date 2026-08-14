@@ -1,0 +1,18 @@
+_target_: regrex.generating.objectives.CompositeTargetObjective
+
+# Dimensionless weights for the three scientific goals.
+all_targets_on_weight: 1.0
+target_strength_weight: 1.0
+off_targets_off_weight: 1.0
+
+# On-targets must double relative to their original prediction.
+on_relative_change: 1.0
+# Off-targets count as off below 10% of their original log-signal.
+off_target_max_fraction: 0.1
+
+all_targets_on_aggregation: smoothmax
+off_targets_off_aggregation: mean
+temperature: 0.1
+tail_fraction: 0.25
+baseline_floor: 1.0e-4
+eps: 1.0e-6

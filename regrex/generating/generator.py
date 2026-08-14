@@ -18,7 +18,7 @@ import wandb
 from ledidi import Ledidi
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
-from regrex.generating.objectives import TargetObjective
+from regrex.generating.objectives import CompositeTargetObjective, TargetObjective
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
@@ -758,10 +758,6 @@ class LedidiGenerator:
                 msg = "target_names must be a non-empty list of track names"
                 logger.error(msg)
                 raise ValueError(msg)
-            if sparsity_mode != "ignore":
-                msg = "target_names requires sparsity_mode='ignore'; configure off-target behavior separately"
-                logger.error(msg)
-                raise ValueError(msg)
             track_targets = {str(name): 0.0 for name in target_names}
         elif not track_targets:
             msg = "Specify track_targets or target_names in target_config"
@@ -851,15 +847,34 @@ class LedidiGenerator:
     ) -> torch.Tensor:
         """Prepare model-derived goals for a generation-specific objective."""
         has_derived_targets = any(item.get("targets_derived_from_model", False) for item in metadata)
+        if isinstance(output_loss, CompositeTargetObjective):
+            if not has_derived_targets:
+                msg = "CompositeTargetObjective requires target_names in target_config"
+                logger.error(msg)
+                raise ValueError(msg)
+
+            on_target_indices: list[int] = []
+            offset = 0
+            for item in metadata:
+                n_tracks = item.get("n_objective_tracks", len(item.get("selected_tracks", [])))
+                if item.get("sparsity_mode") == "zero":
+                    on_target_indices.extend(offset + int(index) for index in item.get("track_indices", []))
+                else:
+                    on_target_indices.extend(range(offset, offset + n_tracks))
+                item["goal_mode"] = "composite"
+                offset += n_tracks
+
+            return output_loss.prepare_targets(baseline, on_target_indices=on_target_indices)
+
         if not isinstance(output_loss, TargetObjective):
             if has_derived_targets:
-                msg = "target_names requires TargetObjective as ledidi_params.output_loss"
+                msg = "target_names requires TargetObjective or CompositeTargetObjective as ledidi_params.output_loss"
                 logger.error(msg)
                 raise ValueError(msg)
             return configured_targets
 
         if output_loss.goal_mode != "fixed" and any(item.get("sparsity_mode") != "ignore" for item in metadata):
-            msg = "Model-derived objective modes require sparsity_mode='ignore'"
+            msg = "Model-derived TargetObjective modes require sparsity_mode='ignore'"
             logger.error(msg)
             raise ValueError(msg)
         if has_derived_targets and output_loss.goal_mode == "fixed":
@@ -896,10 +911,13 @@ class LedidiGenerator:
             return candidates, predictions, None
 
         with torch.inference_mode():
-            if isinstance(output_loss, TargetObjective):
+            component_losses: dict[str, torch.Tensor] = {}
+            if isinstance(output_loss, (TargetObjective, CompositeTargetObjective)):
                 output_scores = output_loss.per_sequence_loss(predictions, targets)
                 target_attainment = output_loss.per_target_attainment(predictions, targets)
                 target_losses = output_loss.per_target_loss(predictions, targets)
+                if isinstance(output_loss, CompositeTargetObjective):
+                    component_losses = output_loss.component_per_sequence_losses(predictions, targets)
             else:
                 output_scores = torch.stack(
                     [output_loss(predictions[i : i + 1], targets).reshape(()) for i in range(predictions.shape[0])]
@@ -959,6 +977,8 @@ class LedidiGenerator:
             "target_attainment": target_attainment.index_select(0, order_tensor).detach().cpu(),
             "target_loss": target_losses.index_select(0, order_tensor).detach().cpu(),
         }
+        for name, values in component_losses.items():
+            scores[f"component__{name}"] = values.index_select(0, order_tensor).detach().cpu()
         return candidates, predictions, scores
 
     def generate(self, target_indices: int | list | None = None) -> dict[str, Any]:
@@ -1361,7 +1381,8 @@ class LedidiGenerator:
         names = metadata.get("track_names_resolved") or []
         n_targets = scores["target_attainment"].shape[1]
         if len(names) != n_targets:
-            names = [f"target_{i}" for i in range(n_targets)]
+            all_names = [name for model_names in self._get_all_track_names() for name in model_names]
+            names = all_names if len(all_names) == n_targets else [f"target_{i}" for i in range(n_targets)]
 
         score_path = self.output_path / "candidate_scores.tsv"
         base_columns = [
@@ -1374,11 +1395,12 @@ class LedidiGenerator:
             "edit_penalty",
             "total_score",
         ]
+        component_columns = sorted(key for key in scores if key.startswith("component__"))
         attainment_columns = [f"attainment__{i}__{name}" for i, name in enumerate(names)]
         with open(score_path, "w", newline="") as handle:
             writer = csv.DictWriter(
                 handle,
-                fieldnames=base_columns + attainment_columns,
+                fieldnames=base_columns + component_columns + attainment_columns,
                 delimiter="\t",
             )
             writer.writeheader()
@@ -1393,6 +1415,8 @@ class LedidiGenerator:
                     "edit_penalty": float(scores["edit_penalty"][i].item()),
                     "total_score": float(scores["total_score"][i].item()),
                 }
+                for column in component_columns:
+                    row[column] = float(scores[column][i].item())
                 for j, column in enumerate(attainment_columns):
                     row[column] = float(scores["target_attainment"][i, j].item())
                 writer.writerow(row)
