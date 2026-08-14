@@ -6,6 +6,7 @@ sequence providers, generator classes, and configurable models.
 """
 
 import hydra
+import lightning as L
 import torch
 import wandb
 from dotenv import load_dotenv
@@ -20,6 +21,9 @@ logger = setup_logger(__name__, level="DEBUG")
 def main(cfg: DictConfig):
     """Main generation function with new modular architecture."""
     load_dotenv()
+
+    if cfg.get("seed") is not None:
+        L.seed_everything(int(cfg.seed), workers=True)
 
     # Print configuration
     logger.info("Configuration:")

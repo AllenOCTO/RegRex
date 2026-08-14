@@ -24,6 +24,7 @@ from regrex.generating.generator import (
     compute_sequence_stats,
     ledidi_with_callback,
 )
+from regrex.generating.objectives import TargetObjective
 from regrex.models.base import BaseModel
 from regrex.utils.sequence_encoding import one_hot_to_seq_torch
 
@@ -2570,3 +2571,120 @@ class TestDesignOracleFill:
         configs = target_configs if isinstance(target_configs, ListConfig) else [target_configs]
         assert all(isinstance(config, DictConfig) for config in configs)
         assert all(config.fill.strategy == "dinucleotide_shuffle" for config in configs)
+
+
+class TestFractionalEditPenalty:
+    def test_fraction_penalty_is_length_normalized(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(),
+            shape=(4, 100),
+            edit_penalty_mode="fraction",
+        )
+
+        penalty = designer._edit_penalty(torch.tensor(5.0), design_length=100)
+
+        torch.testing.assert_close(penalty, torch.tensor(0.05))
+
+    def test_budget_penalty_only_counts_excess_fraction(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(),
+            shape=(4, 100),
+            edit_penalty_mode="budget_fraction",
+            edit_budget_fraction=0.04,
+        )
+
+        below = designer._edit_penalty(torch.tensor(3.0), design_length=100)
+        above = designer._edit_penalty(torch.tensor(5.0), design_length=100)
+
+        torch.testing.assert_close(below, torch.tensor(0.0))
+        torch.testing.assert_close(above, torch.tensor(0.01))
+
+    def test_fractional_budget_is_validated(self) -> None:
+        with pytest.raises(ValueError, match="edit_budget_fraction"):
+            LedidiWithCallback(
+                _ConstantOracle(),
+                shape=(4, 100),
+                edit_penalty_mode="budget_fraction",
+            )
+
+
+class TestSignSafeImprovement:
+    def test_negative_loss_must_actually_decrease(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(),
+            shape=(4, 100),
+            min_improvement=0.01,
+        )
+
+        assert designer._is_improvement(-10.2, -10.0)
+        assert not designer._is_improvement(-9.95, -10.0)
+
+
+class TestModelDerivedTargets:
+    def test_target_names_select_tracks_without_values(self) -> None:
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=256)
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs={
+                "target_names": ["track_1", "track_3"],
+                "sparsity_mode": "ignore",
+                "fuzzy_match": False,
+            },
+        )
+
+        tracks, targets, metadata = generator._prepare_target_from_names(
+            torch.device("cpu"),
+            model,
+            generator.target_configs[0],
+        )
+
+        assert tracks == [1, 3]
+        torch.testing.assert_close(targets, torch.zeros(1, 2))
+        assert metadata["targets_derived_from_model"] is True
+
+    def test_target_names_require_generation_objective(self) -> None:
+        metadata = [{"targets_derived_from_model": True, "sparsity_mode": "ignore"}]
+
+        with pytest.raises(ValueError, match="TargetObjective"):
+            LedidiGenerator._prepare_objective_targets(
+                torch.nn.MSELoss(),
+                torch.ones(1, 2),
+                torch.zeros(1, 2),
+                metadata,
+            )
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_generate_derives_targets_from_baseline(
+        self,
+        mock_ledidi_with_callback,
+        tmp_path,
+    ) -> None:
+        model = MockEnformer(track_value=2.5)
+        provider = RandomSequenceProvider(length=256, random_state=42)
+        original = provider.get_sequences(1)
+        mock_ledidi_with_callback.return_value = original
+        objective = TargetObjective(goal_mode="maximize", aggregation="cvar")
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs={
+                "target_names": ["track_1", "track_3"],
+                "sparsity_mode": "ignore",
+                "fuzzy_match": False,
+                "species": "human",
+                "reduce": "mean",
+            },
+            ledidi_params={"output_loss": objective},
+            output_path=str(tmp_path),
+        )
+
+        results = generator.generate()
+
+        torch.testing.assert_close(results["target_predictions"], torch.full_like(results["target_predictions"], 2.5))
+        assert results["target_metadata"][0]["goal_mode"] == "maximize"
+        assert results["target_metadata"][0]["track_spec"] == {
+            "track_1": 2.5,
+            "track_3": 2.5,
+        }
