@@ -95,18 +95,85 @@ uv run python regrex/generate.py \
 
 Target values are the desired model predictions for each track. Tracks not listed are ignored (`sparsity_mode: ignore`).
 
+## Model-derived and multi-target objectives
+
+Use `target_names` when the model should define the starting scale instead of
+supplying raw target values. This mode requires a generation-specific objective
+and `sparsity_mode: ignore`:
+
+```yaml
+target_configs:
+  target_names:
+    - target_A
+    - target_B
+  sparsity_mode: ignore
+  fuzzy_match: false
+  species: mouse
+  reduce: mean
+```
+
+Available objective presets are:
+
+| Preset | Behavior |
+|---|---|
+| `maximize_mean` | Maximize mean log-signal gain across selected targets |
+| `maximize_smoothmax` | Emphasize the target with the weakest gain |
+| `maximize_cvar` | Emphasize the worst configured fraction of targets |
+| `relative_cvar` | Derive goals from baseline predictions and emphasize the worst targets |
+| `fixed_threshold_mean` | Use configured target values with scale-normalized one-sided loss |
+
+Select a preset at the same package used by the generator output loss:
+
+```bash
+uv run python -m regrex.generate \
+    generator=my_generator \
+    generation_objective@generator.ledidi_params.output_loss=maximize_cvar
+```
+
+`maximize` objectives require no target values. `relative` objectives derive each
+goal from the original sequence prediction using `relative_change`; for example,
+`1.0` requests an increase equal to that target's baseline scale.
+
+### Fractional edit budgets
+
+Edit penalties can use absolute counts, fractions of design length, or only the
+fraction exceeding a configured budget:
+
+```yaml
+ledidi_params:
+  edit_penalty_mode: budget_fraction
+  edit_budget_fraction: 0.05
+  l: 10.0
+```
+
+The fractional budget makes experiments comparable across design lengths.
+`budget_fraction` leaves edits below the budget unpenalized; `fraction` penalizes
+the complete edit fraction; `count` preserves the historical behavior.
+
+Hydra can sweep the experiment surface directly:
+
+```bash
+uv run python -m regrex.generate --multirun \
+    generator=my_generator \
+    'generation_objective@generator.ledidi_params.output_loss=maximize_mean,maximize_smoothmax,maximize_cvar' \
+    'generator.ledidi_params.edit_budget_fraction=0.01,0.025,0.05'
+```
+
 ## Key parameters
 
 ### Ledidi optimization
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `generator.ledidi_params.max_iter` | Max optimization steps | `2000` |
+| `generator.ledidi_params.max_iter` | Max optimization steps | `100` |
 | `generator.ledidi_params.lr` | Learning rate | `0.1` |
 | `generator.ledidi_params.n_samples` | Sequences sampled per repeat | `10` |
 | `generator.ledidi_params.batch_size` | Batch size | `4` |
-| `generator.ledidi_params.early_stopping_iter` | Stop if no improvement for N steps | `500` |
+| `generator.ledidi_params.early_stopping_iter` | Stop if no improvement for N steps | `10` |
 | `generator.ledidi_params.min_improvement` | Minimum loss improvement threshold | `1e-4` |
+| `generator.ledidi_params.edit_penalty_mode` | Count, fraction, or fractional-budget penalty | `count` |
+| `generator.ledidi_params.edit_budget_fraction` | Maximum changed fraction in budget mode | `null` |
+| `generator.ledidi_params.l` | Edit-penalty weight | `0` |
 
 ### Target configuration
 
@@ -171,6 +238,7 @@ Results are saved to `hydraruns/<name>/generated_sequences/`:
 
 - Designed sequences (FASTA format)
 - Optimization history (loss curves, sequence stats)
+- Ranked candidate scores and per-target attainment (`candidate_scores.tsv`)
 - W&B logs (if logger is configured)
 
 ### Parsing results

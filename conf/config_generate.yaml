@@ -5,6 +5,7 @@ defaults:
   - generator: ledidi_example
   - loss@generator.ledidi_params.input_loss: l1
   - loss@generator.ledidi_params.output_loss: poisson
+  - optional generation_objective@generator.ledidi_params.output_loss: null
   - logger: wandb
   - override hydra/job_logging: custom
   - _self_

@@ -136,3 +136,23 @@ class TestTargetAggregation:
 def test_invalid_choices_raise(keyword: str, value: str) -> None:
     with pytest.raises(ValueError, match=keyword):
         TargetObjective(**{keyword: value})
+
+
+def test_generate_config_composes_generation_objective_preset() -> None:
+    from pathlib import Path
+
+    from hydra import compose, initialize_config_dir
+
+    config_dir = str(Path(__file__).parents[2] / "conf")
+    with initialize_config_dir(config_dir=config_dir, version_base=None):
+        cfg = compose(
+            config_name="config_generate",
+            overrides=[
+                "generation_objective@generator.ledidi_params.output_loss=maximize_cvar",
+            ],
+        )
+
+    objective = cfg.generator.ledidi_params.output_loss
+    assert objective._target_ == "regrex.generating.objectives.TargetObjective"
+    assert objective.goal_mode == "maximize"
+    assert objective.aggregation == "cvar"

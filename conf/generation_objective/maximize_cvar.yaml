@@ -1,0 +1,11 @@
+_target_: regrex.generating.objectives.TargetObjective
+goal_mode: maximize
+loss: threshold
+aggregation: cvar
+normalization: auto
+relative_change: 1.0
+direction: increase
+baseline_floor: 1.0e-4
+temperature: 0.1
+tail_fraction: 0.25
+eps: 1.0e-6
