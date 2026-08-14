@@ -17,6 +17,7 @@ import wandb
 from ledidi import Ledidi
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
+from regrex.generating.objectives import TargetObjective
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
@@ -34,22 +35,64 @@ logger = setup_logger(__name__)
 class LedidiWithCallback(Ledidi):
     """Extended Ledidi with a per-iteration callback for real-time logging."""
 
-    def __init__(self, *args, callback: Callable | None = None, min_improvement: float = 1e-4, **kwargs):
-        """
-        Initialize Ledidi with optional callback.
+    _EDIT_PENALTY_MODES = {"count", "fraction", "budget_fraction"}
+
+    def __init__(
+        self,
+        *args: Any,
+        callback: Callable | None = None,
+        min_improvement: float = 1e-4,
+        edit_penalty_mode: str = "count",
+        edit_budget_fraction: float | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Initialize Ledidi with logging and configurable edit penalties.
 
         Args:
-            callback: Optional callable(iteration, input_loss, output_loss,
-                     total_loss, mean_edits, n_iter_wo_improvement)
-                     called after each optimization step.
-            min_improvement: Minimum relative improvement in total_loss to
-                     count as progress and reset early stopping counter.
-                     E.g. 1e-4 means loss must drop by 0.01%.
+            callback: Optional callable invoked after every optimization step.
+            min_improvement: Minimum relative total-loss improvement required
+                to reset early stopping.
+            edit_penalty_mode: Edit penalty represented as expected edit
+                count, edit fraction, or excess above a fractional budget.
+            edit_budget_fraction: Maximum fraction of changed positions for
+                budget-fraction mode.
         """
-        self.weights: torch.Tensor | None = None  # This will be initialized in the parent class
+        if min_improvement < 0:
+            msg = "min_improvement must be non-negative"
+            logger.error(msg)
+            raise ValueError(msg)
+        if edit_penalty_mode not in self._EDIT_PENALTY_MODES:
+            msg = f"edit_penalty_mode must be one of {sorted(self._EDIT_PENALTY_MODES)}, got {edit_penalty_mode!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if edit_penalty_mode == "budget_fraction" and edit_budget_fraction is None:
+            msg = "edit_budget_fraction is required when edit_penalty_mode='budget_fraction'"
+            logger.error(msg)
+            raise ValueError(msg)
+        if edit_budget_fraction is not None and not 0 <= edit_budget_fraction <= 1:
+            msg = f"edit_budget_fraction must be in [0, 1], got {edit_budget_fraction}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        self.weights: torch.Tensor | None = None
         super().__init__(*args, **kwargs)
         self.callback = callback
         self.min_improvement = min_improvement
+        self.edit_penalty_mode = edit_penalty_mode
+        self.edit_budget_fraction = edit_budget_fraction
+
+    def _edit_penalty(self, expected_edits: torch.Tensor, design_length: int) -> torch.Tensor:
+        edit_fraction = expected_edits / design_length
+        if self.edit_penalty_mode == "count":
+            return expected_edits
+        if self.edit_penalty_mode == "fraction":
+            return edit_fraction
+        assert self.edit_budget_fraction is not None
+        return torch.relu(edit_fraction - self.edit_budget_fraction)
+
+    def _is_improvement(self, candidate: float, best: float) -> bool:
+        required_change = self.min_improvement * max(abs(best), torch.finfo(torch.float32).eps)
+        return candidate < best - required_change
 
     def fit_transform(self, X: torch.Tensor, y_bar: torch.Tensor) -> torch.Tensor | tuple[torch.Tensor, dict]:
         """Apply the Ledidi procedure with callback support.
@@ -65,6 +108,7 @@ class LedidiWithCallback(Ledidi):
         optimizer = torch.optim.AdamW((self.weights,), lr=self.lr)
         history = {
             "mean_edits": [],
+            "edit_fraction": [],
             "input_loss": [],
             "output_loss": [],
             "total_loss": [],
@@ -111,8 +155,12 @@ class LedidiWithCallback(Ledidi):
             if hasattr(self, "target") and self.target is not None:
                 y_hat = y_hat[:, self.target]
 
-            # by ledidi default input_loss = torch.nn.L1Loss(reduction='sum')
-            input_loss = self.input_loss(X_hat[:, :, inpainting_mask], X_[:, :, inpainting_mask]) / (X_hat.shape[0] * 2)
+            # Summed one-hot L1 contributes two units per expected substitution.
+            expected_edits = self.input_loss(
+                X_hat[:, :, inpainting_mask],
+                X_[:, :, inpainting_mask],
+            ) / (X_hat.shape[0] * 2)
+            input_loss = self._edit_penalty(expected_edits, X_hat.shape[-1])
             output_loss = self.output_loss(y_hat, y_bar)
 
             total_loss = output_loss + self.l * input_loss
@@ -125,6 +173,7 @@ class LedidiWithCallback(Ledidi):
             output_loss_val = output_loss.item()
             total_loss_val = total_loss.item()
             mean_edits_val = (X_hat.argmax(dim=1) != X_.argmax(dim=1)).float().sum(dim=1).mean().item()
+            edit_fraction_val = mean_edits_val / X_hat.shape[-1]
 
             # Call callback for real-time logging
             if self.callback is not None:
@@ -140,11 +189,12 @@ class LedidiWithCallback(Ledidi):
 
             if self.return_history:
                 history["mean_edits"].append(mean_edits_val)
+                history["edit_fraction"].append(edit_fraction_val)
                 history["input_loss"].append(input_loss_val)
                 history["output_loss"].append(output_loss_val)
                 history["total_loss"].append(total_loss_val)
 
-            if total_loss_val < best_total_loss * (1 - self.min_improvement):
+            if self._is_improvement(total_loss_val, best_total_loss):
                 best_input_loss = input_loss_val
                 best_output_loss = output_loss_val
                 best_total_loss = total_loss_val
@@ -690,19 +740,33 @@ class LedidiGenerator:
 
         logger.info(f"Model has {len(all_track_names)} tracks")
 
-        # Get track specification
-        track_targets = config.get("track_targets", {})
-        if not track_targets:
-            msg = "track_targets not specified in target_config. Expected dict mapping track names to target values."
+        track_targets = config.get("track_targets")
+        target_names = config.get("target_names")
+        if track_targets is not None and target_names is not None:
+            msg = "Specify either track_targets or target_names, not both"
             logger.error(msg)
             raise ValueError(msg)
 
-        # Get sparsity settings
         sparsity_mode = config.get("sparsity_mode", "ignore")
         default_value = config.get("default_value", 0.0)
         fuzzy_match = config.get("fuzzy_match", True)
+        targets_derived_from_model = target_names is not None
 
-        # Create target vector
+        if targets_derived_from_model:
+            if not isinstance(target_names, (list, tuple)) or not target_names:
+                msg = "target_names must be a non-empty list of track names"
+                logger.error(msg)
+                raise ValueError(msg)
+            if sparsity_mode != "ignore":
+                msg = "target_names requires sparsity_mode='ignore'; configure off-target behavior separately"
+                logger.error(msg)
+                raise ValueError(msg)
+            track_targets = {str(name): 0.0 for name in target_names}
+        elif not track_targets:
+            msg = "Specify track_targets or target_names in target_config"
+            logger.error(msg)
+            raise ValueError(msg)
+
         assert isinstance(all_track_names, list)
         y_bar, metadata = create_target_vector(
             track_spec=track_targets,
@@ -711,16 +775,17 @@ class LedidiGenerator:
             default_value=default_value,
             fuzzy_match=fuzzy_match,
         )
-
-        # Move to device and add batch dimension
-        y_bar = y_bar.to(device).unsqueeze(0)  # (1, n_tracks)
-
-        # Get target tracks for oracle
+        y_bar = y_bar.to(device).unsqueeze(0)  # (1, C)
         target_tracks = metadata["selected_tracks"]
+        metadata["targets_derived_from_model"] = targets_derived_from_model
+        metadata["n_objective_tracks"] = y_bar.shape[1]
 
-        logger.info(f"Configured targets for {metadata['n_specified_tracks']} tracks:")
-        for name, value in track_targets.items():
-            logger.info(f"  {name}: {value}")
+        if targets_derived_from_model:
+            logger.info(f"Configured {metadata['n_specified_tracks']} model-derived targets")
+        else:
+            logger.info(f"Configured targets for {metadata['n_specified_tracks']} tracks:")
+            for name, value in track_targets.items():
+                logger.info(f"  {name}: {value}")
 
         if sparsity_mode != "ignore":
             logger.info(f"Sparsity mode: {sparsity_mode} (default value: {default_value})")
@@ -775,6 +840,47 @@ class LedidiGenerator:
         logger.info(f"Using legacy index-based configuration with {len(signals)} tracks")
 
         return target_tracks, y_bar, metadata
+
+    @staticmethod
+    def _prepare_objective_targets(
+        output_loss: torch.nn.Module | None,
+        baseline: torch.Tensor,
+        configured_targets: torch.Tensor,
+        metadata: list[dict],
+    ) -> torch.Tensor:
+        """Prepare model-derived goals for a generation-specific objective."""
+        has_derived_targets = any(item.get("targets_derived_from_model", False) for item in metadata)
+        if not isinstance(output_loss, TargetObjective):
+            if has_derived_targets:
+                msg = "target_names requires TargetObjective as ledidi_params.output_loss"
+                logger.error(msg)
+                raise ValueError(msg)
+            return configured_targets
+
+        if output_loss.goal_mode != "fixed" and any(item.get("sparsity_mode") != "ignore" for item in metadata):
+            msg = "Model-derived objective modes require sparsity_mode='ignore'"
+            logger.error(msg)
+            raise ValueError(msg)
+        if has_derived_targets and output_loss.goal_mode == "fixed":
+            msg = "target_names cannot be used with TargetObjective goal_mode='fixed'"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        fixed_targets = configured_targets if output_loss.goal_mode == "fixed" else None
+        prepared_targets = output_loss.prepare_targets(baseline, fixed_targets)
+
+        offset = 0
+        for item in metadata:
+            n_tracks = item.get("n_objective_tracks", len(item.get("selected_tracks", [])))
+            values = prepared_targets[0, offset : offset + n_tracks].detach().cpu().tolist()
+            item["signal_values"] = values
+            item["goal_mode"] = output_loss.goal_mode
+            names = item.get("track_names_resolved")
+            if names and len(names) == len(values):
+                item["track_spec"] = dict(zip(names, values, strict=True))
+            offset += n_tracks
+
+        return prepared_targets
 
     def generate(self, target_indices: int | list | None = None) -> dict[str, Any]:
         """Run the full Ledidi sequence-design workflow.
@@ -843,7 +949,7 @@ class LedidiGenerator:
         all_metadata: list[dict] = []
 
         for model_i, config_i in zip(models, configs, strict=True):
-            if "track_targets" in config_i:
+            if "track_targets" in config_i or "target_names" in config_i:
                 tracks_i, y_bar_i, meta_i = self._prepare_target_from_names(device, model=model_i, config=config_i)
             else:
                 tracks_i, y_bar_i, meta_i = self._prepare_target_from_indices(device, config=config_i)
@@ -895,6 +1001,8 @@ class LedidiGenerator:
             logger.error(msg)
             raise ValueError(msg)
 
+        output_loss = self.ledidi_params.get("output_loss")
+        y_bar = self._prepare_objective_targets(output_loss, y_orig, y_bar, target_metadata)
         logger.info(f"Target predictions: {y_bar.squeeze().cpu().numpy()}")
 
         # Ensure return_history is enabled for logging and instantiate loss functions
@@ -912,6 +1020,7 @@ class LedidiGenerator:
                         "ledidi_realtime/output_loss": output_loss,
                         "ledidi_realtime/total_loss": total_loss,
                         "ledidi_realtime/mean_edits": mean_edits,
+                        "ledidi_realtime/edit_fraction": mean_edits / design_length,
                         "ledidi_realtime/patience_used": n_iter_wo_improvement,
                     },
                     step=iteration,

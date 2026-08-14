@@ -64,6 +64,7 @@ class TestGenerateRealExecution:
         # Create configuration
         cfg = OmegaConf.create(
             {
+                "seed": 42,
                 "model": {
                     "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
                 },
@@ -86,10 +87,12 @@ class TestGenerateRealExecution:
         )
 
         # Execute main
-        main.__wrapped__(cfg)
+        with patch("regrex.generate.L.seed_everything") as mock_seed_everything:
+            main.__wrapped__(cfg)
 
-        # Verify ledidi was called (code executed)
+        # Verify Ledidi and configured seeding were used.
         assert mock_ledidi_with_callback.called
+        mock_seed_everything.assert_called_once_with(42, workers=True)
 
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_generate_with_wandb(self, mock_ledidi_with_callback):
