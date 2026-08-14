@@ -196,6 +196,31 @@ uv run python -m regrex.generate --multirun \
     'generator.ledidi_params.edit_budget_fraction=0.01,0.025,0.05'
 ```
 
+### Optimization trajectories
+
+Set `trajectory_interval` to retain analysis-ready optimizer states without
+requiring W&B:
+
+```yaml
+ledidi_params:
+  trajectory_interval: 10
+```
+
+`optimization_history.tsv` stores iteration-level edit, target, total, and
+composite-component losses. `optimization_trajectory.npz` stores the best sampled
+discrete sequence at each captured step, the learned `(4, L)` weight matrix, and
+the deterministic `(4, L)` nucleotide probability matrix implied by those
+weights. It also stores the chosen sample's losses and edit count. These arrays
+are sufficient for sequence heatmaps and retrospective model-embedding
+trajectories.
+
+Ledidi draws fresh Gumbel noise for every sequence sample. Individual random
+noise draws are intentionally not stored; the saved probability and weight
+matrices describe the learned sampling distribution and are more comparable
+across steps. Smaller intervals provide finer trajectories but increase output
+size. These files stay in the local generated-output directory and are not
+automatically uploaded to W&B.
+
 ## Key parameters
 
 ### Ledidi optimization
@@ -211,6 +236,7 @@ uv run python -m regrex.generate --multirun \
 | `generator.ledidi_params.edit_penalty_mode` | Count, fraction, or fractional-budget penalty | `count` |
 | `generator.ledidi_params.edit_budget_fraction` | Maximum changed fraction in budget mode | `null` |
 | `generator.ledidi_params.l` | Edit-penalty weight | `0` |
+| `generator.ledidi_params.trajectory_interval` | Save analysis-ready optimizer state every N steps | `null` |
 
 ### Target configuration
 
@@ -274,7 +300,8 @@ uv run python regrex/generate.py \
 Results are saved to `hydraruns/<name>/generated_sequences/`:
 
 - Designed sequences (FASTA format)
-- Optimization history (loss curves, sequence stats)
+- Optimization history (`optimization_history.tsv`)
+- Optional sequence, nucleotide-probability, and learned-weight trajectory (`optimization_trajectory.npz`)
 - Ranked candidate scores and per-target attainment (`candidate_scores.tsv`)
 - W&B logs (if logger is configured)
 
