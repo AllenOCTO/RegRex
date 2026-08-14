@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from regrex.generating.objectives import TargetObjective
+from regrex.generating.objectives import CompositeTargetObjective, TargetObjective
 
 
 class TestTargetPreparation:
@@ -156,3 +156,94 @@ def test_generate_config_composes_generation_objective_preset() -> None:
     assert objective._target_ == "regrex.generating.objectives.TargetObjective"
     assert objective.goal_mode == "maximize"
     assert objective.aggregation == "cvar"
+
+
+class TestCompositeTargetObjective:
+    def test_components_are_scale_normalized_and_weighted(self) -> None:
+        objective = CompositeTargetObjective(
+            all_targets_on_weight=2.0,
+            target_strength_weight=3.0,
+            off_targets_off_weight=4.0,
+            on_relative_change=1.0,
+            off_target_max_fraction=0.0,
+            all_targets_on_aggregation="mean",
+        )
+        targets = objective.prepare_targets(
+            torch.tensor([[1.0, 10.0, 3.0]]),
+            on_target_indices=[0, 1],
+        )
+        predictions = torch.tensor([[1.5, 15.0, 0.0]], requires_grad=True)
+
+        components = objective.component_per_sequence_losses(predictions, targets)
+        loss = objective(predictions, targets)
+
+        torch.testing.assert_close(components["all_targets_on"], torch.tensor([0.5]))
+        torch.testing.assert_close(components["off_targets_off"], torch.tensor([0.0]))
+        expected_strength = -(torch.log1p(torch.tensor([1.5, 15.0])) - torch.log1p(torch.tensor([1.0, 10.0]))).mean()
+        torch.testing.assert_close(components["target_strength"], expected_strength.unsqueeze(0))
+        torch.testing.assert_close(loss, (2 * components["all_targets_on"] + 3 * components["target_strength"]).mean())
+
+        loss.backward()
+        assert predictions.grad is not None
+
+    def test_all_targets_on_component_uses_weakest_target(self) -> None:
+        objective = CompositeTargetObjective(
+            target_strength_weight=0.0,
+            off_targets_off_weight=0.0,
+            all_targets_on_aggregation="max",
+        )
+        targets = objective.prepare_targets(torch.tensor([[1.0, 10.0]]), on_target_indices=[0, 1])
+
+        components = objective.component_per_sequence_losses(torch.tensor([[2.0, 15.0]]), targets)
+
+        torch.testing.assert_close(components["all_targets_on"], torch.tensor([0.5]))
+
+    def test_off_target_component_rewards_suppression_below_allowed_fraction(self) -> None:
+        objective = CompositeTargetObjective(
+            all_targets_on_weight=0.0,
+            target_strength_weight=0.0,
+            off_targets_off_weight=1.0,
+            off_target_max_fraction=0.25,
+        )
+        baseline = torch.tensor([[2.0, 8.0]])
+        targets = objective.prepare_targets(baseline, on_target_indices=[0])
+        allowed_signal = torch.expm1(0.25 * torch.log1p(baseline[:, 1:]))
+        predictions = torch.cat([baseline[:, :1], allowed_signal], dim=1)
+
+        components = objective.component_per_sequence_losses(predictions, targets)
+
+        torch.testing.assert_close(components["off_targets_off"], torch.zeros(1), atol=1e-6, rtol=0)
+
+    def test_per_target_attainment_preserves_oracle_order(self) -> None:
+        objective = CompositeTargetObjective(off_target_max_fraction=0.0)
+        targets = objective.prepare_targets(torch.tensor([[1.0, 3.0, 2.0]]), on_target_indices=[0, 2])
+
+        attainment = objective.per_target_attainment(torch.tensor([[2.0, 0.0, 3.0]]), targets)
+
+        torch.testing.assert_close(attainment, torch.tensor([[1.0, 1.0, 0.5]]))
+
+    def test_positive_off_target_weight_requires_off_target_outputs(self) -> None:
+        objective = CompositeTargetObjective()
+
+        with pytest.raises(ValueError, match="no off-target outputs"):
+            objective.prepare_targets(torch.tensor([[1.0, 2.0]]), on_target_indices=[0, 1])
+
+
+def test_generate_config_composes_composite_objective_preset() -> None:
+    from pathlib import Path
+
+    from hydra import compose, initialize_config_dir
+
+    config_dir = str(Path(__file__).parents[2] / "conf")
+    with initialize_config_dir(config_dir=config_dir, version_base=None):
+        cfg = compose(
+            config_name="config_generate",
+            overrides=[
+                "generation_objective@generator.ledidi_params.output_loss=composite_specificity",
+            ],
+        )
+
+    objective = cfg.generator.ledidi_params.output_loss
+    assert objective._target_ == "regrex.generating.objectives.CompositeTargetObjective"
+    assert objective.all_targets_on_weight == 1.0
+    assert objective.off_targets_off_weight == 1.0

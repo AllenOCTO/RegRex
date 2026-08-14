@@ -24,7 +24,7 @@ from regrex.generating.generator import (
     compute_sequence_stats,
     ledidi_with_callback,
 )
-from regrex.generating.objectives import TargetObjective
+from regrex.generating.objectives import CompositeTargetObjective, TargetObjective
 from regrex.models.base import BaseModel
 from regrex.utils.sequence_encoding import one_hot_to_seq_torch
 
@@ -2644,6 +2644,53 @@ class TestModelDerivedTargets:
         torch.testing.assert_close(targets, torch.zeros(1, 2))
         assert metadata["targets_derived_from_model"] is True
 
+    def test_target_names_zero_exposes_off_target_outputs(self) -> None:
+        model = MockEnformer(output_shape=(1, 5))
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=RandomSequenceProvider(length=256),
+            target_configs={
+                "target_names": ["track_1", "track_3"],
+                "sparsity_mode": "zero",
+                "fuzzy_match": False,
+            },
+        )
+
+        tracks, targets, metadata = generator._prepare_target_from_names(
+            torch.device("cpu"),
+            model,
+            generator.target_configs[0],
+        )
+
+        assert tracks == [0, 1, 2, 3, 4]
+        assert targets.shape == (1, 5)
+        assert metadata["track_indices"] == [1, 3]
+        assert metadata["targets_derived_from_model"] is True
+
+    def test_composite_objective_uses_selected_tracks_as_on_targets(self) -> None:
+        objective = CompositeTargetObjective()
+        metadata = [
+            {
+                "targets_derived_from_model": True,
+                "sparsity_mode": "zero",
+                "track_indices": [1, 3],
+                "n_objective_tracks": 5,
+            }
+        ]
+        baseline = torch.arange(1, 6, dtype=torch.float32).unsqueeze(0)
+
+        targets = LedidiGenerator._prepare_objective_targets(
+            objective,
+            baseline,
+            torch.zeros_like(baseline),
+            metadata,
+        )
+
+        torch.testing.assert_close(targets, baseline)
+        torch.testing.assert_close(objective.on_target_indices.cpu(), torch.tensor([1, 3]))
+        torch.testing.assert_close(objective.off_target_indices.cpu(), torch.tensor([0, 2, 4]))
+        assert metadata[0]["goal_mode"] == "composite"
+
     def test_target_names_require_generation_objective(self) -> None:
         metadata = [{"targets_derived_from_model": True, "sparsity_mode": "ignore"}]
 
@@ -2690,6 +2737,36 @@ class TestModelDerivedTargets:
         }
         assert results["save_paths"]["scores"] == str(tmp_path / "candidate_scores.tsv")
         assert (tmp_path / "candidate_scores.tsv").is_file()
+
+
+class TestCompositeCandidateRanking:
+    def test_component_losses_are_in_candidate_scores(self) -> None:
+        model = MockEnformer(output_shape=(1, 3))
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=RandomSequenceProvider(length=4),
+            target_configs={"tracks": [0, 1, 2], "signals": [1.0, 1.0, 1.0]},
+            ledidi_params={"l": 0.0},
+        )
+        objective = CompositeTargetObjective()
+        targets = objective.prepare_targets(torch.tensor([[1.0, 1.0, 1.0]]), on_target_indices=[0, 1])
+        original = torch.zeros(1, 4, 4)
+        original[:, 0, :] = 1.0
+        candidates = original.expand(2, -1, -1).clone()
+        predictions = torch.tensor([[2.0, 1.5, 0.2], [1.5, 1.5, 0.8]])
+
+        _, _, scores = generator._rank_candidates(
+            original,
+            candidates,
+            predictions,
+            targets,
+            objective,
+        )
+
+        assert scores is not None
+        assert "component__all_targets_on" in scores
+        assert "component__target_strength" in scores
+        assert "component__off_targets_off" in scores
 
 
 class TestCandidateRanking:

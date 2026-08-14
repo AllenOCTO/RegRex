@@ -1,6 +1,7 @@
 """Scale-aware prediction objectives for sequence generation."""
 
 import math
+from collections.abc import Sequence
 from typing import NoReturn
 
 import torch
@@ -245,4 +246,260 @@ class TargetObjective(torch.nn.Module):
 
     def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         """Return mean loss across sequences as a differentiable scalar."""
+        return self.per_sequence_loss(predictions, targets).mean()
+
+
+class CompositeTargetObjective(torch.nn.Module):
+    """Combine scale-aware target activation, strength, and specificity losses.
+
+    The three components are normalized so their weights describe their desired
+    trade-off rather than the raw scale of model predictions. On-target indices
+    are supplied by :meth:`prepare_targets`; all remaining oracle outputs are
+    treated as off-targets.
+
+    Args:
+        all_targets_on_weight: Weight for the worst on-target goal shortfall.
+        target_strength_weight: Weight for mean on-target log-signal gain.
+        off_targets_off_weight: Weight for off-target signal above the allowed
+            fraction of its original-sequence prediction.
+        on_relative_change: Required on-target increase relative to baseline.
+        off_target_max_fraction: Allowed off-target log-signal fraction relative
+            to baseline, in the interval ``[0, 1)``.
+        all_targets_on_aggregation: Reduction for on-target shortfalls.
+        off_targets_off_aggregation: Reduction for off-target excesses.
+        temperature: Temperature used by smooth-max aggregation.
+        tail_fraction: Fraction of worst tracks included by CVaR aggregation.
+        baseline_floor: Minimum normalization scale.
+        eps: Numerical stability constant.
+    """
+
+    _AGGREGATIONS = TargetObjective._AGGREGATIONS
+
+    def __init__(
+        self,
+        all_targets_on_weight: float = 1.0,
+        target_strength_weight: float = 1.0,
+        off_targets_off_weight: float = 1.0,
+        on_relative_change: float = 1.0,
+        off_target_max_fraction: float = 0.1,
+        all_targets_on_aggregation: str = "smoothmax",
+        off_targets_off_aggregation: str = "mean",
+        temperature: float = 0.1,
+        tail_fraction: float = 0.25,
+        baseline_floor: float = 1e-4,
+        eps: float = 1e-6,
+    ) -> None:
+        super().__init__()
+        weights = {
+            "all_targets_on_weight": all_targets_on_weight,
+            "target_strength_weight": target_strength_weight,
+            "off_targets_off_weight": off_targets_off_weight,
+        }
+        if any(value < 0 for value in weights.values()):
+            TargetObjective._raise_value_error("composite objective weights must be non-negative")
+        if not any(value > 0 for value in weights.values()):
+            TargetObjective._raise_value_error("at least one composite objective weight must be positive")
+        if on_relative_change <= 0:
+            TargetObjective._raise_value_error("on_relative_change must be positive")
+        if not 0 <= off_target_max_fraction < 1:
+            TargetObjective._raise_value_error("off_target_max_fraction must be in [0, 1)")
+        TargetObjective._validate_choice(
+            "all_targets_on_aggregation",
+            all_targets_on_aggregation,
+            self._AGGREGATIONS,
+        )
+        TargetObjective._validate_choice(
+            "off_targets_off_aggregation",
+            off_targets_off_aggregation,
+            self._AGGREGATIONS,
+        )
+        if temperature <= 0:
+            TargetObjective._raise_value_error("temperature must be positive")
+        if not 0 < tail_fraction <= 1:
+            TargetObjective._raise_value_error("tail_fraction must be in (0, 1]")
+        if baseline_floor <= 0:
+            TargetObjective._raise_value_error("baseline_floor must be positive")
+        if eps <= 0:
+            TargetObjective._raise_value_error("eps must be positive")
+
+        self.all_targets_on_weight = all_targets_on_weight
+        self.target_strength_weight = target_strength_weight
+        self.off_targets_off_weight = off_targets_off_weight
+        self.on_relative_change = on_relative_change
+        self.off_target_max_fraction = off_target_max_fraction
+        self.all_targets_on_aggregation = all_targets_on_aggregation
+        self.off_targets_off_aggregation = off_targets_off_aggregation
+        self.temperature = temperature
+        self.tail_fraction = tail_fraction
+        self.baseline_floor = baseline_floor
+        self.eps = eps
+        self.register_buffer("_baseline", torch.empty(0), persistent=False)
+        self.register_buffer("_on_target_indices", torch.empty(0, dtype=torch.long), persistent=False)
+        self.register_buffer("_off_target_indices", torch.empty(0, dtype=torch.long), persistent=False)
+
+    @property
+    def baseline(self) -> torch.Tensor:
+        """Return detached baseline predictions shaped ``(1, C)``."""
+        if self._baseline.numel() == 0:
+            TargetObjective._raise_value_error("prepare_targets() must be called before evaluating the objective")
+        return self._baseline
+
+    @property
+    def on_target_indices(self) -> torch.Tensor:
+        """Return selected on-target indices shaped ``(num_on_targets,)``."""
+        if self._on_target_indices.numel() == 0:
+            TargetObjective._raise_value_error("prepare_targets() must be called before evaluating the objective")
+        return self._on_target_indices
+
+    @property
+    def off_target_indices(self) -> torch.Tensor:
+        """Return off-target indices shaped ``(num_off_targets,)``."""
+        return self._off_target_indices
+
+    def prepare_targets(
+        self,
+        baseline: torch.Tensor,
+        configured_targets: torch.Tensor | None = None,
+        on_target_indices: Sequence[int] | None = None,
+    ) -> torch.Tensor:
+        """Store baseline predictions and the on/off target partition.
+
+        Args:
+            baseline: Original-sequence predictions shaped ``(1, C)``.
+            configured_targets: Ignored placeholder for compatibility with the
+                generator objective interface.
+            on_target_indices: Indices of outputs that should be activated.
+                All other outputs are treated as off-targets.
+
+        Returns:
+            Baseline tensor shaped ``(1, C)`` used as target metadata.
+        """
+        del configured_targets
+        if baseline.ndim != 2 or baseline.shape[0] != 1:
+            TargetObjective._raise_value_error(f"baseline must have shape (1, C), got {tuple(baseline.shape)}")
+        if not on_target_indices:
+            TargetObjective._raise_value_error("on_target_indices must contain at least one target")
+
+        indices = [int(index) for index in on_target_indices]
+        if len(set(indices)) != len(indices):
+            TargetObjective._raise_value_error("on_target_indices must be unique")
+        if min(indices) < 0 or max(indices) >= baseline.shape[1]:
+            TargetObjective._raise_value_error(
+                f"on_target_indices must be within [0, {baseline.shape[1] - 1}], got {indices}"
+            )
+
+        device = baseline.device
+        on_indices = torch.tensor(indices, dtype=torch.long, device=device)
+        on_mask = torch.zeros(baseline.shape[1], dtype=torch.bool, device=device)
+        on_mask[on_indices] = True
+        off_indices = torch.arange(baseline.shape[1], device=device)[~on_mask]
+        if self.off_targets_off_weight > 0 and off_indices.numel() == 0:
+            TargetObjective._raise_value_error(
+                "off_targets_off_weight is positive but the oracle exposes no off-target outputs"
+            )
+
+        self._baseline = baseline.detach().clone()
+        self._on_target_indices = on_indices
+        self._off_target_indices = off_indices
+        return self._baseline.clone()
+
+    def _aggregate(self, losses: torch.Tensor, aggregation: str) -> torch.Tensor:
+        if losses.shape[-1] == 0:
+            return torch.zeros(losses.shape[0], dtype=losses.dtype, device=losses.device)
+        if aggregation == "mean":
+            return losses.mean(dim=-1)
+        if aggregation == "max":
+            return losses.max(dim=-1).values
+        if aggregation == "smoothmax":
+            num_targets = losses.shape[-1]
+            return self.temperature * (torch.logsumexp(losses / self.temperature, dim=-1) - math.log(num_targets))
+        num_targets = losses.shape[-1]
+        num_worst = max(1, math.ceil(self.tail_fraction * num_targets))
+        return losses.topk(num_worst, dim=-1).values.mean(dim=-1)
+
+    def _attainment(self, predictions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        if predictions.ndim != 2 or predictions.shape[1] != self.baseline.shape[1]:
+            TargetObjective._raise_value_error(
+                f"predictions must have shape (B, {self.baseline.shape[1]}), got {tuple(predictions.shape)}"
+            )
+        baseline = self.baseline.expand(predictions.shape[0], -1)
+        on_predictions = predictions.index_select(1, self.on_target_indices)
+        on_baseline = baseline.index_select(1, self.on_target_indices)
+        on_scale = on_baseline.abs().clamp_min(self.baseline_floor)
+        on_attainment = (on_predictions - on_baseline) / (self.on_relative_change * on_scale)
+
+        if self.off_target_indices.numel() == 0:
+            return on_attainment, predictions.new_empty((predictions.shape[0], 0))
+
+        off_predictions = predictions.index_select(1, self.off_target_indices).clamp_min(0)
+        off_baseline = baseline.index_select(1, self.off_target_indices).clamp_min(0)
+        transformed_predictions = torch.log1p(off_predictions)
+        transformed_baseline = torch.log1p(off_baseline)
+        remaining_fraction = transformed_predictions / transformed_baseline.clamp_min(self.baseline_floor)
+        off_attainment = (1 - remaining_fraction) / (1 - self.off_target_max_fraction)
+        return on_attainment, off_attainment
+
+    def component_per_sequence_losses(
+        self,
+        predictions: torch.Tensor,
+        targets: torch.Tensor,
+    ) -> dict[str, torch.Tensor]:
+        """Return unweighted component losses for each sequence.
+
+        Args:
+            predictions: Oracle predictions shaped ``(B, C)``.
+            targets: Prepared metadata targets shaped ``(1|B, C)``.
+
+        Returns:
+            Mapping from component name to losses shaped ``(B,)``.
+        """
+        del targets
+        on_attainment, off_attainment = self._attainment(predictions)
+        all_targets_on = self._aggregate(
+            torch.relu(1 - on_attainment),
+            self.all_targets_on_aggregation,
+        )
+
+        baseline = self.baseline.expand(predictions.shape[0], -1)
+        on_predictions = predictions.index_select(1, self.on_target_indices)
+        on_baseline = baseline.index_select(1, self.on_target_indices)
+        lower = -1 + self.eps
+        target_strength = -(
+            torch.log1p(on_predictions.clamp_min(lower)) - torch.log1p(on_baseline.clamp_min(lower))
+        ).mean(dim=-1)
+        off_targets_off = self._aggregate(
+            torch.relu(1 - off_attainment),
+            self.off_targets_off_aggregation,
+        )
+        return {
+            "all_targets_on": all_targets_on,
+            "target_strength": target_strength,
+            "off_targets_off": off_targets_off,
+        }
+
+    def per_target_attainment(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """Return dimensionless on/off attainment in oracle-output order."""
+        del targets
+        on_attainment, off_attainment = self._attainment(predictions)
+        attainment = torch.empty_like(predictions)
+        attainment[:, self.on_target_indices] = on_attainment
+        if self.off_target_indices.numel() > 0:
+            attainment[:, self.off_target_indices] = off_attainment
+        return attainment
+
+    def per_target_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """Return threshold losses in oracle-output order, shaped ``(B, C)``."""
+        return torch.relu(1 - self.per_target_attainment(predictions, targets))
+
+    def per_sequence_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """Return the weighted composite loss for each sequence, shaped ``(B,)``."""
+        components = self.component_per_sequence_losses(predictions, targets)
+        return (
+            self.all_targets_on_weight * components["all_targets_on"]
+            + self.target_strength_weight * components["target_strength"]
+            + self.off_targets_off_weight * components["off_targets_off"]
+        )
+
+    def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """Return mean composite loss across sequences as a differentiable scalar."""
         return self.per_sequence_loss(predictions, targets).mean()

@@ -98,8 +98,8 @@ Target values are the desired model predictions for each track. Tracks not liste
 ## Model-derived and multi-target objectives
 
 Use `target_names` when the model should define the starting scale instead of
-supplying raw target values. This mode requires a generation-specific objective
-and `sparsity_mode: ignore`:
+supplying raw target values. This mode requires a generation-specific objective.
+Use `sparsity_mode: ignore` when only selected tracks participate:
 
 ```yaml
 target_configs:
@@ -133,6 +133,43 @@ uv run python -m regrex.generate \
 `maximize` objectives require no target values. `relative` objectives derive each
 goal from the original sequence prediction using `relative_change`; for example,
 `1.0` requests an increase equal to that target's baseline scale.
+
+### Weighted target specificity
+
+The `composite_specificity` preset exposes three independently weighted,
+dimensionless components:
+
+- `all_targets_on_weight`: penalizes the weakest selected target until every
+  selected target reaches its baseline-relative activation goal.
+- `target_strength_weight`: continues maximizing mean selected-target log-signal.
+- `off_targets_off_weight`: penalizes unselected tracks above an allowed fraction
+  of their original log-signal.
+
+Use `sparsity_mode: zero` so the oracle exposes all model outputs. The configured
+`target_names` identify the on-target group; the remaining outputs form the
+off-target group. The zero placeholder values are not used as raw targets.
+
+```yaml
+target_configs:
+  target_names:
+    - target_A
+    - target_B
+  sparsity_mode: zero
+
+ledidi_params:
+  output_loss:
+    _target_: regrex.generating.objectives.CompositeTargetObjective
+    all_targets_on_weight: 2.0
+    target_strength_weight: 1.0
+    off_targets_off_weight: 0.5
+    on_relative_change: 1.0
+    off_target_max_fraction: 0.1
+```
+
+The weights are directly sweepable through Hydra. At the original sequence, the
+two threshold components are approximately one when their goals are unmet, while
+the strength gain is zero. `candidate_scores.tsv` includes each unweighted
+component so a run can be rescored and its trade-offs inspected.
 
 ### Fractional edit budgets
 
