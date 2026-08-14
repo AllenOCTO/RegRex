@@ -45,6 +45,7 @@ class LedidiWithCallback(Ledidi):
         min_improvement: float = 1e-4,
         edit_penalty_mode: str = "count",
         edit_budget_fraction: float | None = None,
+        trajectory_interval: int | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize Ledidi with logging and configurable edit penalties.
@@ -57,6 +58,8 @@ class LedidiWithCallback(Ledidi):
                 count, edit fraction, or excess above a fractional budget.
             edit_budget_fraction: Maximum fraction of changed positions for
                 budget-fraction mode.
+            trajectory_interval: Save the best sampled sequence and nucleotide
+                probability matrix every N iterations. ``None`` disables capture.
         """
         if min_improvement < 0:
             msg = "min_improvement must be non-negative"
@@ -74,6 +77,10 @@ class LedidiWithCallback(Ledidi):
             msg = f"edit_budget_fraction must be in [0, 1], got {edit_budget_fraction}"
             logger.error(msg)
             raise ValueError(msg)
+        if trajectory_interval is not None and (not isinstance(trajectory_interval, int) or trajectory_interval <= 0):
+            msg = f"trajectory_interval must be a positive integer or null, got {trajectory_interval!r}"
+            logger.error(msg)
+            raise ValueError(msg)
 
         self.weights: torch.Tensor | None = None
         super().__init__(*args, **kwargs)
@@ -81,6 +88,7 @@ class LedidiWithCallback(Ledidi):
         self.min_improvement = min_improvement
         self.edit_penalty_mode = edit_penalty_mode
         self.edit_budget_fraction = edit_budget_fraction
+        self.trajectory_interval = trajectory_interval
 
     def _edit_penalty(self, expected_edits: torch.Tensor, design_length: int) -> torch.Tensor:
         edit_fraction = expected_edits / design_length
@@ -113,6 +121,8 @@ class LedidiWithCallback(Ledidi):
             "input_loss": [],
             "output_loss": [],
             "total_loss": [],
+            "component_losses": {},
+            "trajectory": [],
             "batch_size": self.batch_size,
         }
 
@@ -166,6 +176,51 @@ class LedidiWithCallback(Ledidi):
 
             total_loss = output_loss + self.l * input_loss
 
+            component_values: dict[str, float] = {}
+            component_tensors: dict[str, torch.Tensor] = {}
+            component_fn = getattr(self.output_loss, "component_per_sequence_losses", None)
+            if callable(component_fn):
+                component_tensors = component_fn(y_hat, y_bar)
+                component_values = {name: values.mean().item() for name, values in component_tensors.items()}
+
+            trajectory_entry = None
+            should_capture = (
+                self.return_history
+                and self.trajectory_interval is not None
+                and (i == 1 or i % self.trajectory_interval == 0)
+            )
+            if should_capture:
+                per_sequence_fn = getattr(self.output_loss, "per_sequence_loss", None)
+                if callable(per_sequence_fn):
+                    per_sequence_output = per_sequence_fn(y_hat, y_bar)
+                else:
+                    per_sequence_output = torch.stack(
+                        [
+                            self.output_loss(y_hat[j : j + 1], y_bar[j : j + 1]).reshape(())
+                            for j in range(y_hat.shape[0])
+                        ]
+                    )
+                discrete_edits = (X_hat.argmax(dim=1) != X_.argmax(dim=1)).sum(dim=1)
+                discrete_penalty = self._edit_penalty(discrete_edits.to(per_sequence_output.dtype), X_hat.shape[-1])
+                per_sequence_total = per_sequence_output + self.l * discrete_penalty
+                best_index = int(per_sequence_total.argmin().item())
+                logits = torch.log(X + self.eps) + self.weights
+                probabilities = torch.softmax(logits / self.tau, dim=1)
+                trajectory_entry = {
+                    "iteration": i,
+                    "sequence_indices": X_hat[best_index].argmax(dim=0).detach().cpu(),
+                    "nucleotide_probabilities": probabilities[0].detach().cpu(),
+                    "weights": self.weights[0].detach().cpu().clone(),
+                    "output_loss": float(per_sequence_output[best_index].item()),
+                    "edit_count": int(discrete_edits[best_index].item()),
+                    "total_loss": float(per_sequence_total[best_index].item()),
+                    "component_losses": {
+                        name: float(values[best_index].item()) for name, values in component_tensors.items()
+                    }
+                    if callable(component_fn)
+                    else {},
+                }
+
             optimizer.zero_grad()
             total_loss.backward()
             optimizer.step()
@@ -194,6 +249,10 @@ class LedidiWithCallback(Ledidi):
                 history["input_loss"].append(input_loss_val)
                 history["output_loss"].append(output_loss_val)
                 history["total_loss"].append(total_loss_val)
+                for name, value in component_values.items():
+                    history["component_losses"].setdefault(name, []).append(value)
+                if trajectory_entry is not None:
+                    history["trajectory"].append(trajectory_entry)
 
             if self._is_improvement(total_loss_val, best_total_loss):
                 best_input_loss = input_loss_val
@@ -1400,6 +1459,88 @@ class LedidiGenerator:
         logger.info(f"Saved ranked candidate scores to {score_path}")
         return score_path
 
+    @staticmethod
+    def _history_runs(history: object) -> list[dict[str, Any]]:
+        """Normalize single- and multi-repeat histories to a list."""
+        if isinstance(history, dict):
+            return [history]
+        if isinstance(history, list) and all(isinstance(item, dict) for item in history):
+            return history
+        return []
+
+    def _save_optimization_histories(self, history: object) -> list[Path]:
+        """Save scalar optimization and component-loss histories as TSV files."""
+        runs = self._history_runs(history)
+        paths: list[Path] = []
+        for repeat_index, run in enumerate(runs):
+            input_losses = run.get("input_loss", [])
+            if not input_losses:
+                continue
+            component_losses = run.get("component_losses", {})
+            component_names = sorted(component_losses) if isinstance(component_losses, dict) else []
+            columns = [
+                "iteration",
+                "mean_edits",
+                "edit_fraction",
+                "input_loss",
+                "output_loss",
+                "total_loss",
+                *[f"component__{name}" for name in component_names],
+            ]
+            suffix = "" if len(runs) == 1 else f"_repeat{repeat_index + 1}"
+            output_path = self.output_path / f"optimization_history{suffix}.tsv"
+            with open(output_path, "w", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=columns, delimiter="\t")
+                writer.writeheader()
+                for iteration in range(len(input_losses)):
+                    row: dict[str, int | float] = {"iteration": iteration + 1}
+                    for name in ("mean_edits", "edit_fraction", "input_loss", "output_loss", "total_loss"):
+                        values = run.get(name, [])
+                        if iteration < len(values):
+                            row[name] = values[iteration]
+                    for name in component_names:
+                        values = component_losses.get(name, [])
+                        if iteration < len(values):
+                            row[f"component__{name}"] = values[iteration]
+                    writer.writerow(row)
+            paths.append(output_path)
+            logger.info(f"Saved optimization history to {output_path}")
+        return paths
+
+    def _save_optimization_trajectories(self, history: object) -> list[Path]:
+        """Save analysis-ready discrete sequences and probability matrices."""
+        runs = self._history_runs(history)
+        paths: list[Path] = []
+        for repeat_index, run in enumerate(runs):
+            trajectory = run.get("trajectory", [])
+            if not trajectory:
+                continue
+            component_names = sorted({name for entry in trajectory for name in entry.get("component_losses", {})})
+            arrays: dict[str, np.ndarray] = {
+                "iterations": np.asarray([entry["iteration"] for entry in trajectory], dtype=np.int64),
+                "sequence_indices": np.stack([entry["sequence_indices"].numpy() for entry in trajectory]).astype(
+                    np.int8
+                ),
+                "nucleotide_probabilities": np.stack(
+                    [entry["nucleotide_probabilities"].numpy() for entry in trajectory]
+                ).astype(np.float32),
+                "weights": np.stack([entry["weights"].numpy() for entry in trajectory]).astype(np.float32),
+                "output_loss": np.asarray([entry["output_loss"] for entry in trajectory], dtype=np.float32),
+                "edit_count": np.asarray([entry["edit_count"] for entry in trajectory], dtype=np.int64),
+                "total_loss": np.asarray([entry["total_loss"] for entry in trajectory], dtype=np.float32),
+            }
+            for name in component_names:
+                arrays[f"component__{name}"] = np.asarray(
+                    [entry.get("component_losses", {}).get(name, np.nan) for entry in trajectory],
+                    dtype=np.float32,
+                )
+            suffix = "" if len(runs) == 1 else f"_repeat{repeat_index + 1}"
+            output_path = self.output_path / f"optimization_trajectory{suffix}.npz"
+            np.savez_compressed(output_path, **arrays)
+            paths.append(output_path)
+            logger.info(f"Saved optimization trajectory to {output_path}")
+        return paths
+
     def _save_sequences(
         self,
         results: dict[str, Any],
@@ -1550,6 +1691,8 @@ class LedidiGenerator:
 
         logger.info(f"Saved FASTA to {fasta_path}")
         score_path = self._save_candidate_scores(results)
+        history_paths = self._save_optimization_histories(results.get("optimization_history"))
+        trajectory_paths = self._save_optimization_trajectories(results.get("optimization_history"))
         logger.info("Sequence saving complete!")
 
         return {
@@ -1557,6 +1700,8 @@ class LedidiGenerator:
             "designed": [str(p) for p in designed_paths],
             "fasta": str(fasta_path),
             "scores": str(score_path) if score_path is not None else None,
+            "history": [str(path) for path in history_paths],
+            "trajectory": [str(path) for path in trajectory_paths],
             "evolution": str(self.output_path / "sequence_evolution.txt")
             if results.get("sequence_snapshots")
             else None,

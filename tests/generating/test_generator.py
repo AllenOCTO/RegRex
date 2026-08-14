@@ -1013,6 +1013,64 @@ class _ConstantOracle(nn.Module):
         return torch.full((batch_size, self._n_tracks), self._value)
 
 
+class TestTrajectoryCapture:
+    def test_captures_best_sequence_probabilities_and_weights(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(value=1.0),
+            shape=(4, 8),
+            trajectory_interval=1,
+            return_history=True,
+            max_iter=2,
+            early_stopping_iter=10,
+            batch_size=3,
+            verbose=False,
+        )
+        sequence = torch.zeros(1, 4, 8)
+        sequence[:, 0, :] = 1.0
+
+        _, history = designer.fit_transform(sequence, torch.tensor([[2.0]]))
+
+        assert [entry["iteration"] for entry in history["trajectory"]] == [1, 2]
+        assert history["trajectory"][0]["sequence_indices"].shape == (8,)
+        assert history["trajectory"][0]["nucleotide_probabilities"].shape == (4, 8)
+        assert history["trajectory"][0]["weights"].shape == (4, 8)
+
+    def test_captures_composite_component_losses(self) -> None:
+        objective = CompositeTargetObjective()
+        targets = objective.prepare_targets(torch.ones(1, 3), on_target_indices=[0, 1])
+        designer = LedidiWithCallback(
+            _ConstantOracle(value=1.0, n_tracks=3),
+            shape=(4, 8),
+            output_loss=objective,
+            trajectory_interval=1,
+            return_history=True,
+            max_iter=1,
+            early_stopping_iter=10,
+            batch_size=2,
+            verbose=False,
+        )
+        sequence = torch.zeros(1, 4, 8)
+        sequence[:, 0, :] = 1.0
+
+        _, history = designer.fit_transform(sequence, targets)
+
+        assert set(history["component_losses"]) == {
+            "all_targets_on",
+            "target_strength",
+            "off_targets_off",
+        }
+        assert set(history["trajectory"][0]["component_losses"]) == set(history["component_losses"])
+
+    @pytest.mark.parametrize("value", [0, -1, 1.5])
+    def test_interval_must_be_positive_integer(self, value) -> None:
+        with pytest.raises(ValueError, match="trajectory_interval"):
+            LedidiWithCallback(
+                _ConstantOracle(),
+                shape=(4, 8),
+                trajectory_interval=value,
+            )
+
+
 class TestEarlyStoppingTolerance:
     """Test that LedidiWithCallback uses min_improvement for early stopping."""
 
@@ -1730,6 +1788,47 @@ class TestLedidiWithCallbackFunction:
 
         assert result.dim() == 4, f"Expected 4D tensor, got {result.dim()}D with shape {result.shape}"
         assert result.shape == (ny, n_repeats * per_run_shape[0], 4, L)
+
+
+class TestOptimizationPersistence:
+    def test_saves_scalar_history_and_analysis_ready_trajectory(self, tmp_path) -> None:
+        import numpy as np
+
+        generator = _make_generator()
+        generator.output_path = tmp_path
+        generator.output_path.mkdir(parents=True, exist_ok=True)
+        history = {
+            "mean_edits": [1.0, 2.0],
+            "edit_fraction": [0.1, 0.2],
+            "input_loss": [0.1, 0.2],
+            "output_loss": [1.0, 0.5],
+            "total_loss": [1.1, 0.7],
+            "component_losses": {"all_targets_on": [1.0, 0.4]},
+            "trajectory": [
+                {
+                    "iteration": 2,
+                    "sequence_indices": torch.tensor([0, 1, 2, 3]),
+                    "nucleotide_probabilities": torch.full((4, 4), 0.25),
+                    "weights": torch.zeros(4, 4),
+                    "output_loss": 0.5,
+                    "edit_count": 2,
+                    "total_loss": 0.7,
+                    "component_losses": {"all_targets_on": 0.4},
+                }
+            ],
+        }
+
+        history_paths = generator._save_optimization_histories(history)
+        trajectory_paths = generator._save_optimization_trajectories(history)
+
+        history_text = history_paths[0].read_text()
+        assert "component__all_targets_on" in history_text
+        with np.load(trajectory_paths[0]) as trajectory:
+            np.testing.assert_array_equal(trajectory["iterations"], np.array([2]))
+            assert trajectory["sequence_indices"].shape == (1, 4)
+            assert trajectory["nucleotide_probabilities"].shape == (1, 4, 4)
+            assert trajectory["weights"].shape == (1, 4, 4)
+            np.testing.assert_allclose(trajectory["component__all_targets_on"], np.array([0.4]))
 
 
 class TestSaveSequences:
