@@ -170,11 +170,11 @@ ledidi_params:
 ```
 
 `optimization_history.tsv` stores iteration-level edit, target, total, and
-objective-component losses. `optimization_trajectory.npz` stores the best sampled
-discrete sequence at each captured step, the learned `(4, L)` weight matrix, and
-the deterministic `(4, L)` nucleotide probability matrix implied by those
-weights. It also stores the chosen sample's losses and edit count. These arrays
-are sufficient for sequence heatmaps and retrospective model-embedding
+objective-component losses. `optimization_trajectory.npz` stores every discrete
+sequence sampled at each captured step and its losses and edit count, plus the
+best sampled sequence, the learned `(4, L)` weight matrix, and the deterministic
+`(4, L)` nucleotide probability matrix implied by those weights. These arrays
+are sufficient for sequence/diversity heatmaps and retrospective model-embedding
 trajectories.
 
 Ledidi draws fresh Gumbel noise for every sequence sample. Individual random

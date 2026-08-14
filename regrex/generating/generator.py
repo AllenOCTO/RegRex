@@ -206,19 +206,26 @@ class LedidiWithCallback(Ledidi):
                 best_index = int(per_sequence_total.argmin().item())
                 logits = torch.log(X + self.eps) + self.weights
                 probabilities = torch.softmax(logits / self.tau, dim=1)
+                sampled_sequence_indices = X_hat.argmax(dim=1).detach().cpu()
                 trajectory_entry = {
                     "iteration": i,
-                    "sequence_indices": X_hat[best_index].argmax(dim=0).detach().cpu(),
+                    "best_sample_index": best_index,
+                    "sequence_indices": sampled_sequence_indices[best_index],
+                    "sampled_sequence_indices": sampled_sequence_indices,
                     "nucleotide_probabilities": probabilities[0].detach().cpu(),
                     "weights": self.weights[0].detach().cpu().clone(),
                     "output_loss": float(per_sequence_output[best_index].item()),
+                    "sampled_output_loss": per_sequence_output.detach().cpu(),
                     "edit_count": int(discrete_edits[best_index].item()),
+                    "sampled_edit_count": discrete_edits.detach().cpu(),
                     "total_loss": float(per_sequence_total[best_index].item()),
+                    "sampled_total_loss": per_sequence_total.detach().cpu(),
                     "component_losses": {
                         name: float(values[best_index].item()) for name, values in component_tensors.items()
-                    }
-                    if callable(component_fn)
-                    else {},
+                    },
+                    "sampled_component_losses": {
+                        name: values.detach().cpu() for name, values in component_tensors.items()
+                    },
                 }
 
             optimizer.zero_grad()
@@ -1518,22 +1525,38 @@ class LedidiGenerator:
             component_names = sorted({name for entry in trajectory for name in entry.get("component_losses", {})})
             arrays: dict[str, np.ndarray] = {
                 "iterations": np.asarray([entry["iteration"] for entry in trajectory], dtype=np.int64),
+                "best_sample_index": np.asarray([entry["best_sample_index"] for entry in trajectory], dtype=np.int64),
                 "sequence_indices": np.stack([entry["sequence_indices"].numpy() for entry in trajectory]).astype(
                     np.int8
                 ),
+                "sampled_sequence_indices": np.stack(
+                    [entry["sampled_sequence_indices"].numpy() for entry in trajectory]
+                ).astype(np.int8),
                 "nucleotide_probabilities": np.stack(
                     [entry["nucleotide_probabilities"].numpy() for entry in trajectory]
                 ).astype(np.float32),
                 "weights": np.stack([entry["weights"].numpy() for entry in trajectory]).astype(np.float32),
                 "output_loss": np.asarray([entry["output_loss"] for entry in trajectory], dtype=np.float32),
+                "sampled_output_loss": np.stack([entry["sampled_output_loss"].numpy() for entry in trajectory]).astype(
+                    np.float32
+                ),
                 "edit_count": np.asarray([entry["edit_count"] for entry in trajectory], dtype=np.int64),
+                "sampled_edit_count": np.stack([entry["sampled_edit_count"].numpy() for entry in trajectory]).astype(
+                    np.int64
+                ),
                 "total_loss": np.asarray([entry["total_loss"] for entry in trajectory], dtype=np.float32),
+                "sampled_total_loss": np.stack([entry["sampled_total_loss"].numpy() for entry in trajectory]).astype(
+                    np.float32
+                ),
             }
             for name in component_names:
                 arrays[f"component__{name}"] = np.asarray(
                     [entry.get("component_losses", {}).get(name, np.nan) for entry in trajectory],
                     dtype=np.float32,
                 )
+                arrays[f"sampled_component__{name}"] = np.stack(
+                    [entry["sampled_component_losses"][name].numpy() for entry in trajectory]
+                ).astype(np.float32)
             suffix = "" if len(runs) == 1 else f"_repeat{repeat_index + 1}"
             output_path = self.output_path / f"optimization_trajectory{suffix}.npz"
             np.savez_compressed(output_path, **cast(dict[str, Any], arrays))
