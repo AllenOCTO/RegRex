@@ -108,8 +108,8 @@ class TestModelProperties:
 
     def test_default_output_bins(self, mock_borzoi_from_hparams):
         """Test default output_bins when not specified."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=196608, bin_size=32)
-        assert wrapper.output_bins == 16384  # BORZOI_DEFAULT_OUTPUT_BINS
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=524288, bin_size=32)
+        assert wrapper.output_bins == 6144  # BORZOI_DEFAULT_OUTPUT_BINS
 
     def test_custom_parameters(self, mock_borzoi_from_hparams):
         """Test custom bin_size and output_bins."""
@@ -722,9 +722,9 @@ class TestFlashAttention:
 class TestPredictOnDesign:
     """Test inherited BaseModel.predict_on_design for BorzoiWrapper.
 
-    Regression tests for a bug where output_bins mismatch caused silent NaN
-    when the model returns fewer bins than output_bins indicates (e.g.,
-    pretrained Borzoi crops to 6144 center bins out of 16384).
+    Regression tests for a bug where a declared ``output_bins`` larger than the
+    model's actual output caused silent NaN in ``predict_on_design`` (the design
+    slice landed outside the true bin range). The guard now raises instead.
     """
 
     def test_short_design_no_nan(self, mock_borzoi_from_hparams):
@@ -748,9 +748,9 @@ class TestPredictOnDesign:
     def test_output_bins_mismatch_raises(self, mock_borzoi_from_hparams):
         """When output_bins property doesn't match actual output, raise ValueError.
 
-        Regression test: pretrained Borzoi may report output_bins=16384 while
-        actually returning 6144 bins.  The old code silently computed wrong bin
-        indices causing NaN for short sequences.  Now we fail loudly.
+        Regression test: a declared ``output_bins`` larger than the model's
+        actual output previously produced wrong bin indices and silent NaN for
+        short design sequences. Now we fail loudly.
         """
         # Mock returns 8 bins, but we claim 16 — simulates the mismatch
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=16)

@@ -728,15 +728,15 @@ class TestCreateBinMask:
         """Test that exact division (L % n_bins == 0) uses efficient reshape."""
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
-        # 524288 / 16384 = 32 (exact division)
-        seq = torch.randint(0, NUM_BASES, (2, 524288))
-        n_bins = 16384
+        # 262144 / 8192 = 32 (exact division)
+        seq = torch.randint(0, NUM_BASES, (2, 262144))
+        n_bins = 8192
         n_channels = 41
         bin_size = 32
 
         mask = create_bin_mask_from_sequence(seq, n_bins, n_channels, bin_size)
 
-        assert mask.shape == (2, 16384, 41)
+        assert mask.shape == (2, 8192, 41)
         assert mask.dtype == torch.float32
         # All positions should be valid (no padding)
         assert torch.all(mask == 1.0)
@@ -807,16 +807,16 @@ class TestCreateBinMask:
         """Test very large pooling ratios that could cause CUDA errors with adaptive pooling."""
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
-        # 524288 / 16384 = 32x reduction
-        seq = torch.randint(0, NUM_BASES, (4, 524288))
-        n_bins = 16384
+        # 262144 / 8192 = 32x reduction
+        seq = torch.randint(0, NUM_BASES, (4, 262144))
+        n_bins = 8192
         n_channels = 50
         bin_size = 32
 
         # Should not raise CUDA error
         mask = create_bin_mask_from_sequence(seq, n_bins, n_channels, bin_size)
 
-        assert mask.shape == (4, 16384, 50)
+        assert mask.shape == (4, 8192, 50)
         assert torch.all(mask == 1.0)
 
     def test_partial_bin_masking(self):
@@ -864,15 +864,15 @@ class TestCreateBinMask:
         if not torch.cuda.is_available():
             pytest.skip("CUDA not available")
 
-        seq = torch.randint(0, NUM_BASES, (2, 524288)).cuda()
-        n_bins = 16384
+        seq = torch.randint(0, NUM_BASES, (2, 262144)).cuda()
+        n_bins = 8192
         n_channels = 41
         bin_size = 32
 
         mask = create_bin_mask_from_sequence(seq, n_bins, n_channels, bin_size)
 
         assert mask.device.type == "cuda"
-        assert mask.shape == (2, 16384, 41)
+        assert mask.shape == (2, 8192, 41)
 
 
 class TestBinMaskFromContentMask:
