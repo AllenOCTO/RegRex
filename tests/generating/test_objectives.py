@@ -214,6 +214,34 @@ class TestCompositeTargetObjective:
 
         torch.testing.assert_close(components["off_targets_off"], torch.zeros(1), atol=1e-6, rtol=0)
 
+    def test_reporting_thresholds_match_objective_goals_without_changing_scores(self) -> None:
+        objective = CompositeTargetObjective(
+            on_relative_change=1.0,
+            off_target_max_fraction=0.25,
+            all_targets_on_aggregation="mean",
+            off_targets_off_aggregation="mean",
+        )
+        baseline = torch.tensor([[2.0, 8.0, 3.0]])
+        targets = objective.prepare_targets(baseline, on_target_indices=[0, 2])
+        predictions = torch.tensor([[3.0, 1.0, 5.0]])
+        loss_before = objective(predictions, targets)
+        attainment_before = objective.per_target_attainment(predictions, targets)
+
+        thresholds = objective.objective_thresholds()
+
+        expected = torch.tensor(
+            [
+                [
+                    4.0,
+                    torch.expm1(0.25 * torch.log1p(torch.tensor(8.0))).item(),
+                    6.0,
+                ]
+            ]
+        )
+        torch.testing.assert_close(thresholds, expected)
+        torch.testing.assert_close(objective(predictions, targets), loss_before)
+        torch.testing.assert_close(objective.per_target_attainment(predictions, targets), attainment_before)
+
     def test_per_target_attainment_preserves_oracle_order(self) -> None:
         objective = CompositeTargetObjective(off_target_max_fraction=0.0)
         targets = objective.prepare_targets(torch.tensor([[1.0, 3.0, 2.0]]), on_target_indices=[0, 2])

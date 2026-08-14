@@ -2691,6 +2691,96 @@ class TestModelDerivedTargets:
         torch.testing.assert_close(objective.off_target_indices.cpu(), torch.tensor([0, 2, 4]))
         assert metadata[0]["goal_mode"] == "composite"
 
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_composite_reports_thresholds_without_labeling_baseline_as_target(
+        self,
+        mock_ledidi_with_callback,
+        tmp_path,
+    ) -> None:
+        model = MockEnformer(output_shape=(1, 4), track_value=2.0)
+        provider = RandomSequenceProvider(length=16, random_state=42)
+        mock_ledidi_with_callback.return_value = provider.get_sequences(1)
+        objective = CompositeTargetObjective(on_relative_change=1.0, off_target_max_fraction=0.1)
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs={
+                "target_names": ["track_1", "track_3"],
+                "sparsity_mode": "zero",
+                "fuzzy_match": False,
+                "species": "human",
+                "reduce": "mean",
+            },
+            ledidi_params={"output_loss": objective},
+            output_path=str(tmp_path),
+        )
+
+        with patch("torch.cuda.is_available", return_value=False):
+            results = generator.generate()
+
+        expected_off_threshold = torch.expm1(0.1 * torch.log1p(torch.tensor(2.0)))
+        torch.testing.assert_close(
+            objective.objective_thresholds(),
+            torch.tensor([[expected_off_threshold, 4.0, expected_off_threshold, 4.0]]),
+        )
+        assert results["target_metadata"][0]["track_spec"] == {"track_1": 4.0, "track_3": 4.0}
+        designed_text = (tmp_path / "designed_sequence.txt").read_text()
+        assert "# Target:" not in designed_text
+        assert "# Baseline metadata (relative objective):" in designed_text
+        assert "# Objective threshold (on >=, off <=):" in designed_text
+
+        with (
+            patch("wandb.run") as mock_run,
+            patch("wandb.log"),
+            patch("wandb.Image"),
+            patch("wandb.Table") as mock_table,
+            patch("seaborn.heatmap") as mock_heatmap,
+        ):
+            mock_run.__bool__ = lambda _: True
+            generator._log_sequence_analysis(results)
+
+        all_track_call = mock_heatmap.call_args_list[0]
+        assert all_track_call.kwargs["yticklabels"][1] == "Objective threshold (on >=, off <=)"
+        assert all_track_call.kwargs.get("annot", False) is False
+        assert all_track_call.kwargs["xticklabels"] == ["track_1", "track_3", "track_0", "track_2"]
+        focused_call = mock_heatmap.call_args_list[2]
+        assert focused_call.kwargs["yticklabels"][1] == "Required on-target minimum"
+        assert focused_call.kwargs["annot"] is True
+        assert mock_table.call_args.kwargs["columns"] == [
+            "Track",
+            "Original",
+            "Required on-target minimum",
+            "Designed (Best)",
+            "Improvement",
+        ]
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_non_composite_plot_still_labels_fixed_values_as_target(self, mock_ledidi_with_callback, tmp_path) -> None:
+        model = MockEnformer(output_shape=(1, 2), track_value=1.0)
+        provider = RandomSequenceProvider(length=16, random_state=42)
+        mock_ledidi_with_callback.return_value = provider.get_sequences(1)
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs={"tracks": [0, 1], "signals": [2.0, 3.0]},
+            output_path=str(tmp_path),
+        )
+        with patch("torch.cuda.is_available", return_value=False):
+            results = generator.generate()
+
+        with (
+            patch("wandb.run") as mock_run,
+            patch("wandb.log"),
+            patch("wandb.Image"),
+            patch("seaborn.heatmap") as mock_heatmap,
+        ):
+            mock_run.__bool__ = lambda _: True
+            generator._log_sequence_analysis(results)
+
+        first_call = mock_heatmap.call_args_list[0]
+        assert first_call.kwargs["yticklabels"][1] == "Target"
+        torch.testing.assert_close(torch.as_tensor(first_call.args[0][1]), torch.tensor([2.0, 3.0]))
+
     def test_target_names_require_generation_objective(self) -> None:
         metadata = [{"targets_derived_from_model": True, "sparsity_mode": "ignore"}]
 
