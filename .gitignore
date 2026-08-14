@@ -120,3 +120,7 @@ cache/
 eval_output/
 
 multi-species-comparison/*
+
+# beaker specific dockerfiles
+**Dockerfile.session
+**Dockerfile.experiment
