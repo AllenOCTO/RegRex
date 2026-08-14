@@ -864,7 +864,24 @@ class LedidiGenerator:
                 item["goal_mode"] = "composite"
                 offset += n_tracks
 
-            return output_loss.prepare_targets(baseline, on_target_indices=on_target_indices)
+            prepared_targets = output_loss.prepare_targets(baseline, on_target_indices=on_target_indices)
+            objective_thresholds = output_loss.objective_thresholds()
+            offset = 0
+            for item in metadata:
+                n_tracks = item.get("n_objective_tracks", len(item.get("selected_tracks", [])))
+                local_indices = (
+                    [int(index) for index in item.get("track_indices", [])]
+                    if item.get("sparsity_mode") == "zero"
+                    else list(range(n_tracks))
+                )
+                values = objective_thresholds[0, [offset + index for index in local_indices]].detach().cpu().tolist()
+                item["signal_values"] = values
+                names = item.get("track_names_resolved")
+                if names and len(names) == len(values):
+                    item["track_spec"] = dict(zip(names, values, strict=True))
+                offset += n_tracks
+
+            return prepared_targets
 
         if not isinstance(output_loss, TargetObjective):
             if has_derived_targets:
@@ -897,6 +914,29 @@ class LedidiGenerator:
             offset += n_tracks
 
         return prepared_targets
+
+    def _objective_reporting_values(
+        self,
+        results: dict[str, Any],
+    ) -> tuple[torch.Tensor, str, str, bool]:
+        """Return display values and labels without changing objective targets."""
+        output_loss = self.ledidi_params.get("output_loss")
+        if isinstance(output_loss, CompositeTargetObjective):
+            thresholds = output_loss.objective_thresholds()
+            if thresholds.shape != results["target_predictions"].shape:
+                msg = (
+                    "Composite objective thresholds and prepared baseline metadata must have matching shapes, "
+                    f"got {tuple(thresholds.shape)} and {tuple(results['target_predictions'].shape)}"
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            return (
+                thresholds,
+                "Objective threshold (on >=, off <=)",
+                "Required on-target minimum",
+                True,
+            )
+        return results["target_predictions"], "Target", "Target", False
 
     def _rank_candidates(
         self,
@@ -1102,7 +1142,13 @@ class LedidiGenerator:
 
         output_loss = self.ledidi_params.get("output_loss")
         y_bar = self._prepare_objective_targets(output_loss, y_orig, y_bar, target_metadata)
-        logger.info(f"Target predictions: {y_bar.squeeze().cpu().numpy()}")
+        if isinstance(output_loss, CompositeTargetObjective):
+            logger.info(f"Baseline metadata (relative objective): {y_bar.squeeze().cpu().numpy()}")
+            logger.info(
+                f"Objective threshold (on >=, off <=): {output_loss.objective_thresholds().squeeze().cpu().numpy()}"
+            )
+        else:
+            logger.info(f"Target predictions: {y_bar.squeeze().cpu().numpy()}")
 
         # Ensure return_history is enabled for logging and instantiate loss functions
         ledidi_params_with_history = self.ledidi_params.copy()
@@ -1465,6 +1511,8 @@ class LedidiGenerator:
                     else results["designed_predictions"].squeeze().cpu().numpy()
                 )
                 target_pred = results["target_predictions"].squeeze().cpu().numpy()
+                objective_values, objective_label, _, is_composite = self._objective_reporting_values(results)
+                objective_values_np = objective_values.squeeze().cpu().numpy()
                 improvements = (
                     results["improvements"][i].cpu().numpy()
                     if n_designed > 1
@@ -1473,7 +1521,11 @@ class LedidiGenerator:
 
                 f.write(f"# Designed Sequence (Rank {i + 1}/{n_designed})\n")
                 f.write(f"# Prediction: {des_pred}\n")
-                f.write(f"# Target: {target_pred}\n")
+                if is_composite:
+                    f.write(f"# Baseline metadata (relative objective): {target_pred}\n")
+                    f.write(f"# {objective_label}: {objective_values_np}\n")
+                else:
+                    f.write(f"# Target: {target_pred}\n")
                 f.write(f"# Improvement: {improvements}\n")
                 f.write(designed_seq + "\n")
 
@@ -1649,8 +1701,8 @@ class LedidiGenerator:
         return changes
 
     def _log_sequence_analysis(self, results: dict[str, Any], sequence_snapshots=None):
-        """Log signal heatmaps comparing original, target, and designed sequences."""
-
+        """Log signal heatmaps comparing objective references and designs."""
+        del sequence_snapshots
         if not wandb.run:
             return
 
@@ -1659,94 +1711,108 @@ class LedidiGenerator:
         import matplotlib.pyplot as plt
         import seaborn as sns
 
-        # Get predictions — ensure at least 1-D after squeeze for single-track cases
-        original_pred = np.atleast_1d(results["original_predictions"].squeeze().cpu().numpy())  # (n_tracks,)
-        target_pred = np.atleast_1d(results["target_predictions"].squeeze().cpu().numpy())  # (n_tracks,)
-        designed_preds = results["designed_predictions"].cpu().numpy()  # (n_seqs, n_tracks) or (n_tracks,)
-
-        # Handle single vs multiple sequences
+        original_pred = np.atleast_1d(results["original_predictions"].squeeze().cpu().numpy())
+        objective_values, full_objective_label, on_target_label, is_composite = self._objective_reporting_values(
+            results
+        )
+        objective_pred = np.atleast_1d(objective_values.squeeze().cpu().numpy())
+        designed_preds = results["designed_predictions"].cpu().numpy()
         if designed_preds.ndim == 1:
-            designed_preds = designed_preds[np.newaxis, :]  # (1, n_tracks)
+            designed_preds = designed_preds[np.newaxis, :]
 
-        # Get track names if available
         target_metadata = results.get("target_metadata", [])
         agg_meta = self._aggregate_metadata(target_metadata)
         track_names_resolved = agg_meta["track_names_resolved"]
+        track_indices = agg_meta["track_indices"]
         sparsity_mode = agg_meta["sparsity_mode"]
-
-        # Build display track names from resolved names or model target_names
-        all_track_names: list[str]
-        if track_names_resolved:
-            all_track_names = track_names_resolved
-        else:
-            all_track_names = [n for names in self._get_all_track_names() for n in names]
-
-        # Decide which tracks to display based on sparsity mode
-        if sparsity_mode == "ignore" and track_names_resolved:
-            display_track_names = track_names_resolved
-        else:
-            display_track_names = all_track_names
-
-        # Create comparison data for heatmap
         n_tracks = len(original_pred)
-        n_seqs = designed_preds.shape[0]
 
-        # Build data matrix: rows are [Original, Target, Designed_1, Designed_2, ...]
+        model_track_names = [name for names in self._get_all_track_names() for name in names]
+        if sparsity_mode == "ignore" and track_names_resolved:
+            display_track_names = list(track_names_resolved)
+        elif len(model_track_names) == n_tracks:
+            display_track_names = model_track_names
+        else:
+            display_track_names = [f"Track_{index}" for index in range(n_tracks)]
+
+        n_seqs = designed_preds.shape[0]
+        n_shown = min(5, n_seqs)
         data_matrix = np.vstack(
             [
-                original_pred[np.newaxis, :],  # (1, n_tracks)
-                target_pred[np.newaxis, :],  # (1, n_tracks)
-                designed_preds[: min(5, n_seqs)],  # Top 5 designed sequences max
+                original_pred[np.newaxis, :],
+                objective_pred[np.newaxis, :],
+                designed_preds[:n_shown],
             ]
         )
+        row_labels = ["Original", full_objective_label] + [f"Designed_{index + 1}" for index in range(n_shown)]
 
-        # Create row labels
-        n_shown = min(5, n_seqs)
-        row_labels = ["Original", "Target"] + [f"Designed_{i + 1}" for i in range(n_shown)]
+        full_order = list(range(n_tracks))
+        n_on_targets = 0
+        if is_composite and sparsity_mode == "zero" and track_indices:
+            on_target_set = set(track_indices)
+            full_order = list(track_indices) + [index for index in range(n_tracks) if index not in on_target_set]
+            n_on_targets = len(track_indices)
+        full_matrix = data_matrix[:, full_order]
+        full_track_names = [display_track_names[index] for index in full_order]
+        if len(full_track_names) <= 60:
+            full_xticklabels: list[str] | bool = full_track_names
+        elif n_on_targets:
+            full_xticklabels = [name if index < n_on_targets else "" for index, name in enumerate(full_track_names)]
+        else:
+            full_xticklabels = False
 
-        # Create heatmap
+        def finish_heatmap(ax, *, separate_groups: bool) -> None:
+            ax.axhline(2, color="white", linewidth=6)
+            if separate_groups:
+                ax.axvline(n_on_targets, color="white", linewidth=3)
+                ax.set_xlabel(
+                    f"Tracks (on-targets first: {n_on_targets}; off-targets: {n_tracks - n_on_targets})",
+                    fontsize=10,
+                )
+            else:
+                ax.set_xlabel("Tracks", fontsize=10)
+            ax.set_ylabel("Sequence", fontsize=10)
+            plt.xticks(rotation=90, ha="right", fontsize=8)
+            plt.yticks(rotation=0, fontsize=10)
+            plt.tight_layout()
+
         heatmap_title = (
             "Signal Comparison: All Tracks"
             if sparsity_mode == "zero"
             else f"Signal Comparison: Selected Tracks ({len(display_track_names)})"
         )
-        fig, ax = plt.subplots(figsize=(max(12, len(display_track_names) * 0.3), len(row_labels) * 0.8))
+        figure_width = min(30, max(12, len(full_track_names) * 0.3))
+        fig, ax = plt.subplots(figsize=(figure_width, len(row_labels) * 0.8))
         sns.heatmap(
-            data_matrix,
-            xticklabels=display_track_names,
+            full_matrix,
+            xticklabels=full_xticklabels,
             yticklabels=row_labels,
             cmap="RdYlBu_r",
             center=0,
             cbar_kws={"label": "Signal Value"},
             ax=ax,
         )
-        ax.set_xlabel("Tracks", fontsize=10)
-        ax.set_ylabel("Sequence", fontsize=10)
         ax.set_title(heatmap_title, fontsize=12, fontweight="bold")
-        plt.xticks(rotation=90, ha="right", fontsize=8)
-        plt.yticks(rotation=0, fontsize=10)
-        plt.tight_layout()
-
+        finish_heatmap(ax, separate_groups=n_on_targets > 0)
         wandb.log({"signals/heatmap_all_tracks": wandb.Image(fig)})
         plt.close(fig)
 
-        # Create normalized version (per-sequence scaling)
-        data_matrix_norm = data_matrix.copy()
-        for i in range(data_matrix_norm.shape[0]):
-            row = data_matrix_norm[i]
+        full_matrix_norm = full_matrix.copy()
+        for index in range(full_matrix_norm.shape[0]):
+            row = full_matrix_norm[index]
             row_min, row_max = row.min(), row.max()
-            if row_max - row_min > 1e-10:  # Avoid division by zero
-                data_matrix_norm[i] = (row - row_min) / (row_max - row_min)
+            if row_max - row_min > 1e-10:
+                full_matrix_norm[index] = (row - row_min) / (row_max - row_min)
 
         normalized_title = (
             "Normalized Signal: All Tracks (Per-Sequence Scaling)"
             if sparsity_mode == "zero"
             else "Normalized Signal: Selected Tracks (Per-Sequence Scaling)"
         )
-        fig, ax = plt.subplots(figsize=(max(12, len(display_track_names) * 0.3), len(row_labels) * 0.8))
+        fig, ax = plt.subplots(figsize=(figure_width, len(row_labels) * 0.8))
         sns.heatmap(
-            data_matrix_norm,
-            xticklabels=display_track_names,
+            full_matrix_norm,
+            xticklabels=full_xticklabels,
             yticklabels=row_labels,
             cmap="viridis",
             vmin=0,
@@ -1754,92 +1820,85 @@ class LedidiGenerator:
             cbar_kws={"label": "Normalized Signal (0-1 per sequence)"},
             ax=ax,
         )
-        ax.set_xlabel("Tracks", fontsize=10)
-        ax.set_ylabel("Sequence", fontsize=10)
         ax.set_title(normalized_title, fontsize=12, fontweight="bold")
-        plt.xticks(rotation=90, ha="right", fontsize=8)
-        plt.yticks(rotation=0, fontsize=10)
-        plt.tight_layout()
-
+        finish_heatmap(ax, separate_groups=n_on_targets > 0)
         wandb.log({"signals/heatmap_all_tracks_normalized": wandb.Image(fig)})
         plt.close(fig)
 
-        # If sparsity_mode="zero", create focused heatmaps for just the targeted tracks
-        # (Main heatmaps above already show only selected tracks when sparsity_mode="ignore")
         if sparsity_mode == "zero" and track_names_resolved and len(track_names_resolved) < n_tracks:
-            # Extract only the targeted track columns from the full data matrix
-            track_indices = agg_meta["track_indices"]
-            if track_indices:
-                data_matrix_focused = data_matrix[:, track_indices]
-            else:
-                data_matrix_focused = data_matrix
+            data_matrix_focused = data_matrix[:, track_indices] if track_indices else data_matrix
             targeted_track_names = track_names_resolved
+            focused_row_labels = ["Original", on_target_label] + [f"Designed_{index + 1}" for index in range(n_shown)]
             signal_values = agg_meta["signal_values"]
             center_val = float(np.mean(signal_values)) if signal_values else 0.0
+            show_annotations = len(targeted_track_names) <= 12
 
             fig, ax = plt.subplots(figsize=(max(8, len(targeted_track_names) * 0.8), len(row_labels) * 0.8))
             sns.heatmap(
                 data_matrix_focused,
                 xticklabels=targeted_track_names,
-                yticklabels=row_labels,
+                yticklabels=focused_row_labels,
                 cmap="RdYlBu_r",
                 center=center_val,
+                annot=show_annotations,
+                fmt=".2g",
+                annot_kws={"fontsize": 7},
                 cbar_kws={"label": "Signal Value"},
                 ax=ax,
             )
+            ax.axhline(2, color="white", linewidth=6)
             ax.set_xlabel("Targeted Tracks", fontsize=10)
             ax.set_ylabel("Sequence", fontsize=10)
             ax.set_title("Signal Comparison: Targeted Tracks", fontsize=12, fontweight="bold")
             plt.xticks(rotation=45, ha="right", fontsize=9)
             plt.yticks(rotation=0, fontsize=10)
             plt.tight_layout()
-
             wandb.log({"signals/heatmap_targeted_tracks": wandb.Image(fig)})
             plt.close(fig)
 
-            # Create normalized version for targeted tracks
             data_matrix_focused_norm = data_matrix_focused.copy()
-            for i in range(data_matrix_focused_norm.shape[0]):
-                row = data_matrix_focused_norm[i]
+            for index in range(data_matrix_focused_norm.shape[0]):
+                row = data_matrix_focused_norm[index]
                 row_min, row_max = row.min(), row.max()
                 if row_max - row_min > 1e-10:
-                    data_matrix_focused_norm[i] = (row - row_min) / (row_max - row_min)
+                    data_matrix_focused_norm[index] = (row - row_min) / (row_max - row_min)
 
             fig, ax = plt.subplots(figsize=(max(8, len(targeted_track_names) * 0.8), len(row_labels) * 0.8))
             sns.heatmap(
                 data_matrix_focused_norm,
                 xticklabels=targeted_track_names,
-                yticklabels=row_labels,
+                yticklabels=focused_row_labels,
                 cmap="viridis",
                 vmin=0,
                 vmax=1,
+                annot=show_annotations,
+                fmt=".2g",
+                annot_kws={"fontsize": 7},
                 cbar_kws={"label": "Normalized Signal (0-1 per sequence)"},
                 ax=ax,
             )
+            ax.axhline(2, color="white", linewidth=6)
             ax.set_xlabel("Targeted Tracks", fontsize=10)
             ax.set_ylabel("Sequence", fontsize=10)
             ax.set_title("Normalized Signal: Targeted Tracks (Per-Sequence Scaling)", fontsize=12, fontweight="bold")
             plt.xticks(rotation=45, ha="right", fontsize=9)
             plt.yticks(rotation=0, fontsize=10)
             plt.tight_layout()
-
             wandb.log({"signals/heatmap_targeted_tracks_normalized": wandb.Image(fig)})
             plt.close(fig)
 
-            # Log per-track comparison as table for targeted tracks
             comparison_data = []
-            for j, track_name in enumerate(targeted_track_names):
-                idx = track_indices[j] if track_indices else j
-                orig_val = original_pred[idx]
-                target_val = target_pred[idx]
-                best_designed_val = designed_preds[0, idx]
+            for index, track_name in enumerate(targeted_track_names):
+                prediction_index = track_indices[index] if track_indices else index
+                orig_val = original_pred[prediction_index]
+                objective_val = objective_pred[prediction_index]
+                best_designed_val = designed_preds[0, prediction_index]
                 improvement = best_designed_val - orig_val
-
                 comparison_data.append(
                     [
                         track_name,
                         f"{orig_val:.4f}",
-                        f"{target_val:.4f}",
+                        f"{objective_val:.4f}",
                         f"{best_designed_val:.4f}",
                         f"{improvement:+.4f}",
                     ]
@@ -1848,7 +1907,8 @@ class LedidiGenerator:
             wandb.log(
                 {
                     "signals/track_comparison_table": wandb.Table(
-                        columns=["Track", "Original", "Target", "Designed (Best)", "Improvement"], data=comparison_data
+                        columns=["Track", "Original", on_target_label, "Designed (Best)", "Improvement"],
+                        data=comparison_data,
                     )
                 }
             )
@@ -1873,6 +1933,9 @@ class LedidiGenerator:
         orig_pred = results["original_predictions"]
         des_pred = results["designed_predictions"]
         target_pred = results["target_predictions"]
+        objective_values, full_objective_label, on_target_label, is_composite = self._objective_reporting_values(
+            results
+        )
 
         target_metadata = results.get("target_metadata", [])
         agg_meta = self._aggregate_metadata(target_metadata)
@@ -1889,7 +1952,7 @@ class LedidiGenerator:
                 else:
                     idx = j
                 o_val = orig_pred[0, idx].item()
-                t_val = target_pred[0, idx].item()
+                t_val = objective_values[0, idx].item()
                 d_val = des_pred[0, idx].item()
                 imp_val = d_val - o_val
                 design_per_track_rows.append([name, f"{o_val:.4f}", f"{t_val:.4f}", f"{d_val:.4f}", f"{imp_val:+.4f}"])
@@ -1900,9 +1963,17 @@ class LedidiGenerator:
             ["improvement (mean)", f"{mean_improvement:.4f}"],
             ["original_prediction (mean)", f"{orig_pred.mean().item():.4f}"],
             ["designed_prediction (mean)", f"{des_pred.mean().item():.4f}"],
-            ["target_prediction (mean)", f"{target_pred.mean().item():.4f}"],
-            ["design_length", str(results["model_info"]["design_length"])],
         ]
+        if is_composite:
+            design_summary_rows.extend(
+                [
+                    [f"{full_objective_label} (mean)", f"{objective_values.mean().item():.4f}"],
+                    ["Baseline metadata (relative objective; mean)", f"{target_pred.mean().item():.4f}"],
+                ]
+            )
+        else:
+            design_summary_rows.append(["target_prediction (mean)", f"{target_pred.mean().item():.4f}"])
+        design_summary_rows.append(["design_length", str(results["model_info"]["design_length"])])
 
         # Add sequence composition to summary
         orig_stats = results.get("original_stats", {})
@@ -1978,7 +2049,7 @@ class LedidiGenerator:
         }
         if design_per_track_rows:
             tables_to_log["design/per_track"] = wandb.Table(
-                columns=["Track", "Original", "Target", "Designed (Best)", "Improvement"],
+                columns=["Track", "Original", on_target_label, "Designed (Best)", "Improvement"],
                 data=design_per_track_rows,
             )
         if edit_count_rows:

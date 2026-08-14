@@ -403,6 +403,24 @@ class CompositeTargetObjective(torch.nn.Module):
         self._off_target_indices = off_indices
         return self._baseline.clone()
 
+    def objective_thresholds(self) -> torch.Tensor:
+        """Return raw signal thresholds for reporting, shaped ``(1, C)``.
+
+        On-target values are lower bounds and off-target values are upper
+        bounds. This method is display-only and does not participate in loss or
+        attainment calculations.
+        """
+        thresholds = self.baseline.clone()
+        on_baseline = self.baseline.index_select(1, self.on_target_indices)
+        thresholds[:, self.on_target_indices] = on_baseline + self.on_relative_change * on_baseline.abs()
+
+        if self.off_target_indices.numel() > 0:
+            off_baseline = self.baseline.index_select(1, self.off_target_indices).clamp_min(0)
+            thresholds[:, self.off_target_indices] = torch.expm1(
+                self.off_target_max_fraction * torch.log1p(off_baseline)
+            )
+        return thresholds
+
     def _aggregate(self, losses: torch.Tensor, aggregation: str) -> torch.Tensor:
         if losses.shape[-1] == 0:
             return torch.zeros(losses.shape[0], dtype=losses.dtype, device=losses.device)
