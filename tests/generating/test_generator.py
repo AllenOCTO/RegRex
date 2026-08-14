@@ -1032,6 +1032,8 @@ class TestTrajectoryCapture:
 
         assert [entry["iteration"] for entry in history["trajectory"]] == [1, 2]
         assert history["trajectory"][0]["sequence_indices"].shape == (8,)
+        assert history["trajectory"][0]["sampled_sequence_indices"].shape == (3, 8)
+        assert history["trajectory"][0]["sampled_total_loss"].shape == (3,)
         assert history["trajectory"][0]["nucleotide_probabilities"].shape == (4, 8)
         assert history["trajectory"][0]["weights"].shape == (4, 8)
 
@@ -1807,13 +1809,19 @@ class TestOptimizationPersistence:
             "trajectory": [
                 {
                     "iteration": 2,
+                    "best_sample_index": 0,
                     "sequence_indices": torch.tensor([0, 1, 2, 3]),
+                    "sampled_sequence_indices": torch.tensor([[0, 1, 2, 3], [0, 1, 1, 3]]),
                     "nucleotide_probabilities": torch.full((4, 4), 0.25),
                     "weights": torch.zeros(4, 4),
                     "output_loss": 0.5,
+                    "sampled_output_loss": torch.tensor([0.5, 0.6]),
                     "edit_count": 2,
+                    "sampled_edit_count": torch.tensor([2, 2]),
                     "total_loss": 0.7,
+                    "sampled_total_loss": torch.tensor([0.7, 0.8]),
                     "component_losses": {"all_targets_on": 0.4},
+                    "sampled_component_losses": {"all_targets_on": torch.tensor([0.4, 0.5])},
                 }
             ],
         }
@@ -1826,6 +1834,8 @@ class TestOptimizationPersistence:
         with np.load(trajectory_paths[0]) as trajectory:
             np.testing.assert_array_equal(trajectory["iterations"], np.array([2]))
             assert trajectory["sequence_indices"].shape == (1, 4)
+            assert trajectory["sampled_sequence_indices"].shape == (1, 2, 4)
+            assert trajectory["sampled_total_loss"].shape == (1, 2)
             assert trajectory["nucleotide_probabilities"].shape == (1, 4, 4)
             assert trajectory["weights"].shape == (1, 4, 4)
             np.testing.assert_allclose(trajectory["component__all_targets_on"], np.array([0.4]))
