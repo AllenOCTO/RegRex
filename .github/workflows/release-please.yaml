@@ -48,6 +48,8 @@ jobs:
 
       - name: Sync uv.lock with the released version
         if: steps.release.outputs.prs_created == 'true'
+        env:
+          BRANCH: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
         run: |
           set -euo pipefail
           # No --upgrade: uv makes the minimal change needed, so this rewrites the
@@ -60,7 +62,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "chore: sync uv.lock with released version" -- uv.lock
-          git push
+          # Push HEAD explicitly: actions/checkout does not configure an upstream,
+          # so a bare `git push` can fail. Matches the back-merge job's style.
+          git push origin "HEAD:${BRANCH}"
 
   publish:
     needs: release-please

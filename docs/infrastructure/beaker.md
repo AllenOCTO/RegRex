@@ -284,7 +284,7 @@ The experiment image needs a `GITHUB_TOKEN` (read-only PAT) baked in so that `gi
     `git checkout` aborts halfway through a run.
 
 ```bash
-export GITHUB_TOKEN=$(beaker secret read ED_GITHUB_TOKEN --workspace ai1/nautilex-ed)
+export GITHUB_TOKEN=$(beaker secret read ED_GITHUB_TOKEN --workspace ai1/RegRex)
 
 docker build -f Dockerfile.experiment \
   --secret id=github_token,env=GITHUB_TOKEN \
