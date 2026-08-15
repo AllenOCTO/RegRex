@@ -1,12 +1,13 @@
 site_name: RegRex
 site_description: Decoding the regex of regulatory DNA - train and evaluate sequence-to-function models, interpret their predictions, design synthetic cell-type-specific enhancers, and predict non-coding variant effects
-site_url: https://AllenOCTO.github.io/RegRex/
+site_url: !ENV [DOCS_SITE_URL, https://reimagined-lamp-kznyv6q.pages.github.io/]
 repo_url: https://github.com/AllenOCTO/RegRex
 repo_name: AllenOCTO/RegRex
-edit_uri: edit/main/docs/
+edit_uri: !ENV [DOCS_EDIT_URI, edit/main/docs/]
 
 theme:
   name: material
+  custom_dir: docs/overrides
   palette:
     - scheme: slate
       primary: deep purple
@@ -43,6 +44,9 @@ theme:
 
 plugins:
   - search
+  - mkdocs-jupyter:
+      execute: false
+      include_source: true
   - mkdocstrings:
       handlers:
         python:
@@ -57,10 +61,12 @@ plugins:
   - git-committers:
       enabled: !ENV [ENABLE_GIT_COMMITTERS, true]
       repository: AllenOCTO/RegRex
-      branch: main
+      branch: !ENV [DOCS_SOURCE_BRANCH, main]
       token: !ENV MKDOCS_GIT_COMMITTERS_APIKEY
   - git-revision-date-localized:
+      enabled: !ENV [ENABLE_GIT_REVISION_DATE, true]
       enable_creation_date: true
+      fallback_to_build_date: true
       type: timeago
   - glightbox:
       touchNavigation: true
@@ -103,6 +109,18 @@ nav:
   - Getting Started:
       - Installation: getting-started/installation.md
       - Quick Start: getting-started/quick-start.md
+  - Tutorials:
+      - Dilated CNN finetuning: generated/tutorials/dilated_cnn_finetuning.ipynb
+      - AlphaGenome lentiMPRA finetuning: generated/tutorials/alphagenome_mpra_finetuning.ipynb
+      - Implement a new model: generated/tutorials/implement_new_model.ipynb
+      - Inference fill strategies: generated/tutorials/inference_fill_strategies.ipynb
+      - Genomic region visualization: generated/tutorials/genomic_region_visualization.ipynb
+      - Gradient attribution: generated/tutorials/gradient_attribution.ipynb
+      - Marginalization analysis: generated/tutorials/marginalization_analysis.ipynb
+      - Model interpretation: generated/tutorials/model_interpretation.ipynb
+      - Dilated CNN inference: generated/tutorials/dilated_cnn_inference.ipynb
+      - Dilated CNN classification finetuning: generated/tutorials/dilated_cnn_classification_finetuning.ipynb
+      - Push a model to Hugging Face Hub: generated/tutorials/push_model_to_hub.ipynb
   - Guides:
       - Training: guides/training.md
       - Finetuning: guides/finetuning.md
@@ -116,6 +134,7 @@ nav:
           - Overview: guides/data-preparation/overview.md
           - Single-Species: guides/data-preparation/single-species.md
           - Multi-Species: guides/data-preparation/multi-species.md
+          - Published TFRecords (Enformer/Borzoi): guides/data-preparation/published-tfrecords.md
   - Infrastructure:
       - infrastructure/index.md
       - Docker: infrastructure/docker.md
@@ -140,8 +159,13 @@ extra:
       link: https://github.com/AllenOCTO/RegRex
   version:
     provider: mike
+    default: stable
+    alias: true
 
 extra_css:
   - stylesheets/extra.css
+
+extra_javascript:
+  - javascripts/tutorial-code.js
 
 copyright: Copyright &copy; 2025 Allen Institute

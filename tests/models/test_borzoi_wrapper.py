@@ -9,6 +9,7 @@ Test coverage includes:
 - Error handling
 """
 
+import sys
 from unittest.mock import Mock, patch
 
 import pytest
@@ -107,8 +108,8 @@ class TestModelProperties:
 
     def test_default_output_bins(self, mock_borzoi_from_hparams):
         """Test default output_bins when not specified."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=196608, bin_size=32)
-        assert wrapper.output_bins == 16384  # BORZOI_DEFAULT_OUTPUT_BINS
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=524288, bin_size=32)
+        assert wrapper.output_bins == 6144  # BORZOI_DEFAULT_OUTPUT_BINS
 
     def test_custom_parameters(self, mock_borzoi_from_hparams):
         """Test custom bin_size and output_bins."""
@@ -655,12 +656,75 @@ class TestModelDimParameter:
         assert call_kwargs["bins_to_return"] == 16, "bins_to_return should match output_bins"
 
 
+class TestFlashAttention:
+    """Test use_flash_attention opt-in and fallback behavior."""
+
+    def test_disabled_by_default(self, mock_borzoi_from_hparams):
+        """flashed kwarg should not be passed when use_flash_attention is False."""
+        BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+
+        call_kwargs = mock_borzoi_from_hparams.call_args[1]
+        assert "flashed" not in call_kwargs
+
+    def test_falls_back_with_warning_when_unavailable(self, mock_borzoi_from_hparams, caplog):
+        """Should warn and use standard attention if flash-attn isn't installed."""
+        with patch("regrex.models.borzoi.importlib.util.find_spec", return_value=None):
+            with caplog.at_level("WARNING"):
+                BorzoiWrapper(
+                    output_heads={"human": 4},
+                    input_length=128,
+                    bin_size=32,
+                    output_bins=8,
+                    use_flash_attention=True,
+                )
+
+        call_kwargs = mock_borzoi_from_hparams.call_args[1]
+        assert "flashed" not in call_kwargs
+        assert "flash-attn is not installed" in caplog.text
+
+    def test_enables_flashed_when_available(self, mock_borzoi_from_hparams):
+        """Should forward flashed=True to Borzoi.from_hparams when flash-attn is installed."""
+        with (
+            patch("regrex.models.borzoi.importlib.util.find_spec", return_value=Mock()),
+            patch.dict(sys.modules, {"flash_attn": Mock()}),
+        ):
+            BorzoiWrapper(
+                output_heads={"human": 4},
+                input_length=128,
+                bin_size=32,
+                output_bins=8,
+                use_flash_attention=True,
+            )
+
+        call_kwargs = mock_borzoi_from_hparams.call_args[1]
+        assert call_kwargs["flashed"] is True
+
+    def test_falls_back_with_warning_when_import_fails(self, mock_borzoi_from_hparams, caplog):
+        """Should warn and fall back if flash-attn is found but fails to import (e.g. ABI mismatch)."""
+        with (
+            patch("regrex.models.borzoi.importlib.util.find_spec", return_value=Mock()),
+            patch.dict(sys.modules, {"flash_attn": None}),
+            caplog.at_level("WARNING"),
+        ):
+            BorzoiWrapper(
+                output_heads={"human": 4},
+                input_length=128,
+                bin_size=32,
+                output_bins=8,
+                use_flash_attention=True,
+            )
+
+        call_kwargs = mock_borzoi_from_hparams.call_args[1]
+        assert "flashed" not in call_kwargs
+        assert "flash-attn could not be imported" in caplog.text
+
+
 class TestPredictOnDesign:
     """Test inherited BaseModel.predict_on_design for BorzoiWrapper.
 
-    Regression tests for a bug where output_bins mismatch caused silent NaN
-    when the model returns fewer bins than output_bins indicates (e.g.,
-    pretrained Borzoi crops to 6144 center bins out of 16384).
+    Regression tests for a bug where a declared ``output_bins`` larger than the
+    model's actual output caused silent NaN in ``predict_on_design`` (the design
+    slice landed outside the true bin range). The guard now raises instead.
     """
 
     def test_short_design_no_nan(self, mock_borzoi_from_hparams):
@@ -684,9 +748,9 @@ class TestPredictOnDesign:
     def test_output_bins_mismatch_raises(self, mock_borzoi_from_hparams):
         """When output_bins property doesn't match actual output, raise ValueError.
 
-        Regression test: pretrained Borzoi may report output_bins=16384 while
-        actually returning 6144 bins.  The old code silently computed wrong bin
-        indices causing NaN for short sequences.  Now we fail loudly.
+        Regression test: a declared ``output_bins`` larger than the model's
+        actual output previously produced wrong bin indices and silent NaN for
+        short design sequences. Now we fail loudly.
         """
         # Mock returns 8 bins, but we claim 16 — simulates the mismatch
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=16)

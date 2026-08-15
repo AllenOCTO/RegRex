@@ -12,7 +12,7 @@ from regrex.training.batch_utils import (
     process_single_batch,
     select_valid_bins,
 )
-from regrex.utils.sequence_encoding import NUM_BASES
+from regrex.utils.sequence_encoding import NUM_BASES, PADDING_INDEX
 
 
 class MockModel(torch.nn.Module):
@@ -275,21 +275,25 @@ class TestProcessSingleBatch:
         assert output.shape[0] == 1
 
     def test_partial_masking(self, single_model, poisson_loss, device):
-        """Test with partial masking."""
+        """Test with partial masking inside the target window.
+
+        MockModel: 196,608 bp input, 896×128=114,688 bp target centred at index
+        40,960 of the sequence.  Padding outside [40960, 155648) must NOT mask
+        target bins (correct Enformer-like behaviour); padding inside MUST.
+        """
         batch = create_batch()
-        # Mask out some sequence positions by setting them to -1 (padding)
-        # This will create masking at the bin level
-        seq_len = batch["seq"].size(1)
-        # Set first ~10% and last ~10% of sequence to padding
-        batch["seq"][:, : seq_len // 10] = -1
-        batch["seq"][:, -seq_len // 10 :] = -1
+        # seq length 196608 → target window [40960, 155648)
+        # Set a range well inside the target window to -1 so bins get masked.
+        # bin_size defaults to 128 → ~78 bins are affected.
+        target_win_start = 40960
+        batch["seq"][:, target_win_start + 1000 : target_win_start + 11000] = PADDING_INDEX
 
         loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
 
         assert_valid_loss(loss)
-        # Check that some positions are masked
+        # Some bins inside the target window must be masked
         assert not torch.all(mask)
-        assert torch.any(mask)  # But not all masked
+        assert torch.any(mask)  # Not everything masked
 
 
 class TestProcessMultiBatch:
@@ -724,15 +728,15 @@ class TestCreateBinMask:
         """Test that exact division (L % n_bins == 0) uses efficient reshape."""
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
-        # 524288 / 16384 = 32 (exact division)
-        seq = torch.randint(0, NUM_BASES, (2, 524288))
-        n_bins = 16384
+        # 262144 / 8192 = 32 (exact division)
+        seq = torch.randint(0, NUM_BASES, (2, 262144))
+        n_bins = 8192
         n_channels = 41
         bin_size = 32
 
         mask = create_bin_mask_from_sequence(seq, n_bins, n_channels, bin_size)
 
-        assert mask.shape == (2, 16384, 41)
+        assert mask.shape == (2, 8192, 41)
         assert mask.dtype == torch.float32
         # All positions should be valid (no padding)
         assert torch.all(mask == 1.0)
@@ -803,16 +807,16 @@ class TestCreateBinMask:
         """Test very large pooling ratios that could cause CUDA errors with adaptive pooling."""
         from regrex.training.batch_utils import create_bin_mask_from_sequence
 
-        # 524288 / 16384 = 32x reduction
-        seq = torch.randint(0, NUM_BASES, (4, 524288))
-        n_bins = 16384
+        # 262144 / 8192 = 32x reduction
+        seq = torch.randint(0, NUM_BASES, (4, 262144))
+        n_bins = 8192
         n_channels = 50
         bin_size = 32
 
         # Should not raise CUDA error
         mask = create_bin_mask_from_sequence(seq, n_bins, n_channels, bin_size)
 
-        assert mask.shape == (4, 16384, 50)
+        assert mask.shape == (4, 8192, 50)
         assert torch.all(mask == 1.0)
 
     def test_partial_bin_masking(self):
@@ -860,15 +864,15 @@ class TestCreateBinMask:
         if not torch.cuda.is_available():
             pytest.skip("CUDA not available")
 
-        seq = torch.randint(0, NUM_BASES, (2, 524288)).cuda()
-        n_bins = 16384
+        seq = torch.randint(0, NUM_BASES, (2, 262144)).cuda()
+        n_bins = 8192
         n_channels = 41
         bin_size = 32
 
         mask = create_bin_mask_from_sequence(seq, n_bins, n_channels, bin_size)
 
         assert mask.device.type == "cuda"
-        assert mask.shape == (2, 16384, 41)
+        assert mask.shape == (2, 8192, 41)
 
 
 class TestBinMaskFromContentMask:
@@ -1236,3 +1240,73 @@ class TestGenomicMultiBinBehaviorNeutral:
         legacy = (legacy > 0.99).float().unsqueeze(-1).expand(2, n_bins, n_channels).bool()
         torch.testing.assert_close(mask.cpu(), legacy)
         assert torch.isfinite(loss)
+
+
+class TestCentralWindowTargetMask:
+    """batch_utils must not pool the full input content_mask when seq > target window."""
+
+    def _make_enformer_like_model(self, output_bins: int = 8, n_channels: int = 2, bin_size: int = 100):
+        """Model whose output covers output_bins * bin_size bases centered in a wider input."""
+
+        class _M(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.bin_size = bin_size
+                self.p = torch.nn.Parameter(torch.ones(1))
+
+            def forward(self, seq):
+                B = seq.size(0)
+                return torch.rand(B, output_bins, n_channels).abs() * self.p.abs() + 0.1
+
+        return _M()
+
+    def test_explicit_target_mask_used_over_content_mask(self):
+        """When batch carries target_mask, it is used directly without content_mask pooling."""
+        from regrex.training.batch_utils import process_single_batch
+
+        device = torch.device("cpu")
+        B, n_bins, C, bin_size = 2, 4, 2, 100
+
+        target_mask = torch.ones(B, n_bins, dtype=torch.bool)
+        target_mask[:, -1] = False  # last bin invalid
+
+        batch = {
+            "seq": torch.randint(0, 5, (B, n_bins * bin_size)),
+            "target": torch.rand(B, n_bins, C).abs() + 0.1,
+            "target_mask": target_mask,
+        }
+        model = self._make_enformer_like_model(output_bins=n_bins, n_channels=C, bin_size=bin_size)
+        loss_fn = torch.nn.PoissonNLLLoss(log_input=False, reduction="mean")
+
+        _, _, _, mask = process_single_batch(batch, model, loss_fn, device)
+        # mask should expand target_mask to (B, n_bins, C)
+        expected = target_mask.unsqueeze(-1).expand(B, n_bins, C)
+        torch.testing.assert_close(mask.cpu(), expected)
+
+    def test_content_mask_cropped_for_wider_input(self):
+        """When seq is wider than output_bins * bin_size, content_mask is center-cropped."""
+        from regrex.training.batch_utils import process_single_batch
+        from regrex.utils.sequence_encoding import PADDING_INDEX
+
+        device = torch.device("cpu")
+        B, n_bins, C, bin_size = 2, 4, 1, 100
+        total_len = 800  # input is 2× the output coverage (n_bins * bin_size = 400)
+
+        # Padding only in the outer flanks — never inside the target window.
+        seq = torch.randint(0, 4, (B, total_len))
+        seq[:, :200] = PADDING_INDEX  # first 200 bp padded (outer left flank)
+
+        # No explicit target_mask: should derive from content_mask with central crop.
+        batch = {
+            "seq": seq,
+            "target": torch.rand(B, n_bins, C).abs() + 0.1,
+        }
+        model = self._make_enformer_like_model(output_bins=n_bins, n_channels=C, bin_size=bin_size)
+        loss_fn = torch.nn.PoissonNLLLoss(log_input=False, reduction="mean")
+
+        _, _, _, mask = process_single_batch(batch, model, loss_fn, device)
+
+        # The central 400 bp of the 800-bp seq starts at offset 200, which is where
+        # the padding ends.  The central window [200, 600) has no padding, so all
+        # 4 target bins should be valid.
+        assert mask.all(), "All target bins must be valid when padding is outside the target window"

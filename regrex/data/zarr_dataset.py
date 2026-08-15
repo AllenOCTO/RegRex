@@ -15,8 +15,26 @@ from torch.utils.data import Dataset, Sampler
 from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
 from regrex.data.specificity import load_specificity_mask
 from regrex.utils.logger import setup_logger
+from regrex.utils.remote_paths import is_remote, rjoin, rparent
 
 logger = setup_logger(__name__)
+
+
+def _path_exists(path: str | Path) -> bool:
+    """Existence check that works for local paths and fsspec URLs (``gs://``)."""
+    if is_remote(path):
+        import fsspec
+
+        fs, _, _ = fsspec.get_fs_token_paths(str(path))
+        return fs.exists(str(path))
+    return Path(path).exists()
+
+
+def _default_tables_dir(zarr_root: str | Path, override: str | Path | None) -> str:
+    """Resolve the coords/tables directory: explicit override, else ``tables/`` beside the zarr."""
+    if override is not None:
+        return str(override)
+    return rjoin(rparent(zarr_root), "tables")
 
 
 def build_celltype_union_mapping(zarr_root: Path, species_list: list[str]) -> dict:
@@ -80,7 +98,7 @@ class SingleSpecieDataset(Dataset):
 
     def __init__(
         self,
-        zarr_root: Path,
+        zarr_root: str | Path,
         split: str,
         species: str,
         split_config: dict,
@@ -103,7 +121,7 @@ class SingleSpecieDataset(Dataset):
                 such as `ReverseComplement` operate on.
             verify_on_init: If True and split_config method is 'orthology', verify index correspondence on init
         """
-        self.zarr_root = Path(zarr_root)
+        self.zarr_root = zarr_root if is_remote(zarr_root) else Path(zarr_root)
         self.split = split
         self.species = species
 
@@ -127,6 +145,64 @@ class SingleSpecieDataset(Dataset):
         # model-input width, i.e. shift_pad=0.
         self.shift_pad = int(self.sequences.attrs.get("shift_pad", 0))
         self.input_length = self.sequences.shape[1] - 2 * self.shift_pad
+
+        # Load per-window padding from the coords parquet so __getitem__ can
+        # produce a geometric content_mask (and target_mask) without reading the
+        # full sequence array. Legacy parquets without target-invalidity columns
+        # omit target_mask so training can derive it from content_mask.
+        tables_dir = _default_tables_dir(self.zarr_root, split_config.get("tables_dir"))
+        coords_path = rjoin(tables_dir, f"{self.species}_coords.parquet")
+        self._padding: np.ndarray | None = None  # (N, 4) int32: [left_pad, right_pad, n_left_inv, n_right_inv]
+        self._has_target_invalidity = False
+        if _path_exists(coords_path):
+            _coords = pd.read_parquet(coords_path)
+            if len(_coords) != self.sequences.shape[0]:
+                msg = (
+                    f"[{species}] coords parquet has {len(_coords)} rows but the zarr "
+                    f"sequence array has {self.sequences.shape[0]}"
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            if "left_pad" in _coords.columns and "right_pad" in _coords.columns:
+                lp = _coords["left_pad"].values.astype(np.int32)
+                rp = _coords["right_pad"].values.astype(np.int32)
+                target_invalidity_columns = {"tgt_n_left_invalid", "tgt_n_right_invalid"}
+                missing_target_invalidity = target_invalidity_columns - set(_coords.columns)
+                self._has_target_invalidity = not missing_target_invalidity
+                if missing_target_invalidity:
+                    logger.warning(
+                        "[%s] coords parquet lacks target-invalidity columns %s; "
+                        "'target_mask' will be omitted so training derives it from "
+                        "'content_mask' (legacy dataset). Rebuild the zarr to store "
+                        "explicit target validity.",
+                        species,
+                        sorted(missing_target_invalidity),
+                    )
+                nl = (
+                    _coords["tgt_n_left_invalid"].values.astype(np.int32)
+                    if "tgt_n_left_invalid" in _coords.columns
+                    else np.zeros(len(_coords), dtype=np.int32)
+                )
+                nr = (
+                    _coords["tgt_n_right_invalid"].values.astype(np.int32)
+                    if "tgt_n_right_invalid" in _coords.columns
+                    else np.zeros(len(_coords), dtype=np.int32)
+                )
+                self._padding = np.stack([lp, rp, nl, nr], axis=1)
+            else:
+                logger.warning(
+                    "[%s] coords parquet lacks 'left_pad'/'right_pad' columns; "
+                    "content_mask will be all-valid and 'target_mask' will be omitted "
+                    "(legacy dataset). Rebuild the zarr to enable accurate masking.",
+                    species,
+                )
+        else:
+            logger.warning(
+                "[%s] coords parquet not found at %s; content_mask will be all-valid "
+                "and 'target_mask' will be omitted.",
+                species,
+                coords_path,
+            )
 
         self.augmentations = build_augmentations(augmentations)
         # The stored window may be wider than input_length (shift_pad>0), so a cropper
@@ -210,14 +286,10 @@ class SingleSpecieDataset(Dataset):
             List of indices for windows on specified chromosomes
         """
         # Load coords — allow explicit override via split_config["tables_dir"]
-        tables_dir_override = split_config.get("tables_dir")
-        if tables_dir_override is not None:
-            tables_dir = Path(tables_dir_override)
-        else:
-            tables_dir = self.zarr_root.parent / "tables"
-        coords_path = tables_dir / f"{self.species}_coords.parquet"
+        tables_dir = _default_tables_dir(self.zarr_root, split_config.get("tables_dir"))
+        coords_path = rjoin(tables_dir, f"{self.species}_coords.parquet")
 
-        if not coords_path.exists():
+        if not _path_exists(coords_path):
             msg = f"Coords file not found: {coords_path}"
             logger.error(msg)
             raise FileNotFoundError(msg)
@@ -304,11 +376,9 @@ class SingleSpecieDataset(Dataset):
             msg = "'splits_dir' must be provided in split_config for orthology-based splitting."
             logger.error(msg)
             raise ValueError(msg)
-        if not isinstance(splits_dir, Path):
-            splits_dir = Path(splits_dir)
-        coords_path = splits_dir / f"{self.species}_coords.parquet"
+        coords_path = rjoin(splits_dir, f"{self.species}_coords.parquet")
 
-        if not coords_path.exists():
+        if not _path_exists(coords_path):
             raise FileNotFoundError(f"Coords file not found: {coords_path}")
 
         # Check if splits have been assigned
@@ -404,15 +474,14 @@ class SingleSpecieDataset(Dataset):
             f"({100.0 * after / max(1, before):.1f}%); sidecar={table_path}"
         )
 
-    def _resolve_specificity_table_path(self, split_config: dict, filt_cfg: dict) -> Path:
+    def _resolve_specificity_table_path(self, split_config: dict, filt_cfg: dict) -> str:
         """Resolve the specificity sidecar path, defaulting to the tables dir."""
         table_path = filt_cfg.get("table_path")
         if table_path is not None:
-            return Path(table_path)
+            return str(table_path)
 
-        tables_dir_override = split_config.get("tables_dir")
-        tables_dir = Path(tables_dir_override) if tables_dir_override is not None else self.zarr_root.parent / "tables"
-        return tables_dir / f"{self.species}_specificity.parquet"
+        tables_dir = _default_tables_dir(self.zarr_root, split_config.get("tables_dir"))
+        return rjoin(tables_dir, f"{self.species}_specificity.parquet")
 
     def _verify_index_correspondence(self, n_random_checks: int = 20, check_boundaries: bool = True):
         """
@@ -424,10 +493,10 @@ class SingleSpecieDataset(Dataset):
         """
         logger.info(f"[{self.species}][{self.split}] Verifying index correspondence...")
 
-        tables_dir = self.zarr_root.parent / "tables"
-        coords_path = tables_dir / f"{self.species}_coords.parquet"
+        tables_dir = _default_tables_dir(self.zarr_root, None)
+        coords_path = rjoin(tables_dir, f"{self.species}_coords.parquet")
 
-        if not coords_path.exists():
+        if not _path_exists(coords_path):
             logger.warning(f"Cannot verify: {coords_path} not found")
             return
 
@@ -519,13 +588,54 @@ class SingleSpecieDataset(Dataset):
 
         target = torch.from_numpy(self.targets[zarr_idx])
 
+        # Compute geometric content_mask (L_wide,) and target_mask (T,) from
+        # per-window padding stored in the coords parquet.  The content_mask
+        # marks synthetic fill (chromosome-end padding) as False; real genomic
+        # bases — including ambiguous N — are True.  The same crop/shift/RC
+        # applied to seq must be applied to content_mask.
+        L_wide = stored_seq.shape[0]
+        T = target.shape[0]
+
+        if self._padding is not None:
+            left_pad, right_pad, n_left_inv, n_right_inv = (
+                int(self._padding[zarr_idx, 0]),
+                int(self._padding[zarr_idx, 1]),
+                int(self._padding[zarr_idx, 2]),
+                int(self._padding[zarr_idx, 3]),
+            )
+        else:
+            left_pad = right_pad = n_left_inv = n_right_inv = 0
+
+        # content_mask over the full stored L_wide window.
+        # Padding from chromosome ends falls at [shift_pad, shift_pad + left_pad) on
+        # the left and [shift_pad + input_length - right_pad, shift_pad + input_length)
+        # on the right. At contig boundaries, the shift_pad flanks can also contain
+        # synthetic fill, but wide-window padding is not stored separately, so those
+        # positions are currently treated as real. Storing wide_left_pad/wide_right_pad
+        # would close this gap.
+        content_mask = torch.ones(L_wide, dtype=torch.bool)
+        if left_pad > 0:
+            content_mask[self.shift_pad : self.shift_pad + left_pad] = False
+        if right_pad > 0:
+            content_mask[self.shift_pad + self.input_length - right_pad : self.shift_pad + self.input_length] = False
+
         sample: dict[str, Any] = {
             "seq": stored_seq,
             "target": target,
+            "content_mask": content_mask,
             "index": zarr_idx,
             "reverse_complemented": False,
             "shift": 0,
         }
+        if self._has_target_invalidity:
+            # target_mask over the T target bins; edge bins that fall outside the
+            # real genomic span are invalid.
+            target_mask = torch.ones(T, dtype=torch.bool)
+            if n_left_inv > 0:
+                target_mask[:n_left_inv] = False
+            if n_right_inv > 0:
+                target_mask[-n_right_inv:] = False
+            sample["target_mask"] = target_mask
 
         # A cropper always runs first (guaranteed in __init__), selecting the
         # input_length window from the stored flanked store; every later augmentation
@@ -556,7 +666,7 @@ class MultiSpecieRandomDataset(Dataset):
 
     def __init__(
         self,
-        zarr_root: Path,
+        zarr_root: str | Path,
         split: str,
         species_list: list[str],
         split_config: dict,
@@ -579,7 +689,7 @@ class MultiSpecieRandomDataset(Dataset):
                 instances so per-species state (e.g. `StochasticShift`'s effective
                 `max_shift` after `validate`) can't leak across species.
         """
-        self.zarr_root = Path(zarr_root)
+        self.zarr_root = zarr_root if is_remote(zarr_root) else Path(zarr_root)
         self.split = split
         self.species_list = species_list
         self.seed = seed

@@ -16,20 +16,20 @@ We maintain two Docker images, both built on `ai1-fab/cuda12.8-dev-ubuntu22.04-n
 
 | Image | Purpose | Includes repo? | Use case |
 |-------|---------|----------------|----------|
-| `ed-session` | Interactive sessions | No | Development, debugging, exploration |
-| `ed-experiment` | Experiments | Yes (`main` branch, `uv sync` pre-run) | Training runs, generation, evaluation |
+| `rr-session` | Interactive sessions | No | Development, debugging, exploration |
+| `rr-experiment` | Experiments | Yes (`main` branch, `uv sync` pre-run) | Training runs, generation, evaluation |
 
 !!! note
-    `ed-session` is intentionally minimal — install your Python environment via `uv sync` inside the container and keep it persistent across sessions in your home directory. `ed-experiment` ships with the repo and dependencies pre-installed at `/work/RegRex`, and supports `git pull` out of the box (read-only PAT baked in).
+    `rr-session` is intentionally minimal — install your Python environment via `uv sync` inside the container and keep it persistent across sessions in your home directory. `rr-experiment` ships with the repo and dependencies pre-installed at `/work/RegRex`, and supports `git pull` out of the box (read-only PAT baked in).
 
 **Default configuration:**
 
 | Setting | Value |
 |---------|-------|
-| Workspace | `ai1/nautilex-ed` |
+| Workspace | `ai1/RegRex` |
 | Username | `kasia` |
-| Interactive image | `ed-session` |
-| Experiment image | `ed-experiment` |
+| Interactive image | `rr-session` |
+| Experiment image | `rr-experiment` |
 
 Change the workspace and username if you are building your own images or running in a different workspace.
 
@@ -40,8 +40,8 @@ Change the workspace and username if you are building your own images or running
 ```bash
 beaker session create \
   --gpus N_GPUS \
-  --workspace ai1/nautilex-ed \
-  --image beaker://kasia/ed-session \
+  --workspace ai1/RegRex \
+  --image beaker://kasia/rr-session \
   --detach /bin/bash
 ```
 
@@ -62,7 +62,7 @@ Authenticate once by setting `beaker config set user_token YOUR_TOKEN` in your e
 
 #### Compose and submit, step by step
 
-The steps below build and submit a single generation task on the `ed-experiment` image (repo pre-cloned at `/work/RegRex`). Run them in a Python shell or notebook so you can inspect the spec as you go, then submit.
+The steps below build and submit a single generation task on the `rr-experiment` image (repo pre-cloned at `/work/RegRex`). Run them in a Python shell or notebook so you can inspect the spec as you go, then submit.
 
 **1. Import the spec builders and the client:**
 
@@ -79,10 +79,10 @@ from beaker import (
 **2. Point at your workspace, budget, image, and clusters:**
 
 ```python
-workspace = "ai1/nautilex-ed"
-budget = "ai1/nautilex"
-image = "kasia/ed-experiment"
-clusters = ["ai1/octo-nautilex-aws-h100", "ai1/octo-hub-aws-h200"]
+workspace = "ai1/RegRex"
+budget = "ai1/octo.ai"
+image = "kasia/rr-experiment"
+clusters = ["ai1/octo.ai-aws-g6e"]
 ```
 
 **3. Wire up secrets** (must be pre-created in your Beaker workspace):
@@ -160,12 +160,12 @@ Once you have a spec you are happy with, collect these steps into a `submit_expe
 
 ### Environment setup differences
 
-**Beaker sessions (interactive, `ed-session`):**
+**Beaker sessions (interactive, `rr-session`):**
 
 - Assumes home directory is persistent across executions
 - Run `uv sync` once — `uv` tracks your environment automatically
 
-**Beaker experiments (`ed-experiment`):**
+**Beaker experiments (`rr-experiment`):**
 
 - Environment is ephemeral and recreated for each run
 - Repo and deps are pre-installed at `/work/RegRex`
@@ -188,7 +188,7 @@ First, pull the base CUDA image:
 beaker image pull ai1-fab/cuda12.8-dev-ubuntu22.04-notorch ai1-fab/cuda12.8-dev-ubuntu22.04-notorch
 ```
 
-**Interactive image (`ed-session`):**
+**Interactive image (`rr-session`):**
 
 ??? note "Dockerfile.session"
     ```dockerfile
@@ -198,7 +198,11 @@ beaker image pull ai1-fab/cuda12.8-dev-ubuntu22.04-notorch ai1-fab/cuda12.8-dev-
 
     ENV DEBIAN_FRONTEND=noninteractive TZ=America/Los_Angeles
 
-    RUN apt-get update && apt-get install -y \
+    # The base image ships a LunarG Vulkan source for 1.3.275, which LunarG has
+    # since retired -- the repo no longer serves a Release file and apt-get
+    # update fails hard. Nothing here needs Vulkan, so drop the source.
+    RUN rm -f /etc/apt/sources.list.d/lunarg-vulkan-*.list && \
+    apt-get update && apt-get install -y \
     texinfo \
     tzdata \
     cowsay \
@@ -220,17 +224,17 @@ beaker image pull ai1-fab/cuda12.8-dev-ubuntu22.04-notorch ai1-fab/cuda12.8-dev-
 
 ```bash
 # from the directory containing Dockerfile.session
-docker build -f Dockerfile.session --tag ed-session:cuda12.8-dev-ubuntu22.04-notorch .
-beaker image create --name ed-session ed-session:cuda12.8-dev-ubuntu22.04-notorch --workspace <WORKSPACE_NAME>
+docker build -f Dockerfile.session --tag rr-session:cuda12.8-dev-ubuntu22.04-notorch .
+beaker image create --name rr-session rr-session:cuda12.8-dev-ubuntu22.04-notorch --workspace <WORKSPACE_NAME>
 ```
 
 If updating an existing image, delete the old one first to avoid name conflicts:
 
 ```bash
-beaker image delete <USERNAME>/ed-session
+beaker image delete <USERNAME>/rr-session
 ```
 
-**Experiment image (`ed-experiment`):**
+**Experiment image (`rr-experiment`):**
 
 The experiment image needs a `GITHUB_TOKEN` (read-only PAT) baked in so that `git pull` works at runtime:
 
@@ -241,7 +245,19 @@ The experiment image needs a `GITHUB_TOKEN` (read-only PAT) baked in so that `gi
     SHELL ["/bin/bash", "-c"]
     ENV DEBIAN_FRONTEND=noninteractive TZ=America/Los_Angeles
 
-    RUN apt-get update && apt-get install -y \
+    # `uv sync` re-locks whenever uv.lock disagrees with pyproject.toml, which
+    # rewrites the file and leaves a dirty working tree -- the runtime
+    # `git checkout` of a feature branch then aborts on "local changes to
+    # uv.lock". The release workflow now keeps the two in sync, so this is
+    # defence in depth; it also gives experiment jobs exactly the locked
+    # dependencies rather than a fresh resolution.
+    ENV UV_FROZEN=1
+
+    # The base image ships a LunarG Vulkan source for 1.3.275, which LunarG has
+    # since retired -- the repo no longer serves a Release file and apt-get
+    # update fails hard. Nothing here needs Vulkan, so drop the source.
+    RUN rm -f /etc/apt/sources.list.d/lunarg-vulkan-*.list && \
+      apt-get update && apt-get install -y \
       texinfo tzdata tree pkg-config libfreetype6-dev
 
     RUN ln -fs /usr/share/zoneinfo/$TZ /etc/localtime && \
@@ -256,19 +272,25 @@ The experiment image needs a `GITHUB_TOKEN` (read-only PAT) baked in so that `gi
       mkdir -p /work && \
       git clone "https://$(cat /run/secrets/github_token)@github.com/AllenOCTO/RegRex.git" /work/RegRex && \
       cd /work/RegRex && \
-      uv sync
+      uv sync --frozen && \
+      git diff --exit-code
 
     WORKDIR /work/RegRex
     ```
 
+    The trailing `git diff --exit-code` fails the build if anything in the clone
+    was modified during `uv sync`. The image is only useful if its working tree
+    is pristine, so it is better to find out at build time than when a job's
+    `git checkout` aborts halfway through a run.
+
 ```bash
-export GITHUB_TOKEN=$(beaker secret read ED_GITHUB_TOKEN --workspace ai1/nautilex-ed)
+export GITHUB_TOKEN=$(beaker secret read ED_GITHUB_TOKEN --workspace ai1/RegRex)
 
 docker build -f Dockerfile.experiment \
   --secret id=github_token,env=GITHUB_TOKEN \
-  --tag ed-experiment:cuda12.8-dev-ubuntu22.04-notorch .
+  --tag rr-experiment:cuda12.8-dev-ubuntu22.04-notorch .
 
-beaker image create --name ed-experiment ed-experiment:cuda12.8-dev-ubuntu22.04-notorch --workspace <WORKSPACE_NAME>
+beaker image create --name rr-experiment rr-experiment:cuda12.8-dev-ubuntu22.04-notorch --workspace <WORKSPACE_NAME>
 ```
 
 !!! warning
@@ -277,3 +299,15 @@ beaker image create --name ed-experiment ed-experiment:cuda12.8-dev-ubuntu22.04-
 ## Verifying your setup
 
 Walk through [Compose and submit, step by step](#compose-and-submit-step-by-step) with the image set to your own and submit the example task. Check that it runs successfully with GPU support — the task should reach the `running` state on your cluster and stream logs in the Beaker UI.
+
+After rebuilding an image and before pushing it to Beaker, check that the working tree stays pristine across a branch switch — an experiment image is only useful if jobs can `git checkout` the branch they are meant to run:
+
+```bash
+docker run --rm --entrypoint /bin/bash <IMAGE_TAG> -c '
+  cd /work/RegRex
+  git status --porcelain          # must print nothing
+  git fetch origin && git checkout -B dev origin/dev
+  uv sync && git status --porcelain   # must still print nothing
+  uv run python -c "import regrex, torch; print(torch.__version__)"
+'
+```

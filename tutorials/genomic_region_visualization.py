@@ -33,11 +33,13 @@
 # ## Setup
 
 # %%
+import os
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from omegaconf import OmegaConf
-from pathlib import Path
 
 from regrex.data import SequenceData, generate_synthetic_sequence
 from regrex.interpretation import (
@@ -56,13 +58,13 @@ logger = setup_logger("genomic_region_visualization")
 
 # %%
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-OUTPUT_DIR = Path("../interpretability_plots")
+OUTPUT_DIR = Path(os.environ.get("REGREX_TUTORIAL_OUTPUT_DIR", "output")) / "genomic_region_visualization"
 RANDOM_SEED = 42
 
 # Coordinates used for axis labels — the sequence itself is synthetic
 CHROM = "chr7"
 REGION_START = 117_550_000
-REGION_END   = REGION_START + 196_608
+REGION_END = REGION_START + 196_608
 
 # %% [markdown]
 # ## Load model
@@ -73,14 +75,11 @@ torch.cuda.empty_cache()  # free stale allocations if kernel was previously run
 model.to(DEVICE)
 model.eval()
 
-BIN_SIZE     = model.bin_size
+BIN_SIZE = model.bin_size
 INPUT_LENGTH = model.input_length
-OUTPUT_BINS  = model.output_bins
+OUTPUT_BINS = model.output_bins
 MODEL_DEVICE = next(model.parameters()).device  # e.g. cuda:0, not just "cuda"
-logger.info(
-    f"Enformer on {DEVICE} — input={INPUT_LENGTH:,} bp, "
-    f"bin_size={BIN_SIZE}, output_bins={OUTPUT_BINS}"
-)
+logger.info(f"Enformer on {DEVICE} — input={INPUT_LENGTH:,} bp, bin_size={BIN_SIZE}, output_bins={OUTPUT_BINS}")
 
 # %% [markdown]
 # ## Generate a synthetic sequence and run inference
@@ -101,17 +100,17 @@ seq_data = SequenceData(
 logger.info(f"Synthetic sequence: {INPUT_LENGTH:,} bp")
 
 with torch.no_grad():
-    onehot = seq_data.prepare_onehot().to(DEVICE)              # (1, L, 4)
+    onehot = seq_data.prepare_onehot().to(DEVICE)  # (1, L, 4)
     predictions = model.forward_onehot(onehot, species="human")  # (1, bins, tracks)
 
-predictions_np = predictions[0].cpu().numpy()   # (output_bins, num_tracks)
+predictions_np = predictions[0].cpu().numpy()  # (output_bins, num_tracks)
 logger.info(f"Predictions shape: {predictions_np.shape}")
 
 # %% [markdown]
 # ## Compute attribution scores
 
 # %%
-TARGET_IDX = 0   # first track (DNASE:GM12878 for pretrained Enformer)
+TARGET_IDX = 0  # first track (DNASE:GM12878 for pretrained Enformer)
 logger.info(f"Computing saliency attribution for track {TARGET_IDX}")
 
 scores, _ = contribution_scores(
@@ -136,12 +135,12 @@ logger.info(f"Attribution shape: {attributions_np.shape}")
 # - **phylop_scores** — random conservation-like scores
 
 # %%
-n_input_bins = INPUT_LENGTH // BIN_SIZE   # 1536
+n_input_bins = INPUT_LENGTH // BIN_SIZE  # 1536
 
 rng = np.random.default_rng(RANDOM_SEED)
 
 # Tile the 896-bin predictions up to 1536 bins and add noise
-pred_track = predictions_np[:, TARGET_IDX]   # (output_bins,)
+pred_track = predictions_np[:, TARGET_IDX]  # (output_bins,)
 targets_full = np.abs(
     np.interp(
         np.linspace(0, 1, n_input_bins),
@@ -151,7 +150,7 @@ targets_full = np.abs(
     + rng.normal(0, pred_track.std() * 0.3, n_input_bins)
 ).clip(0)
 
-phylop_scores = rng.normal(1.5, 0.8, n_input_bins).clip(0, 8)   # plausible PhyloP range
+phylop_scores = rng.normal(1.5, 0.8, n_input_bins).clip(0, 8)  # plausible PhyloP range
 
 logger.info(f"targets_full shape: {targets_full.shape}, max={targets_full.max():.3f}")
 logger.info(f"phylop_scores shape: {phylop_scores.shape}")
@@ -189,13 +188,13 @@ logger.info(f"phylop_scores shape: {phylop_scores.shape}")
 # Two synthetic genes centred in the output region
 edge_crop = (INPUT_LENGTH - OUTPUT_BINS * BIN_SIZE) // 2
 output_start = REGION_START + edge_crop
-output_end   = REGION_START + INPUT_LENGTH - edge_crop
+output_end = REGION_START + INPUT_LENGTH - edge_crop
 
 genes = [
     {
         "gene_name": "GENE_A",
         "start": output_start + 10_000,
-        "end":   output_start + 40_000,
+        "end": output_start + 40_000,
         "strand": "+",
         "exons": [
             (output_start + 10_000, output_start + 20_000),
@@ -205,7 +204,7 @@ genes = [
     {
         "gene_name": "GENE_B",
         "start": output_start + 55_000,
-        "end":   output_start + 80_000,
+        "end": output_start + 80_000,
         "strand": "-",
         "exons": [
             (output_start + 55_000, output_start + 65_000),
@@ -223,8 +222,8 @@ logger.info(f"Created {len(genes)} synthetic gene annotations")
 
 # %%
 pred_start_coord = REGION_START + edge_crop
-bin_centers       = pred_start_coord + (np.arange(OUTPUT_BINS) + 0.5) * BIN_SIZE
-input_bin_centers = REGION_START    + (np.arange(n_input_bins) + 0.5) * BIN_SIZE
+bin_centers = pred_start_coord + (np.arange(OUTPUT_BINS) + 0.5) * BIN_SIZE
+input_bin_centers = REGION_START + (np.arange(n_input_bins) + 0.5) * BIN_SIZE
 
 fig, axes = plt.subplots(2, 1, figsize=(14, 5), sharex=True)
 
@@ -252,35 +251,37 @@ plt.show()
 # %%
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-viz_cfg = OmegaConf.create({
-    "model": {"bin_size": BIN_SIZE},
-    "genomic_region": {
-        "visualization": {
-            "output_file": "genomic_region_simulated.png",
-            "dpi": 150,
-            "figsize_width": 16,
-            "figsize_per_track": 1.5,
-            "show_target": True,
-            "show_prediction": True,
-            "show_attribution": True,
-            "show_genes": True,
-            "show_enhancers": False,
-            "show_phylop": True,
-            "show_ccres": False,
-            "show_flanking_grey": True,
-            "show_input_region": True,
-            "gene_track": {
-                "show_gene_names": True,
-                "font_size": 8,
-                "max_gene_name_length": 20,
-            },
-            "attribution_track": {
-                "plot_type": "line",
-                "color": "purple",
-            },
-        }
-    },
-})
+viz_cfg = OmegaConf.create(
+    {
+        "model": {"bin_size": BIN_SIZE},
+        "genomic_region": {
+            "visualization": {
+                "output_file": "genomic_region_simulated.png",
+                "dpi": 150,
+                "figsize_width": 16,
+                "figsize_per_track": 1.5,
+                "show_target": True,
+                "show_prediction": True,
+                "show_attribution": True,
+                "show_genes": True,
+                "show_enhancers": False,
+                "show_phylop": True,
+                "show_ccres": False,
+                "show_flanking_grey": True,
+                "show_input_region": True,
+                "gene_track": {
+                    "show_gene_names": True,
+                    "font_size": 8,
+                    "max_gene_name_length": 20,
+                },
+                "attribution_track": {
+                    "plot_type": "line",
+                    "color": "purple",
+                },
+            }
+        },
+    }
+)
 
 plot_genomic_region(
     chrom=CHROM,
@@ -309,11 +310,11 @@ logger.info(f"Saved genomic region plot to {OUTPUT_DIR / 'genomic_region_simulat
 # running a second forward pass.
 
 # %%
-SNP_OFFSET = INPUT_LENGTH // 2   # position within the input window
-REF_BASE   = "C"
-ALT_BASE   = "T"
+SNP_OFFSET = INPUT_LENGTH // 2  # position within the input window
+REF_BASE = "C"
+ALT_BASE = "T"
 
-seq_str_alt = seq_str[:SNP_OFFSET] + ALT_BASE + seq_str[SNP_OFFSET + 1:]
+seq_str_alt = seq_str[:SNP_OFFSET] + ALT_BASE + seq_str[SNP_OFFSET + 1 :]
 alt_data = SequenceData(
     [seq_str_alt],
     input_length=INPUT_LENGTH,
@@ -325,14 +326,11 @@ with torch.no_grad():
     alt_onehot = alt_data.prepare_onehot().to(DEVICE)
     alt_predictions = model.forward_onehot(alt_onehot, species="human")
 
-alt_np = alt_predictions[0, :, TARGET_IDX].cpu().numpy()   # (output_bins,)
-wt_np  = pred_track
+alt_np = alt_predictions[0, :, TARGET_IDX].cpu().numpy()  # (output_bins,)
+wt_np = pred_track
 
 var_genomic_pos = REGION_START + SNP_OFFSET
-logger.info(
-    f"Variant {CHROM}:{var_genomic_pos:,} {REF_BASE}→{ALT_BASE}: "
-    f"mean Δ = {(alt_np - wt_np).mean():.4f}"
-)
+logger.info(f"Variant {CHROM}:{var_genomic_pos:,} {REF_BASE}→{ALT_BASE}: mean Δ = {(alt_np - wt_np).mean():.4f}")
 
 # %%
 fig = plot_variant_effect(

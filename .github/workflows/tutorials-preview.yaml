@@ -1,0 +1,150 @@
+name: Publish Tutorial Preview
+
+on:
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Validate Tutorials workflow run containing the site artifact
+        required: false
+        type: string
+      preview_name:
+        description: Preview path name, for example pr-322
+        required: true
+        type: string
+      operation:
+        description: Publish or remove the preview
+        required: true
+        default: publish
+        type: choice
+        options:
+          - publish
+          - delete
+
+permissions:
+  actions: read
+  contents: write
+  pages: write
+
+concurrency:
+  group: documentation-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish temporary site
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment:
+      name: tutorial-preview
+    steps:
+      - name: Validate inputs
+        env:
+          OPERATION: ${{ inputs.operation }}
+          PREVIEW_NAME: ${{ inputs.preview_name }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          if [[ ! "$PREVIEW_NAME" =~ ^pr-[0-9]+$ ]]; then
+            echo "preview_name must have pr-N form" >&2
+            exit 1
+          fi
+          if [[ "$OPERATION" == "publish" && ! "$RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "run_id must be numeric when publishing" >&2
+            exit 1
+          fi
+
+      - name: Download rendered site
+        if: inputs.operation == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir downloaded
+
+      - name: Locate rendered site
+        if: inputs.operation == 'publish'
+        run: |
+          mapfile -t indexes < <(find downloaded -path '*/site/index.html' -type f)
+          if [[ "${#indexes[@]}" -ne 1 ]]; then
+            echo "Expected exactly one rendered site artifact" >&2
+            exit 1
+          fi
+          echo "SITE_DIR=$(dirname "${indexes[0]}")" >> "$GITHUB_ENV"
+
+      - name: Checkout Pages branch
+        uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+          path: pages
+
+      - name: Update preview
+        env:
+          OPERATION: ${{ inputs.operation }}
+          PREVIEW_NAME: ${{ inputs.preview_name }}
+        run: |
+          git -C pages config user.name "github-actions[bot]"
+          git -C pages config user.email "github-actions[bot]@users.noreply.github.com"
+          git -C pages rm -r --ignore-unmatch "previews/$PREVIEW_NAME"
+          if [[ "$OPERATION" == "publish" ]]; then
+            mkdir -p "pages/previews/$PREVIEW_NAME"
+            cp -a "$SITE_DIR/." "pages/previews/$PREVIEW_NAME/"
+            git -C pages add "previews/$PREVIEW_NAME"
+          fi
+          if git -C pages diff --cached --quiet; then
+            echo "Preview already matches the requested state"
+            exit 0
+          fi
+          git -C pages commit -m "docs: $OPERATION tutorial preview $PREVIEW_NAME"
+          git -C pages push origin gh-pages
+
+      - name: Request Pages build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
+
+      - name: Add preview link
+        if: inputs.operation == 'publish'
+        env:
+          PREVIEW_NAME: ${{ inputs.preview_name }}
+        run: |
+          {
+            echo "## Tutorial preview"
+            echo
+            echo "https://reimagined-lamp-kznyv6q.pages.github.io/previews/$PREVIEW_NAME/"
+            echo
+            echo "Rerun this workflow with operation=delete when review is complete."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  cleanup:
+    name: Remove closed PR preview
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Pages branch
+        uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+          path: pages
+
+      - name: Remove preview
+        id: remove
+        env:
+          PREVIEW_NAME: pr-${{ github.event.pull_request.number }}
+        run: |
+          git -C pages config user.name "github-actions[bot]"
+          git -C pages config user.email "github-actions[bot]@users.noreply.github.com"
+          git -C pages rm -r --ignore-unmatch "previews/$PREVIEW_NAME"
+          if git -C pages diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git -C pages commit -m "docs: delete tutorial preview $PREVIEW_NAME"
+          git -C pages push origin gh-pages
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Request Pages build
+        if: steps.remove.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"

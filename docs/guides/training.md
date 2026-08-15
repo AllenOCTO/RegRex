@@ -60,6 +60,35 @@ uv run python regrex/train.py \
     name=alphagenome_test
 ```
 
+AlphaGenome exposes one prediction-space setting for both integer and one-hot
+inputs:
+
+| `model.prediction_space` | Upstream flag | Use |
+|--------------------------|---------------|-----|
+| `experimental` (default) | `return_scaled_predictions=False` | Raw BigWig targets, standard RegRex Poisson training, inference, design, and interpretation |
+| `model` | `return_scaled_predictions=True` | Custom losses that also scale targets with the AlphaGenome head's target-scaling transform |
+
+The default is `experimental` because RegRex stores binned BigWig measurements
+without AlphaGenome's target transform and compares predictions directly with
+those targets. Request the alternate space with
+`model.prediction_space=model`; predictions and targets must always use the
+same space.
+
+!!! warning "Compatibility for existing AlphaGenome results"
+    Standard `forward()` training and inference already used experimental space
+    and do not need rerunning. Before this fix, `forward_onehot()` instead used
+    model space. Re-score persisted AlphaGenome design, gradient attribution,
+    variant/evaluation, or interpretation results produced through
+    `forward_onehot()`. Standard training runs and scalar MPRA adapter runs are
+    unaffected.
+
+    `prediction_space` is not stored in Lightning checkpoints — it comes from
+    the Hydra config at load time. If you trained with
+    `model.prediction_space=model`, set it explicitly when reloading the
+    checkpoint (e.g. `model=alphagenome_from_checkpoint
+    model.prediction_space=model`); otherwise the default `experimental` will
+    be used silently.
+
 ## Key configuration options
 
 ### Model
@@ -68,7 +97,7 @@ uv run python regrex/train.py \
 |----------|-------------|
 | `model=enformer` | Enformer architecture (196,608 bp input, 896 output bins) |
 | `model=dilated_cnn` | Dilated CNN (2,114 bp input, GAP pooling, 1 output bin) |
-| `model=borzoi` | Borzoi architecture (524,288 bp input, 16,384 output bins) |
+| `model=borzoi` | Borzoi architecture (524,288 bp input, 6,144 output bins) |
 | `model=alphagenome` | AlphaGenome architecture (1,048,576 bp input, 8,192 output bins) |
 
 ### Data

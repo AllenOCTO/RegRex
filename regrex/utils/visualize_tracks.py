@@ -1,8 +1,10 @@
 """Visualization utilities for genomic track predictions."""
 
+import os
+
 import matplotlib
 
-matplotlib.use("Agg")  # headless backend — must be set before importing pyplot
+matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
 import matplotlib.pyplot as plt
 import numpy as np
 

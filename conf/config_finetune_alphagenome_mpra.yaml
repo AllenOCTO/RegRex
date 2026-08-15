@@ -1,0 +1,85 @@
+# Two-stage AlphaGenome fine-tuning on lentiMPRA activity (scalar sequence-to-value).
+#
+# Reproduces the autosome-ru/human_legnet + alphagenome_FT_MPRA HepG2 recipe: a frozen-
+# encoder linear probe (Stage 1) followed by full encoder fine-tuning (Stage 2), scoring
+# the 281 bp reporter construct (CRE + promoter + barcode) down to one activity value.
+#
+# Prepare the data with the companion tutorial (tutorials/alphagenome_mpra_finetuning.py):
+# it downloads from human_legnet, builds the 281 bp construct + fold split via
+# scripts/mpra/prepare_lentimpra.py, and keeps forward-strand rows only (drops rev==1).
+# Then point this config at the resulting CSV:
+#   uv run python regrex/train.py --config-name config_finetune_alphagenome_mpra \
+#     data.table_path=data/lentimpra/HepG2_train.csv
+#
+# Held-out test (fold 10) pooled Pearson reproduces ~0.86 (probe) / ~0.89 (fine-tuned).
+defaults:
+  - data: lentimpra                 # SequenceRegressionDataModule, 281 bp construct
+  - metrics: dilated_cnn            # pooled Pearson (PearsonCorrAcrossBatchPerTarget) + MAE/MSE
+  - loss: mse
+  - trainer: default
+  - optimizer: adam
+  - scheduler: constant_lr          # flat LR, matching the reference
+  - callbacks@callbacks.model_checkpoint: model_checkpoint
+  - callbacks@callbacks.early_stopping: early_stopping
+  - override hydra/job_logging: custom
+  - _self_
+
+seed: 2301
+learning_rate: 3e-4                  # constant, both stages
+
+mode: ${data.mode}
+name: finetune_alphagenome_mpra_${mode}
+
+matmul_precision:
+  _target_: torch.set_float32_matmul_precision
+  precision: medium
+
+data:
+  input_length: 281
+  batch_size: 256                    # x accumulate_grad_batches below = 1024 effective
+
+optimizer:
+  weight_decay: 1e-6
+
+trainer:
+  # Effective batch 1024 without the memory cost. Lower batch_size / raise this to fit
+  # smaller GPUs (keep the product at 1024 to match the reference).
+  accumulate_grad_batches: 4
+
+callbacks:
+  model_checkpoint:
+    save_top_k: 1                    # keep only the best-by-val checkpoint (per stage)
+    save_last: false
+  early_stopping:
+    patience: 5                      # ~5 epochs without val__loss improvement (reference behaviour)
+
+finetuning:
+  pretrained_model:
+    _target_: regrex.models.checkpoint_utils.load_model_from_pretrained
+    model_name: gtca/alphagenome_pytorch
+    source: alphagenome
+    filename: model_all_folds.safetensors
+    primary_modality: atac
+    primary_resolution: 128
+  adapter:
+    model_type: alphagenome_mpra     # AlphaGenomeAdapter scalar readout -> (B, 1, 1)
+    pooling:                         # concat all encoder bins; needs the exact bin count
+      _target_: regrex.models.pooling.FlattenPool
+      n_bins: 3                      # 281 bp -> 3 encoder bins at 128 bp resolution
+    hidden_sizes: [1024]
+    dropout: 0.1
+    input_length: ${data.input_length}
+  freezing:
+    unfreeze_groups: [head]          # Stage 1: probe the frozen encoder
+
+two_stage:
+  enabled: true
+  second_stage_lr: 3e-4              # same flat LR as Stage 1
+  second_stage_epochs: 50
+  unfreeze_groups: [encoder]         # Stage 2: reload best probe, unfreeze the encoder
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: hydraruns/${name}

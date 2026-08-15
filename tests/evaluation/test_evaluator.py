@@ -17,6 +17,7 @@ from omegaconf import OmegaConf
 from regrex.evaluation.evaluator import (
     EvaluationResults,
     _compute_metrics_for_bundle,
+    _resolve_shared_enhancer_ids,
     _resolve_shared_labels,
     run_evaluation,
 )
@@ -29,10 +30,10 @@ class TestComputeMetricsForBundle:
     def bundle(self) -> PredBundle:
         """Synthetic PredBundle with known properties."""
         rng = np.random.default_rng(42)
-        N, L, C = 16, 32, 4
-        targets = rng.standard_normal((N, L, C)).astype(np.float32)
-        preds = (targets + rng.standard_normal((N, L, C)) * 0.2).astype(np.float32)
-        mask = np.ones((N, L, C), dtype=np.float32)
+        N, output_bins, C = 16, 32, 4
+        targets = rng.standard_normal((N, output_bins, C)).astype(np.float32)
+        preds = (targets + rng.standard_normal((N, output_bins, C)) * 0.2).astype(np.float32)
+        mask = np.ones((N, output_bins, C), dtype=np.float32)
         mask[:, -4:, :] = 0.0
 
         preds_collapsed = (preds * mask).sum(axis=1) / mask.sum(axis=1).clip(min=1)
@@ -127,11 +128,11 @@ class TestRunEvaluation:
 
         # Mock predictions
         rng = np.random.default_rng(42)
-        N, L, C = 8, 16, 3
+        N, output_bins, C = 8, 16, 3
         bundle = PredBundle(
-            preds=rng.standard_normal((N, L, C)).astype(np.float32),
-            targets=rng.standard_normal((N, L, C)).astype(np.float32),
-            mask=np.ones((N, L, C), dtype=np.float32),
+            preds=rng.standard_normal((N, output_bins, C)).astype(np.float32),
+            targets=rng.standard_normal((N, output_bins, C)).astype(np.float32),
+            mask=np.ones((N, output_bins, C), dtype=np.float32),
             preds_collapsed=rng.standard_normal((N, C)).astype(np.float32),
             targets_collapsed=rng.standard_normal((N, C)).astype(np.float32),
         )
@@ -154,6 +155,8 @@ class TestRunEvaluation:
         assert len(result) == 2
         assert set(result["metric"]) == {"mae", "mse"}
         assert all(np.isfinite(result["mean"]))
+        assert mock_predict.call_args.kwargs["model_reference"].endswith("model.ckpt")
+        assert mock_predict.call_args.kwargs["data_config"]["_target_"] == "unittest.mock.MagicMock"
 
 
 class TestRunEvaluationCombined:
@@ -257,3 +260,23 @@ class TestResolveSharedLabels:
         scored = [self._scored(a, ["t0"]), self._scored(b, ["t1"])]
         with pytest.raises(ValueError, match="no target label is shared"):
             _resolve_shared_labels(scored, [a, b])
+
+
+class TestResolveSharedEnhancerIds:
+    @staticmethod
+    def _scored(name: str, enhancer_ids: list[str]) -> SimpleNamespace:
+        entry = SimpleNamespace(name=name, enhancer_id_column="Enhancer ID")
+        table = pd.DataFrame({"Enhancer ID": enhancer_ids})
+        return SimpleNamespace(entry=entry, table=table)
+
+    def test_single_source_keeps_all_rows(self) -> None:
+        assert _resolve_shared_enhancer_ids([self._scored("a", ["e1", "e2"])]) is None
+
+    def test_intersects_rows_retained_by_every_source(self) -> None:
+        scored = [self._scored("a", ["e1", "e2"]), self._scored("b", ["e2", "e3"])]
+        assert _resolve_shared_enhancer_ids(scored) == {"e2"}
+
+    def test_empty_intersection_raises(self) -> None:
+        scored = [self._scored("a", ["e1"]), self._scored("b", ["e2"])]
+        with pytest.raises(ValueError, match="No enhancer rows"):
+            _resolve_shared_enhancer_ids(scored)

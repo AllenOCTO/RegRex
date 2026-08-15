@@ -42,3 +42,65 @@
   margin-top: 0;
   color: var(--md-primary-fg-color);
 }
+
+.tutorial-code-controls {
+  margin-bottom: 1rem;
+}
+
+.jupyter-wrapper .jp-Notebook,
+.jupyter-wrapper .jp-Notebook-cell,
+.jupyter-wrapper .jp-Cell-inputWrapper,
+.jupyter-wrapper .jp-Cell-outputWrapper,
+.jupyter-wrapper .jp-InputArea,
+.jupyter-wrapper .jp-OutputArea {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.jupyter-wrapper .jp-Cell-inputWrapper.tutorial-code {
+  align-items: stretch;
+  flex-direction: column;
+}
+
+.tutorial-code-toggle {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  color: var(--md-primary-fg-color);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.35rem 0.6rem;
+}
+
+.tutorial-code-toggle:hover,
+.tutorial-code-toggle:focus-visible {
+  text-decoration: underline;
+}
+
+.jupyter-wrapper .tutorial-code > .jp-InputArea {
+  width: 100%;
+}
+
+.jupyter-wrapper .tutorial-code > .jp-InputArea[hidden] {
+  display: none;
+}
+
+.jupyter-wrapper .highlight,
+.jupyter-wrapper .highlight pre,
+.jupyter-wrapper .jp-OutputArea-child {
+  max-width: 100%;
+}
+
+.jupyter-wrapper .highlight pre,
+.jupyter-wrapper .jp-OutputArea-child {
+  overflow-x: auto;
+}
+
+.jupyter-wrapper img,
+.jupyter-wrapper svg {
+  height: auto;
+  max-width: 100%;
+}
