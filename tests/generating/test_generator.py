@@ -24,7 +24,7 @@ from regrex.generating.generator import (
     compute_sequence_stats,
     ledidi_with_callback,
 )
-from regrex.generating.objectives import CompositeTargetObjective, TargetObjective
+from regrex.generating.objectives import AbsoluteBoundsObjective, CompositeTargetObjective, TargetObjective
 from regrex.models.base import BaseModel
 from regrex.utils.sequence_encoding import one_hot_to_seq_torch
 
@@ -2800,6 +2800,48 @@ class TestModelDerivedTargets:
         torch.testing.assert_close(objective.off_target_indices.cpu(), torch.tensor([0, 2, 4]))
         assert metadata[0]["goal_mode"] == "composite"
 
+    def test_absolute_bounds_prepare_full_oracle_thresholds_by_name(self, tmp_path) -> None:
+        bounds_path = tmp_path / "bounds.json"
+        bounds_path.write_text('{"track_2": 2.0, "track_0": 1.0}')
+        objective = AbsoluteBoundsObjective(off_target_bounds_path=str(bounds_path))
+        metadata = [
+            {
+                "targets_derived_from_model": False,
+                "sparsity_mode": "zero",
+                "track_indices": [1, 3],
+                "track_names_resolved": ["track_1", "track_3"],
+                "n_objective_tracks": 4,
+            }
+        ]
+        configured_targets = torch.tensor([[0.0, 5.0, 0.0, 6.0]])
+
+        targets = LedidiGenerator._prepare_objective_targets(
+            objective,
+            baseline=torch.zeros(1, 4),
+            configured_targets=configured_targets,
+            metadata=metadata,
+            track_names=["track_0", "track_1", "track_2", "track_3"],
+        )
+
+        torch.testing.assert_close(targets, torch.tensor([[1.0, 5.0, 2.0, 6.0]]))
+        assert metadata[0]["goal_mode"] == "absolute_bounds"
+        assert metadata[0]["track_spec"] == {"track_1": 5.0, "track_3": 6.0}
+
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 4))],
+            sequence_provider=RandomSequenceProvider(length=4),
+            target_configs={"tracks": [0, 1, 2, 3], "signals": [0.0, 5.0, 0.0, 6.0]},
+            ledidi_params={"output_loss": objective},
+        )
+        values, full_label, selected_label, separate_groups, has_relative_baseline = (
+            generator._objective_reporting_values({"target_predictions": targets})
+        )
+        torch.testing.assert_close(values, targets)
+        assert full_label == "Objective threshold (on >=, off <=)"
+        assert selected_label == "Required on-target minimum"
+        assert separate_groups is True
+        assert has_relative_baseline is False
+
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_composite_reports_thresholds_without_labeling_baseline_as_target(
         self,
@@ -2966,6 +3008,80 @@ class TestCompositeCandidateRanking:
         assert "component__all_targets_on" in scores
         assert "component__target_strength" in scores
         assert "component__off_targets_off" in scores
+
+
+class TestAbsoluteBoundsCandidateReporting:
+    def test_candidate_scores_include_all_414_track_diagnostics(self, tmp_path) -> None:
+        num_tracks = 414
+        selected_indices = [1, 3]
+        bounds_path = tmp_path / "off_target_bounds.yaml"
+        bounds_path.write_text(
+            "".join(f"track_{index}: 1.0\n" for index in range(num_tracks) if index not in selected_indices)
+        )
+        objective = AbsoluteBoundsObjective(
+            off_target_bounds_path=str(bounds_path),
+            on_target_aggregation="mean",
+            off_target_aggregation="mean",
+            required_gap=1.0,
+            min_gap_weight=1.0,
+        )
+        configured_targets = torch.zeros(1, num_tracks)
+        configured_targets[0, 1] = 5.0
+        configured_targets[0, 3] = 6.0
+        targets = objective.prepare_targets(
+            baseline=torch.zeros(1, num_tracks),
+            configured_targets=configured_targets,
+            on_target_indices=selected_indices,
+            track_names=[f"track_{index}" for index in range(num_tracks)],
+        )
+        model = MockEnformer(output_shape=(1, num_tracks))
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=RandomSequenceProvider(length=4),
+            target_configs={"tracks": list(range(num_tracks)), "signals": [0.0] * num_tracks},
+            ledidi_params={"output_loss": objective, "l": 0.0},
+            output_path=str(tmp_path),
+        )
+        original = torch.zeros(1, 4, 4)
+        original[:, 0, :] = 1.0
+        predictions = torch.full((1, num_tracks), 2.0)
+        predictions[0, 1] = 4.0
+        predictions[0, 3] = 5.0
+
+        _, _, scores = generator._rank_candidates(
+            original,
+            original.clone(),
+            predictions,
+            targets,
+            objective,
+        )
+        assert scores is not None
+        score_path = generator._save_candidate_scores(
+            {
+                "candidate_scores": scores,
+                "target_metadata": [],
+            }
+        )
+        assert score_path is not None
+        lines = score_path.read_text().splitlines()
+        header = lines[0].split("\t")
+        row = dict(zip(header, lines[1].split("\t"), strict=True))
+
+        assert len([column for column in header if column.startswith("prediction__")]) == num_tracks
+        assert (
+            len([column for column in header if "_bound__" in column and not column.startswith("bound_violation")])
+            == num_tracks
+        )
+        assert len([column for column in header if column.startswith("bound_violation__")]) == num_tracks
+        assert row["lower_bound__1__track_1"] == "5.0"
+        assert row["upper_bound__413__track_413"] == "1.0"
+        assert row["prediction__413__track_413"] == "2.0"
+        assert row["bound_violation__413__track_413"] == "1.0"
+        assert row["exact_min_gap"] == "2.0"
+        assert row["edit_count"] == "0"
+        assert "component__on_target_bounds" in row
+        assert "component__off_target_bounds" in row
+        assert "component__min_gap" in row
 
 
 class TestCandidateRanking:

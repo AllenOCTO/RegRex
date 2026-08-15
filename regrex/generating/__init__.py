@@ -10,11 +10,12 @@ from .inputs import (
     SequenceProvider,
     YamlSequenceProvider,
 )
-from .objectives import CompositeTargetObjective, TargetObjective
+from .objectives import AbsoluteBoundsObjective, CompositeTargetObjective, TargetObjective
 
 __all__ = [
     "inputs",
     "TargetObjective",
+    "AbsoluteBoundsObjective",
     "CompositeTargetObjective",
     "RandomSequenceProvider",
     "FileSequenceProvider",

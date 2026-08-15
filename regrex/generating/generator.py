@@ -8,7 +8,7 @@ design workflow using any model as an oracle and various sequence providers.
 import csv
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -18,7 +18,7 @@ import wandb
 from ledidi import Ledidi
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
-from regrex.generating.objectives import CompositeTargetObjective, TargetObjective
+from regrex.generating.objectives import AbsoluteBoundsObjective, CompositeTargetObjective, TargetObjective
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
@@ -910,9 +910,45 @@ class LedidiGenerator:
         baseline: torch.Tensor,
         configured_targets: torch.Tensor,
         metadata: list[dict],
+        track_names: Sequence[str] | None = None,
     ) -> torch.Tensor:
         """Prepare model-derived goals for a generation-specific objective."""
         has_derived_targets = any(item.get("targets_derived_from_model", False) for item in metadata)
+        if isinstance(output_loss, AbsoluteBoundsObjective):
+            if has_derived_targets:
+                msg = "AbsoluteBoundsObjective requires absolute lower bounds in target_config.track_targets"
+                logger.error(msg)
+                raise ValueError(msg)
+            if any(item.get("sparsity_mode") != "zero" for item in metadata):
+                msg = "AbsoluteBoundsObjective requires sparsity_mode='zero' to expose all oracle outputs"
+                logger.error(msg)
+                raise ValueError(msg)
+
+            absolute_on_target_indices: list[int] = []
+            offset = 0
+            for item in metadata:
+                n_tracks = item.get("n_objective_tracks", len(item.get("selected_tracks", [])))
+                absolute_on_target_indices.extend(offset + int(index) for index in item.get("track_indices", []))
+                item["goal_mode"] = "absolute_bounds"
+                offset += n_tracks
+
+            prepared_targets = output_loss.prepare_targets(
+                baseline,
+                configured_targets,
+                on_target_indices=absolute_on_target_indices,
+                track_names=track_names,
+            )
+            offset = 0
+            for item in metadata:
+                local_indices = [int(index) for index in item.get("track_indices", [])]
+                values = prepared_targets[0, [offset + index for index in local_indices]].detach().cpu().tolist()
+                item["signal_values"] = values
+                names = item.get("track_names_resolved")
+                if names and len(names) == len(values):
+                    item["track_spec"] = dict(zip(names, values, strict=True))
+                offset += item.get("n_objective_tracks", len(item.get("selected_tracks", [])))
+            return prepared_targets
+
         if isinstance(output_loss, CompositeTargetObjective):
             if not has_derived_targets:
                 msg = "CompositeTargetObjective requires target_names in target_config"
@@ -984,14 +1020,14 @@ class LedidiGenerator:
     def _objective_reporting_values(
         self,
         results: dict[str, Any],
-    ) -> tuple[torch.Tensor, str, str, bool]:
-        """Return display values and labels without changing objective targets."""
+    ) -> tuple[torch.Tensor, str, str, bool, bool]:
+        """Return display values, labels, grouping, and baseline semantics."""
         output_loss = self.ledidi_params.get("output_loss")
-        if isinstance(output_loss, CompositeTargetObjective):
+        if isinstance(output_loss, (AbsoluteBoundsObjective, CompositeTargetObjective)):
             thresholds = output_loss.objective_thresholds()
             if thresholds.shape != results["target_predictions"].shape:
                 msg = (
-                    "Composite objective thresholds and prepared baseline metadata must have matching shapes, "
+                    "Objective thresholds and prepared target metadata must have matching shapes, "
                     f"got {tuple(thresholds.shape)} and {tuple(results['target_predictions'].shape)}"
                 )
                 logger.error(msg)
@@ -1001,8 +1037,9 @@ class LedidiGenerator:
                 "Objective threshold (on >=, off <=)",
                 "Required on-target minimum",
                 True,
+                isinstance(output_loss, CompositeTargetObjective),
             )
-        return results["target_predictions"], "Target", "Target", False
+        return results["target_predictions"], "Target", "Target", False, False
 
     def _rank_candidates(
         self,
@@ -1018,11 +1055,11 @@ class LedidiGenerator:
 
         with torch.inference_mode():
             component_losses: dict[str, torch.Tensor] = {}
-            if isinstance(output_loss, (TargetObjective, CompositeTargetObjective)):
+            if isinstance(output_loss, (AbsoluteBoundsObjective, CompositeTargetObjective, TargetObjective)):
                 output_scores = output_loss.per_sequence_loss(predictions, targets)
                 target_attainment = output_loss.per_target_attainment(predictions, targets)
                 target_losses = output_loss.per_target_loss(predictions, targets)
-                if isinstance(output_loss, CompositeTargetObjective):
+                if isinstance(output_loss, (AbsoluteBoundsObjective, CompositeTargetObjective)):
                     component_losses = output_loss.component_per_sequence_losses(predictions, targets)
             else:
                 output_scores = torch.stack(
@@ -1085,6 +1122,12 @@ class LedidiGenerator:
         }
         for name, values in component_losses.items():
             scores[f"component__{name}"] = values.index_select(0, order_tensor).detach().cpu()
+        if isinstance(output_loss, AbsoluteBoundsObjective):
+            sorted_violations = target_losses.index_select(0, order_tensor).detach().cpu()
+            scores["predictions"] = predictions.detach().cpu()
+            scores["bounds"] = output_loss.objective_thresholds().expand(predictions.shape[0], -1).detach().cpu()
+            scores["bound_violations"] = sorted_violations
+            scores["exact_min_gap"] = output_loss.exact_min_gap(predictions).detach().cpu()
         return candidates, predictions, scores
 
     def generate(self, target_indices: int | list | None = None) -> dict[str, Any]:
@@ -1207,8 +1250,21 @@ class LedidiGenerator:
             raise ValueError(msg)
 
         output_loss = self.ledidi_params.get("output_loss")
-        y_bar = self._prepare_objective_targets(output_loss, y_orig, y_bar, target_metadata)
-        if isinstance(output_loss, CompositeTargetObjective):
+        all_track_names = (
+            [name for names in self._get_all_track_names() for name in names]
+            if isinstance(output_loss, AbsoluteBoundsObjective)
+            else None
+        )
+        y_bar = self._prepare_objective_targets(
+            output_loss,
+            y_orig,
+            y_bar,
+            target_metadata,
+            track_names=all_track_names,
+        )
+        if isinstance(output_loss, AbsoluteBoundsObjective):
+            logger.info(f"Objective threshold (on >=, off <=): {y_bar.squeeze().cpu().numpy()}")
+        elif isinstance(output_loss, CompositeTargetObjective):
             logger.info(f"Baseline metadata (relative objective): {y_bar.squeeze().cpu().numpy()}")
             logger.info(
                 f"Objective threshold (on >=, off <=): {output_loss.objective_thresholds().squeeze().cpu().numpy()}"
@@ -1508,11 +1564,32 @@ class LedidiGenerator:
             "total_score",
         ]
         component_columns = sorted(key for key in scores if key.startswith("component__"))
-        attainment_columns = [f"attainment__{i}__{name}" for i, name in enumerate(names)]
+        output_loss = self.ledidi_params.get("output_loss")
+        attainment_label = "bound_margin" if isinstance(output_loss, AbsoluteBoundsObjective) else "attainment"
+        attainment_columns = [f"{attainment_label}__{i}__{name}" for i, name in enumerate(names)]
+        prediction_columns: list[str] = []
+        bound_columns: list[str] = []
+        violation_columns: list[str] = []
+        if isinstance(output_loss, AbsoluteBoundsObjective):
+            on_target_indices = set(output_loss.on_target_indices.detach().cpu().tolist())
+            prediction_columns = [f"prediction__{i}__{name}" for i, name in enumerate(names)]
+            bound_columns = [
+                f"{'lower' if i in on_target_indices else 'upper'}_bound__{i}__{name}" for i, name in enumerate(names)
+            ]
+            violation_columns = [f"bound_violation__{i}__{name}" for i, name in enumerate(names)]
+            base_columns.append("exact_min_gap")
+
         with open(score_path, "w", newline="") as handle:
             writer = csv.DictWriter(
                 handle,
-                fieldnames=base_columns + component_columns + attainment_columns,
+                fieldnames=(
+                    base_columns
+                    + component_columns
+                    + attainment_columns
+                    + prediction_columns
+                    + bound_columns
+                    + violation_columns
+                ),
                 delimiter="\t",
             )
             writer.writeheader()
@@ -1527,10 +1604,18 @@ class LedidiGenerator:
                     "edit_penalty": float(scores["edit_penalty"][i].item()),
                     "total_score": float(scores["total_score"][i].item()),
                 }
+                if isinstance(output_loss, AbsoluteBoundsObjective):
+                    row["exact_min_gap"] = float(scores["exact_min_gap"][i].item())
                 for column in component_columns:
                     row[column] = float(scores[column][i].item())
                 for j, column in enumerate(attainment_columns):
                     row[column] = float(scores["target_attainment"][i, j].item())
+                for j, column in enumerate(prediction_columns):
+                    row[column] = float(scores["predictions"][i, j].item())
+                for j, column in enumerate(bound_columns):
+                    row[column] = float(scores["bounds"][i, j].item())
+                for j, column in enumerate(violation_columns):
+                    row[column] = float(scores["bound_violations"][i, j].item())
                 writer.writerow(row)
 
         logger.info(f"Saved ranked candidate scores to {score_path}")
@@ -1675,7 +1760,9 @@ class LedidiGenerator:
                     else results["designed_predictions"].squeeze().cpu().numpy()
                 )
                 target_pred = results["target_predictions"].squeeze().cpu().numpy()
-                objective_values, objective_label, _, is_composite = self._objective_reporting_values(results)
+                objective_values, objective_label, _, separate_target_groups, has_relative_baseline = (
+                    self._objective_reporting_values(results)
+                )
                 objective_values_np = objective_values.squeeze().cpu().numpy()
                 improvements = (
                     results["improvements"][i].cpu().numpy()
@@ -1685,8 +1772,10 @@ class LedidiGenerator:
 
                 f.write(f"# Designed Sequence (Rank {i + 1}/{n_designed})\n")
                 f.write(f"# Prediction: {des_pred}\n")
-                if is_composite:
+                if has_relative_baseline:
                     f.write(f"# Baseline metadata (relative objective): {target_pred}\n")
+                    f.write(f"# {objective_label}: {objective_values_np}\n")
+                elif separate_target_groups:
                     f.write(f"# {objective_label}: {objective_values_np}\n")
                 else:
                     f.write(f"# Target: {target_pred}\n")
@@ -1880,8 +1969,8 @@ class LedidiGenerator:
         import seaborn as sns
 
         original_pred = np.atleast_1d(results["original_predictions"].squeeze().cpu().numpy())
-        objective_values, full_objective_label, on_target_label, is_composite = self._objective_reporting_values(
-            results
+        objective_values, full_objective_label, on_target_label, separate_target_groups, _ = (
+            self._objective_reporting_values(results)
         )
         objective_pred = np.atleast_1d(objective_values.squeeze().cpu().numpy())
         designed_preds = results["designed_predictions"].cpu().numpy()
@@ -1916,7 +2005,7 @@ class LedidiGenerator:
 
         full_order = list(range(n_tracks))
         n_on_targets = 0
-        if is_composite and sparsity_mode == "zero" and track_indices:
+        if separate_target_groups and sparsity_mode == "zero" and track_indices:
             on_target_set = set(track_indices)
             full_order = list(track_indices) + [index for index in range(n_tracks) if index not in on_target_set]
             n_on_targets = len(track_indices)
@@ -2101,8 +2190,8 @@ class LedidiGenerator:
         orig_pred = results["original_predictions"]
         des_pred = results["designed_predictions"]
         target_pred = results["target_predictions"]
-        objective_values, full_objective_label, on_target_label, is_composite = self._objective_reporting_values(
-            results
+        objective_values, full_objective_label, on_target_label, separate_target_groups, has_relative_baseline = (
+            self._objective_reporting_values(results)
         )
 
         target_metadata = results.get("target_metadata", [])
@@ -2132,13 +2221,12 @@ class LedidiGenerator:
             ["original_prediction (mean)", f"{orig_pred.mean().item():.4f}"],
             ["designed_prediction (mean)", f"{des_pred.mean().item():.4f}"],
         ]
-        if is_composite:
-            design_summary_rows.extend(
-                [
-                    [f"{full_objective_label} (mean)", f"{objective_values.mean().item():.4f}"],
-                    ["Baseline metadata (relative objective; mean)", f"{target_pred.mean().item():.4f}"],
-                ]
-            )
+        if separate_target_groups:
+            design_summary_rows.append([f"{full_objective_label} (mean)", f"{objective_values.mean().item():.4f}"])
+            if has_relative_baseline:
+                design_summary_rows.append(
+                    ["Baseline metadata (relative objective; mean)", f"{target_pred.mean().item():.4f}"]
+                )
         else:
             design_summary_rows.append(["target_prediction (mean)", f"{target_pred.mean().item():.4f}"])
         design_summary_rows.append(["design_length", str(results["model_info"]["design_length"])])

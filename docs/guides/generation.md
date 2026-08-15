@@ -171,6 +171,77 @@ two threshold components are approximately one when their goals are unmet, while
 the strength gain is zero. `candidate_scores.tsv` includes each unweighted
 component so a run can be rescored and its trade-offs inspected.
 
+### Absolute bound and separation objective
+
+Use `absolute_bounds` when the scientific requirements are absolute signal
+thresholds rather than baseline-relative changes. Selected lower bounds use the
+existing `track_targets` mapping, and `sparsity_mode: zero` exposes every model
+track so all nonselected outputs can receive upper bounds.
+
+```yaml
+target_configs:
+  track_targets:
+    target_A: 10.0
+    target_B: 8.0
+  sparsity_mode: zero
+
+ledidi_params:
+  output_loss:
+    _target_: regrex.generating.objectives.AbsoluteBoundsObjective
+    off_target_bounds_path: /path/to/off_target_bounds.yaml
+    on_target_bounds_weight: 1.0
+    off_target_bounds_weight: 1.0
+    min_gap_weight: 0.5
+    required_gap: 2.0
+    on_target_aggregation: smoothmax
+    off_target_aggregation: cvar
+    temperature: 0.1
+    gap_temperature: 0.1
+    tail_fraction: 0.25
+```
+
+Upper-bound artifacts are plain, reviewable files keyed by exact model track
+name. YAML and JSON use a direct mapping:
+
+```yaml
+track_C: 1.5
+track_D: 0.75
+```
+
+TSV uses `track_name` and `upper_bound` columns:
+
+```text
+track_name upper_bound
+track_C 1.5
+track_D 0.75
+```
+
+Every nonselected oracle output must be present. Missing tracks, unknown names,
+duplicate TSV rows, and non-finite values fail before optimization. Bound losses
+are one-sided absolute hinges: signal above a selected lower bound receives no
+continuing reward, and signal below an off-target upper bound receives no
+penalty. Mean, CVaR, max, and smooth-max reductions are independently
+configurable for the two groups, and a zero component weight removes that term
+from the optimization loss.
+
+When `required_gap` is configured, the optional third component enforces
+`min(selected predictions) - max(off-target predictions) >= required_gap`.
+Optimization uses differentiable smooth min/max values; candidate reports store
+the exact hard minimum gap. `candidate_scores.tsv` also stores all oracle
+predictions, typed lower/upper bounds, per-track hinge violations, edit metrics,
+and unweighted component losses. This objective is distinct from
+`TargetObjective(normalization="target_gap")` and evaluation-time `min_gap`
+plots; neither is a generation separation loss.
+
+Select the preset with an explicit artifact path:
+
+```bash
+uv run python -m regrex.generate \
+    generator=my_generator \
+    generation_objective@generator.ledidi_params.output_loss=absolute_bounds \
+    generator.ledidi_params.output_loss.off_target_bounds_path=/path/to/off_target_bounds.tsv
+```
+
 ### Fractional edit budgets
 
 Edit penalties can use absolute counts, fractions of design length, or only the
