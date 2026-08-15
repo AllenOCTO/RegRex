@@ -31,6 +31,37 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token }}
 
+      # release-please bumps the version in pyproject.toml but does not know that
+      # uv.lock records the project's own version too. Left unsynced the two drift
+      # apart, and every later `uv sync` silently re-locks to repair the mismatch —
+      # which dirties the working tree and breaks `git checkout` in the Beaker
+      # experiment image. Re-lock on the release PR branch so main stays consistent.
+      - uses: actions/checkout@v4
+        if: steps.release.outputs.prs_created == 'true'
+        with:
+          ref: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Install uv
+        if: steps.release.outputs.prs_created == 'true'
+        uses: astral-sh/setup-uv@v7
+
+      - name: Sync uv.lock with the released version
+        if: steps.release.outputs.prs_created == 'true'
+        run: |
+          set -euo pipefail
+          # No --upgrade: uv makes the minimal change needed, so this rewrites the
+          # project's own version field without re-resolving other dependencies.
+          uv lock
+          if git diff --quiet -- uv.lock; then
+            echo "uv.lock already in sync"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: sync uv.lock with released version" -- uv.lock
+          git push
+
   publish:
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true'
