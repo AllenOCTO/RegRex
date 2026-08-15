@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.4.1](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.4.0...regrex-bio-v0.4.1) (2026-08-15)
+
+
+### Features
+
+* add bigWig score source for validated-enhancer evaluation ([#299](https://github.com/AllenOCTO/RegRex/issues/299)) ([0949f17](https://github.com/AllenOCTO/RegRex/commit/0949f173cd3169a3437362b1e975719cceaf2713))
+* add reusable code review skill ([#333](https://github.com/AllenOCTO/RegRex/issues/333)) ([b758954](https://github.com/AllenOCTO/RegRex/commit/b75895416e828177f06748853146c563cac70ff9))
+* **data:** add lifted motor cortex coordinates ([#334](https://github.com/AllenOCTO/RegRex/issues/334)) ([4bf3d04](https://github.com/AllenOCTO/RegRex/commit/4bf3d0476934e20a622e2688399276128541f0c0))
+* **data:** Enformer & Borzoi TFRecord→zarr conversion  ([#326](https://github.com/AllenOCTO/RegRex/issues/326)) ([8cd6f71](https://github.com/AllenOCTO/RegRex/commit/8cd6f71837b9477f2f413a21d444a4f7c2a7c681))
+* **data:** store shift flank so stochastic shift works on the parity datasets ([#368](https://github.com/AllenOCTO/RegRex/issues/368)) ([560f457](https://github.com/AllenOCTO/RegRex/commit/560f457233c489565c9531a93b3802e96c8dcd03))
+* local checkpoint source and fixed architecture finetuning ([#360](https://github.com/AllenOCTO/RegRex/issues/360)) ([542fbaf](https://github.com/AllenOCTO/RegRex/commit/542fbaf1ac58dd9146749cd07795791363674739))
+* **models:** opt-in flash-attention support for Borzoi ([#371](https://github.com/AllenOCTO/RegRex/issues/371)) ([67daaef](https://github.com/AllenOCTO/RegRex/commit/67daaef6d2153654633698435a8b4eef869cec9b))
+* **models:** path head_factory through BorzoiAdapter ([#320](https://github.com/AllenOCTO/RegRex/issues/320)) ([96bd2cb](https://github.com/AllenOCTO/RegRex/commit/96bd2cb291d403501aa4b10dc610a0e0ae27d43b))
+* **training:** two-stage finetuning (probe -&gt; reload-best -&gt; unfreeze encoder) ([#336](https://github.com/AllenOCTO/RegRex/issues/336)) ([408b571](https://github.com/AllenOCTO/RegRex/commit/408b571ec138b43a3f08f3c1f62ebab68426e004))
+
+
+### Bug Fixes
+
+* correct genomic region generation inputs ([#339](https://github.com/AllenOCTO/RegRex/issues/339)) ([941e234](https://github.com/AllenOCTO/RegRex/commit/941e2341396fb846334fc926c9e366cdeb379006))
+* **data:** DP-05 target-coordinate validity and explicit sequence masks ([#341](https://github.com/AllenOCTO/RegRex/issues/341)) ([d871862](https://github.com/AllenOCTO/RegRex/commit/d871862bbc5a3c66a42903c3b45a3e617d94bfaf))
+* **data:** store ZarrDataModule hyperparameters as plain types (checkpoint resume) ([#331](https://github.com/AllenOCTO/RegRex/issues/331)) ([412b0cd](https://github.com/AllenOCTO/RegRex/commit/412b0cd92c9fe1270c3084446ed3a17f865db30a))
+* **data:** swap stranded tracks during reverse complement ([#369](https://github.com/AllenOCTO/RegRex/issues/369)) ([388e948](https://github.com/AllenOCTO/RegRex/commit/388e9483f9b359459e66877e18307eec6cdd9a6a))
+* invalidate stale evaluation prediction caches ([#357](https://github.com/AllenOCTO/RegRex/issues/357)) ([93ca502](https://github.com/AllenOCTO/RegRex/commit/93ca50299dc47fcfad6240dbcfccad0fbde7307d))
+* **models:** Borzoi output_bins is 6144, not 16384 ([#390](https://github.com/AllenOCTO/RegRex/issues/390)) ([bbf3916](https://github.com/AllenOCTO/RegRex/commit/bbf3916a0c974f9ceec17c7ab4584ab8f95124a2))
+* **models:** unify AlphaGenome prediction space ([#358](https://github.com/AllenOCTO/RegRex/issues/358)) ([6d5b763](https://github.com/AllenOCTO/RegRex/commit/6d5b763cb5f38e6c90503dd367c809ce63a7ca3a))
+* repair Beaker experiment image build and release lock drift ([#399](https://github.com/AllenOCTO/RegRex/issues/399)) ([bddb292](https://github.com/AllenOCTO/RegRex/commit/bddb29211e1be581afa079a43249be6dc51b607a))
+* **train:** defer held-out testing to inference.py ([#338](https://github.com/AllenOCTO/RegRex/issues/338)) ([30cfbed](https://github.com/AllenOCTO/RegRex/commit/30cfbed936efa375144b039f09bc267474bcabb9))
+* **training:** single-track per-target metric logging ([#337](https://github.com/AllenOCTO/RegRex/issues/337)) ([d7357b0](https://github.com/AllenOCTO/RegRex/commit/d7357b0e2ac2019fbdb866f7c143b165b7f16132))
+
+
+### Documentation
+
+* add actionable issue templates ([#363](https://github.com/AllenOCTO/RegRex/issues/363)) ([a4818f5](https://github.com/AllenOCTO/RegRex/commit/a4818f537ed95a91a28f5b2f651c34ccb539204f))
+* render executable tutorials through CI ([#322](https://github.com/AllenOCTO/RegRex/issues/322)) ([69befee](https://github.com/AllenOCTO/RegRex/commit/69befee423239015b017b8927c6e972a30732922))
+* **tutorials:** AlphaGenome lentiMPRA two-stage finetuning tutorial ([#375](https://github.com/AllenOCTO/RegRex/issues/375)) ([43c8dc3](https://github.com/AllenOCTO/RegRex/commit/43c8dc3e5b5cb259d79f0c29040c0e76fcf8313c))
+
+
+### Code Refactoring
+
+* **models:** pluggable pooling strategies for ScalarReadoutHead ([#364](https://github.com/AllenOCTO/RegRex/issues/364)) ([d087a2e](https://github.com/AllenOCTO/RegRex/commit/d087a2e5d5f20035e9033dc0ed1abc6f5bc3f620))
+* streamline agent guidance and review workflows ([#388](https://github.com/AllenOCTO/RegRex/issues/388)) ([e2cce1d](https://github.com/AllenOCTO/RegRex/commit/e2cce1d0e06c73fb251cdbc52f0eb09827e930b1))
+
+
+### Miscellaneous
+
+* **main:** release regrex-bio 0.4.0 ([#332](https://github.com/AllenOCTO/RegRex/issues/332)) ([3efb34e](https://github.com/AllenOCTO/RegRex/commit/3efb34e2a7bb7cc49b9ce87e0de670ce6de7dc87))
+
 ## [0.4.0](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.3.1...regrex-bio-v0.4.0) (2026-07-28)
 
 
