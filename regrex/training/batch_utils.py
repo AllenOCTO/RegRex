@@ -362,6 +362,9 @@ def process_single_batch(
     # boolean indexing on non-contiguous CUDA tensors causes illegal memory access under DDP
     mask = mask.bool().contiguous()
     loss = compute_masked_loss(loss_fn, output, target, mask)
+    regularization_loss = getattr(model, "regularization_loss", None)
+    if regularization_loss is not None:
+        loss = loss + regularization_loss()
     return loss, output, target, mask
 
 

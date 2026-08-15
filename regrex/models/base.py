@@ -174,6 +174,15 @@ class BaseModel(ABC, nn.Module):
         """
         return False
 
+    def regularization_loss(self) -> torch.Tensor:
+        """Return an optional model-specific regularization term.
+
+        Models without explicit regularization return a scalar zero on the model's
+        device. Training adds this term to the task loss for both train and validation.
+        """
+        parameter = next(self.parameters(), None)
+        return torch.tensor(0.0) if parameter is None else parameter.new_zeros(())
+
     @property
     def output_length_bp(self) -> int:
         """Output region length in base pairs."""
