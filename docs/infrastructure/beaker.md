@@ -80,7 +80,7 @@ from beaker import (
 
 ```python
 workspace = "ai1/RegRex"
-budget = "ai1/regrex"
+budget = "ai1/octo.ai"
 image = "kasia/rr-experiment"
 clusters = ["ai1/octo.ai-aws-g6e"]
 ```
@@ -198,7 +198,11 @@ beaker image pull ai1-fab/cuda12.8-dev-ubuntu22.04-notorch ai1-fab/cuda12.8-dev-
 
     ENV DEBIAN_FRONTEND=noninteractive TZ=America/Los_Angeles
 
-    RUN apt-get update && apt-get install -y \
+    # The base image ships a LunarG Vulkan source for 1.3.275, which LunarG has
+    # since retired -- the repo no longer serves a Release file and apt-get
+    # update fails hard. Nothing here needs Vulkan, so drop the source.
+    RUN rm -f /etc/apt/sources.list.d/lunarg-vulkan-*.list && \
+    apt-get update && apt-get install -y \
     texinfo \
     tzdata \
     cowsay \
@@ -241,7 +245,19 @@ The experiment image needs a `GITHUB_TOKEN` (read-only PAT) baked in so that `gi
     SHELL ["/bin/bash", "-c"]
     ENV DEBIAN_FRONTEND=noninteractive TZ=America/Los_Angeles
 
-    RUN apt-get update && apt-get install -y \
+    # `uv sync` re-locks whenever uv.lock disagrees with pyproject.toml, which
+    # rewrites the file and leaves a dirty working tree -- the runtime
+    # `git checkout` of a feature branch then aborts on "local changes to
+    # uv.lock". The release workflow now keeps the two in sync, so this is
+    # defence in depth; it also gives experiment jobs exactly the locked
+    # dependencies rather than a fresh resolution.
+    ENV UV_FROZEN=1
+
+    # The base image ships a LunarG Vulkan source for 1.3.275, which LunarG has
+    # since retired -- the repo no longer serves a Release file and apt-get
+    # update fails hard. Nothing here needs Vulkan, so drop the source.
+    RUN rm -f /etc/apt/sources.list.d/lunarg-vulkan-*.list && \
+      apt-get update && apt-get install -y \
       texinfo tzdata tree pkg-config libfreetype6-dev
 
     RUN ln -fs /usr/share/zoneinfo/$TZ /etc/localtime && \
@@ -256,10 +272,16 @@ The experiment image needs a `GITHUB_TOKEN` (read-only PAT) baked in so that `gi
       mkdir -p /work && \
       git clone "https://$(cat /run/secrets/github_token)@github.com/AllenOCTO/RegRex.git" /work/RegRex && \
       cd /work/RegRex && \
-      uv sync
+      uv sync --frozen && \
+      git diff --exit-code
 
     WORKDIR /work/RegRex
     ```
+
+    The trailing `git diff --exit-code` fails the build if anything in the clone
+    was modified during `uv sync`. The image is only useful if its working tree
+    is pristine, so it is better to find out at build time than when a job's
+    `git checkout` aborts halfway through a run.
 
 ```bash
 export GITHUB_TOKEN=$(beaker secret read ED_GITHUB_TOKEN --workspace ai1/nautilex-ed)
@@ -277,3 +299,15 @@ beaker image create --name rr-experiment rr-experiment:cuda12.8-dev-ubuntu22.04-
 ## Verifying your setup
 
 Walk through [Compose and submit, step by step](#compose-and-submit-step-by-step) with the image set to your own and submit the example task. Check that it runs successfully with GPU support — the task should reach the `running` state on your cluster and stream logs in the Beaker UI.
+
+After rebuilding an image and before pushing it to Beaker, check that the working tree stays pristine across a branch switch — an experiment image is only useful if jobs can `git checkout` the branch they are meant to run:
+
+```bash
+docker run --rm --entrypoint /bin/bash <IMAGE_TAG> -c '
+  cd /work/RegRex
+  git status --porcelain          # must print nothing
+  git fetch origin && git checkout -B dev origin/dev
+  uv sync && git status --porcelain   # must still print nothing
+  uv run python -c "import regrex, torch; print(torch.__version__)"
+'
+```
