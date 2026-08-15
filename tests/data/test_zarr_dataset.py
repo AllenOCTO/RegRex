@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 import torch
 import zarr
+from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
 from regrex.data.augmentations import ReverseComplement, StochasticShift
@@ -585,6 +586,65 @@ def test_auto_train_chroms_uses_complement(toy_zarr_data):
     )
     assert complement.indices == explicit.indices
     assert len(complement) == len(explicit)
+
+
+def test_auto_train_chroms_excludes_omegaconf_listconfig_reserved_chroms(toy_zarr_data):
+    """Hydra/OmegaConf list-like values must reserve val/test chromosomes for auto train."""
+    split_config = OmegaConf.create(
+        {
+            "method": "chromosome",
+            "train_chroms": "auto",
+            "val_chroms": ["chr2"],
+            "test_chroms": ["chr3"],
+        }
+    )
+
+    assert type(split_config["val_chroms"]).__name__ == "ListConfig"
+
+    train_dataset = SingleSpecieDataset(
+        zarr_root=toy_zarr_data["zarr_root"],
+        split_config=split_config,
+        split="train",
+        species="human",
+    )
+    val_dataset = SingleSpecieDataset(
+        zarr_root=toy_zarr_data["zarr_root"],
+        split_config=split_config,
+        split="val",
+        species="human",
+    )
+    test_dataset = SingleSpecieDataset(
+        zarr_root=toy_zarr_data["zarr_root"],
+        split_config=split_config,
+        split="test",
+        species="human",
+    )
+
+    train_indices = set(train_dataset.indices)
+    val_indices = set(val_dataset.indices)
+    test_indices = set(test_dataset.indices)
+    assert train_indices.isdisjoint(val_indices)
+    assert train_indices.isdisjoint(test_indices)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("val_chroms", "chr2"),
+        ("test_chroms", 42),
+    ],
+)
+def test_auto_train_chroms_rejects_invalid_reserved_values(toy_zarr_data, key, value):
+    """Invalid val/test values must fail fast for auto train chromosome selection."""
+    split_config = {"method": "chromosome", "train_chroms": "auto", key: value}
+
+    with pytest.raises(ValueError, match=rf"'{key}' must be a collection of chromosome names"):
+        SingleSpecieDataset(
+            zarr_root=toy_zarr_data["zarr_root"],
+            split_config=split_config,
+            split="train",
+            species="human",
+        )
 
 
 def test_auto_train_chroms_raises_when_all_reserved(toy_zarr_data):
