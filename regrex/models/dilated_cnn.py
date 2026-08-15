@@ -263,7 +263,9 @@ class DilatedCNN(BaseModel):
             return self.first_conv.weight.new_zeros(())
         squared_norm = self.first_conv.weight.square().sum()
         for layer_module in self.dil_layers:
-            squared_norm = squared_norm + layer_module["conv"].weight.square().sum()
+            layer_dict = cast(nn.ModuleDict, layer_module)
+            conv = cast(nn.Conv1d, layer_dict["conv"])
+            squared_norm = squared_norm + conv.weight.square().sum()
         return self.kernel_l2 * squared_norm
 
     @property
