@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.2](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.4.1...regrex-bio-v0.4.2) (2026-08-15)
+
+
+### Bug Fixes
+
+* guard fromJSON(pr) against empty string in release-please workflow ([566fa76](https://github.com/AllenOCTO/RegRex/commit/566fa76707f55cee7b90d4b526622495c257a167))
+* guard fromJSON(pr) against empty string in release-please workflow ([566fa76](https://github.com/AllenOCTO/RegRex/commit/566fa76707f55cee7b90d4b526622495c257a167))
+* guard fromJSON(pr) with fallback to avoid empty-string parse error ([5d764a0](https://github.com/AllenOCTO/RegRex/commit/5d764a02f1942c66735370119c0c368443868d09))
+
 ## [0.4.1](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.4.0...regrex-bio-v0.4.1) (2026-08-15)
 
 
