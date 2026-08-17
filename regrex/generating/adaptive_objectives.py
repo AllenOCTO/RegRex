@@ -325,3 +325,244 @@ def load_adaptive_absolute_bounds_objective(
         required_gap=None,
         **kwargs,
     )
+
+
+class PartialSelectedAdaptiveBoundsObjective(AdaptiveAbsoluteBoundsObjective):
+    """Enforce all off-targets and a dynamic subset of selected constraints.
+
+    Mandatory selected tracks are always constrained. Optional selected tracks are
+    never constrained. For every sequence, the remaining required constraints are
+    the selected tracks with the smallest normalized hinge violations. Raw per-track
+    bound diagnostics retain :class:`AbsoluteBoundsObjective` semantics.
+    """
+
+    def __init__(
+        self,
+        mandatory_selected_tracks: Sequence[str],
+        optional_selected_tracks: Sequence[str],
+        minimum_selected_passes: int,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
+        mandatory = [str(name) for name in mandatory_selected_tracks]
+        optional = [str(name) for name in optional_selected_tracks]
+        if not mandatory or len(mandatory) != len(set(mandatory)):
+            TargetObjective._raise_value_error("mandatory_selected_tracks must contain unique track names")
+        if len(optional) != len(set(optional)):
+            TargetObjective._raise_value_error("optional_selected_tracks must contain unique track names")
+        overlap = sorted(set(mandatory) & set(optional))
+        if overlap:
+            TargetObjective._raise_value_error(f"mandatory and optional selected tracks overlap: {overlap}")
+        if not isinstance(minimum_selected_passes, int) or minimum_selected_passes <= 0:
+            TargetObjective._raise_value_error("minimum_selected_passes must be a positive integer")
+        self.mandatory_selected_tracks = mandatory
+        self.optional_selected_tracks = optional
+        self.minimum_selected_passes = minimum_selected_passes
+        self.required_flexible_selected = 0
+        self.register_buffer("_mandatory_selected_indices", torch.empty(0, dtype=torch.long), persistent=False)
+        self.register_buffer("_optional_selected_indices", torch.empty(0, dtype=torch.long), persistent=False)
+        self.register_buffer("_flexible_selected_indices", torch.empty(0, dtype=torch.long), persistent=False)
+        self.register_buffer("_last_active_constraint_mask", torch.empty(0, dtype=torch.bool), persistent=False)
+
+    def prepare_targets(
+        self,
+        baseline: torch.Tensor,
+        configured_targets: torch.Tensor | None = None,
+        on_target_indices: Sequence[int] | None = None,
+        track_names: Sequence[str] | None = None,
+    ) -> torch.Tensor:
+        targets = super().prepare_targets(
+            baseline,
+            configured_targets,
+            on_target_indices=on_target_indices,
+            track_names=track_names,
+        )
+        on_indices = self.on_target_indices.detach().cpu().tolist()
+        selected = {self.track_names[index] for index in on_indices}
+        unknown_mandatory = sorted(set(self.mandatory_selected_tracks) - selected)
+        unknown_optional = sorted(set(self.optional_selected_tracks) - selected)
+        if unknown_mandatory or unknown_optional:
+            TargetObjective._raise_value_error(
+                "partial selected track names must be configured on-targets; "
+                f"unknown mandatory={unknown_mandatory}, unknown optional={unknown_optional}"
+            )
+        mandatory = [self.track_names.index(name) for name in self.mandatory_selected_tracks]
+        optional = [self.track_names.index(name) for name in self.optional_selected_tracks]
+        excluded = set(mandatory) | set(optional)
+        flexible = [index for index in on_indices if index not in excluded]
+        required_flexible = self.minimum_selected_passes - len(mandatory)
+        maximum_passes = len(mandatory) + len(flexible)
+        if required_flexible < 0 or required_flexible > len(flexible):
+            TargetObjective._raise_value_error(
+                "minimum_selected_passes must be between the mandatory count and the number of "
+                f"non-optional selected tracks, got {self.minimum_selected_passes} outside "
+                f"[{len(mandatory)}, {maximum_passes}]"
+            )
+        device = baseline.device
+        self._mandatory_selected_indices = torch.tensor(mandatory, dtype=torch.long, device=device)
+        self._optional_selected_indices = torch.tensor(optional, dtype=torch.long, device=device)
+        self._flexible_selected_indices = torch.tensor(flexible, dtype=torch.long, device=device)
+        self.required_flexible_selected = required_flexible
+        initial_mask = torch.zeros(baseline.shape[1], dtype=torch.bool, device=device)
+        initial_mask[self.off_target_indices] = True
+        initial_mask[self._mandatory_selected_indices] = True
+        self._last_active_constraint_mask = initial_mask
+        self._adaptive_multipliers[:, ~initial_mask] = 0
+        return targets
+
+    def _active_constraint_mask(self, residuals: torch.Tensor) -> torch.Tensor:
+        """Return the active inequality mask for each sequence, shaped ``(B, C)``."""
+        mask = torch.zeros_like(residuals, dtype=torch.bool)
+        mask[:, self.off_target_indices] = True
+        mask[:, self._mandatory_selected_indices] = True
+        if self.required_flexible_selected:
+            flexible_residuals = residuals.index_select(1, self._flexible_selected_indices)
+            easiest = torch.topk(
+                torch.relu(flexible_residuals),
+                self.required_flexible_selected,
+                dim=-1,
+                largest=False,
+            ).indices
+            flexible_mask = torch.zeros_like(flexible_residuals, dtype=torch.bool)
+            flexible_mask.scatter_(1, easiest, True)
+            mask[:, self._flexible_selected_indices] = flexible_mask
+        return mask
+
+    def reset_optimization_state(self) -> None:
+        super().reset_optimization_state()
+        self._adaptive_multipliers[:, self._optional_selected_indices] = 0
+        self._adaptive_multipliers[:, self._flexible_selected_indices] = 0
+        active = torch.zeros_like(self._last_active_constraint_mask)
+        active[self.off_target_indices] = True
+        active[self._mandatory_selected_indices] = True
+        self._last_active_constraint_mask = active
+
+    @torch.no_grad()
+    def after_optimizer_step(
+        self,
+        predictions: torch.Tensor,
+        targets: torch.Tensor,
+        iteration: int,
+    ) -> None:
+        expected = int(self._optimizer_step_count.item()) + 1
+        if iteration != expected:
+            TargetObjective._raise_value_error(f"adaptive update expected iteration {expected}, got {iteration}")
+        self._optimizer_step_count.add_(1)
+        if iteration % self.dual_update_interval:
+            return
+        residual = self.normalized_constraint_residuals(predictions.detach(), targets.detach()).mean(
+            dim=0,
+            keepdim=True,
+        )
+        active = self._active_constraint_mask(residual)
+        updated = torch.relu(self.adaptive_multipliers() + self.dual_learning_rate * residual).clamp_max(
+            self.multiplier_max
+        )
+        self._adaptive_multipliers.copy_(torch.where(active, updated, torch.zeros_like(updated)))
+        self._last_active_constraint_mask = active.squeeze(0)
+        self._dual_update_count.add_(1)
+
+    def per_target_adaptive_terms(
+        self,
+        predictions: torch.Tensor,
+        targets: torch.Tensor,
+    ) -> torch.Tensor:
+        residual = self.normalized_constraint_residuals(predictions, targets)
+        active = self._active_constraint_mask(residual)
+        multipliers = self.adaptive_multipliers()
+        rho = self.penalty_coefficient
+        shifted = torch.relu(multipliers + rho * residual)
+        terms = (shifted.square() - multipliers.square()) / (2 * rho)
+        return torch.where(active, terms, torch.zeros_like(terms))
+
+    def _effective_residuals(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        residuals = self.normalized_constraint_residuals(predictions, targets)
+        active = self._active_constraint_mask(residuals)
+        count = self.off_target_indices.numel() + len(self.mandatory_selected_tracks) + self.required_flexible_selected
+        return residuals.masked_select(active).reshape(predictions.shape[0], count)
+
+    def per_sequence_selection_loss(
+        self,
+        predictions: torch.Tensor,
+        targets: torch.Tensor,
+    ) -> torch.Tensor:
+        violations = torch.relu(self._effective_residuals(predictions, targets))
+        count = violations.shape[-1]
+        return self.selection_temperature * (
+            torch.logsumexp(violations / self.selection_temperature, dim=-1) - math.log(count)
+        )
+
+    def component_per_sequence_losses(
+        self,
+        predictions: torch.Tensor,
+        targets: torch.Tensor,
+    ) -> dict[str, torch.Tensor]:
+        components = super().component_per_sequence_losses(predictions, targets)
+        residuals = self.normalized_constraint_residuals(predictions, targets)
+        effective = self._effective_residuals(predictions, targets)
+        selected_residuals = residuals.index_select(1, self.on_target_indices)
+        mandatory_residuals = residuals.index_select(1, self._mandatory_selected_indices)
+        flexible_residuals = residuals.index_select(1, self._flexible_selected_indices)
+        selected_passes = (selected_residuals <= 0).sum(dim=-1)
+        flexible_passes = (flexible_residuals <= 0).sum(dim=-1)
+        mandatory_pass = (mandatory_residuals <= 0).all(dim=-1)
+        partial_feasible = mandatory_pass & (flexible_passes >= self.required_flexible_selected)
+        off_target_pass = (residuals.index_select(1, self.off_target_indices) <= 0).all(dim=-1)
+        components.update(
+            {
+                "worst_normalized_violation": torch.relu(effective).max(dim=-1).values,
+                "minimum_normalized_bound_margin": (-effective).min(dim=-1).values,
+                "selected_pass_count": selected_passes.to(predictions.dtype),
+                "partial_selected_feasible": partial_feasible.to(predictions.dtype),
+                "partial_bounds_feasible": (partial_feasible & off_target_pass).to(predictions.dtype),
+                "required_selected_pass_count": predictions.new_full(
+                    (predictions.shape[0],),
+                    float(self.minimum_selected_passes),
+                ),
+            }
+        )
+        return components
+
+    def optimization_state_snapshot(self) -> dict[str, torch.Tensor]:
+        snapshot = super().optimization_state_snapshot()
+        snapshot["active_constraint_mask"] = self._last_active_constraint_mask.detach().cpu().clone()
+        return snapshot
+
+
+def load_partial_selected_adaptive_bounds_objective(
+    normalization_scales_path: str,
+    off_target_bounds_path: str,
+    mandatory_selected_tracks: Sequence[str],
+    optional_selected_tracks: Sequence[str],
+    minimum_selected_passes: int,
+    penalty_coefficient: float = 1.0,
+    dual_learning_rate: float = 0.01,
+    initial_multiplier: float = 0.0,
+    multiplier_max: float = 100.0,
+    dual_update_interval: int = 1,
+    selection_temperature: float = 0.1,
+    log_input: bool | None = None,
+    full: bool | None = None,
+    reduction: str | None = None,
+    **kwargs: Any,
+) -> PartialSelectedAdaptiveBoundsObjective:
+    """Instantiate the opt-in partial-selected adaptive bounds objective."""
+    del log_input, full, reduction
+    return PartialSelectedAdaptiveBoundsObjective(
+        normalization_scales_path=normalization_scales_path,
+        off_target_bounds_path=off_target_bounds_path,
+        mandatory_selected_tracks=mandatory_selected_tracks,
+        optional_selected_tracks=optional_selected_tracks,
+        minimum_selected_passes=minimum_selected_passes,
+        penalty_coefficient=penalty_coefficient,
+        dual_learning_rate=dual_learning_rate,
+        initial_multiplier=initial_multiplier,
+        multiplier_max=multiplier_max,
+        dual_update_interval=dual_update_interval,
+        selection_temperature=selection_temperature,
+        on_target_bounds_weight=1.0,
+        off_target_bounds_weight=1.0,
+        min_gap_weight=0.0,
+        required_gap=None,
+        **kwargs,
+    )
