@@ -25,8 +25,6 @@ from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import reverse_complement
 
 if TYPE_CHECKING:
-    import zarr
-
     from regrex.data.zarr_dataset import SingleSpecieDataset
 
 logger = setup_logger(__name__)
@@ -119,7 +117,7 @@ class ReverseComplement(Augmentation):
 
     def validate(self, dataset: "SingleSpecieDataset") -> None:
         """Cache and validate optional target track-pairing metadata."""
-        targets = cast("zarr.Array", dataset.targets)
+        targets = dataset.targets
         raw_strand_pair = targets.attrs.get("track_strand_pair")
         if raw_strand_pair is None:
             self.strand_pair = None

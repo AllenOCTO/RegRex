@@ -68,7 +68,7 @@ class MockEnformerModel(torch.nn.Module):
 
 
 class MockSingleSpecieDataset:
-    def __init__(self, zarr_root, split, species, split_config, augmentations=None):
+    def __init__(self, zarr_root, split, species, split_config, augmentations=None, target_array="target"):
         self.zarr_root = zarr_root
         self.split_config = split_config
         self.split = split
@@ -97,6 +97,7 @@ class MockMultiSpecieRandomDataset:
         samples_per_specie=None,
         seed=42,
         augmentations=None,
+        target_array="target",
     ):
         self.zarr_root = zarr_root
         self.split_config = split_config
