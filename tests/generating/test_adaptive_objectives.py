@@ -9,6 +9,7 @@ from hydra.utils import instantiate
 
 from regrex.generating.adaptive_objectives import (
     AdaptiveAbsoluteBoundsObjective,
+    PartialSelectedAdaptiveBoundsObjective,
     load_normalization_scales,
 )
 from regrex.generating.generator import LedidiGenerator, LedidiWithCallback
@@ -255,3 +256,139 @@ def test_wandb_history_includes_optional_adaptive_metrics() -> None:
     assert logged["ledidi/selection_loss"] == 0.5
     assert logged["ledidi/selection_total_loss"] == 0.5
     assert logged["ledidi/component/max_multiplier"] == 0.7
+
+
+def _make_partial_objective(tmp_path: Path, **overrides) -> PartialSelectedAdaptiveBoundsObjective:
+    bounds_path = tmp_path / "partial_off_target_bounds.yaml"
+    bounds_path.write_text('"off": 2.0\n')
+    names = ["mandatory", "flex_A", "flex_B", "flex_C", "optional", "off"]
+    scales_path = tmp_path / "partial_normalization_scales.tsv"
+    scales_path.write_text("track_name\tnormalization_scale\n" + "".join(f"{name}\t1.0\n" for name in names))
+    settings = {
+        "mandatory_selected_tracks": ["mandatory"],
+        "optional_selected_tracks": ["optional"],
+        "minimum_selected_passes": 3,
+        "initial_multiplier": 0.0,
+    }
+    settings.update(overrides)
+    return PartialSelectedAdaptiveBoundsObjective(
+        normalization_scales_path=str(scales_path),
+        off_target_bounds_path=str(bounds_path),
+        penalty_coefficient=1.0,
+        dual_learning_rate=0.1,
+        **settings,
+    )
+
+
+def _prepare_partial(objective: PartialSelectedAdaptiveBoundsObjective) -> torch.Tensor:
+    return objective.prepare_targets(
+        baseline=torch.zeros(1, 6),
+        configured_targets=torch.tensor([[5.0, 5.0, 5.0, 5.0, 5.0, 0.0]]),
+        on_target_indices=[0, 1, 2, 3, 4],
+        track_names=["mandatory", "flex_A", "flex_B", "flex_C", "optional", "off"],
+    )
+
+
+def test_partial_selected_optimizes_mandatory_and_easiest_flexible_constraints(tmp_path: Path) -> None:
+    objective = _make_partial_objective(tmp_path)
+    targets = _prepare_partial(objective)
+    predictions = torch.tensor([[4.0, 4.9, 4.8, 0.0, 0.0, 2.3]], requires_grad=True)
+
+    terms = objective.per_target_adaptive_terms(predictions, targets)
+    raw_violations = objective.per_target_loss(predictions, targets)
+    assert raw_violations[0, 3] == 5
+    assert raw_violations[0, 4] == 5
+    assert terms[0, 0] > 0
+    assert terms[0, 1] > 0
+    assert terms[0, 2] > 0
+    assert terms[0, 3] == 0
+    assert terms[0, 4] == 0
+    assert terms[0, 5] > 0
+
+    objective(predictions, targets).backward()
+    assert predictions.grad is not None
+    assert predictions.grad[0, 0] < 0
+    assert predictions.grad[0, 1] < 0
+    assert predictions.grad[0, 2] < 0
+    assert predictions.grad[0, 3] == 0
+    assert predictions.grad[0, 4] == 0
+    assert predictions.grad[0, 5] > 0
+
+
+def test_partial_selected_reports_exact_pass_count_and_effective_feasibility(tmp_path: Path) -> None:
+    objective = _make_partial_objective(tmp_path)
+    targets = _prepare_partial(objective)
+    predictions = torch.tensor(
+        [
+            [5.1, 5.1, 5.1, 0.0, 0.0, 1.0],
+            [4.9, 5.1, 5.1, 5.1, 5.1, 1.0],
+        ]
+    )
+
+    components = objective.component_per_sequence_losses(predictions, targets)
+    torch.testing.assert_close(components["selected_pass_count"], torch.tensor([3.0, 4.0]))
+    torch.testing.assert_close(components["partial_selected_feasible"], torch.tensor([1.0, 0.0]))
+    torch.testing.assert_close(components["partial_bounds_feasible"], torch.tensor([1.0, 0.0]))
+    torch.testing.assert_close(components["required_selected_pass_count"], torch.tensor([3.0, 3.0]))
+
+
+def test_partial_selected_dual_update_zeros_exempt_and_dropped_constraints(tmp_path: Path) -> None:
+    objective = _make_partial_objective(tmp_path, initial_multiplier=0.5)
+    targets = _prepare_partial(objective)
+    predictions = torch.tensor([[4.0, 4.9, 4.8, 0.0, 0.0, 2.3]])
+
+    objective.after_optimizer_step(predictions, targets, iteration=1)
+    multipliers = objective.adaptive_multipliers().squeeze(0)
+    assert multipliers[0] > 0
+    assert multipliers[1] > 0
+    assert multipliers[2] > 0
+    assert multipliers[3] == 0
+    assert multipliers[4] == 0
+    assert multipliers[5] > 0
+    snapshot = objective.optimization_state_snapshot()
+    assert snapshot["active_constraint_mask"].tolist() == [True, True, True, False, False, True]
+
+
+@pytest.mark.parametrize(
+    "mandatory,optional,minimum,match",
+    [
+        (["mandatory"], ["mandatory"], 3, "overlap"),
+        (["missing"], ["optional"], 3, "configured on-targets"),
+        (["mandatory"], ["optional"], 5, "must be between"),
+    ],
+)
+def test_invalid_partial_selected_configuration_fails(
+    tmp_path: Path,
+    mandatory: list[str],
+    optional: list[str],
+    minimum: int,
+    match: str,
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        objective = _make_partial_objective(
+            tmp_path,
+            mandatory_selected_tracks=mandatory,
+            optional_selected_tracks=optional,
+            minimum_selected_passes=minimum,
+        )
+        _prepare_partial(objective)
+
+
+def test_hydra_instantiates_partial_selected_adaptive_objective(tmp_path: Path) -> None:
+    bounds_path, scales_path = _write_artifacts(tmp_path)
+    config_dir = str(Path(__file__).parents[2] / "conf")
+    with initialize_config_dir(config_dir=config_dir, version_base=None):
+        cfg = compose(
+            config_name="config_generate",
+            overrides=[
+                "generation_objective@generator.ledidi_params.output_loss=partial_selected_adaptive_bounds",
+                f"generator.ledidi_params.output_loss.normalization_scales_path={scales_path}",
+                f"generator.ledidi_params.output_loss.off_target_bounds_path={bounds_path}",
+                "generator.ledidi_params.output_loss.mandatory_selected_tracks=[selected]",
+                "generator.ledidi_params.output_loss.optional_selected_tracks=[]",
+                "generator.ledidi_params.output_loss.minimum_selected_passes=1",
+            ],
+        )
+
+    objective = instantiate(cfg.generator.ledidi_params.output_loss)
+    assert isinstance(objective, PartialSelectedAdaptiveBoundsObjective)
