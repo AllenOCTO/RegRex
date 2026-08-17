@@ -1,0 +1,167 @@
+"""Tests for generic target-processing contracts."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import pytest
+import torch
+
+from regrex.data.target_processing import (
+    TargetChunk,
+    TargetPipeline,
+    TargetStageRecord,
+)
+
+
+@dataclass(frozen=True)
+class AffineTransform:
+    """Small fitted transform used to exercise pipeline behavior."""
+
+    record: TargetStageRecord
+    scale: float = 1.0
+    offset: float = 0.0
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x * self.scale + self.offset
+
+    def inverse(self, x: torch.Tensor) -> torch.Tensor:
+        return (x - self.offset) / self.scale
+
+
+@dataclass(frozen=True)
+class ShapeChangingTransform:
+    record: TargetStageRecord
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x[..., :1]
+
+    def inverse(self, x: torch.Tensor) -> torch.Tensor:
+        return x
+
+
+def make_record(
+    *,
+    name: str = "scale",
+    input_space: str = "source",
+    output_space: str = "scaled",
+    tracks: tuple[str, ...] = ("a", "b"),
+    inverse_kind: str = "exact",
+    parameters: dict[str, object] | None = None,
+) -> TargetStageRecord:
+    return TargetStageRecord(
+        name=name,
+        implementation_version="1",
+        input_space=input_space,
+        output_space=output_space,
+        inverse_kind=inverse_kind,  # type: ignore[arg-type]
+        fit_scope="all",
+        track_names=tracks,
+        parameters={} if parameters is None else parameters,
+    )
+
+
+def test_stage_record_round_trip_and_freezes_parameters() -> None:
+    parameters: dict[str, object] = {"weights": [1.0, 2.0], "config": {"z": 2, "a": 1}}
+    record = make_record(parameters=parameters)
+
+    parameters["weights"] = [99.0]
+    restored = TargetStageRecord.from_dict(record.to_dict())
+
+    assert restored == record
+    assert record.to_dict()["parameters"] == {"config": {"a": 1, "z": 2}, "weights": [1.0, 2.0]}
+
+
+@pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), object()])
+def test_stage_record_rejects_non_json_state(bad_value: object) -> None:
+    error = ValueError if isinstance(bad_value, float) else TypeError
+    with pytest.raises(error):
+        make_record(parameters={"bad": bad_value})
+
+
+def test_pipeline_applies_order_and_inverse_in_reverse() -> None:
+    scale = AffineTransform(make_record(), scale=2.0)
+    shift = AffineTransform(
+        make_record(name="shift", input_space="scaled", output_space="shifted"),
+        offset=3.0,
+    )
+    pipeline = TargetPipeline([scale, shift])
+    x = torch.tensor([[[1.0, 2.0], [3.0, 4.0]]])
+
+    transformed = pipeline.forward(x)
+    restored = pipeline.inverse(transformed)
+
+    torch.testing.assert_close(transformed, x * 2.0 + 3.0)
+    torch.testing.assert_close(restored, x)
+    assert pipeline.input_space == "source"
+    assert pipeline.output_space == "shifted"
+
+
+def test_pipeline_fingerprint_is_stable_and_order_sensitive() -> None:
+    first = AffineTransform(make_record(output_space="source", parameters={"b": 2, "a": 1}), scale=2.0)
+    equivalent = AffineTransform(make_record(output_space="source", parameters={"a": 1, "b": 2}), scale=2.0)
+    second = AffineTransform(
+        make_record(name="shift", input_space="source", output_space="source"),
+        offset=1.0,
+    )
+
+    assert TargetPipeline([first]).fingerprint == TargetPipeline([equivalent]).fingerprint
+    assert TargetPipeline([first, second]).fingerprint != TargetPipeline([second, first]).fingerprint
+
+
+def test_pipeline_rejects_incompatible_spaces() -> None:
+    first = AffineTransform(make_record())
+    wrong_input = AffineTransform(make_record(name="shift", input_space="other", output_space="shifted"))
+
+    with pytest.raises(ValueError, match="stage order"):
+        TargetPipeline([first, wrong_input])
+
+
+def test_pipeline_rejects_track_reordering() -> None:
+    first = AffineTransform(make_record())
+    reordered = AffineTransform(
+        make_record(name="shift", input_space="scaled", output_space="shifted", tracks=("b", "a"))
+    )
+
+    with pytest.raises(ValueError, match="track order"):
+        TargetPipeline([first, reordered])
+
+
+def test_pipeline_rejects_wrong_input_shape_and_stage_output_shape() -> None:
+    pipeline = TargetPipeline([AffineTransform(make_record())])
+    with pytest.raises(ValueError, match="expects"):
+        pipeline.forward(torch.ones(2, 2))
+    with pytest.raises(ValueError, match="input has C=1"):
+        pipeline.forward(torch.ones(1, 2, 1))
+
+    shape_changing = TargetPipeline([ShapeChangingTransform(make_record())])
+    with pytest.raises(ValueError, match="changed shape"):
+        shape_changing.forward(torch.ones(1, 2, 2))
+
+
+def test_pipeline_rejects_unavailable_inverse() -> None:
+    transform = AffineTransform(make_record(inverse_kind="unavailable"))
+
+    with pytest.raises(NotImplementedError, match="has no inverse"):
+        TargetPipeline([transform]).inverse(torch.ones(1, 2, 2))
+
+
+def test_forward_chunk_preserves_invalid_bins() -> None:
+    pipeline = TargetPipeline([AffineTransform(make_record(), scale=2.0, offset=1.0)])
+    values = torch.tensor([[[1.0, 2.0], [99.0, 98.0], [3.0, 4.0]]])
+    valid_mask = torch.tensor([[True, False, True]])
+
+    transformed = pipeline.forward_chunk(TargetChunk(values, valid_mask))
+
+    expected = torch.tensor([[[3.0, 5.0], [99.0, 98.0], [7.0, 9.0]]])
+    torch.testing.assert_close(transformed.values, expected)
+    assert transformed.valid_mask is valid_mask
+
+
+def test_target_chunk_validates_mask_shape_and_dtype() -> None:
+    values = torch.ones(1, 2, 3)
+
+    with pytest.raises(TypeError, match="must be boolean"):
+        TargetChunk(values, torch.ones(1, 2))
+    with pytest.raises(ValueError, match="must match"):
+        TargetChunk(values, torch.ones(1, 3, dtype=torch.bool))
