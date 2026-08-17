@@ -126,6 +126,10 @@ class LedidiWithCallback(Ledidi):
             "batch_size": self.batch_size,
         }
 
+        reset_state = getattr(self.output_loss, "reset_optimization_state", None)
+        if callable(reset_state):
+            reset_state()
+
         if self.input_mask is not None:
             self.weights.requires_grad = False
             self.weights[:, :, self.input_mask] = float("-inf")
@@ -139,12 +143,22 @@ class LedidiWithCallback(Ledidi):
 
         n_iter_wo_improvement = 0
         output_loss_tensor = self.output_loss(y_hat, y_bar)
+        selection_fn = getattr(self.output_loss, "per_sequence_selection_loss", None)
+        if callable(selection_fn):
+            selection_loss_tensor = selection_fn(y_hat, y_bar).mean()
+            history["selection_loss"] = []
+            history["selection_total_loss"] = []
+        else:
+            selection_loss_tensor = output_loss_tensor
 
         output_loss = output_loss_tensor.item()
+        selection_loss = selection_loss_tensor.item()
 
         best_input_loss = 0.0
         best_output_loss = output_loss
         best_total_loss = output_loss
+        best_selection_loss = selection_loss
+        best_selection_total_loss = selection_loss
         best_sequence = X
         best_weights = torch.clone(self.weights)
 
@@ -173,8 +187,13 @@ class LedidiWithCallback(Ledidi):
             ) / (X_hat.shape[0] * 2)
             input_loss = self._edit_penalty(expected_edits, X_hat.shape[-1])
             output_loss = self.output_loss(y_hat, y_bar)
+            if callable(selection_fn):
+                selection_loss_tensor = selection_fn(y_hat, y_bar).mean()
+            else:
+                selection_loss_tensor = output_loss
 
             total_loss = output_loss + self.l * input_loss
+            selection_total_loss = selection_loss_tensor + self.l * input_loss
 
             component_values: dict[str, float] = {}
             component_tensors: dict[str, torch.Tensor] = {}
@@ -201,9 +220,14 @@ class LedidiWithCallback(Ledidi):
                         ]
                     )
                 discrete_edits = (X_hat.argmax(dim=1) != X_.argmax(dim=1)).sum(dim=1)
+                if callable(selection_fn):
+                    per_sequence_selection = selection_fn(y_hat, y_bar)
+                else:
+                    per_sequence_selection = per_sequence_output
                 discrete_penalty = self._edit_penalty(discrete_edits.to(per_sequence_output.dtype), X_hat.shape[-1])
                 per_sequence_total = per_sequence_output + self.l * discrete_penalty
-                best_index = int(per_sequence_total.argmin().item())
+                per_sequence_selection_total = per_sequence_selection + self.l * discrete_penalty
+                best_index = int(per_sequence_selection_total.argmin().item())
                 logits = torch.log(X + self.eps) + self.weights
                 probabilities = torch.softmax(logits / self.tau, dim=1)
                 sampled_sequence_indices = X_hat.argmax(dim=1).detach().cpu()
@@ -227,14 +251,33 @@ class LedidiWithCallback(Ledidi):
                         name: values.detach().cpu() for name, values in component_tensors.items()
                     },
                 }
+                if callable(selection_fn):
+                    trajectory_entry.update(
+                        {
+                            "selection_loss": float(per_sequence_selection[best_index].item()),
+                            "sampled_selection_loss": per_sequence_selection.detach().cpu(),
+                            "selection_total_loss": float(per_sequence_selection_total[best_index].item()),
+                            "sampled_selection_total_loss": per_sequence_selection_total.detach().cpu(),
+                        }
+                    )
 
             optimizer.zero_grad()
             total_loss.backward()
             optimizer.step()
 
+            update_state = getattr(self.output_loss, "after_optimizer_step", None)
+            if callable(update_state):
+                update_state(y_hat.detach(), y_bar.detach(), i)
+            if trajectory_entry is not None:
+                snapshot_state = getattr(self.output_loss, "optimization_state_snapshot", None)
+                if callable(snapshot_state):
+                    trajectory_entry["objective_state"] = snapshot_state()
+
             input_loss_val = input_loss.item()
             output_loss_val = output_loss.item()
             total_loss_val = total_loss.item()
+            selection_loss_val = selection_loss_tensor.item()
+            selection_total_loss_val = selection_total_loss.item()
             mean_edits_val = (X_hat.argmax(dim=1) != X_.argmax(dim=1)).float().sum(dim=1).mean().item()
             edit_fraction_val = mean_edits_val / X_hat.shape[-1]
 
@@ -256,15 +299,20 @@ class LedidiWithCallback(Ledidi):
                 history["input_loss"].append(input_loss_val)
                 history["output_loss"].append(output_loss_val)
                 history["total_loss"].append(total_loss_val)
+                if callable(selection_fn):
+                    history["selection_loss"].append(selection_loss_val)
+                    history["selection_total_loss"].append(selection_total_loss_val)
                 for name, value in component_values.items():
                     history["component_losses"].setdefault(name, []).append(value)
                 if trajectory_entry is not None:
                     history["trajectory"].append(trajectory_entry)
 
-            if self._is_improvement(total_loss_val, best_total_loss):
+            if self._is_improvement(selection_total_loss_val, best_selection_total_loss):
                 best_input_loss = input_loss_val
                 best_output_loss = output_loss_val
                 best_total_loss = total_loss_val
+                best_selection_loss = selection_loss_val
+                best_selection_total_loss = selection_total_loss_val
 
                 best_sequence = torch.clone(X_hat)
                 best_weights = torch.clone(self.weights)
@@ -279,11 +327,27 @@ class LedidiWithCallback(Ledidi):
         self.weights = torch.nn.Parameter(best_weights)
 
         if self.verbose:
-            logger.info(
-                ("iter=F\tinput_loss={:4.4}\toutput_loss={:4.4}\t" + "total_loss={:4.4}\ttime={:4.4}").format(
-                    best_input_loss, best_output_loss, best_total_loss, time.time() - initial_tic
+            if callable(selection_fn):
+                logger.info(
+                    (
+                        "iter=F\tinput_loss={:4.4}\toutput_loss={:4.4}\t"
+                        + "total_loss={:4.4}\tselection_loss={:4.4}\t"
+                        + "selection_total_loss={:4.4}\ttime={:4.4}"
+                    ).format(
+                        best_input_loss,
+                        best_output_loss,
+                        best_total_loss,
+                        best_selection_loss,
+                        best_selection_total_loss,
+                        time.time() - initial_tic,
+                    )
                 )
-            )
+            else:
+                logger.info(
+                    ("iter=F\tinput_loss={:4.4}\toutput_loss={:4.4}\t" + "total_loss={:4.4}\ttime={:4.4}").format(
+                        best_input_loss, best_output_loss, best_total_loss, time.time() - initial_tic
+                    )
+                )
 
         if self.return_history:
             return best_sequence, history
@@ -675,7 +739,7 @@ class LedidiGenerator:
         # Convert Hydra ListConfig/DictConfig to plain Python types
         if isinstance(models, ListConfig):
             models = list(models)
-        if isinstance(target_configs, (ListConfig, DictConfig)):
+        if isinstance(target_configs, ListConfig | DictConfig):
             target_configs = OmegaConf.to_container(target_configs, resolve=True)
 
         self.models: list[BaseModel] = models
@@ -731,7 +795,7 @@ class LedidiGenerator:
             return []
 
         # Convert omegaconf containers to plain Python so isinstance checks work
-        if isinstance(mask_cfg, (DictConfig, ListConfig)):
+        if isinstance(mask_cfg, DictConfig | ListConfig):
             mask_cfg = OmegaConf.to_container(mask_cfg, resolve=True)
 
         # Dict with "ranges" key
@@ -743,7 +807,7 @@ class LedidiGenerator:
                 raise ValueError(msg)
             indices: set[int] = set()
             for r in ranges:
-                if not isinstance(r, (list, tuple)) or len(r) != 2:
+                if not isinstance(r, list | tuple) or len(r) != 2:
                     msg = f"Each range must be [start, end], got: {r}"
                     logger.error(msg)
                     raise ValueError(msg)
@@ -758,7 +822,7 @@ class LedidiGenerator:
             return resolved
 
         # Plain list / tuple of ints
-        if isinstance(mask_cfg, (list, tuple)):
+        if isinstance(mask_cfg, list | tuple):
             resolved = sorted({int(i) for i in mask_cfg})
             logger.info(f"input_mask: {len(resolved)} frozen positions")
             return resolved
@@ -820,7 +884,7 @@ class LedidiGenerator:
         targets_derived_from_model = target_names is not None
 
         if targets_derived_from_model:
-            if not isinstance(target_names, (list, tuple)) or not target_names:
+            if not isinstance(target_names, list | tuple) or not target_names:
                 msg = "target_names must be a non-empty list of track names"
                 logger.error(msg)
                 raise ValueError(msg)
@@ -1023,7 +1087,7 @@ class LedidiGenerator:
     ) -> tuple[torch.Tensor, str, str, bool, bool]:
         """Return display values, labels, grouping, and baseline semantics."""
         output_loss = self.ledidi_params.get("output_loss")
-        if isinstance(output_loss, (AbsoluteBoundsObjective, CompositeTargetObjective)):
+        if isinstance(output_loss, AbsoluteBoundsObjective | CompositeTargetObjective):
             thresholds = output_loss.objective_thresholds()
             if thresholds.shape != results["target_predictions"].shape:
                 msg = (
@@ -1055,11 +1119,11 @@ class LedidiGenerator:
 
         with torch.inference_mode():
             component_losses: dict[str, torch.Tensor] = {}
-            if isinstance(output_loss, (AbsoluteBoundsObjective, CompositeTargetObjective, TargetObjective)):
+            if isinstance(output_loss, AbsoluteBoundsObjective | CompositeTargetObjective | TargetObjective):
                 output_scores = output_loss.per_sequence_loss(predictions, targets)
                 target_attainment = output_loss.per_target_attainment(predictions, targets)
                 target_losses = output_loss.per_target_loss(predictions, targets)
-                if isinstance(output_loss, (AbsoluteBoundsObjective, CompositeTargetObjective)):
+                if isinstance(output_loss, AbsoluteBoundsObjective | CompositeTargetObjective):
                     component_losses = output_loss.component_per_sequence_losses(predictions, targets)
             else:
                 output_scores = torch.stack(
@@ -1071,6 +1135,10 @@ class LedidiGenerator:
                     device=predictions.device,
                 )
                 target_losses = torch.empty_like(target_attainment)
+
+            selection_score_fn = getattr(output_loss, "per_sequence_selection_loss", None)
+            has_selection_score = callable(selection_score_fn)
+            selection_scores = selection_score_fn(predictions, targets) if has_selection_score else output_scores
 
         original_indices = original.argmax(dim=1)
         candidate_indices = candidates.argmax(dim=1)
@@ -1096,12 +1164,13 @@ class LedidiGenerator:
             else torch.ones_like(edit_fractions, dtype=torch.bool)
         )
         total_scores = output_scores + float(self.ledidi_params.get("l", 0.0)) * edit_penalties
+        selection_total_scores = selection_scores + float(self.ledidi_params.get("l", 0.0)) * edit_penalties
 
         order = sorted(
             range(candidates.shape[0]),
             key=lambda i: (
                 not bool(feasible[i].item()),
-                float(total_scores[i].item()),
+                float(selection_total_scores[i].item()),
                 int(edit_counts[i].item()),
             ),
         )
@@ -1120,6 +1189,9 @@ class LedidiGenerator:
             "target_attainment": target_attainment.index_select(0, order_tensor).detach().cpu(),
             "target_loss": target_losses.index_select(0, order_tensor).detach().cpu(),
         }
+        if has_selection_score:
+            scores["selection_loss"] = selection_scores.index_select(0, order_tensor).detach().cpu()
+            scores["selection_total_score"] = selection_total_scores.index_select(0, order_tensor).detach().cpu()
         for name, values in component_losses.items():
             scores[f"component__{name}"] = values.index_select(0, order_tensor).detach().cpu()
         if isinstance(output_loss, AbsoluteBoundsObjective):
@@ -1128,6 +1200,18 @@ class LedidiGenerator:
             scores["bounds"] = output_loss.objective_thresholds().expand(predictions.shape[0], -1).detach().cpu()
             scores["bound_violations"] = sorted_violations
             scores["exact_min_gap"] = output_loss.exact_min_gap(predictions).detach().cpu()
+            normalized_loss_fn = getattr(output_loss, "normalized_per_target_loss", None)
+            normalization_scales_fn = getattr(output_loss, "normalization_scales", None)
+            adaptive_multipliers_fn = getattr(output_loss, "adaptive_multipliers", None)
+            if callable(normalized_loss_fn) and callable(normalization_scales_fn):
+                scores["normalized_bound_violations"] = normalized_loss_fn(predictions, targets).detach().cpu()
+                scores["normalization_scales"] = (
+                    normalization_scales_fn().expand(predictions.shape[0], -1).detach().cpu()
+                )
+            if callable(adaptive_multipliers_fn):
+                scores["adaptive_multipliers"] = (
+                    adaptive_multipliers_fn().expand(predictions.shape[0], -1).detach().cpu()
+                )
         return candidates, predictions, scores
 
     def generate(self, target_indices: int | list | None = None) -> dict[str, Any]:
@@ -1563,6 +1647,8 @@ class LedidiGenerator:
             "edit_penalty",
             "total_score",
         ]
+        if "selection_loss" in scores:
+            base_columns.extend(["selection_loss", "selection_total_score"])
         component_columns = sorted(key for key in scores if key.startswith("component__"))
         output_loss = self.ledidi_params.get("output_loss")
         attainment_label = "bound_margin" if isinstance(output_loss, AbsoluteBoundsObjective) else "attainment"
@@ -1570,6 +1656,9 @@ class LedidiGenerator:
         prediction_columns: list[str] = []
         bound_columns: list[str] = []
         violation_columns: list[str] = []
+        normalization_scale_columns: list[str] = []
+        normalized_violation_columns: list[str] = []
+        adaptive_multiplier_columns: list[str] = []
         if isinstance(output_loss, AbsoluteBoundsObjective):
             on_target_indices = set(output_loss.on_target_indices.detach().cpu().tolist())
             prediction_columns = [f"prediction__{i}__{name}" for i, name in enumerate(names)]
@@ -1577,6 +1666,13 @@ class LedidiGenerator:
                 f"{'lower' if i in on_target_indices else 'upper'}_bound__{i}__{name}" for i, name in enumerate(names)
             ]
             violation_columns = [f"bound_violation__{i}__{name}" for i, name in enumerate(names)]
+            if "normalization_scales" in scores:
+                normalization_scale_columns = [f"normalization_scale__{i}__{name}" for i, name in enumerate(names)]
+                normalized_violation_columns = [
+                    f"normalized_bound_violation__{i}__{name}" for i, name in enumerate(names)
+                ]
+            if "adaptive_multipliers" in scores:
+                adaptive_multiplier_columns = [f"adaptive_multiplier__{i}__{name}" for i, name in enumerate(names)]
             base_columns.append("exact_min_gap")
 
         with open(score_path, "w", newline="") as handle:
@@ -1589,6 +1685,9 @@ class LedidiGenerator:
                     + prediction_columns
                     + bound_columns
                     + violation_columns
+                    + normalization_scale_columns
+                    + normalized_violation_columns
+                    + adaptive_multiplier_columns
                 ),
                 delimiter="\t",
             )
@@ -1604,6 +1703,9 @@ class LedidiGenerator:
                     "edit_penalty": float(scores["edit_penalty"][i].item()),
                     "total_score": float(scores["total_score"][i].item()),
                 }
+                if "selection_loss" in scores:
+                    row["selection_loss"] = float(scores["selection_loss"][i].item())
+                    row["selection_total_score"] = float(scores["selection_total_score"][i].item())
                 if isinstance(output_loss, AbsoluteBoundsObjective):
                     row["exact_min_gap"] = float(scores["exact_min_gap"][i].item())
                 for column in component_columns:
@@ -1616,6 +1718,12 @@ class LedidiGenerator:
                     row[column] = float(scores["bounds"][i, j].item())
                 for j, column in enumerate(violation_columns):
                     row[column] = float(scores["bound_violations"][i, j].item())
+                for j, column in enumerate(normalization_scale_columns):
+                    row[column] = float(scores["normalization_scales"][i, j].item())
+                for j, column in enumerate(normalized_violation_columns):
+                    row[column] = float(scores["normalized_bound_violations"][i, j].item())
+                for j, column in enumerate(adaptive_multiplier_columns):
+                    row[column] = float(scores["adaptive_multipliers"][i, j].item())
                 writer.writerow(row)
 
         logger.info(f"Saved ranked candidate scores to {score_path}")
@@ -1640,6 +1748,7 @@ class LedidiGenerator:
                 continue
             component_losses = run.get("component_losses", {})
             component_names = sorted(component_losses) if isinstance(component_losses, dict) else []
+            selection_names = [name for name in ("selection_loss", "selection_total_loss") if run.get(name)]
             columns = [
                 "iteration",
                 "mean_edits",
@@ -1647,6 +1756,7 @@ class LedidiGenerator:
                 "input_loss",
                 "output_loss",
                 "total_loss",
+                *selection_names,
                 *[f"component__{name}" for name in component_names],
             ]
             suffix = "" if len(runs) == 1 else f"_repeat{repeat_index + 1}"
@@ -1656,7 +1766,14 @@ class LedidiGenerator:
                 writer.writeheader()
                 for iteration in range(len(input_losses)):
                     row: dict[str, int | float] = {"iteration": iteration + 1}
-                    for name in ("mean_edits", "edit_fraction", "input_loss", "output_loss", "total_loss"):
+                    for name in (
+                        "mean_edits",
+                        "edit_fraction",
+                        "input_loss",
+                        "output_loss",
+                        "total_loss",
+                        *selection_names,
+                    ):
                         values = run.get(name, [])
                         if iteration < len(values):
                             row[name] = values[iteration]
@@ -1704,6 +1821,27 @@ class LedidiGenerator:
                     np.float32
                 ),
             }
+            if all("selection_loss" in entry for entry in trajectory):
+                arrays["selection_loss"] = np.asarray(
+                    [entry["selection_loss"] for entry in trajectory], dtype=np.float32
+                )
+                arrays["sampled_selection_loss"] = np.stack(
+                    [entry["sampled_selection_loss"].numpy() for entry in trajectory]
+                ).astype(np.float32)
+                arrays["selection_total_loss"] = np.asarray(
+                    [entry["selection_total_loss"] for entry in trajectory], dtype=np.float32
+                )
+                arrays["sampled_selection_total_loss"] = np.stack(
+                    [entry["sampled_selection_total_loss"].numpy() for entry in trajectory]
+                ).astype(np.float32)
+            state_names = sorted({name for entry in trajectory for name in entry.get("objective_state", {})})
+            for name in state_names:
+                values = [entry.get("objective_state", {}).get(name) for entry in trajectory]
+                if any(value is None for value in values):
+                    msg = f"objective state {name!r} is missing from one or more trajectory checkpoints"
+                    logger.error(msg)
+                    raise ValueError(msg)
+                arrays[f"objective_state__{name}"] = np.stack([value.numpy() for value in values])
             for name in component_names:
                 arrays[f"component__{name}"] = np.asarray(
                     [entry.get("component_losses", {}).get(name, np.nan) for entry in trajectory],
@@ -1910,6 +2048,9 @@ class LedidiGenerator:
 
         # Log each iteration's metrics
         mean_edits_list = history.get("mean_edits", [])
+        selection_losses = history.get("selection_loss", [])
+        selection_total_losses = history.get("selection_total_loss", [])
+        component_losses = history.get("component_losses", {})
         for i, (input_loss, output_loss, total_loss) in enumerate(
             zip(history["input_loss"], history["output_loss"], history["total_loss"], strict=False)
         ):
@@ -1921,6 +2062,14 @@ class LedidiGenerator:
             }
             if i < len(mean_edits_list):
                 entry["ledidi/mean_edits"] = mean_edits_list[i]
+            if i < len(selection_losses):
+                entry["ledidi/selection_loss"] = selection_losses[i]
+            if i < len(selection_total_losses):
+                entry["ledidi/selection_total_loss"] = selection_total_losses[i]
+            if isinstance(component_losses, dict):
+                for name, values in component_losses.items():
+                    if i < len(values):
+                        entry[f"ledidi/component/{name}"] = values[i]
             wandb.log(entry, step=i + 1)
 
         logger.info(f"Logged {len(history['input_loss'])} optimization steps")

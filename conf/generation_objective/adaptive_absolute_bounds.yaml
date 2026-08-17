@@ -1,0 +1,11 @@
+_target_: regrex.generating.adaptive_objectives.load_adaptive_absolute_bounds_objective
+
+normalization_scales_path: ???
+off_target_bounds_path: ???
+
+penalty_coefficient: 1.0
+dual_learning_rate: 0.01
+initial_multiplier: 0.0
+multiplier_max: 100.0
+dual_update_interval: 1
+selection_temperature: 0.1
