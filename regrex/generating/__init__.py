@@ -3,6 +3,7 @@ Sequence generation module for enhancer design.
 """
 
 from . import inputs
+from .adaptive_objectives import AdaptiveAbsoluteBoundsObjective
 from .inputs import (
     FileSequenceProvider,
     GenomicRegionProvider,
@@ -16,6 +17,7 @@ __all__ = [
     "inputs",
     "TargetObjective",
     "AbsoluteBoundsObjective",
+    "AdaptiveAbsoluteBoundsObjective",
     "RandomSequenceProvider",
     "FileSequenceProvider",
     "YamlSequenceProvider",
