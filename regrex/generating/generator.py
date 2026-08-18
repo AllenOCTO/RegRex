@@ -8,7 +8,8 @@ design workflow using any model as an oracle and various sequence providers.
 import csv
 import os
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -33,6 +34,129 @@ from regrex.utils.track_utils import (
 logger = setup_logger(__name__)
 
 
+@dataclass(frozen=True)
+class FixedScaleLossBalance:
+    """Fixed units and scalar weights for output/edit loss composition.
+
+    Attributes:
+        output_scale: Fixed denominator for the raw output objective loss.
+        edit_scale: Fixed denominator in the units named by ``edit_units``.
+        output_weight: Weight applied to normalized output loss.
+        edit_weight: Weight applied to normalized edit loss.
+        edit_units: ``count``, ``fraction``, or ``budget_fraction_excess``.
+        mode: Configuration discriminator; always ``fixed_scales``.
+    """
+
+    output_scale: float
+    edit_scale: float
+    output_weight: float
+    edit_weight: float
+    edit_units: str
+    mode: str = "fixed_scales"
+
+    @classmethod
+    def from_config(
+        cls,
+        raw: object,
+        edit_penalty_mode: str | None = None,
+    ) -> "FixedScaleLossBalance | None":
+        """Validate and build an optional fixed-scale loss balance.
+
+        Args:
+            raw: Mapping with mode, scales, and weights, or ``None`` for the
+                legacy ``output_loss + l * input_loss`` equation.
+            edit_penalty_mode: Optional edit mode whose units must match the
+                configured ``edit_units`` label.
+
+        Returns:
+            Validated fixed-scale configuration, or ``None``.
+
+        Raises:
+            ValueError: If fixed-scale configuration is incomplete or invalid.
+        """
+        if raw is None:
+            return None
+        if isinstance(raw, DictConfig):
+            raw = OmegaConf.to_container(raw, resolve=True)
+        if not isinstance(raw, Mapping):
+            msg = f"loss_balance must be a mapping or null, got {type(raw).__name__}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        required = {"mode", "output_scale", "edit_scale", "output_weight", "edit_weight", "edit_units"}
+        missing = sorted(required - set(raw))
+        if missing:
+            msg = f"loss_balance is incomplete; missing fields: {missing}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if raw["mode"] != "fixed_scales":
+            msg = f"loss_balance.mode must be 'fixed_scales', got {raw['mode']!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        expected_units = {
+            "count": "count",
+            "fraction": "fraction",
+            "budget_fraction": "budget_fraction_excess",
+        }
+        edit_units = str(raw["edit_units"])
+        if edit_penalty_mode is not None and edit_units != expected_units.get(edit_penalty_mode):
+            msg = (
+                f"loss_balance.edit_units must be {expected_units.get(edit_penalty_mode)!r} "
+                f"when edit_penalty_mode={edit_penalty_mode!r}, got {edit_units!r}"
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        values: dict[str, float] = {}
+        for name in ("output_scale", "edit_scale", "output_weight", "edit_weight"):
+            try:
+                value = float(raw[name])
+            except (TypeError, ValueError) as error:
+                msg = f"loss_balance.{name} must be a positive finite number, got {raw[name]!r}"
+                logger.error(msg)
+                raise ValueError(msg) from error
+            if not np.isfinite(value) or value <= 0:
+                msg = f"loss_balance.{name} must be a positive finite number, got {raw[name]!r}"
+                logger.error(msg)
+                raise ValueError(msg)
+            values[name] = value
+        return cls(
+            output_scale=values["output_scale"],
+            edit_scale=values["edit_scale"],
+            output_weight=values["output_weight"],
+            edit_weight=values["edit_weight"],
+            edit_units=edit_units,
+        )
+
+    def compose(self, raw_output_loss: torch.Tensor, raw_edit_loss: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Compose scalar or per-sequence losses without breaking gradients.
+
+        Args:
+            raw_output_loss: Scalar or per-sequence objective losses.
+            raw_edit_loss: Shape-compatible edit penalties in ``edit_units``.
+
+        Returns:
+            Raw, normalized, weighted, scale, and final loss tensors.
+        """
+        normalized_output_loss = raw_output_loss / self.output_scale
+        normalized_edit_loss = raw_edit_loss / self.edit_scale
+        weighted_output_contribution = self.output_weight * normalized_output_loss
+        weighted_edit_contribution = self.edit_weight * normalized_edit_loss
+        final_total_loss = weighted_output_contribution + weighted_edit_contribution
+        return {
+            "raw_output_loss": raw_output_loss,
+            "raw_edit_loss": raw_edit_loss,
+            "output_scale": raw_output_loss.new_full(raw_output_loss.shape, self.output_scale),
+            "edit_scale": raw_edit_loss.new_full(raw_edit_loss.shape, self.edit_scale),
+            "normalized_output_loss": normalized_output_loss,
+            "normalized_edit_loss": normalized_edit_loss,
+            "weighted_output_contribution": weighted_output_contribution,
+            "weighted_edit_contribution": weighted_edit_contribution,
+            "final_total_loss": final_total_loss,
+        }
+
+
 class LedidiWithCallback(Ledidi):
     """Extended Ledidi with a per-iteration callback for real-time logging."""
 
@@ -46,6 +170,7 @@ class LedidiWithCallback(Ledidi):
         edit_penalty_mode: str = "count",
         edit_budget_fraction: float | None = None,
         trajectory_interval: int | None = None,
+        loss_balance: Mapping[str, object] | DictConfig | FixedScaleLossBalance | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize Ledidi with logging and configurable edit penalties.
@@ -60,6 +185,8 @@ class LedidiWithCallback(Ledidi):
                 budget-fraction mode.
             trajectory_interval: Save the best sampled sequence and nucleotide
                 probability matrix every N iterations. ``None`` disables capture.
+            loss_balance: Optional fixed scales and weights for output/edit loss
+                composition. Omission preserves the upstream ``l`` equation.
         """
         if min_improvement < 0:
             msg = "min_improvement must be non-negative"
@@ -82,6 +209,17 @@ class LedidiWithCallback(Ledidi):
             logger.error(msg)
             raise ValueError(msg)
 
+        parsed_loss_balance = (
+            loss_balance
+            if isinstance(loss_balance, FixedScaleLossBalance)
+            else FixedScaleLossBalance.from_config(loss_balance, edit_penalty_mode)
+        )
+        configured_l = kwargs.get("l")
+        if parsed_loss_balance is not None and configured_l is not None and float(configured_l) != 0:
+            msg = "ledidi_params.l must be 0 when loss_balance is configured; fixed weights replace the legacy l term"
+            logger.error(msg)
+            raise ValueError(msg)
+
         self.weights: torch.Tensor | None = None
         super().__init__(*args, **kwargs)
         self.callback = callback
@@ -89,6 +227,7 @@ class LedidiWithCallback(Ledidi):
         self.edit_penalty_mode = edit_penalty_mode
         self.edit_budget_fraction = edit_budget_fraction
         self.trajectory_interval = trajectory_interval
+        self.loss_balance = parsed_loss_balance
 
     def _edit_penalty(self, expected_edits: torch.Tensor, design_length: int) -> torch.Tensor:
         edit_fraction = expected_edits / design_length
@@ -102,6 +241,28 @@ class LedidiWithCallback(Ledidi):
     def _is_improvement(self, candidate: float, best: float) -> bool:
         required_change = self.min_improvement * max(abs(best), torch.finfo(torch.float32).eps)
         return candidate < best - required_change
+
+    def _compose_losses(
+        self,
+        raw_output_loss: torch.Tensor,
+        raw_edit_loss: torch.Tensor,
+    ) -> dict[str, torch.Tensor]:
+        if self.loss_balance is not None:
+            return self.loss_balance.compose(raw_output_loss, raw_edit_loss)
+
+        weighted_edit = self.l * raw_edit_loss
+        final_total = raw_output_loss + weighted_edit
+        return {
+            "raw_output_loss": raw_output_loss,
+            "raw_edit_loss": raw_edit_loss,
+            "output_scale": raw_output_loss.new_ones(raw_output_loss.shape),
+            "edit_scale": raw_edit_loss.new_ones(raw_edit_loss.shape),
+            "normalized_output_loss": raw_output_loss,
+            "normalized_edit_loss": raw_edit_loss,
+            "weighted_output_contribution": raw_output_loss,
+            "weighted_edit_contribution": weighted_edit,
+            "final_total_loss": final_total,
+        }
 
     def fit_transform(self, X: torch.Tensor, y_bar: torch.Tensor) -> torch.Tensor | tuple[torch.Tensor, dict]:
         """Apply the Ledidi procedure with callback support.
@@ -121,6 +282,15 @@ class LedidiWithCallback(Ledidi):
             "input_loss": [],
             "output_loss": [],
             "total_loss": [],
+            "raw_output_loss": [],
+            "raw_edit_loss": [],
+            "output_scale": [],
+            "edit_scale": [],
+            "normalized_output_loss": [],
+            "normalized_edit_loss": [],
+            "weighted_output_contribution": [],
+            "weighted_edit_contribution": [],
+            "final_total_loss": [],
             "component_losses": {},
             "trajectory": [],
             "batch_size": self.batch_size,
@@ -153,12 +323,15 @@ class LedidiWithCallback(Ledidi):
 
         output_loss = output_loss_tensor.item()
         selection_loss = selection_loss_tensor.item()
+        initial_edit_loss = output_loss_tensor.new_zeros(())
+        initial_losses = self._compose_losses(output_loss_tensor, initial_edit_loss)
+        initial_selection_losses = self._compose_losses(selection_loss_tensor, initial_edit_loss)
 
         best_input_loss = 0.0
         best_output_loss = output_loss
-        best_total_loss = output_loss
+        best_total_loss = initial_losses["final_total_loss"].item()
         best_selection_loss = selection_loss
-        best_selection_total_loss = selection_loss
+        best_selection_total_loss = initial_selection_losses["final_total_loss"].item()
         best_sequence = X
         best_weights = torch.clone(self.weights)
 
@@ -192,8 +365,10 @@ class LedidiWithCallback(Ledidi):
             else:
                 selection_loss_tensor = output_loss
 
-            total_loss = output_loss + self.l * input_loss
-            selection_total_loss = selection_loss_tensor + self.l * input_loss
+            losses = self._compose_losses(output_loss, input_loss)
+            selection_losses = self._compose_losses(selection_loss_tensor, input_loss)
+            total_loss = losses["final_total_loss"]
+            selection_total_loss = selection_losses["final_total_loss"]
 
             component_values: dict[str, float] = {}
             component_tensors: dict[str, torch.Tensor] = {}
@@ -202,7 +377,7 @@ class LedidiWithCallback(Ledidi):
                 component_tensors = component_fn(y_hat, y_bar)
                 component_values = {name: values.mean().item() for name, values in component_tensors.items()}
 
-            trajectory_entry = None
+            trajectory_entry: dict[str, Any] | None = None
             should_capture = (
                 self.return_history
                 and self.trajectory_interval is not None
@@ -225,8 +400,10 @@ class LedidiWithCallback(Ledidi):
                 else:
                     per_sequence_selection = per_sequence_output
                 discrete_penalty = self._edit_penalty(discrete_edits.to(per_sequence_output.dtype), X_hat.shape[-1])
-                per_sequence_total = per_sequence_output + self.l * discrete_penalty
-                per_sequence_selection_total = per_sequence_selection + self.l * discrete_penalty
+                per_sequence_losses = self._compose_losses(per_sequence_output, discrete_penalty)
+                per_sequence_selection_losses = self._compose_losses(per_sequence_selection, discrete_penalty)
+                per_sequence_total = per_sequence_losses["final_total_loss"]
+                per_sequence_selection_total = per_sequence_selection_losses["final_total_loss"]
                 best_index = int(per_sequence_selection_total.argmin().item())
                 logits = torch.log(X + self.eps) + self.weights
                 probabilities = torch.softmax(logits / self.tau, dim=1)
@@ -251,6 +428,9 @@ class LedidiWithCallback(Ledidi):
                         name: values.detach().cpu() for name, values in component_tensors.items()
                     },
                 }
+                for name, value in per_sequence_losses.items():
+                    trajectory_entry[name] = float(value[best_index].item())
+                    trajectory_entry[f"sampled_{name}"] = value.detach().cpu()
                 if callable(selection_fn):
                     trajectory_entry.update(
                         {
@@ -299,11 +479,13 @@ class LedidiWithCallback(Ledidi):
                 history["input_loss"].append(input_loss_val)
                 history["output_loss"].append(output_loss_val)
                 history["total_loss"].append(total_loss_val)
+                for name, loss_tensor in losses.items():
+                    history[name].append(loss_tensor.item())
                 if callable(selection_fn):
                     history["selection_loss"].append(selection_loss_val)
                     history["selection_total_loss"].append(selection_total_loss_val)
-                for name, value in component_values.items():
-                    history["component_losses"].setdefault(name, []).append(value)
+                for name, component_value in component_values.items():
+                    history["component_losses"].setdefault(name, []).append(component_value)
                 if trajectory_entry is not None:
                     history["trajectory"].append(trajectory_entry)
 
@@ -752,6 +934,14 @@ class LedidiGenerator:
             self.target_configs = [target_configs] * len(self.models)
 
         self.ledidi_params = ledidi_params or {}
+        self.loss_balance = FixedScaleLossBalance.from_config(
+            self.ledidi_params.get("loss_balance"),
+            self.ledidi_params.get("edit_penalty_mode", "count"),
+        )
+        if self.loss_balance is not None and float(self.ledidi_params.get("l", 0.0)) != 0:
+            msg = "ledidi_params.l must be 0 when loss_balance is configured; fixed weights replace the legacy l term"
+            logger.error(msg)
+            raise ValueError(msg)
         self.logging_config = logging_config or {}
         self.output_path = Path(output_path)
         self.log_all_predictions = log_all_predictions
@@ -1163,8 +1353,36 @@ class LedidiGenerator:
             if edit_mode == "budget_fraction" and edit_budget is not None
             else torch.ones_like(edit_fractions, dtype=torch.bool)
         )
-        total_scores = output_scores + float(self.ledidi_params.get("l", 0.0)) * edit_penalties
-        selection_total_scores = selection_scores + float(self.ledidi_params.get("l", 0.0)) * edit_penalties
+        if self.loss_balance is None:
+            weighted_edit = float(self.ledidi_params.get("l", 0.0)) * edit_penalties
+            total_scores = output_scores + weighted_edit
+            selection_total_scores = selection_scores + weighted_edit
+            output_diagnostics = {
+                "raw_output_loss": output_scores,
+                "raw_edit_loss": edit_penalties,
+                "output_scale": torch.ones_like(output_scores),
+                "edit_scale": torch.ones_like(edit_penalties),
+                "normalized_output_loss": output_scores,
+                "normalized_edit_loss": edit_penalties,
+                "weighted_output_contribution": output_scores,
+                "weighted_edit_contribution": weighted_edit,
+                "final_total_loss": total_scores,
+            }
+            selection_diagnostics = {
+                "normalized_selection_loss": selection_scores,
+                "weighted_selection_contribution": selection_scores,
+                "selection_final_total_loss": selection_total_scores,
+            }
+        else:
+            output_diagnostics = self.loss_balance.compose(output_scores, edit_penalties)
+            selection_composite = self.loss_balance.compose(selection_scores, edit_penalties)
+            total_scores = output_diagnostics["final_total_loss"]
+            selection_total_scores = selection_composite["final_total_loss"]
+            selection_diagnostics = {
+                "normalized_selection_loss": selection_composite["normalized_output_loss"],
+                "weighted_selection_contribution": selection_composite["weighted_output_contribution"],
+                "selection_final_total_loss": selection_total_scores,
+            }
 
         order = sorted(
             range(candidates.shape[0]),
@@ -1189,9 +1407,13 @@ class LedidiGenerator:
             "target_attainment": target_attainment.index_select(0, order_tensor).detach().cpu(),
             "target_loss": target_losses.index_select(0, order_tensor).detach().cpu(),
         }
+        for name, values in output_diagnostics.items():
+            scores[name] = values.index_select(0, order_tensor).detach().cpu()
         if has_selection_score:
             scores["selection_loss"] = selection_scores.index_select(0, order_tensor).detach().cpu()
             scores["selection_total_score"] = selection_total_scores.index_select(0, order_tensor).detach().cpu()
+            for name, values in selection_diagnostics.items():
+                scores[name] = values.index_select(0, order_tensor).detach().cpu()
         for name, values in component_losses.items():
             scores[f"component__{name}"] = values.index_select(0, order_tensor).detach().cpu()
         if isinstance(output_loss, AbsoluteBoundsObjective):
@@ -1646,9 +1868,26 @@ class LedidiGenerator:
             "edit_fraction",
             "edit_penalty",
             "total_score",
+            "raw_output_loss",
+            "raw_edit_loss",
+            "output_scale",
+            "edit_scale",
+            "normalized_output_loss",
+            "normalized_edit_loss",
+            "weighted_output_contribution",
+            "weighted_edit_contribution",
+            "final_total_loss",
         ]
         if "selection_loss" in scores:
-            base_columns.extend(["selection_loss", "selection_total_score"])
+            base_columns.extend(
+                [
+                    "selection_loss",
+                    "selection_total_score",
+                    "normalized_selection_loss",
+                    "weighted_selection_contribution",
+                    "selection_final_total_loss",
+                ]
+            )
         component_columns = sorted(key for key in scores if key.startswith("component__"))
         output_loss = self.ledidi_params.get("output_loss")
         attainment_label = "bound_margin" if isinstance(output_loss, AbsoluteBoundsObjective) else "attainment"
@@ -1703,9 +1942,24 @@ class LedidiGenerator:
                     "edit_penalty": float(scores["edit_penalty"][i].item()),
                     "total_score": float(scores["total_score"][i].item()),
                 }
+                for name in (
+                    "raw_output_loss",
+                    "raw_edit_loss",
+                    "output_scale",
+                    "edit_scale",
+                    "normalized_output_loss",
+                    "normalized_edit_loss",
+                    "weighted_output_contribution",
+                    "weighted_edit_contribution",
+                    "final_total_loss",
+                ):
+                    row[name] = float(scores[name][i].item())
                 if "selection_loss" in scores:
                     row["selection_loss"] = float(scores["selection_loss"][i].item())
                     row["selection_total_score"] = float(scores["selection_total_score"][i].item())
+                    row["normalized_selection_loss"] = float(scores["normalized_selection_loss"][i].item())
+                    row["weighted_selection_contribution"] = float(scores["weighted_selection_contribution"][i].item())
+                    row["selection_final_total_loss"] = float(scores["selection_final_total_loss"][i].item())
                 if isinstance(output_loss, AbsoluteBoundsObjective):
                     row["exact_min_gap"] = float(scores["exact_min_gap"][i].item())
                 for column in component_columns:
@@ -1749,6 +2003,21 @@ class LedidiGenerator:
             component_losses = run.get("component_losses", {})
             component_names = sorted(component_losses) if isinstance(component_losses, dict) else []
             selection_names = [name for name in ("selection_loss", "selection_total_loss") if run.get(name)]
+            balance_names = [
+                name
+                for name in (
+                    "raw_output_loss",
+                    "raw_edit_loss",
+                    "output_scale",
+                    "edit_scale",
+                    "normalized_output_loss",
+                    "normalized_edit_loss",
+                    "weighted_output_contribution",
+                    "weighted_edit_contribution",
+                    "final_total_loss",
+                )
+                if run.get(name)
+            ]
             columns = [
                 "iteration",
                 "mean_edits",
@@ -1756,6 +2025,7 @@ class LedidiGenerator:
                 "input_loss",
                 "output_loss",
                 "total_loss",
+                *balance_names,
                 *selection_names,
                 *[f"component__{name}" for name in component_names],
             ]
@@ -1772,6 +2042,7 @@ class LedidiGenerator:
                         "input_loss",
                         "output_loss",
                         "total_loss",
+                        *balance_names,
                         *selection_names,
                     ):
                         values = run.get(name, [])
@@ -1821,6 +2092,23 @@ class LedidiGenerator:
                     np.float32
                 ),
             }
+            balance_names = (
+                "raw_output_loss",
+                "raw_edit_loss",
+                "output_scale",
+                "edit_scale",
+                "normalized_output_loss",
+                "normalized_edit_loss",
+                "weighted_output_contribution",
+                "weighted_edit_contribution",
+                "final_total_loss",
+            )
+            for name in balance_names:
+                if all(name in entry and f"sampled_{name}" in entry for entry in trajectory):
+                    arrays[name] = np.asarray([entry[name] for entry in trajectory], dtype=np.float32)
+                    arrays[f"sampled_{name}"] = np.stack(
+                        [entry[f"sampled_{name}"].numpy() for entry in trajectory]
+                    ).astype(np.float32)
             if all("selection_loss" in entry for entry in trajectory):
                 arrays["selection_loss"] = np.asarray(
                     [entry["selection_loss"] for entry in trajectory], dtype=np.float32
@@ -2051,6 +2339,17 @@ class LedidiGenerator:
         selection_losses = history.get("selection_loss", [])
         selection_total_losses = history.get("selection_total_loss", [])
         component_losses = history.get("component_losses", {})
+        balance_names = (
+            "raw_output_loss",
+            "raw_edit_loss",
+            "output_scale",
+            "edit_scale",
+            "normalized_output_loss",
+            "normalized_edit_loss",
+            "weighted_output_contribution",
+            "weighted_edit_contribution",
+            "final_total_loss",
+        )
         for i, (input_loss, output_loss, total_loss) in enumerate(
             zip(history["input_loss"], history["output_loss"], history["total_loss"], strict=False)
         ):
@@ -2066,6 +2365,10 @@ class LedidiGenerator:
                 entry["ledidi/selection_loss"] = selection_losses[i]
             if i < len(selection_total_losses):
                 entry["ledidi/selection_total_loss"] = selection_total_losses[i]
+            for name in balance_names:
+                values = history.get(name, [])
+                if i < len(values):
+                    entry[f"ledidi__{name}"] = values[i]
             if isinstance(component_losses, dict):
                 for name, values in component_losses.items():
                     if i < len(values):

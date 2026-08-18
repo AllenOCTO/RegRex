@@ -32,7 +32,8 @@ ledidi_params:
   n_repeats: 1
   n_samples: 10
   tau: 1.0
-  l: 0              # input loss weight (0 = focus entirely on output loss)
+  l: 0              # legacy input-loss weight; used only when loss_balance is null
+  loss_balance: null  # opt-in fixed scales/weights; see loss_balance=fixed_scales
   edit_penalty_mode: count  # count, fraction, or budget_fraction
   edit_budget_fraction: null
   batch_size: 4

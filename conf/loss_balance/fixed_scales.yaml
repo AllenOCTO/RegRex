@@ -1,0 +1,6 @@
+mode: fixed_scales
+output_scale: 1.0
+edit_scale: 1.0
+output_weight: 0.5
+edit_weight: 0.5
+edit_units: count

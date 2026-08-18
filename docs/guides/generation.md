@@ -258,6 +258,73 @@ The fractional budget makes experiments comparable across design lengths.
 `budget_fraction` leaves edits below the budget unpenalized; `fraction` penalizes
 the complete edit fraction; `count` preserves the historical behavior.
 
+### Fixed output/edit loss scales
+
+By default, LeDidi retains its historical scalar objective exactly:
+
+$$
+L_{total} = L_{output} + l L_{edit}.
+$$
+
+Use the opt-in `fixed_scales` block when output and edit terms should have
+declared, portable scalar units:
+
+$$
+L_{total}
+= w_{output}\frac{L_{output}}{s_{output}}
++ w_{edit}\frac{L_{edit}}{s_{edit}}.
+$$
+
+```yaml
+ledidi_params:
+  l: 0
+  edit_penalty_mode: budget_fraction
+  edit_budget_fraction: 0.05
+  loss_balance:
+  mode: fixed_scales
+  output_scale: 0.005
+  edit_scale: 0.01
+  output_weight: 0.5
+  edit_weight: 0.5
+  edit_units: budget_fraction_excess
+```
+
+The scales are positive finite constants and never change during optimization.
+`output_scale` is expressed in raw objective-loss units. `edit_scale` must use
+the units selected by `edit_penalty_mode`: `count`, `fraction`, or
+`budget_fraction_excess`. The weights operate on those normalized scalar terms,
+so `0.5/0.5` gives equal coefficients to the two normalized components. It does
+not guarantee equal gradient norms because the components can have different
+local sensitivities to the sequence logits.
+
+The bundled Hydra preset defaults to count units:
+
+```bash
+uv run python -m regrex.generate \
+  loss_balance@generator.ledidi_params.loss_balance=fixed_scales
+```
+
+For fraction or budget-fraction modes, override the mode and matching readable
+unit label together:
+
+```bash
+uv run python -m regrex.generate \
+  loss_balance@generator.ledidi_params.loss_balance=fixed_scales \
+  generator.ledidi_params.edit_penalty_mode=fraction \
+  generator.ledidi_params.loss_balance.edit_units=fraction \
+  generator.ledidi_params.loss_balance.edit_scale=0.05
+```
+
+Training, early stopping, optimizer checkpoint selection, trajectory sample
+selection, and final candidate ranking all use the same equation. Adaptive
+objectives retain their feasibility-aware selection loss, normalized with the
+same output scale. Existing `input_loss`, `output_loss`, `total_loss`,
+`edit_penalty`, and `total_score` fields retain their meanings. Additive history,
+trajectory, W&B, and candidate-report fields are `raw_output_loss`,
+`raw_edit_loss`, `output_scale`, `edit_scale`, `normalized_output_loss`,
+`normalized_edit_loss`, `weighted_output_contribution`,
+`weighted_edit_contribution`, and `final_total_loss`.
+
 Hydra can sweep the experiment surface directly:
 
 ```bash
@@ -307,6 +374,7 @@ automatically uploaded to W&B.
 | `generator.ledidi_params.edit_penalty_mode` | Count, fraction, or fractional-budget penalty | `count` |
 | `generator.ledidi_params.edit_budget_fraction` | Maximum changed fraction in budget mode | `null` |
 | `generator.ledidi_params.l` | Edit-penalty weight | `0` |
+| `generator.ledidi_params.loss_balance` | Optional fixed output/edit scales and weights | `null` |
 | `generator.ledidi_params.trajectory_interval` | Save analysis-ready optimizer state every N steps | `null` |
 
 ### Target configuration
