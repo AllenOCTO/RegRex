@@ -464,7 +464,8 @@ class CompositeAdaptiveBoundsObjective(AdaptiveAbsoluteBoundsObjective):
 
     def per_sequence_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         """Return alpha*all-on + beta*strength + gamma*all-off per sequence."""
-        return sum(self.weighted_component_per_sequence_losses(predictions, targets).values())
+        weighted = self.weighted_component_per_sequence_losses(predictions, targets)
+        return torch.stack(tuple(weighted.values()), dim=0).sum(dim=0)
 
     def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         """Return the mean composite output loss across the population."""
