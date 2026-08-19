@@ -170,7 +170,7 @@ ledidi_params:
 ```
 
 `optimization_history.tsv` stores iteration-level edit, target, total, and
-composite-component losses. `optimization_trajectory.npz` stores the best sampled
+objective-component losses. `optimization_trajectory.npz` stores the best sampled
 discrete sequence at each captured step, the learned `(4, L)` weight matrix, and
 the deterministic `(4, L)` nucleotide probability matrix implied by those
 weights. It also stores the chosen sample's losses and edit count. These arrays

@@ -1035,9 +1035,21 @@ class TestTrajectoryCapture:
         assert history["trajectory"][0]["nucleotide_probabilities"].shape == (4, 8)
         assert history["trajectory"][0]["weights"].shape == (4, 8)
 
-    def test_captures_composite_component_losses(self) -> None:
-        objective = CompositeTargetObjective()
-        targets = objective.prepare_targets(torch.ones(1, 3), on_target_indices=[0, 1])
+    def test_captures_generic_component_loss_protocol(self) -> None:
+        class ComponentObjective(torch.nn.Module):
+            def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+                return self.per_sequence_loss(predictions, targets).mean()
+
+            def per_sequence_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+                return (predictions - targets).square().mean(dim=-1)
+
+            def component_per_sequence_losses(
+                self, predictions: torch.Tensor, targets: torch.Tensor
+            ) -> dict[str, torch.Tensor]:
+                return {"test_component": self.per_sequence_loss(predictions, targets)}
+
+        objective = ComponentObjective()
+        targets = torch.ones(1, 3)
         designer = LedidiWithCallback(
             _ConstantOracle(value=1.0, n_tracks=3),
             shape=(4, 8),
@@ -1054,12 +1066,8 @@ class TestTrajectoryCapture:
 
         _, history = designer.fit_transform(sequence, targets)
 
-        assert set(history["component_losses"]) == {
-            "all_targets_on",
-            "target_strength",
-            "off_targets_off",
-        }
-        assert set(history["trajectory"][0]["component_losses"]) == set(history["component_losses"])
+        assert set(history["component_losses"]) == {"test_component"}
+        assert set(history["trajectory"][0]["component_losses"]) == {"test_component"}
 
     @pytest.mark.parametrize("value", [0, -1, 1.5])
     def test_interval_must_be_positive_integer(self, value) -> None:
