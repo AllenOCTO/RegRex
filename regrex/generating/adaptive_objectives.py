@@ -325,6 +325,189 @@ def load_adaptive_absolute_bounds_objective(
     )
 
 
+class CompositeAdaptiveBoundsObjective(AdaptiveAbsoluteBoundsObjective):
+    """Experiment-only adaptive bounds with a bounded selected-strength term.
+
+    The exact acceptance policy remains the inherited absolute-bound feasibility
+    check. The differentiable output loss has named all-on, selected-strength,
+    and all-off components with fixed normalization scales.
+    """
+
+    _STRENGTH_MODES = {"bounded_margin", "saturating_log", "continued_strength_comparator"}
+
+    def __init__(
+        self,
+        alpha: float = 1.0,
+        beta: float = 0.0,
+        gamma: float = 1.0,
+        all_on_scale: float = 1.0,
+        on_strength_scale: float = 1.0,
+        all_off_scale: float = 1.0,
+        selected_strength_mode: str = "bounded_margin",
+        selected_margin_cap: float = 1.0,
+        selected_strength_saturation: float = 3.0,
+        strength_eps: float = 1e-6,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
+        weights = {"alpha": alpha, "beta": beta, "gamma": gamma}
+        if any(not math.isfinite(value) or value < 0 for value in weights.values()):
+            TargetObjective._raise_value_error(f"composite weights must be finite and nonnegative: {weights}")
+        if not any(value > 0 for value in weights.values()):
+            TargetObjective._raise_value_error("at least one composite weight must be positive")
+        scales = {
+            "all_on_scale": all_on_scale,
+            "on_strength_scale": on_strength_scale,
+            "all_off_scale": all_off_scale,
+        }
+        if any(not math.isfinite(value) or value <= 0 for value in scales.values()):
+            TargetObjective._raise_value_error(f"composite scales must be positive and finite: {scales}")
+        TargetObjective._validate_choice("selected_strength_mode", selected_strength_mode, self._STRENGTH_MODES)
+        if not math.isfinite(selected_margin_cap) or selected_margin_cap <= 0:
+            TargetObjective._raise_value_error("selected_margin_cap must be positive and finite")
+        if not math.isfinite(selected_strength_saturation) or selected_strength_saturation <= 0:
+            TargetObjective._raise_value_error("selected_strength_saturation must be positive and finite")
+        if not math.isfinite(strength_eps) or strength_eps <= 0:
+            TargetObjective._raise_value_error("strength_eps must be positive and finite")
+
+        self.alpha = float(alpha)
+        self.beta = float(beta)
+        self.gamma = float(gamma)
+        self.all_on_scale = float(all_on_scale)
+        self.on_strength_scale = float(on_strength_scale)
+        self.all_off_scale = float(all_off_scale)
+        self.selected_strength_mode = selected_strength_mode
+        self.selected_margin_cap = float(selected_margin_cap)
+        self.selected_strength_saturation = float(selected_strength_saturation)
+        self.strength_eps = float(strength_eps)
+        self._optimization_baseline: torch.Tensor
+        self.register_buffer("_optimization_baseline", torch.empty(0), persistent=False)
+
+    def prepare_targets(
+        self,
+        baseline: torch.Tensor,
+        configured_targets: torch.Tensor | None = None,
+        on_target_indices: Sequence[int] | None = None,
+        track_names: Sequence[str] | None = None,
+    ) -> torch.Tensor:
+        """Prepare absolute constraints and retain the optimization baseline."""
+        targets = super().prepare_targets(
+            baseline,
+            configured_targets,
+            on_target_indices=on_target_indices,
+            track_names=track_names,
+        )
+        self._optimization_baseline = baseline.detach().clone()
+        return targets
+
+    def _raw_components(self, predictions: torch.Tensor, targets: torch.Tensor) -> dict[str, torch.Tensor]:
+        adaptive_terms = self.per_target_adaptive_terms(predictions, targets)
+        all_on = adaptive_terms.index_select(1, self.on_target_indices).mean(dim=-1)
+        all_off = adaptive_terms.index_select(1, self.off_target_indices).mean(dim=-1)
+        selected = predictions.index_select(1, self.on_target_indices)
+        selected_bounds = targets.expand(predictions.shape[0], -1).index_select(1, self.on_target_indices)
+        selected_scales = self.normalization_scales().index_select(1, self.on_target_indices)
+        normalized_excess = torch.relu((selected - selected_bounds) / selected_scales)
+
+        if self.selected_strength_mode == "bounded_margin":
+            on_strength = torch.relu(self.selected_margin_cap - normalized_excess).mean(dim=-1)
+        elif self.selected_strength_mode == "saturating_log":
+            denominator = math.log1p(self.selected_strength_saturation)
+            progress = torch.log1p(normalized_excess.clamp_max(self.selected_strength_saturation)) / denominator
+            on_strength = (1.0 - progress).mean(dim=-1)
+        else:
+            baseline = self._optimization_baseline.expand(predictions.shape[0], -1).index_select(
+                1, self.on_target_indices
+            )
+            lower = -1.0 + self.strength_eps
+            on_strength = -(torch.log1p(selected.clamp_min(lower)) - torch.log1p(baseline.clamp_min(lower))).mean(
+                dim=-1
+            )
+        return {"all_on": all_on, "on_strength": on_strength, "all_off": all_off}
+
+    def normalized_component_per_sequence_losses(
+        self, predictions: torch.Tensor, targets: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        """Return fixed-scale normalized output components."""
+        raw = self._raw_components(predictions, targets)
+        return {
+            "all_on": raw["all_on"] / self.all_on_scale,
+            "on_strength": raw["on_strength"] / self.on_strength_scale,
+            "all_off": raw["all_off"] / self.all_off_scale,
+        }
+
+    def weighted_component_per_sequence_losses(
+        self, predictions: torch.Tensor, targets: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        """Return weighted normalized output components."""
+        normalized = self.normalized_component_per_sequence_losses(predictions, targets)
+        return {
+            "all_on": self.alpha * normalized["all_on"],
+            "on_strength": self.beta * normalized["on_strength"],
+            "all_off": self.gamma * normalized["all_off"],
+        }
+
+    def component_per_sequence_losses(
+        self, predictions: torch.Tensor, targets: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        """Return raw, normalized, and weighted values for every named component."""
+        raw = self._raw_components(predictions, targets)
+        normalized = self.normalized_component_per_sequence_losses(predictions, targets)
+        weighted = self.weighted_component_per_sequence_losses(predictions, targets)
+        diagnostics = super().component_per_sequence_losses(predictions, targets)
+        return {
+            **diagnostics,
+            **{f"raw__{name}": value for name, value in raw.items()},
+            **{f"normalized__{name}": value for name, value in normalized.items()},
+            **{f"weighted__{name}": value for name, value in weighted.items()},
+        }
+
+    def per_sequence_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """Return alpha*all-on + beta*strength + gamma*all-off per sequence."""
+        return sum(self.weighted_component_per_sequence_losses(predictions, targets).values())
+
+    def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """Return the mean composite output loss across the population."""
+        return self.per_sequence_loss(predictions, targets).mean()
+
+
+def load_composite_adaptive_bounds_objective(
+    normalization_scales_path: str,
+    off_target_bounds_path: str,
+    alpha: float = 1.0,
+    beta: float = 0.0,
+    gamma: float = 1.0,
+    all_on_scale: float = 1.0,
+    on_strength_scale: float = 1.0,
+    all_off_scale: float = 1.0,
+    selected_strength_mode: str = "bounded_margin",
+    selected_margin_cap: float = 1.0,
+    selected_strength_saturation: float = 3.0,
+    log_input: bool | None = None,
+    full: bool | None = None,
+    reduction: str | None = None,
+    **kwargs: Any,
+) -> CompositeAdaptiveBoundsObjective:
+    """Instantiate the experiment-only composite adaptive-bounds objective."""
+    del log_input, full, reduction
+    return CompositeAdaptiveBoundsObjective(
+        normalization_scales_path=normalization_scales_path,
+        off_target_bounds_path=off_target_bounds_path,
+        alpha=alpha,
+        beta=beta,
+        gamma=gamma,
+        all_on_scale=all_on_scale,
+        on_strength_scale=on_strength_scale,
+        all_off_scale=all_off_scale,
+        selected_strength_mode=selected_strength_mode,
+        selected_margin_cap=selected_margin_cap,
+        selected_strength_saturation=selected_strength_saturation,
+        on_target_bounds_weight=1.0,
+        off_target_bounds_weight=1.0,
+        **kwargs,
+    )
+
+
 class PartialSelectedAdaptiveBoundsObjective(AdaptiveAbsoluteBoundsObjective):
     """Enforce all off-targets and a dynamic subset of selected constraints.
 

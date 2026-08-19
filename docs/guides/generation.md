@@ -222,6 +222,27 @@ uv run python -m regrex.generate --multirun \
     'generator.ledidi_params.edit_budget_fraction=0.01,0.025,0.05'
 ```
 
+### Experimental selected-strength comparator
+
+`composite_adaptive_bounds` is an experiment-only extension of normalized
+adaptive absolute bounds. Its differentiable output loss is
+
+$$
+L_{output} = \alpha L_{all-on} + \beta L_{on-strength} + \gamma L_{all-off}.
+$$
+
+Each component has an explicit positive fixed scale. History, trajectory, W&B,
+and candidate records contain `raw__`, `normalized__`, and `weighted__` values
+for all three components. Exact biological acceptance remains the inherited
+hard per-track bound check; it is not replaced by this surrogate.
+
+The supported validation modes are `bounded_margin` and `saturating_log`. Both
+stop rewarding selected signal after a configured cap. The
+`continued_strength_comparator` mode reproduces the unbounded negative log-gain
+shape from the experimental composite branch and is labeled as a comparator,
+not a default. Keep `beta: 0.0` unless a preregistered validation promotes a
+selected-strength term.
+
 ### Optimization trajectories
 
 Set `trajectory_interval` to retain analysis-ready optimizer states without

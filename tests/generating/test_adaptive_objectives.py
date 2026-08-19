@@ -9,6 +9,7 @@ from hydra.utils import instantiate
 
 from regrex.generating.adaptive_objectives import (
     AdaptiveAbsoluteBoundsObjective,
+    CompositeAdaptiveBoundsObjective,
     PartialSelectedAdaptiveBoundsObjective,
     load_normalization_scales,
 )
@@ -256,6 +257,118 @@ def test_wandb_history_includes_optional_adaptive_metrics() -> None:
     assert logged["ledidi/selection_loss"] == 0.5
     assert logged["ledidi/selection_total_loss"] == 0.5
     assert logged["ledidi/component/max_multiplier"] == 0.7
+
+
+def _make_composite_objective(tmp_path: Path, **overrides) -> CompositeAdaptiveBoundsObjective:
+    bounds_path, scales_path = _write_artifacts(tmp_path)
+    settings = {
+        "alpha": 1.0,
+        "beta": 0.3,
+        "gamma": 1.0,
+        "initial_multiplier": 0.0,
+        "selected_strength_mode": "bounded_margin",
+        "selected_margin_cap": 1.0,
+    }
+    settings.update(overrides)
+    return CompositeAdaptiveBoundsObjective(
+        normalization_scales_path=str(scales_path),
+        off_target_bounds_path=str(bounds_path),
+        **settings,
+    )
+
+
+def test_composite_reports_raw_normalized_and_weighted_named_components(tmp_path: Path) -> None:
+    objective = _make_composite_objective(
+        tmp_path,
+        all_on_scale=2.0,
+        on_strength_scale=4.0,
+        all_off_scale=5.0,
+    )
+    targets = _prepare(objective)
+    predictions = torch.tensor([[6.0, 2.5, 4.0]], requires_grad=True)
+
+    components = objective.component_per_sequence_losses(predictions, targets)
+    for name in ("all_on", "on_strength", "all_off"):
+        assert f"raw__{name}" in components
+        assert f"normalized__{name}" in components
+        assert f"weighted__{name}" in components
+    torch.testing.assert_close(
+        components["normalized__on_strength"],
+        components["raw__on_strength"] / 4.0,
+    )
+    torch.testing.assert_close(
+        objective.per_sequence_loss(predictions, targets),
+        sum(components[f"weighted__{name}"] for name in ("all_on", "on_strength", "all_off")),
+    )
+    objective(predictions, targets).backward()
+    assert predictions.grad is not None
+    assert torch.isfinite(predictions.grad).all()
+
+
+@pytest.mark.parametrize("mode", ["bounded_margin", "saturating_log"])
+def test_selected_strength_modes_are_bounded_and_saturating(tmp_path: Path, mode: str) -> None:
+    objective = _make_composite_objective(
+        tmp_path,
+        alpha=0.0,
+        beta=1.0,
+        gamma=0.0,
+        selected_strength_mode=mode,
+        selected_strength_saturation=2.0,
+    )
+    targets = _prepare(objective)
+    weak = objective.component_per_sequence_losses(torch.tensor([[5.0, 2.0, 3.0]]), targets)
+    strong = objective.component_per_sequence_losses(torch.tensor([[20.0, 2.0, 3.0]]), targets)
+
+    assert 0.0 <= weak["raw__on_strength"].item() <= 1.0
+    assert strong["raw__on_strength"].item() == pytest.approx(0.0)
+
+
+def test_continued_strength_is_labeled_as_unbounded_comparator(tmp_path: Path) -> None:
+    objective = _make_composite_objective(
+        tmp_path,
+        alpha=0.0,
+        beta=1.0,
+        gamma=0.0,
+        selected_strength_mode="continued_strength_comparator",
+    )
+    targets = _prepare(objective)
+    moderate = objective.component_per_sequence_losses(torch.tensor([[5.0, 2.0, 3.0]]), targets)
+    strong = objective.component_per_sequence_losses(torch.tensor([[50.0, 2.0, 3.0]]), targets)
+
+    assert strong["raw__on_strength"].item() < moderate["raw__on_strength"].item()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("alpha", float("nan")),
+        ("beta", -0.1),
+        ("all_on_scale", 0.0),
+        ("on_strength_scale", float("inf")),
+        ("selected_margin_cap", 0.0),
+    ],
+)
+def test_composite_rejects_invalid_weights_and_scales(tmp_path: Path, field: str, value: float) -> None:
+    with pytest.raises(ValueError):
+        _make_composite_objective(tmp_path, **{field: value})
+
+
+def test_hydra_instantiates_composite_adaptive_objective(tmp_path: Path) -> None:
+    bounds_path, scales_path = _write_artifacts(tmp_path)
+    config_dir = str(Path(__file__).parents[2] / "conf")
+    with initialize_config_dir(config_dir=config_dir, version_base=None):
+        cfg = compose(
+            config_name="config_generate",
+            overrides=[
+                "generation_objective@generator.ledidi_params.output_loss=composite_adaptive_bounds",
+                f"generator.ledidi_params.output_loss.normalization_scales_path={scales_path}",
+                f"generator.ledidi_params.output_loss.off_target_bounds_path={bounds_path}",
+            ],
+        )
+
+    objective = instantiate(cfg.generator.ledidi_params.output_loss)
+    assert isinstance(objective, CompositeAdaptiveBoundsObjective)
+    assert objective.beta == 0.0
 
 
 def _make_partial_objective(tmp_path: Path, **overrides) -> PartialSelectedAdaptiveBoundsObjective:
