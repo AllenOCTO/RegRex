@@ -98,8 +98,8 @@ Target values are the desired model predictions for each track. Tracks not liste
 ## Model-derived and multi-target objectives
 
 Use `target_names` when the model should define the starting scale instead of
-supplying raw target values. This mode requires a generation-specific objective
-and `sparsity_mode: ignore`:
+supplying raw target values. This mode requires a generation-specific objective.
+Use `sparsity_mode: ignore` when only selected tracks participate:
 
 ```yaml
 target_configs:
@@ -133,6 +133,69 @@ uv run python -m regrex.generate \
 `maximize` objectives require no target values. `relative` objectives derive each
 goal from the original sequence prediction using `relative_change`; for example,
 `1.0` requests an increase equal to that target's baseline scale.
+
+### Absolute bound and separation objective
+
+Use `absolute_bounds` when the scientific requirements are absolute signal
+thresholds rather than baseline-relative changes. Selected lower bounds use the
+existing `track_targets` mapping, and `sparsity_mode: zero` exposes every model
+track so all nonselected outputs can receive upper bounds.
+
+```yaml
+target_configs:
+  track_targets:
+    target_A: 10.0
+    target_B: 8.0
+  sparsity_mode: zero
+
+ledidi_params:
+  output_loss:
+    _target_: regrex.generating.objectives.AbsoluteBoundsObjective
+    off_target_bounds_path: /path/to/off_target_bounds.yaml
+    on_target_bounds_weight: 1.0
+    off_target_bounds_weight: 1.0
+    on_target_aggregation: smoothmax
+    off_target_aggregation: cvar
+    temperature: 0.1
+    tail_fraction: 0.25
+```
+
+Upper-bound artifacts are plain, reviewable files keyed by exact model track
+name. YAML and JSON use a direct mapping:
+
+```yaml
+track_C: 1.5
+track_D: 0.75
+```
+
+TSV uses `track_name` and `upper_bound` columns:
+
+```text
+track_name upper_bound
+track_C 1.5
+track_D 0.75
+```
+
+Every nonselected oracle output must be present. Missing tracks, unknown names,
+duplicate TSV rows, and non-finite values fail before optimization. Bound losses
+are one-sided absolute hinges: signal above a selected lower bound receives no
+continuing reward, and signal below an off-target upper bound receives no
+penalty. Mean, CVaR, max, and smooth-max reductions are independently
+configurable for the two groups, and a zero component weight removes that term
+from the optimization loss.
+
+Candidate reports store every raw prediction, typed lower or upper bound, signed
+margin, hinge violation, and the exact hard selected/off-target minimum gap as a
+diagnostic. The minimum gap is not an optimization component.
+
+Select the preset with an explicit artifact path:
+
+```bash
+uv run python -m regrex.generate \
+    generator=my_generator \
+    generation_objective@generator.ledidi_params.output_loss=absolute_bounds \
+    generator.ledidi_params.output_loss.off_target_bounds_path=/path/to/off_target_bounds.tsv
+```
 
 ### Fractional edit budgets
 
@@ -170,7 +233,7 @@ ledidi_params:
 ```
 
 `optimization_history.tsv` stores iteration-level edit, target, total, and
-objective-component losses. `optimization_trajectory.npz` stores every discrete
+composite-component losses. `optimization_trajectory.npz` stores every discrete
 sequence sampled at each captured step and its losses and edit count, plus the
 best sampled sequence, the learned `(4, L)` weight matrix, and the deterministic
 `(4, L)` nucleotide probability matrix implied by those weights. These arrays

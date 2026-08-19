@@ -24,7 +24,7 @@ from regrex.generating.generator import (
     compute_sequence_stats,
     ledidi_with_callback,
 )
-from regrex.generating.objectives import TargetObjective
+from regrex.generating.objectives import AbsoluteBoundsObjective, TargetObjective
 from regrex.models.base import BaseModel
 from regrex.utils.sequence_encoding import one_hot_to_seq_torch
 
@@ -1813,7 +1813,7 @@ class TestOptimizationPersistence:
             "input_loss": [0.1, 0.2],
             "output_loss": [1.0, 0.5],
             "total_loss": [1.1, 0.7],
-            "component_losses": {"all_targets_on": [1.0, 0.4]},
+            "component_losses": {"test_component": [1.0, 0.4]},
             "trajectory": [
                 {
                     "iteration": 2,
@@ -1828,8 +1828,8 @@ class TestOptimizationPersistence:
                     "sampled_edit_count": torch.tensor([2, 2]),
                     "total_loss": 0.7,
                     "sampled_total_loss": torch.tensor([0.7, 0.8]),
-                    "component_losses": {"all_targets_on": 0.4},
-                    "sampled_component_losses": {"all_targets_on": torch.tensor([0.4, 0.5])},
+                    "component_losses": {"test_component": 0.4},
+                    "sampled_component_losses": {"test_component": torch.tensor([0.4, 0.5])},
                 }
             ],
         }
@@ -1838,7 +1838,7 @@ class TestOptimizationPersistence:
         trajectory_paths = generator._save_optimization_trajectories(history)
 
         history_text = history_paths[0].read_text()
-        assert "component__all_targets_on" in history_text
+        assert "component__test_component" in history_text
         with np.load(trajectory_paths[0]) as trajectory:
             np.testing.assert_array_equal(trajectory["iterations"], np.array([2]))
             assert trajectory["sequence_indices"].shape == (1, 4)
@@ -1846,7 +1846,7 @@ class TestOptimizationPersistence:
             assert trajectory["sampled_total_loss"].shape == (1, 2)
             assert trajectory["nucleotide_probabilities"].shape == (1, 4, 4)
             assert trajectory["weights"].shape == (1, 4, 4)
-            np.testing.assert_allclose(trajectory["component__all_targets_on"], np.array([0.4]))
+            np.testing.assert_allclose(trajectory["component__test_component"], np.array([0.4]))
 
 
 class TestSaveSequences:
@@ -2761,6 +2761,75 @@ class TestModelDerivedTargets:
         torch.testing.assert_close(targets, torch.zeros(1, 2))
         assert metadata["targets_derived_from_model"] is True
 
+    def test_absolute_bounds_prepare_full_oracle_thresholds_by_name(self, tmp_path) -> None:
+        bounds_path = tmp_path / "bounds.json"
+        bounds_path.write_text('{"track_2": 2.0, "track_0": 1.0}')
+        objective = AbsoluteBoundsObjective(off_target_bounds_path=str(bounds_path))
+        metadata = [
+            {
+                "targets_derived_from_model": False,
+                "sparsity_mode": "zero",
+                "track_indices": [1, 3],
+                "track_names_resolved": ["track_1", "track_3"],
+                "n_objective_tracks": 4,
+            }
+        ]
+        configured_targets = torch.tensor([[0.0, 5.0, 0.0, 6.0]])
+
+        targets = LedidiGenerator._prepare_objective_targets(
+            objective,
+            baseline=torch.zeros(1, 4),
+            configured_targets=configured_targets,
+            metadata=metadata,
+            track_names=["track_0", "track_1", "track_2", "track_3"],
+        )
+
+        torch.testing.assert_close(targets, torch.tensor([[1.0, 5.0, 2.0, 6.0]]))
+        assert metadata[0]["goal_mode"] == "absolute_bounds"
+        assert metadata[0]["track_spec"] == {"track_1": 5.0, "track_3": 6.0}
+
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 4))],
+            sequence_provider=RandomSequenceProvider(length=4),
+            target_configs={"tracks": [0, 1, 2, 3], "signals": [0.0, 5.0, 0.0, 6.0]},
+            ledidi_params={"output_loss": objective},
+        )
+        values, full_label, selected_label, separate_groups, has_relative_baseline = (
+            generator._objective_reporting_values({"target_predictions": targets})
+        )
+        torch.testing.assert_close(values, targets)
+        assert full_label == "Objective threshold (on >=, off <=)"
+        assert selected_label == "Required on-target minimum"
+        assert separate_groups is True
+        assert has_relative_baseline is False
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_non_composite_plot_still_labels_fixed_values_as_target(self, mock_ledidi_with_callback, tmp_path) -> None:
+        model = MockEnformer(output_shape=(1, 2), track_value=1.0)
+        provider = RandomSequenceProvider(length=16, random_state=42)
+        mock_ledidi_with_callback.return_value = provider.get_sequences(1)
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs={"tracks": [0, 1], "signals": [2.0, 3.0]},
+            output_path=str(tmp_path),
+        )
+        with patch("torch.cuda.is_available", return_value=False):
+            results = generator.generate()
+
+        with (
+            patch("wandb.run") as mock_run,
+            patch("wandb.log"),
+            patch("wandb.Image"),
+            patch("seaborn.heatmap") as mock_heatmap,
+        ):
+            mock_run.__bool__ = lambda _: True
+            generator._log_sequence_analysis(results)
+
+        first_call = mock_heatmap.call_args_list[0]
+        assert first_call.kwargs["yticklabels"][1] == "Target"
+        torch.testing.assert_close(torch.as_tensor(first_call.args[0][1]), torch.tensor([2.0, 3.0]))
+
     def test_target_names_require_generation_objective(self) -> None:
         metadata = [{"targets_derived_from_model": True, "sparsity_mode": "ignore"}]
 
@@ -2807,6 +2876,77 @@ class TestModelDerivedTargets:
         }
         assert results["save_paths"]["scores"] == str(tmp_path / "candidate_scores.tsv")
         assert (tmp_path / "candidate_scores.tsv").is_file()
+
+
+class TestAbsoluteBoundsCandidateReporting:
+    def test_candidate_scores_include_all_414_track_diagnostics(self, tmp_path) -> None:
+        num_tracks = 414
+        selected_indices = [1, 3]
+        bounds_path = tmp_path / "off_target_bounds.yaml"
+        bounds_path.write_text(
+            "".join(f"track_{index}: 1.0\n" for index in range(num_tracks) if index not in selected_indices)
+        )
+        objective = AbsoluteBoundsObjective(
+            off_target_bounds_path=str(bounds_path),
+            on_target_aggregation="mean",
+            off_target_aggregation="mean",
+        )
+        configured_targets = torch.zeros(1, num_tracks)
+        configured_targets[0, 1] = 5.0
+        configured_targets[0, 3] = 6.0
+        targets = objective.prepare_targets(
+            baseline=torch.zeros(1, num_tracks),
+            configured_targets=configured_targets,
+            on_target_indices=selected_indices,
+            track_names=[f"track_{index}" for index in range(num_tracks)],
+        )
+        model = MockEnformer(output_shape=(1, num_tracks))
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=RandomSequenceProvider(length=4),
+            target_configs={"tracks": list(range(num_tracks)), "signals": [0.0] * num_tracks},
+            ledidi_params={"output_loss": objective, "l": 0.0},
+            output_path=str(tmp_path),
+        )
+        original = torch.zeros(1, 4, 4)
+        original[:, 0, :] = 1.0
+        predictions = torch.full((1, num_tracks), 2.0)
+        predictions[0, 1] = 4.0
+        predictions[0, 3] = 5.0
+
+        _, _, scores = generator._rank_candidates(
+            original,
+            original.clone(),
+            predictions,
+            targets,
+            objective,
+        )
+        assert scores is not None
+        score_path = generator._save_candidate_scores(
+            {
+                "candidate_scores": scores,
+                "target_metadata": [],
+            }
+        )
+        assert score_path is not None
+        lines = score_path.read_text().splitlines()
+        header = lines[0].split("\t")
+        row = dict(zip(header, lines[1].split("\t"), strict=True))
+
+        assert len([column for column in header if column.startswith("prediction__")]) == num_tracks
+        assert (
+            len([column for column in header if "_bound__" in column and not column.startswith("bound_violation")])
+            == num_tracks
+        )
+        assert len([column for column in header if column.startswith("bound_violation__")]) == num_tracks
+        assert row["lower_bound__1__track_1"] == "5.0"
+        assert row["upper_bound__413__track_413"] == "1.0"
+        assert row["prediction__413__track_413"] == "2.0"
+        assert row["bound_violation__413__track_413"] == "1.0"
+        assert row["exact_min_gap"] == "2.0"
+        assert row["edit_count"] == "0"
+        assert "component__on_target_bounds" in row
+        assert "component__off_target_bounds" in row
 
 
 class TestCandidateRanking:

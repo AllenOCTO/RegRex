@@ -25,6 +25,12 @@
     options:
       show_source: true
 
+## Generation objectives
+
+::: regrex.generating.objectives.AbsoluteBoundsObjective
+    options:
+      show_source: true
+
 ## Utility functions
 
 ::: regrex.generating.generator.compute_sequence_stats

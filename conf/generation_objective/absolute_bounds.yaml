@@ -1,0 +1,11 @@
+_target_: regrex.generating.objectives.load_absolute_bounds_objective
+
+off_target_bounds_path: ???
+
+on_target_bounds_weight: 1.0
+off_target_bounds_weight: 1.0
+
+on_target_aggregation: smoothmax
+off_target_aggregation: mean
+temperature: 0.1
+tail_fraction: 0.25
