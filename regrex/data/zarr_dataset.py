@@ -279,8 +279,9 @@ class SingleSpecieDataset(Dataset):
                   listed in ``val_chroms``/``test_chroms``. Using ``"auto"`` for
                   ``val_chroms``/``test_chroms`` is an error.
                 Only explicit non-string collections on ``val_chroms``/``test_chroms``
-                reserve chromosomes away from an ``"auto"`` train split. A missing key is
-                still an error.
+                reserve chromosomes away from an ``"auto"`` train split. A missing
+                ``val_chroms`` or ``test_chroms`` key reserves nothing; the selected
+                split's own ``{split}_chroms`` key is still required.
 
         Returns:
             List of indices for windows on specified chromosomes
