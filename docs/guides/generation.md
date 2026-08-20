@@ -213,6 +213,36 @@ The fractional budget makes experiments comparable across design lengths.
 `budget_fraction` leaves edits below the budget unpenalized; `fraction` penalizes
 the complete edit fraction; `count` preserves the historical behavior.
 
+Set `hard_edit_budget_fraction` to enforce a strict cap on returned sequences,
+independently of the soft edit penalty. RegRex converts the fraction to an
+integer allowance with `floor(fraction * design_length)`, compares discrete
+candidate edits against the natural/edit-reference sequence, and filters
+over-budget candidates before final ranking or serialization. If none comply,
+generation fails without saving a designed sequence and reports the configured
+fraction, integer allowance, and best observed edit count.
+
+For example, cap returned sequences at 10% edits while penalizing every edit:
+
+```yaml
+ledidi_params:
+    l: 0
+    edit_penalty_mode: fraction
+    hard_edit_budget_fraction: 0.10
+```
+
+The soft excess-above-budget penalty and hard cap can use the same 20% value:
+
+```yaml
+ledidi_params:
+    edit_penalty_mode: budget_fraction
+    edit_budget_fraction: 0.20
+    hard_edit_budget_fraction: 0.20
+```
+
+The hard cap is also independent of output-loss balancing options such as
+`loss_balance.mode: fixed_scales`; it filters only the final discrete candidate
+batch and does not alter optimization loss terms.
+
 Hydra can sweep the experiment surface directly:
 
 ```bash
@@ -282,6 +312,7 @@ automatically uploaded to W&B.
 | `generator.ledidi_params.min_improvement` | Minimum loss improvement threshold | `1e-4` |
 | `generator.ledidi_params.edit_penalty_mode` | Count, fraction, or fractional-budget penalty | `count` |
 | `generator.ledidi_params.edit_budget_fraction` | Maximum changed fraction in budget mode | `null` |
+| `generator.ledidi_params.hard_edit_budget_fraction` | Strict maximum changed fraction for returned candidates | `null` |
 | `generator.ledidi_params.l` | Edit-penalty weight | `0` |
 | `generator.ledidi_params.trajectory_interval` | Save analysis-ready optimizer state every N steps | `null` |
 

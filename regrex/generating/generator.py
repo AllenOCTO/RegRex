@@ -6,9 +6,12 @@ design workflow using any model as an oracle and various sequence providers.
 """
 
 import csv
+import math
 import os
 import time
 from collections.abc import Callable, Sequence
+from decimal import ROUND_FLOOR, Decimal
+from numbers import Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -33,6 +36,25 @@ from regrex.utils.track_utils import (
 logger = setup_logger(__name__)
 
 
+def _validate_fraction(value: Any, name: str) -> float:
+    """Return a finite fraction in ``[0, 1]`` or raise ``ValueError``."""
+    if isinstance(value, bool) or not isinstance(value, Real):
+        msg = f"{name} must be a finite number in [0, 1], got {value!r}"
+        logger.error(msg)
+        raise ValueError(msg)
+    fraction = float(value)
+    if not math.isfinite(fraction) or not 0 <= fraction <= 1:
+        msg = f"{name} must be a finite number in [0, 1], got {value!r}"
+        logger.error(msg)
+        raise ValueError(msg)
+    return fraction
+
+
+def _hard_edit_allowance(fraction: float, design_length: int) -> int:
+    """Convert a fractional cap to ``floor(fraction * design_length)`` edits."""
+    return int((Decimal(str(fraction)) * design_length).to_integral_value(rounding=ROUND_FLOOR))
+
+
 class LedidiWithCallback(Ledidi):
     """Extended Ledidi with a per-iteration callback for real-time logging."""
 
@@ -45,6 +67,7 @@ class LedidiWithCallback(Ledidi):
         min_improvement: float = 1e-4,
         edit_penalty_mode: str = "count",
         edit_budget_fraction: float | None = None,
+        hard_edit_budget_fraction: float | None = None,
         trajectory_interval: int | None = None,
         **kwargs: Any,
     ) -> None:
@@ -58,6 +81,8 @@ class LedidiWithCallback(Ledidi):
                 count, edit fraction, or excess above a fractional budget.
             edit_budget_fraction: Maximum fraction of changed positions for
                 budget-fraction mode.
+            hard_edit_budget_fraction: Optional strict cap on the fraction of
+                discrete edits in candidates returned by RegRex.
             trajectory_interval: Save the best sampled sequence and nucleotide
                 probability matrix every N iterations. ``None`` disables capture.
         """
@@ -77,6 +102,11 @@ class LedidiWithCallback(Ledidi):
             msg = f"edit_budget_fraction must be in [0, 1], got {edit_budget_fraction}"
             logger.error(msg)
             raise ValueError(msg)
+        if hard_edit_budget_fraction is not None:
+            hard_edit_budget_fraction = _validate_fraction(
+                hard_edit_budget_fraction,
+                "hard_edit_budget_fraction",
+            )
         if trajectory_interval is not None and (not isinstance(trajectory_interval, int) or trajectory_interval <= 0):
             msg = f"trajectory_interval must be a positive integer or null, got {trajectory_interval!r}"
             logger.error(msg)
@@ -88,6 +118,7 @@ class LedidiWithCallback(Ledidi):
         self.min_improvement = min_improvement
         self.edit_penalty_mode = edit_penalty_mode
         self.edit_budget_fraction = edit_budget_fraction
+        self.hard_edit_budget_fraction = hard_edit_budget_fraction
         self.trajectory_interval = trajectory_interval
 
     def _edit_penalty(self, expected_edits: torch.Tensor, design_length: int) -> torch.Tensor:
@@ -756,6 +787,13 @@ class LedidiGenerator:
         self.output_path = Path(output_path)
         self.log_all_predictions = log_all_predictions
 
+        hard_edit_budget_fraction = self.ledidi_params.get("hard_edit_budget_fraction")
+        if hard_edit_budget_fraction is not None:
+            self.ledidi_params["hard_edit_budget_fraction"] = _validate_fraction(
+                hard_edit_budget_fraction,
+                "hard_edit_budget_fraction",
+            )
+
         # Resolve range-based input_mask early so downstream code sees a plain list
         if self.ledidi_params.get("input_mask") is not None:
             self.ledidi_params["input_mask"] = self._resolve_input_mask(self.ledidi_params["input_mask"])
@@ -1069,6 +1107,48 @@ class LedidiGenerator:
             )
         return results["target_predictions"], "Target", "Target", False, False
 
+    def _filter_hard_edit_budget(
+        self,
+        original: torch.Tensor,
+        candidates: torch.Tensor,
+    ) -> tuple[torch.Tensor, dict[str, Any] | None]:
+        """Keep candidates within the optional hard edit budget.
+
+        The integer allowance is ``floor(fraction * design_length)`` so every
+        retained candidate's discrete edit fraction is at most the configured
+        cap. Edits are measured against the natural/edit-reference sequence.
+        """
+        configured_fraction = self.ledidi_params.get("hard_edit_budget_fraction")
+        if configured_fraction is None:
+            return candidates, None
+
+        fraction = _validate_fraction(configured_fraction, "hard_edit_budget_fraction")
+        design_length = candidates.shape[-1]
+        allowance = _hard_edit_allowance(fraction, design_length)
+        original_indices = original.argmax(dim=1)
+        candidate_indices = candidates.argmax(dim=1)
+        edit_counts = (candidate_indices != original_indices.expand_as(candidate_indices)).sum(dim=1)
+        feasibility = edit_counts <= allowance
+        best_observed = int(edit_counts.min().item())
+
+        metadata = {
+            "hard_edit_budget_fraction": fraction,
+            "hard_edit_allowance": allowance,
+            "candidate_feasibility": feasibility.detach().cpu(),
+            "candidate_edit_counts": edit_counts.detach().cpu(),
+            "best_observed_edit_count": best_observed,
+        }
+        if not bool(feasibility.any().item()):
+            msg = (
+                "No generated candidate satisfies hard_edit_budget_fraction="
+                f"{fraction}; integer edit allowance={allowance}; "
+                f"best observed edit count={best_observed}"
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        return candidates[feasibility], metadata
+
     def _rank_candidates(
         self,
         original: torch.Tensor,
@@ -1352,6 +1432,7 @@ class LedidiGenerator:
             history = None
 
         X_bar = X_bar.to(device)
+        X_bar, hard_edit_budget = self._filter_hard_edit_budget(X, X_bar)
 
         # Log how many sequences were generated
         n_sequences = X_bar.shape[0]
@@ -1380,6 +1461,19 @@ class LedidiGenerator:
             y_bar,
             output_loss,
         )
+        if hard_edit_budget is not None and candidate_scores is not None:
+            candidate_count = candidate_scores["edit_count"].shape[0]
+            candidate_scores["hard_edit_budget_fraction"] = torch.full(
+                (candidate_count,),
+                hard_edit_budget["hard_edit_budget_fraction"],
+                dtype=torch.float32,
+            )
+            candidate_scores["hard_edit_allowance"] = torch.full(
+                (candidate_count,),
+                hard_edit_budget["hard_edit_allowance"],
+                dtype=torch.long,
+            )
+            candidate_scores["hard_feasible"] = torch.ones(candidate_count, dtype=torch.bool)
 
         logger.info(f"Final predictions (best): {y_hat[0].squeeze().cpu().numpy()}")
         if y_hat.shape[0] > 1:
@@ -1465,6 +1559,7 @@ class LedidiGenerator:
             "designed_stats": designed_stats,
             "optimization_history": history,
             "candidate_scores": candidate_scores,
+            "hard_edit_budget": hard_edit_budget,
             "sequence_snapshots": sequence_snapshots,
             "sequence_metadata": self.sequence_provider.get_metadata(),
             "target_metadata": target_metadata,
@@ -1606,6 +1701,14 @@ class LedidiGenerator:
             "edit_penalty",
             "total_score",
         ]
+        if "hard_feasible" in scores:
+            base_columns.extend(
+                [
+                    "hard_edit_budget_fraction",
+                    "hard_edit_allowance",
+                    "hard_feasible",
+                ]
+            )
         if "selection_loss" in scores:
             base_columns.extend(["selection_loss", "selection_total_score"])
         component_columns = sorted(key for key in scores if key.startswith("component__"))
@@ -1662,6 +1765,10 @@ class LedidiGenerator:
                     "edit_penalty": float(scores["edit_penalty"][i].item()),
                     "total_score": float(scores["total_score"][i].item()),
                 }
+                if "hard_feasible" in scores:
+                    row["hard_edit_budget_fraction"] = float(scores["hard_edit_budget_fraction"][i].item())
+                    row["hard_edit_allowance"] = int(scores["hard_edit_allowance"][i].item())
+                    row["hard_feasible"] = bool(scores["hard_feasible"][i].item())
                 if "selection_loss" in scores:
                     row["selection_loss"] = float(scores["selection_loss"][i].item())
                     row["selection_total_score"] = float(scores["selection_total_score"][i].item())

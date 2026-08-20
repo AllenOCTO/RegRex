@@ -2725,6 +2725,210 @@ class TestFractionalEditPenalty:
             )
 
 
+class TestHardEditBudget:
+    @pytest.mark.parametrize(
+        "value",
+        ["0.1", object(), float("nan"), float("inf"), -0.01, 1.01, True],
+    )
+    def test_invalid_values_are_rejected(self, value) -> None:
+        with pytest.raises(ValueError, match="hard_edit_budget_fraction"):
+            LedidiWithCallback(
+                _ConstantOracle(),
+                shape=(4, 10),
+                hard_edit_budget_fraction=value,
+            )
+
+    @pytest.mark.parametrize(
+        ("fraction", "design_length", "allowance"),
+        [(0.1, 10, 1), (0.25, 10, 2), (0.0, 10, 0), (1.0, 10, 10)],
+    )
+    def test_fraction_uses_floor_rounding(self, fraction, design_length, allowance) -> None:
+        from regrex.generating.generator import _hard_edit_allowance
+
+        assert _hard_edit_allowance(fraction, design_length) == allowance
+
+    def test_omitted_option_preserves_candidates_and_metadata(self) -> None:
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 1))],
+            sequence_provider=RandomSequenceProvider(length=10),
+            target_configs={"tracks": [0], "signals": [1.0]},
+        )
+        original = torch.zeros(1, 4, 10)
+        candidates = torch.randn(3, 4, 10)
+
+        filtered, metadata = generator._filter_hard_edit_budget(original, candidates)
+
+        assert filtered is candidates
+        assert metadata is None
+
+    @pytest.mark.parametrize(
+        ("mode", "expected_penalty"),
+        [("count", 5.0), ("fraction", 0.05), ("budget_fraction", 0.01)],
+    )
+    def test_hard_budget_is_independent_of_soft_penalty_mode(self, mode, expected_penalty) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(),
+            shape=(4, 100),
+            edit_penalty_mode=mode,
+            edit_budget_fraction=0.04 if mode == "budget_fraction" else None,
+            hard_edit_budget_fraction=0.1,
+        )
+
+        penalty = designer._edit_penalty(torch.tensor(5.0), design_length=100)
+
+        torch.testing.assert_close(penalty, torch.tensor(expected_penalty))
+
+    def test_boundary_is_accepted_and_one_over_is_filtered(self) -> None:
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 1))],
+            sequence_provider=RandomSequenceProvider(length=10),
+            target_configs={"tracks": [0], "signals": [1.0]},
+            ledidi_params={"hard_edit_budget_fraction": 0.2},
+        )
+        original = torch.zeros(1, 4, 10)
+        original[:, 0, :] = 1.0
+        candidates = original.expand(2, -1, -1).clone()
+        candidates[0, 0, :2] = 0.0
+        candidates[0, 1, :2] = 1.0
+        candidates[1, 0, :3] = 0.0
+        candidates[1, 1, :3] = 1.0
+
+        filtered, metadata = generator._filter_hard_edit_budget(original, candidates)
+
+        assert filtered.shape[0] == 1
+        assert metadata is not None
+        assert metadata["hard_edit_allowance"] == 2
+        torch.testing.assert_close(metadata["candidate_feasibility"], torch.tensor([True, False]))
+
+    def test_no_feasible_candidate_reports_budget_and_best_count(self) -> None:
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 1))],
+            sequence_provider=RandomSequenceProvider(length=10),
+            target_configs={"tracks": [0], "signals": [1.0]},
+            ledidi_params={"hard_edit_budget_fraction": 0.1},
+        )
+        original = torch.zeros(1, 4, 10)
+        original[:, 0, :] = 1.0
+        candidate = original.clone()
+        candidate[:, 0, :2] = 0.0
+        candidate[:, 1, :2] = 1.0
+
+        with pytest.raises(
+            ValueError,
+            match=r"hard_edit_budget_fraction=0.1.*allowance=1.*best observed edit count=2",
+        ):
+            generator._filter_hard_edit_budget(original, candidate)
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_generate_filters_mixed_candidates_before_ranking_and_saving(
+        self,
+        mock_ledidi_with_callback,
+        tmp_path,
+    ) -> None:
+        provider = RandomSequenceProvider(length=10, random_state=42)
+        original = provider.get_sequences(1)
+        candidates = original.expand(2, -1, -1).clone()
+        original_indices = original.argmax(dim=1)
+        for candidate_index, edit_count in enumerate((2, 3)):
+            for position in range(edit_count):
+                source_base = int(original_indices[0, position].item())
+                replacement_base = (source_base + 1) % 4
+                candidates[candidate_index, source_base, position] = 0.0
+                candidates[candidate_index, replacement_base, position] = 1.0
+        mock_ledidi_with_callback.return_value = [candidates, {}]
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 1))],
+            sequence_provider=provider,
+            target_configs={"tracks": [0], "signals": [1.0]},
+            ledidi_params={
+                "hard_edit_budget_fraction": 0.2,
+                "output_loss": torch.nn.MSELoss(),
+            },
+            output_path=str(tmp_path),
+        )
+
+        results = generator.generate()
+
+        assert results["designed_sequences"].shape[0] == 1
+        assert results["edit_counts"].tolist() == [2]
+        assert results["hard_edit_budget"]["hard_edit_allowance"] == 2
+        torch.testing.assert_close(
+            results["hard_edit_budget"]["candidate_feasibility"],
+            torch.tensor([True, False]),
+        )
+        assert results["candidate_scores"]["hard_feasible"].tolist() == [True]
+        assert len(results["save_paths"]["designed"]) == 1
+        score_header = (tmp_path / "candidate_scores.tsv").read_text().splitlines()[0]
+        assert "hard_edit_budget_fraction" in score_header
+        assert "hard_edit_allowance" in score_header
+        assert "hard_feasible" in score_header
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_generate_saves_nothing_when_all_candidates_exceed_budget(
+        self,
+        mock_ledidi_with_callback,
+        tmp_path,
+    ) -> None:
+        provider = RandomSequenceProvider(length=10, random_state=42)
+        original = provider.get_sequences(1)
+        candidate = original.clone()
+        original_indices = original.argmax(dim=1)
+        for position in range(2):
+            source_base = int(original_indices[0, position].item())
+            replacement_base = (source_base + 1) % 4
+            candidate[0, source_base, position] = 0.0
+            candidate[0, replacement_base, position] = 1.0
+        mock_ledidi_with_callback.return_value = [candidate, {}]
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 1))],
+            sequence_provider=provider,
+            target_configs={"tracks": [0], "signals": [1.0]},
+            ledidi_params={
+                "hard_edit_budget_fraction": 0.1,
+                "output_loss": torch.nn.MSELoss(),
+            },
+            output_path=str(tmp_path),
+        )
+
+        with pytest.raises(ValueError, match="best observed edit count=2"):
+            generator.generate()
+
+        assert not (tmp_path / "sequences.fasta").exists()
+        assert not (tmp_path / "candidate_scores.tsv").exists()
+
+    @pytest.mark.parametrize("generator_name", ["ledidi_example", "ledidi_multi_model_example"])
+    def test_hydra_defaults_compose_with_omitted_hard_budget(self, generator_name) -> None:
+        from pathlib import Path
+
+        from hydra import compose, initialize_config_dir
+
+        config_dir = str(Path(__file__).parents[2] / "conf")
+        with initialize_config_dir(config_dir=config_dir, version_base=None):
+            cfg = compose(
+                config_name="config_generate",
+                overrides=[f"generator={generator_name}"],
+            )
+
+        assert cfg.generator.ledidi_params.hard_edit_budget_fraction is None
+
+    def test_hydra_composes_explicit_hard_budget(self) -> None:
+        from pathlib import Path
+
+        from hydra import compose, initialize_config_dir
+
+        config_dir = str(Path(__file__).parents[2] / "conf")
+        with initialize_config_dir(config_dir=config_dir, version_base=None):
+            cfg = compose(
+                config_name="config_generate",
+                overrides=[
+                    "generator=ledidi_example",
+                    "generator.ledidi_params.hard_edit_budget_fraction=0.1",
+                ],
+            )
+
+        assert cfg.generator.ledidi_params.hard_edit_budget_fraction == 0.1
+
+
 class TestSignSafeImprovement:
     def test_negative_loss_must_actually_decrease(self) -> None:
         designer = LedidiWithCallback(
