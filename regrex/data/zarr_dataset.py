@@ -2,7 +2,7 @@
 Multi-mode datasets for single and multi-species Enformer training.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -278,9 +278,10 @@ class SingleSpecieDataset(Dataset):
                 - ``"auto"`` -> **train only**: every chromosome in the data not
                   listed in ``val_chroms``/``test_chroms``. Using ``"auto"`` for
                   ``val_chroms``/``test_chroms`` is an error.
-                Only explicit lists on ``val_chroms``/``test_chroms`` reserve
-                chromosomes away from an ``"auto"`` train split. A missing key is
-                still an error.
+                Only explicit non-string collections on ``val_chroms``/``test_chroms``
+                reserve chromosomes away from an ``"auto"`` train split. A missing
+                ``val_chroms`` or ``test_chroms`` key reserves nothing; the selected
+                split's own ``{split}_chroms`` key is still required.
 
         Returns:
             List of indices for windows on specified chromosomes
@@ -320,12 +321,42 @@ class SingleSpecieDataset(Dataset):
                 logger.error(msg)
                 raise ValueError(msg)
 
-            # Only explicit lists reserve chromosomes; 'auto'/[]/missing on
-            # val/test reserve nothing.
-            def _reserved(value: object) -> set:
-                return set(value) if isinstance(value, list) else set()
+            # Only explicit non-string collections reserve chromosomes.
+            # []/missing reserve nothing. Unsupported scalars/strings are
+            # rejected to prevent silent train/val/test leakage.
+            def _reserved(value: object, key: str) -> set[str]:
+                if value is None:
+                    return set()
+                if isinstance(value, str):
+                    msg = (
+                        f"[{self.species}] '{key}' must be a collection of chromosome names "
+                        f"(or []/missing), got string {value!r}."
+                    )
+                    logger.error(msg)
+                    raise ValueError(msg)
+                if not isinstance(value, Collection) or isinstance(value, Mapping):
+                    msg = (
+                        f"[{self.species}] '{key}' must be a collection of chromosome names "
+                        f"(or []/missing), got {type(value).__name__}."
+                    )
+                    logger.error(msg)
+                    raise ValueError(msg)
 
-            reserved = _reserved(split_config.get("val_chroms")) | _reserved(split_config.get("test_chroms"))
+                reserved = set()
+                for chrom in value:
+                    if not isinstance(chrom, str):
+                        msg = (
+                            f"[{self.species}] '{key}' must contain chromosome names as strings, "
+                            f"got element of type {type(chrom).__name__}."
+                        )
+                        logger.error(msg)
+                        raise ValueError(msg)
+                    reserved.add(chrom)
+                return reserved
+
+            reserved = _reserved(split_config.get("val_chroms"), "val_chroms") | _reserved(
+                split_config.get("test_chroms"), "test_chroms"
+            )
             chr_list = sorted(set(coords["chrom"].unique()) - reserved)
             if len(chr_list) == 0:
                 msg = (
