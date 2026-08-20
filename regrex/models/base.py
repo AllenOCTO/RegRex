@@ -181,7 +181,12 @@ class BaseModel(ABC, nn.Module):
         device. Training adds this term to the task loss for both train and validation.
         """
         parameter = next(self.parameters(), None)
-        return torch.tensor(0.0) if parameter is None else parameter.new_zeros(())
+        if parameter is not None:
+            return parameter.new_zeros(())
+        buffer = next(self.buffers(), None)
+        if buffer is not None:
+            return buffer.new_zeros(())
+        return torch.zeros(())
 
     @property
     def output_length_bp(self) -> int:

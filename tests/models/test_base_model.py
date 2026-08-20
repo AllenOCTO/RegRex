@@ -106,6 +106,22 @@ class SimpleBinnedModel(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class TestRegularizationLoss:
+    def test_parameterless_model_uses_buffer_device_and_dtype(self):
+        model = SimpleScalarModel()
+        del model._dummy
+        model.register_buffer(
+            "_device_anchor",
+            torch.empty((), device="meta", dtype=torch.float64),
+        )
+
+        loss = model.regularization_loss()
+
+        assert loss.shape == ()
+        assert loss.device.type == "meta"
+        assert loss.dtype == torch.float64
+
+
 class TestPredictOnDesignScalar:
     """Test predict_on_design for scalar (output_bins=1) models."""
 
