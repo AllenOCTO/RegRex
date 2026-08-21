@@ -107,6 +107,7 @@ Target values are the desired model predictions for each track. Tracks not liste
 | `generator.ledidi_params.batch_size` | Batch size | `4` |
 | `generator.ledidi_params.early_stopping_iter` | Stop if no improvement for N steps | `500` |
 | `generator.ledidi_params.min_improvement` | Minimum loss improvement threshold | `1e-4` |
+| `generator.ledidi_params.trajectory_interval` | Capture sampled pre-update states every N steps; iteration 1 is always included | `null` (off) |
 
 ### Target configuration
 
@@ -172,6 +173,13 @@ Results are saved to `hydraruns/<name>/generated_sequences/`:
 - Designed sequences (FASTA format)
 - Optimization history (loss curves, sequence stats)
 - W&B logs (if logger is configured)
+
+Set `generator.ledidi_params.trajectory_interval=N` to also write compressed
+`optimization_trajectory*.npz` archives. Each captured pre-update state includes
+all sampled sequence indices, nucleotide probabilities, Ledidi weights, edit
+counts, input/output/total losses, and named component losses when the configured
+output loss exposes `component_per_sequence_losses()`. Iteration 1 is retained,
+then iterations divisible by `N`; `null` keeps trajectory capture off.
 
 ### Parsing results
 

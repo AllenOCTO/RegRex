@@ -10,6 +10,7 @@ Test coverage includes:
 
 from unittest.mock import Mock, patch
 
+import numpy as np
 import pytest
 import torch
 import torch.nn as nn
@@ -1050,6 +1051,112 @@ class _ConstantOracle(nn.Module):
         return torch.full((batch_size, self._n_tracks), self._value)
 
 
+class TestTrajectoryCapture:
+    def test_captures_pre_update_state_at_first_and_interval_iterations(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(value=1.0),
+            shape=(4, 8),
+            trajectory_interval=2,
+            return_history=True,
+            max_iter=4,
+            early_stopping_iter=10,
+            batch_size=3,
+            verbose=False,
+        )
+        sequence = torch.zeros(1, 4, 8)
+        sequence[:, 0, :] = 1.0
+
+        _, history = designer.fit_transform(sequence, torch.tensor([[2.0]]))
+
+        assert [entry["iteration"] for entry in history["trajectory"]] == [1, 2, 4]
+        entry = history["trajectory"][0]
+        assert entry["sequence_indices"].shape == (8,)
+        assert entry["sampled_sequence_indices"].shape == (3, 8)
+        assert entry["nucleotide_probabilities"].shape == (4, 8)
+        assert entry["weights"].shape == (4, 8)
+        assert entry["sampled_input_loss"].shape == (3,)
+        assert entry["sampled_output_loss"].shape == (3,)
+        assert entry["sampled_total_loss"].shape == (3,)
+
+    def test_capture_is_off_by_default(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(value=1.0),
+            shape=(4, 8),
+            return_history=True,
+            max_iter=1,
+            early_stopping_iter=10,
+            verbose=False,
+        )
+        sequence = torch.zeros(1, 4, 8)
+        sequence[:, 0, :] = 1.0
+
+        _, history = designer.fit_transform(sequence, torch.tensor([[2.0]]))
+
+        assert history["trajectory"] == []
+
+    def test_trajectory_does_not_require_scalar_history(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(value=1.0),
+            shape=(4, 8),
+            trajectory_interval=1,
+            return_history=False,
+            max_iter=1,
+            early_stopping_iter=10,
+            verbose=False,
+        )
+        sequence = torch.zeros(1, 4, 8)
+        sequence[:, 0, :] = 1.0
+
+        _, history = designer.fit_transform(sequence, torch.tensor([[2.0]]))
+
+        assert len(history["trajectory"]) == 1
+        assert history["input_loss"] == []
+
+    def test_captures_named_component_losses(self) -> None:
+        class ComponentObjective(torch.nn.Module):
+            def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+                return self.per_sequence_loss(predictions, targets).mean()
+
+            def per_sequence_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+                return (predictions - targets).square().mean(dim=-1)
+
+            def component_per_sequence_losses(
+                self,
+                predictions: torch.Tensor,
+                targets: torch.Tensor,
+            ) -> dict[str, torch.Tensor]:
+                return {"signal": self.per_sequence_loss(predictions, targets)}
+
+        designer = LedidiWithCallback(
+            _ConstantOracle(value=1.0, n_tracks=2),
+            shape=(4, 8),
+            output_loss=ComponentObjective(),
+            trajectory_interval=1,
+            return_history=True,
+            max_iter=1,
+            early_stopping_iter=10,
+            batch_size=2,
+            verbose=False,
+        )
+        sequence = torch.zeros(1, 4, 8)
+        sequence[:, 0, :] = 1.0
+
+        _, history = designer.fit_transform(sequence, torch.ones(1, 2))
+
+        assert set(history["component_losses"]) == {"signal"}
+        assert set(history["trajectory"][0]["component_losses"]) == {"signal"}
+        assert history["trajectory"][0]["sampled_component_losses"]["signal"].shape == (2,)
+
+    @pytest.mark.parametrize("value", [0, -1, 1.5, True])
+    def test_interval_must_be_positive_integer(self, value: object) -> None:
+        with pytest.raises(ValueError, match="trajectory_interval"):
+            LedidiWithCallback(
+                _ConstantOracle(),
+                shape=(4, 8),
+                trajectory_interval=value,
+            )
+
+
 class TestEarlyStoppingTolerance:
     """Test that LedidiWithCallback uses min_improvement for early stopping."""
 
@@ -1731,6 +1838,26 @@ class TestLedidiWithCallbackFunction:
         with pytest.raises(ValueError, match="n_samples"):
             ledidi_with_callback(Mock(), torch.zeros(1, 4, 10), torch.tensor([[1.0]]), n_samples=-5)
 
+    def test_trajectory_returns_records_without_scalar_history(self) -> None:
+        sequence = torch.zeros(1, 4, 8)
+        sequence[:, 0, :] = 1.0
+
+        result = ledidi_with_callback(
+            _ConstantOracle(value=1.0),
+            sequence,
+            torch.tensor([[2.0]]),
+            trajectory_interval=1,
+            return_history=False,
+            max_iter=1,
+            early_stopping_iter=10,
+            verbose=False,
+            device="cpu",
+        )
+
+        _, history = result
+        assert len(history["trajectory"]) == 1
+        assert history["total_loss"] == []
+
     @patch("regrex.generating.generator.LedidiWithCallback")
     def test_n_repeats_greater_than_one_returns_3d(self, MockLedidi):
         """Regression: n_repeats > 1 must not produce a 4D output tensor.
@@ -1779,6 +1906,56 @@ class TestLedidiWithCallbackFunction:
 
         assert result.dim() == 4, f"Expected 4D tensor, got {result.dim()}D with shape {result.shape}"
         assert result.shape == (ny, n_repeats * per_run_shape[0], 4, L)
+
+
+class TestOptimizationTrajectoryPersistence:
+    def test_saves_analysis_ready_archive(self, tmp_path) -> None:
+        generator = _make_generator()
+        generator.output_path = tmp_path
+        history = {
+            "trajectory": [
+                {
+                    "iteration": 1,
+                    "best_sample_index": 0,
+                    "sequence_indices": torch.tensor([0, 1, 2, 3]),
+                    "sampled_sequence_indices": torch.tensor([[0, 1, 2, 3], [0, 1, 1, 3]]),
+                    "nucleotide_probabilities": torch.full((4, 4), 0.25),
+                    "weights": torch.zeros(4, 4),
+                    "batch_input_loss": 1.0,
+                    "batch_output_loss": 0.5,
+                    "batch_total_loss": 0.7,
+                    "input_loss": 1.0,
+                    "sampled_input_loss": torch.tensor([1.0, 2.0]),
+                    "output_loss": 0.5,
+                    "sampled_output_loss": torch.tensor([0.5, 0.6]),
+                    "edit_count": 1,
+                    "sampled_edit_count": torch.tensor([1, 2]),
+                    "total_loss": 0.7,
+                    "sampled_total_loss": torch.tensor([0.7, 1.0]),
+                    "component_losses": {"signal": 0.4},
+                    "sampled_component_losses": {"signal": torch.tensor([0.4, 0.5])},
+                }
+            ]
+        }
+
+        paths = generator._save_optimization_trajectories(history)
+
+        assert paths == [tmp_path / "optimization_trajectory.npz"]
+        with np.load(paths[0]) as trajectory:
+            np.testing.assert_array_equal(trajectory["iterations"], np.array([1]))
+            assert trajectory["sampled_sequence_indices"].shape == (1, 2, 4)
+            assert trajectory["nucleotide_probabilities"].shape == (1, 4, 4)
+            assert trajectory["sampled_input_loss"].shape == (1, 2)
+            np.testing.assert_allclose(trajectory["component__signal"], np.array([0.4]))
+            assert trajectory["sampled_component__signal"].shape == (1, 2)
+
+    def test_flattens_repeated_and_multi_target_histories(self, tmp_path) -> None:
+        generator = _make_generator()
+        generator.output_path = tmp_path
+
+        paths = generator._save_optimization_trajectories([[{"trajectory": []}], [{"trajectory": []}]])
+
+        assert paths == []
 
 
 class TestSaveSequences:
@@ -2691,6 +2868,18 @@ class TestGenerationObjectiveIntegration:
             adapted_loss(results["designed_predictions"], mock_ledidi_with_callback.call_args.args[2]),
             objective(results["designed_predictions"]),
         )
+        internal_targets = mock_ledidi_with_callback.call_args.args[2]
+        per_sequence_losses = adapted_loss.per_sequence_loss(
+            results["designed_predictions"],
+            internal_targets,
+        )
+        component_losses = adapted_loss.component_per_sequence_losses(
+            results["designed_predictions"],
+            internal_targets,
+        )
+        torch.testing.assert_close(per_sequence_losses, results["objective_losses"])
+        assert set(component_losses) == {"mean_on_strength"}
+        torch.testing.assert_close(component_losses["mean_on_strength"], results["objective_losses"])
 
         designed_text = (tmp_path / "designed_sequence_rank1.txt").read_text()
         fasta = (tmp_path / "sequences.fasta").read_text()
