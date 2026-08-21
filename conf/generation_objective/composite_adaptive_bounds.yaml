@@ -12,6 +12,7 @@ all_off_scale: 1.0
 selected_strength_mode: bounded_margin
 selected_margin_cap: 1.0
 selected_strength_saturation: 3.0
+strength_eps: 1.0e-6
 
 penalty_coefficient: 1.0
 dual_learning_rate: 0.01

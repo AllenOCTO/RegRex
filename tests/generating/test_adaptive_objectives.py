@@ -363,12 +363,14 @@ def test_hydra_instantiates_composite_adaptive_objective(tmp_path: Path) -> None
                 "generation_objective@generator.ledidi_params.output_loss=composite_adaptive_bounds",
                 f"generator.ledidi_params.output_loss.normalization_scales_path={scales_path}",
                 f"generator.ledidi_params.output_loss.off_target_bounds_path={bounds_path}",
+                "generator.ledidi_params.output_loss.strength_eps=0.25",
             ],
         )
 
     objective = instantiate(cfg.generator.ledidi_params.output_loss)
     assert isinstance(objective, CompositeAdaptiveBoundsObjective)
     assert objective.beta == 0.0
+    assert objective.strength_eps == 0.25
 
 
 def _make_partial_objective(tmp_path: Path, **overrides) -> PartialSelectedAdaptiveBoundsObjective:
