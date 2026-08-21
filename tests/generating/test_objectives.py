@@ -58,6 +58,16 @@ class TestTargetNormalization:
 
         torch.testing.assert_close(losses, torch.tensor([[0.5, 0.5]]))
 
+    def test_nonzero_small_goal_reaches_full_attainment(self) -> None:
+        objective = TargetObjective(goal_mode="relative", relative_change=0.5)
+        targets = objective.prepare_targets(torch.zeros(1, 1))
+
+        attainment = objective.per_target_attainment(targets, targets)
+        loss = objective.per_target_loss(targets, targets)
+
+        torch.testing.assert_close(attainment, torch.ones(1, 1))
+        torch.testing.assert_close(loss, torch.zeros(1, 1))
+
     def test_threshold_does_not_penalize_overshoot(self) -> None:
         objective = TargetObjective(goal_mode="fixed", loss="threshold")
         targets = objective.prepare_targets(

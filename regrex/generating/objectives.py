@@ -195,7 +195,12 @@ class TargetObjective(torch.nn.Module):
             return gain
 
         goal_delta = targets - baseline
-        return torch.sign(goal_delta) * (predictions - baseline) / goal_delta.abs().clamp_min(self.baseline_floor)
+        scale = torch.where(
+            goal_delta == 0,
+            torch.full_like(goal_delta, self.baseline_floor),
+            goal_delta.abs(),
+        )
+        return torch.sign(goal_delta) * (predictions - baseline) / scale
 
     def per_target_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         """Return losses shaped (B, C) without reducing targets."""
@@ -207,7 +212,12 @@ class TargetObjective(torch.nn.Module):
         predictions, targets, baseline, normalization = self._transform(predictions, targets, baseline)
 
         if normalization in {"auto", "target_gap", "log1p"}:
-            scale = (targets - baseline).abs().clamp_min(self.baseline_floor)
+            target_gap = (targets - baseline).abs()
+            scale = torch.where(
+                target_gap == 0,
+                torch.full_like(target_gap, self.baseline_floor),
+                target_gap,
+            )
         elif normalization == "baseline":
             scale = baseline.abs().clamp_min(self.baseline_floor)
         else:
