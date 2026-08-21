@@ -17,6 +17,7 @@ import wandb
 from ledidi import Ledidi
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
+from regrex.generating.objectives import WeightedCompositeObjective
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
@@ -551,6 +552,7 @@ class LedidiGenerator:
         sequence_provider,
         target_configs: list[dict],
         ledidi_params: dict | None = None,
+        generation_objective: WeightedCompositeObjective | None = None,
         logging_config: dict | None = None,
         output_path: str = "generated_sequences",
         log_all_predictions: bool = False,
@@ -571,6 +573,7 @@ class LedidiGenerator:
             self.target_configs = [target_configs] * len(self.models)
 
         self.ledidi_params = ledidi_params or {}
+        self.generation_objective = generation_objective
         self.logging_config = logging_config or {}
         self.output_path = Path(output_path)
         self.log_all_predictions = log_all_predictions
@@ -690,14 +693,37 @@ class LedidiGenerator:
 
         logger.info(f"Model has {len(all_track_names)} tracks")
 
-        # Get track specification
-        track_targets = config.get("track_targets", {})
-        if not track_targets:
-            msg = "track_targets not specified in target_config. Expected dict mapping track names to target values."
+        track_targets = config.get("track_targets")
+        target_names = config.get("target_names")
+        if track_targets is not None and target_names is not None:
+            msg = "Specify either track_targets or target_names, not both"
             logger.error(msg)
             raise ValueError(msg)
 
-        # Get sparsity settings
+        targets_derived_from_model = target_names is not None
+        if targets_derived_from_model:
+            if self.generation_objective is None:
+                msg = "target_names requires generation_objective because no target values are supplied"
+                logger.error(msg)
+                raise ValueError(msg)
+            if not isinstance(target_names, (list, tuple)) or not target_names:
+                msg = "target_names must be a non-empty list of track names"
+                logger.error(msg)
+                raise ValueError(msg)
+            if any(not isinstance(name, str) or not name for name in target_names):
+                msg = "target_names entries must be non-empty strings"
+                logger.error(msg)
+                raise ValueError(msg)
+            if len(set(target_names)) != len(target_names):
+                msg = "target_names must be unique"
+                logger.error(msg)
+                raise ValueError(msg)
+            track_targets = {str(name): 0.0 for name in target_names}
+        elif not track_targets:
+            msg = "Specify track_targets or target_names in target_config"
+            logger.error(msg)
+            raise ValueError(msg)
+
         sparsity_mode = config.get("sparsity_mode", "ignore")
         default_value = config.get("default_value", 0.0)
         fuzzy_match = config.get("fuzzy_match", True)
@@ -715,12 +741,17 @@ class LedidiGenerator:
         # Move to device and add batch dimension
         y_bar = y_bar.to(device).unsqueeze(0)  # (1, n_tracks)
 
-        # Get target tracks for oracle
         target_tracks = metadata["selected_tracks"]
+        if self.generation_objective is not None:
+            metadata["targets_derived_from_model"] = targets_derived_from_model
+            metadata["n_objective_tracks"] = y_bar.shape[1]
 
-        logger.info(f"Configured targets for {metadata['n_specified_tracks']} tracks:")
-        for name, value in track_targets.items():
-            logger.info(f"  {name}: {value}")
+        if targets_derived_from_model:
+            logger.info(f"Selected {metadata['n_specified_tracks']} threshold-free objective tracks")
+        else:
+            logger.info(f"Configured targets for {metadata['n_specified_tracks']} tracks:")
+            for name, value in track_targets.items():
+                logger.info(f"  {name}: {value}")
 
         if sparsity_mode != "ignore":
             logger.info(f"Sparsity mode: {sparsity_mode} (default value: {default_value})")
@@ -772,9 +803,37 @@ class LedidiGenerator:
             "track_names_resolved": None,
         }
 
+        if self.generation_objective is not None:
+            metadata["targets_derived_from_model"] = False
+            metadata["n_objective_tracks"] = y_bar.shape[1]
+
         logger.info(f"Using legacy index-based configuration with {len(signals)} tracks")
 
         return target_tracks, y_bar, metadata
+
+    @staticmethod
+    def _objective_on_target_indices(metadata: list[dict]) -> list[int]:
+        """Resolve on-target positions in the concatenated oracle output."""
+        on_target_indices: list[int] = []
+        offset = 0
+        for item in metadata:
+            num_outputs = int(item["n_objective_tracks"])
+            sparsity_mode = item.get("sparsity_mode", "ignore")
+            if sparsity_mode == "ignore":
+                local_indices = list(range(num_outputs))
+            elif sparsity_mode == "zero":
+                local_indices = [int(index) for index in item.get("track_indices", [])]
+            else:
+                msg = f"generation_objective does not support sparsity_mode={sparsity_mode!r}"
+                logger.error(msg)
+                raise ValueError(msg)
+            if any(index < 0 or index >= num_outputs for index in local_indices):
+                msg = f"objective track indices must be within [0, {num_outputs - 1}]"
+                logger.error(msg)
+                raise ValueError(msg)
+            on_target_indices.extend(offset + index for index in local_indices)
+            offset += num_outputs
+        return on_target_indices
 
     def generate(self, target_indices: int | list | None = None) -> dict[str, Any]:
         """Run the full Ledidi sequence-design workflow.
@@ -843,7 +902,7 @@ class LedidiGenerator:
         all_metadata: list[dict] = []
 
         for model_i, config_i in zip(models, configs, strict=True):
-            if "track_targets" in config_i:
+            if "track_targets" in config_i or "target_names" in config_i:
                 tracks_i, y_bar_i, meta_i = self._prepare_target_from_names(device, model=model_i, config=config_i)
             else:
                 tracks_i, y_bar_i, meta_i = self._prepare_target_from_indices(device, config=config_i)
@@ -895,11 +954,22 @@ class LedidiGenerator:
             logger.error(msg)
             raise ValueError(msg)
 
+        objective = self.generation_objective
+        if objective is not None:
+            on_target_indices = self._objective_on_target_indices(target_metadata)
+            objective.prepare(y_orig, on_target_indices)
+
         logger.info(f"Target predictions: {y_bar.squeeze().cpu().numpy()}")
 
         # Ensure return_history is enabled for logging and instantiate loss functions
         ledidi_params_with_history = self.ledidi_params.copy()
         ledidi_params_with_history["return_history"] = True
+        if objective is not None:
+
+            def objective_output_loss(predictions: torch.Tensor, _targets: torch.Tensor) -> torch.Tensor:
+                return objective(predictions)
+
+            ledidi_params_with_history["output_loss"] = objective_output_loss
 
         # Create callback for real-time loss logging
         def loss_callback(iteration, input_loss, output_loss, total_loss, mean_edits, n_iter_wo_improvement):
@@ -951,6 +1021,19 @@ class LedidiGenerator:
                 [oracle(chunk).to(device) for chunk in torch.split(X_bar, inference_batch_size)],
                 dim=0,
             )
+
+        objective_losses = None
+        objective_component_losses = None
+        if objective is not None:
+            objective_losses = objective.per_sequence_loss(y_hat)
+            objective_component_losses = objective.component_per_sequence_losses(y_hat)
+            ranking = torch.argsort(objective_losses, stable=True)
+            X_bar = X_bar.index_select(0, ranking.to(X_bar.device))
+            y_hat = y_hat.index_select(0, ranking)
+            objective_losses = objective_losses.index_select(0, ranking)
+            objective_component_losses = {
+                name: losses.index_select(0, ranking) for name, losses in objective_component_losses.items()
+            }
 
         logger.info(f"Final predictions (best): {y_hat[0].squeeze().cpu().numpy()}")
         if y_hat.shape[0] > 1:
@@ -1047,6 +1130,10 @@ class LedidiGenerator:
                 "ledidi_params": self.ledidi_params,
             },
         }
+
+        if objective_losses is not None:
+            results["objective_losses"] = objective_losses
+            results["objective_component_losses"] = objective_component_losses
 
         logger.info("Generation complete!")
         logger.info(f"  Per-track improvements: {improvements.squeeze().cpu().numpy()}")

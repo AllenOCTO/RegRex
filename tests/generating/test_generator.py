@@ -24,6 +24,7 @@ from regrex.generating.generator import (
     compute_sequence_stats,
     ledidi_with_callback,
 )
+from regrex.generating.objectives import MeanOnStrength, QuietOff, WeightedCompositeObjective
 from regrex.models.base import BaseModel
 from regrex.utils.sequence_encoding import one_hot_to_seq_torch
 
@@ -2570,3 +2571,110 @@ class TestDesignOracleFill:
         configs = target_configs if isinstance(target_configs, ListConfig) else [target_configs]
         assert all(isinstance(config, DictConfig) for config in configs)
         assert all(config.fill.strategy == "dinucleotide_shuffle" for config in configs)
+
+
+class TestGenerationObjectiveIntegration:
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_objective_drives_optimization_ranking_and_diagnostics(self, mock_ledidi_with_callback, tmp_path) -> None:
+        model = MockEnformer(output_shape=(1, 3))
+
+        def predict_on_design(x: torch.Tensor, **_kwargs) -> torch.Tensor:
+            return x[:, 0, :3] + 1
+
+        model.predict_on_design = predict_on_design
+        optimized = torch.zeros(3, 4, 16)
+        optimized[:, 1, :] = 1
+        optimized[:, 0, 0] = torch.tensor([0.1, 0.9, 0.5])
+        optimized[:, 1, 0] = 1 - optimized[:, 0, 0]
+        mock_ledidi_with_callback.return_value = optimized
+        objective = WeightedCompositeObjective([MeanOnStrength()])
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs={
+                "target_names": ["track_0"],
+                "sparsity_mode": "zero",
+                "fuzzy_match": False,
+            },
+            generation_objective=objective,
+            output_path=str(tmp_path),
+        )
+
+        results = generator.generate()
+
+        torch.testing.assert_close(
+            results["designed_predictions"][:, 0],
+            torch.tensor([1.9, 1.5, 1.1], device=results["designed_predictions"].device),
+        )
+        assert results["objective_losses"] is not None
+        assert set(results["objective_component_losses"]) == {"mean_on_strength"}
+        assert generator._objective_on_target_indices(results["target_metadata"]) == [0]
+        adapted_loss = mock_ledidi_with_callback.call_args.kwargs["output_loss"]
+        torch.testing.assert_close(
+            adapted_loss(results["designed_predictions"], results["target_predictions"]),
+            objective(results["designed_predictions"]),
+        )
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_canonical_ledidi_losses_and_weight_are_untouched(self, mock_ledidi_with_callback, tmp_path) -> None:
+        output_loss = torch.nn.MSELoss()
+        input_loss = torch.nn.L1Loss(reduction="sum")
+        mock_ledidi_with_callback.side_effect = lambda _oracle, x, _targets, **_kwargs: x.detach()
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 1))],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs={"tracks": [0], "signals": [2.0]},
+            ledidi_params={"output_loss": output_loss, "input_loss": input_loss, "l": 0.37},
+            output_path=str(tmp_path),
+        )
+
+        results = generator.generate()
+
+        kwargs = mock_ledidi_with_callback.call_args.kwargs
+        assert kwargs["output_loss"] is output_loss
+        assert kwargs["input_loss"] is input_loss
+        assert kwargs["l"] == 0.37
+        assert "objective_losses" not in results
+        assert "objective_component_losses" not in results
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_off_target_component_rejects_ignore_mode_without_off_outputs(
+        self, mock_ledidi_with_callback, tmp_path
+    ) -> None:
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 3))],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs={
+                "target_names": ["track_0"],
+                "sparsity_mode": "ignore",
+                "fuzzy_match": False,
+            },
+            generation_objective=WeightedCompositeObjective([QuietOff()]),
+            output_path=str(tmp_path),
+        )
+
+        with pytest.raises(ValueError, match="at least one off-target"):
+            generator.generate()
+
+        mock_ledidi_with_callback.assert_not_called()
+
+    def test_hydra_composes_objective_preset(self) -> None:
+        from pathlib import Path
+
+        from hydra import compose, initialize_config_dir
+        from hydra.utils import instantiate
+
+        config_dir = str(Path(__file__).parents[2] / "conf")
+        with initialize_config_dir(config_dir=config_dir, version_base=None):
+            cfg = compose(
+                config_name="config_generate",
+                overrides=["generation_objective@generator.generation_objective=composite_specificity"],
+            )
+
+        objective = instantiate(cfg.generator.generation_objective)
+        assert isinstance(objective, WeightedCompositeObjective)
+        assert [component.name for component in objective.components] == [
+            "all_on",
+            "mean_on_strength",
+            "quiet_off",
+        ]
