@@ -10,8 +10,22 @@ from .inputs import (
     SequenceProvider,
     YamlSequenceProvider,
 )
+from .objectives import (
+    AllOn,
+    MeanOnStrength,
+    MinGap,
+    ObjectiveComponent,
+    QuietOff,
+    WeightedCompositeObjective,
+)
 
 __all__ = [
+    "AllOn",
+    "MeanOnStrength",
+    "MinGap",
+    "ObjectiveComponent",
+    "QuietOff",
+    "WeightedCompositeObjective",
     "inputs",
     "RandomSequenceProvider",
     "FileSequenceProvider",
