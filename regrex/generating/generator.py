@@ -8,6 +8,7 @@ design workflow using any model as an oracle and various sequence providers.
 import math
 import os
 import time
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -1373,7 +1374,22 @@ class LedidiGenerator:
         track_indices = agg_meta["track_indices"]
         sparsity_mode = agg_meta["sparsity_mode"]
         per_model_track_names = self._get_all_track_names()
-        all_track_names_flat = [n for names in per_model_track_names for n in names]
+        all_track_names_flat = [name for names in per_model_track_names for name in names]
+        if (
+            targets_derived_from_model
+            and len(per_model_track_names) > 1
+            and any(count > 1 for count in Counter(all_track_names_flat).values())
+        ):
+            qualified_track_names = [
+                [f"model_{model_index + 1}/{name}" for name in names]
+                for model_index, names in enumerate(per_model_track_names)
+            ]
+            all_track_names_flat = [name for names in qualified_track_names for name in names]
+            track_names_resolved = [
+                qualified_track_names[model_index][track_index]
+                for model_index, metadata in enumerate(target_metadata)
+                for track_index in metadata["track_indices"]
+            ]
 
         fasta_path = self.output_path / "sequences.fasta"
         with open(fasta_path, "w") as f:
