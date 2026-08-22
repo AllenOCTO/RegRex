@@ -340,18 +340,22 @@ class LedidiWithCallback(Ledidi):
         initial_output_loss = self.output_loss(y_hat, y_bar)
         if getattr(self.output_loss, "reduction", None) == "sum":
             initial_output_loss = initial_output_loss * self.batch_size
-        initial_edit_count = self._per_sequence_edit_count(X, edit_reference, inpainting_mask).mean()
-        initial_edit_fraction = initial_edit_count / X.shape[-1]
-        if self.loss_balance is None:
-            initial_input_loss = (
-                self.input_loss(
-                    X[:, :, inpainting_mask],
-                    edit_reference[:, :, inpainting_mask],
+        initial_edit_count = initial_output_loss.new_zeros(())
+        initial_edit_fraction = initial_output_loss.new_zeros(())
+        initial_input_loss = initial_output_loss.new_zeros(())
+        if has_distinct_edit_reference:
+            initial_edit_count = self._per_sequence_edit_count(X, edit_reference, inpainting_mask).mean()
+            initial_edit_fraction = initial_edit_count / X.shape[-1]
+            if self.loss_balance is None:
+                initial_input_loss = (
+                    self.input_loss(
+                        X[:, :, inpainting_mask],
+                        edit_reference[:, :, inpainting_mask],
+                    )
+                    / 2
                 )
-                / 2
-            )
-        else:
-            initial_input_loss = initial_edit_count
+            else:
+                initial_input_loss = initial_edit_count
         initial_losses = self._compose_losses(
             initial_output_loss,
             initial_input_loss,
