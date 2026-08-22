@@ -677,17 +677,17 @@ class LoggingWrapper(torch.nn.Module):
                     # Log metrics
                     wandb.log(
                         {
-                            "ledidi_realtime/call_count": self.call_count,
-                            "ledidi_realtime/mean_edits": n_edits.mean().item(),
-                            "ledidi_realtime/min_edits": n_edits.min().item(),
-                            "ledidi_realtime/max_edits": n_edits.max().item(),
-                            "ledidi_realtime/mean_prediction": y.mean().item(),
-                            "ledidi_realtime/std_prediction": y.std().item(),
-                            "ledidi_realtime/gc_content": stats["gc_content"],
-                            "ledidi_realtime/frac_A": stats["frac_A"],
-                            "ledidi_realtime/frac_C": stats["frac_C"],
-                            "ledidi_realtime/frac_G": stats["frac_G"],
-                            "ledidi_realtime/frac_T": stats["frac_T"],
+                            "ledidi_realtime__call_count": self.call_count,
+                            "ledidi_realtime__mean_edits": n_edits.mean().item(),
+                            "ledidi_realtime__min_edits": n_edits.min().item(),
+                            "ledidi_realtime__max_edits": n_edits.max().item(),
+                            "ledidi_realtime__mean_prediction": y.mean().item(),
+                            "ledidi_realtime__std_prediction": y.std().item(),
+                            "ledidi_realtime__gc_content": stats["gc_content"],
+                            "ledidi_realtime__frac_A": stats["frac_A"],
+                            "ledidi_realtime__frac_C": stats["frac_C"],
+                            "ledidi_realtime__frac_G": stats["frac_G"],
+                            "ledidi_realtime__frac_T": stats["frac_T"],
                         }
                     )
 

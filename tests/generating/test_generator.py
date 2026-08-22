@@ -1915,6 +1915,10 @@ class TestLoggingWrapper:
             mock_run.__bool__ = lambda self: True
             wrapper(x)
         assert mock_log.called
+        logged_keys = set(mock_log.call_args.args[0])
+        assert logged_keys
+        assert all(key.startswith("ledidi_realtime__") for key in logged_keys)
+        assert all("/" not in key for key in logged_keys)
         assert len(wrapper.sequence_snapshots) == 1
         snap = wrapper.sequence_snapshots[0]
         assert snap["call_count"] == 1
