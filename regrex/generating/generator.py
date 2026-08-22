@@ -43,14 +43,14 @@ _LOSS_DIAGNOSTIC_NAMES = (
 )
 
 
-def _validate_zero_legacy_weight(raw_weight: Any) -> None:
+def _validate_zero_legacy_weight(raw_weight: Any, parameter_name: str) -> None:
     """Require a finite numeric zero for Ledidi legacy input-loss weighting."""
     try:
         legacy_weight = float(raw_weight)
     except (TypeError, ValueError):
         legacy_weight = math.nan
     if not math.isfinite(legacy_weight) or legacy_weight != 0.0:
-        msg = f"ledidi_params.l must be 0 (a finite numeric value) when loss_balance is configured, got {raw_weight!r}"
+        msg = f"{parameter_name} must be 0 (a finite numeric value) when loss_balance is configured, got {raw_weight!r}"
         logger.error(msg)
         raise ValueError(msg)
 
@@ -127,7 +127,7 @@ class LedidiWithCallback(Ledidi):
             logger.error(msg)
             raise TypeError(msg)
         if loss_balance is not None:
-            _validate_zero_legacy_weight(kwargs.get("l", 0.0))
+            _validate_zero_legacy_weight(kwargs.get("l", 0.0), "l")
 
         self.weights: torch.Tensor | None = None
         super().__init__(*args, **kwargs)
@@ -914,7 +914,7 @@ class LedidiGenerator:
             logger.error(msg)
             raise ValueError(msg)
         if loss_balance is not None:
-            _validate_zero_legacy_weight(self.ledidi_params.get("l", 0.0))
+            _validate_zero_legacy_weight(self.ledidi_params.get("l", 0.0), "ledidi_params.l")
         self.loss_balance = loss_balance
         self.logging_config = logging_config or {}
         self.output_path = Path(output_path)
