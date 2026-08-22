@@ -274,6 +274,12 @@ class TargetChunk:
             )
             logger.error(msg)
             raise ValueError(msg)
+        # forward_chunk indexes values with the mask, which raises a cryptic low-level error
+        # on a device mismatch; surface it here instead.
+        if self.valid_mask.device != self.values.device:
+            msg = f"target valid_mask device {self.valid_mask.device} must match values device {self.values.device}"
+            logger.error(msg)
+            raise ValueError(msg)
 
 
 @runtime_checkable

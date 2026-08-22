@@ -224,3 +224,7 @@ def test_target_chunk_validates_mask_shape_and_dtype() -> None:
         TargetChunk(values, torch.ones(1, 2))
     with pytest.raises(ValueError, match="must match"):
         TargetChunk(values, torch.ones(1, 3, dtype=torch.bool))
+    # A device mismatch (here CPU values vs a meta-device mask) must fail loudly, not later
+    # inside forward_chunk's indexing. "meta" keeps this runnable without a GPU.
+    with pytest.raises(ValueError, match="device"):
+        TargetChunk(values, torch.zeros(1, 2, dtype=torch.bool, device="meta"))
