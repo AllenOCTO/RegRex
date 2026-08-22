@@ -25,7 +25,11 @@ class EditDiagnostics:
 
 @dataclass(frozen=True)
 class HardEditBudget:
-    """Metadata for candidates retained by a strict fractional edit cap."""
+    """Metadata aligned with candidates retained by a strict fractional edit cap.
+
+    ``retained_indices`` records each returned candidate's position in the
+    unfiltered optimizer output.
+    """
 
     fraction: float
     allowance: int
@@ -156,8 +160,8 @@ class EditAccounting:
         budget = HardEditBudget(
             fraction=fraction,
             allowance=allowance,
-            candidate_counts=candidate_counts,
-            feasible=feasible,
+            candidate_counts=candidate_counts.index_select(0, retained_indices),
+            feasible=torch.ones_like(retained_indices, dtype=torch.bool),
             retained_indices=retained_indices,
         )
         return candidates.index_select(0, retained_indices), budget

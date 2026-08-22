@@ -59,7 +59,8 @@ def test_budget_is_always_measured_against_original_reference() -> None:
     filtered, budget = accounting.apply_hard_budget(candidates, 0.5)
 
     assert budget is not None
-    assert budget.candidate_counts.tolist() == [2, 3]
+    assert budget.candidate_counts.tolist() == [2]
+    assert budget.feasible.tolist() == [True]
     assert budget.retained_indices.tolist() == [0]
     torch.testing.assert_close(filtered, initialization)
 
@@ -78,8 +79,9 @@ def test_hard_budget_floors_allowance_and_preserves_candidate_order() -> None:
 
     assert budget is not None
     assert budget.allowance == 1
-    assert budget.feasible.tolist() == [True, False, True]
+    assert budget.feasible.tolist() == [True, True]
     assert budget.retained_indices.tolist() == [0, 2]
+    assert budget.candidate_counts.tolist() == [1, 0]
     torch.testing.assert_close(filtered, candidates[[0, 2]])
 
 

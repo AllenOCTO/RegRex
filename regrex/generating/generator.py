@@ -1538,6 +1538,14 @@ class LedidiGenerator:
                 candidate_loss_contributions = {
                     name: values.index_select(0, ranking) for name, values in candidate_loss_contributions.items()
                 }
+            if hard_budget is not None:
+                hard_budget = HardEditBudget(
+                    fraction=hard_budget.fraction,
+                    allowance=hard_budget.allowance,
+                    candidate_counts=hard_budget.candidate_counts.index_select(0, ranking),
+                    feasible=hard_budget.feasible.index_select(0, ranking),
+                    retained_indices=hard_budget.retained_indices.index_select(0, ranking),
+                )
 
         logger.info(f"Final predictions (best): {y_hat[0].squeeze().cpu().numpy()}")
         if y_hat.shape[0] > 1:

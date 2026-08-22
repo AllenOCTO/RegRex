@@ -182,8 +182,39 @@ def test_generator_hard_cap_filters_in_stable_order(mock_ledidi, tmp_path: Path)
     torch.testing.assert_close(results["designed_sequences"].cpu(), torch.cat([one_edit, original]))
     assert results["cumulative_edit_counts"].tolist() == [1, 0]
     assert results["hard_edit_budget"]["allowance"] == 1
-    assert results["hard_edit_budget"]["candidate_counts"].tolist() == [1, 2, 0]
+    assert results["hard_edit_budget"]["candidate_counts"].tolist() == [1, 0]
+    assert results["hard_edit_budget"]["feasible"].tolist() == [True, True]
     assert results["hard_edit_budget"]["retained_indices"].tolist() == [0, 2]
+
+
+@patch("regrex.generating.generator.ledidi_with_callback")
+def test_hard_budget_metadata_follows_objective_ranked_candidates(mock_ledidi, tmp_path: Path) -> None:
+    original = _sequence([0] * 10)
+    one_edit = original.clone()
+    one_edit[:, 0, 0] = 0
+    one_edit[:, 1, 0] = 1
+    two_edits = one_edit.clone()
+    two_edits[:, 0, 1] = 0
+    two_edits[:, 1, 1] = 1
+    candidates = torch.cat([original, one_edit, two_edits])
+    mock_ledidi.side_effect = lambda _oracle, sequence, _targets, **_kwargs: candidates.to(sequence.device)
+    generator = LedidiGenerator(
+        models=[_ChannelOneModel()],
+        sequence_provider=YamlSequenceProvider(["A" * 10]),
+        target_configs={"tracks": [0], "signals": [1.0]},
+        generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
+        hard_edit_budget_fraction=0.1,
+        output_path=str(tmp_path),
+    )
+
+    results = generator.generate()
+
+    torch.testing.assert_close(results["designed_sequences"].cpu(), torch.cat([one_edit, original]))
+    budget = results["hard_edit_budget"]
+    assert budget["candidate_counts"].tolist() == [1, 0]
+    assert budget["feasible"].tolist() == [True, True]
+    assert budget["retained_indices"].tolist() == [1, 0]
+    assert results["cumulative_edit_counts"].tolist() == budget["candidate_counts"].tolist()
 
 
 @patch("regrex.generating.generator.ledidi_with_callback")
