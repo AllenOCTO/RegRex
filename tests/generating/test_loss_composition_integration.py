@@ -107,6 +107,30 @@ def test_generator_rejects_incomplete_normalized_mode(
         )
 
 
+@pytest.mark.parametrize("legacy_weight", [None, "not-a-number"])
+def test_generator_rejects_invalid_legacy_weight(legacy_weight: object) -> None:
+    with pytest.raises(ValueError, match="l must be 0"):
+        LedidiGenerator(
+            models=[],
+            sequence_provider=None,
+            target_configs=[],
+            ledidi_params={"l": legacy_weight},
+            generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
+            loss_balance=NormalizedLossComposition(0.5, 0.1),
+        )
+
+
+def test_direct_ledidi_rejects_invalid_legacy_weight() -> None:
+    with pytest.raises(ValueError, match="l must be 0"):
+        LedidiWithCallback(
+            _ChannelOneOracle(),
+            shape=(4, 4),
+            output_loss=_prepared_strength_loss(),
+            l=None,
+            loss_balance=NormalizedLossComposition(0.5, 0.1),
+        )
+
+
 def test_direct_ledidi_requires_prepared_objective() -> None:
     with pytest.raises(ValueError, match="prepared generation_objective"):
         LedidiWithCallback(

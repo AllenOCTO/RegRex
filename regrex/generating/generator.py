@@ -43,6 +43,18 @@ _LOSS_DIAGNOSTIC_NAMES = (
 )
 
 
+def _validate_zero_legacy_weight(raw_weight: Any) -> None:
+    """Require a finite numeric zero for Ledidi legacy input-loss weighting."""
+    try:
+        legacy_weight = float(raw_weight)
+    except (TypeError, ValueError):
+        legacy_weight = math.nan
+    if not math.isfinite(legacy_weight) or legacy_weight != 0.0:
+        msg = f"ledidi_params.l must be 0 (a finite numeric value) when loss_balance is configured, got {raw_weight!r}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+
 class _PreparedObjectiveLoss(torch.nn.Module):
     """Adapt a prepared generation objective to Ledidi's two-input loss API."""
 
@@ -114,10 +126,8 @@ class LedidiWithCallback(Ledidi):
             msg = f"loss_balance must be NormalizedLossComposition or null, got {type(loss_balance).__name__}"
             logger.error(msg)
             raise TypeError(msg)
-        if loss_balance is not None and float(kwargs.get("l", 0.0)) != 0.0:
-            msg = "ledidi_params.l must be 0 when loss_balance is configured"
-            logger.error(msg)
-            raise ValueError(msg)
+        if loss_balance is not None:
+            _validate_zero_legacy_weight(kwargs.get("l", 0.0))
 
         self.weights: torch.Tensor | None = None
         super().__init__(*args, **kwargs)
@@ -903,10 +913,8 @@ class LedidiGenerator:
             msg = "loss_balance requires generation_objective"
             logger.error(msg)
             raise ValueError(msg)
-        if loss_balance is not None and float(self.ledidi_params.get("l", 0.0)) != 0.0:
-            msg = "ledidi_params.l must be 0 when loss_balance is configured"
-            logger.error(msg)
-            raise ValueError(msg)
+        if loss_balance is not None:
+            _validate_zero_legacy_weight(self.ledidi_params.get("l", 0.0))
         self.loss_balance = loss_balance
         self.logging_config = logging_config or {}
         self.output_path = Path(output_path)
