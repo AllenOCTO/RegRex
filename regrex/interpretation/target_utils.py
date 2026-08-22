@@ -35,7 +35,10 @@ def load_target_metadata(species: str = "human", source: str = "enformer") -> pd
             by :class:`regrex.data.target_transforms.SoftClipParams`.
 
     Returns:
-        DataFrame with columns: index, genome, identifier, file, clip, scale, sum_stat, description
+        The packaged table verbatim; columns depend on ``source``. Enformer:
+        ``index, genome, identifier, file, clip, scale, sum_stat, description``. Borzoi has an
+        unnamed leading index column and no ``genome``, and adds ``clip_soft``/``strand_pair``:
+        ``identifier, file, clip, clip_soft, scale, sum_stat, strand_pair, description``.
 
     Raises:
         FileNotFoundError: If targets file doesn't exist

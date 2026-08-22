@@ -191,6 +191,14 @@ class SoftClipParams:
             msg = f"clip must be >= clip_soft; violated on tracks {bad[:5]}"
             logger.error(msg)
             raise ValueError(msg)
+        # power and sum_stat are both public; direct construction must not let them disagree
+        # (unknown labels raise here too), or the transform and validate_binning diverge.
+        expected_power = _power_from_sum_stat(self.sum_stat)
+        if not torch.equal(self.power.double(), expected_power):
+            bad = [self.track_names[i] for i in torch.nonzero(self.power.double() != expected_power).flatten().tolist()]
+            msg = f"power contradicts sum_stat (sum_sqrt -> {SUM_SQRT_POWER}, else {NO_POWER}); tracks {bad[:5]}"
+            logger.error(msg)
+            raise ValueError(msg)
 
     @property
     def num_tracks(self) -> int:

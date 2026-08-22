@@ -291,6 +291,29 @@ class TestValidation:
                 track_names=("a", "a"),
             )
 
+    def test_params_reject_power_contradicting_sum_stat(self):
+        # sum_sqrt implies power 0.75; a directly-supplied 1.0 must be rejected, not silently used.
+        with pytest.raises(ValueError, match="power contradicts sum_stat"):
+            SoftClipParams(
+                clip=torch.tensor([768.0]),
+                clip_soft=torch.tensor([384.0]),
+                scale=torch.tensor([0.3]),
+                power=torch.tensor([1.0]),
+                sum_stat=("sum_sqrt",),
+                track_names=("t",),
+            )
+
+    def test_params_reject_unknown_sum_stat(self):
+        with pytest.raises(ValueError, match="unknown sum_stat"):
+            SoftClipParams(
+                clip=torch.tensor([768.0]),
+                clip_soft=torch.tensor([384.0]),
+                scale=torch.tensor([0.3]),
+                power=torch.tensor([1.0]),
+                sum_stat=("bogus",),
+                track_names=("t",),
+            )
+
 
 class TestDtype:
     def test_inverse_upcasts_reduced_precision_input(self):
