@@ -45,6 +45,7 @@ class _PreparedObjectiveLoss(torch.nn.Module):
     ) -> None:
         super().__init__()
         self.objective = objective
+        self.reduction = "mean"
         self.objective.prepare(baseline, on_target_indices)
 
     def per_sequence_loss(self, predictions: torch.Tensor, _targets: torch.Tensor) -> torch.Tensor:
@@ -103,25 +104,21 @@ class LedidiWithCallback(Ledidi):
         self.min_improvement = min_improvement
         self.trajectory_interval = trajectory_interval
         if self.trajectory_interval is not None:
-            self._validate_trajectory_output_loss()
+            self._trajectory_output_loss_reduction()
 
-    def _validate_trajectory_output_loss(self) -> None:
-        """Require an output loss that can be decomposed across sampled sequences."""
-        if callable(getattr(self.output_loss, "per_sequence_loss", None)):
-            return
+    def _trajectory_output_loss_reduction(self) -> str:
+        """Return the explicit scalar aggregation used by the output loss."""
         reduction = getattr(self.output_loss, "reduction", None)
         if reduction in {"sum", "mean"}:
-            return
-        msg = (
-            "trajectory capture requires an output_loss with per_sequence_loss() "
-            f"or reduction='sum' or 'mean'; got {reduction!r}"
-        )
+            return reduction
+        msg = f"trajectory capture requires output_loss.reduction='sum' or 'mean'; got {reduction!r}"
         logger.error(msg)
         raise ValueError(msg)
 
     def _per_sequence_output_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         """Return candidate output contributions whose mean is Ledidi's batch loss."""
         per_sequence_fn = getattr(self.output_loss, "per_sequence_loss", None)
+        reduction = self._trajectory_output_loss_reduction()
         if callable(per_sequence_fn):
             losses = per_sequence_fn(predictions, targets)
             if losses.shape != (predictions.shape[0],):
@@ -131,10 +128,8 @@ class LedidiWithCallback(Ledidi):
                 )
                 logger.error(msg)
                 raise ValueError(msg)
-            return losses
+            return losses * predictions.shape[0] if reduction == "sum" else losses
 
-        self._validate_trajectory_output_loss()
-        reduction = getattr(self.output_loss, "reduction", None)
         losses = torch.stack(
             [
                 self.output_loss(predictions[index : index + 1], targets[index : index + 1]).reshape(())
@@ -236,8 +231,7 @@ class LedidiWithCallback(Ledidi):
 
         n_iter_wo_improvement = 0
         initial_output_loss = self.output_loss(y_hat, y_bar)
-        has_per_sequence_loss = callable(getattr(self.output_loss, "per_sequence_loss", None))
-        if not has_per_sequence_loss and getattr(self.output_loss, "reduction", None) == "sum":
+        if getattr(self.output_loss, "reduction", None) == "sum":
             initial_output_loss = initial_output_loss * self.batch_size
         output_loss = initial_output_loss.item()
 

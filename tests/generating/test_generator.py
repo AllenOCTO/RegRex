@@ -1180,8 +1180,46 @@ class TestTrajectoryCapture:
         assert designed.shape == (2, 4, 1)
         assert torch.equal(designed.argmax(dim=1), torch.ones(2, 1, dtype=torch.long))
 
+    def test_sum_per_sequence_output_loss_matches_scalar_candidate_scale(self) -> None:
+        class SumPerSequenceLoss(torch.nn.Module):
+            reduction = "sum"
+
+            def per_sequence_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+                return (predictions - targets).square().mean(dim=-1)
+
+            def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+                return self.per_sequence_loss(predictions, targets).sum()
+
+        loss = SumPerSequenceLoss()
+        designer = LedidiWithCallback(_ConstantOracle(), shape=(4, 1), output_loss=loss, batch_size=2)
+        predictions = torch.tensor([[1.0], [2.0]])
+        targets = torch.zeros_like(predictions)
+
+        output_contributions = designer._per_sequence_output_loss(predictions, targets)
+        candidate_totals = output_contributions + torch.tensor([4.0, 0.0])
+
+        torch.testing.assert_close(output_contributions, torch.tensor([2.0, 8.0]))
+        torch.testing.assert_close(candidate_totals.mean(), loss(predictions, targets) + 2.0)
+        assert candidate_totals.argmin().item() == 0
+
+    def test_ambiguous_per_sequence_output_loss_is_rejected_before_optimization(self) -> None:
+        class AmbiguousPerSequenceLoss(torch.nn.Module):
+            def per_sequence_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+                return (predictions - targets).square().mean(dim=-1)
+
+            def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+                return self.per_sequence_loss(predictions, targets).mean()
+
+        with pytest.raises(ValueError, match="output_loss.reduction='sum' or 'mean'"):
+            LedidiWithCallback(
+                _ConstantOracle(),
+                shape=(4, 1),
+                output_loss=AmbiguousPerSequenceLoss(),
+                trajectory_interval=1,
+            )
+
     def test_non_decomposable_output_loss_is_rejected_before_optimization(self) -> None:
-        with pytest.raises(ValueError, match="trajectory capture requires an output_loss"):
+        with pytest.raises(ValueError, match="trajectory capture requires output_loss"):
             LedidiWithCallback(
                 _ConstantOracle(n_tracks=2),
                 shape=(4, 1),
@@ -1198,7 +1236,7 @@ class TestTrajectoryCapture:
         )
         predictions = torch.zeros(2, 1)
 
-        with pytest.raises(ValueError, match="trajectory capture requires an output_loss"):
+        with pytest.raises(ValueError, match="trajectory capture requires output_loss"):
             designer._per_sequence_output_loss(predictions, predictions)
 
     def test_non_decomposable_input_loss_is_rejected_for_trajectories(self) -> None:
@@ -1237,6 +1275,8 @@ class TestTrajectoryCapture:
 
     def test_captures_named_component_losses(self) -> None:
         class ComponentObjective(torch.nn.Module):
+            reduction = "mean"
+
             def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
                 return self.per_sequence_loss(predictions, targets).mean()
 

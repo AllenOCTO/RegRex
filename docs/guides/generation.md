@@ -179,9 +179,11 @@ Set `generator.ledidi_params.trajectory_interval=N` to also write compressed
 all sampled sequence indices, nucleotide probabilities, Ledidi weights, edit
 counts, input/output/total losses, and named component losses when the configured
 output loss exposes `component_per_sequence_losses()`. Trajectory capture requires
-losses that can be decomposed per sampled sequence: the output loss must expose
-`per_sequence_loss()` or use `reduction: mean`/`sum`, and the input loss must use
-`reduction: mean`/`sum`. Iteration 1 is retained, then iterations divisible by
+losses that can be decomposed per sampled sequence: the output loss must either
+expose `per_sequence_loss()` and declare whether its scalar `forward` uses
+`reduction: mean` or `sum`, or use `reduction: mean`/`sum` directly; the input
+loss must likewise use `reduction: mean`/`sum`.
+Iteration 1 is retained, then iterations divisible by
 `N`; `null` keeps trajectory capture off.
 
 ### Parsing results
