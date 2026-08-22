@@ -2846,6 +2846,32 @@ class TestGenerationObjectiveIntegration:
         assert row["opt_model_2/track_0"] == pytest.approx(2.0)
 
     @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_threshold_free_multimodel_duplicate_tracks_zero_mode_round_trip(
+        self, mock_ledidi_with_callback, tmp_path
+    ) -> None:
+        mock_ledidi_with_callback.side_effect = lambda _oracle, x, _targets, **_kwargs: x.detach()
+        generator = LedidiGenerator(
+            models=[
+                MockEnformer(output_shape=(1, 3), track_value=1.0),
+                MockEnformer(output_shape=(1, 3), track_value=2.0),
+            ],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs=[
+                {"target_names": ["track_1"], "sparsity_mode": "zero", "fuzzy_match": False},
+                {"target_names": ["track_1"], "sparsity_mode": "zero", "fuzzy_match": False},
+            ],
+            generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
+            output_path=str(tmp_path),
+        )
+
+        generator.generate()
+        row = parse_design_fasta(str(tmp_path / "sequences.fasta")).iloc[0]
+
+        assert row["selected_tracks"] == ["model_1/track_1", "model_2/track_1"]
+        assert row["opt_model_1/track_1"] == pytest.approx(1.0)
+        assert row["opt_model_2/track_1"] == pytest.approx(2.0)
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
     def test_off_target_component_rejects_ignore_mode_without_off_outputs(
         self, mock_ledidi_with_callback, tmp_path
     ) -> None:
