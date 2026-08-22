@@ -34,6 +34,7 @@ import pandas as pd
 import torch
 from omegaconf import OmegaConf
 
+import regrex
 from regrex.data.target_processing import TargetStageRecord, TargetTransform
 from regrex.utils.logger import setup_logger
 
@@ -416,6 +417,8 @@ class BorzoiSquashedScale:
             application="per_track",
             fit_scope="external",
             track_names=self.params.track_names,
+            generator="regrex.data.target_transforms:BorzoiSquashedScale",
+            regrex_version=regrex.__version__,
             parameters={
                 "recipe": self.recipe,
                 "clip": self.params.clip.tolist(),
