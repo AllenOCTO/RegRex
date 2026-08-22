@@ -756,6 +756,8 @@ class LedidiGenerator:
             metadata["n_objective_tracks"] = y_bar.shape[1]
 
         if targets_derived_from_model:
+            metadata["track_spec"] = {}
+            metadata["signal_values"] = []
             logger.info(f"Selected {metadata['n_specified_tracks']} threshold-free objective tracks")
         else:
             logger.info(f"Configured targets for {metadata['n_specified_tracks']} tracks:")
@@ -964,11 +966,15 @@ class LedidiGenerator:
             raise ValueError(msg)
 
         objective = self.generation_objective
+        targets_derived_from_model = False
         if objective is not None:
+            objective = objective.to(device)
             on_target_indices = self._objective_on_target_indices(target_metadata)
             objective.prepare(y_orig, on_target_indices)
+            targets_derived_from_model = any(item.get("targets_derived_from_model", False) for item in target_metadata)
 
-        logger.info(f"Target predictions: {y_bar.squeeze().cpu().numpy()}")
+        if not targets_derived_from_model:
+            logger.info(f"Target predictions: {y_bar.squeeze().cpu().numpy()}")
 
         # Ensure return_history is enabled for logging and instantiate loss functions
         ledidi_params_with_history = self.ledidi_params.copy()
@@ -1118,7 +1124,7 @@ class LedidiGenerator:
             "designed_sequences": X_bar,
             "original_predictions": y_orig,
             "designed_predictions": y_hat,
-            "target_predictions": y_bar,
+            "target_predictions": None if targets_derived_from_model else y_bar,
             "improvements": improvements,
             "all_predictions_original": all_predictions_original,
             "all_predictions_designed": all_predictions_designed,
@@ -1141,6 +1147,7 @@ class LedidiGenerator:
         }
 
         if objective_losses is not None:
+            results["targets_derived_from_model"] = targets_derived_from_model
             results["objective_losses"] = objective_losses
             results["objective_component_losses"] = objective_component_losses
 
@@ -1266,6 +1273,7 @@ class LedidiGenerator:
         original_seq = self._one_hot_to_sequences(results["original_sequences"])[0]
         designed_seqs = self._one_hot_to_sequences(results["designed_sequences"])
         n_designed = len(designed_seqs)
+        targets_derived_from_model = bool(results.get("targets_derived_from_model", False))
 
         # Save original sequence
         original_path = self.output_path / "original_sequence.txt"
@@ -1288,7 +1296,6 @@ class LedidiGenerator:
                     if n_designed > 1
                     else results["designed_predictions"].squeeze().cpu().numpy()
                 )
-                target_pred = results["target_predictions"].squeeze().cpu().numpy()
                 improvements = (
                     results["improvements"][i].cpu().numpy()
                     if n_designed > 1
@@ -1297,7 +1304,9 @@ class LedidiGenerator:
 
                 f.write(f"# Designed Sequence (Rank {i + 1}/{n_designed})\n")
                 f.write(f"# Prediction: {des_pred}\n")
-                f.write(f"# Target: {target_pred}\n")
+                if not targets_derived_from_model:
+                    target_pred = results["target_predictions"].squeeze().cpu().numpy()
+                    f.write(f"# Target: {target_pred}\n")
                 f.write(f"# Improvement: {improvements}\n")
                 f.write(designed_seq + "\n")
 
@@ -1332,9 +1341,10 @@ class LedidiGenerator:
 
         fasta_path = self.output_path / "sequences.fasta"
         with open(fasta_path, "w") as f:
-            # Header: all target names from the oracle model
+            # Header: all track names from the oracle model
             if all_track_names_flat:
-                f.write(f">target names: {', '.join(all_track_names_flat)}\n")
+                label = "track names" if targets_derived_from_model else "target names"
+                f.write(f">{label}: {', '.join(all_track_names_flat)}\n")
 
             # Original sequence
             f.write(">original sequence\n")
@@ -1349,14 +1359,19 @@ class LedidiGenerator:
                 )
 
                 # Use track-aware header formatting if metadata available
-                if track_spec and track_names_resolved:
+                if track_names_resolved and (track_spec or targets_derived_from_model):
                     # Main header with targeted tracks
-                    header = format_fasta_header(
-                        seq_id=i + 1,
-                        track_spec=track_spec,
-                        track_names_resolved=track_names_resolved,
-                        sparsity_mode=sparsity_mode,
-                    )
+                    if targets_derived_from_model:
+                        suffix = " & sparsity otherwise" if sparsity_mode == "zero" else ""
+                        names = ", ".join(track_names_resolved)
+                        header = f"designed seq {i + 1} | selected tracks: {names}{suffix}"
+                    else:
+                        header = format_fasta_header(
+                            seq_id=i + 1,
+                            track_spec=track_spec,
+                            track_names_resolved=track_names_resolved,
+                            sparsity_mode=sparsity_mode,
+                        )
                     f.write(f">{header}\n")
 
                     # Optimized predictions: actual predictions for targeted tracks
@@ -1483,7 +1498,10 @@ class LedidiGenerator:
 
         # Get predictions — ensure at least 1-D after squeeze for single-track cases
         original_pred = np.atleast_1d(results["original_predictions"].squeeze().cpu().numpy())  # (n_tracks,)
-        target_pred = np.atleast_1d(results["target_predictions"].squeeze().cpu().numpy())  # (n_tracks,)
+        targets_derived_from_model = bool(results.get("targets_derived_from_model", False))
+        target_pred = (
+            None if targets_derived_from_model else np.atleast_1d(results["target_predictions"].squeeze().cpu().numpy())
+        )
         designed_preds = results["designed_predictions"].cpu().numpy()  # (n_seqs, n_tracks) or (n_tracks,)
 
         # Handle single vs multiple sequences
@@ -1513,18 +1531,15 @@ class LedidiGenerator:
         n_tracks = len(original_pred)
         n_seqs = designed_preds.shape[0]
 
-        # Build data matrix: rows are [Original, Target, Designed_1, Designed_2, ...]
-        data_matrix = np.vstack(
-            [
-                original_pred[np.newaxis, :],  # (1, n_tracks)
-                target_pred[np.newaxis, :],  # (1, n_tracks)
-                designed_preds[: min(5, n_seqs)],  # Top 5 designed sequences max
-            ]
-        )
-
-        # Create row labels
+        comparison_rows = [original_pred[np.newaxis, :]]
+        row_labels = ["Original"]
+        if target_pred is not None:
+            comparison_rows.append(target_pred[np.newaxis, :])
+            row_labels.append("Target")
         n_shown = min(5, n_seqs)
-        row_labels = ["Original", "Target"] + [f"Designed_{i + 1}" for i in range(n_shown)]
+        comparison_rows.append(designed_preds[:n_shown])
+        row_labels.extend(f"Designed_{i + 1}" for i in range(n_shown))
+        data_matrix = np.vstack(comparison_rows)
 
         # Create heatmap
         heatmap_title = (
@@ -1597,7 +1612,7 @@ class LedidiGenerator:
                 data_matrix_focused = data_matrix
             targeted_track_names = track_names_resolved
             signal_values = agg_meta["signal_values"]
-            center_val = float(np.mean(signal_values)) if signal_values else 0.0
+            center_val = 0.0 if targets_derived_from_model else float(np.mean(signal_values)) if signal_values else 0.0
 
             fig, ax = plt.subplots(figsize=(max(8, len(targeted_track_names) * 0.8), len(row_labels) * 0.8))
             sns.heatmap(
@@ -1653,24 +1668,23 @@ class LedidiGenerator:
             for j, track_name in enumerate(targeted_track_names):
                 idx = track_indices[j] if track_indices else j
                 orig_val = original_pred[idx]
-                target_val = target_pred[idx]
                 best_designed_val = designed_preds[0, idx]
                 improvement = best_designed_val - orig_val
-
-                comparison_data.append(
-                    [
-                        track_name,
-                        f"{orig_val:.4f}",
-                        f"{target_val:.4f}",
-                        f"{best_designed_val:.4f}",
-                        f"{improvement:+.4f}",
-                    ]
-                )
+                row = [track_name, f"{orig_val:.4f}"]
+                if target_pred is not None:
+                    row.append(f"{target_pred[idx]:.4f}")
+                row.extend([f"{best_designed_val:.4f}", f"{improvement:+.4f}"])
+                comparison_data.append(row)
 
             wandb.log(
                 {
                     "signals/track_comparison_table": wandb.Table(
-                        columns=["Track", "Original", "Target", "Designed (Best)", "Improvement"], data=comparison_data
+                        columns=(
+                            ["Track", "Original", "Designed (Best)", "Improvement"]
+                            if targets_derived_from_model
+                            else ["Track", "Original", "Target", "Designed (Best)", "Improvement"]
+                        ),
+                        data=comparison_data,
                     )
                 }
             )
@@ -1694,7 +1708,8 @@ class LedidiGenerator:
         improvements = results["improvements"]
         orig_pred = results["original_predictions"]
         des_pred = results["designed_predictions"]
-        target_pred = results["target_predictions"]
+        targets_derived_from_model = bool(results.get("targets_derived_from_model", False))
+        target_pred = None if targets_derived_from_model else results["target_predictions"]
 
         target_metadata = results.get("target_metadata", [])
         agg_meta = self._aggregate_metadata(target_metadata)
@@ -1711,10 +1726,13 @@ class LedidiGenerator:
                 else:
                     idx = j
                 o_val = orig_pred[0, idx].item()
-                t_val = target_pred[0, idx].item()
                 d_val = des_pred[0, idx].item()
                 imp_val = d_val - o_val
-                design_per_track_rows.append([name, f"{o_val:.4f}", f"{t_val:.4f}", f"{d_val:.4f}", f"{imp_val:+.4f}"])
+                row = [name, f"{o_val:.4f}"]
+                if target_pred is not None:
+                    row.append(f"{target_pred[0, idx].item():.4f}")
+                row.extend([f"{d_val:.4f}", f"{imp_val:+.4f}"])
+                design_per_track_rows.append(row)
 
         # Design aggregate summary
         mean_improvement = improvements.mean().item()
@@ -1722,9 +1740,10 @@ class LedidiGenerator:
             ["improvement (mean)", f"{mean_improvement:.4f}"],
             ["original_prediction (mean)", f"{orig_pred.mean().item():.4f}"],
             ["designed_prediction (mean)", f"{des_pred.mean().item():.4f}"],
-            ["target_prediction (mean)", f"{target_pred.mean().item():.4f}"],
             ["design_length", str(results["model_info"]["design_length"])],
         ]
+        if target_pred is not None:
+            design_summary_rows.insert(3, ["target_prediction (mean)", f"{target_pred.mean().item():.4f}"])
 
         # Add sequence composition to summary
         orig_stats = results.get("original_stats", {})
@@ -1800,7 +1819,11 @@ class LedidiGenerator:
         }
         if design_per_track_rows:
             tables_to_log["design/per_track"] = wandb.Table(
-                columns=["Track", "Original", "Target", "Designed (Best)", "Improvement"],
+                columns=(
+                    ["Track", "Original", "Designed (Best)", "Improvement"]
+                    if targets_derived_from_model
+                    else ["Track", "Original", "Target", "Designed (Best)", "Improvement"]
+                ),
                 data=design_per_track_rows,
             )
         if edit_count_rows:

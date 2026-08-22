@@ -24,7 +24,12 @@ from regrex.generating.generator import (
     compute_sequence_stats,
     ledidi_with_callback,
 )
-from regrex.generating.objectives import MeanOnStrength, QuietOff, WeightedCompositeObjective
+from regrex.generating.objectives import (
+    MeanOnStrength,
+    ObjectiveComponent,
+    QuietOff,
+    WeightedCompositeObjective,
+)
 from regrex.models.base import BaseModel
 from regrex.utils.sequence_encoding import one_hot_to_seq_torch
 
@@ -2584,6 +2589,29 @@ class TestDesignOracleFill:
         assert all(config.fill.strategy == "dinucleotide_shuffle" for config in configs)
 
 
+class _StatefulComponent(ObjectiveComponent):
+    def __init__(self) -> None:
+        super().__init__(name="stateful")
+        self.register_buffer("scale", torch.tensor(1.0))
+        self.bias = torch.nn.Parameter(torch.tensor(0.0), requires_grad=False)
+
+    def per_sequence_loss(self, predictions: torch.Tensor) -> torch.Tensor:
+        self._validate_predictions(predictions)
+        selected = predictions.index_select(1, self.on_target_indices)
+        return -(selected * self.scale + self.bias).mean(dim=-1)
+
+
+class _TrackingObjective(WeightedCompositeObjective):
+    def __init__(self, component: ObjectiveComponent) -> None:
+        super().__init__([component])
+        self.moved_to: torch.device | None = None
+
+    def to(self, device: torch.device) -> "_TrackingObjective":
+        result = super().to(device)
+        self.moved_to = device
+        return result
+
+
 class TestGenerationObjectiveIntegration:
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_objective_drives_optimization_ranking_and_diagnostics(self, mock_ledidi_with_callback, tmp_path) -> None:
@@ -2617,14 +2645,85 @@ class TestGenerationObjectiveIntegration:
             results["designed_predictions"][:, 0],
             torch.tensor([1.9, 1.5, 1.1], device=results["designed_predictions"].device),
         )
+        assert results["targets_derived_from_model"] is True
+        assert results["target_predictions"] is None
+        assert results["target_metadata"][0]["track_spec"] == {}
+        assert results["target_metadata"][0]["signal_values"] == []
+        assert results["target_metadata"][0]["track_names_resolved"] == ["track_0"]
         assert results["objective_losses"] is not None
         assert set(results["objective_component_losses"]) == {"mean_on_strength"}
         assert generator._objective_on_target_indices(results["target_metadata"]) == [0]
         adapted_loss = mock_ledidi_with_callback.call_args.kwargs["output_loss"]
         torch.testing.assert_close(
-            adapted_loss(results["designed_predictions"], results["target_predictions"]),
+            adapted_loss(results["designed_predictions"], mock_ledidi_with_callback.call_args.args[2]),
             objective(results["designed_predictions"]),
         )
+
+        designed_text = (tmp_path / "designed_sequence_rank1.txt").read_text()
+        fasta = (tmp_path / "sequences.fasta").read_text()
+        assert "# Target:" not in designed_text
+        assert "selected tracks: track_0" in fasta
+        assert "track_0: 0.0" not in fasta
+        assert "optimized_predictions: track_0: 1.90" in fasta
+
+        reporting_results = dict(results, save_paths=None)
+        with (
+            patch.object(generator, "_log_sequence_analysis"),
+            patch("regrex.generating.generator.wandb.run") as mock_run,
+            patch("regrex.generating.generator.wandb.log"),
+            patch("regrex.generating.generator.wandb.Table") as mock_table,
+        ):
+            mock_run.__bool__ = lambda _self: True
+            mock_run.summary = {}
+            generator.log_results(reporting_results)
+
+        per_track_call = next(call for call in mock_table.call_args_list if call.kwargs["columns"][0] == "Track")
+        assert "Target" not in per_track_call.kwargs["columns"]
+        assert per_track_call.kwargs["data"][0][0] == "track_0"
+        assert per_track_call.kwargs["data"][0][2] == "1.9000"
+        summary_call = next(call for call in mock_table.call_args_list if call.kwargs["columns"] == ["Metric", "Value"])
+        assert all(row[0] != "target_prediction (mean)" for row in summary_call.kwargs["data"])
+
+        with (
+            patch("regrex.generating.generator.wandb.run") as mock_run,
+            patch("regrex.generating.generator.wandb.log"),
+            patch("regrex.generating.generator.wandb.Image"),
+            patch("matplotlib.pyplot.subplots", return_value=(Mock(), Mock())),
+            patch("matplotlib.pyplot.close"),
+            patch("matplotlib.pyplot.xticks"),
+            patch("matplotlib.pyplot.yticks"),
+            patch("matplotlib.pyplot.tight_layout"),
+            patch("seaborn.heatmap") as mock_heatmap,
+        ):
+            mock_run.__bool__ = lambda _self: True
+            generator._log_sequence_analysis(results)
+
+        assert all("Target" not in call.kwargs["yticklabels"] for call in mock_heatmap.call_args_list)
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_objective_registered_state_moves_to_generation_device(self, mock_ledidi_with_callback, tmp_path) -> None:
+        component = _StatefulComponent()
+        objective = _TrackingObjective(component)
+        mock_ledidi_with_callback.side_effect = lambda _oracle, x, _targets, **_kwargs: x.detach()
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 1))],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs={
+                "target_names": ["track_0"],
+                "sparsity_mode": "ignore",
+                "fuzzy_match": False,
+            },
+            generation_objective=objective,
+            output_path=str(tmp_path),
+        )
+
+        results = generator.generate()
+
+        generation_device = results["original_predictions"].device
+        assert objective.moved_to is not None
+        assert objective.moved_to.type == generation_device.type
+        assert component.scale.device == generation_device
+        assert component.bias.device == generation_device
 
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_canonical_ledidi_losses_and_weight_are_untouched(self, mock_ledidi_with_callback, tmp_path) -> None:
