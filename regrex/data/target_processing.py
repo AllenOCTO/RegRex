@@ -106,6 +106,10 @@ class TargetStageRecord:
         application: How the stage reads its input; gates lazy vs materialized execution.
         fit_scope: Rows used to fit state, such as "all" or "external".
         track_names: Ordered identifiers aligned to the target C axis.
+        generator: Fully-qualified callable that produced or initialized this stage's state
+            (e.g. the fitter for data-fitted state, or the loader for declared params).
+        regrex_version: RegRex version at creation. Provenance only, so it is excluded from
+            the fingerprint: a version bump must not change a stage's identity.
         parameters: JSON-compatible configured and fitted state.
         schema_version: Storage schema for this record.
     """
@@ -118,11 +122,21 @@ class TargetStageRecord:
     application: ApplicationKind
     fit_scope: str
     track_names: tuple[str, ...]
+    generator: str
+    regrex_version: str
     parameters: Mapping[str, object] = field(default_factory=dict)
     schema_version: int = TARGET_PROCESSING_SCHEMA_VERSION
 
     def __post_init__(self) -> None:
-        for field_name in ("name", "implementation_version", "input_space", "output_space", "fit_scope"):
+        for field_name in (
+            "name",
+            "implementation_version",
+            "input_space",
+            "output_space",
+            "fit_scope",
+            "generator",
+            "regrex_version",
+        ):
             if not getattr(self, field_name):
                 msg = f"TargetStageRecord.{field_name} must not be empty"
                 logger.error(msg)
@@ -170,8 +184,14 @@ class TargetStageRecord:
             "application": self.application,
             "fit_scope": self.fit_scope,
             "track_names": list(self.track_names),
+            "generator": self.generator,
+            "regrex_version": self.regrex_version,
             "parameters": _thaw_json(self.parameters),
         }
+
+    def identity(self) -> dict[str, object]:
+        """Fingerprint-relevant fields: what the stage does, excluding provenance."""
+        return {key: value for key, value in self.to_dict().items() if key not in ("generator", "regrex_version")}
 
     @classmethod
     def from_dict(cls, value: Mapping[str, object]) -> TargetStageRecord:
@@ -186,6 +206,8 @@ class TargetStageRecord:
             "application",
             "fit_scope",
             "track_names",
+            "generator",
+            "regrex_version",
             "parameters",
         }
         missing = sorted(required - set(value))
@@ -215,6 +237,8 @@ class TargetStageRecord:
             application=cast("ApplicationKind", value["application"]),
             fit_scope=str(value["fit_scope"]),
             track_names=tuple(str(name) for name in track_names),
+            generator=str(value["generator"]),
+            regrex_version=str(value["regrex_version"]),
             parameters=cast("Mapping[str, object]", parameters),
         )
 
@@ -353,8 +377,16 @@ class TargetPipeline:
 
     @property
     def fingerprint(self) -> str:
-        """Stable SHA-256 fingerprint of ordered stage provenance."""
-        return hashlib.sha256(_canonical_json(self.to_dict()).encode()).hexdigest()
+        """Stable SHA-256 fingerprint of ordered stage identity.
+
+        Built from each stage's ``identity()`` (not ``to_dict()``) so provenance such as
+        ``generator`` and ``regrex_version`` does not change what the pipeline is.
+        """
+        identity = {
+            "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
+            "stages": [record.identity() for record in self._records],
+        }
+        return hashlib.sha256(_canonical_json(identity).encode()).hexdigest()
 
     def _validate_values(self, x: torch.Tensor) -> None:
         if x.dim() != 3:

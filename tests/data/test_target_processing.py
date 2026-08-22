@@ -61,6 +61,8 @@ def make_record(
     tracks: tuple[str, ...] = ("a", "b"),
     inverse_kind: str = "exact",
     application: str = "pointwise",
+    generator: str = "tests.data.test_target_processing:make_record",
+    regrex_version: str = "0.0.0-test",
     parameters: dict[str, object] | None = None,
 ) -> TargetStageRecord:
     return TargetStageRecord(
@@ -72,6 +74,8 @@ def make_record(
         application=application,  # type: ignore[arg-type]
         fit_scope="all",
         track_names=tracks,
+        generator=generator,
+        regrex_version=regrex_version,
         parameters={} if parameters is None else parameters,
     )
 
@@ -122,6 +126,17 @@ def test_pipeline_fingerprint_is_stable_and_order_sensitive() -> None:
 
     assert TargetPipeline([first]).fingerprint == TargetPipeline([equivalent]).fingerprint
     assert TargetPipeline([first, second]).fingerprint != TargetPipeline([second, first]).fingerprint
+
+
+def test_provenance_is_recorded_but_excluded_from_fingerprint() -> None:
+    base = AffineTransform(make_record())
+    other_provenance = AffineTransform(make_record(generator="other.module:Fitter", regrex_version="9.9.9"))
+
+    # generator/regrex_version round-trip in to_dict but do not change identity.
+    restored = TargetStageRecord.from_dict(base.record.to_dict())
+    assert (restored.generator, restored.regrex_version) == (base.record.generator, base.record.regrex_version)
+    assert TargetPipeline([base]).fingerprint == TargetPipeline([other_provenance]).fingerprint
+    assert "generator" not in base.record.identity()
 
 
 def test_pipeline_rejects_incompatible_spaces() -> None:
