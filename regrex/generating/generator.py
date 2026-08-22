@@ -565,11 +565,11 @@ def ledidi_with_callback(
 
     Args:
         model: Oracle model.
-        X: One-hot input sequence ``(1, 4, L)``.
+        X: One-hot stage initialization ``B`` of shape ``(1, 4, L)``.
         y_bar: Target prediction(s).
         callback: Optional per-iteration logging callable.
-        edit_reference: Optional original sequence used for cumulative edit
-            penalties; defaults to the optimization initialization ``X``.
+        edit_reference: Optional persistent original sequence ``A`` used for
+            cumulative edit penalties; defaults to ``X`` for single-stage use.
         **kwargs: Passed to ``LedidiWithCallback``.
 
     Returns:
