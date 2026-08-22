@@ -562,10 +562,10 @@ class LedidiGenerator:
         sequence_provider,
         target_configs: list[dict],
         ledidi_params: dict | None = None,
-        generation_objective: WeightedCompositeObjective | None = None,
         logging_config: dict | None = None,
         output_path: str = "generated_sequences",
         log_all_predictions: bool = False,
+        generation_objective: WeightedCompositeObjective | None = None,
     ):
         # Convert Hydra ListConfig/DictConfig to plain Python types
         if isinstance(models, ListConfig):

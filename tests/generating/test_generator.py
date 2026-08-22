@@ -113,6 +113,22 @@ class TestLedidiGenerator:
         assert generator.ledidi_params == ledidi_params
         assert generator.logging_config == logging_config
 
+    def test_positional_logging_config_is_preserved(self, tmp_path):
+        """The composite objective addition keeps existing positional callers valid."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=16)
+        target_config = {"tracks": [0], "signals": [5.0]}
+        logging_config = {"log_interval": 10}
+
+        generator = LedidiGenerator(
+            [model], provider, target_config, {"max_iter": 1}, logging_config, str(tmp_path), True
+        )
+
+        assert generator.logging_config == logging_config
+        assert generator.output_path == tmp_path
+        assert generator.log_all_predictions is True
+        assert generator.generation_objective is None
+
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_generate_basic(self, mock_ledidi_with_callback):
         """Test basic generation workflow."""
