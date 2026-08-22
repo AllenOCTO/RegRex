@@ -1180,6 +1180,15 @@ class TestTrajectoryCapture:
         assert designed.shape == (2, 4, 1)
         assert torch.equal(designed.argmax(dim=1), torch.ones(2, 1, dtype=torch.long))
 
+    def test_non_decomposable_output_loss_is_rejected_before_optimization(self) -> None:
+        with pytest.raises(ValueError, match="trajectory capture requires an output_loss"):
+            LedidiWithCallback(
+                _ConstantOracle(n_tracks=2),
+                shape=(4, 1),
+                output_loss=torch.nn.MSELoss(reduction="none"),
+                trajectory_interval=1,
+            )
+
     def test_non_decomposable_output_loss_is_rejected_for_trajectories(self) -> None:
         designer = LedidiWithCallback(
             _ConstantOracle(),
@@ -2100,8 +2109,24 @@ class TestOptimizationTrajectoryPersistence:
 
         results = generator.generate()
 
-        assert results["save_paths"]["trajectory"] == [str(tmp_path / "optimization_trajectory.npz")]
+        trajectory_path = str(tmp_path / "optimization_trajectory.npz")
+        assert results["save_paths"]["trajectory"] == [trajectory_path]
         assert (tmp_path / "optimization_trajectory.npz").exists()
+
+        with (
+            patch.object(generator, "_log_sequence_analysis"),
+            patch("regrex.generating.generator.wandb.run") as mock_run,
+            patch("regrex.generating.generator.wandb.log"),
+            patch("regrex.generating.generator.wandb.Table"),
+            patch("regrex.generating.generator.wandb.Artifact") as mock_artifact,
+            patch("regrex.generating.generator.wandb.log_artifact") as mock_log_artifact,
+        ):
+            mock_run.__bool__ = lambda _self: True
+            mock_run.summary = {}
+            generator.log_results(results)
+
+        mock_artifact.return_value.add_file.assert_any_call(trajectory_path)
+        mock_log_artifact.assert_called_once_with(mock_artifact.return_value)
 
     def test_flattens_repeated_and_multi_target_histories(self, tmp_path) -> None:
         generator = _make_generator()
