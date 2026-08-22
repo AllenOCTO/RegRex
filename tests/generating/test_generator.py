@@ -1152,6 +1152,34 @@ class TestTrajectoryCapture:
         torch.testing.assert_close(candidate_totals.mean(), designer.output_loss(predictions, targets) + 2.0)
         assert candidate_totals.argmin().item() == 0
 
+    def test_sum_output_loss_can_replace_baseline_with_batched_candidate(self) -> None:
+        class FixedEditOracle(nn.Module):
+            def forward(self, sequence: torch.Tensor) -> torch.Tensor:
+                return sequence[:, 1, :1] * (1 - 0.75**0.5)
+
+        initial_weights = torch.zeros(1, 4, 1)
+        initial_weights[:, 1, :] = 100.0
+        designer = LedidiWithCallback(
+            FixedEditOracle(),
+            shape=(4, 1),
+            output_loss=torch.nn.MSELoss(reduction="sum"),
+            initial_weights=initial_weights,
+            l=0.0,
+            batch_size=2,
+            max_iter=1,
+            early_stopping_iter=2,
+            return_history=True,
+            verbose=False,
+        )
+        sequence = torch.zeros(1, 4, 1)
+        sequence[:, 0, :] = 1.0
+
+        designed, history = designer.fit_transform(sequence, torch.ones(1, 1))
+
+        torch.testing.assert_close(torch.tensor(history["output_loss"]), torch.tensor([1.5]))
+        assert designed.shape == (2, 4, 1)
+        assert torch.equal(designed.argmax(dim=1), torch.ones(2, 1, dtype=torch.long))
+
     def test_non_decomposable_output_loss_is_rejected_for_trajectories(self) -> None:
         designer = LedidiWithCallback(
             _ConstantOracle(),

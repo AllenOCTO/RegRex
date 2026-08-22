@@ -225,7 +225,11 @@ class LedidiWithCallback(Ledidi):
             y_hat = y_hat[:, self.target]
 
         n_iter_wo_improvement = 0
-        output_loss = self.output_loss(y_hat, y_bar).item()
+        initial_output_loss = self.output_loss(y_hat, y_bar)
+        has_per_sequence_loss = callable(getattr(self.output_loss, "per_sequence_loss", None))
+        if not has_per_sequence_loss and getattr(self.output_loss, "reduction", None) == "sum":
+            initial_output_loss = initial_output_loss * self.batch_size
+        output_loss = initial_output_loss.item()
 
         best_input_loss = 0.0
         best_output_loss = output_loss
