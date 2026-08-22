@@ -25,13 +25,14 @@ tracks, ``(sum_stat, clip_soft, scale, clip)`` takes 14 distinct combinations, a
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence, Sized
+from collections.abc import Callable, Mapping, Sequence, Sized
 from dataclasses import dataclass
 from typing import Literal, NamedTuple, cast
 
 import numpy as np
 import pandas as pd
 import torch
+from omegaconf import OmegaConf
 
 from regrex.data.target_processing import TargetStageRecord, TargetTransform
 from regrex.utils.logger import setup_logger
@@ -40,9 +41,11 @@ __all__ = [
     "PUBLISHED_RECIPE",
     "SMOOTHED_RECIPE",
     "SQUASH_RECIPES",
+    "TRANSFORM_REGISTRY",
     "BorzoiSquashedScale",
     "SoftClipParams",
     "TargetTransform",
+    "build_target_transform",
 ]
 
 logger = setup_logger(__name__)
@@ -122,6 +125,8 @@ class SoftClipParams:
         clip_soft: Soft-clip threshold per track, ``(C,)``.
         scale: Multiplicative scale per track, ``(C,)``, applied last in the forward.
         power: Pre-clip power per track, ``(C,)``; 0.75 for ``sum_sqrt``, else 1.0.
+        sum_stat: Summary-statistic label per track, retained so the parameters round-trip
+            through zarr attrs and can be checked against how coverage was pooled.
         track_names: Track identifiers in axis order, used by :meth:`select`.
     """
 
@@ -129,6 +134,7 @@ class SoftClipParams:
     clip_soft: torch.Tensor
     scale: torch.Tensor
     power: torch.Tensor
+    sum_stat: tuple[str, ...]
     track_names: tuple[str, ...]
 
     def __post_init__(self) -> None:
@@ -142,6 +148,10 @@ class SoftClipParams:
         bad = {name: tuple(shape) for name, shape in lengths.items() if tuple(shape) != expected}
         if bad:
             msg = f"SoftClipParams fields must all be {expected} to match track_names, got {bad}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if len(self.sum_stat) != len(self.track_names):
+            msg = f"sum_stat has {len(self.sum_stat)} entries, track_names has {len(self.track_names)}"
             logger.error(msg)
             raise ValueError(msg)
         if len(set(self.track_names)) != len(self.track_names):
@@ -206,6 +216,7 @@ class SoftClipParams:
             clip_soft=torch.tensor(targets["clip_soft"].to_numpy(), dtype=torch.float64),
             scale=torch.tensor(targets["scale"].to_numpy(), dtype=torch.float64),
             power=_power_from_sum_stat(targets[SUM_STAT_COLUMN].tolist()),
+            sum_stat=tuple(targets[SUM_STAT_COLUMN].astype(str)),
             track_names=tuple(targets[name_column].astype(str)),
         )
 
@@ -302,6 +313,7 @@ class SoftClipParams:
             clip_soft=self.clip_soft[index],
             scale=self.scale[index],
             power=self.power[index],
+            sum_stat=tuple(self.sum_stat[i] for i in index.tolist()),
             track_names=tuple(self.track_names[i] for i in index.tolist()),
         )
 
@@ -311,7 +323,21 @@ class SoftClipParams:
             field: getattr(self, field).to(device=device, dtype=dtype)
             for field in ("clip", "clip_soft", "scale", "power")
         }
-        return SoftClipParams(track_names=self.track_names, **moved)
+        return SoftClipParams(sum_stat=self.sum_stat, track_names=self.track_names, **moved)
+
+    def to_zarr_attrs(self) -> dict[str, list]:
+        """Serialize to the ``track_*`` zarr attrs that :meth:`from_zarr_attrs` reads.
+
+        Uses the same keys :mod:`regrex.data.tfr_to_zarr` writes, so a store built from
+        bigWigs and one converted from published TFRecords describe their target space
+        identically. ``celltype_names`` is written separately by the caller.
+        """
+        return {
+            f"{ZARR_ATTR_PREFIX}clip": self.clip.tolist(),
+            f"{ZARR_ATTR_PREFIX}clip_soft": self.clip_soft.tolist(),
+            f"{ZARR_ATTR_PREFIX}scale": self.scale.tolist(),
+            f"{ZARR_ATTR_PREFIX}{SUM_STAT_COLUMN}": list(self.sum_stat),
+        }
 
 
 class _BroadcastParams(NamedTuple):
@@ -396,6 +422,9 @@ class BorzoiSquashedScale:
                 "clip_soft": self.params.clip_soft.tolist(),
                 "scale": self.params.scale.tolist(),
                 "power": self.params.power.tolist(),
+                # power alone is ambiguous between sum and mean; validate_binning and any
+                # reconstruction of these params need the raw label.
+                "sum_stat": list(self.params.sum_stat),
             },
         )
 
@@ -468,3 +497,116 @@ class BorzoiSquashedScale:
         v = x / p.scale
         v = torch.where(v > p.clip_soft, (v - p.clip_soft) ** 2 + p.clip_soft, v)
         return v ** (1.0 / p.power)
+
+    def zarr_attrs(self) -> dict[str, list]:
+        """Per-track parameters to store alongside the squashed targets."""
+        return self.params.to_zarr_attrs()
+
+    def validate_binning(self, agg_name: str) -> None:
+        """Raise if the coverage aggregation contradicts the tracks' ``sum_stat``.
+
+        ``sum_stat`` records how Borzoi pooled its coverage, so squashing mean-pooled bins
+        with ``sum_sqrt`` parameters yields a target space that only looks like Borzoi's.
+
+        Args:
+            agg_name: Aggregation used to bin the coverage (``"mean"`` or ``"sum"``).
+
+        Raises:
+            ValueError: If any track's ``sum_stat`` implies a different aggregation.
+        """
+        mismatched = sorted({stat for stat in self.params.sum_stat if SUM_STAT_AGGREGATION.get(stat) != agg_name})
+        if mismatched:
+            implied = {stat: SUM_STAT_AGGREGATION.get(stat, "?") for stat in mismatched}
+            msg = (
+                f"aggregation_method={agg_name!r} contradicts sum_stat {mismatched} (implies {implied}). "
+                "Borzoi's sum_stat describes how the coverage was pooled, so binning and transform must agree."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+
+#: Aggregation each ``sum_stat`` implies for the binning that produced the coverage: a config
+#: asking for ``sum_sqrt`` over mean-pooled bins would silently squash the wrong signal.
+SUM_STAT_AGGREGATION = {"mean": "mean", "sum": "sum", SUM_SQRT: "sum"}
+
+#: Transform names accepted in :func:`build_target_transform` specs.
+TRANSFORM_REGISTRY: Mapping[str, Callable[..., TargetTransform]] = {"borzoi_squashed_scale": BorzoiSquashedScale}
+
+
+def build_target_transform(
+    spec: Mapping[str, object] | TargetTransform | None,
+    track_names: Sequence[str],
+) -> TargetTransform | None:
+    """Build a target transform from a YAML-friendly spec.
+
+    Parameters are supplied one of two explicit ways:
+
+    * ``params``: one parameter set applied to every track (homogeneous bigWigs, e.g. all ATAC).
+    * ``targets_txt``: a baskerville ``targets.txt`` read per track and reindexed to
+      ``track_names`` (heterogeneous sets).
+
+    Example::
+
+        target_transform:
+          name: borzoi_squashed_scale
+          params: {sum_stat: mean, clip_soft: 32, scale: 2.0, clip: 128}
+
+    Args:
+        spec: Mapping with ``name`` plus exactly one of ``params`` / ``targets_txt``; an
+            already-built transform (passed through after a track check); or ``None``.
+        track_names: Track identifiers in target-axis order, used to order/subset the params.
+
+    Returns:
+        The transform, or ``None`` when ``spec`` is ``None``.
+
+    Raises:
+        ValueError: On an unknown name, on neither/both of ``params`` and ``targets_txt``, or
+            when a prebuilt transform describes different tracks than requested.
+        KeyError: If ``targets_txt`` does not cover every entry of ``track_names``.
+    """
+    if spec is None:
+        return None
+    if isinstance(spec, TargetTransform):
+        # The transform's own track-count check cannot tell a reordering from a match, so an
+        # unchecked pass-through would apply one assay's parameters to another's bigWig.
+        prebuilt_tracks = spec.record.track_names
+        if tuple(prebuilt_tracks) != tuple(track_names):
+            msg = (
+                "prebuilt transform is parameterized for different tracks than requested: "
+                f"{list(prebuilt_tracks)[:5]} vs {list(track_names)[:5]}. Build it with parameters "
+                "selected in the requested order (SoftClipParams.select)."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        return spec
+
+    config = dict(OmegaConf.to_container(spec, resolve=True) if OmegaConf.is_config(spec) else spec)  # type: ignore[arg-type]
+    name = str(config.pop("name", ""))
+    if name not in TRANSFORM_REGISTRY:
+        msg = f"unknown target transform {name!r}; expected one of {sorted(TRANSFORM_REGISTRY)}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    params_spec = config.pop("params", None)
+    targets_txt = config.pop("targets_txt", None)
+    if (params_spec is None) == (targets_txt is None):
+        msg = (
+            "target transform needs exactly one of 'params' (one set for every track) or "
+            f"'targets_txt' (per-track table); got params={params_spec!r}, targets_txt={targets_txt!r}"
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+    if params_spec is not None:
+        shared = dict(params_spec)
+        missing = {"sum_stat", "clip_soft", "scale", "clip"} - set(shared)
+        if missing:
+            msg = f"target transform params are missing {sorted(missing)}"
+            logger.error(msg)
+            raise ValueError(msg)
+        table = pd.DataFrame([{**shared, "identifier": track} for track in track_names])
+    else:
+        table = pd.read_csv(str(targets_txt), sep="\t")
+
+    params = SoftClipParams.from_targets_df(table).select(list(track_names))
+    return TRANSFORM_REGISTRY[name](params, **config)

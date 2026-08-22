@@ -13,6 +13,7 @@ from regrex.data.target_transforms import (
     BorzoiSquashedScale,
     SoftClipParams,
     TargetTransform,
+    build_target_transform,
 )
 from regrex.interpretation.target_utils import load_target_metadata
 
@@ -275,6 +276,7 @@ class TestValidation:
                 clip_soft=torch.ones(3),
                 scale=torch.ones(2),
                 power=torch.ones(2),
+                sum_stat=("sum", "sum"),
                 track_names=("a", "b"),
             )
 
@@ -285,6 +287,7 @@ class TestValidation:
                 clip_soft=torch.ones(2),
                 scale=torch.ones(2),
                 power=torch.ones(2),
+                sum_stat=("sum", "sum"),
                 track_names=("a", "a"),
             )
 
@@ -418,4 +421,89 @@ class TestContract:
         assert record.application == "per_track"
         assert record.inverse_kind == "lossy"
         assert record.track_names == make_params().track_names
+        assert list(record.parameters["sum_stat"]) == list(make_params().sum_stat)
         assert TargetStageRecord.from_dict(record.to_dict()) == record
+
+
+class TestZarrAttrsRoundTrip:
+    def test_to_zarr_attrs_reconstructs_the_same_params(self):
+        params = make_params()
+        attrs = {**params.to_zarr_attrs(), "celltype_names": list(params.track_names)}
+
+        restored = SoftClipParams.from_zarr_attrs(attrs)
+
+        torch.testing.assert_close(restored.clip, params.clip)
+        torch.testing.assert_close(restored.clip_soft, params.clip_soft)
+        torch.testing.assert_close(restored.scale, params.scale)
+        torch.testing.assert_close(restored.power, params.power)
+        assert restored.sum_stat == params.sum_stat
+        assert restored.track_names == params.track_names
+
+
+class TestValidateBinning:
+    def test_matching_aggregation_passes(self):
+        # sum_sqrt implies summed bins; sum agrees.
+        BorzoiSquashedScale(make_params([("sum_sqrt", 384.0, 0.3, 768.0)])).validate_binning("sum")
+        BorzoiSquashedScale(make_params([("mean", 32.0, 2.0, 128.0)])).validate_binning("mean")
+
+    def test_contradicting_aggregation_names_the_stat(self):
+        transform = BorzoiSquashedScale(make_params([("sum_sqrt", 384.0, 0.3, 768.0)]))
+        with pytest.raises(ValueError, match="sum_sqrt"):
+            transform.validate_binning("mean")
+
+
+class TestBuildTargetTransform:
+    def test_none_spec_returns_none(self):
+        assert build_target_transform(None, ["track0"]) is None
+
+    def test_params_spec_applies_to_every_track(self):
+        spec = {
+            "name": "borzoi_squashed_scale",
+            "params": {"sum_stat": "mean", "clip_soft": 32, "scale": 2.0, "clip": 128},
+        }
+        transform = build_target_transform(spec, ["a", "b", "c"])
+
+        assert isinstance(transform, BorzoiSquashedScale)
+        assert transform.params.track_names == ("a", "b", "c")
+        assert transform.params.sum_stat == ("mean", "mean", "mean")
+        torch.testing.assert_close(transform.params.scale, torch.full((3,), 2.0, dtype=torch.float64))
+
+    def test_targets_txt_is_reindexed_to_requested_order(self, tmp_path):
+        table = pd.DataFrame(
+            {
+                "identifier": ["x", "y", "z"],
+                "sum_stat": ["sum", "mean", "sum_sqrt"],
+                "clip_soft": [64.0, 32.0, 384.0],
+                "scale": [1.0, 2.0, 0.3],
+                "clip": [256.0, 128.0, 768.0],
+            }
+        )
+        path = tmp_path / "targets.txt"
+        table.to_csv(path, sep="\t", index=False)
+
+        transform = build_target_transform({"name": "borzoi_squashed_scale", "targets_txt": str(path)}, ["z", "x"])
+
+        assert transform.params.track_names == ("z", "x")
+        assert transform.params.sum_stat == ("sum_sqrt", "sum")
+
+    def test_neither_params_nor_targets_txt_raises(self):
+        with pytest.raises(ValueError, match="exactly one"):
+            build_target_transform({"name": "borzoi_squashed_scale"}, ["a"])
+
+    def test_both_params_and_targets_txt_raises(self):
+        spec = {"name": "borzoi_squashed_scale", "params": {}, "targets_txt": "x.txt"}
+        with pytest.raises(ValueError, match="exactly one"):
+            build_target_transform(spec, ["a"])
+
+    def test_unknown_name_raises(self):
+        with pytest.raises(ValueError, match="unknown target transform"):
+            build_target_transform({"name": "nope", "params": {}}, ["a"])
+
+    def test_prebuilt_transform_matching_tracks_passes_through(self):
+        transform = BorzoiSquashedScale(make_params())
+        assert build_target_transform(transform, list(transform.params.track_names)) is transform
+
+    def test_prebuilt_transform_wrong_tracks_raises(self):
+        transform = BorzoiSquashedScale(make_params())
+        with pytest.raises(ValueError, match="different tracks"):
+            build_target_transform(transform, ["not", "these"])
