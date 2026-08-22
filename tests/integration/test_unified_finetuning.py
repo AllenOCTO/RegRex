@@ -636,6 +636,9 @@ class TestDilatedCNNAdapter:
                 x = self.gap(x).squeeze(-1)
                 return self.output_linear(x).unsqueeze(1)
 
+            def regularization_loss(self) -> torch.Tensor:
+                return self.first_conv.weight.sum() * 0 + 0.125
+
             @property
             def target_names(self):
                 return [f"track_{i}" for i in range(self._num_tracks)]
@@ -682,6 +685,15 @@ class TestDilatedCNNAdapter:
         x = torch.randint(0, NUM_BASES, (2, 1000))
         out = adapter(x)
         assert out.shape == (2, 1, 25)
+
+    def test_dilated_cnn_adapter_forwards_regularization_loss(self):
+        """DilatedCNNAdapter should preserve the base model regularization hook."""
+        from regrex.models.head_adapters import DilatedCNNAdapter
+
+        model = self._make_dilated_cnn_mock()
+        adapter = DilatedCNNAdapter(model, num_tracks=25)
+
+        torch.testing.assert_close(adapter.regularization_loss(), model.regularization_loss())
 
     def test_dilated_cnn_adapter_freezing_structure(self):
         """DilatedCNNAdapter.freezing_structure should prefix base model paths."""

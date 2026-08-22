@@ -740,6 +740,10 @@ class DilatedCNNAdapter(BaseAdapter):
         """Forward pass with one-hot input delegates to inner GenericHeadAdapter."""
         return self._inner.forward_onehot(x, species=species)
 
+    def regularization_loss(self) -> torch.Tensor:
+        """Return the base DilatedCNN kernel regularization loss."""
+        return self.base_model.regularization_loss()
+
     @property
     def freezing_structure(self) -> dict[str, list[str]]:
         """
