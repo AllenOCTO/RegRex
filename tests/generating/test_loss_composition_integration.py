@@ -99,7 +99,7 @@ def test_direct_ledidi_requires_prepared_objective() -> None:
         )
 
 
-def test_trajectory_and_batch_use_same_normalized_total() -> None:
+def test_normalized_edit_fraction_uses_full_design_length_with_frozen_positions() -> None:
     diagnostics: list[dict[str, float]] = []
 
     def callback(*_args: object, loss_diagnostics: dict[str, float]) -> None:
@@ -109,6 +109,7 @@ def test_trajectory_and_batch_use_same_normalized_total() -> None:
         _ChannelOneOracle(),
         shape=(4, 4),
         output_loss=_prepared_strength_loss(),
+        input_mask=[0, 1],
         l=0,
         loss_balance=NormalizedLossComposition(0.9, 0.25),
         trajectory_interval=1,
@@ -122,10 +123,12 @@ def test_trajectory_and_batch_use_same_normalized_total() -> None:
     original = torch.zeros(1, 4, 4)
     original[:, 0, :] = 1.0
     one_edit = original.clone()
-    one_edit[:, 0, 0] = 0.0
-    one_edit[:, 1, 0] = 1.0
+    one_edit[:, 0, 2] = 0.0
+    one_edit[:, 1, 2] = 1.0
     samples = torch.cat([one_edit, original], dim=0)
-    designer.forward = lambda _sequence: samples + 0.0 * designer.weights.sum()  # type: ignore[method-assign,union-attr]
+    designer.forward = (  # type: ignore[method-assign]
+        lambda _sequence: samples + 0.0 * designer.weights[:, :, 2:].sum()
+    )
 
     _, history = designer.fit_transform(original, torch.zeros(1, 1))
 

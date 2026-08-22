@@ -189,8 +189,10 @@ generator.loss_balance.edit_budget_fraction=0.1
 The total loss is `output_weight * output_loss + (1 - output_weight) *
 (edit_fraction / edit_budget_fraction)`. For example, 5% edits use 0.5 of a
 10% edit budget. The budget is a normalization scale, not a hard constraint;
-a separate edit cap is required to guarantee a maximum. Scales are fixed for
-the stage, and trajectory capture remains off unless explicitly enabled.
+a separate edit cap is required to guarantee a maximum. Fractions use the full
+design length; positions frozen by `input_mask` remain in the denominator.
+Scales are fixed for the stage, and trajectory capture remains off unless explicitly
+enabled.
 Normalized mode uses a differentiable summed-L1 edit-count proxy; the
 configured `input_loss` remains reserved for canonical mode. Omitting
 `loss_balance` preserves Ledidi's configured `input_loss`, `output_loss`, and
