@@ -8,6 +8,7 @@ import zarr
 
 from regrex.data.dataset import (
     REGREX_DATASET_SCHEMA_VERSION,
+    SCHEMA_VERSION_KEY,
     UNSPECIFIED_SCHEMA_VERSION,
     open_dataset,
     resolve_store_path,
@@ -66,6 +67,25 @@ def tiny_dataset(tmp_path):
 def test_schema_version_written_and_read_back(tiny_dataset):
     ds = open_dataset(tiny_dataset["dataset_dir"])
     assert ds.schema_version == REGREX_DATASET_SCHEMA_VERSION == 1
+
+
+def test_stamp_schema_version_idempotent_on_fresh_and_current(tmp_path):
+    """Stamping an unstamped store, then re-stamping at the current version, both succeed."""
+    root = zarr.open_group(str(tmp_path / "d.zarr"), mode="w")
+    stamp_schema_version(root)
+    assert root.attrs[SCHEMA_VERSION_KEY] == REGREX_DATASET_SCHEMA_VERSION
+    stamp_schema_version(root)  # re-run over an already-current store is a no-op
+    assert root.attrs[SCHEMA_VERSION_KEY] == REGREX_DATASET_SCHEMA_VERSION
+
+
+def test_stamp_schema_version_refuses_to_overwrite_different_version(tmp_path):
+    """An append-mode rebuild must not silently relabel a store built at another version."""
+    root = zarr.open_group(str(tmp_path / "d.zarr"), mode="w")
+    other = REGREX_DATASET_SCHEMA_VERSION + 1
+    root.attrs[SCHEMA_VERSION_KEY] = other
+    with pytest.raises(ValueError, match="refusing to overwrite"):
+        stamp_schema_version(root)
+    assert root.attrs[SCHEMA_VERSION_KEY] == other  # left untouched
 
 
 def test_legacy_store_missing_schema_version_falls_back(tmp_path):

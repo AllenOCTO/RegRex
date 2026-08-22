@@ -60,7 +60,23 @@ def _default_tables_dir(zarr_root: str | Path, override: str | Path | None) -> s
 
 
 def stamp_schema_version(root: zarr.Group) -> None:
-    """Write the current schema version onto the dataset store root (idempotent)."""
+    """Write the current schema version onto the dataset store root.
+
+    Idempotent for an unstamped store or one already at the current version. Both builders
+    open stores in append mode, so a store carrying a *different* version is refused rather
+    than overwritten: silently restamping would mislabel the on-disk layout.
+
+    Raises:
+        ValueError: The root already carries a schema version other than the current one.
+    """
+    existing = root.attrs.get(SCHEMA_VERSION_KEY)
+    if existing is not None and (existing_version := int(cast(int, existing))) != REGREX_DATASET_SCHEMA_VERSION:
+        msg = (
+            f"Store already carries schema version {existing_version}, current is "
+            f"{REGREX_DATASET_SCHEMA_VERSION}; refusing to overwrite (would mislabel the layout)."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
     root.attrs[SCHEMA_VERSION_KEY] = REGREX_DATASET_SCHEMA_VERSION
 
 
