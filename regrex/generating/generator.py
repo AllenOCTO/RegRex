@@ -47,10 +47,19 @@ class LedidiWithCallback(Ledidi):
                      count as progress and reset early stopping counter.
                      E.g. 1e-4 means loss must drop by 0.01%.
         """
+        if min_improvement < 0:
+            msg = "min_improvement must be non-negative"
+            logger.error(msg)
+            raise ValueError(msg)
         self.weights: torch.Tensor | None = None  # This will be initialized in the parent class
         super().__init__(*args, **kwargs)
         self.callback = callback
         self.min_improvement = min_improvement
+
+    def _is_improvement(self, candidate: float, best: float) -> bool:
+        """Return whether candidate improves best by the configured relative tolerance."""
+        scale = max(abs(best), torch.finfo(torch.float32).eps)
+        return candidate < best - self.min_improvement * scale
 
     def fit_transform(self, X: torch.Tensor, y_bar: torch.Tensor) -> torch.Tensor | tuple[torch.Tensor, dict]:
         """Apply the Ledidi procedure with callback support.
@@ -145,7 +154,7 @@ class LedidiWithCallback(Ledidi):
                 history["output_loss"].append(output_loss_val)
                 history["total_loss"].append(total_loss_val)
 
-            if total_loss_val < best_total_loss * (1 - self.min_improvement):
+            if self._is_improvement(total_loss_val, best_total_loss):
                 best_input_loss = input_loss_val
                 best_output_loss = output_loss_val
                 best_total_loss = total_loss_val
@@ -977,12 +986,12 @@ class LedidiGenerator:
             if wandb.run:
                 wandb.log(
                     {
-                        "ledidi_realtime/iteration": iteration,
-                        "ledidi_realtime/input_loss": input_loss,
-                        "ledidi_realtime/output_loss": output_loss,
-                        "ledidi_realtime/total_loss": total_loss,
-                        "ledidi_realtime/mean_edits": mean_edits,
-                        "ledidi_realtime/patience_used": n_iter_wo_improvement,
+                        "ledidi_realtime__iteration": iteration,
+                        "ledidi_realtime__input_loss": input_loss,
+                        "ledidi_realtime__output_loss": output_loss,
+                        "ledidi_realtime__total_loss": total_loss,
+                        "ledidi_realtime__mean_edits": mean_edits,
+                        "ledidi_realtime__patience_used": n_iter_wo_improvement,
                     },
                     step=iteration,
                 )

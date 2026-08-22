@@ -1028,6 +1028,17 @@ class TestEarlyStoppingTolerance:
         designer = LedidiWithCallback(oracle, shape=(4, 100))
         assert designer.min_improvement == 1e-4
 
+    def test_negative_min_improvement_raises(self):
+        with pytest.raises(ValueError, match="min_improvement must be non-negative"):
+            LedidiWithCallback(_ConstantOracle(), shape=(4, 100), min_improvement=-0.1)
+
+    def test_improvement_tolerance_is_sign_safe(self):
+        designer = LedidiWithCallback(_ConstantOracle(), shape=(4, 100), min_improvement=0.1)
+
+        assert designer._is_improvement(-11.1, -10.0)
+        assert not designer._is_improvement(-10.5, -10.0)
+        assert designer._is_improvement(8.9, 10.0)
+
     def test_callback_receives_n_iter_wo_improvement(self):
         """Callback receives n_iter_wo_improvement as 6th argument."""
         callback_args = []
@@ -2678,3 +2689,34 @@ class TestGenerationObjectiveIntegration:
             "mean_on_strength",
             "quiet_off",
         ]
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_iteration_callback_uses_project_wandb_keys(self, mock_ledidi_with_callback, tmp_path) -> None:
+        def run_optimizer(_oracle, x, _targets, callback, **_kwargs):
+            callback(1, 0.2, -0.4, -0.2, 3.0, 0)
+            return x.detach()
+
+        mock_ledidi_with_callback.side_effect = run_optimizer
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 1))],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs={"tracks": [0], "signals": [2.0]},
+            output_path=str(tmp_path),
+        )
+
+        with (
+            patch("regrex.generating.generator.wandb.run") as mock_run,
+            patch("regrex.generating.generator.wandb.log") as mock_log,
+        ):
+            mock_run.__bool__ = lambda _self: True
+            generator.generate()
+
+        logged = mock_log.call_args.args[0]
+        assert set(logged) == {
+            "ledidi_realtime__iteration",
+            "ledidi_realtime__input_loss",
+            "ledidi_realtime__output_loss",
+            "ledidi_realtime__total_loss",
+            "ledidi_realtime__mean_edits",
+            "ledidi_realtime__patience_used",
+        }
