@@ -195,25 +195,17 @@ legacy path rather than rejected.
 
 ## Data Preparation Tools
 
-RegRex provides tools for building Zarr datasets:
+Datasets are built through the Hydra-configured `zarr_build` entry point, not a direct
+function call: the build reads a `preprocess` config (genome, regions, bigWigs, window and
+bin sizes) from `conf/` and writes the store plus its `tables/` sidecars.
 
-```python
-from regrex.data.zarr_build import build_zarr_dataset
-
-# Build dataset from raw files
-build_zarr_dataset(
-    output_path="dataset.zarr",
-    fasta_file="genome.fa",
-    bed_file="regions.bed",
-    bigwig_files=[
-        "celltype1.bw",
-        "celltype2.bw",
-    ],
-    celltype_names=["celltype1", "celltype2"],
-    sequence_length=196_608,
-    bin_size=128,
-)
+```bash
+uv run python -m regrex.data.zarr_build preprocess=single_species
 ```
+
+See the [single-species](single-species.md), [multi-species](multi-species.md), and
+[published TFRecords](published-tfrecords.md) guides for the config fields and end-to-end
+steps; use `open_dataset` (above) to load and inspect the result.
 
 ## Best Practices
 
