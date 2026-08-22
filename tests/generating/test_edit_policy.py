@@ -8,13 +8,22 @@ from regrex.generating.edit_policy import (
     hard_edit_allowance,
     validate_edit_fraction,
 )
-from regrex.utils.sequence_encoding import NUM_BASES
+from regrex.utils.sequence_encoding import NUM_BASES, ONEHOT_PAD
 
 
-def _sequence(indices: list[int | None]) -> torch.Tensor:
+def _sequence(indices: list[int]) -> torch.Tensor:
     sequence = torch.zeros(1, NUM_BASES, len(indices))
     for position, index in enumerate(indices):
-        if index is not None:
+        sequence[0, index, position] = 1
+    return sequence
+
+
+def _sequence_with_padding(indices: list[int | None]) -> torch.Tensor:
+    sequence = torch.zeros(1, NUM_BASES, len(indices))
+    for position, index in enumerate(indices):
+        if index is None:
+            sequence[0, :, position] = torch.tensor(ONEHOT_PAD)
+        else:
             sequence[0, index, position] = 1
     return sequence
 
@@ -101,14 +110,28 @@ def test_decimal_fraction_produces_expected_floor() -> None:
     assert hard_edit_allowance(0.1, 9) == 0
 
 
-def test_reference_initialization_and_candidates_require_matching_masks() -> None:
-    original = _sequence([0, 0, None])
+def test_reference_and_initialization_require_matching_padding_masks() -> None:
+    original = _sequence_with_padding([0, 0, None])
     accounting = EditAccounting(original)
 
     with pytest.raises(ValueError, match="initialization.*valid-position mask"):
         accounting.diagnostics(_sequence([0, 0, 0]), original)
-    with pytest.raises(ValueError, match="candidates.*valid-position mask"):
-        accounting.edit_counts(_sequence([0, 0, 0]))
+
+
+def test_canonical_n_is_content_for_sampled_ledidi_candidates() -> None:
+    original = torch.zeros(1, NUM_BASES, 3)
+    original[0, 0, 0] = 1
+    original[0, 1, 2] = 1
+    candidate = _sequence([1, 2, 1])
+
+    assert EditAccounting(original).edit_counts(candidate).tolist() == [2]
+
+
+def test_padding_is_excluded_when_candidate_probabilities_sum_to_one() -> None:
+    original = _sequence_with_padding([0, None, 0])
+    candidate = _sequence([1, 2, 0])
+
+    assert EditAccounting(original).edit_counts(candidate).tolist() == [1]
 
 
 def test_shapes_are_validated() -> None:

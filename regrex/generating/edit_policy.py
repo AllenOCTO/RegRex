@@ -8,7 +8,7 @@ from numbers import Real
 import torch
 
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import NUM_BASES
+from regrex.utils.sequence_encoding import NUM_BASES, ONEHOT_PAD
 
 logger = setup_logger(__name__)
 
@@ -159,10 +159,16 @@ class EditAccounting:
 
     @staticmethod
     def _position_mask(sequences: torch.Tensor) -> torch.Tensor:
-        position_sums = sequences.sum(dim=1)
-        if position_sums.is_floating_point():
-            return torch.isclose(position_sums, torch.ones_like(position_sums))
-        return position_sums == 1
+        """Return content positions, treating only canonical uniform padding as fill.
+
+        A canonical ``N`` is represented by ``[0, 0, 0, 0]`` and is therefore
+        biological content even though it does not sum to one. Candidate
+        distributions from Ledidi do sum to one at every position, so their
+        representation cannot be used to infer the reference's padding mask.
+        """
+        padding = sequences.new_tensor(ONEHOT_PAD).view(1, NUM_BASES, 1)
+        is_padding = torch.isclose(sequences, padding).all(dim=1)
+        return ~is_padding
 
     @staticmethod
     def _validate_reference(reference: torch.Tensor) -> None:
@@ -203,11 +209,5 @@ class EditAccounting:
             raise ValueError(msg)
         if candidates.device != self._edit_reference.device:
             msg = "candidates and edit_reference must be on the same device"
-            logger.error(msg)
-            raise ValueError(msg)
-        candidate_masks = self._position_mask(candidates)
-        expected_mask = self._valid_position_mask.expand_as(candidate_masks)
-        if not torch.equal(candidate_masks, expected_mask):
-            msg = "candidates and edit_reference must have the same valid-position mask"
             logger.error(msg)
             raise ValueError(msg)
