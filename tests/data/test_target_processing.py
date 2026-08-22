@@ -40,6 +40,19 @@ class ShapeChangingTransform:
         return x
 
 
+@dataclass(frozen=True)
+class BatchDependentTransform:
+    """Shape-preserving but coupled across the (B, output_bins) axes it is fed."""
+
+    record: TargetStageRecord
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x - x.mean(dim=1, keepdim=True)
+
+    def inverse(self, x: torch.Tensor) -> torch.Tensor:
+        return x
+
+
 def make_record(
     *,
     name: str = "scale",
@@ -47,6 +60,7 @@ def make_record(
     output_space: str = "scaled",
     tracks: tuple[str, ...] = ("a", "b"),
     inverse_kind: str = "exact",
+    application: str = "pointwise",
     parameters: dict[str, object] | None = None,
 ) -> TargetStageRecord:
     return TargetStageRecord(
@@ -55,6 +69,7 @@ def make_record(
         input_space=input_space,
         output_space=output_space,
         inverse_kind=inverse_kind,  # type: ignore[arg-type]
+        application=application,  # type: ignore[arg-type]
         fit_scope="all",
         track_names=tracks,
         parameters={} if parameters is None else parameters,
@@ -156,6 +171,35 @@ def test_forward_chunk_preserves_invalid_bins() -> None:
     expected = torch.tensor([[[3.0, 5.0], [99.0, 98.0], [7.0, 9.0]]])
     torch.testing.assert_close(transformed.values, expected)
     assert transformed.valid_mask is valid_mask
+
+
+def test_forward_chunk_rejects_non_pointwise_stage_when_masked() -> None:
+    # The masked gather would flatten (B, output_bins) and silently corrupt a
+    # batch/neighborhood-coupled stage, so it must be refused rather than applied.
+    record = make_record(application="global")
+    pipeline = TargetPipeline([BatchDependentTransform(record)])
+    values = torch.arange(12.0).reshape(2, 3, 2)
+    mask = torch.ones(2, 3, dtype=torch.bool)
+
+    with pytest.raises(ValueError, match="materialize"):
+        pipeline.forward_chunk(TargetChunk(values, mask))
+
+    # Without a mask the full-tensor path preserves layout, so it is allowed.
+    torch.testing.assert_close(pipeline.forward_chunk(TargetChunk(values)).values, pipeline.forward(values))
+
+
+def test_stage_record_rejects_unknown_application() -> None:
+    with pytest.raises(ValueError, match="application"):
+        make_record(application="elementwise")
+
+
+def test_validate_target_space_checks_tracks_and_output_space() -> None:
+    pipeline = TargetPipeline([AffineTransform(make_record())])
+    pipeline.validate_target_space(track_names=("a", "b"), output_space="scaled")
+    with pytest.raises(ValueError, match="tracks"):
+        pipeline.validate_target_space(track_names=("a",), output_space="scaled")
+    with pytest.raises(ValueError, match="output space"):
+        pipeline.validate_target_space(track_names=("a", "b"), output_space="coverage")
 
 
 def test_target_chunk_validates_mask_shape_and_dtype() -> None:

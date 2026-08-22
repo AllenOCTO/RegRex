@@ -21,6 +21,7 @@ from regrex.utils.logger import setup_logger
 
 __all__ = [
     "TARGET_PROCESSING_SCHEMA_VERSION",
+    "ApplicationKind",
     "InverseKind",
     "TargetChunk",
     "TargetChunkSource",
@@ -35,6 +36,11 @@ logger = setup_logger(__name__)
 TARGET_PROCESSING_SCHEMA_VERSION = 1
 
 type InverseKind = Literal["exact", "approximate", "lossy", "unavailable"]
+type ApplicationKind = Literal["pointwise", "per_track", "neighborhood", "global"]
+
+# Only these can run through the masked forward_chunk gather: it collapses the
+# (B, output_bins) layout, so neighborhood/global stages must be materialized instead.
+_LAZY_SAFE_APPLICATIONS = frozenset({"pointwise", "per_track"})
 
 
 def _normalize_json(value: object, path: str = "parameters") -> object:
@@ -97,6 +103,7 @@ class TargetStageRecord:
         input_space: Target space consumed by the stage.
         output_space: Target space produced by the stage.
         inverse_kind: Accuracy or availability of the inverse operation.
+        application: How the stage reads its input; gates lazy vs materialized execution.
         fit_scope: Rows used to fit state, such as "all" or "external".
         track_names: Ordered identifiers aligned to the target C axis.
         parameters: JSON-compatible configured and fitted state.
@@ -108,6 +115,7 @@ class TargetStageRecord:
     input_space: str
     output_space: str
     inverse_kind: InverseKind
+    application: ApplicationKind
     fit_scope: str
     track_names: tuple[str, ...]
     parameters: Mapping[str, object] = field(default_factory=dict)
@@ -121,6 +129,10 @@ class TargetStageRecord:
                 raise ValueError(msg)
         if self.inverse_kind not in {"exact", "approximate", "lossy", "unavailable"}:
             msg = f"unsupported inverse_kind {self.inverse_kind!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if self.application not in {"pointwise", "per_track", "neighborhood", "global"}:
+            msg = f"unsupported application {self.application!r}"
             logger.error(msg)
             raise ValueError(msg)
         if self.schema_version != TARGET_PROCESSING_SCHEMA_VERSION:
@@ -155,6 +167,7 @@ class TargetStageRecord:
             "input_space": self.input_space,
             "output_space": self.output_space,
             "inverse_kind": self.inverse_kind,
+            "application": self.application,
             "fit_scope": self.fit_scope,
             "track_names": list(self.track_names),
             "parameters": _thaw_json(self.parameters),
@@ -170,6 +183,7 @@ class TargetStageRecord:
             "input_space",
             "output_space",
             "inverse_kind",
+            "application",
             "fit_scope",
             "track_names",
             "parameters",
@@ -198,6 +212,7 @@ class TargetStageRecord:
             input_space=str(value["input_space"]),
             output_space=str(value["output_space"]),
             inverse_kind=cast("InverseKind", value["inverse_kind"]),
+            application=cast("ApplicationKind", value["application"]),
             fit_scope=str(value["fit_scope"]),
             track_names=tuple(str(name) for name in track_names),
             parameters=cast("Mapping[str, object]", parameters),
@@ -382,11 +397,30 @@ class TargetPipeline:
             result = updated
         return result
 
+    def validate_target_space(self, *, track_names: Sequence[str], output_space: str) -> None:
+        """Assert this pipeline produces the target view a model expects."""
+        if tuple(track_names) != self.track_names:
+            msg = f"pipeline tracks {self.track_names} do not match expected {tuple(track_names)}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if output_space != self.output_space:
+            msg = f"pipeline output space {self.output_space!r} does not match expected {output_space!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+
     def forward_chunk(self, chunk: TargetChunk) -> TargetChunk:
         """Transform valid bins and preserve invalid source fill values."""
         self._validate_values(chunk.values)
         if chunk.valid_mask is None:
             return TargetChunk(self.forward(chunk.values))
+
+        # The gather below flattens (B, output_bins), which only preserves results
+        # for stages whose output depends on nothing but each element and its track.
+        unsafe = [record.name for record in self._records if record.application not in _LAZY_SAFE_APPLICATIONS]
+        if unsafe:
+            msg = f"masked forward_chunk supports only pointwise/per-track stages; materialize instead for {unsafe}"
+            logger.error(msg)
+            raise ValueError(msg)
 
         flat_values = chunk.values.reshape(-1, chunk.values.shape[-1])
         flat_mask = chunk.valid_mask.reshape(-1)
