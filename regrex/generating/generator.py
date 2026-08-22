@@ -1099,7 +1099,7 @@ class LedidiGenerator:
         all_predictions_original = None
         all_predictions_designed = None
         # Check sparsity mode across all per-model metadata
-        sparsity_modes = [m.get("sparsity_mode", "ignore") for m in target_metadata]
+        sparsity_modes = {m.get("sparsity_mode", "ignore") for m in target_metadata}
 
         if all(s == "zero" for s in sparsity_modes):
             # Oracle already returns all tracks
