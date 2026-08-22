@@ -32,12 +32,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence, Sized
 from dataclasses import dataclass
-from typing import Literal, NamedTuple, Protocol, cast, runtime_checkable
+from typing import Literal, NamedTuple, cast
 
 import numpy as np
 import pandas as pd
 import torch
 
+from regrex.data.target_processing import TargetStageRecord, TargetTransform
 from regrex.utils.logger import setup_logger
 
 __all__ = [
@@ -92,24 +93,6 @@ SQUASH_RECIPES = {PUBLISHED_RECIPE: "--transform_old", SMOOTHED_RECIPE: "(basker
 #: Integer inputs are upcast for the same reason -- and because the parameters themselves
 #: (``scale`` of 0.3, ``power`` of 0.75) would truncate to zero in an integer dtype.
 COMPUTE_DTYPE = torch.float32
-
-
-@runtime_checkable
-class TargetTransform(Protocol):
-    """A reversible map between raw coverage space and a model's target space.
-
-    ``forward`` prepares raw binned coverage for training; ``inverse`` returns predictions
-    (or stored targets) to coverage units. Implementations operate on ``(B, output_bins, C)``
-    and are not required to be exactly invertible -- see :class:`BorzoiSquashedScale`.
-    """
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Map raw coverage ``(B, output_bins, C)`` into model target space."""
-        ...
-
-    def inverse(self, x: torch.Tensor) -> torch.Tensor:
-        """Map model-space values ``(B, output_bins, C)`` back to raw coverage."""
-        ...
 
 
 def _require_column(df: pd.DataFrame, column: str, source: str) -> None:
@@ -402,6 +385,31 @@ class BorzoiSquashedScale:
         # so cache the broadcast-shaped copies per (device, dtype) instead of re-transferring.
         self._broadcast_cache: dict[tuple[torch.device, torch.dtype], _BroadcastParams] = {}
 
+    @property
+    def record(self) -> TargetStageRecord:
+        """Serializable identity as a target-processing stage.
+
+        fit_scope is "external": the parameters come from targets.txt, not a data fit.
+        inverse_kind is "lossy" because the hard clip discards coverage above the ceiling.
+        """
+        return TargetStageRecord(
+            name="borzoi_squashed_scale",
+            implementation_version="1",
+            input_space="coverage",
+            output_space="squashed",
+            inverse_kind="lossy",
+            application="per_track",
+            fit_scope="external",
+            track_names=self.params.track_names,
+            parameters={
+                "recipe": self.recipe,
+                "clip": self.params.clip.tolist(),
+                "clip_soft": self.params.clip_soft.tolist(),
+                "scale": self.params.scale.tolist(),
+                "power": self.params.power.tolist(),
+            },
+        )
+
     def _broadcast(self, x: torch.Tensor) -> _BroadcastParams:
         """Validate ``x`` against the parameters and return them shaped ``(1, 1, C)``."""
         if x.dim() != 3:
@@ -462,7 +470,12 @@ class BorzoiSquashedScale:
         x = self._to_compute_dtype(x)
         p = self._broadcast(x)
         v = x**p.power
-        v = torch.where(v > p.clip_soft, p.clip_soft + torch.sqrt(v - p.clip_soft), v)
+        # torch.where evaluates both branches, so feed sqrt a positive value on the
+        # discarded branch too: sqrt(<=0) is NaN and its gradient would poison the whole
+        # tensor via 0 * NaN even where the soft-clip branch is not taken.
+        above = v - p.clip_soft
+        safe_above = torch.where(above > 0, above, torch.ones_like(above))
+        v = torch.where(above > 0, p.clip_soft + torch.sqrt(safe_above), v)
         v = torch.clamp(v, min=-p.clip, max=p.clip)
         return p.scale * v
 

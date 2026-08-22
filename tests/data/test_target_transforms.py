@@ -6,6 +6,7 @@ import pytest
 import torch
 from borzoi_pytorch.pytorch_borzoi_utils import undo_squashed_scale
 
+from regrex.data.target_processing import TargetStageRecord
 from regrex.data.target_transforms import (
     COMPUTE_DTYPE,
     SMOOTHED_RECIPE,
@@ -392,3 +393,29 @@ class TestBroadcastCache:
         as_float32 = transform.forward(coverage.to(torch.float32))
 
         torch.testing.assert_close(as_float32.to(torch.float64), as_float64, rtol=1e-6, atol=1e-4)
+
+
+class TestContract:
+    """Conformance to the target-processing pipeline contract."""
+
+    def test_forward_gradient_is_finite_across_the_soft_clip_knee(self):
+        # Regression: sqrt(v - clip_soft) on the discarded torch.where branch used to
+        # backprop 0 * NaN into every bin at or below the knee. Coverage starts above 0
+        # because x ** 0.75 has an inherent (unrelated) infinite derivative at exactly 0.
+        params = make_params([("sum_sqrt", 4.0, 0.3, 32.0)])
+        coverage = torch.linspace(0.5, 100.0, 32, dtype=torch.float32).view(1, -1, 1).requires_grad_(True)
+        BorzoiSquashedScale(params).forward(coverage).sum().backward()
+
+        assert coverage.grad is not None
+        assert torch.isfinite(coverage.grad).all()
+
+    def test_record_describes_the_stage_and_round_trips(self):
+        transform = BorzoiSquashedScale(make_params())
+        record = transform.record
+
+        assert isinstance(transform, TargetTransform)
+        assert (record.input_space, record.output_space) == ("coverage", "squashed")
+        assert record.application == "per_track"
+        assert record.inverse_kind == "lossy"
+        assert record.track_names == make_params().track_names
+        assert TargetStageRecord.from_dict(record.to_dict()) == record
