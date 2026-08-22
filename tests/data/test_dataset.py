@@ -1,0 +1,145 @@
+"""Tests for the self-describing dataset format in regrex.data.dataset."""
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+import zarr
+
+from regrex.data.dataset import (
+    REGREX_DATASET_SCHEMA_VERSION,
+    UNSPECIFIED_SCHEMA_VERSION,
+    open_dataset,
+    resolve_store_path,
+    stamp_schema_version,
+)
+from regrex.data.zarr_dataset import SingleSpecieDataset
+from regrex.utils.sequence_encoding import NUM_BASES
+
+L, T, C = 40, 4, 3
+N_SAMPLES = {"human": 12, "mouse": 8}
+SPLIT_CONFIG = {"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": []}
+
+
+@pytest.fixture
+def tiny_dataset(tmp_path):
+    """Build a tiny canonical dataset dir: ``<tmp>/{data.zarr, tables/}``.
+
+    ``human`` additionally carries a derived ``target__cpm`` array and a specificity
+    sidecar; a top-level ``target_processing`` group stands in for the #411 layout. These
+    exercise forward-compatible discovery (species keyed on ``seq``+``target``).
+    """
+    rng = np.random.default_rng(0)
+    store = tmp_path / "data.zarr"
+    tables = tmp_path / "tables"
+    tables.mkdir()
+
+    root = zarr.open_group(str(store), mode="w")
+    stamp_schema_version(root)
+    for sp, n in N_SAMPLES.items():
+        g = root.create_group(sp)
+        g.create_array("seq", data=rng.integers(0, NUM_BASES, size=(n, L), dtype=np.uint8))
+        g.create_array("target", data=np.abs(rng.standard_normal((n, T, C))).astype(np.float32))
+        g.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
+        chroms = ["chr1"] * (n // 2) + ["chr2"] * (n - n // 2)
+        pd.DataFrame(
+            {
+                "chrom": chroms,
+                "start": np.arange(n) * L,
+                "end": (np.arange(n) + 1) * L,
+                "id": [f"{chroms[i]}_{i}" for i in range(n)],
+                "left_pad": np.zeros(n, dtype=int),
+                "right_pad": np.zeros(n, dtype=int),
+            }
+        ).to_parquet(tables / f"{sp}_coords.parquet", index=False)
+
+    root["human"].create_array(
+        "target__cpm", data=np.abs(rng.standard_normal((N_SAMPLES["human"], T, C))).astype(np.float32)
+    )
+    root.require_group("target_processing")
+    pd.DataFrame(
+        {"id": [f"chr1_{i}" for i in range(N_SAMPLES["human"])], "is_specific": np.zeros(N_SAMPLES["human"], bool)}
+    ).to_parquet(tables / "human_specificity.parquet", index=False)
+    return {"dataset_dir": tmp_path, "store": store}
+
+
+def test_schema_version_written_and_read_back(tiny_dataset):
+    ds = open_dataset(tiny_dataset["dataset_dir"])
+    assert ds.schema_version == REGREX_DATASET_SCHEMA_VERSION == 1
+
+
+def test_legacy_store_missing_schema_version_falls_back(tmp_path):
+    """A store built before the schema attr existed reads back as unspecified (0), not an error."""
+    store = tmp_path / "legacy.zarr"
+    root = zarr.open_group(str(store), mode="w")  # deliberately NOT stamped
+    g = root.create_group("human")
+    g.create_array("seq", data=np.zeros((3, L), dtype=np.uint8))
+    g.create_array("target", data=np.zeros((3, T, C), dtype=np.float32))
+
+    ds = open_dataset(store)
+    assert ds.schema_version == UNSPECIFIED_SCHEMA_VERSION == 0
+    assert ds.species_names == ["human"]
+
+
+def test_open_dataset_discovers_species_tables_and_describe(tiny_dataset):
+    ds = open_dataset(tiny_dataset["dataset_dir"])
+
+    # 'target_processing' has no seq/target and is not a species.
+    assert ds.species_names == ["human", "mouse"]
+
+    human = next(s for s in ds.species if s.name == "human")
+    assert human.n_samples == N_SAMPLES["human"]
+    assert human.output_bins == T
+    assert human.n_celltypes == C
+    assert human.target_arrays == ("target", "target__cpm")
+    assert human.has_coords is True
+    assert human.has_specificity is True
+
+    mouse = next(s for s in ds.species if s.name == "mouse")
+    assert mouse.target_arrays == ("target",)
+    assert mouse.has_specificity is False
+
+    text = ds.describe()
+    for token in ("schema_version=1", "human", "mouse", "target__cpm", "coords=yes", "specificity=no"):
+        assert token in text
+    assert repr(ds) == text
+
+
+def test_open_dataset_accepts_store_path_directly(tiny_dataset):
+    """Passing the store path resolves identically to passing the dataset dir."""
+    from_dir = open_dataset(tiny_dataset["dataset_dir"])
+    from_store = open_dataset(tiny_dataset["store"])
+    assert from_store.species_names == from_dir.species_names
+    assert from_store.tables_dir == from_dir.tables_dir
+
+
+def test_open_dataset_no_species_raises(tmp_path):
+    store = tmp_path / "empty.zarr"
+    zarr.open_group(str(store), mode="w").require_group("target_processing")
+    with pytest.raises(ValueError, match="No species groups"):
+        open_dataset(store)
+
+
+def test_resolve_store_path_errors(tmp_path):
+    with pytest.raises(FileNotFoundError, match="No Zarr store"):
+        resolve_store_path(tmp_path)
+    zarr.open_group(str(tmp_path / "a.zarr"), mode="w")
+    zarr.open_group(str(tmp_path / "b.zarr"), mode="w")
+    with pytest.raises(ValueError, match="Ambiguous"):
+        resolve_store_path(tmp_path)
+
+
+def test_from_dataset_dir_matches_direct(tiny_dataset):
+    """A sample loaded via from_dataset_dir equals the direct SingleSpecieDataset path."""
+    via_dir = SingleSpecieDataset.from_dataset_dir(
+        tiny_dataset["dataset_dir"], species="human", split="train", split_config=SPLIT_CONFIG
+    )
+    direct = SingleSpecieDataset(
+        zarr_root=tiny_dataset["store"], split="train", species="human", split_config=SPLIT_CONFIG
+    )
+    assert len(via_dir) == len(direct) == N_SAMPLES["human"] // 2
+
+    a, b = via_dir[0], direct[0]
+    torch.testing.assert_close(a["seq"], b["seq"])
+    torch.testing.assert_close(a["target"], b["target"])
+    torch.testing.assert_close(a["content_mask"], b["content_mask"])

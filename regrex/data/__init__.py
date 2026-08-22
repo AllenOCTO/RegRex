@@ -1,6 +1,7 @@
 """Data preparation & data loading tools."""
 
 from .base import BaseSequenceData
+from .dataset import REGREX_DATASET_SCHEMA_VERSION, RegRexDataset, open_dataset
 from .genomic_data import GenomicData
 from .sequence_data import SequenceData
 from .sequences import (
@@ -19,6 +20,9 @@ from .variant_data import VariantData
 
 __all__ = [
     "BaseSequenceData",
+    "RegRexDataset",
+    "open_dataset",
+    "REGREX_DATASET_SCHEMA_VERSION",
     "GenomicData",
     "SequenceData",
     "VariantData",

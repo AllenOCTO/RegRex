@@ -13,28 +13,12 @@ import zarr
 from torch.utils.data import Dataset, Sampler
 
 from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
+from regrex.data.dataset import _default_tables_dir, _path_exists, resolve_store_path
 from regrex.data.specificity import load_specificity_mask
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import is_remote, rjoin, rparent
+from regrex.utils.remote_paths import is_remote, rjoin
 
 logger = setup_logger(__name__)
-
-
-def _path_exists(path: str | Path) -> bool:
-    """Existence check that works for local paths and fsspec URLs (``gs://``)."""
-    if is_remote(path):
-        import fsspec
-
-        fs, _, _ = fsspec.get_fs_token_paths(str(path))
-        return fs.exists(str(path))
-    return Path(path).exists()
-
-
-def _default_tables_dir(zarr_root: str | Path, override: str | Path | None) -> str:
-    """Resolve the coords/tables directory: explicit override, else ``tables/`` beside the zarr."""
-    if override is not None:
-        return str(override)
-    return rjoin(rparent(zarr_root), "tables")
 
 
 def build_celltype_union_mapping(zarr_root: Path, species_list: list[str]) -> dict:
@@ -238,6 +222,28 @@ class SingleSpecieDataset(Dataset):
 
         if verify_on_init and split_config.get("method") == "orthology":
             self._verify_index_correspondence()
+
+    @classmethod
+    def from_dataset_dir(cls, path: str | Path, species: str, split: str, **kwargs: Any) -> "SingleSpecieDataset":
+        """Construct from a dataset directory (or a store path) using the canonical layout.
+
+        Resolves ``path`` to its Zarr store -- either the ``*.zarr`` store itself or a dataset
+        directory containing one -- then delegates to the normal constructor. The co-located
+        ``tables/`` sidecars are discovered by the existing default resolution
+        (``<store>.parent/tables``), so no loading logic is duplicated.
+
+        Args:
+            path: Dataset directory or the ``*.zarr`` store path.
+            species: Species group to load.
+            split: ``'train'``, ``'val'``, or ``'test'``.
+            **kwargs: Forwarded to :class:`SingleSpecieDataset` (notably the required
+                ``split_config``).
+
+        Returns:
+            A :class:`SingleSpecieDataset` for the requested species and split.
+        """
+        store_path = resolve_store_path(path)
+        return cls(zarr_root=store_path, split=split, species=species, **kwargs)
 
     def _compute_split_indices(self, split_config: dict) -> list[int]:
         """Compute split indices based on split configuration.

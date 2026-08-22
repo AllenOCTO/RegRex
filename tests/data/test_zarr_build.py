@@ -15,6 +15,7 @@ import zarr
 from pyfaidx import Fasta
 
 from regrex.data import zarr_build as zarr_build_module
+from regrex.data.dataset import REGREX_DATASET_SCHEMA_VERSION, SCHEMA_VERSION_KEY
 from regrex.data.zarr_build import (
     bigwig_bins_strict,
     build_from_cfg,
@@ -338,6 +339,8 @@ class TestWriteSpeciesIntegration:
 
         # Verify structure
         assert "test" in root
+        # The builder stamps the dataset schema version on the store root.
+        assert root.attrs[SCHEMA_VERSION_KEY] == REGREX_DATASET_SCHEMA_VERSION
         test_group = root["test"]
         assert test_group["seq"].shape == (2, 1000)
         assert test_group["target"].shape == (2, 10, 1)

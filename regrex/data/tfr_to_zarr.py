@@ -41,6 +41,7 @@ import zarr
 from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
+from regrex.data.dataset import stamp_schema_version
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import is_remote as _is_remote
 from regrex.utils.remote_paths import rglob as _glob
@@ -522,6 +523,7 @@ def convert_species(
     tfr_dir = _join(species_dir, "tfrecords")
     comp = Blosc(cname="zstd", clevel=5, shuffle=2)
     root = zarr.open_group(str(out_zarr), mode="a")
+    stamp_schema_version(root)
     g = root.require_group(species_name)
     for arr in ("seq", "target", "id"):
         if arr in g:
