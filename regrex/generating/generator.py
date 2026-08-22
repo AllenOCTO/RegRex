@@ -346,15 +346,17 @@ class LedidiWithCallback(Ledidi):
             if hasattr(self, "target") and self.target is not None:
                 y_hat = y_hat[:, self.target]
 
-            per_sequence_edit_count = self._per_sequence_edit_count(X_hat, X_, inpainting_mask)
-            edit_fraction = per_sequence_edit_count.mean() / X_hat.shape[-1]
+            per_sequence_edit_count: torch.Tensor | None = None
             if self.loss_balance is None:
                 input_loss = self.input_loss(
                     X_hat[:, :, inpainting_mask],
                     X_[:, :, inpainting_mask],
                 ) / (X_hat.shape[0] * 2)
+                edit_fraction = input_loss.new_zeros(())
             else:
+                per_sequence_edit_count = self._per_sequence_edit_count(X_hat, X_, inpainting_mask)
                 input_loss = per_sequence_edit_count.mean()
+                edit_fraction = input_loss / X_hat.shape[-1]
             output_loss_tensor = self.output_loss(y_hat, y_bar)
             losses = self._compose_losses(output_loss_tensor, input_loss, edit_fraction)
             total_loss = losses["total_loss"]
@@ -369,7 +371,11 @@ class LedidiWithCallback(Ledidi):
                 if should_capture:
                     sampled_output_loss = self._per_sequence_output_loss(y_hat, y_bar)
                     sampled_input_loss = self._per_sequence_input_loss(X_hat, X_, inpainting_mask)
-                    sampled_edit_fraction = per_sequence_edit_count / X_hat.shape[-1]
+                    sampled_edit_fraction = (
+                        sampled_input_loss.new_zeros(sampled_input_loss.shape)
+                        if per_sequence_edit_count is None
+                        else per_sequence_edit_count / X_hat.shape[-1]
+                    )
                     sampled_losses = self._compose_losses(
                         sampled_output_loss,
                         sampled_input_loss,

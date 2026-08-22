@@ -40,6 +40,25 @@ def test_canonical_composition_preserves_ledidi_equation() -> None:
     torch.testing.assert_close(losses["total_loss"], output_loss + designer.l * input_loss)
 
 
+def test_canonical_trajectory_skips_normalized_edit_proxy() -> None:
+    designer = LedidiWithCallback(
+        _ChannelOneOracle(),
+        shape=(4, 4),
+        trajectory_interval=1,
+        return_history=True,
+        max_iter=1,
+        early_stopping_iter=2,
+        verbose=False,
+    )
+    original = torch.zeros(1, 4, 4)
+    original[:, 0, :] = 1.0
+
+    with patch.object(designer, "_per_sequence_edit_count", side_effect=AssertionError("unexpected edit proxy")):
+        _, history = designer.fit_transform(original, torch.zeros(1, 1))
+
+    assert len(history["trajectory"]) == 1
+
+
 def test_canonical_history_schema_is_unchanged() -> None:
     designer = LedidiWithCallback(
         _ChannelOneOracle(),
