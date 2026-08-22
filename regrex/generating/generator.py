@@ -19,6 +19,7 @@ import wandb
 from ledidi import Ledidi
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
+from regrex.generating.edit_policy import EditAccounting, HardEditBudget, validate_edit_fraction
 from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import WeightedCompositeObjective
 from regrex.models.base import BaseModel
@@ -288,17 +289,29 @@ class LedidiWithCallback(Ledidi):
         scale = max(abs(best), torch.finfo(torch.float32).eps)
         return candidate < best - self.min_improvement * scale
 
-    def fit_transform(self, X: torch.Tensor, y_bar: torch.Tensor) -> torch.Tensor | tuple[torch.Tensor, dict]:
+    def fit_transform(
+        self,
+        X: torch.Tensor,
+        y_bar: torch.Tensor,
+        edit_reference: torch.Tensor | None = None,
+    ) -> torch.Tensor | tuple[torch.Tensor, dict]:
         """Apply Ledidi with optional scalar history and sampled trajectories.
 
         Args:
-            X: One-hot input sequence of shape ``(1, 4, L)``.
+            X: One-hot optimization initialization of shape ``(1, 4, L)``.
             y_bar: Target predictions of shape ``(1, C)``.
+            edit_reference: Optional original sequence of shape ``(1, 4, L)``
+                used for all edit penalties. Defaults to ``X``.
 
         Returns:
             Best designed sequence, or ``(sequence, history)`` when scalar
             history or trajectory capture is enabled.
         """
+        has_distinct_edit_reference = edit_reference is not None
+        edit_reference = X if edit_reference is None else edit_reference
+        edit_accounting = EditAccounting(edit_reference)
+        edit_accounting.diagnostics(X, X)
+
         optimizer = torch.optim.AdamW((self.weights,), lr=self.lr)
         history = {
             "mean_edits": [],
@@ -318,7 +331,7 @@ class LedidiWithCallback(Ledidi):
             self.weights[X.type(torch.bool)] = 0
             self.weights.requires_grad = True
 
-        inpainting_mask = X[0].sum(dim=0) == 1
+        inpainting_mask = edit_reference[0].sum(dim=0) == 1
         y_hat = self.model(X)
         if hasattr(self, "target") and self.target is not None:
             y_hat = y_hat[:, self.target]
@@ -327,25 +340,49 @@ class LedidiWithCallback(Ledidi):
         initial_output_loss = self.output_loss(y_hat, y_bar)
         if getattr(self.output_loss, "reduction", None) == "sum":
             initial_output_loss = initial_output_loss * self.batch_size
-        initial_zero = initial_output_loss.new_zeros(())
-        initial_losses = self._compose_losses(initial_output_loss, initial_zero, initial_zero)
+        initial_edit_count = self._per_sequence_edit_count(X, edit_reference, inpainting_mask).mean()
+        initial_edit_fraction = initial_edit_count / X.shape[-1]
+        if self.loss_balance is None:
+            initial_input_loss = (
+                self.input_loss(
+                    X[:, :, inpainting_mask],
+                    edit_reference[:, :, inpainting_mask],
+                )
+                / 2
+            )
+        else:
+            initial_input_loss = initial_edit_count
+        initial_losses = self._compose_losses(
+            initial_output_loss,
+            initial_input_loss,
+            initial_edit_fraction,
+        )
         output_loss = float(initial_output_loss.item())
+        if has_distinct_edit_reference:
+            history.update(
+                {
+                    "initial_input_loss": float(initial_input_loss.item()),
+                    "initial_output_loss": output_loss,
+                    "initial_edit_fraction": float(initial_edit_fraction.item()),
+                    "initial_total_loss": float(initial_losses["total_loss"].item()),
+                }
+            )
 
-        best_input_loss = 0.0
+        best_input_loss = float(initial_input_loss.item())
         best_output_loss = output_loss
         best_total_loss = float(initial_losses["total_loss"].item())
         best_sequence = X
         best_weights = torch.clone(self.weights)
 
-        X_ = X.expand(self.batch_size, *X.shape[1:])
+        X_ = edit_reference.expand(self.batch_size, *edit_reference.shape[1:])
         y_bar = y_bar.expand(self.batch_size, *y_bar.shape[1:])
 
         tic = time.time()
         initial_tic = time.time()
         if self.verbose:
             logger.info(
-                ("iter=I\tinput_loss=0.0\toutput_loss={:4.4}\t" + "total_loss={:4.4}\ttime=0.0").format(
-                    output_loss, best_total_loss
+                ("iter=I\tinput_loss={:4.4}\toutput_loss={:4.4}\t" + "total_loss={:4.4}\ttime=0.0").format(
+                    best_input_loss, output_loss, best_total_loss
                 )
             )
 
@@ -507,6 +544,7 @@ def ledidi_with_callback(
     X: torch.Tensor,
     y_bar: torch.Tensor | list[torch.Tensor],
     callback: Callable | None = None,
+    edit_reference: torch.Tensor | None = None,
     **kwargs: Any,
 ) -> torch.Tensor | list:
     """
@@ -517,6 +555,8 @@ def ledidi_with_callback(
         X: One-hot input sequence ``(1, 4, L)``.
         y_bar: Target prediction(s).
         callback: Optional per-iteration logging callable.
+        edit_reference: Optional original sequence used for cumulative edit
+            penalties; defaults to the optimization initialization ``X``.
         **kwargs: Passed to ``LedidiWithCallback``.
 
     Returns:
@@ -545,6 +585,8 @@ def ledidi_with_callback(
     ny = len(y_bar)
 
     X = X.to(device)
+    if edit_reference is not None:
+        edit_reference = edit_reference.to(device)
     X_bar: list[Any] = [[] for _ in range(ny)]
     designers: list[Any] = [[] for _ in range(ny)]
     histories: list[Any] = [[] for _ in range(ny)]
@@ -556,7 +598,7 @@ def ledidi_with_callback(
             designer = LedidiWithCallback(
                 model, shape=X.shape[-2:], return_history=return_history, callback=callback, **kwargs
             ).to(device)
-            X_bar_ = designer.fit_transform(X, y_bar_i)
+            X_bar_ = designer.fit_transform(X, y_bar_i, edit_reference=edit_reference)
 
             if capture_history:
                 X_bar_, history = X_bar_
@@ -886,6 +928,8 @@ class LedidiGenerator:
         log_all_predictions: bool = False,
         generation_objective: WeightedCompositeObjective | None = None,
         loss_balance: NormalizedLossComposition | None = None,
+        initialization_sequence_provider=None,
+        hard_edit_budget_fraction: float | None = None,
     ):
         # Convert Hydra ListConfig/DictConfig to plain Python types
         if isinstance(models, ListConfig):
@@ -895,6 +939,7 @@ class LedidiGenerator:
 
         self.models: list[BaseModel] = models
         self.sequence_provider = sequence_provider
+        self.initialization_sequence_provider = initialization_sequence_provider
 
         # Normalise target_configs to list[dict] (one per model).
         if isinstance(target_configs, list):
@@ -903,6 +948,15 @@ class LedidiGenerator:
             self.target_configs = [target_configs] * len(self.models)
 
         self.ledidi_params = ledidi_params or {}
+        if initialization_sequence_provider is not None and self.ledidi_params.get("initial_weights") is not None:
+            msg = "initialization_sequence_provider and ledidi_params.initial_weights cannot both be configured"
+            logger.error(msg)
+            raise ValueError(msg)
+        self.hard_edit_budget_fraction = (
+            None
+            if hard_edit_budget_fraction is None
+            else validate_edit_fraction(hard_edit_budget_fraction, "hard_edit_budget_fraction")
+        )
         self.generation_objective = generation_objective
         if loss_balance is not None and not isinstance(loss_balance, NormalizedLossComposition):
             msg = f"loss_balance must be NormalizedLossComposition or null, got {type(loss_balance).__name__}"
@@ -1243,9 +1297,15 @@ class LedidiGenerator:
                         f"Consider increasing to {suggested_batch_size} for better GPU utilization."
                     )
 
-        X = self.sequence_provider.get_sequences(1)  # (1, 4, design_length)
-        X = X.to(device)
-        X.requires_grad = True
+        X = self.sequence_provider.get_sequences(1).to(device)  # natural sequence A
+        initialization = (
+            X
+            if self.initialization_sequence_provider is None
+            else self.initialization_sequence_provider.get_sequences(1).to(device)
+        )
+        edit_accounting = EditAccounting(X)
+        edit_accounting.diagnostics(initialization, initialization)
+        initialization.requires_grad = True
 
         design_length = X.shape[2]
         logger.info(f"Design sequence length: {design_length} bp")
@@ -1323,8 +1383,11 @@ class LedidiGenerator:
         # Get original predictions (oracle handles padding)
         with torch.no_grad():
             y_orig = oracle(X).to(device)  # (1, n_tracks)
+            y_initial = y_orig if self.initialization_sequence_provider is None else oracle(initialization).to(device)
 
         logger.info(f"Original predictions: {y_orig.squeeze().cpu().numpy()}")
+        if self.initialization_sequence_provider is not None:
+            logger.info(f"Initialization predictions: {y_initial.squeeze().cpu().numpy()}")
 
         # make sure y_bar is same shape as y_orig
         if y_bar.shape[1] != y_orig.shape[1]:
@@ -1342,7 +1405,7 @@ class LedidiGenerator:
             objective = objective.to(device)
             prepared_objective_loss = _PreparedObjectiveLoss(
                 objective,
-                baseline=y_orig,
+                baseline=y_initial,
                 on_target_indices=self._objective_on_target_indices(target_metadata),
             )
             targets_derived_from_model = any(item.get("targets_derived_from_model", False) for item in target_metadata)
@@ -1384,7 +1447,14 @@ class LedidiGenerator:
                 wandb.log(metrics, step=iteration)
 
         logger.info(f"Running ledidi optimization on {design_length} bp sequence...")
-        result = ledidi_with_callback(oracle_wrapped, X, y_bar, callback=loss_callback, **ledidi_params_with_history)
+        result = ledidi_with_callback(
+            oracle_wrapped,
+            initialization,
+            y_bar,
+            callback=loss_callback,
+            edit_reference=X if self.initialization_sequence_provider is not None else None,
+            **ledidi_params_with_history,
+        )
 
         # Handle result - ledidi (history is always returned now)
         if isinstance(result, list):
@@ -1397,6 +1467,13 @@ class LedidiGenerator:
             # Single tensor returned (shouldn't happen since we force return_history)
             X_bar = result
             history = None
+
+        X_bar = X_bar.to(device)
+        hard_budget: HardEditBudget | None
+        X_bar, hard_budget = edit_accounting.apply_hard_budget(
+            X_bar,
+            self.hard_edit_budget_fraction,
+        )
 
         # Log how many sequences were generated
         n_sequences = X_bar.shape[0]
@@ -1426,10 +1503,7 @@ class LedidiGenerator:
             objective_component_losses = prepared_objective_loss.component_per_sequence_losses(y_hat, y_bar)
             ranking_loss = objective_losses
             if self.loss_balance is not None:
-                references = X.expand(X_bar.shape[0], -1, -1)
-                inpainting_mask = X[0].sum(dim=0) == 1
-                edit_counts = LedidiWithCallback._per_sequence_edit_count(X_bar, references, inpainting_mask)
-                edit_fraction = edit_counts.to(objective_losses.dtype) / design_length
+                edit_fraction = edit_accounting.edit_counts(X_bar).to(objective_losses.dtype) / design_length
                 contributions = self.loss_balance.compose(objective_losses, edit_fraction)
                 ranking_loss = contributions.total_loss
                 candidate_loss_contributions = {
@@ -1492,12 +1566,12 @@ class LedidiGenerator:
                     )
                 logger.info(f"Computed all-track predictions: {all_predictions_designed.shape}")
 
-        # Compute edit counts vs original
+        # Report cumulative edits from A and stage-local edits from B.
         n_sequences = X_bar.shape[0]
-        orig_indices = X.argmax(dim=1).cpu()  # (1, design_length)
+        edit_diagnostics = edit_accounting.diagnostics(initialization, X_bar)
+        edit_counts = edit_diagnostics.cumulative_counts.cpu()
         designed_indices = X_bar.argmax(dim=1).cpu()  # (n_seqs, design_length)
-        edit_counts = (designed_indices != orig_indices.expand_as(designed_indices)).sum(dim=1)  # (n_seqs,)
-        logger.info(f"Edit counts vs original: {edit_counts.cpu().numpy()}")
+        logger.info(f"Edit counts vs original: {edit_counts.numpy()}")
 
         # Compute sequence composition
         original_stats = compute_sequence_stats(X)
@@ -1524,20 +1598,32 @@ class LedidiGenerator:
 
         results = {
             "original_sequences": X,
+            "initialization_sequences": initialization,
             "designed_sequences": X_bar,
             "original_predictions": y_orig,
+            "initialization_predictions": y_initial,
             "designed_predictions": y_hat,
             "target_predictions": None if targets_derived_from_model else y_bar,
             "improvements": improvements,
+            "stage_improvements": y_hat - y_initial,
             "all_predictions_original": all_predictions_original,
             "all_predictions_designed": all_predictions_designed,
             "edit_counts": edit_counts,
+            "cumulative_edit_counts": edit_counts,
+            "cumulative_edit_fractions": edit_diagnostics.cumulative_fractions.cpu(),
+            "stage_edit_counts": edit_diagnostics.stage_counts.cpu(),
+            "stage_edit_fractions": edit_diagnostics.stage_fractions.cpu(),
             "pairwise_edit_counts": pairwise_edit_counts,
             "original_stats": original_stats,
             "designed_stats": designed_stats,
             "optimization_history": history,
             "sequence_snapshots": sequence_snapshots,
             "sequence_metadata": self.sequence_provider.get_metadata(),
+            "initialization_sequence_metadata": (
+                None
+                if self.initialization_sequence_provider is None
+                else self.initialization_sequence_provider.get_metadata()
+            ),
             "target_metadata": target_metadata,
             "model_info": {
                 "design_length": design_length,
@@ -1546,8 +1632,20 @@ class LedidiGenerator:
             "generation_params": {
                 "target_configs": self.target_configs,
                 "ledidi_params": self.ledidi_params,
+                "hard_edit_budget_fraction": self.hard_edit_budget_fraction,
             },
         }
+
+        if hard_budget is not None:
+            results["hard_edit_budget"] = {
+                "fraction": hard_budget.fraction,
+                "allowance": hard_budget.allowance,
+                "candidate_counts": hard_budget.candidate_counts.cpu(),
+                "feasible": hard_budget.feasible.cpu(),
+                "retained_indices": hard_budget.retained_indices.cpu(),
+            }
+        else:
+            results["hard_edit_budget"] = None
 
         if objective_losses is not None:
             results["targets_derived_from_model"] = targets_derived_from_model

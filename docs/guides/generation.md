@@ -108,6 +108,7 @@ Target values are the desired model predictions for each track. Tracks not liste
 | `generator.ledidi_params.early_stopping_iter` | Stop if no improvement for N steps | `500` |
 | `generator.ledidi_params.min_improvement` | Minimum loss improvement threshold | `1e-4` |
 | `generator.ledidi_params.trajectory_interval` | Capture sampled pre-update states every N steps; iteration 1 is always included | `null` (off) |
+| `generator.hard_edit_budget_fraction` | Strict cumulative edit cap relative to the natural input sequence | `null` (unbound) |
 
 ### Target configuration
 
@@ -197,6 +198,41 @@ Normalized mode uses a differentiable summed-L1 edit-count proxy; the
 configured `input_loss` remains reserved for canonical mode. Omitting
 `loss_balance` preserves Ledidi's configured `input_loss`, `output_loss`, and
 `l` equation exactly.
+
+Set `generator.hard_edit_budget_fraction=0.1` to guarantee that returned
+candidates change at most 10% of positions. The integer allowance is
+`floor(fraction * sequence_length)`. This hard filter is independent of the
+soft `loss_balance.edit_budget_fraction`; generation raises a clear error when
+none of the sampled candidates satisfy the cap.
+
+## Manual multi-stage design
+
+A later stage can start from a previous result while retaining the natural
+sequence as the persistent edit and budget reference. Keep `data` pointed at
+the original sequence A and supply the stage-1 result B through the optional
+initialization provider:
+
+```bash
+uv run python regrex/generate.py \
+    data=generate/fasta \
+    data.file_path=/path/to/original_A.fa \
+    data@generator.initialization_sequence_provider=generate/fasta \
+    generator.initialization_sequence_provider.file_path=/runs/stage1/generated_sequences/designed_sequence_rank1.txt \
+    generator.initialization_sequence_provider.file_format=txt \
+    generation_objective@generator.generation_objective=composite_specificity \
+    generator.generation_objective.components.0.weight=0.2 \
+    generator.generation_objective.components.2.weight=1.0 \
+    loss_balance@generator.loss_balance=normalized \
+    generator.loss_balance.edit_budget_fraction=0.1 \
+    generator.hard_edit_budget_fraction=0.1
+```
+
+The objective baseline and its frozen scales are prepared from B. Ledidi also
+initializes from B, while differentiable edit pressure, trajectory edit counts,
+final ranking, and the hard cap remain cumulative from A. Change objective
+components or weights between runs to implement stages such as “increase on
+signal, then quiet off signal.” This is deliberate manual chaining rather than
+a built-in stage scheduler.
 
 Set `generator.ledidi_params.trajectory_interval=N` to also write compressed
 `optimization_trajectory*.npz` archives. Each captured pre-update state includes
