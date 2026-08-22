@@ -747,6 +747,26 @@ class LedidiGenerator:
             fuzzy_match=fuzzy_match,
         )
 
+        resolved_indices = metadata["track_indices"]
+        if len(set(resolved_indices)) != len(resolved_indices):
+            collisions: dict[int, list[tuple[str, str]]] = {}
+            requested_names = list(track_targets)
+            resolved_names = metadata["track_names_resolved"]
+            for requested, resolved, index in zip(requested_names, resolved_names, resolved_indices, strict=True):
+                collisions.setdefault(index, []).append((requested, resolved))
+            colliding_names = "; ".join(
+                f"{requested!r} -> {resolved!r}"
+                for matches in collisions.values()
+                if len(matches) > 1
+                for requested, resolved in matches
+            )
+            msg = (
+                "Track names must resolve to distinct model tracks. "
+                f"Colliding requested/resolved names: {colliding_names}"
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
         # Move to device and add batch dimension
         y_bar = y_bar.to(device).unsqueeze(0)  # (1, n_tracks)
 
@@ -930,6 +950,15 @@ class LedidiGenerator:
             )
             all_y_bars.append(y_bar_i)
             all_metadata.append(meta_i)
+
+        threshold_free_modes = [bool(metadata.get("targets_derived_from_model", False)) for metadata in all_metadata]
+        if any(threshold_free_modes) and not all(threshold_free_modes):
+            msg = (
+                "generation_objective does not support mixing threshold-free target_names "
+                "with valued target configurations across models"
+            )
+            logger.error(msg)
+            raise ValueError(msg)
 
         # Always wrap in MultiModelDesignOracle for uniform handling
         # (single model is just a list of length 1)

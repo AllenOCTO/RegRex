@@ -547,6 +547,21 @@ class TestPrepareTargetFromNames:
         assert metadata["n_specified_tracks"] == 1
         assert metadata["track_indices"] == [1]  # track_B is at index 1
 
+    def test_fuzzy_names_resolving_to_same_track_raise(self):
+        """Distinct requested names cannot select the same model output."""
+        model = MockEnformer()
+        model.target_names = ["ATAC:sample"]
+        generator = self._make_generator(model, {"ATAC": 1.0, "atac:sample": 2.0})
+        generator.target_configs[0]["fuzzy_match"] = True
+
+        with pytest.raises(
+            ValueError,
+            match="Colliding requested/resolved names: 'ATAC' -> 'ATAC:sample'; 'atac:sample' -> 'ATAC:sample'",
+        ):
+            generator._prepare_target_from_names(
+                torch.device("cpu"), model=generator.models[0], config=generator.target_configs[0]
+            )
+
     def test_dict_target_names(self):
         """Test with dict target_names (pretrained/retrained model style)."""
         model = MockEnformer()
@@ -2746,6 +2761,26 @@ class TestGenerationObjectiveIntegration:
         assert kwargs["l"] == 0.37
         assert "objective_losses" not in results
         assert "objective_component_losses" not in results
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_objective_rejects_mixed_threshold_free_and_valued_models(
+        self, mock_ledidi_with_callback, tmp_path
+    ) -> None:
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 1)), MockEnformer(output_shape=(1, 1))],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs=[
+                {"target_names": ["track_0"], "sparsity_mode": "ignore", "fuzzy_match": False},
+                {"track_targets": {"track_0": 2.0}, "sparsity_mode": "ignore", "fuzzy_match": False},
+            ],
+            generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
+            output_path=str(tmp_path),
+        )
+
+        with pytest.raises(ValueError, match="mixing threshold-free target_names with valued target configurations"):
+            generator.generate()
+
+        mock_ledidi_with_callback.assert_not_called()
 
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_off_target_component_rejects_ignore_mode_without_off_outputs(
