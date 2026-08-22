@@ -126,11 +126,10 @@ class LedidiWithCallback(Ledidi):
             msg = f"loss_balance must be NormalizedLossComposition or null, got {type(loss_balance).__name__}"
             logger.error(msg)
             raise TypeError(msg)
-        if loss_balance is not None:
-            _validate_zero_legacy_weight(kwargs.get("l", 0.0), "l")
-
         self.weights: torch.Tensor | None = None
         super().__init__(*args, **kwargs)
+        if loss_balance is not None:
+            _validate_zero_legacy_weight(self.l, "l")
         if loss_balance is not None and not isinstance(self.output_loss, _PreparedObjectiveLoss):
             msg = "loss_balance requires a prepared generation_objective"
             logger.error(msg)

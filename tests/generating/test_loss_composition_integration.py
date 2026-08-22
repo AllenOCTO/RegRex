@@ -131,6 +131,20 @@ def test_direct_ledidi_rejects_invalid_legacy_weight() -> None:
         )
 
 
+def test_direct_ledidi_rejects_positional_legacy_weight() -> None:
+    with pytest.raises(ValueError, match=r"^l must be 0"):
+        LedidiWithCallback(
+            _ChannelOneOracle(),
+            (4, 4),
+            None,
+            torch.nn.L1Loss(),
+            _prepared_strength_loss(),
+            1,
+            0.1,
+            loss_balance=NormalizedLossComposition(0.5, 0.1),
+        )
+
+
 def test_direct_ledidi_requires_prepared_objective() -> None:
     with pytest.raises(ValueError, match="prepared generation_objective"):
         LedidiWithCallback(
