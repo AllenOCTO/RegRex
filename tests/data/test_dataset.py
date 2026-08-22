@@ -16,7 +16,7 @@ from regrex.data.dataset import (
 from regrex.data.zarr_dataset import SingleSpecieDataset
 from regrex.utils.sequence_encoding import NUM_BASES
 
-L, T, C = 40, 4, 3
+L, OUTPUT_BINS, C = 40, 4, 3
 N_SAMPLES = {"human": 12, "mouse": 8}
 SPLIT_CONFIG = {"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": ["chr2"], "test_chroms": []}
 
@@ -39,7 +39,7 @@ def tiny_dataset(tmp_path):
     for sp, n in N_SAMPLES.items():
         g = root.create_group(sp)
         g.create_array("seq", data=rng.integers(0, NUM_BASES, size=(n, L), dtype=np.uint8))
-        g.create_array("target", data=np.abs(rng.standard_normal((n, T, C))).astype(np.float32))
+        g.create_array("target", data=np.abs(rng.standard_normal((n, OUTPUT_BINS, C))).astype(np.float32))
         g.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
         chroms = ["chr1"] * (n // 2) + ["chr2"] * (n - n // 2)
         pd.DataFrame(
@@ -54,7 +54,7 @@ def tiny_dataset(tmp_path):
         ).to_parquet(tables / f"{sp}_coords.parquet", index=False)
 
     root["human"].create_array(
-        "target__cpm", data=np.abs(rng.standard_normal((N_SAMPLES["human"], T, C))).astype(np.float32)
+        "target__cpm", data=np.abs(rng.standard_normal((N_SAMPLES["human"], OUTPUT_BINS, C))).astype(np.float32)
     )
     root.require_group("target_processing")
     pd.DataFrame(
@@ -74,7 +74,7 @@ def test_legacy_store_missing_schema_version_falls_back(tmp_path):
     root = zarr.open_group(str(store), mode="w")  # deliberately NOT stamped
     g = root.create_group("human")
     g.create_array("seq", data=np.zeros((3, L), dtype=np.uint8))
-    g.create_array("target", data=np.zeros((3, T, C), dtype=np.float32))
+    g.create_array("target", data=np.zeros((3, OUTPUT_BINS, C), dtype=np.float32))
 
     ds = open_dataset(store)
     assert ds.schema_version == UNSPECIFIED_SCHEMA_VERSION == 0
@@ -89,7 +89,7 @@ def test_open_dataset_discovers_species_tables_and_describe(tiny_dataset):
 
     human = next(s for s in ds.species if s.name == "human")
     assert human.n_samples == N_SAMPLES["human"]
-    assert human.output_bins == T
+    assert human.output_bins == OUTPUT_BINS
     assert human.n_celltypes == C
     assert human.target_arrays == ("target", "target__cpm")
     assert human.has_coords is True
