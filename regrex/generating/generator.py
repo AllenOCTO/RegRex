@@ -1178,9 +1178,7 @@ class LedidiGenerator:
                 baseline=y_orig,
                 on_target_indices=self._objective_on_target_indices(target_metadata),
             )
-            targets_derived_from_model = any(
-                item.get("targets_derived_from_model", False) for item in target_metadata
-            )
+            targets_derived_from_model = any(item.get("targets_derived_from_model", False) for item in target_metadata)
 
         if not targets_derived_from_model:
             logger.info(f"Target predictions: {y_bar.squeeze().cpu().numpy()}")
