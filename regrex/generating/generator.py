@@ -129,15 +129,22 @@ class LedidiWithCallback(Ledidi):
         references: torch.Tensor,
         inpainting_mask: torch.Tensor,
     ) -> torch.Tensor:
-        """Evaluate Ledidi's input penalty separately for each sample."""
+        """Decompose Ledidi's batch input penalty into per-sample values."""
+        reduction = getattr(self.input_loss, "reduction", None)
+        if reduction not in {"sum", "mean"}:
+            msg = f"trajectory capture requires an input_loss with reduction='sum' or 'mean'; got {reduction!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+        batch_size = sampled_sequences.shape[0]
+        normalizer = 2 if reduction == "sum" else batch_size * 2
         return torch.stack(
             [
                 self.input_loss(
                     sampled_sequences[index : index + 1, :, inpainting_mask],
                     references[index : index + 1, :, inpainting_mask],
                 ).reshape(())
-                / 2
-                for index in range(sampled_sequences.shape[0])
+                / normalizer
+                for index in range(batch_size)
             ]
         )
 

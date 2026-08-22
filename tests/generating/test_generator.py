@@ -1094,6 +1094,62 @@ class TestTrajectoryCapture:
 
         assert history["trajectory"] == []
 
+    def test_mean_input_loss_preserves_batch_scale_and_candidate_ranking(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(),
+            shape=(4, 1),
+            input_loss=torch.nn.L1Loss(reduction="mean"),
+            batch_size=2,
+        )
+        references = torch.zeros(2, 4, 1)
+        references[:, 0, :] = 1
+        samples = references.clone()
+        samples[1, 0, :] = 0
+        samples[1, 1, :] = 1
+
+        penalties = designer._per_sequence_input_loss(samples, references, torch.ones(1, dtype=torch.bool))
+        batch_penalty = designer.input_loss(samples, references) / (samples.shape[0] * 2)
+        sampled_totals = torch.tensor([0.2, 0.0]) + penalties
+
+        torch.testing.assert_close(penalties, torch.tensor([0.0, 0.125]))
+        torch.testing.assert_close(penalties.mean(), batch_penalty)
+        assert sampled_totals.argmin().item() == 1
+
+    def test_sum_input_loss_preserves_canonical_edit_count_scale(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(),
+            shape=(4, 1),
+            input_loss=torch.nn.L1Loss(reduction="sum"),
+            batch_size=2,
+        )
+        references = torch.zeros(2, 4, 1)
+        references[:, 0, :] = 1
+        samples = references.clone()
+        samples[1, 0, :] = 0
+        samples[1, 1, :] = 1
+
+        penalties = designer._per_sequence_input_loss(samples, references, torch.ones(1, dtype=torch.bool))
+        batch_penalty = designer.input_loss(samples, references) / (samples.shape[0] * 2)
+
+        torch.testing.assert_close(penalties, torch.tensor([0.0, 1.0]))
+        torch.testing.assert_close(penalties.mean(), batch_penalty)
+
+    def test_non_decomposable_input_loss_is_rejected_for_trajectories(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(),
+            shape=(4, 1),
+            input_loss=torch.nn.L1Loss(reduction="none"),
+            batch_size=2,
+        )
+        references = torch.zeros(2, 4, 1)
+
+        with pytest.raises(ValueError, match="reduction='sum' or 'mean'"):
+            designer._per_sequence_input_loss(
+                references,
+                references,
+                torch.ones(1, dtype=torch.bool),
+            )
+
     def test_trajectory_does_not_require_scalar_history(self) -> None:
         designer = LedidiWithCallback(
             _ConstantOracle(value=1.0),
