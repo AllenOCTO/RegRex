@@ -8,7 +8,7 @@ from numbers import Real
 import torch
 
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import NUM_BASES, ONEHOT_PAD
+from regrex.utils.sequence_encoding import N_INDEX, NUM_BASES, ONEHOT_N, ONEHOT_PAD
 
 logger = setup_logger(__name__)
 
@@ -99,8 +99,8 @@ class EditAccounting:
         self._validate_comparison(comparison, "comparison")
         self._validate_candidates(candidates)
 
-        candidate_indices = candidates.argmax(dim=1)
-        comparison_indices = comparison.argmax(dim=1).expand(candidates.shape[0], -1)
+        candidate_indices = self._discrete_indices(candidates)
+        comparison_indices = self._discrete_indices(comparison).expand(candidates.shape[0], -1)
         changed = candidate_indices != comparison_indices
         return (changed & self._valid_position_mask.unsqueeze(0)).sum(dim=1)
 
@@ -156,6 +156,19 @@ class EditAccounting:
             retained_indices=retained_indices,
         )
         return candidates.index_select(0, retained_indices), budget
+
+    @staticmethod
+    def _discrete_indices(sequences: torch.Tensor) -> torch.Tensor:
+        """Convert channels-first sequence encodings to discrete base indices.
+
+        ``argmax`` alone maps canonical ``N`` (`[0, 0, 0, 0]`) to A. Preserve
+        the encoding contract by assigning those positions :data:`N_INDEX`.
+        Padding is separately excluded by the persistent reference mask.
+        """
+        indices = sequences.argmax(dim=1)
+        n_vector = sequences.new_tensor(ONEHOT_N).view(1, NUM_BASES, 1)
+        is_n = torch.isclose(sequences, n_vector).all(dim=1)
+        return indices.masked_fill(is_n, N_INDEX)
 
     @staticmethod
     def _position_mask(sequences: torch.Tensor) -> torch.Tensor:

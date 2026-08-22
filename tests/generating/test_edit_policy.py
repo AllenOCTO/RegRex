@@ -118,6 +118,13 @@ def test_reference_and_initialization_require_matching_padding_masks() -> None:
         accounting.diagnostics(_sequence([0, 0, 0]), original)
 
 
+@pytest.mark.parametrize("candidate_base", [0, 2])
+def test_canonical_n_to_concrete_base_is_an_edit(candidate_base: int) -> None:
+    original = torch.zeros(1, NUM_BASES, 1)
+
+    assert EditAccounting(original).edit_counts(_sequence([candidate_base])).tolist() == [1]
+
+
 def test_canonical_n_is_content_for_sampled_ledidi_candidates() -> None:
     original = torch.zeros(1, NUM_BASES, 3)
     original[0, 0, 0] = 1
