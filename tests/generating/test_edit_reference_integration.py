@@ -65,6 +65,60 @@ def test_fit_uses_original_for_initial_loss_and_trajectory_edits() -> None:
     assert history["trajectory"][0]["sampled_edit_count"].tolist() == [2]
 
 
+def test_canonical_l1_counts_n_to_base_and_excludes_padding() -> None:
+    reference = torch.zeros(1, 4, 3)
+    reference[0, 0, 0] = 1.0
+    reference[0, :, 2] = torch.tensor(ONEHOT_PAD)
+    initialization = reference.clone()
+    initialization[0, 0, 1] = 1.0
+    candidate = _sequence([0, 0, 0])
+    designer = LedidiWithCallback(
+        _ChannelOneModel(),
+        shape=(4, 3),
+        input_loss=torch.nn.L1Loss(reduction="sum"),
+        output_loss=torch.nn.MSELoss(),
+        l=1,
+        batch_size=1,
+        max_iter=1,
+        early_stopping_iter=2,
+        trajectory_interval=1,
+        return_history=True,
+        verbose=False,
+    )
+    designer.forward = lambda _sequence: candidate + 0.0 * designer.weights.sum()  # type: ignore[method-assign,union-attr]
+
+    _, history = designer.fit_transform(initialization, torch.zeros(1, 1), edit_reference=reference)
+
+    assert history["initial_input_loss"] == 1.0
+    assert history["input_loss"] == [1.0]
+    assert history["mean_edits"] == [1.0]
+    torch.testing.assert_close(history["trajectory"][0]["sampled_input_loss"], torch.tensor([1.0]))
+
+
+def test_canonical_l1_base_substitution_is_unchanged_without_edit_reference() -> None:
+    original = _sequence([0, 0])
+    candidate = _sequence([1, 0])
+    designer = LedidiWithCallback(
+        _ChannelOneModel(),
+        shape=(4, 2),
+        input_loss=torch.nn.L1Loss(reduction="sum"),
+        output_loss=torch.nn.MSELoss(),
+        l=1,
+        batch_size=1,
+        max_iter=1,
+        early_stopping_iter=2,
+        trajectory_interval=1,
+        return_history=True,
+        verbose=False,
+    )
+    designer.forward = lambda _sequence: candidate + 0.0 * designer.weights.sum()  # type: ignore[method-assign,union-attr]
+
+    _, history = designer.fit_transform(original, torch.zeros(1, 1))
+
+    assert history["input_loss"] == [1.0]
+    torch.testing.assert_close(history["trajectory"][0]["sampled_input_loss"], torch.tensor([1.0]))
+
+
 def test_normalized_edit_proxy_counts_n_and_excludes_padding() -> None:
     reference = torch.zeros(1, 4, 3)
     reference[0, 0, 0] = 1.0

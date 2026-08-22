@@ -208,7 +208,7 @@ class LedidiWithCallback(Ledidi):
             raise ValueError(msg)
         batch_size = sampled_sequences.shape[0]
         normalizer = 2 if reduction == "sum" else batch_size * 2
-        return torch.stack(
+        per_sequence_losses = torch.stack(
             [
                 self.input_loss(
                     sampled_sequences[index : index + 1, :, inpainting_mask],
@@ -218,6 +218,16 @@ class LedidiWithCallback(Ledidi):
                 for index in range(batch_size)
             ]
         )
+        if not isinstance(self.input_loss, torch.nn.L1Loss):
+            return per_sequence_losses
+
+        reference_indices = EditAccounting.discrete_indices(references)[:, inpainting_mask]
+        n_positions = reference_indices == N_INDEX
+        n_differences = torch.abs(sampled_sequences[:, :, inpainting_mask] - references[:, :, inpainting_mask])
+        n_differences = (n_differences.sum(dim=1) * n_positions).sum(dim=1)
+        if reduction == "mean":
+            n_differences = n_differences / (sampled_sequences.shape[1] * inpainting_mask.sum())
+        return per_sequence_losses + n_differences / normalizer
 
     def _compose_losses(
         self,
@@ -356,13 +366,7 @@ class LedidiWithCallback(Ledidi):
             initial_edit_count = self._per_sequence_edit_count(X, edit_reference, inpainting_mask).mean()
             initial_edit_fraction = initial_edit_count / X.shape[-1]
             if self.loss_balance is None:
-                initial_input_loss = (
-                    self.input_loss(
-                        X[:, :, inpainting_mask],
-                        edit_reference[:, :, inpainting_mask],
-                    )
-                    / 2
-                )
+                initial_input_loss = self._per_sequence_input_loss(X, edit_reference, inpainting_mask).mean()
             else:
                 initial_input_loss = initial_edit_count
         initial_losses = self._compose_losses(
@@ -407,10 +411,7 @@ class LedidiWithCallback(Ledidi):
 
             per_sequence_edit_count: torch.Tensor | None = None
             if self.loss_balance is None:
-                input_loss = self.input_loss(
-                    X_hat[:, :, inpainting_mask],
-                    X_[:, :, inpainting_mask],
-                ) / (X_hat.shape[0] * 2)
+                input_loss = self._per_sequence_input_loss(X_hat, X_, inpainting_mask).mean()
                 edit_fraction = input_loss.new_zeros(())
             else:
                 per_sequence_edit_count = self._per_sequence_edit_count(X_hat, X_, inpainting_mask)
