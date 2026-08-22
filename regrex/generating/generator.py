@@ -364,9 +364,7 @@ class LedidiWithCallback(Ledidi):
             )
             with torch.no_grad():
                 components = (
-                    self._component_per_sequence_losses(y_hat, y_bar)
-                    if self.return_history or should_capture
-                    else {}
+                    self._component_per_sequence_losses(y_hat, y_bar) if self.return_history or should_capture else {}
                 )
                 if should_capture:
                     sampled_output_loss = self._per_sequence_output_loss(y_hat, y_bar)
