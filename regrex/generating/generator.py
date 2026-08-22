@@ -19,6 +19,7 @@ import wandb
 from ledidi import Ledidi
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
+from regrex.data.sequences import SequenceProvider
 from regrex.generating.edit_policy import EditAccounting, HardEditBudget, validate_edit_fraction
 from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import WeightedCompositeObjective
@@ -305,10 +306,11 @@ class LedidiWithCallback(Ledidi):
         """Apply Ledidi with optional scalar history and sampled trajectories.
 
         Args:
-            X: One-hot optimization initialization of shape ``(1, 4, L)``.
+            X: One-hot stage initialization ``B`` of shape ``(1, 4, L)``.
             y_bar: Target predictions of shape ``(1, C)``.
-            edit_reference: Optional original sequence of shape ``(1, 4, L)``
-                used for all edit penalties. Defaults to ``X``.
+            edit_reference: Optional persistent original sequence ``A`` of shape
+                ``(1, 4, L)`` used for all edit penalties. Defaults to ``X`` for
+                canonical single-stage Ledidi use.
 
         Returns:
             Best designed sequence, or ``(sequence, history)`` when scalar
@@ -938,7 +940,7 @@ class LedidiGenerator:
         log_all_predictions: bool = False,
         generation_objective: WeightedCompositeObjective | None = None,
         loss_balance: NormalizedLossComposition | None = None,
-        initialization_sequence_provider=None,
+        initialization_sequence_provider: SequenceProvider | None = None,
         hard_edit_budget_fraction: float | None = None,
     ):
         # Convert Hydra ListConfig/DictConfig to plain Python types
