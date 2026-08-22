@@ -214,6 +214,16 @@ def resolve_target_array(
         msg = f"target array {array_name!r} pipeline fingerprint disagrees with its registry record"
         logger.error(msg)
         raise ValueError(msg)
+    # The registry promises specific target dimensions; a resized or mis-published array must
+    # not pass selection and deliver incompatible shapes/dtypes downstream.
+    if tuple(target.shape) != record.shape:
+        msg = f"target array {array_name!r} shape {tuple(target.shape)} disagrees with its record {record.shape}"
+        logger.error(msg)
+        raise ValueError(msg)
+    if str(target.dtype) != record.dtype:
+        msg = f"target array {array_name!r} dtype {target.dtype} disagrees with its record {record.dtype!r}"
+        logger.error(msg)
+        raise ValueError(msg)
     if expected_pipeline_fingerprint is not None and record.pipeline_fingerprint != expected_pipeline_fingerprint:
         msg = (
             f"target array {array_name!r} has pipeline fingerprint {record.pipeline_fingerprint}, "

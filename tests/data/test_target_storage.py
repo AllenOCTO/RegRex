@@ -80,3 +80,16 @@ def test_malformed_registry_raises(tmp_path) -> None:
     group.attrs[TARGET_MATERIALIZATIONS_ATTR] = "malformed"
     with pytest.raises(ValueError, match="must be a mapping"):
         get_materialization_registry(group)
+
+
+def test_resolve_rejects_shape_or_dtype_mismatch(tmp_path) -> None:
+    # A registered array whose dimensions drift from the published record must not pass
+    # selection and hand incompatible targets downstream, even when the fingerprint agrees.
+    group = _group(tmp_path)
+    record = _record()
+    derived = group.create_array("target_affine", data=np.zeros((3, 2, 2), dtype=np.float64))
+    derived.attrs[TARGET_PIPELINE_FINGERPRINT_ATTR] = record.pipeline_fingerprint
+    group.attrs[TARGET_MATERIALIZATIONS_ATTR] = {"target_affine": record.to_dict()}
+
+    with pytest.raises(ValueError, match="dtype"):
+        resolve_target_array(group, "target_affine")
