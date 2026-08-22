@@ -5,6 +5,7 @@ This module contains the main generator class that orchestrates the sequence
 design workflow using any model as an oracle and various sequence providers.
 """
 
+import math
 import os
 import time
 from collections.abc import Callable
@@ -47,8 +48,8 @@ class LedidiWithCallback(Ledidi):
                      count as progress and reset early stopping counter.
                      E.g. 1e-4 means loss must drop by 0.01%.
         """
-        if min_improvement < 0:
-            msg = "min_improvement must be non-negative"
+        if not math.isfinite(min_improvement) or min_improvement < 0:
+            msg = "min_improvement must be finite and non-negative"
             logger.error(msg)
             raise ValueError(msg)
         self.weights: torch.Tensor | None = None  # This will be initialized in the parent class
@@ -960,6 +961,12 @@ class LedidiGenerator:
             logger.error(msg)
             raise ValueError(msg)
 
+        sparsity_modes = {metadata.get("sparsity_mode", "ignore") for metadata in all_metadata}
+        if self.generation_objective is not None and len(sparsity_modes) > 1:
+            msg = "generation_objective does not support mixing sparsity_mode='ignore' and 'zero' across models"
+            logger.error(msg)
+            raise ValueError(msg)
+
         # Always wrap in MultiModelDesignOracle for uniform handling
         # (single model is just a list of length 1)
         if len(per_model_oracles) > 1:
@@ -1543,14 +1550,8 @@ class LedidiGenerator:
         track_names_resolved = agg_meta["track_names_resolved"]
         sparsity_mode = agg_meta["sparsity_mode"]
 
-        # Build display track names from resolved names or model target_names
-        all_track_names: list[str]
-        if track_names_resolved:
-            all_track_names = track_names_resolved
-        else:
-            all_track_names = [n for names in self._get_all_track_names() for n in names]
-
-        # Decide which tracks to display based on sparsity mode
+        # Use selected names for sparse outputs and full model names for zero-mode outputs.
+        all_track_names = [name for names in self._get_all_track_names() for name in names]
         if sparsity_mode == "ignore" and track_names_resolved:
             display_track_names = track_names_resolved
         else:

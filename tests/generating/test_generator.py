@@ -1048,9 +1048,10 @@ class TestEarlyStoppingTolerance:
         designer = LedidiWithCallback(oracle, shape=(4, 100))
         assert designer.min_improvement == 1e-4
 
-    def test_negative_min_improvement_raises(self):
-        with pytest.raises(ValueError, match="min_improvement must be non-negative"):
-            LedidiWithCallback(_ConstantOracle(), shape=(4, 100), min_improvement=-0.1)
+    @pytest.mark.parametrize("min_improvement", [-0.1, float("nan"), float("inf"), float("-inf")])
+    def test_non_finite_or_negative_min_improvement_raises(self, min_improvement):
+        with pytest.raises(ValueError, match="min_improvement must be finite and non-negative"):
+            LedidiWithCallback(_ConstantOracle(), shape=(4, 100), min_improvement=min_improvement)
 
     def test_improvement_tolerance_is_sign_safe(self):
         designer = LedidiWithCallback(_ConstantOracle(), shape=(4, 100), min_improvement=0.1)
@@ -2714,6 +2715,8 @@ class TestGenerationObjectiveIntegration:
             generator._log_sequence_analysis(results)
 
         assert all("Target" not in call.kwargs["yticklabels"] for call in mock_heatmap.call_args_list)
+        assert mock_heatmap.call_args_list[0].kwargs["xticklabels"] == model.target_names
+        assert mock_heatmap.call_args_list[1].kwargs["xticklabels"] == model.target_names
 
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_objective_registered_state_moves_to_generation_device(self, mock_ledidi_with_callback, tmp_path) -> None:
@@ -2778,6 +2781,24 @@ class TestGenerationObjectiveIntegration:
         )
 
         with pytest.raises(ValueError, match="mixing threshold-free target_names with valued target configurations"):
+            generator.generate()
+
+        mock_ledidi_with_callback.assert_not_called()
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_objective_rejects_mixed_sparsity_modes(self, mock_ledidi_with_callback, tmp_path) -> None:
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 2)), MockEnformer(output_shape=(1, 2))],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs=[
+                {"track_targets": {"track_0": 2.0}, "sparsity_mode": "ignore", "fuzzy_match": False},
+                {"track_targets": {"track_0": 2.0}, "sparsity_mode": "zero", "fuzzy_match": False},
+            ],
+            generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
+            output_path=str(tmp_path),
+        )
+
+        with pytest.raises(ValueError, match="mixing sparsity_mode='ignore' and 'zero'"):
             generator.generate()
 
         mock_ledidi_with_callback.assert_not_called()
