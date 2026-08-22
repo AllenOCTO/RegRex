@@ -325,18 +325,7 @@ def finalize_prediction_cache_identity(
     species: str | None,
     target_names: Sequence[str],
 ) -> tuple[dict[str, object], str]:
-    """Add split- and head-specific inputs, returning the identity and its digest.
-
-    Args:
-        base_identity: Model, data, and code identity shared by all splits.
-        split: Split being evaluated.
-        dataset_identity: Identity of the split's resolved dataset.
-        species: Head being evaluated (``None`` for single-head evaluation).
-        target_names: Ordered track vocabulary of that head.
-
-    Returns:
-        The full cache identity and its SHA-256 digest.
-    """
+    """Fingerprint the split, dataset, head, and ordered vocabulary."""
     identity = {
         **base_identity,
         "evaluation": {

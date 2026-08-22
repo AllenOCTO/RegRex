@@ -8,7 +8,7 @@ from regrex.evaluation.manifest import (
     load_validated_enhancer_entry,
 )
 from regrex.evaluation.metrics_registry import METRIC_REGISTRY
-from regrex.evaluation.predictor import PredBundle, PredictionBundles, predict_and_cache
+from regrex.evaluation.predictor import PredBundle, predict_and_cache
 from regrex.evaluation.prepare_manifest import (
     prepare_evaluation_manifest,
     prepare_validated_enhancer_eval,
@@ -21,7 +21,6 @@ __all__ = [
     "EvaluationManifest",
     "EvaluationResults",
     "METRIC_REGISTRY",
-    "PredictionBundles",
     "PredBundle",
     "ValidatedEnhancerEntry",
     "ValidatedEnhancerResult",

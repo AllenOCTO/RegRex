@@ -26,7 +26,6 @@ from regrex.evaluation.predictor import PredBundle
 
 
 def _synthetic_bundle(split: str, species: str | None, target_names: list[str], n_samples: int = 8) -> PredBundle:
-    """Build a bundle of ``(n_samples, 4, len(target_names))`` random predictions."""
     rng = np.random.default_rng(len(target_names))
     shape = (n_samples, 4, len(target_names))
     preds = rng.standard_normal(shape).astype(np.float32)
@@ -158,7 +157,7 @@ class TestRunEvaluation:
             split="test",
             target_names=[f"track_{index}" for index in range(C)],
         )
-        mock_predict.return_value = [bundle]
+        mock_predict.return_value = {"test": bundle}
 
         with patch("regrex.evaluation.evaluator.instantiate") as mock_inst:
             mock_dm = MagicMock()
@@ -177,7 +176,6 @@ class TestRunEvaluation:
         assert len(result) == 2
         assert set(result["metric"]) == {"mae", "mse"}
         assert all(np.isfinite(result["mean"]))
-        # Single-head entries carry no species identity but keep their vocabulary.
         assert result["species"].isna().all()
         assert result["target_names"].iloc[0] == ["track_0", "track_1", "track_2"]
         assert mock_predict.call_args.kwargs["model_reference"].endswith("model.ckpt")
@@ -194,13 +192,12 @@ class TestRunEvaluation:
         mock_cfg: dict,
         mock_manifest: EvaluationManifest,
     ) -> None:
-        """Heads of different width produce separately identified rows."""
         mock_load_model.return_value = MagicMock()
         mock_resolve_cfg.return_value = OmegaConf.create({"_target_": "unittest.mock.MagicMock"})
-        mock_predict.return_value = [
-            _synthetic_bundle(split="test", species="hg38", target_names=["h0", "h1", "h2"]),
-            _synthetic_bundle(split="test", species="mm10", target_names=["m0", "m1"]),
-        ]
+        mock_predict.return_value = {
+            ("test", "hg38"): _synthetic_bundle(split="test", species="hg38", target_names=["h0", "h1", "h2"]),
+            ("test", "mm10"): _synthetic_bundle(split="test", species="mm10", target_names=["m0", "m1"]),
+        }
 
         with patch("regrex.evaluation.evaluator.instantiate"):
             result = run_evaluation(mock_manifest, mock_cfg).stage1

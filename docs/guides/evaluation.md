@@ -65,19 +65,15 @@ manifest:
 |-------|---------|-------------|
 | `splits` | `[test]` | Which data splits to evaluate |
 | `metrics` | `[pearson_per_target, mae, mse, cosine]` | Metrics to compute |
-| `eval_species` | `null` | Species/heads to evaluate (multi-species datasets) |
-| `model_species` | `null` | Head to route predictions (multi-species models) |
+| `eval_species` | `null` | Dataset species to evaluate; matching model heads are selected |
+| `model_species` | `null` | Reserved for future cross-species routing; currently unused |
 
 ### Multi-species entries
 
-Each species listed in `eval_species` is evaluated as its own head: predictions
-are never pooled across heads, and every result row carries the `species` it
-came from together with that head's ordered `target_names`. Heads are resolved
-against the model's `target_names`, and the run fails loudly when identity is
-ambiguous or unsatisfiable — a requested species with no matching head, a model
-that exposes per-species heads while the entry sets no `eval_species`, a flat
-target vocabulary requested for more than one species, or a species the dataset
-provides no data for.
+Each `eval_species` value produces a separate cache, prediction bundle, and
+result row with its ordered `target_names`, preventing semantically different
+heads from being pooled. Requested species must exist in both the dataset and
+per-species model vocabulary; a flat vocabulary can serve only one species.
 
 ## Available Metrics
 
@@ -152,12 +148,9 @@ force re-computation.
 
 ### Programmatic prediction access
 
-``predict_and_cache()`` returns an ordered ``PredictionBundles`` collection.
-Iterate over it for all ``(split, species)`` bundles or use an exact key such
-as ``bundles[("test", "human")]``. Existing single-head callers can continue
-to use ``bundles["test"]``, ``items()``, ``keys()``, and ``values()``.
-A split-only lookup fails when several heads share that split, preventing an
-implicit merge or overwrite.
+``predict_and_cache()`` returns an ordered dictionary. Single-head runs retain
+split keys such as ``bundles["test"]``; multi-head runs use exact keys such as
+``bundles[("test", "human")]``. Iterate over ``values()`` to process every bundle.
 
 ## Architecture
 

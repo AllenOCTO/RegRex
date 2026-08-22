@@ -216,20 +216,16 @@ def _run_stage1_evaluation(
         logger.info("  Splits: %s", entry.splits)
         logger.info("  Metrics: %s", entry.metrics)
 
-        # Load model
         model = load_model(entry.model, device=str(device))
 
-        # Instantiate datamodule
         data_cfg = _resolve_data_config(entry.dataset, seed)
         datamodule = instantiate(data_cfg)
-        # setup(stage=None) creates all splits; stage="test" only creates test dataset
         needs_train_val = any(s in ("train", "val") for s in entry.splits)
         if needs_train_val:
             datamodule.setup(stage=None)
         else:
             datamodule.setup(stage="test")
 
-        # Run predictions
         bundles = predict_and_cache(
             model=model,
             datamodule=datamodule,
@@ -243,8 +239,7 @@ def _run_stage1_evaluation(
             use_cache=use_cache,
         )
 
-        # Compute metrics per (split, head)
-        for bundle in bundles:
+        for bundle in bundles.values():
             metric_results = _compute_metrics_for_bundle(bundle, entry.metrics, device, metric_batch_size)
 
             for result in metric_results:
@@ -263,7 +258,7 @@ def _run_stage1_evaluation(
                     }
                 )
 
-        # Free GPU memory between entries
+        # Avoid retaining one large model while the next entry loads.
         del model
         torch.cuda.empty_cache() if device.type == "cuda" else None
 

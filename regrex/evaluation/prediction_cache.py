@@ -20,9 +20,6 @@ logger = setup_logger(__name__)
 class PredBundle:
     """Container for prediction results of one split and one model head.
 
-    Predictions from different species/heads are never combined: each head owns
-    a bundle whose ``target_names`` names its ``C`` tracks in output order.
-
     Attributes:
         preds: Full predictions (N, output_bins, C) in native model output shape.
         targets: Full targets (N, output_bins, C) center-cropped to match output.
@@ -45,19 +42,12 @@ class PredBundle:
 
 
 def _cache_path(cache_dir: Path, entry_name: str, split: str, species: str | None = None) -> Path:
-    """Construct a cache file path for an evaluation entry, split, and head."""
     if species is None:
         return cache_dir / f"{entry_name}__{split}.npz"
     return cache_dir / f"{entry_name}__{split}__{species}.npz"
 
 
 def _validate_bundle(bundle: PredBundle) -> None:
-    """Validate array shape and target-vocabulary contracts.
-
-    Raises:
-        ValueError: If the arrays disagree on shape, or the ordered target
-            vocabulary does not name exactly one track per output channel.
-    """
     if bundle.preds.ndim != 3:
         msg = f"cached predictions must have shape (N, output_bins, C), got {bundle.preds.shape}"
         logger.error(msg)
@@ -90,12 +80,10 @@ def _validate_bundle(bundle: PredBundle) -> None:
 
 
 def _encode_species(species: str | None) -> str:
-    """Encode head identity for NPZ storage; the empty string means single-head."""
     return "" if species is None else species
 
 
 def _decode_species(stored: str) -> str | None:
-    """Invert :func:`_encode_species`."""
     return stored or None
 
 
@@ -106,19 +94,6 @@ def _load_cache(
     species: str | None,
     target_names: list[str],
 ) -> PredBundle | None:
-    """Load a cache only when identity, metadata, and array contracts match.
-
-    Args:
-        cache_file: Path to the cached ``.npz``.
-        expected_fingerprint: Identity digest the cache must carry.
-        split: Split the caller is evaluating.
-        species: Head the caller is evaluating (``None`` for single-head).
-        target_names: Ordered track vocabulary the caller expects.
-
-    Returns:
-        The cached bundle, or ``None`` when the cache is stale, unreadable, or
-        carries a different (split, species, vocabulary) identity.
-    """
     try:
         with np.load(str(cache_file), allow_pickle=False) as data:
             metadata_raw = data["cache_metadata"].item()

@@ -11,7 +11,6 @@ from regrex.evaluation.reporter import log_to_wandb, write_summary
 
 
 def _results_frame(species: list[str | None]) -> pd.DataFrame:
-    """Two-head (or single-head) Stage 1 results with one metric per head."""
     return pd.DataFrame(
         [
             {
@@ -32,8 +31,6 @@ def _results_frame(species: list[str | None]) -> pd.DataFrame:
 
 
 class _FakeRun:
-    """Minimal stand-in for a W&B run capturing summary keys."""
-
     def __init__(self) -> None:
         self.summary: dict[str, object] = {}
 
@@ -46,7 +43,6 @@ class _FakeRun:
 
 @pytest.fixture()
 def fake_wandb(monkeypatch: pytest.MonkeyPatch) -> _FakeRun:
-    """Install a stub ``wandb`` module and return the run it hands out."""
     run = _FakeRun()
     monkeypatch.setitem(
         sys.modules,
