@@ -10,7 +10,8 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 import regrex
-from regrex.evaluation.predictor import PredBundle, predict_and_cache
+from regrex.evaluation.prediction_cache import PredBundle, _cache_path
+from regrex.evaluation.predictor import predict_and_cache
 from regrex.models.base import BaseModel
 
 
@@ -457,6 +458,16 @@ def test_pred_bundle_constructor_keeps_legacy_defaults() -> None:
 
     assert bundle.split == ""
     assert bundle.target_names == []
+
+
+@pytest.mark.parametrize("species", ["human/v1", r"human\v1", "../human"])
+def test_species_cache_path_is_one_unique_component(tmp_path: Path, species: str) -> None:
+    cache_dir = tmp_path / "cache"
+    cache_file = _cache_path(cache_dir, "entry", "test", species)
+
+    assert cache_file.parent == cache_dir
+    assert "\\" not in cache_file.name
+    assert cache_file != _cache_path(cache_dir, "entry", "test", "human_v1")
 
 
 class TestSpeciesHeadIdentity:

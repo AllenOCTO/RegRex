@@ -6,6 +6,7 @@ import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote
 from zipfile import BadZipFile
 
 import numpy as np
@@ -44,7 +45,7 @@ class PredBundle:
 def _cache_path(cache_dir: Path, entry_name: str, split: str, species: str | None = None) -> Path:
     if species is None:
         return cache_dir / f"{entry_name}__{split}.npz"
-    return cache_dir / f"{entry_name}__{split}__{species}.npz"
+    return cache_dir / f"{entry_name}__{split}__{quote(species, safe='')}.npz"
 
 
 def _validate_bundle(bundle: PredBundle) -> None:
