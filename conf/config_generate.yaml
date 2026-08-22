@@ -4,6 +4,7 @@ defaults:
   - fill: random
   - generator: ledidi_example
   - generation_objective@generator.generation_objective: null
+  - loss_balance@generator.loss_balance: null
   - loss@generator.ledidi_params.input_loss: l1
   - loss@generator.ledidi_params.output_loss: poisson
   - logger: wandb

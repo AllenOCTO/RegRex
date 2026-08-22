@@ -1975,7 +1975,7 @@ class TestLogOptimizationHistory:
             gen._log_optimization_history(history)
             assert mock_log.call_count == 1
             logged_entry = mock_log.call_args_list[0][0][0]
-            assert "ledidi/mean_edits" not in logged_entry
+            assert "ledidi__mean_edits" not in logged_entry
 
 
 class TestLedidiWithCallbackFunction:

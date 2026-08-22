@@ -47,6 +47,8 @@ ledidi_params:
   verbose: true
   return_history: true
   trajectory_interval: null  # null disables capture; 1 captures every iteration
+# Optional normalized output/edit composition is supplied through
+# loss_balance@generator.loss_balance=normalized; null preserves canonical Ledidi.
 logging_config: {}
 log_all_predictions: false
 output_path: ${hydra:run.dir}/generated_sequences

@@ -19,6 +19,7 @@ import wandb
 from ledidi import Ledidi
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
+from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import WeightedCompositeObjective
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
@@ -32,6 +33,14 @@ from regrex.utils.track_utils import (
 )
 
 logger = setup_logger(__name__)
+
+_LOSS_DIAGNOSTIC_NAMES = (
+    "edit_fraction",
+    "normalized_output_loss",
+    "normalized_input_loss",
+    "weighted_output_contribution",
+    "weighted_input_contribution",
+)
 
 
 class _PreparedObjectiveLoss(torch.nn.Module):
@@ -74,6 +83,7 @@ class LedidiWithCallback(Ledidi):
         callback: Callable | None = None,
         min_improvement: float = 1e-4,
         trajectory_interval: int | None = None,
+        loss_balance: NormalizedLossComposition | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize Ledidi observability options.
@@ -84,6 +94,8 @@ class LedidiWithCallback(Ledidi):
                 to reset early stopping.
             trajectory_interval: Capture sampled pre-update state at iteration
                 1 and every N iterations. ``None`` disables capture.
+            loss_balance: Optional normalized output/edit-loss composition.
+                Omission preserves Ledidi's canonical ``output_loss + l * input_loss``.
         """
         if not math.isfinite(min_improvement) or min_improvement < 0:
             msg = "min_improvement must be finite and non-negative"
@@ -98,11 +110,25 @@ class LedidiWithCallback(Ledidi):
             logger.error(msg)
             raise ValueError(msg)
 
+        if loss_balance is not None and not isinstance(loss_balance, NormalizedLossComposition):
+            msg = f"loss_balance must be NormalizedLossComposition or null, got {type(loss_balance).__name__}"
+            logger.error(msg)
+            raise TypeError(msg)
+        if loss_balance is not None and float(kwargs.get("l", 0.0)) != 0.0:
+            msg = "ledidi_params.l must be 0 when loss_balance is configured"
+            logger.error(msg)
+            raise ValueError(msg)
+
         self.weights: torch.Tensor | None = None
         super().__init__(*args, **kwargs)
+        if loss_balance is not None and not isinstance(self.output_loss, _PreparedObjectiveLoss):
+            msg = "loss_balance requires a prepared generation_objective"
+            logger.error(msg)
+            raise ValueError(msg)
         self.callback = callback
         self.min_improvement = min_improvement
         self.trajectory_interval = trajectory_interval
+        self.loss_balance = loss_balance
         if self.trajectory_interval is not None:
             self._trajectory_output_loss_reduction()
 
@@ -138,13 +164,25 @@ class LedidiWithCallback(Ledidi):
         )
         return losses * predictions.shape[0] if reduction == "sum" else losses
 
+    @staticmethod
+    def _per_sequence_edit_count(
+        sampled_sequences: torch.Tensor,
+        references: torch.Tensor,
+        inpainting_mask: torch.Tensor,
+    ) -> torch.Tensor:
+        """Return differentiable edit-count proxies shaped ``(B,)``."""
+        differences = torch.abs(sampled_sequences[:, :, inpainting_mask] - references[:, :, inpainting_mask])
+        return differences.sum(dim=(1, 2)) / 2
+
     def _per_sequence_input_loss(
         self,
         sampled_sequences: torch.Tensor,
         references: torch.Tensor,
         inpainting_mask: torch.Tensor,
     ) -> torch.Tensor:
-        """Decompose Ledidi's batch input penalty into per-sample values."""
+        """Evaluate the active input penalty separately for each sample."""
+        if self.loss_balance is not None:
+            return self._per_sequence_edit_count(sampled_sequences, references, inpainting_mask)
         reduction = getattr(self.input_loss, "reduction", None)
         if reduction not in {"sum", "mean"}:
             msg = f"trajectory capture requires an input_loss with reduction='sum' or 'mean'; got {reduction!r}"
@@ -162,6 +200,51 @@ class LedidiWithCallback(Ledidi):
                 for index in range(batch_size)
             ]
         )
+
+    def _compose_losses(
+        self,
+        output_loss: torch.Tensor,
+        input_loss: torch.Tensor,
+        edit_fraction: torch.Tensor,
+    ) -> dict[str, torch.Tensor]:
+        """Apply either normalized composition or Ledidi's canonical equation."""
+        if self.loss_balance is None:
+            weighted_input = self.l * input_loss
+            return {
+                "input_loss": input_loss,
+                "output_loss": output_loss,
+                "edit_fraction": edit_fraction,
+                "normalized_output_loss": output_loss,
+                "normalized_input_loss": input_loss,
+                "weighted_output_contribution": output_loss,
+                "weighted_input_contribution": weighted_input,
+                "total_loss": output_loss + weighted_input,
+            }
+        contributions = self.loss_balance.compose(output_loss, edit_fraction)
+        return {
+            "input_loss": input_loss,
+            "output_loss": output_loss,
+            "edit_fraction": edit_fraction,
+            "normalized_output_loss": contributions.normalized_output_loss,
+            "normalized_input_loss": contributions.normalized_input_loss,
+            "weighted_output_contribution": contributions.weighted_output_contribution,
+            "weighted_input_contribution": contributions.weighted_input_contribution,
+            "total_loss": contributions.total_loss,
+        }
+
+    @staticmethod
+    def _trajectory_loss_diagnostics(
+        batch_losses: dict[str, torch.Tensor],
+        sampled_losses: dict[str, torch.Tensor],
+        best_sample_index: int,
+    ) -> dict[str, float | torch.Tensor]:
+        """Format normalized loss terms for one trajectory record."""
+        diagnostics: dict[str, float | torch.Tensor] = {}
+        for name in _LOSS_DIAGNOSTIC_NAMES:
+            diagnostics[f"batch_{name}"] = float(batch_losses[name].item())
+            diagnostics[name] = float(sampled_losses[name][best_sample_index].item())
+            diagnostics[f"sampled_{name}"] = sampled_losses[name].detach().cpu()
+        return diagnostics
 
     def _component_per_sequence_losses(
         self,
@@ -217,6 +300,8 @@ class LedidiWithCallback(Ledidi):
             "trajectory": [],
             "batch_size": self.batch_size,
         }
+        if self.loss_balance is not None:
+            history.update({name: [] for name in _LOSS_DIAGNOSTIC_NAMES})
 
         if self.input_mask is not None:
             self.weights.requires_grad = False
@@ -233,11 +318,13 @@ class LedidiWithCallback(Ledidi):
         initial_output_loss = self.output_loss(y_hat, y_bar)
         if getattr(self.output_loss, "reduction", None) == "sum":
             initial_output_loss = initial_output_loss * self.batch_size
-        output_loss = initial_output_loss.item()
+        initial_zero = initial_output_loss.new_zeros(())
+        initial_losses = self._compose_losses(initial_output_loss, initial_zero, initial_zero)
+        output_loss = float(initial_output_loss.item())
 
         best_input_loss = 0.0
         best_output_loss = output_loss
-        best_total_loss = output_loss
+        best_total_loss = float(initial_losses["total_loss"].item())
         best_sequence = X
         best_weights = torch.clone(self.weights)
 
@@ -259,21 +346,38 @@ class LedidiWithCallback(Ledidi):
             if hasattr(self, "target") and self.target is not None:
                 y_hat = y_hat[:, self.target]
 
-            input_loss = self.input_loss(X_hat[:, :, inpainting_mask], X_[:, :, inpainting_mask]) / (X_hat.shape[0] * 2)
+            per_sequence_edit_count = self._per_sequence_edit_count(X_hat, X_, inpainting_mask)
+            edit_fraction = per_sequence_edit_count.mean() / X_hat.shape[-1]
+            if self.loss_balance is None:
+                input_loss = self.input_loss(
+                    X_hat[:, :, inpainting_mask],
+                    X_[:, :, inpainting_mask],
+                ) / (X_hat.shape[0] * 2)
+            else:
+                input_loss = per_sequence_edit_count.mean()
             output_loss_tensor = self.output_loss(y_hat, y_bar)
-            total_loss = output_loss_tensor + self.l * input_loss
+            losses = self._compose_losses(output_loss_tensor, input_loss, edit_fraction)
+            total_loss = losses["total_loss"]
 
             should_capture = self.trajectory_interval is not None and (
                 iteration == 1 or iteration % self.trajectory_interval == 0
             )
             with torch.no_grad():
                 components = (
-                    self._component_per_sequence_losses(y_hat, y_bar) if self.return_history or should_capture else {}
+                    self._component_per_sequence_losses(y_hat, y_bar)
+                    if self.return_history or should_capture
+                    else {}
                 )
                 if should_capture:
                     sampled_output_loss = self._per_sequence_output_loss(y_hat, y_bar)
                     sampled_input_loss = self._per_sequence_input_loss(X_hat, X_, inpainting_mask)
-                    sampled_total_loss = sampled_output_loss + self.l * sampled_input_loss
+                    sampled_edit_fraction = per_sequence_edit_count / X_hat.shape[-1]
+                    sampled_losses = self._compose_losses(
+                        sampled_output_loss,
+                        sampled_input_loss,
+                        sampled_edit_fraction,
+                    )
+                    sampled_total_loss = sampled_losses["total_loss"]
                     sampled_sequence_indices = X_hat.argmax(dim=1).cpu()
                     reference_indices = X_.argmax(dim=1)
                     sampled_edit_count = (X_hat.argmax(dim=1) != reference_indices).sum(dim=1)
@@ -294,14 +398,22 @@ class LedidiWithCallback(Ledidi):
                             "sampled_input_loss": sampled_input_loss.cpu(),
                             "output_loss": float(sampled_output_loss[best_sample_index].item()),
                             "sampled_output_loss": sampled_output_loss.cpu(),
+                            **(
+                                self._trajectory_loss_diagnostics(losses, sampled_losses, best_sample_index)
+                                if self.loss_balance is not None
+                                else {}
+                            ),
                             "edit_count": int(sampled_edit_count[best_sample_index].item()),
                             "sampled_edit_count": sampled_edit_count.cpu(),
                             "total_loss": float(sampled_total_loss[best_sample_index].item()),
                             "sampled_total_loss": sampled_total_loss.cpu(),
                             "component_losses": {
-                                name: float(losses[best_sample_index].item()) for name, losses in components.items()
+                                name: float(component_losses[best_sample_index].item())
+                                for name, component_losses in components.items()
                             },
-                            "sampled_component_losses": {name: losses.cpu() for name, losses in components.items()},
+                            "sampled_component_losses": {
+                                name: component_losses.cpu() for name, component_losses in components.items()
+                            },
                         }
                     )
 
@@ -315,7 +427,7 @@ class LedidiWithCallback(Ledidi):
             mean_edits_val = (X_hat.argmax(dim=1) != X_.argmax(dim=1)).float().sum(dim=1).mean().item()
 
             if self.callback is not None:
-                self.callback(
+                callback_args = (
                     iteration,
                     input_loss_val,
                     output_loss_val,
@@ -323,6 +435,13 @@ class LedidiWithCallback(Ledidi):
                     mean_edits_val,
                     n_iter_wo_improvement,
                 )
+                if self.loss_balance is None:
+                    self.callback(*callback_args)
+                else:
+                    self.callback(
+                        *callback_args,
+                        loss_diagnostics={name: float(losses[name].item()) for name in _LOSS_DIAGNOSTIC_NAMES},
+                    )
 
             if self.verbose and iteration % self.report_iter == 0:
                 logger.info(
@@ -336,9 +455,12 @@ class LedidiWithCallback(Ledidi):
                 history["mean_edits"].append(mean_edits_val)
                 history["input_loss"].append(input_loss_val)
                 history["output_loss"].append(output_loss_val)
+                if self.loss_balance is not None:
+                    for name in _LOSS_DIAGNOSTIC_NAMES:
+                        history[name].append(float(losses[name].item()))
                 history["total_loss"].append(total_loss_val)
-                for name, losses in components.items():
-                    history["component_losses"].setdefault(name, []).append(float(losses.mean().item()))
+                for name, component_losses in components.items():
+                    history["component_losses"].setdefault(name, []).append(float(component_losses.mean().item()))
 
             if self._is_improvement(total_loss_val, best_total_loss):
                 best_input_loss = input_loss_val
@@ -750,6 +872,7 @@ class LedidiGenerator:
         output_path: str = "generated_sequences",
         log_all_predictions: bool = False,
         generation_objective: WeightedCompositeObjective | None = None,
+        loss_balance: NormalizedLossComposition | None = None,
     ):
         # Convert Hydra ListConfig/DictConfig to plain Python types
         if isinstance(models, ListConfig):
@@ -768,6 +891,19 @@ class LedidiGenerator:
 
         self.ledidi_params = ledidi_params or {}
         self.generation_objective = generation_objective
+        if loss_balance is not None and not isinstance(loss_balance, NormalizedLossComposition):
+            msg = f"loss_balance must be NormalizedLossComposition or null, got {type(loss_balance).__name__}"
+            logger.error(msg)
+            raise TypeError(msg)
+        if loss_balance is not None and generation_objective is None:
+            msg = "loss_balance requires generation_objective"
+            logger.error(msg)
+            raise ValueError(msg)
+        if loss_balance is not None and float(self.ledidi_params.get("l", 0.0)) != 0.0:
+            msg = "ledidi_params.l must be 0 when loss_balance is configured"
+            logger.error(msg)
+            raise ValueError(msg)
+        self.loss_balance = loss_balance
         self.logging_config = logging_config or {}
         self.output_path = Path(output_path)
         self.log_all_predictions = log_all_predictions
@@ -1205,22 +1341,32 @@ class LedidiGenerator:
         ledidi_params_with_history["return_history"] = True
         if prepared_objective_loss is not None:
             ledidi_params_with_history["output_loss"] = prepared_objective_loss
+        if self.loss_balance is not None:
+            ledidi_params_with_history["loss_balance"] = self.loss_balance
 
         # Create callback for real-time loss logging
-        def loss_callback(iteration, input_loss, output_loss, total_loss, mean_edits, n_iter_wo_improvement):
+        def loss_callback(
+            iteration,
+            input_loss,
+            output_loss,
+            total_loss,
+            mean_edits,
+            n_iter_wo_improvement,
+            loss_diagnostics=None,
+        ):
             """Callback to log losses and edit count in real-time during optimization."""
             if wandb.run:
-                wandb.log(
-                    {
-                        "ledidi_realtime__iteration": iteration,
-                        "ledidi_realtime__input_loss": input_loss,
-                        "ledidi_realtime__output_loss": output_loss,
-                        "ledidi_realtime__total_loss": total_loss,
-                        "ledidi_realtime__mean_edits": mean_edits,
-                        "ledidi_realtime__patience_used": n_iter_wo_improvement,
-                    },
-                    step=iteration,
-                )
+                metrics = {
+                    "ledidi_realtime__iteration": iteration,
+                    "ledidi_realtime__input_loss": input_loss,
+                    "ledidi_realtime__output_loss": output_loss,
+                    "ledidi_realtime__total_loss": total_loss,
+                    "ledidi_realtime__mean_edits": mean_edits,
+                    "ledidi_realtime__patience_used": n_iter_wo_improvement,
+                }
+                if loss_diagnostics is not None:
+                    metrics.update({f"ledidi_realtime__{name}": value for name, value in loss_diagnostics.items()})
+                wandb.log(metrics, step=iteration)
 
         logger.info(f"Running ledidi optimization on {design_length} bp sequence...")
         result = ledidi_with_callback(oracle_wrapped, X, y_bar, callback=loss_callback, **ledidi_params_with_history)
@@ -1259,16 +1405,37 @@ class LedidiGenerator:
 
         objective_losses = None
         objective_component_losses = None
+        candidate_loss_contributions = None
         if prepared_objective_loss is not None:
             objective_losses = prepared_objective_loss.per_sequence_loss(y_hat, y_bar)
             objective_component_losses = prepared_objective_loss.component_per_sequence_losses(y_hat, y_bar)
-            ranking = torch.argsort(objective_losses, stable=True)
+            ranking_loss = objective_losses
+            if self.loss_balance is not None:
+                reference_indices = X.argmax(dim=1).expand(X_bar.shape[0], -1)
+                candidate_indices = X_bar.argmax(dim=1)
+                edit_fraction = (candidate_indices != reference_indices).to(objective_losses.dtype).mean(dim=1)
+                contributions = self.loss_balance.compose(objective_losses, edit_fraction)
+                ranking_loss = contributions.total_loss
+                candidate_loss_contributions = {
+                    "edit_fraction": edit_fraction,
+                    "normalized_output_loss": contributions.normalized_output_loss,
+                    "normalized_input_loss": contributions.normalized_input_loss,
+                    "weighted_output_contribution": contributions.weighted_output_contribution,
+                    "weighted_input_contribution": contributions.weighted_input_contribution,
+                    "total_loss": contributions.total_loss,
+                }
+            ranking = torch.argsort(ranking_loss, stable=True)
             X_bar = X_bar.index_select(0, ranking.to(X_bar.device))
             y_hat = y_hat.index_select(0, ranking)
             objective_losses = objective_losses.index_select(0, ranking)
             objective_component_losses = {
-                name: losses.index_select(0, ranking) for name, losses in objective_component_losses.items()
+                name: component_losses.index_select(0, ranking)
+                for name, component_losses in objective_component_losses.items()
             }
+            if candidate_loss_contributions is not None:
+                candidate_loss_contributions = {
+                    name: values.index_select(0, ranking) for name, values in candidate_loss_contributions.items()
+                }
 
         logger.info(f"Final predictions (best): {y_hat[0].squeeze().cpu().numpy()}")
         if y_hat.shape[0] > 1:
@@ -1370,6 +1537,13 @@ class LedidiGenerator:
             results["targets_derived_from_model"] = targets_derived_from_model
             results["objective_losses"] = objective_losses
             results["objective_component_losses"] = objective_component_losses
+        if candidate_loss_contributions is not None:
+            results["candidate_loss_contributions"] = candidate_loss_contributions
+        if self.loss_balance is not None:
+            results["generation_params"]["loss_balance"] = {
+                "output_weight": self.loss_balance.output_weight,
+                "edit_budget_fraction": self.loss_balance.edit_budget_fraction,
+            }
 
         logger.info("Generation complete!")
         logger.info(f"  Per-track improvements: {improvements.squeeze().cpu().numpy()}")
@@ -1524,6 +1698,14 @@ class LedidiGenerator:
                     np.float32
                 ),
             }
+            scalar_loss_fields = tuple(f"batch_{name}" for name in _LOSS_DIAGNOSTIC_NAMES) + _LOSS_DIAGNOSTIC_NAMES
+            sampled_loss_fields = tuple(f"sampled_{name}" for name in _LOSS_DIAGNOSTIC_NAMES)
+            for field in scalar_loss_fields:
+                if field in trajectory[0]:
+                    arrays[field] = np.asarray([entry[field] for entry in trajectory], dtype=np.float32)
+            for field in sampled_loss_fields:
+                if field in trajectory[0]:
+                    arrays[field] = np.stack([entry[field].numpy() for entry in trajectory]).astype(np.float32)
             for name in component_names:
                 arrays[f"component__{name}"] = np.asarray(
                     [entry["component_losses"][name] for entry in trajectory],
@@ -1744,13 +1926,17 @@ class LedidiGenerator:
             zip(history["input_loss"], history["output_loss"], history["total_loss"], strict=False)
         ):
             entry = {
-                "ledidi/iteration": i + 1,
-                "ledidi/input_loss": input_loss,
-                "ledidi/output_loss": output_loss,
-                "ledidi/total_loss": total_loss,
+                "ledidi__iteration": i + 1,
+                "ledidi__input_loss": input_loss,
+                "ledidi__output_loss": output_loss,
+                "ledidi__total_loss": total_loss,
             }
+            for field in _LOSS_DIAGNOSTIC_NAMES:
+                values = history.get(field, [])
+                if i < len(values):
+                    entry[f"ledidi__{field}"] = values[i]
             if i < len(mean_edits_list):
-                entry["ledidi/mean_edits"] = mean_edits_list[i]
+                entry["ledidi__mean_edits"] = mean_edits_list[i]
             wandb.log(entry, step=i + 1)
 
         logger.info(f"Logged {len(history['input_loss'])} optimization steps")
