@@ -79,6 +79,11 @@ class EditAccounting:
         """Return the sequence length used to interpret fractional budgets."""
         return self._edit_reference.shape[-1]
 
+    @property
+    def valid_position_mask(self) -> torch.Tensor:
+        """Return the persistent reference content mask of shape ``(L,)``."""
+        return self._valid_position_mask
+
     def edit_counts(
         self,
         candidates: torch.Tensor,
@@ -99,8 +104,8 @@ class EditAccounting:
         self._validate_comparison(comparison, "comparison")
         self._validate_candidates(candidates)
 
-        candidate_indices = self._discrete_indices(candidates)
-        comparison_indices = self._discrete_indices(comparison).expand(candidates.shape[0], -1)
+        candidate_indices = self.discrete_indices(candidates)
+        comparison_indices = self.discrete_indices(comparison).expand(candidates.shape[0], -1)
         changed = candidate_indices != comparison_indices
         return (changed & self._valid_position_mask.unsqueeze(0)).sum(dim=1)
 
@@ -158,7 +163,7 @@ class EditAccounting:
         return candidates.index_select(0, retained_indices), budget
 
     @staticmethod
-    def _discrete_indices(sequences: torch.Tensor) -> torch.Tensor:
+    def discrete_indices(sequences: torch.Tensor) -> torch.Tensor:
         """Convert channels-first sequence encodings to discrete base indices.
 
         ``argmax`` alone maps canonical ``N`` (`[0, 0, 0, 0]`) to A. Preserve

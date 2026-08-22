@@ -27,7 +27,7 @@ from regrex.utils.logger import setup_logger
 
 if TYPE_CHECKING:
     from regrex.utils.fill_strategies import FillConfig
-from regrex.utils.sequence_encoding import one_hot_to_seq_torch
+from regrex.utils.sequence_encoding import N_INDEX, one_hot_to_seq_torch
 from regrex.utils.track_utils import (
     create_target_vector,
     format_fasta_header,
@@ -182,7 +182,14 @@ class LedidiWithCallback(Ledidi):
     ) -> torch.Tensor:
         """Return differentiable edit-count proxies shaped ``(B,)``."""
         differences = torch.abs(sampled_sequences[:, :, inpainting_mask] - references[:, :, inpainting_mask])
-        return differences.sum(dim=(1, 2)) / 2
+        per_position_differences = differences.sum(dim=1)
+        reference_indices = EditAccounting.discrete_indices(references)[:, inpainting_mask]
+        per_position_scale = torch.where(
+            reference_indices == N_INDEX,
+            torch.ones_like(per_position_differences),
+            torch.full_like(per_position_differences, 0.5),
+        )
+        return (per_position_differences * per_position_scale).sum(dim=1)
 
     def _per_sequence_input_loss(
         self,
@@ -331,7 +338,7 @@ class LedidiWithCallback(Ledidi):
             self.weights[X.type(torch.bool)] = 0
             self.weights.requires_grad = True
 
-        inpainting_mask = edit_reference[0].sum(dim=0) == 1
+        inpainting_mask = edit_accounting.valid_position_mask
         y_hat = self.model(X)
         if hasattr(self, "target") and self.target is not None:
             y_hat = y_hat[:, self.target]
@@ -432,9 +439,8 @@ class LedidiWithCallback(Ledidi):
                         sampled_edit_fraction,
                     )
                     sampled_total_loss = sampled_losses["total_loss"]
-                    sampled_sequence_indices = X_hat.argmax(dim=1).cpu()
-                    reference_indices = X_.argmax(dim=1)
-                    sampled_edit_count = (X_hat.argmax(dim=1) != reference_indices).sum(dim=1)
+                    sampled_sequence_indices = EditAccounting.discrete_indices(X_hat).cpu()
+                    sampled_edit_count = edit_accounting.edit_counts(X_hat)
                     best_sample_index = int(sampled_total_loss.argmin().item())
                     probabilities = torch.softmax((torch.log(X + self.eps) + self.weights) / self.tau, dim=1)
                     history["trajectory"].append(
@@ -478,7 +484,7 @@ class LedidiWithCallback(Ledidi):
             input_loss_val = input_loss.item()
             output_loss_val = output_loss_tensor.item()
             total_loss_val = total_loss.item()
-            mean_edits_val = (X_hat.argmax(dim=1) != X_.argmax(dim=1)).float().sum(dim=1).mean().item()
+            mean_edits_val = edit_accounting.edit_counts(X_hat).float().mean().item()
 
             if self.callback is not None:
                 callback_args = (

@@ -11,6 +11,7 @@ from regrex.data.sequences import YamlSequenceProvider
 from regrex.generating.generator import LedidiGenerator, LedidiWithCallback, _PreparedObjectiveLoss
 from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import MeanOnStrength, WeightedCompositeObjective
+from regrex.utils.sequence_encoding import ONEHOT_PAD
 
 
 class _ChannelOneModel(torch.nn.Module):
@@ -62,6 +63,43 @@ def test_fit_uses_original_for_initial_loss_and_trajectory_edits() -> None:
     assert history["mean_edits"] == [2.0]
     assert history["trajectory"][0]["edit_count"] == 2
     assert history["trajectory"][0]["sampled_edit_count"].tolist() == [2]
+
+
+def test_normalized_edit_proxy_counts_n_and_excludes_padding() -> None:
+    reference = torch.zeros(1, 4, 3)
+    reference[0, 0, 0] = 1.0
+    reference[0, :, 2] = torch.tensor(ONEHOT_PAD)
+    initialization = reference.clone()
+    initialization[0, 0, 1] = 1.0
+    candidate = _sequence([0, 0, 0])
+    objective = WeightedCompositeObjective([MeanOnStrength()])
+    objective.prepare(torch.zeros(1, 1), [0])
+    designer = LedidiWithCallback(
+        _ChannelOneModel(),
+        shape=(4, 3),
+        output_loss=_PreparedObjectiveLoss(objective, torch.zeros(1, 1), [0]),
+        l=0,
+        loss_balance=NormalizedLossComposition(output_weight=0.0, edit_budget_fraction=0.5),
+        batch_size=1,
+        max_iter=1,
+        early_stopping_iter=2,
+        trajectory_interval=1,
+        return_history=True,
+        verbose=False,
+    )
+    designer.forward = lambda _sequence: candidate + 0.0 * designer.weights.sum()  # type: ignore[method-assign,union-attr]
+
+    _, history = designer.fit_transform(initialization, torch.zeros(1, 1), edit_reference=reference)
+
+    assert history["initial_input_loss"] == 1.0
+    assert history["initial_edit_fraction"] == pytest.approx(1 / 3)
+    assert history["input_loss"] == [1.0]
+    assert history["mean_edits"] == [1.0]
+    trajectory = history["trajectory"][0]
+    assert trajectory["edit_count"] == 1
+    assert trajectory["sampled_edit_count"].tolist() == [1]
+    torch.testing.assert_close(trajectory["sampled_input_loss"], torch.tensor([1.0]))
+    torch.testing.assert_close(trajectory["sampled_edit_fraction"], torch.tensor([1 / 3]))
 
 
 def test_normalized_initial_total_uses_cumulative_fraction() -> None:
