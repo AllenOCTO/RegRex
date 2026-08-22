@@ -104,7 +104,7 @@ class LedidiWithCallback(Ledidi):
         self.trajectory_interval = trajectory_interval
 
     def _per_sequence_output_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
-        """Evaluate output loss separately for each sampled sequence."""
+        """Return candidate output contributions whose mean is Ledidi's batch loss."""
         per_sequence_fn = getattr(self.output_loss, "per_sequence_loss", None)
         if callable(per_sequence_fn):
             losses = per_sequence_fn(predictions, targets)
@@ -116,12 +116,22 @@ class LedidiWithCallback(Ledidi):
                 logger.error(msg)
                 raise ValueError(msg)
             return losses
-        return torch.stack(
+
+        reduction = getattr(self.output_loss, "reduction", None)
+        if reduction not in {"sum", "mean"}:
+            msg = (
+                "trajectory capture requires an output_loss with per_sequence_loss() "
+                f"or reduction='sum' or 'mean'; got {reduction!r}"
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        losses = torch.stack(
             [
                 self.output_loss(predictions[index : index + 1], targets[index : index + 1]).reshape(())
                 for index in range(predictions.shape[0])
             ]
         )
+        return losses * predictions.shape[0] if reduction == "sum" else losses
 
     def _per_sequence_input_loss(
         self,
@@ -248,45 +258,44 @@ class LedidiWithCallback(Ledidi):
             should_capture = self.trajectory_interval is not None and (
                 iteration == 1 or iteration % self.trajectory_interval == 0
             )
-            components = (
-                self._component_per_sequence_losses(y_hat, y_bar) if self.return_history or should_capture else {}
-            )
-            if should_capture:
-                sampled_output_loss = self._per_sequence_output_loss(y_hat, y_bar)
-                sampled_input_loss = self._per_sequence_input_loss(X_hat, X_, inpainting_mask)
-                sampled_total_loss = sampled_output_loss + self.l * sampled_input_loss
-                sampled_sequence_indices = X_hat.argmax(dim=1).detach().cpu()
-                reference_indices = X_.argmax(dim=1)
-                sampled_edit_count = (X_hat.argmax(dim=1) != reference_indices).sum(dim=1)
-                best_sample_index = int(sampled_total_loss.argmin().item())
-                probabilities = torch.softmax((torch.log(X + self.eps) + self.weights) / self.tau, dim=1)
-                history["trajectory"].append(
-                    {
-                        "iteration": iteration,
-                        "best_sample_index": best_sample_index,
-                        "sequence_indices": sampled_sequence_indices[best_sample_index],
-                        "sampled_sequence_indices": sampled_sequence_indices,
-                        "nucleotide_probabilities": probabilities[0].detach().cpu(),
-                        "weights": self.weights[0].detach().cpu().clone(),
-                        "batch_input_loss": float(input_loss.item()),
-                        "batch_output_loss": float(output_loss_tensor.item()),
-                        "batch_total_loss": float(total_loss.item()),
-                        "input_loss": float(sampled_input_loss[best_sample_index].item()),
-                        "sampled_input_loss": sampled_input_loss.detach().cpu(),
-                        "output_loss": float(sampled_output_loss[best_sample_index].item()),
-                        "sampled_output_loss": sampled_output_loss.detach().cpu(),
-                        "edit_count": int(sampled_edit_count[best_sample_index].item()),
-                        "sampled_edit_count": sampled_edit_count.detach().cpu(),
-                        "total_loss": float(sampled_total_loss[best_sample_index].item()),
-                        "sampled_total_loss": sampled_total_loss.detach().cpu(),
-                        "component_losses": {
-                            name: float(losses[best_sample_index].item()) for name, losses in components.items()
-                        },
-                        "sampled_component_losses": {
-                            name: losses.detach().cpu() for name, losses in components.items()
-                        },
-                    }
+            with torch.no_grad():
+                components = (
+                    self._component_per_sequence_losses(y_hat, y_bar) if self.return_history or should_capture else {}
                 )
+                if should_capture:
+                    sampled_output_loss = self._per_sequence_output_loss(y_hat, y_bar)
+                    sampled_input_loss = self._per_sequence_input_loss(X_hat, X_, inpainting_mask)
+                    sampled_total_loss = sampled_output_loss + self.l * sampled_input_loss
+                    sampled_sequence_indices = X_hat.argmax(dim=1).cpu()
+                    reference_indices = X_.argmax(dim=1)
+                    sampled_edit_count = (X_hat.argmax(dim=1) != reference_indices).sum(dim=1)
+                    best_sample_index = int(sampled_total_loss.argmin().item())
+                    probabilities = torch.softmax((torch.log(X + self.eps) + self.weights) / self.tau, dim=1)
+                    history["trajectory"].append(
+                        {
+                            "iteration": iteration,
+                            "best_sample_index": best_sample_index,
+                            "sequence_indices": sampled_sequence_indices[best_sample_index],
+                            "sampled_sequence_indices": sampled_sequence_indices,
+                            "nucleotide_probabilities": probabilities[0].cpu(),
+                            "weights": self.weights[0].cpu().clone(),
+                            "batch_input_loss": float(input_loss.item()),
+                            "batch_output_loss": float(output_loss_tensor.item()),
+                            "batch_total_loss": float(total_loss.item()),
+                            "input_loss": float(sampled_input_loss[best_sample_index].item()),
+                            "sampled_input_loss": sampled_input_loss.cpu(),
+                            "output_loss": float(sampled_output_loss[best_sample_index].item()),
+                            "sampled_output_loss": sampled_output_loss.cpu(),
+                            "edit_count": int(sampled_edit_count[best_sample_index].item()),
+                            "sampled_edit_count": sampled_edit_count.cpu(),
+                            "total_loss": float(sampled_total_loss[best_sample_index].item()),
+                            "sampled_total_loss": sampled_total_loss.cpu(),
+                            "component_losses": {
+                                name: float(losses[best_sample_index].item()) for name, losses in components.items()
+                            },
+                            "sampled_component_losses": {name: losses.cpu() for name, losses in components.items()},
+                        }
+                    )
 
             optimizer.zero_grad()
             total_loss.backward()

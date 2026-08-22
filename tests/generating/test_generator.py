@@ -1134,6 +1134,36 @@ class TestTrajectoryCapture:
         torch.testing.assert_close(penalties, torch.tensor([0.0, 1.0]))
         torch.testing.assert_close(penalties.mean(), batch_penalty)
 
+    def test_sum_output_loss_matches_batch_scale_and_candidate_ranking(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(),
+            shape=(4, 1),
+            output_loss=torch.nn.MSELoss(reduction="sum"),
+            batch_size=2,
+        )
+        predictions = torch.tensor([[1.0], [2.0]])
+        targets = torch.zeros_like(predictions)
+
+        output_contributions = designer._per_sequence_output_loss(predictions, targets)
+        input_contributions = torch.tensor([4.0, 0.0])
+        candidate_totals = output_contributions + input_contributions
+
+        torch.testing.assert_close(output_contributions, torch.tensor([2.0, 8.0]))
+        torch.testing.assert_close(candidate_totals.mean(), designer.output_loss(predictions, targets) + 2.0)
+        assert candidate_totals.argmin().item() == 0
+
+    def test_non_decomposable_output_loss_is_rejected_for_trajectories(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(),
+            shape=(4, 1),
+            output_loss=torch.nn.MSELoss(reduction="none"),
+            batch_size=2,
+        )
+        predictions = torch.zeros(2, 1)
+
+        with pytest.raises(ValueError, match="trajectory capture requires an output_loss"):
+            designer._per_sequence_output_loss(predictions, predictions)
+
     def test_non_decomposable_input_loss_is_rejected_for_trajectories(self) -> None:
         designer = LedidiWithCallback(
             _ConstantOracle(),
@@ -2004,6 +2034,46 @@ class TestOptimizationTrajectoryPersistence:
             assert trajectory["sampled_input_loss"].shape == (1, 2)
             np.testing.assert_allclose(trajectory["component__signal"], np.array([0.4]))
             assert trajectory["sampled_component__signal"].shape == (1, 2)
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_generate_persists_captured_trajectory(self, mock_ledidi_with_callback, tmp_path) -> None:
+        generator = _make_generator()
+        generator.output_path = tmp_path
+        designed = torch.zeros(1, 4, 256)
+        designed[:, 0, :] = 1.0
+        mock_ledidi_with_callback.return_value = [
+            designed,
+            {
+                "trajectory": [
+                    {
+                        "iteration": 1,
+                        "best_sample_index": 0,
+                        "sequence_indices": torch.zeros(256, dtype=torch.long),
+                        "sampled_sequence_indices": torch.zeros(1, 256, dtype=torch.long),
+                        "nucleotide_probabilities": torch.full((4, 256), 0.25),
+                        "weights": torch.zeros(4, 256),
+                        "batch_input_loss": 0.0,
+                        "batch_output_loss": 1.0,
+                        "batch_total_loss": 1.0,
+                        "input_loss": 0.0,
+                        "sampled_input_loss": torch.zeros(1),
+                        "output_loss": 1.0,
+                        "sampled_output_loss": torch.ones(1),
+                        "edit_count": 0,
+                        "sampled_edit_count": torch.zeros(1, dtype=torch.long),
+                        "total_loss": 1.0,
+                        "sampled_total_loss": torch.ones(1),
+                        "component_losses": {},
+                        "sampled_component_losses": {},
+                    }
+                ]
+            },
+        ]
+
+        results = generator.generate()
+
+        assert results["save_paths"]["trajectory"] == [str(tmp_path / "optimization_trajectory.npz")]
+        assert (tmp_path / "optimization_trajectory.npz").exists()
 
     def test_flattens_repeated_and_multi_target_histories(self, tmp_path) -> None:
         generator = _make_generator()
