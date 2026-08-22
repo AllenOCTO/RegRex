@@ -1,5 +1,8 @@
 """Tests for composable generation objectives."""
 
+import math
+
+import pytest
 import torch
 
 from regrex.generating.objectives import (
@@ -97,3 +100,22 @@ def test_zero_weight_component_is_disabled() -> None:
     losses = objective.component_per_sequence_losses(torch.tensor([[2.0]]))
 
     assert set(losses) == {"all_on"}
+
+
+@pytest.mark.parametrize("aggregation", ["smoothmax", "cvar"])
+def test_tail_aggregations_are_numerical_and_differentiable(aggregation: str) -> None:
+    objective = WeightedCompositeObjective([AllOn(aggregation=aggregation, temperature=0.5, tail_fraction=0.5)])
+    objective.prepare(torch.ones(1, 4), on_target_indices=[0, 1, 2, 3])
+    predictions = torch.tensor([[2.0, 1.5, 1.0, 0.5]], requires_grad=True)
+
+    loss = objective(predictions)
+
+    shortfalls = torch.tensor([0.0, 0.5, 1.0, 1.5])
+    expected = (
+        0.5 * (torch.logsumexp(shortfalls / 0.5, dim=0) - math.log(4))
+        if aggregation == "smoothmax"
+        else torch.tensor(1.25)
+    )
+    torch.testing.assert_close(loss, expected)
+    loss.backward()
+    assert predictions.grad is not None

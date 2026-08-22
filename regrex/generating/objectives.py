@@ -104,7 +104,15 @@ class ObjectiveComponent(torch.nn.Module, ABC):
 
     @abstractmethod
     def per_sequence_loss(self, predictions: torch.Tensor) -> torch.Tensor:
-        """Return a dimensionless loss for each sequence, shaped ``(B,)``."""
+        """Return a dimensionless loss for each sequence.
+
+        Args:
+            predictions: Oracle outputs shaped ``(B, C)``, where ``C`` is the
+                number of oracle output tracks exposed to the objective.
+
+        Returns:
+            Losses shaped ``(B,)``.
+        """
 
     def forward(self, predictions: torch.Tensor) -> torch.Tensor:
         """Return mean loss across sequences as a differentiable scalar."""
