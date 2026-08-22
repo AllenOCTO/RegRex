@@ -21,11 +21,6 @@ Borzoi head.
 The parameters vary per track and must never be hard-coded: across the 7611 published human
 tracks, ``(sum_stat, clip_soft, scale, clip)`` takes 14 distinct combinations, and
 ``borzoi-pytorch``'s ``undo_squashed_scale`` defaults match only 89 of those tracks.
-
-Recipe naming: baskerville distinguishes its two squash recipes by a flag (``--transform_old``)
-whose name says when it was added rather than what it does. This module names them for what they
-are -- :data:`PUBLISHED_RECIPE` (what the released Borzoi artifacts use) and
-:data:`SMOOTHED_RECIPE` -- and :data:`SQUASH_RECIPES` maps each back to the baskerville flag.
 """
 
 from __future__ import annotations
@@ -52,19 +47,14 @@ __all__ = [
 
 logger = setup_logger(__name__)
 
-#: Power applied to ``sum_sqrt`` tracks before soft-clipping. Other summary statistics
-#: (``sum``, ``mean``) are passed through unchanged, which is a power of exactly 1.
+#: Power applied to ``sum_sqrt`` tracks before soft-clipping; ``sum``/``mean`` use a power of 1.
 SUM_SQRT_POWER = 0.75
 NO_POWER = 1.0
 
-#: ``targets.txt`` column holding the per-track summary statistic, and the value that
-#: selects :data:`SUM_SQRT_POWER`.
 SUM_STAT_COLUMN = "sum_stat"
 SUM_SQRT = "sum_sqrt"
 
 #: Summary statistics baskerville emits, mapped to the power applied before soft-clipping.
-#: An unrecognized label is an error rather than a default: a typo silently scaling RNA-seq
-#: like ATAC produces plausible-looking, wrong targets.
 SUM_STAT_POWERS = {"mean": NO_POWER, "sum": NO_POWER, SUM_SQRT: SUM_SQRT_POWER}
 
 #: Prefix under which :mod:`regrex.data.tfr_to_zarr` stores the per-track parameters on the
@@ -358,8 +348,7 @@ class BorzoiSquashedScale:
     signal, and clamping would shrink the boldest predictions in exactly the high-signal
     regions metrics should be honest about.
 
-    Two recipes exist upstream; only :data:`PUBLISHED_RECIPE` is implemented, because it is the
-    one the released Borzoi data and weights were made with. See :data:`SQUASH_RECIPES`.
+    Only :data:`PUBLISHED_RECIPE` is implemented; see :data:`SQUASH_RECIPES`.
 
     Args:
         params: Per-track parameters aligned to the ``C`` axis of the tensors passed in.
@@ -447,25 +436,15 @@ class BorzoiSquashedScale:
 
     @staticmethod
     def _to_compute_dtype(x: torch.Tensor) -> torch.Tensor:
-        """Upcast to at least :data:`COMPUTE_DTYPE`.
-
-        Integer inputs must not stay integral: the parameters are cast to the input dtype for
-        broadcasting, so ``scale=0.3`` and ``power=0.75`` would truncate to 0 and silently
-        turn valid integer coverage into zeros.
-        """
+        """Upcast to at least :data:`COMPUTE_DTYPE` (see there for why)."""
         if not x.dtype.is_floating_point or x.dtype.itemsize < COMPUTE_DTYPE.itemsize:
             return x.to(COMPUTE_DTYPE)
         return x
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Squash raw pooled coverage into Borzoi's target space.
+        """Squash non-negative pooled coverage ``(B, output_bins, C)`` into Borzoi's target space.
 
-        Args:
-            x: Non-negative pooled coverage ``(B, output_bins, C)``. Integer and
-                reduced-precision inputs are upcast to :data:`COMPUTE_DTYPE`.
-
-        Returns:
-            Squashed targets ``(B, output_bins, C)``, in the computation dtype.
+        Integer and reduced-precision inputs are upcast to :data:`COMPUTE_DTYPE`.
         """
         x = self._to_compute_dtype(x)
         p = self._broadcast(x)
@@ -480,18 +459,9 @@ class BorzoiSquashedScale:
         return p.scale * v
 
     def inverse(self, x: torch.Tensor) -> torch.Tensor:
-        """Un-squash Borzoi-space values back to pooled coverage.
+        """Un-squash Borzoi-space values ``(B, output_bins, C)`` back to pooled coverage.
 
-        Computed at :data:`COMPUTE_DTYPE` precision or better and returned in that dtype:
-        the result spans several orders of magnitude more than the input, so a reduced
-        precision input dtype would quantize it coarsely.
-
-        Args:
-            x: Non-negative squashed values ``(B, output_bins, C)``. Integer and
-                reduced-precision inputs are upcast to :data:`COMPUTE_DTYPE`.
-
-        Returns:
-            Pooled coverage ``(B, output_bins, C)``.
+        Integer and reduced-precision inputs are upcast to :data:`COMPUTE_DTYPE`.
         """
         x = self._to_compute_dtype(x)
         p = self._broadcast(x)
