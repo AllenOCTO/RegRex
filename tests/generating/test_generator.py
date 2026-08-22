@@ -381,7 +381,25 @@ class TestLedidiGenerator:
 
         with patch("torch.cuda.is_available", return_value=False):
             results = generator.generate()
-            assert results is not None
+
+        assert results is not None
+        assert mock_ledidi_with_callback.call_args.kwargs["device"] == torch.device("cpu")
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_explicit_ledidi_device_is_preserved(self, mock_ledidi_with_callback):
+        model = MockEnformer(output_shape=(1, 1))
+        provider = RandomSequenceProvider(length=16)
+        mock_ledidi_with_callback.side_effect = lambda _oracle, sequence, _targets, **_kwargs: sequence.detach()
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs={"tracks": [0], "signals": [2.0]},
+            ledidi_params={"device": "cpu"},
+        )
+
+        generator.generate()
+
+        assert mock_ledidi_with_callback.call_args.kwargs["device"] == "cpu"
 
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_improvements_calculation(self, mock_ledidi_with_callback):

@@ -1338,6 +1338,7 @@ class LedidiGenerator:
 
         # Ensure return_history is enabled for logging and instantiate loss functions
         ledidi_params_with_history = self.ledidi_params.copy()
+        ledidi_params_with_history.setdefault("device", device)
         ledidi_params_with_history["return_history"] = True
         if prepared_objective_loss is not None:
             ledidi_params_with_history["output_loss"] = prepared_objective_loss
