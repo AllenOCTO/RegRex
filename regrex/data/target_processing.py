@@ -13,7 +13,7 @@ import math
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Literal, Protocol, cast, runtime_checkable
+from typing import Literal, Protocol, TypedDict, cast, runtime_checkable
 
 import torch
 
@@ -27,6 +27,7 @@ __all__ = [
     "TargetChunkSource",
     "TargetFitter",
     "TargetPipeline",
+    "TargetStageData",
     "TargetStageRecord",
     "TargetTransform",
 ]
@@ -36,11 +37,30 @@ logger = setup_logger(__name__)
 TARGET_PROCESSING_SCHEMA_VERSION = 1
 
 type InverseKind = Literal["exact", "approximate", "lossy", "unavailable"]
+#: How a stage reads its input. ``pointwise`` and ``per_track`` are elementwise over
+#: ``(B, output_bins)`` (``per_track`` adds track-indexed state), so masking never lets an
+#: invalid bin affect a valid one; ``neighborhood`` and ``global`` read other bins or the batch
+#: and must be materialized. ``forward_chunk`` accepts only the first two.
 type ApplicationKind = Literal["pointwise", "per_track", "neighborhood", "global"]
 
-# Only these can run through the masked forward_chunk gather: it collapses the
-# (B, output_bins) layout, so neighborhood/global stages must be materialized instead.
 _LAZY_SAFE_APPLICATIONS = frozenset({"pointwise", "per_track"})
+
+
+class TargetStageData(TypedDict):
+    """Serialized shape of one :class:`TargetStageRecord` (source of truth for to_dict/from_dict)."""
+
+    schema_version: int
+    name: str
+    implementation_version: str
+    input_space: str
+    output_space: str
+    inverse_kind: InverseKind
+    application: ApplicationKind
+    fit_scope: str
+    track_names: list[str]
+    generator: str
+    regrex_version: str
+    parameters: dict[str, object]
 
 
 def _normalize_json(value: object, path: str = "parameters") -> object:
@@ -128,6 +148,21 @@ class TargetStageRecord:
     schema_version: int = TARGET_PROCESSING_SCHEMA_VERSION
 
     def __post_init__(self) -> None:
+        # Freeze track_names and require a mapping so a record can't carry mutable state.
+        if isinstance(self.track_names, str | bytes) or not isinstance(self.track_names, Sequence):
+            msg = "TargetStageRecord.track_names must be a sequence of strings"
+            logger.error(msg)
+            raise TypeError(msg)
+        if not all(isinstance(name, str) for name in self.track_names):
+            msg = "TargetStageRecord.track_names must contain only strings"
+            logger.error(msg)
+            raise TypeError(msg)
+        object.__setattr__(self, "track_names", tuple(self.track_names))
+        if not isinstance(self.parameters, Mapping):
+            msg = "TargetStageRecord.parameters must be a mapping"
+            logger.error(msg)
+            raise TypeError(msg)
+
         for field_name in (
             "name",
             "implementation_version",
@@ -172,7 +207,7 @@ class TargetStageRecord:
         normalized = _normalize_json(self.parameters)
         object.__setattr__(self, "parameters", cast("Mapping[str, object]", _freeze_json(normalized)))
 
-    def to_dict(self) -> dict[str, object]:
+    def to_dict(self) -> TargetStageData:
         """Return a JSON-compatible representation."""
         return {
             "schema_version": self.schema_version,
@@ -186,7 +221,7 @@ class TargetStageRecord:
             "track_names": list(self.track_names),
             "generator": self.generator,
             "regrex_version": self.regrex_version,
-            "parameters": _thaw_json(self.parameters),
+            "parameters": cast("dict[str, object]", _thaw_json(self.parameters)),
         }
 
     def identity(self) -> dict[str, object]:
@@ -195,9 +230,14 @@ class TargetStageRecord:
 
     @classmethod
     def from_dict(cls, value: Mapping[str, object]) -> TargetStageRecord:
-        """Restore and validate a stage record."""
-        required = {
-            "schema_version",
+        """Restore a stage record, rejecting malformed serialized types instead of coercing them."""
+        missing = sorted(TargetStageData.__required_keys__ - set(value))
+        if missing:
+            msg = f"target stage record is missing {missing}"
+            logger.error(msg)
+            raise KeyError(msg)
+
+        for key in (
             "name",
             "implementation_version",
             "input_space",
@@ -205,21 +245,27 @@ class TargetStageRecord:
             "inverse_kind",
             "application",
             "fit_scope",
-            "track_names",
             "generator",
             "regrex_version",
-            "parameters",
-        }
-        missing = sorted(required - set(value))
-        if missing:
-            msg = f"target stage record is missing {missing}"
+        ):
+            if not isinstance(value[key], str):
+                msg = f"target stage record {key!r} must be a string, got {type(value[key]).__name__}"
+                logger.error(msg)
+                raise TypeError(msg)
+        schema_version = value["schema_version"]
+        if not isinstance(schema_version, int) or isinstance(schema_version, bool):
+            msg = f"target stage record schema_version must be an int, got {type(schema_version).__name__}"
             logger.error(msg)
-            raise KeyError(msg)
+            raise TypeError(msg)
 
         track_names = value["track_names"]
         parameters = value["parameters"]
         if not isinstance(track_names, Sequence) or isinstance(track_names, str | bytes):
             msg = "target stage record track_names must be a sequence"
+            logger.error(msg)
+            raise TypeError(msg)
+        if not all(isinstance(name, str) for name in track_names):
+            msg = "target stage record track_names must contain only strings"
             logger.error(msg)
             raise TypeError(msg)
         if not isinstance(parameters, Mapping):
@@ -228,17 +274,17 @@ class TargetStageRecord:
             raise TypeError(msg)
 
         return cls(
-            schema_version=int(cast("int", value["schema_version"])),
-            name=str(value["name"]),
-            implementation_version=str(value["implementation_version"]),
-            input_space=str(value["input_space"]),
-            output_space=str(value["output_space"]),
+            schema_version=schema_version,
+            name=cast("str", value["name"]),
+            implementation_version=cast("str", value["implementation_version"]),
+            input_space=cast("str", value["input_space"]),
+            output_space=cast("str", value["output_space"]),
             inverse_kind=cast("InverseKind", value["inverse_kind"]),
             application=cast("ApplicationKind", value["application"]),
-            fit_scope=str(value["fit_scope"]),
-            track_names=tuple(str(name) for name in track_names),
-            generator=str(value["generator"]),
-            regrex_version=str(value["regrex_version"]),
+            fit_scope=cast("str", value["fit_scope"]),
+            track_names=tuple(cast("Sequence[str]", track_names)),
+            generator=cast("str", value["generator"]),
+            regrex_version=cast("str", value["regrex_version"]),
             parameters=cast("Mapping[str, object]", parameters),
         )
 
@@ -452,21 +498,18 @@ class TargetPipeline:
         if chunk.valid_mask is None:
             return TargetChunk(self.forward(chunk.values))
 
-        # The gather below flattens (B, output_bins), which only preserves results
-        # for stages whose output depends on nothing but each element and its track.
         unsafe = [record.name for record in self._records if record.application not in _LAZY_SAFE_APPLICATIONS]
         if unsafe:
             msg = f"masked forward_chunk supports only pointwise/per-track stages; materialize instead for {unsafe}"
             logger.error(msg)
             raise ValueError(msg)
 
+        # Gather only valid bins so invalid source fill never reaches a stage's domain (a neutral
+        # fill could still be rejected, or become so mid-pipeline). An all-invalid mask gathers an
+        # empty tensor and scatters nothing, so no scalar mask check is needed.
         flat_values = chunk.values.reshape(-1, chunk.values.shape[-1])
         flat_mask = chunk.valid_mask.reshape(-1)
-        if not bool(flat_mask.any()):
-            return TargetChunk(chunk.values.clone(), chunk.valid_mask)
-
-        valid_values = flat_values[flat_mask].unsqueeze(0)
-        transformed = self.forward(valid_values).squeeze(0)
+        transformed = self.forward(flat_values[flat_mask].unsqueeze(0)).squeeze(0)
         output = flat_values.clone()
         output[flat_mask] = transformed
         return TargetChunk(output.reshape_as(chunk.values), chunk.valid_mask)

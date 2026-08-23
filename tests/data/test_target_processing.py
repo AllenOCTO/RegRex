@@ -53,6 +53,36 @@ class BatchDependentTransform:
         return x
 
 
+@dataclass(frozen=True)
+class PerTrackScale:
+    """Scales each track by track-indexed state; elementwise over (B, output_bins)."""
+
+    record: TargetStageRecord
+    factors: torch.Tensor  # (C,)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x * self.factors
+
+    def inverse(self, x: torch.Tensor) -> torch.Tensor:
+        return x / self.factors
+
+
+@dataclass(frozen=True)
+class DomainGuardedTransform:
+    """Pointwise transform whose forward rejects negatives, like the Borzoi soft-clip's domain guard."""
+
+    record: TargetStageRecord
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if bool((x < 0).any()):
+            msg = "negative values are not valid in this target space"
+            raise ValueError(msg)
+        return x * 2.0
+
+    def inverse(self, x: torch.Tensor) -> torch.Tensor:
+        return x / 2.0
+
+
 def make_record(
     *,
     name: str = "scale",
@@ -228,3 +258,80 @@ def test_target_chunk_validates_mask_shape_and_dtype() -> None:
     # inside forward_chunk's indexing. "meta" keeps this runnable without a GPU.
     with pytest.raises(ValueError, match="device"):
         TargetChunk(values, torch.zeros(1, 2, dtype=torch.bool, device="meta"))
+
+
+def test_forward_chunk_applies_per_track_state_under_mask() -> None:
+    # per_track stages carry track-indexed state but stay elementwise over (B, output_bins), so
+    # masking must scale each valid bin by its own track factor and leave invalid bins untouched.
+    factors = torch.tensor([10.0, 100.0])
+    pipeline = TargetPipeline([PerTrackScale(make_record(application="per_track"), factors)])
+    values = torch.tensor([[[1.0, 2.0], [99.0, 98.0], [3.0, 4.0]]])
+    mask = torch.tensor([[True, False, True]])
+
+    out = pipeline.forward_chunk(TargetChunk(values, mask)).values
+
+    expected = torch.tensor([[[10.0, 200.0], [99.0, 98.0], [30.0, 400.0]]])
+    torch.testing.assert_close(out, expected)
+
+
+def test_forward_chunk_handles_all_invalid_chunk() -> None:
+    # An all-invalid chunk must return the source untouched, on-device, with no scalar mask check.
+    pipeline = TargetPipeline([AffineTransform(make_record(), scale=2.0, offset=1.0)])
+    values = torch.tensor([[[1.0, 2.0], [3.0, 4.0]]])
+    mask = torch.zeros(1, 2, dtype=torch.bool)
+
+    out = pipeline.forward_chunk(TargetChunk(values, mask))
+
+    torch.testing.assert_close(out.values, values)
+    assert out.valid_mask is mask
+
+
+def test_forward_chunk_excludes_out_of_domain_invalid_bins() -> None:
+    # Invalid bins can hold source fill outside a stage's domain (e.g. a negative); they must be
+    # excluded from forward() so a masked chunk does not abort, and preserved in the output.
+    pipeline = TargetPipeline([DomainGuardedTransform(make_record())])
+    values = torch.tensor([[[1.0, 2.0], [-5.0, -9.0], [3.0, 4.0]]])
+    mask = torch.tensor([[True, False, True]])
+
+    out = pipeline.forward_chunk(TargetChunk(values, mask)).values
+
+    expected = torch.tensor([[[2.0, 4.0], [-5.0, -9.0], [6.0, 8.0]]])
+    torch.testing.assert_close(out, expected)
+
+
+def test_stage_record_normalizes_track_names_to_tuple() -> None:
+    # A mutable list of track names must be frozen to a tuple so it cannot alter the fingerprint.
+    record = TargetStageRecord(
+        name="scale",
+        implementation_version="1",
+        input_space="source",
+        output_space="scaled",
+        inverse_kind="exact",
+        application="pointwise",
+        fit_scope="all",
+        track_names=["a", "b"],  # type: ignore[arg-type]
+        generator="g:h",
+        regrex_version="0.0.0",
+    )
+    assert record.track_names == ("a", "b")
+    assert isinstance(record.track_names, tuple)
+
+
+def test_stage_record_rejects_non_mapping_parameters() -> None:
+    with pytest.raises(TypeError, match="parameters must be a mapping"):
+        make_record(parameters=[1, 2, 3])  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("key", "bad_value", "match"),
+    [
+        ("schema_version", "1", "schema_version must be an int"),
+        ("name", 5, "must be a string"),
+        ("track_names", ["a", 2], "must contain only strings"),
+    ],
+)
+def test_stage_record_from_dict_rejects_malformed_types(key: str, bad_value: object, match: str) -> None:
+    serialized = dict(make_record().to_dict())
+    serialized[key] = bad_value  # type: ignore[literal-required]
+    with pytest.raises(TypeError, match=match):
+        TargetStageRecord.from_dict(serialized)
