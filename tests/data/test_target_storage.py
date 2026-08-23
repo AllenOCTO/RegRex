@@ -75,6 +75,22 @@ def test_record_round_trip_and_shape_validation() -> None:
         TargetMaterializationRecord.from_dict({**record.to_dict(), "shape": [3, 2, 5]})
 
 
+@pytest.mark.parametrize(
+    ("key", "bad_value", "match"),
+    [
+        ("schema_version", "1", "schema_version must be an int"),
+        ("array_name", 5, "must be a string"),
+        ("track_names", ["track_a", 2], "must contain only strings"),
+        ("shape", [3, 2, "2"], "shape must contain only ints"),
+    ],
+)
+def test_record_from_dict_rejects_malformed_types(key: str, bad_value: object, match: str) -> None:
+    serialized = dict(_record().to_dict())
+    serialized[key] = bad_value  # type: ignore[literal-required]
+    with pytest.raises(TypeError, match=match):
+        TargetMaterializationRecord.from_dict(serialized)
+
+
 def test_malformed_registry_raises(tmp_path) -> None:
     group = _group(tmp_path)
     group.attrs[TARGET_MATERIALIZATIONS_ATTR] = "malformed"
@@ -92,4 +108,50 @@ def test_resolve_rejects_shape_or_dtype_mismatch(tmp_path) -> None:
     group.attrs[TARGET_MATERIALIZATIONS_ATTR] = {"target_affine": record.to_dict()}
 
     with pytest.raises(ValueError, match="dtype"):
+        resolve_target_array(group, "target_affine")
+
+
+def _publish_derived(group, record) -> zarr.Array:
+    derived = group.create_array("target_affine", data=np.zeros((3, 2, 2), dtype=np.float32))
+    derived.attrs[TARGET_PIPELINE_FINGERPRINT_ATTR] = record.pipeline_fingerprint
+    group.attrs[TARGET_MATERIALIZATIONS_ATTR] = {"target_affine": record.to_dict()}
+    return derived
+
+
+def test_resolve_rejects_track_order_mismatch(tmp_path) -> None:
+    # The dataset labels tracks by the group's celltype_names; a derived array whose recorded track
+    # order differs would be silently mislabeled, so selection must reject it (shape/dtype agree).
+    group = _group(tmp_path)
+    record = _record()  # track_names = ("track_a", "track_b")
+    _publish_derived(group, record)
+
+    group.attrs["celltype_names"] = ["track_b", "track_a"]
+    with pytest.raises(ValueError, match="track order"):
+        resolve_target_array(group, "target_affine")
+
+    group.attrs["celltype_names"] = ["track_a", "track_b"]
+    assert resolve_target_array(group, "target_affine").path == "target_affine"
+
+
+def test_resolve_rejects_array_self_track_order_mismatch(tmp_path) -> None:
+    # A derived array whose own celltype_names disagree with its record is equally unsafe.
+    group = _group(tmp_path)
+    record = _record()
+    derived = _publish_derived(group, record)
+    derived.attrs["celltype_names"] = ["track_b", "track_a"]
+
+    with pytest.raises(ValueError, match="track order"):
+        resolve_target_array(group, "target_affine")
+
+
+def test_resolve_rejects_source_array_track_order_mismatch(tmp_path) -> None:
+    # Every present metadata source is validated, not just the first: the source array disagreeing
+    # is rejected even when the group's celltype_names match the record.
+    group = _group(tmp_path)
+    record = _record()
+    _publish_derived(group, record)
+    group.attrs["celltype_names"] = ["track_a", "track_b"]
+    group["target"].attrs["celltype_names"] = ["track_b", "track_a"]
+
+    with pytest.raises(ValueError, match="track order"):
         resolve_target_array(group, "target_affine")

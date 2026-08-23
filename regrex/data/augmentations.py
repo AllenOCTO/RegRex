@@ -25,6 +25,8 @@ from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import reverse_complement
 
 if TYPE_CHECKING:
+    import zarr
+
     from regrex.data.zarr_dataset import SingleSpecieDataset
 
 logger = setup_logger(__name__)
@@ -115,10 +117,30 @@ class ReverseComplement(Augmentation):
         self.p = p
         self.strand_pair: torch.Tensor | None = None
 
+    @staticmethod
+    def _lookup_strand_pair(dataset: "SingleSpecieDataset") -> object | None:
+        """Find track_strand_pair on the selected array, then the source array, then the group.
+
+        A published derived array may omit the attr even for stranded tracks. Because array
+        selection guarantees a derived array shares the source track order (see
+        ``resolve_target_array``), the source/group metadata still applies, so fall back to it
+        rather than silently disabling strand swapping.
+        """
+        group = cast("zarr.Group", dataset.specie_group)
+        holders: list[zarr.Array | zarr.Group] = [dataset.targets]
+        if "target" in group:
+            holders.append(cast("zarr.Array", group["target"]))
+        holders.append(group)
+        for holder in holders:
+            raw = holder.attrs.get("track_strand_pair")
+            if raw is not None:
+                return raw
+        return None
+
     def validate(self, dataset: "SingleSpecieDataset") -> None:
-        """Cache and validate optional target track-pairing metadata."""
+        """Cache and validate optional target track-pairing metadata, falling back to source/group."""
         targets = dataset.targets
-        raw_strand_pair = targets.attrs.get("track_strand_pair")
+        raw_strand_pair = self._lookup_strand_pair(dataset)
         if raw_strand_pair is None:
             self.strand_pair = None
             return
