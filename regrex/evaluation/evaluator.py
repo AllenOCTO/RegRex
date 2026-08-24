@@ -27,7 +27,12 @@ from regrex.evaluation.metrics_registry import (
     compute_numpy_metric,
     compute_torchmetrics_metric,
 )
-from regrex.evaluation.predictor import PredBundle, predict_and_cache
+from regrex.evaluation.predictor import (
+    PredBundle,
+    inverse_transform_bundle,
+    predict_and_cache,
+    resolve_inverse_transform,
+)
 from regrex.evaluation.score_source import build_score_source
 from regrex.evaluation.validated_enhancers import (
     ValidatedEnhancerResult,
@@ -87,6 +92,11 @@ def _resolve_data_config(dataset_name: str, seed: int) -> DictConfig:
     cfg = OmegaConf.merge(parent, {"data": cfg})
     resolved = OmegaConf.to_container(cfg.data, resolve=True)
     return cast(DictConfig, OmegaConf.create(resolved))
+
+
+#: Value of the ``reporting_space`` result column for each space metrics can be computed in.
+MODEL_SPACE = "model"
+COVERAGE_SPACE = "coverage"
 
 
 def _compute_metrics_for_bundle(
@@ -195,8 +205,9 @@ def _run_stage1_evaluation(
 
     Returns:
         Tidy DataFrame with columns: ``model``, ``dataset``, ``split``,
-        ``species``, ``metric``, ``mean``, ``median``, ``std``, ``n_tracks``,
-        ``target_names``.
+        ``species``, ``metric``, ``mean``, ``median``, ``std``, ``n_tracks``, ``target_names``,
+        and ``reporting_space`` (``"model"`` or ``"coverage"``; values from different spaces are
+        not comparable).
     """
     device = torch.device(cfg.get("device", "cpu"))
     seed = cfg.get("seed", 42)
@@ -240,6 +251,36 @@ def _run_stage1_evaluation(
         )
 
         for bundle in bundles.values():
+            # Optionally score in raw coverage space. Applied after caching so the cache always
+            # holds native model output and its identity is independent of the reporting space.
+            # Each bundle is already one (split, head), so invert it in its own species/vocabulary.
+            transform = None
+            if entry.inverse_transform is not None:
+                transform = resolve_inverse_transform(
+                    entry.inverse_transform, datamodule, bundle.split, bundle.target_names, bundle.species
+                )
+            reporting_space = MODEL_SPACE
+            if transform is not None:
+                logger.info(
+                    "  Reporting %s/%s metrics in coverage space (inverse_transform=%s)",
+                    bundle.split,
+                    bundle.species,
+                    entry.inverse_transform,
+                )
+                try:
+                    bundle = inverse_transform_bundle(bundle, transform)
+                except ValueError as exc:
+                    # The transform rejects values its target space cannot hold (notably negatives).
+                    # That aborts the run, so name the entry/split/species -- otherwise a sweep
+                    # fails with no indication of which one.
+                    msg = (
+                        f"could not un-transform entry '{entry.name}' split '{bundle.split}' "
+                        f"species {bundle.species!r} (model={entry.model}, dataset={entry.dataset}): {exc}"
+                    )
+                    logger.error(msg)
+                    raise ValueError(msg) from exc
+                reporting_space = COVERAGE_SPACE
+
             metric_results = _compute_metrics_for_bundle(bundle, entry.metrics, device, metric_batch_size)
 
             for result in metric_results:
@@ -255,6 +296,9 @@ def _run_stage1_evaluation(
                         "std": result["std"],
                         "n_tracks": result["n_tracks"],
                         "target_names": list(bundle.target_names),
+                        # Values from different spaces are not comparable, and nothing else in
+                        # the row distinguishes them.
+                        "reporting_space": reporting_space,
                     }
                 )
 

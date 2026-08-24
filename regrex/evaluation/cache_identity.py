@@ -14,6 +14,9 @@ import numpy as np
 import torch
 
 import regrex
+from regrex.data.target_processing import TargetPipeline
+from regrex.data.target_storage import TARGET_PIPELINE_FINGERPRINT_ATTR
+from regrex.data.target_transforms import BorzoiSquashedScale
 from regrex.models.base import BaseModel
 from regrex.utils.versioning import get_git_info
 
@@ -245,6 +248,42 @@ def _attribute(value: object, name: str) -> object:
     return getattr(value, name)
 
 
+def _target_view_identity(dataset: object) -> dict[str, object]:
+    """Identity of the stored target view and space, or empty when it is unrecorded.
+
+    The prediction cache stores the dataset's raw targets, so a changed target view or space must
+    invalidate it: a rebuilt store with different transform parameters, or one read from a
+    different array, produces different cached targets. This adds the target-processing pipeline
+    ``.fingerprint`` (the recorded stored-target provenance) and the target array name.
+
+    A published derived array carries the authoritative fingerprint as an attr but need not
+    carry the legacy Borzoi ``track_*`` params, so that attr is read first and only legacy
+    squashed source arrays fall back to reconstructing the fingerprint from their params.
+
+    Both keys are omitted when neither is available -- a legacy or untransformed store whose
+    space cannot be inferred. That keeps the identity byte-for-byte unchanged for such
+    datasets, so their existing caches are not spuriously invalidated.
+    """
+    targets = getattr(dataset, "targets", None)
+    attrs = getattr(targets, "attrs", None)
+    stored_fingerprint = attrs.get(TARGET_PIPELINE_FINGERPRINT_ATTR) if hasattr(attrs, "get") else None
+
+    if stored_fingerprint is not None:
+        fingerprint: str | None = str(stored_fingerprint)
+    else:
+        params_fn = getattr(dataset, "target_transform_params", None)
+        params = params_fn() if callable(params_fn) else None
+        fingerprint = None if params is None else TargetPipeline([BorzoiSquashedScale(params)]).fingerprint
+
+    if fingerprint is None:
+        return {}
+    identity: dict[str, object] = {"target_processing": fingerprint}
+    array_name = getattr(targets, "name", None)
+    if array_name is not None:
+        identity["target_array"] = str(array_name)
+    return identity
+
+
 def build_dataset_cache_identity(dataset: object) -> dict[str, object]:
     """Identify resolved split membership and target metadata for a dataset."""
     try:
@@ -267,6 +306,7 @@ def build_dataset_cache_identity(dataset: object) -> dict[str, object]:
             identity["sampling_indices"] = {
                 str(species): _indices_identity(indices) for species, indices in sorted(sampling_indices.items())
             }
+    identity.update(_target_view_identity(dataset))
     nested_datasets = getattr(dataset, "datasets", None)
     if isinstance(nested_datasets, Mapping):
         identity["datasets"] = {

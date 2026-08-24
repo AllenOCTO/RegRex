@@ -16,6 +16,7 @@ from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_a
 from regrex.data.dataset import _default_tables_dir, _path_exists, resolve_store_path
 from regrex.data.specificity import load_specificity_mask
 from regrex.data.target_storage import resolve_target_array
+from regrex.data.target_transforms import ZARR_ATTR_PREFIX, SoftClipParams
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import is_remote, rjoin
 
@@ -612,6 +613,18 @@ class SingleSpecieDataset(Dataset):
         logger.debug(
             f"[{self.species}][{self.split}] ✓ Index correspondence verified ({len(check_indices)} positions checked)"
         )
+
+    def target_transform_params(self) -> SoftClipParams | None:
+        """Per-track soft-clip params describing the stored target space, if recorded.
+
+        ``None`` means the target space is *unknown*, not that it is raw coverage: a zarr
+        converted from published TFRecords before these attrs were persisted still holds
+        squashed targets, and its parameters simply cannot be recovered from the store.
+        Callers must not treat a missing record as "no inverse needed".
+        """
+        if f"{ZARR_ATTR_PREFIX}clip_soft" not in self.targets.attrs:
+            return None
+        return SoftClipParams.from_zarr_attrs({**self.targets.attrs, "celltype_names": self.celltype_names})
 
     def __len__(self):
         return len(self.indices)

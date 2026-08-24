@@ -338,6 +338,14 @@ class TestBuildEntries:
         assert "model" not in entry
         assert entry["dataset"] == "toy"
 
+    def test_stage1_entry_inverse_transform(self) -> None:
+        assert "inverse_transform" not in build_stage1_entry(dataset="toy")
+        assert build_stage1_entry(dataset="toy", inverse_transform="auto")["inverse_transform"] == "auto"
+        mapping = build_stage1_entry(dataset="toy", inverse_transform={"name": "borzoi_squashed_scale"})[
+            "inverse_transform"
+        ]
+        assert mapping == {"name": "borzoi_squashed_scale"}
+
     def test_stage1_entry_requires_dataset(self) -> None:
         with pytest.raises(ValueError, match="dataset"):
             build_stage1_entry(model="m", dataset="")

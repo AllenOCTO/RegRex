@@ -1,4 +1,4 @@
-"""Tests for Stage 1 reporting of species/head identity."""
+"""Tests for Stage 1 reporting of species/head identity and reporting space."""
 
 import sys
 from pathlib import Path
@@ -72,3 +72,12 @@ def test_wandb_key_omits_absent_species(fake_wandb: _FakeRun) -> None:
     log_to_wandb(_results_frame([None]))
 
     assert set(fake_wandb.summary) == {"eval__mae__m__test"}
+
+
+def test_wandb_key_separates_reporting_spaces(fake_wandb: _FakeRun) -> None:
+    # The same entry scored in model and coverage space must not collide on one summary key.
+    frame = _results_frame([None, None])
+    frame["reporting_space"] = ["model", "coverage"]
+    log_to_wandb(frame)
+
+    assert set(fake_wandb.summary) == {"eval__mae__m__test__model", "eval__mae__m__test__coverage"}

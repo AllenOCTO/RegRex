@@ -67,6 +67,7 @@ manifest:
 | `metrics` | `[pearson_per_target, mae, mse, cosine]` | Metrics to compute |
 | `eval_species` | `null` | Dataset species to evaluate; matching model heads are selected |
 | `model_species` | `null` | Reserved for future cross-species routing; currently unused |
+| `inverse_transform` | `null` | Report metrics in raw coverage space (see below) |
 
 ### Multi-species entries
 
@@ -74,6 +75,41 @@ Each `eval_species` value produces a separate cache, prediction bundle, and
 result row with its ordered `target_names`, preventing semantically different
 heads from being pooled. Requested species must exist in both the dataset and
 per-species model vocabulary; a flat vocabulary can serve only one species.
+
+### Reporting in coverage space
+
+Models trained on squashed targets (Borzoi, or any dataset built with a `target_transform`)
+predict in that compressed space, so metrics computed on them describe compressed units. Set
+`inverse_transform` to score in raw coverage instead:
+
+```yaml
+- model: /path/to/borzoi.ckpt
+  dataset: borzoi_paper
+  eval_species: [human]
+  inverse_transform: auto          # invert using the params recorded on the dataset
+```
+
+`auto` reads the per-track parameters stored on the zarr `target` array and raises if the
+dataset has none — targets that are already raw coverage need no `inverse_transform`. For data
+without those attrs, pass an explicit spec instead (same shape as the `target_transform` build
+config, see [Target space](data-preparation/published-tfrecords.md#target-space)):
+
+```yaml
+  inverse_transform:
+    name: borzoi_squashed_scale
+    params: {sum_stat: mean, clip_soft: 32, scale: 2.0, clip: 128}
+```
+
+Two things to expect:
+
+- The inverse is applied **after** the prediction cache, so cached predictions stay in native
+  model space and the same cache serves both reporting spaces.
+- Correlations change. The transform is non-linear, so Pearson in coverage space is not the
+  Pearson you saw in squashed space — and coverage-space numbers are usually worse, because the
+  compression that made large values comparable is gone.
+
+Each species is inverted independently in its own bundle, so `inverse_transform` composes with
+multi-species entries without extra configuration.
 
 ## Available Metrics
 
@@ -129,12 +165,14 @@ and `classification_multilabel` presets under `conf/metrics/`.
 The evaluator produces:
 
 - **`summary.parquet`** — Tidy table with columns: `model`, `dataset`, `split`,
-  `species`, `metric`, `mean`, `median`, `std`, `n_tracks`, `target_names`
-  (`species` is empty and `target_names` holds the model's flat vocabulary for
-  single-head entries)
+  `species`, `metric`, `mean`, `median`, `std`, `n_tracks`, `target_names`, `reporting_space`
+  (`species` is empty and `target_names` holds the model's flat vocabulary for single-head
+  entries; `reporting_space` is `model` unless the entry set `inverse_transform`, in which case
+  it is `coverage` — values from the two spaces are not comparable, so filter on it before
+  comparing rows)
 - **`summary.csv`** — Same data in CSV format, with `target_names` joined by `;`
-- **W&B logging** (opt-in) — Metrics logged as `eval__{metric}__{model}__{split}`,
-  suffixed with `__{species}` for multi-species entries
+- **W&B logging** (opt-in) — Metrics logged as `eval__{metric}__{model}__{split}`, suffixed with
+  `__{species}` for multi-species entries and `__{reporting_space}` when set
 
 ## Prediction Caching
 
