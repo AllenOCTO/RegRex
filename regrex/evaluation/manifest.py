@@ -192,6 +192,11 @@ class EvalEntry:
         eval_species: Species whose data to score (for multi-species datasets).
         model_species: Head to route predictions through (multi-species models).
             Reserved for stage 2+ (multi-head routing); currently unused.
+        inverse_transform: Report metrics in raw coverage space instead of the model's target
+            space. ``None`` (default) scores predictions as the model emits them;
+            ``"auto"`` inverts using the target-space params recorded on the dataset; a
+            mapping is an explicit
+            :func:`~regrex.data.target_transforms.build_target_transform` spec.
     """
 
     name: str
@@ -201,6 +206,7 @@ class EvalEntry:
     metrics: list[str] = field(default_factory=lambda: list(DEFAULT_METRICS))
     eval_species: list[str] | None = None
     model_species: str | None = None
+    inverse_transform: str | Mapping[str, object] | None = None
 
 
 def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
@@ -234,6 +240,24 @@ def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
     model_species_raw = raw.get("model_species")
     model_species = str(model_species_raw) if model_species_raw is not None else None
 
+    inverse_transform_raw = raw.get("inverse_transform")
+    if inverse_transform_raw is not None and not isinstance(inverse_transform_raw, (str, Mapping, DictConfig)):
+        msg = (
+            f"Entry {index} 'inverse_transform' must be 'auto' or a transform spec mapping; "
+            f"got {type(inverse_transform_raw).__name__}"
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    if isinstance(inverse_transform_raw, str) and inverse_transform_raw != "auto":
+        msg = f"Entry {index} 'inverse_transform' string must be 'auto'; got {inverse_transform_raw!r}"
+        logger.error(msg)
+        raise ValueError(msg)
+    inverse_transform = (
+        OmegaConf.to_container(inverse_transform_raw, resolve=True)
+        if isinstance(inverse_transform_raw, DictConfig)
+        else inverse_transform_raw
+    )
+
     model = str(raw["model"])
     entry = EvalEntry(
         name=str(raw.get("name") or model),
@@ -243,6 +267,7 @@ def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
         metrics=metrics,
         eval_species=eval_species,
         model_species=model_species,
+        inverse_transform=cast("str | Mapping[str, object] | None", inverse_transform),
     )
 
     if not Path(entry.model).exists():

@@ -350,6 +350,7 @@ def build_stage1_entry(
     splits: list[str] | None = None,
     metrics: list[str] | None = None,
     eval_species: list[str] | None = None,
+    inverse_transform: str | Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Build a single Stage 1 manifest entry as a plain dict.
 
@@ -362,6 +363,8 @@ def build_stage1_entry(
         splits: Splits to evaluate (defaults to ``["test"]``).
         metrics: Metric keys; omitted to use the evaluator defaults.
         eval_species: Species to score for multi-species datasets.
+        inverse_transform: Opt into coverage-space reporting; ``"auto"`` reads the stored
+            target-transform params, or an explicit transform-spec mapping.
 
     Returns:
         Entry dict ready to drop into ``manifest.entries``.
@@ -385,6 +388,10 @@ def build_stage1_entry(
         entry["metrics"] = list(metrics)
     if eval_species:
         entry["eval_species"] = list(eval_species)
+    if inverse_transform is not None:
+        entry["inverse_transform"] = (
+            inverse_transform if isinstance(inverse_transform, str) else dict(inverse_transform)
+        )
     return entry
 
 

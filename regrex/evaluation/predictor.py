@@ -4,12 +4,15 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import lightning as L
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from regrex.data.target_processing import TargetPipeline, TargetTransform
+from regrex.data.target_transforms import BorzoiSquashedScale, build_target_transform
 from regrex.evaluation.cache_identity import (
     build_dataset_cache_identity,
     build_prediction_cache_identity,
@@ -400,3 +403,117 @@ def predict_and_cache(
             results[key] = split_bundles[route.species]
 
     return results
+
+
+def inverse_transform_bundle(bundle: PredBundle, transform: TargetTransform) -> PredBundle:
+    """Return a bundle with predictions and targets mapped back to coverage space.
+
+    Applied after prediction and caching, never before: the cache holds raw model output, so
+    the same cached predictions can be scored in either space and the cache identity does not
+    depend on the reporting space.
+
+    Collapsed arrays are recomputed from the un-transformed bins rather than un-transformed
+    directly -- the transform is non-linear, so the mean of un-squashed bins is not the
+    un-squashed mean.
+
+    The inverse runs through a :class:`~regrex.data.target_processing.TargetPipeline`, so the
+    direction and applicable inverses come from each stage's recorded provenance (reverse order,
+    with unavailable inverses rejected) rather than being assumed at this call site.
+
+    Args:
+        bundle: Predictions in the model's target space.
+        transform: Transform whose track axis matches ``bundle.preds``.
+
+    Returns:
+        A new bundle in coverage space; ``mask`` is unchanged.
+    """
+    pipeline = TargetPipeline([transform])
+    # Invalid bins can hold values outside the transform's domain (e.g. negative fill), which the
+    # inverse rejects. They cannot affect any metric, so neutralize them to zero before inverting.
+    # Valid bins are left untouched, so a genuinely out-of-domain prediction there still fails loudly.
+    valid = bundle.mask.astype(bool)
+    preds = pipeline.inverse(torch.from_numpy(np.where(valid, bundle.preds, 0.0))).numpy()
+    targets = pipeline.inverse(torch.from_numpy(np.where(valid, bundle.targets, 0.0))).numpy()
+    return PredBundle(
+        preds=preds,
+        targets=targets,
+        mask=bundle.mask,
+        preds_collapsed=_collapse_to_scalar(preds, bundle.mask),
+        targets_collapsed=_collapse_to_scalar(targets, bundle.mask),
+        split=bundle.split,
+        target_names=bundle.target_names,
+        species=bundle.species,
+    )
+
+
+def _species_dataset(dataset: object, species: str | None) -> object:
+    """Unwrap a multi-species split dataset down to one species' dataset.
+
+    ``MultiSpecieRandomDataset`` holds a ``datasets`` mapping rather than exposing the
+    zarr-backed API itself, so the parameters live one level down.
+
+    Raises:
+        ValueError: If a multi-species dataset is reached without a species to select, or with
+            one it does not hold.
+    """
+    per_species = getattr(dataset, "datasets", None)
+    if not isinstance(per_species, Mapping):
+        return dataset
+    if species is None:
+        msg = (
+            f"inverse_transform='auto' on a multi-species dataset needs one species to read parameters "
+            f"from; available: {sorted(per_species)}. Set eval_species to a single species."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    if species not in per_species:
+        msg = f"species {species!r} is not in the dataset; available: {sorted(per_species)}"
+        logger.error(msg)
+        raise ValueError(msg)
+    return per_species[species]
+
+
+def resolve_inverse_transform(
+    spec: str | Mapping[str, object] | None,
+    datamodule: L.LightningDataModule,
+    split: str,
+    track_names: Sequence[str],
+    species: str | None = None,
+) -> TargetTransform | None:
+    """Resolve an entry's ``inverse_transform`` setting into a transform, or ``None``.
+
+    Args:
+        spec: ``None`` (report in model space), ``"auto"`` (read the params recorded on the
+            dataset, which is what a zarr built by ``tfr_to_zarr`` or a transformed
+            ``zarr_build`` carries), or an explicit
+            :func:`~regrex.data.target_transforms.build_target_transform` spec.
+        datamodule: Datamodule whose dataset is consulted by ``"auto"``.
+        split: Split whose dataset to read.
+        track_names: Track order of the predictions being scored.
+        species: Species whose dataset holds the parameters. Required by ``"auto"`` on a
+            multi-species datamodule, whose split dataset wraps one dataset per species.
+
+    Returns:
+        The transform, or ``None`` when ``spec`` is ``None``.
+
+    Raises:
+        ValueError: If ``"auto"`` is requested but the dataset records no target-space params.
+    """
+    if spec is None:
+        return None
+    if spec != "auto":
+        return build_target_transform(cast("Mapping[str, object]", spec), track_names)
+
+    dataset = _species_dataset(_get_eval_dataloader(datamodule, split).dataset, species)
+    params = getattr(dataset, "target_transform_params", lambda: None)()
+    if params is None:
+        msg = (
+            f"inverse_transform='auto' needs the target-space parameters recorded on the {split} dataset, "
+            "but it has none. Datasets built from published TFRecords carry them; ones built from "
+            "bigWigs carry them only when zarr_build applied a target transform. Note that a zarr "
+            "converted before the parameters were persisted may still hold squashed targets -- in "
+            "that case give an explicit transform spec rather than assuming raw coverage."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return BorzoiSquashedScale(params.select(list(track_names)))

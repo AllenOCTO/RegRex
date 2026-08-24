@@ -1425,3 +1425,31 @@ def test_single_specie_dataset_selects_published_target_array(toy_zarr_data) -> 
     zarr_index = dataset.indices[0]
     torch.testing.assert_close(dataset[0]["target"], torch.from_numpy(derived_values[zarr_index]))
     np.testing.assert_array_equal(group["target"][:], source_values)
+
+
+class TestTargetTransformParams:
+    """The dataset exposes the target-space params recorded on the store, if any."""
+
+    def _dataset(self, toy_zarr_data):
+        return SingleSpecieDataset(
+            zarr_root=toy_zarr_data["zarr_root"],
+            split="train",
+            species="human",
+            split_config=toy_zarr_data["split_config"],
+        )
+
+    def test_returns_none_when_the_store_records_none(self, toy_zarr_data):
+        assert self._dataset(toy_zarr_data).target_transform_params() is None
+
+    def test_returns_params_aligned_to_celltype_names(self, toy_zarr_data):
+        target = zarr.open_group(str(toy_zarr_data["zarr_root"]), mode="a")["human"]["target"]
+        n = toy_zarr_data["C"]
+        target.attrs["track_clip"] = [128.0] * n
+        target.attrs["track_clip_soft"] = [32.0] * n
+        target.attrs["track_scale"] = [2.0] * n
+        target.attrs["track_sum_stat"] = ["mean"] * n
+
+        params = self._dataset(toy_zarr_data).target_transform_params()
+
+        assert params.track_names == tuple(f"celltype_{i}" for i in range(n))
+        assert params.sum_stat == ("mean",) * n
