@@ -15,7 +15,7 @@ All adapters:
 
 from abc import abstractmethod
 from collections.abc import Callable, Mapping
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 import torch.nn as nn
@@ -25,6 +25,9 @@ from regrex.models.pooling import MeanPool, PoolingStrategy
 from regrex.models.readout_head import ScalarReadoutHead
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_onehot
+
+if TYPE_CHECKING:
+    from regrex.models.dilated_cnn import DilatedCNN
 
 logger = setup_logger(__name__)
 
@@ -696,9 +699,11 @@ class DilatedCNNAdapter(BaseAdapter):
         >>> adapter = DilatedCNNAdapter(pretrained, num_tracks=50)
     """
 
+    base_model: "DilatedCNN"
+
     def __init__(
         self,
-        model: BaseModel,
+        model: "DilatedCNN",
         num_tracks: int,
         head_factory: Callable[[int, int], nn.Module] | None = None,
         disable_output_activation: bool = False,
@@ -742,12 +747,7 @@ class DilatedCNNAdapter(BaseAdapter):
 
     def regularization_loss(self) -> torch.Tensor:
         """Return the base DilatedCNN kernel regularization loss."""
-        regularization_loss = getattr(self.base_model, "regularization_loss", None)
-        if regularization_loss is None or not callable(regularization_loss):
-            msg = "DilatedCNNAdapter base_model must define callable regularization_loss()"
-            logger.error(msg)
-            raise AttributeError(msg)
-        return cast(Callable[[], torch.Tensor], regularization_loss)()
+        return self.base_model.regularization_loss()
 
     @property
     def freezing_structure(self) -> dict[str, list[str]]:
