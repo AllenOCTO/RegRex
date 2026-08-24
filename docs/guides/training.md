@@ -38,6 +38,30 @@ uv run python regrex/train.py \
     name=dilated_cnn_test
 ```
 
+### CREsted-style DilatedCNN
+
+Use the CREsted model preset with Adam so its explicit convolution kernel L2
+regularization is not duplicated by optimizer weight decay:
+
+```bash
+uv run python regrex/train.py \
+        model=crested \
+        optimizer=adam \
+        data=single_species_toy \
+        trainer.max_epochs=5 \
+        name=crested_test
+```
+
+For a reusable training config, compose the same options from `config_train`:
+
+```yaml
+defaults:
+    - config_train
+    - override model: crested
+    - override optimizer: adam
+    - _self_
+```
+
 ### Borzoi
 
 ```bash

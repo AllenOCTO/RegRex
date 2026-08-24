@@ -8,12 +8,10 @@ hyperparameters described for CREsted's ``dilated_cnn`` zoo architecture.
 Note on regularization
 ----------------------
 The published architecture applies a Keras L2 kernel regularizer (``l2(1e-5)``)
-on its convolutional/dense layers. Keras ``l2(lambda)`` adds
-``lambda * sum(w^2)`` to the loss (gradient ``2 * lambda * w``), whereas PyTorch
-``Adam(weight_decay=wd)`` adds ``wd * w`` to the gradient. To match CREsted
-exactly, use ``weight_decay = 2 * 1e-5 = 2e-5`` with plain ``Adam`` (not
-``AdamW``, whose decoupled decay is not equivalent to Keras L2): set
-``optimizer.weight_decay: 2e-5`` in ``conf/optimizer/*.yaml``.
+to each convolution kernel. Set ``kernel_l2=1e-5`` to add the identical
+``1e-5 * sum(w^2)`` term to the task loss. Keep optimizer ``weight_decay=0``;
+optimizer weight decay has different parameter scope and AdamW is decoupled from
+the adaptive update.
 """
 
 from pathlib import Path
@@ -89,6 +87,9 @@ class DilatedCNN(BaseModel):
         (fan-in, ReLU gain) with zeroed biases — the PyTorch equivalent of the
         Keras ``he_normal`` initializer named in CREsted's published
         ``dilated_cnn`` description.
+    kernel_l2
+        Coefficient for explicit L2 regularization of convolution kernels only.
+        ``0.0`` disables explicit regularization.
     """
 
     def __init__(
@@ -113,13 +114,20 @@ class DilatedCNN(BaseModel):
         output_activation: dict | DictConfig | None,
         dense_bias: bool,
         weight_init: str | None = None,
+        kernel_l2: float = 0.0,
     ):
         super().__init__()
+
+        if kernel_l2 < 0:
+            msg = f"kernel_l2 must be non-negative, got {kernel_l2}"
+            logger.error(msg)
+            raise ValueError(msg)
 
         self._seq_len = seq_len
         self._num_classes = num_classes
         self._target_names = list(target_names) if not isinstance(target_names, list) else target_names
         self._output_length = output_length
+        self.kernel_l2 = kernel_l2
 
         if self._output_length != 1:
             msg = (
@@ -248,6 +256,17 @@ class DilatedCNN(BaseModel):
         is ``None`` the pool is the plain unmasked mean (unchanged behaviour).
         """
         return True
+
+    def regularization_loss(self) -> torch.Tensor:
+        """Return Keras-style L2 regularization over convolution kernels only."""
+        if self.kernel_l2 == 0:
+            return self.first_conv.weight.new_zeros(())
+        squared_norm = self.first_conv.weight.square().sum()
+        for layer_module in self.dil_layers:
+            layer_dict = cast(nn.ModuleDict, layer_module)
+            conv = cast(nn.Conv1d, layer_dict["conv"])
+            squared_norm = squared_norm + conv.weight.square().sum()
+        return self.kernel_l2 * squared_norm
 
     @property
     def freezing_structure(self) -> dict[str, list[str]]:

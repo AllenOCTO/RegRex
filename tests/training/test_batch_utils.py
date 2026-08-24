@@ -7,6 +7,7 @@ import torch
 
 from regrex.training.batch_utils import (
     center_crop_target,
+    compute_masked_loss,
     process_multi_batch,
     process_multi_batch_cross_species,
     process_single_batch,
@@ -255,6 +256,17 @@ class TestProcessSingleBatch:
         loss.backward()
 
         assert_gradients_flow(single_model)
+
+    def test_adds_model_regularization_loss(self, single_model, poisson_loss, device):
+        """Model-specific regularization is included in the returned loss."""
+        regularization = single_model.dummy_param.new_tensor(0.25)
+        single_model.regularization_loss = lambda: regularization
+        batch = create_batch()
+
+        loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
+
+        task_loss = compute_masked_loss(poisson_loss, output, target, mask)
+        torch.testing.assert_close(loss, task_loss + regularization)
 
     def test_mask_as_boolean(self, single_model, poisson_loss, device):
         """Test that mask is converted to boolean."""
