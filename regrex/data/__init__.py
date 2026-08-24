@@ -15,6 +15,7 @@ from .synthetic import (
     generate_synthetic_sequences_batch,
     load_synthetic_sequences,
 )
+from .target_transforms import BorzoiSquashedScale, SoftClipParams, TargetTransform
 from .variant_data import VariantData
 
 __all__ = [
@@ -22,6 +23,9 @@ __all__ = [
     "GenomicData",
     "SequenceData",
     "VariantData",
+    "BorzoiSquashedScale",
+    "SoftClipParams",
+    "TargetTransform",
     "SequenceProvider",
     "RandomSequenceProvider",
     "FileSequenceProvider",
