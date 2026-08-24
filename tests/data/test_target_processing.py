@@ -8,8 +8,12 @@ import pytest
 import torch
 
 from regrex.data.target_processing import (
+    TARGET_PROCESSING_SCHEMA_VERSION,
+    ApplicationKind,
+    InverseKind,
     TargetChunk,
     TargetPipeline,
+    TargetStageData,
     TargetStageRecord,
 )
 
@@ -89,25 +93,27 @@ def make_record(
     input_space: str = "source",
     output_space: str = "scaled",
     tracks: tuple[str, ...] = ("a", "b"),
-    inverse_kind: str = "exact",
-    application: str = "pointwise",
+    inverse_kind: InverseKind = "exact",
+    application: ApplicationKind = "pointwise",
     generator: str = "tests.data.test_target_processing:make_record",
     regrex_version: str = "0.0.0-test",
     parameters: dict[str, object] | None = None,
 ) -> TargetStageRecord:
-    return TargetStageRecord(
-        name=name,
-        implementation_version="1",
-        input_space=input_space,
-        output_space=output_space,
-        inverse_kind=inverse_kind,  # type: ignore[arg-type]
-        application=application,  # type: ignore[arg-type]
-        fit_scope="all",
-        track_names=tracks,
-        generator=generator,
-        regrex_version=regrex_version,
-        parameters={} if parameters is None else parameters,
-    )
+    data: TargetStageData = {
+        "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
+        "name": name,
+        "implementation_version": "1",
+        "input_space": input_space,
+        "output_space": output_space,
+        "inverse_kind": inverse_kind,
+        "application": application,
+        "fit_scope": "all",
+        "track_names": list(tracks),
+        "generator": generator,
+        "regrex_version": regrex_version,
+        "parameters": {} if parameters is None else parameters,
+    }
+    return TargetStageRecord(data)
 
 
 def test_stage_record_round_trip_and_freezes_parameters() -> None:
@@ -118,7 +124,35 @@ def test_stage_record_round_trip_and_freezes_parameters() -> None:
     restored = TargetStageRecord.from_dict(record.to_dict())
 
     assert restored == record
+    assert restored.to_dict() == record.to_dict()
     assert record.to_dict()["parameters"] == {"config": {"a": 1, "z": 2}, "weights": [1.0, 2.0]}
+
+
+def test_stage_record_rejects_missing_schema_field() -> None:
+    serialized = make_record().to_dict()
+    serialized.pop("name")
+
+    with pytest.raises(KeyError, match="name"):
+        TargetStageRecord.from_dict(serialized)
+
+
+def test_stage_record_rejects_unknown_schema_field() -> None:
+    serialized: dict[str, object] = dict(make_record().to_dict())
+    serialized["unknown"] = True
+
+    with pytest.raises(KeyError, match="unknown"):
+        TargetStageRecord.from_dict(serialized)
+
+
+def test_stage_record_to_dict_returns_detached_data() -> None:
+    record = make_record(parameters={"weights": [1.0, 2.0]})
+    serialized = record.to_dict()
+
+    serialized["track_names"].append("new")
+    serialized["parameters"]["weights"] = [99.0]
+
+    assert record.track_names == ("a", "b")
+    assert record.to_dict()["parameters"] == {"weights": [1.0, 2.0]}
 
 
 @pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), object()])
@@ -161,12 +195,17 @@ def test_pipeline_fingerprint_is_stable_and_order_sensitive() -> None:
 def test_provenance_is_recorded_but_excluded_from_fingerprint() -> None:
     base = AffineTransform(make_record())
     other_provenance = AffineTransform(make_record(generator="other.module:Fitter", regrex_version="9.9.9"))
+    other_identity = AffineTransform(make_record(name="other"))
 
     # generator/regrex_version round-trip in to_dict but do not change identity.
     restored = TargetStageRecord.from_dict(base.record.to_dict())
     assert (restored.generator, restored.regrex_version) == (base.record.generator, base.record.regrex_version)
+    assert base.record.identity() == other_provenance.record.identity()
     assert TargetPipeline([base]).fingerprint == TargetPipeline([other_provenance]).fingerprint
     assert "generator" not in base.record.identity()
+    assert "regrex_version" not in base.record.identity()
+    assert base.record.identity() != other_identity.record.identity()
+    assert TargetPipeline([base]).fingerprint != TargetPipeline([other_identity]).fingerprint
 
 
 def test_pipeline_rejects_incompatible_spaces() -> None:
@@ -301,18 +340,7 @@ def test_forward_chunk_excludes_out_of_domain_invalid_bins() -> None:
 
 def test_stage_record_normalizes_track_names_to_tuple() -> None:
     # A mutable list of track names must be frozen to a tuple so it cannot alter the fingerprint.
-    record = TargetStageRecord(
-        name="scale",
-        implementation_version="1",
-        input_space="source",
-        output_space="scaled",
-        inverse_kind="exact",
-        application="pointwise",
-        fit_scope="all",
-        track_names=["a", "b"],  # type: ignore[arg-type]
-        generator="g:h",
-        regrex_version="0.0.0",
-    )
+    record = make_record()
     assert record.track_names == ("a", "b")
     assert isinstance(record.track_names, tuple)
 
@@ -326,6 +354,7 @@ def test_stage_record_rejects_non_mapping_parameters() -> None:
     ("key", "bad_value", "match"),
     [
         ("schema_version", "1", "schema_version must be an int"),
+        ("schema_version", True, "schema_version must be an int"),
         ("name", 5, "must be a string"),
         ("track_names", ["a", 2], "must contain only strings"),
     ],

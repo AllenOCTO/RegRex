@@ -11,9 +11,19 @@ import hashlib
 import json
 import math
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Literal, Protocol, TypedDict, cast, runtime_checkable
+from typing import (
+    Annotated,
+    Literal,
+    Protocol,
+    TypedDict,
+    cast,
+    get_args,
+    get_origin,
+    get_type_hints,
+    runtime_checkable,
+)
 
 import torch
 
@@ -46,21 +56,50 @@ type ApplicationKind = Literal["pointwise", "per_track", "neighborhood", "global
 _LAZY_SAFE_APPLICATIONS = frozenset({"pointwise", "per_track"})
 
 
-class TargetStageData(TypedDict):
-    """Serialized shape of one :class:`TargetStageRecord` (source of truth for to_dict/from_dict)."""
+@dataclass(frozen=True)
+class _TargetStageField:
+    fingerprint: bool = True
 
-    schema_version: int
-    name: str
-    implementation_version: str
-    input_space: str
-    output_space: str
-    inverse_kind: InverseKind
-    application: ApplicationKind
-    fit_scope: str
-    track_names: list[str]
-    generator: str
-    regrex_version: str
-    parameters: dict[str, object]
+
+_IDENTITY_FIELD = _TargetStageField()
+_PROVENANCE_FIELD = _TargetStageField(fingerprint=False)
+
+
+class TargetStageData(TypedDict):
+    """Canonical serialized schema for a target-processing stage."""
+
+    schema_version: Annotated[int, _IDENTITY_FIELD]
+    name: Annotated[str, _IDENTITY_FIELD]
+    implementation_version: Annotated[str, _IDENTITY_FIELD]
+    input_space: Annotated[str, _IDENTITY_FIELD]
+    output_space: Annotated[str, _IDENTITY_FIELD]
+    inverse_kind: Annotated[InverseKind, _IDENTITY_FIELD]
+    application: Annotated[ApplicationKind, _IDENTITY_FIELD]
+    fit_scope: Annotated[str, _IDENTITY_FIELD]
+    track_names: Annotated[list[str], _IDENTITY_FIELD]
+    generator: Annotated[str, _PROVENANCE_FIELD]
+    regrex_version: Annotated[str, _PROVENANCE_FIELD]
+    parameters: Annotated[dict[str, object], _IDENTITY_FIELD]
+
+
+def _target_stage_field(annotation: object) -> _TargetStageField:
+    """Return target-stage metadata attached to an annotated schema field."""
+    if get_origin(annotation) is Annotated:
+        for metadata in get_args(annotation)[1:]:
+            if isinstance(metadata, _TargetStageField):
+                return metadata
+
+    msg = f"TargetStageData annotation {annotation!r} is missing _TargetStageField metadata"
+    logger.error(msg)
+    raise TypeError(msg)
+
+
+_TARGET_STAGE_FIELDS: frozenset[str] = frozenset(TargetStageData.__required_keys__)
+_TARGET_STAGE_IDENTITY_FIELDS: tuple[str, ...] = tuple(
+    name
+    for name, annotation in get_type_hints(TargetStageData, include_extras=True).items()
+    if _target_stage_field(annotation).fingerprint
+)
 
 
 def _normalize_json(value: object, path: str = "parameters") -> object:
@@ -113,180 +152,184 @@ def _canonical_json(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True, init=False)
 class TargetStageRecord:
-    """Serializable identity and fitted state for one target-processing stage.
+    """Immutable validated wrapper around serialized target-stage data."""
 
-    Args:
-        name: Stable stage identifier.
-        implementation_version: Version of the stage algorithm.
-        input_space: Target space consumed by the stage.
-        output_space: Target space produced by the stage.
-        inverse_kind: Accuracy or availability of the inverse operation.
-        application: How the stage reads its input; gates lazy vs materialized execution.
-        fit_scope: Rows used to fit state, such as "all" or "external".
-        track_names: Ordered identifiers aligned to the target C axis.
-        generator: Fully-qualified callable that produced or initialized this stage's state
-            (e.g. the fitter for data-fitted state, or the loader for declared params).
-        regrex_version: RegRex version at creation. Provenance only, so it is excluded from
-            the fingerprint: a version bump must not change a stage's identity.
-        parameters: JSON-compatible configured and fitted state.
-        schema_version: Storage schema for this record.
-    """
+    _data: Mapping[str, object]
 
-    name: str
-    implementation_version: str
-    input_space: str
-    output_space: str
-    inverse_kind: InverseKind
-    application: ApplicationKind
-    fit_scope: str
-    track_names: tuple[str, ...]
-    generator: str
-    regrex_version: str
-    parameters: Mapping[str, object] = field(default_factory=dict)
-    schema_version: int = TARGET_PROCESSING_SCHEMA_VERSION
+    def __init__(self, data: TargetStageData) -> None:
+        validated = self._validate(data)
+        object.__setattr__(self, "_data", cast("Mapping[str, object]", _freeze_json(validated)))
 
-    def __post_init__(self) -> None:
-        # Freeze track_names and require a mapping so a record can't carry mutable state.
-        if isinstance(self.track_names, str | bytes) or not isinstance(self.track_names, Sequence):
-            msg = "TargetStageRecord.track_names must be a sequence of strings"
-            logger.error(msg)
-            raise TypeError(msg)
-        if not all(isinstance(name, str) for name in self.track_names):
-            msg = "TargetStageRecord.track_names must contain only strings"
-            logger.error(msg)
-            raise TypeError(msg)
-        object.__setattr__(self, "track_names", tuple(self.track_names))
-        if not isinstance(self.parameters, Mapping):
-            msg = "TargetStageRecord.parameters must be a mapping"
-            logger.error(msg)
-            raise TypeError(msg)
-
-        for field_name in (
-            "name",
-            "implementation_version",
-            "input_space",
-            "output_space",
-            "fit_scope",
-            "generator",
-            "regrex_version",
-        ):
-            if not getattr(self, field_name):
-                msg = f"TargetStageRecord.{field_name} must not be empty"
-                logger.error(msg)
-                raise ValueError(msg)
-        if self.inverse_kind not in {"exact", "approximate", "lossy", "unavailable"}:
-            msg = f"unsupported inverse_kind {self.inverse_kind!r}"
-            logger.error(msg)
-            raise ValueError(msg)
-        if self.application not in {"pointwise", "per_track", "neighborhood", "global"}:
-            msg = f"unsupported application {self.application!r}"
-            logger.error(msg)
-            raise ValueError(msg)
-        if self.schema_version != TARGET_PROCESSING_SCHEMA_VERSION:
-            msg = (
-                f"unsupported target-processing schema_version={self.schema_version}; "
-                f"expected {TARGET_PROCESSING_SCHEMA_VERSION}"
-            )
-            logger.error(msg)
-            raise ValueError(msg)
-        if not self.track_names:
-            msg = "TargetStageRecord.track_names must contain at least one track"
-            logger.error(msg)
-            raise ValueError(msg)
-        if any(not name for name in self.track_names):
-            msg = "TargetStageRecord.track_names must not contain empty names"
-            logger.error(msg)
-            raise ValueError(msg)
-        if len(set(self.track_names)) != len(self.track_names):
-            msg = "TargetStageRecord.track_names must be unique and ordered"
-            logger.error(msg)
-            raise ValueError(msg)
-
-        normalized = _normalize_json(self.parameters)
-        object.__setattr__(self, "parameters", cast("Mapping[str, object]", _freeze_json(normalized)))
-
-    def to_dict(self) -> TargetStageData:
-        """Return a JSON-compatible representation."""
-        return {
-            "schema_version": self.schema_version,
-            "name": self.name,
-            "implementation_version": self.implementation_version,
-            "input_space": self.input_space,
-            "output_space": self.output_space,
-            "inverse_kind": self.inverse_kind,
-            "application": self.application,
-            "fit_scope": self.fit_scope,
-            "track_names": list(self.track_names),
-            "generator": self.generator,
-            "regrex_version": self.regrex_version,
-            "parameters": cast("dict[str, object]", _thaw_json(self.parameters)),
-        }
-
-    def identity(self) -> dict[str, object]:
-        """Fingerprint-relevant fields: what the stage does, excluding provenance."""
-        return {key: value for key, value in self.to_dict().items() if key not in ("generator", "regrex_version")}
-
-    @classmethod
-    def from_dict(cls, value: Mapping[str, object]) -> TargetStageRecord:
-        """Restore a stage record, rejecting malformed serialized types instead of coercing them."""
-        missing = sorted(TargetStageData.__required_keys__ - set(value))
+    @staticmethod
+    def _validate(value: Mapping[str, object]) -> TargetStageData:
+        """Validate and normalize serialized target-stage data."""
+        keys = set(value)
+        missing = sorted(_TARGET_STAGE_FIELDS - keys)
         if missing:
             msg = f"target stage record is missing {missing}"
             logger.error(msg)
             raise KeyError(msg)
 
-        for key in (
-            "name",
-            "implementation_version",
-            "input_space",
-            "output_space",
-            "inverse_kind",
-            "application",
-            "fit_scope",
-            "generator",
-            "regrex_version",
-        ):
-            if not isinstance(value[key], str):
-                msg = f"target stage record {key!r} must be a string, got {type(value[key]).__name__}"
-                logger.error(msg)
-                raise TypeError(msg)
+        unexpected = sorted(keys - _TARGET_STAGE_FIELDS, key=repr)
+        if unexpected:
+            msg = f"target stage record has unexpected fields {unexpected}"
+            logger.error(msg)
+            raise KeyError(msg)
+
         schema_version = value["schema_version"]
         if not isinstance(schema_version, int) or isinstance(schema_version, bool):
             msg = f"target stage record schema_version must be an int, got {type(schema_version).__name__}"
             logger.error(msg)
             raise TypeError(msg)
+        if schema_version != TARGET_PROCESSING_SCHEMA_VERSION:
+            msg = (
+                f"unsupported target-processing schema_version={schema_version}; "
+                f"expected {TARGET_PROCESSING_SCHEMA_VERSION}"
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        def require_string(key: str) -> str:
+            item = value[key]
+            if not isinstance(item, str):
+                msg = f"target stage record {key!r} must be a string, got {type(item).__name__}"
+                logger.error(msg)
+                raise TypeError(msg)
+            if not item:
+                msg = f"target stage record {key!r} must not be empty"
+                logger.error(msg)
+                raise ValueError(msg)
+            return item
+
+        name = require_string("name")
+        implementation_version = require_string("implementation_version")
+        input_space = require_string("input_space")
+        output_space = require_string("output_space")
+        inverse_kind_value = require_string("inverse_kind")
+        application_value = require_string("application")
+        fit_scope = require_string("fit_scope")
+        generator = require_string("generator")
+        regrex_version = require_string("regrex_version")
+
+        if inverse_kind_value not in {"exact", "approximate", "lossy", "unavailable"}:
+            msg = f"unsupported inverse_kind {inverse_kind_value!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if application_value not in {"pointwise", "per_track", "neighborhood", "global"}:
+            msg = f"unsupported application {application_value!r}"
+            logger.error(msg)
+            raise ValueError(msg)
 
         track_names = value["track_names"]
-        parameters = value["parameters"]
-        if not isinstance(track_names, Sequence) or isinstance(track_names, str | bytes):
+        if not isinstance(track_names, Sequence) or isinstance(track_names, str | bytes | bytearray):
             msg = "target stage record track_names must be a sequence"
             logger.error(msg)
             raise TypeError(msg)
-        if not all(isinstance(name, str) for name in track_names):
+        if not all(isinstance(track_name, str) for track_name in track_names):
             msg = "target stage record track_names must contain only strings"
             logger.error(msg)
             raise TypeError(msg)
+        if not track_names:
+            msg = "TargetStageRecord.track_names must contain at least one track"
+            logger.error(msg)
+            raise ValueError(msg)
+        if any(not track_name for track_name in track_names):
+            msg = "TargetStageRecord.track_names must not contain empty names"
+            logger.error(msg)
+            raise ValueError(msg)
+        if len(set(track_names)) != len(track_names):
+            msg = "TargetStageRecord.track_names must be unique and ordered"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        parameters = value["parameters"]
         if not isinstance(parameters, Mapping):
-            msg = "target stage record parameters must be a mapping"
+            msg = "TargetStageRecord.parameters must be a mapping"
             logger.error(msg)
             raise TypeError(msg)
+        normalized_parameters = cast("dict[str, object]", _normalize_json(parameters))
 
-        return cls(
-            schema_version=schema_version,
-            name=cast("str", value["name"]),
-            implementation_version=cast("str", value["implementation_version"]),
-            input_space=cast("str", value["input_space"]),
-            output_space=cast("str", value["output_space"]),
-            inverse_kind=cast("InverseKind", value["inverse_kind"]),
-            application=cast("ApplicationKind", value["application"]),
-            fit_scope=cast("str", value["fit_scope"]),
-            track_names=tuple(cast("Sequence[str]", track_names)),
-            generator=cast("str", value["generator"]),
-            regrex_version=cast("str", value["regrex_version"]),
-            parameters=cast("Mapping[str, object]", parameters),
-        )
+        return {
+            "schema_version": schema_version,
+            "name": name,
+            "implementation_version": implementation_version,
+            "input_space": input_space,
+            "output_space": output_space,
+            "inverse_kind": cast("InverseKind", inverse_kind_value),
+            "application": cast("ApplicationKind", application_value),
+            "fit_scope": fit_scope,
+            "track_names": list(cast("Sequence[str]", track_names)),
+            "generator": generator,
+            "regrex_version": regrex_version,
+            "parameters": normalized_parameters,
+        }
+
+    @property
+    def schema_version(self) -> int:
+        return cast("int", self._data["schema_version"])
+
+    @property
+    def name(self) -> str:
+        return cast("str", self._data["name"])
+
+    @property
+    def implementation_version(self) -> str:
+        return cast("str", self._data["implementation_version"])
+
+    @property
+    def input_space(self) -> str:
+        return cast("str", self._data["input_space"])
+
+    @property
+    def output_space(self) -> str:
+        return cast("str", self._data["output_space"])
+
+    @property
+    def inverse_kind(self) -> InverseKind:
+        return cast("InverseKind", self._data["inverse_kind"])
+
+    @property
+    def application(self) -> ApplicationKind:
+        return cast("ApplicationKind", self._data["application"])
+
+    @property
+    def fit_scope(self) -> str:
+        return cast("str", self._data["fit_scope"])
+
+    @property
+    def track_names(self) -> tuple[str, ...]:
+        return cast("tuple[str, ...]", self._data["track_names"])
+
+    @property
+    def generator(self) -> str:
+        return cast("str", self._data["generator"])
+
+    @property
+    def regrex_version(self) -> str:
+        return cast("str", self._data["regrex_version"])
+
+    @property
+    def parameters(self) -> Mapping[str, object]:
+        return cast("Mapping[str, object]", self._data["parameters"])
+
+    def to_dict(self) -> TargetStageData:
+        """Return a JSON-compatible representation."""
+        return cast("TargetStageData", _thaw_json(self._data))
+
+    def identity(self) -> dict[str, object]:
+        """Fingerprint-relevant fields: what the stage does, excluding provenance."""
+        serialized: Mapping[str, object] = self.to_dict()
+        return {name: serialized[name] for name in _TARGET_STAGE_IDENTITY_FIELDS}
+
+    @classmethod
+    def from_dict(cls, value: Mapping[str, object]) -> TargetStageRecord:
+        """Restore a stage record, rejecting malformed serialized types instead of coercing them."""
+        validated = cls._validate(value)
+        record = object.__new__(cls)
+        object.__setattr__(record, "_data", cast("Mapping[str, object]", _freeze_json(validated)))
+        return record
 
 
 @dataclass(frozen=True)
