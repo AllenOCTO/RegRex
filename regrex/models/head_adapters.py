@@ -742,7 +742,12 @@ class DilatedCNNAdapter(BaseAdapter):
 
     def regularization_loss(self) -> torch.Tensor:
         """Return the base DilatedCNN kernel regularization loss."""
-        return self.base_model.regularization_loss()
+        regularization_loss = getattr(self.base_model, "regularization_loss", None)
+        if regularization_loss is None or not callable(regularization_loss):
+            msg = "DilatedCNNAdapter base_model must define callable regularization_loss()"
+            logger.error(msg)
+            raise AttributeError(msg)
+        return cast(Callable[[], torch.Tensor], regularization_loss)()
 
     @property
     def freezing_structure(self) -> dict[str, list[str]]:
