@@ -42,6 +42,7 @@ class ZarrDataModule(L.LightningDataModule):
         samples_per_specie: int | None = None,  # for multi-species random sampling
         seed: int = 42,  # for multi-species random sampling
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
+        target_array: str = "target",
     ):
         """Initialize the data module.
 
@@ -50,6 +51,7 @@ class ZarrDataModule(L.LightningDataModule):
             mode: ``"single-species"`` or ``"multi-species"``.
             species: Species name(s) to load.
             split_config: Train/val/test split configuration.
+            target_array: Source or published derived target array to load.
             batch_size: Samples per batch.
             num_workers: DataLoader worker processes.
             pin_memory: Pin GPU memory for faster transfers.
@@ -80,6 +82,7 @@ class ZarrDataModule(L.LightningDataModule):
         self.zarr_root = zarr_root if is_remote(zarr_root) else Path(zarr_root)
         self.mode = mode
         self.split_config = split_config
+        self.target_array = target_array
         self.batch_size = batch_size
         self.num_workers = num_workers
         self.samples_per_specie = samples_per_specie
@@ -113,6 +116,7 @@ class ZarrDataModule(L.LightningDataModule):
                     split="train",
                     species=self.species[0],
                     split_config=self.split_config,
+                    target_array=self.target_array,
                     augmentations=self.augmentations,
                 )
                 self.val_dataset = SingleSpecieDataset(
@@ -120,6 +124,7 @@ class ZarrDataModule(L.LightningDataModule):
                     split="val",
                     species=self.species[0],
                     split_config=self.split_config,
+                    target_array=self.target_array,
                 )
             elif self.mode == "multi-species":
                 self.train_dataset = MultiSpecieRandomDataset(
@@ -127,6 +132,7 @@ class ZarrDataModule(L.LightningDataModule):
                     split="train",
                     species_list=self.species,
                     split_config=self.split_config,
+                    target_array=self.target_array,
                     samples_per_specie=self.samples_per_specie,
                     seed=self.seed,
                     augmentations=self.augmentations,
@@ -136,6 +142,7 @@ class ZarrDataModule(L.LightningDataModule):
                     split="val",
                     species_list=self.species,
                     split_config=self.split_config,
+                    target_array=self.target_array,
                     samples_per_specie=None,
                     seed=self.seed,
                 )
@@ -155,6 +162,7 @@ class ZarrDataModule(L.LightningDataModule):
                     split="test",
                     species=self.species[0],
                     split_config=self.split_config,
+                    target_array=self.target_array,
                 )
             elif self.mode == "multi-species":
                 self.test_dataset = MultiSpecieRandomDataset(
@@ -162,6 +170,7 @@ class ZarrDataModule(L.LightningDataModule):
                     split="test",
                     species_list=self.species,
                     split_config=self.split_config,
+                    target_array=self.target_array,
                     samples_per_specie=None,
                     seed=self.seed,
                 )

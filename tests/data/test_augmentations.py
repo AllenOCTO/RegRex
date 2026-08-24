@@ -21,11 +21,35 @@ from regrex.data.augmentations import (
 )
 
 
-def _dataset(shift_pad=0, input_length=10, species="human", strand_pair=None, num_tracks=3):
+class _Group(dict):
+    """Dict-like stand-in for a zarr group: supports ``in``/``[]`` plus an ``attrs`` mapping."""
+
+    def __init__(self, attrs=None, **arrays):
+        super().__init__(**arrays)
+        self.attrs = attrs or {}
+
+
+def _dataset(
+    shift_pad=0,
+    input_length=10,
+    species="human",
+    strand_pair=None,
+    num_tracks=3,
+    source_strand_pair=None,
+):
     """Minimal stand-in for SingleSpecieDataset — validate() only reads these attrs."""
     target_attrs = {} if strand_pair is None else {"track_strand_pair": strand_pair}
     targets = SimpleNamespace(shape=(1, 1, num_tracks), attrs=target_attrs)
-    return SimpleNamespace(species=species, shift_pad=shift_pad, input_length=input_length, targets=targets)
+    source_attrs = {} if source_strand_pair is None else {"track_strand_pair": source_strand_pair}
+    source = SimpleNamespace(shape=(1, 1, num_tracks), attrs=source_attrs)
+    specie_group = _Group(attrs={}, target=source)
+    return SimpleNamespace(
+        species=species,
+        shift_pad=shift_pad,
+        input_length=input_length,
+        targets=targets,
+        specie_group=specie_group,
+    )
 
 
 class TestRegistry:
@@ -124,6 +148,18 @@ class TestReverseComplement:
     def test_swaps_stranded_target_tracks(self):
         aug = ReverseComplement(p=1.0)
         aug.validate(_dataset(strand_pair=[1, 0, 2]))
+        target = torch.arange(12).reshape(4, 3)
+
+        out = aug({"seq": torch.tensor([0, 1, 2, 3]), "target": target})
+
+        torch.testing.assert_close(out["target"], target.flip(0)[:, [1, 0, 2]])
+
+    def test_falls_back_to_source_strand_pair_for_derived_array(self):
+        # A published derived array may omit track_strand_pair; because selection guarantees it
+        # shares the source track order, the source metadata still applies and swapping must
+        # not silently stop.
+        aug = ReverseComplement(p=1.0)
+        aug.validate(_dataset(strand_pair=None, source_strand_pair=[1, 0, 2]))
         target = torch.arange(12).reshape(4, 3)
 
         out = aug({"seq": torch.tensor([0, 1, 2, 3]), "target": target})

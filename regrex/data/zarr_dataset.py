@@ -14,6 +14,7 @@ from torch.utils.data import Dataset, Sampler
 
 from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
 from regrex.data.specificity import load_specificity_mask
+from regrex.data.target_storage import resolve_target_array
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import is_remote, rjoin, rparent
 
@@ -104,6 +105,7 @@ class SingleSpecieDataset(Dataset):
         split_config: dict,
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
         verify_on_init: bool = True,
+        target_array: str = "target",
     ):
         """
         Args:
@@ -111,6 +113,7 @@ class SingleSpecieDataset(Dataset):
             split: 'train', 'val', or 'test'
             species: Species name
             split_config: Split configuration (see _compute_split_indices)
+            target_array: Source or published derived target array to load.
             augmentations: Ordered list of augmentations to apply, each either a bare
                 name (e.g. ``"reverse_complement"``) or a single-key mapping of name to
                 its params (e.g. ``{"stochastic_shift": {"max_shift": 4}}``). See
@@ -124,6 +127,7 @@ class SingleSpecieDataset(Dataset):
         self.zarr_root = zarr_root if is_remote(zarr_root) else Path(zarr_root)
         self.split = split
         self.species = species
+        self.target_array = target_array
 
         # Compute split indices based on configuration
         self.indices = self._compute_split_indices(split_config)
@@ -137,7 +141,7 @@ class SingleSpecieDataset(Dataset):
 
         # Get arrays
         self.sequences = self.specie_group["seq"]
-        self.targets = self.specie_group["target"]
+        self.targets = resolve_target_array(self.specie_group, target_array)
 
         # shift_pad is the flank (bases) stored on each side of the model-input
         # window at build time. Zarr datasets built before stochastic shift was
@@ -704,6 +708,7 @@ class MultiSpecieRandomDataset(Dataset):
         samples_per_specie: int | None = None,
         seed: int = 42,
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
+        target_array: str = "target",
     ):
         """
         Args:
@@ -711,6 +716,7 @@ class MultiSpecieRandomDataset(Dataset):
             split: 'train', 'val', or 'test'
             species_list: List of species to include
             split_config: Split configuration (passed to SingleSpecieDataset)
+            target_array: Source or published derived target array to load.
             samples_per_specie: Number of samples per species per epoch.
                               If None, uses the smallest dataset size.
             seed: Random seed for epoch sampling
@@ -737,6 +743,7 @@ class MultiSpecieRandomDataset(Dataset):
                 split=split,
                 species=species,
                 split_config=split_config,
+                target_array=target_array,
                 augmentations=augmentations,
             )
 
