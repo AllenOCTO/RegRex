@@ -35,7 +35,7 @@ import torch
 from omegaconf import OmegaConf
 
 import regrex
-from regrex.data.target_processing import TargetStageRecord, TargetTransform
+from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION, TargetStageRecord, TargetTransform
 from regrex.utils.logger import setup_logger
 
 __all__ = [
@@ -417,26 +417,29 @@ class BorzoiSquashedScale:
         inverse_kind is "lossy" because the hard clip discards coverage above the ceiling.
         """
         return TargetStageRecord(
-            name="borzoi_squashed_scale",
-            implementation_version="1",
-            input_space="coverage",
-            output_space="squashed",
-            inverse_kind="lossy",
-            application="per_track",
-            fit_scope="external",
-            track_names=self.params.track_names,
-            generator="regrex.data.target_transforms:BorzoiSquashedScale",
-            regrex_version=regrex.__version__,
-            parameters={
-                "recipe": self.recipe,
-                "clip": self.params.clip.tolist(),
-                "clip_soft": self.params.clip_soft.tolist(),
-                "scale": self.params.scale.tolist(),
-                "power": self.params.power.tolist(),
-                # power alone is ambiguous between sum and mean; validate_binning and any
-                # reconstruction of these params need the raw label.
-                "sum_stat": list(self.params.sum_stat),
-            },
+            {
+                "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
+                "name": "borzoi_squashed_scale",
+                "implementation_version": "1",
+                "input_space": "coverage",
+                "output_space": "squashed",
+                "inverse_kind": "lossy",
+                "application": "per_track",
+                "fit_scope": "external",
+                "track_names": list(self.params.track_names),
+                "generator": "regrex.data.target_transforms:BorzoiSquashedScale",
+                "regrex_version": regrex.__version__,
+                "parameters": {
+                    "recipe": self.recipe,
+                    "clip": self.params.clip.tolist(),
+                    "clip_soft": self.params.clip_soft.tolist(),
+                    "scale": self.params.scale.tolist(),
+                    "power": self.params.power.tolist(),
+                    # power alone is ambiguous between sum and mean; validate_binning and any
+                    # reconstruction of these params need the raw label.
+                    "sum_stat": list(self.params.sum_stat),
+                },
+            }
         )
 
     def _broadcast(self, x: torch.Tensor) -> _BroadcastParams:
