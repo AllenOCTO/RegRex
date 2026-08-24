@@ -12,16 +12,25 @@ from types import MappingProxyType
 from typing import TypedDict, cast
 
 import zarr
+from zarr.core.common import JSON
 
-from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
+from regrex.data.target_processing import (
+    TARGET_PROCESSING_SCHEMA_VERSION,
+    TargetPipeline,
+    TargetStageRecord,
+)
 from regrex.utils.logger import setup_logger
 
 __all__ = [
     "TARGET_MATERIALIZATIONS_ATTR",
     "TARGET_PIPELINE_FINGERPRINT_ATTR",
+    "TARGET_PROCESSING_GROUP",
+    "TARGET_PROCESSING_STAGES_ATTR",
     "TargetMaterializationData",
     "TargetMaterializationRecord",
     "get_materialization_registry",
+    "load_fitted_pipeline_records",
+    "persist_fitted_pipeline",
     "resolve_target_array",
 ]
 
@@ -50,6 +59,12 @@ class TargetMaterializationData(TypedDict):
 
 
 _TARGET_MATERIALIZATION_FIELDS: frozenset[str] = frozenset(TargetMaterializationData.__required_keys__)
+
+#: Subgroup holding persisted data-fitted pipeline provenance. Externally
+#: parameterized stages (e.g. Borzoi's soft-clip) reconstruct from config and are
+#: never written here; only fitted state that cannot be re-derived is persisted.
+TARGET_PROCESSING_GROUP = "target_processing"
+TARGET_PROCESSING_STAGES_ATTR = "stages"
 
 
 def _freeze_materialization_data(value: TargetMaterializationData) -> Mapping[str, object]:
@@ -379,3 +394,69 @@ def resolve_target_array(
         logger.error(msg)
         raise ValueError(msg)
     return target
+
+
+def persist_fitted_pipeline(root: zarr.Group, pipeline: TargetPipeline) -> bool:
+    """Persist a pipeline's stage records and fingerprint when it is data-fitted.
+
+    Externally parameterized pipelines (every stage ``fit_scope == "external"``, e.g.
+    Borzoi's soft-clip) are reconstructed from config, so persisting them would store
+    state that adds no identity the config lacks. Such pipelines are skipped.
+
+    Args:
+        root: Zarr group the ``target_processing/`` subgroup is written under.
+        pipeline: Pipeline whose ordered records are persisted.
+
+    Returns:
+        ``True`` if records were written; ``False`` if the pipeline is fully external.
+    """
+    if all(record.fit_scope == "external" for record in pipeline.records):
+        return False
+    group = root.require_group(TARGET_PROCESSING_GROUP)
+    # record.to_dict() is validated JSON, but its dict[str, object] type is opaque to the
+    # zarr attrs setter's JSON annotation; the cast asserts what __post_init__ guarantees.
+    group.attrs[TARGET_PROCESSING_STAGES_ATTR] = cast("list[JSON]", [record.to_dict() for record in pipeline.records])
+    group.attrs[TARGET_PIPELINE_FINGERPRINT_ATTR] = pipeline.fingerprint
+    return True
+
+
+def load_fitted_pipeline_records(root: zarr.Group) -> tuple[list[TargetStageRecord], str] | None:
+    """Load persisted data-fitted stage records and their pipeline fingerprint.
+
+    Args:
+        root: Zarr group holding the ``target_processing/`` subgroup.
+
+    Returns:
+        ``(records, fingerprint)`` in application order, or ``None`` if no fitted
+        pipeline was persisted (the fully external / no-op case).
+
+    Raises:
+        ValueError: If the subgroup is present but its stored provenance is malformed.
+    """
+    if TARGET_PROCESSING_GROUP not in root:
+        return None
+    group = root[TARGET_PROCESSING_GROUP]
+    if not isinstance(group, zarr.Group):
+        msg = f"{TARGET_PROCESSING_GROUP!r} is not a Zarr group"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    stages = group.attrs.get(TARGET_PROCESSING_STAGES_ATTR)
+    fingerprint = group.attrs.get(TARGET_PIPELINE_FINGERPRINT_ATTR)
+    if not isinstance(stages, Sequence) or isinstance(stages, str | bytes):
+        msg = f"{TARGET_PROCESSING_STAGES_ATTR} must be a sequence of stage records"
+        logger.error(msg)
+        raise ValueError(msg)
+    if not isinstance(fingerprint, str) or not fingerprint:
+        msg = f"{TARGET_PIPELINE_FINGERPRINT_ATTR} must be a non-empty string"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    records: list[TargetStageRecord] = []
+    for stage in stages:
+        if not isinstance(stage, Mapping):
+            msg = "persisted target-processing stage must be a mapping"
+            logger.error(msg)
+            raise ValueError(msg)
+        records.append(TargetStageRecord.from_dict(cast("Mapping[str, object]", stage)))
+    return records, fingerprint

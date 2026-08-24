@@ -1,0 +1,237 @@
+"""Tests for the lazy runtime target-processing engine.
+
+Covers the chunkwise forward equivalence, invalid-bin preservation, reconstruction
+from persisted records, and seed-deterministic fitting + persistence round-trip.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+
+import torch
+import zarr
+from zarr.storage import MemoryStore
+
+import regrex
+from regrex.data.target_processing import (
+    TARGET_PROCESSING_SCHEMA_VERSION,
+    TargetChunk,
+    TargetPipeline,
+    TargetStageRecord,
+    TargetTransform,
+)
+from regrex.data.target_storage import (
+    TARGET_PROCESSING_GROUP,
+    load_fitted_pipeline_records,
+    persist_fitted_pipeline,
+)
+from regrex.data.target_transforms import (
+    BorzoiSquashedScale,
+    SoftClipParams,
+    build_target_pipeline,
+    reconstruct_pipeline,
+)
+
+
+def _borzoi_pipeline(track_names: Sequence[str]) -> TargetPipeline:
+    """A small per-track Borzoi squashed-scale pipeline (mean tracks, power 1.0)."""
+    c = len(track_names)
+    params = SoftClipParams(
+        clip=torch.full((c,), 64.0, dtype=torch.float64),
+        clip_soft=torch.full((c,), 8.0, dtype=torch.float64),
+        scale=torch.linspace(0.5, 1.5, c, dtype=torch.float64),
+        power=torch.ones(c, dtype=torch.float64),
+        sum_stat=("mean",) * c,
+        track_names=tuple(track_names),
+    )
+    return TargetPipeline([BorzoiSquashedScale(params)])
+
+
+# --------------------------------------------------------------------------------------
+# Lazy chunk forward vs. full-tensor forward
+# --------------------------------------------------------------------------------------
+
+
+def test_forward_chunk_all_valid_matches_full_forward_exactly() -> None:
+    """forward_chunk on an all-valid chunk equals forward on the full tensor.
+
+    Tolerance is rtol=0, atol=0 (exact equality). forward_chunk only gathers/scatters
+    the same per-track elementwise op forward runs, so any drift would signal a
+    non-elementwise stage leaking through rather than acceptable float noise.
+    """
+    track_names = [f"t{i}" for i in range(4)]
+    pipeline = _borzoi_pipeline(track_names)
+    target = torch.rand(3, 16, 4, dtype=torch.float64) * 50.0
+
+    full = pipeline.forward(target)
+    chunked = pipeline.forward_chunk(TargetChunk(target, torch.ones(3, 16, dtype=torch.bool)))
+
+    torch.testing.assert_close(chunked.values, full, rtol=0.0, atol=0.0)
+
+
+def test_forward_chunk_preserves_invalid_bins() -> None:
+    """Masked bins keep their source fill value; valid bins are transformed."""
+    track_names = [f"t{i}" for i in range(3)]
+    pipeline = _borzoi_pipeline(track_names)
+
+    target = torch.rand(2, 8, 3, dtype=torch.float64) * 30.0
+    sentinel = -123.5
+    valid_mask = torch.ones(2, 8, dtype=torch.bool)
+    valid_mask[0, 2] = False
+    valid_mask[1, 5:7] = False
+    # Invalid bins carry a fill value the forward would otherwise reject (negative).
+    target[~valid_mask] = sentinel
+
+    result = pipeline.forward_chunk(TargetChunk(target, valid_mask))
+
+    torch.testing.assert_close(result.values[~valid_mask], target[~valid_mask], rtol=0.0, atol=0.0)
+    # forward is elementwise, so transforming a non-negative copy gives the same valid-bin
+    # result while avoiding the transform's (correct) rejection of the sentinel fill.
+    clean = target.clone()
+    clean[~valid_mask] = 0.0
+    expected_valid = pipeline.forward(clean)[valid_mask]
+    torch.testing.assert_close(result.values[valid_mask], expected_valid, rtol=0.0, atol=0.0)
+    assert result.valid_mask is not None
+    torch.testing.assert_close(result.valid_mask, valid_mask)
+
+
+# --------------------------------------------------------------------------------------
+# Reconstruction from persisted records
+# --------------------------------------------------------------------------------------
+
+
+def test_reconstruct_borzoi_pipeline_round_trips_fingerprint_and_values() -> None:
+    """A Borzoi pipeline reconstructs from its records with identical identity/output."""
+    track_names = [f"t{i}" for i in range(5)]
+    pipeline = build_target_pipeline(
+        [
+            {
+                "name": "borzoi_squashed_scale",
+                "params": {"sum_stat": "mean", "clip_soft": 8.0, "scale": 1.25, "clip": 64.0},
+            }
+        ],
+        track_names,
+    )
+    assert pipeline is not None
+
+    rebuilt = reconstruct_pipeline(pipeline.records)
+
+    assert rebuilt.fingerprint == pipeline.fingerprint
+    target = torch.rand(2, 6, 5, dtype=torch.float64) * 40.0
+    torch.testing.assert_close(rebuilt.forward(target), pipeline.forward(target), rtol=0.0, atol=0.0)
+
+
+# --------------------------------------------------------------------------------------
+# Minimal synthetic data-fitted transform: seed determinism + persistence round-trip
+# --------------------------------------------------------------------------------------
+
+
+class _PerTrackScale:
+    """A trivial data-fitted per-track scaling transform (fit_scope="all")."""
+
+    NAME = "synthetic_per_track_scale"
+    VERSION = "1"
+
+    def __init__(self, scale: torch.Tensor, track_names: Sequence[str], seed: int) -> None:
+        self._scale = scale.to(torch.float64)
+        self._track_names = tuple(track_names)
+        self._seed = seed
+
+    @property
+    def record(self) -> TargetStageRecord:
+        return TargetStageRecord(
+            {
+                "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
+                "name": self.NAME,
+                "implementation_version": self.VERSION,
+                "input_space": "raw",
+                "output_space": "scaled",
+                "inverse_kind": "exact",
+                "application": "per_track",
+                "fit_scope": "all",
+                "track_names": list(self._track_names),
+                "generator": "tests.data.test_target_pipeline_runtime:_PerTrackScale",
+                "regrex_version": regrex.__version__,
+                "parameters": {"scale": self._scale.tolist(), "seed": self._seed},
+            }
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x * self._scale.view(1, 1, -1).to(device=x.device, dtype=x.dtype)
+
+    def inverse(self, x: torch.Tensor) -> torch.Tensor:
+        return x / self._scale.view(1, 1, -1).to(device=x.device, dtype=x.dtype)
+
+
+def _fit_per_track_scale(values: torch.Tensor, track_names: Sequence[str], seed: int) -> _PerTrackScale:
+    """Fit a per-track scale as the mean over a seeded bootstrap sample of rows.
+
+    The bootstrap draw derives entirely from ``seed`` so the fit is reproducible: the
+    same seed selects the same rows and yields identical parameters.
+    """
+    n_rows = values.shape[0]
+    generator = torch.Generator().manual_seed(seed)
+    sampled = torch.randint(0, n_rows, (n_rows,), generator=generator)
+    scale = values[sampled].mean(dim=(0, 1)).to(torch.float64) + 1.0  # +1 keeps scale > 0
+    return _PerTrackScale(scale, track_names, seed)
+
+
+_SYNTHETIC_RECONSTRUCTORS: Mapping[tuple[str, str], Callable[[TargetStageRecord], TargetTransform]] = {
+    (_PerTrackScale.NAME, _PerTrackScale.VERSION): lambda record: _PerTrackScale(
+        torch.tensor(list(record.parameters["scale"]), dtype=torch.float64),  # type: ignore[arg-type]
+        record.track_names,
+        int(record.parameters["seed"]),  # type: ignore[call-overload]
+    ),
+}
+
+
+def test_fitted_scale_is_seed_deterministic() -> None:
+    """The same seed reproduces identical fitted parameters; a different seed differs."""
+    track_names = ["a", "b", "c"]
+    values = torch.rand(20, 4, 3, dtype=torch.float64) * 10.0
+
+    fit_a = _fit_per_track_scale(values, track_names, seed=7)
+    fit_b = _fit_per_track_scale(values, track_names, seed=7)
+    fit_other = _fit_per_track_scale(values, track_names, seed=8)
+
+    torch.testing.assert_close(fit_a.record.parameters["scale"], fit_b.record.parameters["scale"], rtol=0.0, atol=0.0)
+    assert fit_a.record.parameters["scale"] != fit_other.record.parameters["scale"]
+
+
+def test_persist_and_reconstruct_fitted_pipeline_round_trips() -> None:
+    """A data-fitted pipeline persists to zarr and reconstructs with identical identity."""
+    track_names = ["a", "b", "c"]
+    values = torch.rand(20, 4, 3, dtype=torch.float64) * 10.0
+    pipeline = TargetPipeline([_fit_per_track_scale(values, track_names, seed=11)])
+
+    root = zarr.group(store=MemoryStore())
+    assert persist_fitted_pipeline(root, pipeline) is True
+
+    loaded = load_fitted_pipeline_records(root)
+    assert loaded is not None
+    records, fingerprint = loaded
+    assert fingerprint == pipeline.fingerprint
+    # Provenance is excluded from the fingerprint, so assert it survives persist/load explicitly.
+    assert [(r.generator, r.regrex_version) for r in records] == [
+        (r.generator, r.regrex_version) for r in pipeline.records
+    ]
+
+    rebuilt = reconstruct_pipeline(records, registry=_SYNTHETIC_RECONSTRUCTORS)
+    assert rebuilt.fingerprint == pipeline.fingerprint
+    # Reconstruction round-trips provenance too: the registry rebuilds transforms whose
+    # records carry the same generator/regrex_version they were persisted with.
+    assert [(r.generator, r.regrex_version) for r in rebuilt.records] == [
+        (r.generator, r.regrex_version) for r in records
+    ]
+    target = torch.rand(2, 4, 3, dtype=torch.float64) * 5.0
+    torch.testing.assert_close(rebuilt.forward(target), pipeline.forward(target), rtol=0.0, atol=0.0)
+
+
+def test_persist_skips_fully_external_pipeline() -> None:
+    """Borzoi-only pipelines are reconstructed from config, so nothing is persisted."""
+    pipeline = _borzoi_pipeline(["a", "b"])
+    root = zarr.group(store=MemoryStore())
+
+    assert persist_fitted_pipeline(root, pipeline) is False
+    assert TARGET_PROCESSING_GROUP not in root
+    assert load_fitted_pipeline_records(root) is None

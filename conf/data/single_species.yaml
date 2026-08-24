@@ -16,3 +16,14 @@ seed: ${seed}
 ## Data augmentation settings
 augmentations:
   - reverse_complement
+## Runtime target processing. null (default) is a no-op: raw targets are used unchanged.
+## When set, it maps each species to an output space and an ordered list of transform
+## specs (see regrex.data.target_transforms.build_target_transform). Transforms run
+## on-device at training time; the stored targets stay raw. Example:
+# target_processing:
+#   Homo_sapiens:
+#     output_space: squashed
+#     transforms:
+#       - name: borzoi_squashed_scale
+#         targets_txt: regrex/data/borzoi_targets/targets_human.txt
+target_processing: null

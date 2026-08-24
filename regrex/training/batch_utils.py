@@ -2,12 +2,46 @@
 Training utilities for batch processing and logging.
 """
 
+from collections.abc import Mapping
+
 import torch
 
+from regrex.data.target_processing import TargetChunk, TargetPipeline
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
 
 logger = setup_logger(__name__)
+
+
+def _apply_target_pipeline(
+    target: torch.Tensor,
+    target_mask: torch.Tensor | None,
+    pipeline: TargetPipeline | None,
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Transform on-device targets through ``pipeline``, preserving invalid bins.
+
+    Runs after ``target`` is on ``device`` so the transform (and its per-device
+    parameter cache) execute where the batch already lives. Masked bins keep their
+    source fill value: :meth:`TargetPipeline.forward_chunk` transforms only valid bins.
+
+    Args:
+        target: Targets ``(B, output_bins, C)`` already on ``device``.
+        target_mask: Optional per-bin validity mask ``(B, output_bins)``; moved to
+            ``device`` and cast to ``bool`` only when a pipeline is applied.
+        pipeline: Pipeline to apply, or ``None`` for the no-op path.
+        device: Device the targets live on.
+
+    Returns:
+        ``(target, target_mask)`` unchanged when ``pipeline`` is ``None`` (no clone, no
+        transfer); otherwise the transformed targets and the on-device boolean mask.
+    """
+    if pipeline is None:
+        return target, target_mask
+    mask = target_mask.to(device, non_blocking=True).bool() if target_mask is not None else None
+    chunk = pipeline.forward_chunk(TargetChunk(values=target, valid_mask=mask))
+    return chunk.values, chunk.valid_mask
+
 
 # One-shot guard so the content_mask fallback deprecation is logged at most once per
 # process, not once per batch (which would flood logs during training).
@@ -274,6 +308,7 @@ def process_single_batch(
     model: torch.nn.Module,
     loss_fn: torch.nn.Module,
     device: torch.device,
+    target_pipeline: TargetPipeline | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Process a single-species batch.
 
@@ -282,6 +317,8 @@ def process_single_batch(
         model: Sequence-to-function model.
         loss_fn: Loss function.
         device: Target device.
+        target_pipeline: Optional target-processing pipeline applied on-device to the
+            targets before cropping/loss. ``None`` (default) leaves targets unchanged.
 
     Returns:
         Tuple of ``(loss, output, target, mask)``.
@@ -296,6 +333,10 @@ def process_single_batch(
         seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)  # replace invalid indices with padding
     content_mask = _resolve_and_check_content_mask(batch, seq)
     target = batch["target"].to(device, non_blocking=True)  # B, bins, C
+    # Transform targets on-device before cropping; masked bins are preserved and the
+    # returned mask is threaded downstream so it stays consistent with the values.
+    target_mask_full = batch.get("target_mask")
+    target, target_mask_full = _apply_target_pipeline(target, target_mask_full, target_pipeline, device)
 
     # Pass the content mask only to models that consume it (length-pooling models
     # exclude fill from the GAP); others keep the unchanged single-arg call.
@@ -317,12 +358,12 @@ def process_single_batch(
     if output.size(1) < target.size(1):
         target, target_mask_from_item = center_crop_target(
             target=target,
-            mask=batch.get("target_mask"),
+            mask=target_mask_full,
             output_length=output.size(1),
         )
         logger.debug("Target shape after cropping: %s", target.shape)
     else:
-        target_mask_from_item = batch.get("target_mask")
+        target_mask_from_item = target_mask_full
 
     # Get bin_size from model if available, default to 128
     bin_size = getattr(model, "bin_size", 128)
@@ -374,6 +415,7 @@ def process_multi_batch(
     loss_fn: torch.nn.Module,
     device: torch.device,
     species_list: list[str],
+    target_pipelines: Mapping[str, TargetPipeline] | None = None,
 ) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor]]:
     """Process a multi-species batch.
 
@@ -383,6 +425,9 @@ def process_multi_batch(
         loss_fn: Loss function.
         device: Target device.
         species_list: Species to process.
+        target_pipelines: Optional per-species target-processing pipelines applied
+            on-device before cropping/loss. Species absent from the mapping (or a
+            ``None`` mapping) leave their targets unchanged.
 
     Returns:
         Tuple of ``(losses, outputs, targets, masks)`` dicts keyed by species.
@@ -407,6 +452,10 @@ def process_multi_batch(
             seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)  # Replace invalid indices with padding
         content_mask = _resolve_and_check_content_mask(batch, seq)
         target = batch["target"].to(device, non_blocking=True)
+        # Transform this species' targets on-device before cropping (see process_single_batch).
+        species_pipeline = target_pipelines.get(species) if target_pipelines is not None else None
+        target_mask_full = batch.get("target_mask")
+        target, target_mask_full = _apply_target_pipeline(target, target_mask_full, species_pipeline, device)
 
         # Pass the content mask only to models that consume it (see process_single_batch).
         if getattr(model, "consumes_content_mask", False):
@@ -417,10 +466,10 @@ def process_multi_batch(
         # Center crop target if needed FIRST
         if output.size(1) < target.size(1):
             target, target_mask_from_item = center_crop_target(
-                target=target, mask=batch.get("target_mask"), output_length=output.size(1)
+                target=target, mask=target_mask_full, output_length=output.size(1)
             )
         else:
-            target_mask_from_item = batch.get("target_mask")
+            target_mask_from_item = target_mask_full
 
         # Get bin_size from model if available, default to 128
         bin_size = getattr(model, "bin_size", 128)
@@ -501,6 +550,7 @@ def process_finetune_batch(
     model: torch.nn.Module,
     loss_fn: torch.nn.Module,
     device: torch.device,
+    target_pipeline: TargetPipeline | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Process a batch for finetuning with HeadAdapterWrapper.
@@ -513,6 +563,10 @@ def process_finetune_batch(
         model: HeadAdapterWrapper instance
         loss_fn: Loss function (not used directly, HeadAdapterWrapper handles loss internally)
         device: Device to move tensors to
+        target_pipeline: Optional target-processing pipeline applied on-device to the
+            targets before the loss/prediction forward. ``None`` (default) leaves targets
+            unchanged. Applied before the internal loss so both loss and metrics see the
+            transformed target space.
 
     Returns:
         Tuple of (loss, output, target, mask)
@@ -533,6 +587,8 @@ def process_finetune_batch(
     content_mask = _resolve_and_check_content_mask(batch, seq)
 
     target = batch["target"].to(device, non_blocking=True)  # (B, bins, C)
+    # Transform targets on-device before the loss forward, preserving masked bins.
+    target, _ = _apply_target_pipeline(target, batch.get("target_mask"), target_pipeline, device)
 
     # Convert to one-hot encoding using the project's canonical encoding
     seq_one_hot = indices_to_onehot(seq)  # (B, L, 4)

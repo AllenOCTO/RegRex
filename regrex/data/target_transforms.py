@@ -35,18 +35,27 @@ import torch
 from omegaconf import OmegaConf
 
 import regrex
-from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION, TargetStageRecord, TargetTransform
+from regrex.data.target_processing import (
+    TARGET_PROCESSING_SCHEMA_VERSION,
+    TargetPipeline,
+    TargetStageRecord,
+    TargetTransform,
+)
 from regrex.utils.logger import setup_logger
 
 __all__ = [
     "PUBLISHED_RECIPE",
+    "RECONSTRUCTORS",
     "SMOOTHED_RECIPE",
     "SQUASH_RECIPES",
     "TRANSFORM_REGISTRY",
     "BorzoiSquashedScale",
     "SoftClipParams",
     "TargetTransform",
+    "build_target_pipeline",
     "build_target_transform",
+    "reconstruct_pipeline",
+    "reconstruct_transform",
 ]
 
 logger = setup_logger(__name__)
@@ -624,3 +633,113 @@ def build_target_transform(
 
     params = SoftClipParams.from_targets_df(table).select(list(track_names))
     return TRANSFORM_REGISTRY[name](params, **config)
+
+
+def build_target_pipeline(
+    specs: Sequence[Mapping[str, object] | TargetTransform] | None,
+    track_names: Sequence[str],
+) -> TargetPipeline | None:
+    """Build an ordered :class:`TargetPipeline` from a sequence of transform specs.
+
+    Each entry is built with :func:`build_target_transform` against ``track_names`` so
+    every stage carries parameters selected in the requested track order.
+
+    Args:
+        specs: Ordered transform specs (see :func:`build_target_transform`); ``None`` or
+            empty yields no pipeline (the no-op case).
+        track_names: Track identifiers in target-axis order, shared by every stage.
+
+    Returns:
+        The pipeline, or ``None`` when ``specs`` is ``None`` or empty.
+    """
+    if not specs:
+        return None
+    transforms: list[TargetTransform] = []
+    for spec in specs:
+        transform = build_target_transform(spec, track_names)
+        if transform is None:
+            msg = "build_target_pipeline received a null spec among non-null specs"
+            logger.error(msg)
+            raise ValueError(msg)
+        transforms.append(transform)
+    return TargetPipeline(transforms)
+
+
+def _reconstruct_borzoi_squashed_scale(record: TargetStageRecord) -> BorzoiSquashedScale:
+    """Rebuild :class:`BorzoiSquashedScale` from its recorded parameters.
+
+    Borzoi's parameters are external (from ``targets.txt``), so the stage reconstructs
+    directly from ``record.parameters`` without a data fit. ``SoftClipParams.__post_init__``
+    re-validates the values, so a corrupted record fails loudly here.
+    """
+    params = record.parameters
+    required = {"clip", "clip_soft", "scale", "power", "sum_stat", "recipe"}
+    missing = sorted(required - set(params))
+    if missing:
+        msg = f"borzoi_squashed_scale record is missing parameters {missing}"
+        logger.error(msg)
+        raise KeyError(msg)
+    soft_clip = SoftClipParams(
+        clip=torch.tensor(list(cast("Sequence[float]", params["clip"])), dtype=torch.float64),
+        clip_soft=torch.tensor(list(cast("Sequence[float]", params["clip_soft"])), dtype=torch.float64),
+        scale=torch.tensor(list(cast("Sequence[float]", params["scale"])), dtype=torch.float64),
+        power=torch.tensor(list(cast("Sequence[float]", params["power"])), dtype=torch.float64),
+        sum_stat=tuple(str(stat) for stat in cast("Sequence[object]", params["sum_stat"])),
+        track_names=record.track_names,
+    )
+    return BorzoiSquashedScale(soft_clip, recipe=cast("SquashRecipe", str(params["recipe"])))
+
+
+#: Reconstruct a fitted/parameterized transform from its persisted record, keyed by
+#: ``(record.name, record.implementation_version)`` so a stored pipeline round-trips
+#: without re-reading its source config.
+RECONSTRUCTORS: Mapping[tuple[str, str], Callable[[TargetStageRecord], TargetTransform]] = {
+    ("borzoi_squashed_scale", "1"): _reconstruct_borzoi_squashed_scale,
+}
+
+
+def reconstruct_transform(
+    record: TargetStageRecord,
+    *,
+    registry: Mapping[tuple[str, str], Callable[[TargetStageRecord], TargetTransform]] | None = None,
+) -> TargetTransform:
+    """Rebuild a single transform from its persisted record.
+
+    Args:
+        record: Serialized stage identity and fitted state.
+        registry: Reconstructor lookup keyed by ``(name, implementation_version)``;
+            defaults to :data:`RECONSTRUCTORS`. Pass a custom mapping to reconstruct
+            transforms not in the shipped registry (e.g. a data-fitted stage).
+
+    Raises:
+        KeyError: If no reconstructor is registered for the record's identity.
+    """
+    lookup = RECONSTRUCTORS if registry is None else registry
+    key = (record.name, record.implementation_version)
+    if key not in lookup:
+        msg = f"no reconstructor registered for {key}; known: {sorted(lookup)}"
+        logger.error(msg)
+        raise KeyError(msg)
+    return lookup[key](record)
+
+
+def reconstruct_pipeline(
+    records: Sequence[TargetStageRecord],
+    *,
+    registry: Mapping[tuple[str, str], Callable[[TargetStageRecord], TargetTransform]] | None = None,
+) -> TargetPipeline:
+    """Rebuild an ordered :class:`TargetPipeline` from persisted stage records.
+
+    Args:
+        records: Stage records in application order.
+        registry: Reconstructor lookup; see :func:`reconstruct_transform`.
+
+    Returns:
+        The reconstructed pipeline. Its fingerprint equals the source pipeline's when
+        the records are unchanged, since both derive from the same stage identities.
+    """
+    if not records:
+        msg = "reconstruct_pipeline requires at least one stage record"
+        logger.error(msg)
+        raise ValueError(msg)
+    return TargetPipeline([reconstruct_transform(record, registry=registry) for record in records])

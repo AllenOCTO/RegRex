@@ -26,3 +26,19 @@ augmentations:
       max_shift: 3
       p_no_shift: 0.142857
   - reverse_complement
+## Runtime target processing. null (default) is a no-op: raw targets are used unchanged.
+## The borzoi-paper TFRecords are already squashed, so this stays null for that store.
+## For a store built from raw bigWig coverage, apply the per-track squashed scale here
+## (transforms run on-device at training time; stored targets stay raw). Example:
+# target_processing:
+#   human:
+#     output_space: squashed
+#     transforms:
+#       - name: borzoi_squashed_scale
+#         targets_txt: regrex/data/borzoi_targets/targets_human.txt
+#   mouse:
+#     output_space: squashed
+#     transforms:
+#       - name: borzoi_squashed_scale
+#         targets_txt: regrex/data/borzoi_targets/targets_mouse.txt
+target_processing: null

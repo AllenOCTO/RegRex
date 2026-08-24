@@ -41,6 +41,7 @@ import torch.nn as nn
 from omegaconf import ListConfig, OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
+from regrex.data.target_processing import TargetPipeline
 from regrex.models.base import BaseModel
 from regrex.training.batch_utils import (
     process_multi_batch,
@@ -114,6 +115,8 @@ class BaseLightningModule(L.LightningModule):
         self.learning_rate = learning_rate
         self.mode = mode
         self.species = species if isinstance(species, (list, ListConfig)) else [species]
+        # Populated in setup() from the datamodule; empty means raw targets (no-op).
+        self._target_pipelines: dict[str, TargetPipeline] = {}
 
         # Finetuning mode: load pretrained model, optionally adapt it, apply freezing
         if finetuning_config is not None:
@@ -253,6 +256,32 @@ class BaseLightningModule(L.LightningModule):
 
         return cast(BaseModel, finetuning_model)
 
+    def setup(self, stage: str) -> None:
+        """Bind per-species target pipelines from the datamodule (if any).
+
+        Lightning runs the datamodule's ``setup`` before the module's, so its built
+        pipelines are available here. The pipeline's track order is checked against this
+        model's per-species target names so a mismatched target space fails at setup
+        rather than silently training against the wrong tracks.
+        """
+        datamodule = getattr(self.trainer, "datamodule", None)
+        pipelines = getattr(datamodule, "target_pipelines", None)
+        if not pipelines:
+            return
+        for sp, pipeline in pipelines.items():
+            expected = tuple(self._target_names_for_species(sp))
+            if pipeline.track_names != expected:
+                msg = (
+                    f"target pipeline for {sp!r} has tracks {pipeline.track_names[:5]}... but the model head "
+                    f"expects {expected[:5]}...; the pipeline and model target spaces are misaligned"
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+        self._target_pipelines = dict(pipelines)
+        # TODO: eval-time application of this training pipeline (regrex/evaluation/predictor.py)
+        # is deliberately NOT wired here; the train/eval target-space composition is an open
+        # design decision owned by the eval PR, not this engine.
+
     # ------------------------------------------------------------------
     # Forward
     # ------------------------------------------------------------------
@@ -309,7 +338,9 @@ class BaseLightningModule(L.LightningModule):
         Returns:
             Scalar loss.
         """
-        loss, output, target, mask = process_single_batch(batch, self.model, self.loss_fn, self.device)
+        loss, output, target, mask = process_single_batch(
+            batch, self.model, self.loss_fn, self.device, self._target_pipelines.get(self.species[0])
+        )
 
         is_train = prefix == "train"
         self.log(
@@ -389,7 +420,7 @@ class BaseLightningModule(L.LightningModule):
             Average loss across species.
         """
         losses, outputs, targets, masks = process_multi_batch(
-            batch, self.model, self.loss_fn, self.device, self.species
+            batch, self.model, self.loss_fn, self.device, self.species, self._target_pipelines
         )
 
         is_train = prefix == "train"
