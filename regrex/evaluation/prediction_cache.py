@@ -4,8 +4,9 @@ import json
 import os
 import tempfile
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote
 from zipfile import BadZipFile
 
 import numpy as np
@@ -18,7 +19,7 @@ logger = setup_logger(__name__)
 
 @dataclass
 class PredBundle:
-    """Container for prediction results on a single split.
+    """Container for prediction results of one split and one model head.
 
     Attributes:
         preds: Full predictions (N, output_bins, C) in native model output shape.
@@ -26,6 +27,9 @@ class PredBundle:
         mask: Validity mask (N, output_bins, C) from sequence padding.
         preds_collapsed: Bin-averaged predictions (N, C) for scalar metrics.
         targets_collapsed: Bin-averaged targets (N, C) for scalar metrics.
+        split: Split these predictions were produced on.
+        target_names: Ordered track vocabulary, one name per track (length C).
+        species: Species/head identity, ``None`` for single-head evaluation.
     """
 
     preds: np.ndarray
@@ -33,15 +37,18 @@ class PredBundle:
     mask: np.ndarray
     preds_collapsed: np.ndarray
     targets_collapsed: np.ndarray
+    split: str = ""
+    target_names: list[str] = field(default_factory=list)
+    species: str | None = None
 
 
-def _cache_path(cache_dir: Path, entry_name: str, split: str) -> Path:
-    """Construct a cache file path for an evaluation entry and split."""
-    return cache_dir / f"{entry_name}__{split}.npz"
+def _cache_path(cache_dir: Path, entry_name: str, split: str, species: str | None = None) -> Path:
+    if species is None:
+        return cache_dir / f"{entry_name}__{split}.npz"
+    return cache_dir / f"{entry_name}__{split}__{quote(species, safe='')}.npz"
 
 
 def _validate_bundle(bundle: PredBundle) -> None:
-    """Validate cached array shape contracts before reuse."""
     if bundle.preds.ndim != 3:
         msg = f"cached predictions must have shape (N, output_bins, C), got {bundle.preds.shape}"
         logger.error(msg)
@@ -63,10 +70,31 @@ def _validate_bundle(bundle: PredBundle) -> None:
         )
         logger.error(msg)
         raise ValueError(msg)
+    if len(bundle.target_names) != bundle.preds.shape[2]:
+        msg = (
+            "target vocabulary must name every predicted track, got "
+            f"{len(bundle.target_names)} names for C={bundle.preds.shape[2]} "
+            f"(split '{bundle.split}', species {bundle.species!r})"
+        )
+        logger.error(msg)
+        raise ValueError(msg)
 
 
-def _load_cache(cache_file: Path, expected_fingerprint: str) -> PredBundle | None:
-    """Load a cache only when metadata and array contracts match."""
+def _encode_species(species: str | None) -> str:
+    return "" if species is None else species
+
+
+def _decode_species(stored: str) -> str | None:
+    return stored or None
+
+
+def _load_cache(
+    cache_file: Path,
+    expected_fingerprint: str,
+    split: str,
+    species: str | None,
+    target_names: list[str],
+) -> PredBundle | None:
     try:
         with np.load(str(cache_file), allow_pickle=False) as data:
             metadata_raw = data["cache_metadata"].item()
@@ -88,8 +116,19 @@ def _load_cache(cache_file: Path, expected_fingerprint: str) -> PredBundle | Non
                 mask=data["mask"],
                 preds_collapsed=data["preds_collapsed"],
                 targets_collapsed=data["targets_collapsed"],
+                split=str(data["split"].item()),
+                target_names=[str(name) for name in data["target_names"]],
+                species=_decode_species(str(data["species"].item())),
             )
         _validate_bundle(bundle)
+        cached_identity = (bundle.split, bundle.species, bundle.target_names)
+        if cached_identity != (split, species, target_names):
+            msg = (
+                f"cached bundle in {cache_file} carries identity {cached_identity} "
+                f"but ({split!r}, {species!r}, {len(target_names)} target names) was requested"
+            )
+            logger.error(msg)
+            raise ValueError(msg)
     except (BadZipFile, EOFError, KeyError, OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
         logger.warning("Ignoring invalid or legacy prediction cache %s: %s", cache_file, exc)
         return None
@@ -121,6 +160,9 @@ def _save_cache(
                 mask=bundle.mask,
                 preds_collapsed=bundle.preds_collapsed,
                 targets_collapsed=bundle.targets_collapsed,
+                split=np.array(bundle.split),
+                target_names=np.array(bundle.target_names, dtype=np.str_),
+                species=np.array(_encode_species(bundle.species)),
                 cache_metadata=np.array(metadata),
             )
             handle.flush()
