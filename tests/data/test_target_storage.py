@@ -6,9 +6,11 @@ import numpy as np
 import pytest
 import zarr
 
+from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
 from regrex.data.target_storage import (
     TARGET_MATERIALIZATIONS_ATTR,
     TARGET_PIPELINE_FINGERPRINT_ATTR,
+    TargetMaterializationData,
     TargetMaterializationRecord,
     get_materialization_registry,
     resolve_target_array,
@@ -16,18 +18,20 @@ from regrex.data.target_storage import (
 
 
 def _record(fingerprint: str = "fp123") -> TargetMaterializationRecord:
-    return TargetMaterializationRecord(
-        array_name="target_affine",
-        source_array="target",
-        source_sha256="abc",
-        input_space="source",
-        output_space="affine",
-        pipeline_fingerprint=fingerprint,
-        materialization_fingerprint="mat123",
-        track_names=("track_a", "track_b"),
-        shape=(3, 2, 2),
-        dtype="float32",
-    )
+    data: TargetMaterializationData = {
+        "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
+        "array_name": "target_affine",
+        "source_array": "target",
+        "source_sha256": "abc",
+        "input_space": "source",
+        "output_space": "affine",
+        "pipeline_fingerprint": fingerprint,
+        "materialization_fingerprint": "mat123",
+        "track_names": ["track_a", "track_b"],
+        "shape": [3, 2, 2],
+        "dtype": "float32",
+    }
+    return TargetMaterializationRecord(data)
 
 
 def _group(tmp_path) -> zarr.Group:
@@ -70,9 +74,79 @@ def test_registered_array_resolves_and_enforces_fingerprints(tmp_path) -> None:
 
 def test_record_round_trip_and_shape_validation() -> None:
     record = _record()
-    assert TargetMaterializationRecord.from_dict(record.to_dict()) == record
+    restored = TargetMaterializationRecord.from_dict(record.to_dict())
+
+    assert restored == record
+    assert restored.to_dict() == record.to_dict()
     with pytest.raises(ValueError, match="C="):
         TargetMaterializationRecord.from_dict({**record.to_dict(), "shape": [3, 2, 5]})
+
+
+def test_record_rejects_missing_schema_field() -> None:
+    serialized = _record().to_dict()
+    serialized.pop("array_name")
+
+    with pytest.raises(KeyError, match="array_name"):
+        TargetMaterializationRecord.from_dict(serialized)
+
+
+def test_record_rejects_unexpected_schema_field() -> None:
+    serialized: dict[str, object] = dict(_record().to_dict())
+    serialized["unexpected"] = True
+
+    with pytest.raises(KeyError, match="unexpected"):
+        TargetMaterializationRecord.from_dict(serialized)
+
+
+def test_record_does_not_retain_mutable_constructor_data() -> None:
+    data: TargetMaterializationData = {
+        "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
+        "array_name": "target_affine",
+        "source_array": "target",
+        "source_sha256": "abc",
+        "input_space": "source",
+        "output_space": "affine",
+        "pipeline_fingerprint": "fp123",
+        "materialization_fingerprint": "mat123",
+        "track_names": ["track_a", "track_b"],
+        "shape": [3, 2, 2],
+        "dtype": "float32",
+    }
+    record = TargetMaterializationRecord(data)
+
+    data["track_names"].append("track_c")
+    data["shape"][-1] = 3
+
+    assert record.track_names == ("track_a", "track_b")
+    assert record.shape == (3, 2, 2)
+
+
+def test_record_to_dict_returns_detached_lists() -> None:
+    record = _record()
+    serialized = record.to_dict()
+
+    serialized["track_names"].append("track_c")
+    serialized["shape"][-1] = 3
+
+    assert record.track_names == ("track_a", "track_b")
+    assert record.shape == (3, 2, 2)
+
+
+def test_record_rejects_empty_track_name() -> None:
+    serialized = _record().to_dict()
+    serialized["track_names"] = ["track_a", ""]
+
+    with pytest.raises(ValueError, match="track_names"):
+        TargetMaterializationRecord.from_dict(serialized)
+
+
+def test_record_exposes_immutable_runtime_sequences() -> None:
+    record = _record()
+
+    assert record.track_names == ("track_a", "track_b")
+    assert isinstance(record.track_names, tuple)
+    assert record.shape == (3, 2, 2)
+    assert isinstance(record.shape, tuple)
 
 
 @pytest.mark.parametrize(
@@ -82,6 +156,7 @@ def test_record_round_trip_and_shape_validation() -> None:
         ("array_name", 5, "must be a string"),
         ("track_names", ["track_a", 2], "must contain only strings"),
         ("shape", [3, 2, "2"], "shape must contain only ints"),
+        ("shape", [3, 2, True], "shape must contain only ints"),
     ],
 )
 def test_record_from_dict_rejects_malformed_types(key: str, bad_value: object, match: str) -> None:

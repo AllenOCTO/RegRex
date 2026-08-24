@@ -11,9 +11,11 @@ from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
 from regrex.data.augmentations import ReverseComplement, StochasticShift
+from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
 from regrex.data.target_storage import (
     TARGET_MATERIALIZATIONS_ATTR,
     TARGET_PIPELINE_FINGERPRINT_ATTR,
+    TargetMaterializationData,
     TargetMaterializationRecord,
 )
 from regrex.data.zarr_dataset import (
@@ -1396,18 +1398,20 @@ def test_single_specie_dataset_selects_published_target_array(toy_zarr_data) -> 
     derived = group.create_array("target_derived", data=derived_values, chunks=source.chunks)
     fingerprint = "test-pipeline-fingerprint"
     derived.attrs[TARGET_PIPELINE_FINGERPRINT_ATTR] = fingerprint
-    record = TargetMaterializationRecord(
-        array_name="target_derived",
-        source_array="target",
-        source_sha256="test-source-hash",
-        input_space="source",
-        output_space="derived",
-        pipeline_fingerprint=fingerprint,
-        materialization_fingerprint="test-materialization-hash",
-        track_names=tuple(group.attrs["celltype_names"]),
-        shape=derived_values.shape,
-        dtype=str(derived_values.dtype),
-    )
+    data: TargetMaterializationData = {
+        "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
+        "array_name": "target_derived",
+        "source_array": "target",
+        "source_sha256": "test-source-hash",
+        "input_space": "source",
+        "output_space": "derived",
+        "pipeline_fingerprint": fingerprint,
+        "materialization_fingerprint": "test-materialization-hash",
+        "track_names": list(group.attrs["celltype_names"]),
+        "shape": list(derived_values.shape),
+        "dtype": str(derived_values.dtype),
+    }
+    record = TargetMaterializationRecord(data)
     group.attrs[TARGET_MATERIALIZATIONS_ATTR] = {"target_derived": record.to_dict()}
 
     dataset = SingleSpecieDataset(
