@@ -35,6 +35,13 @@ usage patterns.
       show_source: true
       members_order: source
 
+## Dataset format
+
+::: regrex.data.dataset
+    options:
+      show_source: true
+      members_order: source
+
 ## Zarr dataset
 
 ::: regrex.data.zarr_dataset

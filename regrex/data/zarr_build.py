@@ -15,6 +15,7 @@ from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
 from regrex.data.bigwig_signal import bigwig_bins_intervals
+from regrex.data.dataset import stamp_schema_version
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
 from regrex.utils.sequence_utils import adjust_sequence_to_length
@@ -481,6 +482,7 @@ def write_species(
 
     # zarr v3 arrays
     g = root.require_group(name)
+    stamp_schema_version(root)
     comp = Blosc(cname="zstd", clevel=5, shuffle=2)
 
     seq_shape: tuple[int, ...] = (N, L_wide, 4) if store_seq_onehot else (N, L_wide)
