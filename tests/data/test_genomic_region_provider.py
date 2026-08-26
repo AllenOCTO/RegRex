@@ -419,7 +419,7 @@ class TestIntegrationWithEnformer:
         seq, metadata = provider.get_sequence("chr1:50-150", sequence_length=896 * 128, bin_size=128)
 
         # Compute bin mapping
-        mapping = compute_output_bin_mapping(metadata, bin_size=128, model_output_bins=896)
+        mapping = compute_output_bin_mapping(metadata, bin_size=128, model_output_bins=896, input_length=seq.shape[1])
 
         assert mapping["design_bins_count"] == 1  # 100bp rounds to 128bp = 1 bin
         assert mapping["bin_size"] == 128
