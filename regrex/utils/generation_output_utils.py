@@ -60,12 +60,13 @@ def parse_design_header(header: str) -> dict:
 
     The header is produced by
     :func:`~regrex.utils.track_utils.format_fasta_header` and has
-    the form::
+    either of the forms::
 
         >designed seq <id> | targeted tracks: <name>: <val>[, …][ & sparsity otherwise]
+        >designed seq <id> | selected tracks: <name>[, …][ & sparsity otherwise]
 
-    Track names may contain colons (e.g. ``DNASE:muscle``); the parser uses
-    the *last* colon in each comma-separated entry to split name from value.
+    Targeted-track names may contain colons (e.g. ``DNASE:muscle``); the
+    parser uses the *last* colon in each entry to split name from value.
 
     Args:
         header: Full header line including the leading ``>``.
@@ -75,7 +76,9 @@ def parse_design_header(header: str) -> dict:
 
         - ``design_id`` (*int*) – 1-based sequence index.
         - ``target_tracks`` (*dict[str, float]*) – mapping of track name to
-          target signal value.
+          target signal value, empty for names-only selection.
+        - ``selected_tracks`` (*list[str]*) – selected track names for a
+          threshold-free header, empty for valued targets.
         - ``sparsity_mode`` (*str*) – ``"zero"`` when the header contains
           ``"& sparsity otherwise"``, else ``"ignore"``.
 
@@ -89,11 +92,12 @@ def parse_design_header(header: str) -> dict:
         ... )
         {'design_id': 1,
          'target_tracks': {'DNASE:muscle': 4.0, 'DNASE:prostate': 2.0},
+         'selected_tracks': [],
          'sparsity_mode': 'zero'}
     """
-    # Match: >designed seq <id> | targeted tracks: <tracks_section>[ & sparsity otherwise]
+    # Match either valued targeted tracks or names-only selected tracks.
     m = re.match(
-        r">designed seq\s+(?P<id>\d+)\s*\|\s*targeted tracks:\s*(?P<tracks>.+)",
+        r">designed seq\s+(?P<id>\d+)\s*\|\s*(?P<kind>targeted|selected) tracks:\s*(?P<tracks>.+)",
         header,
     )
     if not m:
@@ -110,26 +114,30 @@ def parse_design_header(header: str) -> dict:
         tracks_section = tracks_section.split("& sparsity otherwise")[0].strip().rstrip(",")
         sparsity_mode = "zero"
 
-    # Parse comma-separated "name: value" pairs.
-    # Track names may contain colons (e.g. "DNASE:muscle"), so the *last*
-    # colon-separated token in each entry is the numeric value.
     target_tracks: dict[str, float] = {}
-    for entry in tracks_section.split(","):
-        entry = entry.strip()
-        if not entry:
-            continue
-        last_colon = entry.rfind(":")
-        if last_colon == -1:
-            msg = f"Malformed track entry (missing ':'): {entry!r}"
-            logger.error(msg)
-            raise ValueError(msg)
-        name = entry[:last_colon].strip()
-        value = float(entry[last_colon + 1 :].strip())
-        target_tracks[name] = value
+    selected_tracks: list[str] = []
+    if m.group("kind") == "selected":
+        selected_tracks = [entry.strip() for entry in tracks_section.split(",") if entry.strip()]
+    else:
+        # Track names may contain colons (e.g. "DNASE:muscle"), so the *last*
+        # colon-separated token in each entry is the numeric value.
+        for entry in tracks_section.split(","):
+            entry = entry.strip()
+            if not entry:
+                continue
+            last_colon = entry.rfind(":")
+            if last_colon == -1:
+                msg = f"Malformed track entry (missing ':'): {entry!r}"
+                logger.error(msg)
+                raise ValueError(msg)
+            name = entry[:last_colon].strip()
+            value = float(entry[last_colon + 1 :].strip())
+            target_tracks[name] = value
 
     return {
         "design_id": design_id,
         "target_tracks": target_tracks,
+        "selected_tracks": selected_tracks,
         "sparsity_mode": sparsity_mode,
     }
 
@@ -224,8 +232,8 @@ def parse_design_fasta(
             if not line:
                 continue
 
-            if line.startswith(">target names:"):
-                names = line.replace(">target names:", "", 1).strip()
+            if line.startswith((">target names:", ">track names:")):
+                names = line.split(":", 1)[1].strip()
                 target_names = [x.strip() for x in names.split(",") if x.strip()]
 
             elif line.startswith(">original sequence"):
