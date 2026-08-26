@@ -541,7 +541,8 @@ def extract_sequence_signal(
                  - 'left_pad': number of bases padded on left
                  - 'original_length': length of original region in bp
         bin_size: Size of each output bin in base pairs
-        input_length: Model input length in base pairs
+        input_length: Full model input length in base pairs, used to locate the
+            symmetrically center-cropped output
 
     Returns:
         Cropped output tensor (B, sequence_bins, C) or (B, sequence_bins)
@@ -582,7 +583,7 @@ def extract_sequence_signal(
     return sequence_output
 
 
-# Keep backward compatibility alias
+# Legacy name alias
 extract_design_signal = extract_sequence_signal
 
 
@@ -602,7 +603,8 @@ def compute_output_bin_mapping(
         metadata: Metadata dict from GenomicRegionProvider.get_sequence()
         bin_size: Size of each output bin in base pairs
         model_output_bins: Total number of bins in model output
-        input_length: Model input length in base pairs
+        input_length: Full model input length in base pairs, used to locate the
+            symmetrically center-cropped output
 
     Returns:
         Dict containing:
