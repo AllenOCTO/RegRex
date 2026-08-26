@@ -285,7 +285,7 @@ class BorzoiWrapper(BaseModel):
                 if extract_design:
                     extracted = {}
                     for sp, sp_output in output.items():
-                        extracted[sp] = extract_sequence_signal(sp_output, metadata, self._bin_size)
+                        extracted[sp] = extract_sequence_signal(sp_output, metadata, self._bin_size, self._input_length)
                     output = extracted
             else:
                 # Return specific species
@@ -295,14 +295,14 @@ class BorzoiWrapper(BaseModel):
                     raise ValueError(msg)
                 output = output[species]
                 if extract_design:
-                    output = extract_sequence_signal(output, metadata, self._bin_size)
+                    output = extract_sequence_signal(output, metadata, self._bin_size, self._input_length)
         else:
             # Single-species output
             if extract_design:
-                output = extract_sequence_signal(output, metadata, self._bin_size)
+                output = extract_sequence_signal(output, metadata, self._bin_size, self._input_length)
 
         # Compute bin mapping info
-        bin_info = compute_output_bin_mapping(metadata, self._bin_size, self._output_bins)
+        bin_info = compute_output_bin_mapping(metadata, self._bin_size, self._output_bins, self._input_length)
 
         info = {
             "extracted_design": extract_design,

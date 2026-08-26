@@ -335,9 +335,9 @@ class AlphaGenomeWrapper(BaseModel):
         output = self.forward(seq)
 
         if extract_design:
-            output = extract_sequence_signal(output, metadata, self._bin_size)
+            output = extract_sequence_signal(output, metadata, self._bin_size, self._input_length)
 
-        bin_info = compute_output_bin_mapping(metadata, self._bin_size, self._output_bins)
+        bin_info = compute_output_bin_mapping(metadata, self._bin_size, self._output_bins, self._input_length)
         info = {
             "extracted_design": extract_design,
             "bin_mapping": bin_info,
