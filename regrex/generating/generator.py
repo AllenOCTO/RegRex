@@ -185,8 +185,10 @@ class LedidiWithCallback(Ledidi):
         differences = torch.abs(sampled_sequences[:, :, inpainting_mask] - references[:, :, inpainting_mask])
         per_position_differences = differences.sum(dim=1)
         reference_indices = EditAccounting.discrete_indices(references)[:, inpainting_mask]
+        candidate_indices = EditAccounting.discrete_indices(sampled_sequences)[:, inpainting_mask]
+        n_positions = (reference_indices == N_INDEX) | (candidate_indices == N_INDEX)
         per_position_scale = torch.where(
-            reference_indices == N_INDEX,
+            n_positions,
             torch.ones_like(per_position_differences),
             torch.full_like(per_position_differences, 0.5),
         )
@@ -222,7 +224,8 @@ class LedidiWithCallback(Ledidi):
             return per_sequence_losses
 
         reference_indices = EditAccounting.discrete_indices(references)[:, inpainting_mask]
-        n_positions = reference_indices == N_INDEX
+        candidate_indices = EditAccounting.discrete_indices(sampled_sequences)[:, inpainting_mask]
+        n_positions = (reference_indices == N_INDEX) | (candidate_indices == N_INDEX)
         n_differences = torch.abs(sampled_sequences[:, :, inpainting_mask] - references[:, :, inpainting_mask])
         n_differences = (n_differences.sum(dim=1) * n_positions).sum(dim=1)
         if reduction == "mean":

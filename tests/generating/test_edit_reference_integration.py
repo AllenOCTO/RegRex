@@ -95,6 +95,53 @@ def test_canonical_l1_counts_n_to_base_and_excludes_padding() -> None:
     torch.testing.assert_close(history["trajectory"][0]["sampled_input_loss"], torch.tensor([1.0]))
 
 
+@pytest.mark.parametrize(
+    ("loss_balance", "expected_total_loss"),
+    [
+        (None, 1.0),
+        (NormalizedLossComposition(output_weight=0.0, edit_budget_fraction=0.5), 2 / 3),
+    ],
+    ids=["canonical", "normalized"],
+)
+def test_edit_losses_count_concrete_base_to_n(
+    loss_balance: NormalizedLossComposition | None,
+    expected_total_loss: float,
+) -> None:
+    reference = _sequence([0, 0, 0])
+    initialization = reference.clone()
+    initialization[:, :, 1] = 0.0
+    output_loss = (
+        torch.nn.MSELoss()
+        if loss_balance is None
+        else _PreparedObjectiveLoss(
+            WeightedCompositeObjective([MeanOnStrength()]),
+            torch.zeros(1, 1),
+            [0],
+        )
+    )
+    designer = LedidiWithCallback(
+        _ChannelOneModel(),
+        shape=(4, 3),
+        input_loss=torch.nn.L1Loss(reduction="sum"),
+        output_loss=output_loss,
+        l=1 if loss_balance is None else 0,
+        loss_balance=loss_balance,
+        batch_size=1,
+        max_iter=1,
+        early_stopping_iter=2,
+        trajectory_interval=1,
+        return_history=True,
+        verbose=False,
+    )
+    designer.forward = lambda _sequence: initialization + 0.0 * designer.weights.sum()  # type: ignore[method-assign,union-attr]
+
+    _, history = designer.fit_transform(initialization, torch.zeros(1, 1), edit_reference=reference)
+    assert history["initial_input_loss"] == 1.0
+    assert history["initial_total_loss"] == pytest.approx(expected_total_loss)
+    assert history["input_loss"] == [1.0]
+    torch.testing.assert_close(history["trajectory"][0]["sampled_input_loss"], torch.tensor([1.0]))
+
+
 def test_canonical_l1_base_substitution_is_unchanged_without_edit_reference() -> None:
     original = _sequence([0, 0])
     candidate = _sequence([1, 0])
