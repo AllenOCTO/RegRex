@@ -706,6 +706,7 @@ class LoggingWrapper(torch.nn.Module):
         super().__init__()
         self.oracle = oracle
         self.original_sequence = original_sequence
+        self.edit_accounting = EditAccounting(original_sequence)
         self.log_every_n = log_every_n
         self.log_sequences = log_sequences
         self.call_count = 0
@@ -726,11 +727,7 @@ class LoggingWrapper(torch.nn.Module):
             if wandb.run:
                 with torch.no_grad():
                     # Calculate number of edits from original
-                    batch_size = x.shape[0]
-                    seq_len = self.original_sequence.shape[1]
-                    num_channels = self.original_sequence.shape[2]
-                    orig_expanded = self.original_sequence.expand(batch_size, seq_len, num_channels)
-                    n_edits = (x.argmax(dim=1) != orig_expanded.argmax(dim=1)).float().sum(dim=1)
+                    n_edits = self.edit_accounting.edit_counts(x)
 
                     # Get predictions
                     y = self.oracle(x)  # (B, n_tracks)
@@ -742,7 +739,7 @@ class LoggingWrapper(torch.nn.Module):
                     wandb.log(
                         {
                             "ledidi_realtime__call_count": self.call_count,
-                            "ledidi_realtime__mean_edits": n_edits.mean().item(),
+                            "ledidi_realtime__mean_edits": n_edits.to(torch.float32).mean().item(),
                             "ledidi_realtime__min_edits": n_edits.min().item(),
                             "ledidi_realtime__max_edits": n_edits.max().item(),
                             "ledidi_realtime__mean_prediction": y.mean().item(),
@@ -2079,32 +2076,34 @@ class LedidiGenerator:
     def _analyze_sequence_changes(self, original_seq, designed_seq, sequence_snapshots=None):
         """Analyze which positions changed during optimization."""
 
-        # Convert to nucleotide indices
-        orig_indices = original_seq.argmax(dim=1).cpu().numpy()[0]  # (L,)
-        designed_indices = designed_seq.argmax(dim=1).cpu().numpy()[0]  # (L,)
+        original_seq = original_seq.detach().cpu()
+        designed_seq = designed_seq.detach().cpu()
+        edit_accounting = EditAccounting(original_seq)
+        orig_indices = edit_accounting.discrete_indices(original_seq)[0]
+        designed_indices = edit_accounting.discrete_indices(designed_seq)[0]
+        changed_mask = (orig_indices != designed_indices) & edit_accounting.valid_position_mask
+        changed_positions = torch.nonzero(changed_mask, as_tuple=False).flatten()
 
-        # Find changed positions
-        changed_mask = orig_indices != designed_indices
-        changed_positions = np.where(changed_mask)[0]
-
-        # Nucleotide map
-
-        # Create change summary
         changes = {
-            "n_changes": len(changed_positions),
-            "positions": changed_positions.tolist(),
-            "changes_per_position": changed_mask.astype(int).tolist(),
+            "n_changes": int(edit_accounting.edit_counts(designed_seq)[0].item()),
+            "positions": changed_positions.cpu().tolist(),
+            "changes_per_position": changed_mask.to(torch.int).cpu().tolist(),
         }
 
-        # If we have snapshots, track mutation frequency across time
         if sequence_snapshots:
-            mutation_frequency = np.zeros(len(orig_indices))
+            mutation_frequency = torch.zeros_like(orig_indices)
             for snapshot in sequence_snapshots:
-                snap_indices = snapshot["sequence"].argmax(dim=0).cpu().numpy()
-                mutation_frequency += (snap_indices != orig_indices).astype(int)
+                snapshot_sequence = snapshot["sequence"].detach().cpu()
+                if snapshot_sequence.ndim == 2:
+                    snapshot_sequence = snapshot_sequence.unsqueeze(0)
+                snap_indices = edit_accounting.discrete_indices(snapshot_sequence)[0]
+                mutation_frequency += ((snap_indices != orig_indices) & edit_accounting.valid_position_mask).to(
+                    mutation_frequency.dtype
+                )
 
-            changes["mutation_frequency"] = mutation_frequency.tolist()
-            changes["most_mutated_positions"] = np.argsort(mutation_frequency)[-10:].tolist()
+            mutation_frequency_array = mutation_frequency.cpu().numpy()
+            changes["mutation_frequency"] = mutation_frequency_array.tolist()
+            changes["most_mutated_positions"] = np.argsort(mutation_frequency_array)[-10:].tolist()
 
         return changes
 

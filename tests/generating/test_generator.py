@@ -33,7 +33,7 @@ from regrex.generating.objectives import (
 )
 from regrex.models.base import BaseModel
 from regrex.utils.generation_output_utils import parse_design_fasta
-from regrex.utils.sequence_encoding import one_hot_to_seq_torch
+from regrex.utils.sequence_encoding import ONEHOT_N, ONEHOT_PAD, one_hot_to_seq_torch
 
 
 class MockEnformer(nn.Module):
@@ -79,6 +79,18 @@ class MockEnformer(nn.Module):
 
     def parameters(self):
         return []
+
+
+def _reference_and_candidate_with_n_and_padding() -> tuple[torch.Tensor, torch.Tensor]:
+    reference = torch.zeros(1, 4, 3)
+    reference[0, 0, 0] = 1.0
+    reference[0, :, 1] = torch.tensor(ONEHOT_N)
+    reference[0, :, 2] = torch.tensor(ONEHOT_PAD)
+    candidate = reference.clone()
+    candidate[0, 0, 1] = 1.0
+    candidate[0, :, 2] = 0.0
+    candidate[0, 1, 2] = 1.0
+    return reference, candidate
 
 
 class TestLedidiGenerator:
@@ -1860,6 +1872,21 @@ class TestAnalyzeSequenceChanges:
         assert "most_mutated_positions" in changes
         assert len(changes["mutation_frequency"]) == L
 
+    def test_n_is_counted_and_padding_is_excluded(self):
+        gen = _make_generator()
+        reference, candidate = _reference_and_candidate_with_n_and_padding()
+
+        changes = gen._analyze_sequence_changes(
+            reference,
+            candidate,
+            sequence_snapshots=[{"sequence": candidate[0]}],
+        )
+
+        assert changes["n_changes"] == 1
+        assert changes["positions"] == [1]
+        assert changes["changes_per_position"] == [0, 1, 0]
+        assert changes["mutation_frequency"] == [0, 1, 0]
+
     def test_partial_changes(self):
         gen = _make_generator()
         orig = torch.zeros(1, 4, 5)
@@ -1943,6 +1970,22 @@ class TestLoggingWrapper:
         assert snap["call_count"] == 1
         assert "prediction" in snap
         assert "n_edits" in snap
+
+    def test_edit_logging_counts_n_and_excludes_padding(self):
+        model = MockEnformer(output_shape=(1, 2))
+        oracle = DesignOracle(model=model, target_tracks=[0, 1], reduce="mean")
+        reference, candidate = _reference_and_candidate_with_n_and_padding()
+        wrapper = LoggingWrapper(oracle, reference, log_every_n=1, log_sequences=True)
+
+        with patch("wandb.run") as mock_run, patch("wandb.log") as mock_log:
+            mock_run.__bool__ = lambda self: True
+            wrapper(candidate)
+
+        metrics = mock_log.call_args.args[0]
+        assert metrics["ledidi_realtime__mean_edits"] == 1
+        assert metrics["ledidi_realtime__min_edits"] == 1
+        assert metrics["ledidi_realtime__max_edits"] == 1
+        assert wrapper.sequence_snapshots[0]["n_edits"] == 1
 
     def test_no_snapshot_when_log_sequences_false(self):
         oracle = DesignOracle(model=MockEnformer(track_value=1.0), target_tracks=[0], reduce="mean")
