@@ -1426,9 +1426,10 @@ class LedidiGenerator:
             objective_component_losses = prepared_objective_loss.component_per_sequence_losses(y_hat, y_bar)
             ranking_loss = objective_losses
             if self.loss_balance is not None:
-                reference_indices = X.argmax(dim=1).expand(X_bar.shape[0], -1)
-                candidate_indices = X_bar.argmax(dim=1)
-                edit_fraction = (candidate_indices != reference_indices).to(objective_losses.dtype).mean(dim=1)
+                references = X.expand(X_bar.shape[0], -1, -1)
+                inpainting_mask = X[0].sum(dim=0) == 1
+                edit_counts = LedidiWithCallback._per_sequence_edit_count(X_bar, references, inpainting_mask)
+                edit_fraction = edit_counts.to(objective_losses.dtype) / design_length
                 contributions = self.loss_balance.compose(objective_losses, edit_fraction)
                 ranking_loss = contributions.total_loss
                 candidate_loss_contributions = {

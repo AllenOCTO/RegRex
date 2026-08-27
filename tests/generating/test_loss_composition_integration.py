@@ -8,7 +8,7 @@ import torch
 from hydra import compose, initialize_config_dir
 from hydra.utils import instantiate
 
-from regrex.data.sequences import RandomSequenceProvider
+from regrex.data.sequences import RandomSequenceProvider, YamlSequenceProvider
 from regrex.generating.generator import (
     LedidiGenerator,
     LedidiWithCallback,
@@ -242,6 +242,36 @@ def test_final_candidates_are_ranked_by_same_normalized_total(mock_ledidi, tmp_p
         "edit_budget_fraction": 0.1,
     }
     assert mock_ledidi.call_args.kwargs["loss_balance"] is balance
+
+
+@patch("regrex.generating.generator.ledidi_with_callback")
+def test_final_candidate_ranking_ignores_ambiguous_reference_positions(mock_ledidi, tmp_path: Path) -> None:
+    def candidates(_oracle: torch.nn.Module, sequence: torch.Tensor, _targets: torch.Tensor, **_kwargs: object):
+        c_at_ambiguous = sequence.clone()
+        c_at_ambiguous[:, 1, 0] = 1.0
+        a_at_ambiguous = sequence.clone()
+        a_at_ambiguous[:, 0, 0] = 1.0
+        return torch.cat([c_at_ambiguous, a_at_ambiguous], dim=0)
+
+    mock_ledidi.side_effect = candidates
+    generator = LedidiGenerator(
+        models=[MockEnformer(output_shape=(1, 1))],
+        sequence_provider=YamlSequenceProvider(["N" + "A" * 15]),
+        target_configs={"target_names": ["track_0"], "sparsity_mode": "zero", "fuzzy_match": False},
+        generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
+        loss_balance=NormalizedLossComposition(output_weight=0.0, edit_budget_fraction=0.1),
+        ledidi_params={"l": 0},
+        output_path=str(tmp_path),
+    )
+
+    results = generator.generate()
+
+    edit_fractions = results["candidate_loss_contributions"]["edit_fraction"]
+    assert results["designed_sequences"][0, 1, 0] == 1
+    torch.testing.assert_close(
+        edit_fractions,
+        torch.zeros_like(edit_fractions),
+    )
 
 
 @patch("regrex.generating.generator.ledidi_with_callback")
