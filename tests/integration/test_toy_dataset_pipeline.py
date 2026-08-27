@@ -106,6 +106,7 @@ def _build_zarr(
     seq_len: int,
     bin_size: int | None,
 ) -> Path:
+    preset_dir.mkdir(parents=True, exist_ok=True)
     bed_path = preset_dir / f"{name}_windows.bed"
     zarr_path = preset_dir / f"{name}.zarr"
     _write_bed(bed_path, _CHROM_SIZES, window=seq_len)
@@ -343,7 +344,7 @@ class TestDeterminism:
     def test_tmp_path_dir_created(self, tmp_path):
         # Guard: ensure _build_zarr creates the preset dir on demand.
         preset_dir = tmp_path / "guard_narrow"
-        preset_dir.mkdir()
+        preset_dir.mkdir(parents=True, exist_ok=True)
         fa_path = tmp_path / "guard_genome.fa"
         _write_fasta(fa_path, _CHROM_SIZES, seed=_SEED)
 
