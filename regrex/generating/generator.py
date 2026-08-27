@@ -1206,7 +1206,10 @@ class LedidiGenerator:
         """
         logger.info("Starting sequence generation workflow...")
 
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        configured_device = self.ledidi_params.get("device")
+        device = torch.device(
+            configured_device if configured_device is not None else ("cuda" if torch.cuda.is_available() else "cpu")
+        )
 
         # self.models and self.target_configs are already normalised to lists
         models = self.models
@@ -1226,7 +1229,7 @@ class LedidiGenerator:
             models[i].eval()
 
         # Log GPU info
-        if torch.cuda.is_available():
+        if device.type == "cuda":
             n_gpus = torch.cuda.device_count()
             logger.info(f"Available GPUs: {n_gpus}")
             if n_gpus > 1:
