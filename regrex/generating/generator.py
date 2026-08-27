@@ -34,29 +34,162 @@ from regrex.utils.track_utils import (
 logger = setup_logger(__name__)
 
 
-class LedidiWithCallback(Ledidi):
-    """Extended Ledidi with a per-iteration callback for real-time logging."""
+class _PreparedObjectiveLoss(torch.nn.Module):
+    """Adapt a prepared generation objective to Ledidi's two-input loss API."""
 
-    def __init__(self, *args, callback: Callable | None = None, min_improvement: float = 1e-4, **kwargs):
-        """
-        Initialize Ledidi with optional callback.
+    def __init__(
+        self,
+        objective: WeightedCompositeObjective,
+        baseline: torch.Tensor,
+        on_target_indices: list[int],
+    ) -> None:
+        super().__init__()
+        self.objective = objective
+        self.reduction = "mean"
+        self.objective.prepare(baseline, on_target_indices)
+
+    def per_sequence_loss(self, predictions: torch.Tensor, _targets: torch.Tensor) -> torch.Tensor:
+        """Return composite loss per sequence; Ledidi targets are unused."""
+        return self.objective.per_sequence_loss(predictions)
+
+    def component_per_sequence_losses(
+        self,
+        predictions: torch.Tensor,
+        _targets: torch.Tensor,
+    ) -> dict[str, torch.Tensor]:
+        """Return named objective components; Ledidi targets are unused."""
+        return self.objective.component_per_sequence_losses(predictions)
+
+    def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """Return mean composite loss using Ledidi's loss signature."""
+        return self.per_sequence_loss(predictions, targets).mean()
+
+
+class LedidiWithCallback(Ledidi):
+    """Extended Ledidi with callback and optional trajectory capture."""
+
+    def __init__(
+        self,
+        *args: Any,
+        callback: Callable | None = None,
+        min_improvement: float = 1e-4,
+        trajectory_interval: int | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Initialize Ledidi observability options.
 
         Args:
-            callback: Optional callable(iteration, input_loss, output_loss,
-                     total_loss, mean_edits, n_iter_wo_improvement)
-                     called after each optimization step.
-            min_improvement: Minimum relative improvement in total_loss to
-                     count as progress and reset early stopping counter.
-                     E.g. 1e-4 means loss must drop by 0.01%.
+            callback: Optional callable invoked after every optimization step.
+            min_improvement: Minimum relative total-loss improvement required
+                to reset early stopping.
+            trajectory_interval: Capture sampled pre-update state at iteration
+                1 and every N iterations. ``None`` disables capture.
         """
         if not math.isfinite(min_improvement) or min_improvement < 0:
             msg = "min_improvement must be finite and non-negative"
             logger.error(msg)
             raise ValueError(msg)
-        self.weights: torch.Tensor | None = None  # This will be initialized in the parent class
+        if trajectory_interval is not None and (
+            isinstance(trajectory_interval, bool)
+            or not isinstance(trajectory_interval, int)
+            or trajectory_interval <= 0
+        ):
+            msg = f"trajectory_interval must be a positive integer or null, got {trajectory_interval!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        self.weights: torch.Tensor | None = None
         super().__init__(*args, **kwargs)
         self.callback = callback
         self.min_improvement = min_improvement
+        self.trajectory_interval = trajectory_interval
+        if self.trajectory_interval is not None:
+            self._trajectory_output_loss_reduction()
+
+    def _trajectory_output_loss_reduction(self) -> str:
+        """Return the explicit scalar aggregation used by the output loss."""
+        reduction = getattr(self.output_loss, "reduction", None)
+        if reduction in {"sum", "mean"}:
+            return reduction
+        msg = f"trajectory capture requires output_loss.reduction='sum' or 'mean'; got {reduction!r}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    def _per_sequence_output_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """Return candidate output contributions whose mean is Ledidi's batch loss."""
+        per_sequence_fn = getattr(self.output_loss, "per_sequence_loss", None)
+        reduction = self._trajectory_output_loss_reduction()
+        if callable(per_sequence_fn):
+            losses = per_sequence_fn(predictions, targets)
+            if losses.shape != (predictions.shape[0],):
+                msg = (
+                    "output_loss.per_sequence_loss must return shape "
+                    f"(B,), got {tuple(losses.shape)} for B={predictions.shape[0]}"
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            return losses * predictions.shape[0] if reduction == "sum" else losses
+
+        losses = torch.stack(
+            [
+                self.output_loss(predictions[index : index + 1], targets[index : index + 1]).reshape(())
+                for index in range(predictions.shape[0])
+            ]
+        )
+        return losses * predictions.shape[0] if reduction == "sum" else losses
+
+    def _per_sequence_input_loss(
+        self,
+        sampled_sequences: torch.Tensor,
+        references: torch.Tensor,
+        inpainting_mask: torch.Tensor,
+    ) -> torch.Tensor:
+        """Decompose Ledidi's batch input penalty into per-sample values."""
+        reduction = getattr(self.input_loss, "reduction", None)
+        if reduction not in {"sum", "mean"}:
+            msg = f"trajectory capture requires an input_loss with reduction='sum' or 'mean'; got {reduction!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+        batch_size = sampled_sequences.shape[0]
+        normalizer = 2 if reduction == "sum" else batch_size * 2
+        return torch.stack(
+            [
+                self.input_loss(
+                    sampled_sequences[index : index + 1, :, inpainting_mask],
+                    references[index : index + 1, :, inpainting_mask],
+                ).reshape(())
+                / normalizer
+                for index in range(batch_size)
+            ]
+        )
+
+    def _component_per_sequence_losses(
+        self,
+        predictions: torch.Tensor,
+        targets: torch.Tensor,
+    ) -> dict[str, torch.Tensor]:
+        """Read optional named component losses exposed by an output loss."""
+        component_fn = getattr(self.output_loss, "component_per_sequence_losses", None)
+        if not callable(component_fn):
+            return {}
+        components = component_fn(predictions, targets)
+        if not isinstance(components, dict):
+            msg = "output_loss.component_per_sequence_losses must return a dict"
+            logger.error(msg)
+            raise TypeError(msg)
+        for name, losses in components.items():
+            if not isinstance(name, str) or not isinstance(losses, torch.Tensor):
+                msg = "component loss names must be strings and values must be tensors"
+                logger.error(msg)
+                raise TypeError(msg)
+            if losses.shape != (predictions.shape[0],):
+                msg = (
+                    f"component loss {name!r} must return shape (B,), "
+                    f"got {tuple(losses.shape)} for B={predictions.shape[0]}"
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+        return components
 
     def _is_improvement(self, candidate: float, best: float) -> bool:
         """Return whether candidate improves best by the configured relative tolerance."""
@@ -64,15 +197,15 @@ class LedidiWithCallback(Ledidi):
         return candidate < best - self.min_improvement * scale
 
     def fit_transform(self, X: torch.Tensor, y_bar: torch.Tensor) -> torch.Tensor | tuple[torch.Tensor, dict]:
-        """Apply the Ledidi procedure with callback support.
+        """Apply Ledidi with optional scalar history and sampled trajectories.
 
         Args:
-            X: One-hot input sequence ``(1, 4, L)``.
-            y_bar: Target predictions ``(1, n_tracks)``.
+            X: One-hot input sequence of shape ``(1, 4, L)``.
+            y_bar: Target predictions of shape ``(1, C)``.
 
         Returns:
-            Best designed sequence, or tuple of ``(sequence, history)``
-            when ``return_history=True``.
+            Best designed sequence, or ``(sequence, history)`` when scalar
+            history or trajectory capture is enabled.
         """
         optimizer = torch.optim.AdamW((self.weights,), lr=self.lr)
         history = {
@@ -80,6 +213,8 @@ class LedidiWithCallback(Ledidi):
             "input_loss": [],
             "output_loss": [],
             "total_loss": [],
+            "component_losses": {},
+            "trajectory": [],
             "batch_size": self.batch_size,
         }
 
@@ -95,9 +230,10 @@ class LedidiWithCallback(Ledidi):
             y_hat = y_hat[:, self.target]
 
         n_iter_wo_improvement = 0
-        output_loss_tensor = self.output_loss(y_hat, y_bar)
-
-        output_loss = output_loss_tensor.item()
+        initial_output_loss = self.output_loss(y_hat, y_bar)
+        if getattr(self.output_loss, "reduction", None) == "sum":
+            initial_output_loss = initial_output_loss * self.batch_size
+        output_loss = initial_output_loss.item()
 
         best_input_loss = 0.0
         best_output_loss = output_loss
@@ -117,37 +253,83 @@ class LedidiWithCallback(Ledidi):
                 )
             )
 
-        for i in range(1, self.max_iter + 1):
+        for iteration in range(1, self.max_iter + 1):
             X_hat = self(X)
             y_hat = self.model(X_hat)
             if hasattr(self, "target") and self.target is not None:
                 y_hat = y_hat[:, self.target]
 
-            # by ledidi default input_loss = torch.nn.L1Loss(reduction='sum')
             input_loss = self.input_loss(X_hat[:, :, inpainting_mask], X_[:, :, inpainting_mask]) / (X_hat.shape[0] * 2)
-            output_loss = self.output_loss(y_hat, y_bar)
+            output_loss_tensor = self.output_loss(y_hat, y_bar)
+            total_loss = output_loss_tensor + self.l * input_loss
 
-            total_loss = output_loss + self.l * input_loss
+            should_capture = self.trajectory_interval is not None and (
+                iteration == 1 or iteration % self.trajectory_interval == 0
+            )
+            with torch.no_grad():
+                components = (
+                    self._component_per_sequence_losses(y_hat, y_bar) if self.return_history or should_capture else {}
+                )
+                if should_capture:
+                    sampled_output_loss = self._per_sequence_output_loss(y_hat, y_bar)
+                    sampled_input_loss = self._per_sequence_input_loss(X_hat, X_, inpainting_mask)
+                    sampled_total_loss = sampled_output_loss + self.l * sampled_input_loss
+                    sampled_sequence_indices = X_hat.argmax(dim=1).cpu()
+                    reference_indices = X_.argmax(dim=1)
+                    sampled_edit_count = (X_hat.argmax(dim=1) != reference_indices).sum(dim=1)
+                    best_sample_index = int(sampled_total_loss.argmin().item())
+                    probabilities = torch.softmax((torch.log(X + self.eps) + self.weights) / self.tau, dim=1)
+                    history["trajectory"].append(
+                        {
+                            "iteration": iteration,
+                            "best_sample_index": best_sample_index,
+                            "sequence_indices": sampled_sequence_indices[best_sample_index],
+                            "sampled_sequence_indices": sampled_sequence_indices,
+                            "nucleotide_probabilities": probabilities[0].cpu(),
+                            "weights": self.weights[0].cpu().clone(),
+                            "batch_input_loss": float(input_loss.item()),
+                            "batch_output_loss": float(output_loss_tensor.item()),
+                            "batch_total_loss": float(total_loss.item()),
+                            "input_loss": float(sampled_input_loss[best_sample_index].item()),
+                            "sampled_input_loss": sampled_input_loss.cpu(),
+                            "output_loss": float(sampled_output_loss[best_sample_index].item()),
+                            "sampled_output_loss": sampled_output_loss.cpu(),
+                            "edit_count": int(sampled_edit_count[best_sample_index].item()),
+                            "sampled_edit_count": sampled_edit_count.cpu(),
+                            "total_loss": float(sampled_total_loss[best_sample_index].item()),
+                            "sampled_total_loss": sampled_total_loss.cpu(),
+                            "component_losses": {
+                                name: float(losses[best_sample_index].item()) for name, losses in components.items()
+                            },
+                            "sampled_component_losses": {name: losses.cpu() for name, losses in components.items()},
+                        }
+                    )
 
             optimizer.zero_grad()
             total_loss.backward()
             optimizer.step()
 
             input_loss_val = input_loss.item()
-            output_loss_val = output_loss.item()
+            output_loss_val = output_loss_tensor.item()
             total_loss_val = total_loss.item()
             mean_edits_val = (X_hat.argmax(dim=1) != X_.argmax(dim=1)).float().sum(dim=1).mean().item()
 
-            # Call callback for real-time logging
             if self.callback is not None:
-                self.callback(i, input_loss_val, output_loss_val, total_loss_val, mean_edits_val, n_iter_wo_improvement)
-
-            if self.verbose and i % self.report_iter == 0:
-                logger.info(
-                    f"iter={i}\tmean_edits={mean_edits_val:4.1f}\tinput_loss={input_loss_val:4.4}\toutput_loss={output_loss_val:4.4}\t"
-                    f"total_loss={total_loss_val:4.4}\tpatience={n_iter_wo_improvement}/{self.early_stopping_iter}\ttime={time.time() - tic:4.4}"
+                self.callback(
+                    iteration,
+                    input_loss_val,
+                    output_loss_val,
+                    total_loss_val,
+                    mean_edits_val,
+                    n_iter_wo_improvement,
                 )
 
+            if self.verbose and iteration % self.report_iter == 0:
+                logger.info(
+                    f"iter={iteration}\tmean_edits={mean_edits_val:4.1f}\tinput_loss={input_loss_val:4.4}\t"
+                    f"output_loss={output_loss_val:4.4}\ttotal_loss={total_loss_val:4.4}\t"
+                    f"patience={n_iter_wo_improvement}/{self.early_stopping_iter}\ttime={time.time() - tic:4.4}"
+                )
                 tic = time.time()
 
             if self.return_history:
@@ -155,15 +337,15 @@ class LedidiWithCallback(Ledidi):
                 history["input_loss"].append(input_loss_val)
                 history["output_loss"].append(output_loss_val)
                 history["total_loss"].append(total_loss_val)
+                for name, losses in components.items():
+                    history["component_losses"].setdefault(name, []).append(float(losses.mean().item()))
 
             if self._is_improvement(total_loss_val, best_total_loss):
                 best_input_loss = input_loss_val
                 best_output_loss = output_loss_val
                 best_total_loss = total_loss_val
-
                 best_sequence = torch.clone(X_hat)
                 best_weights = torch.clone(self.weights)
-
                 n_iter_wo_improvement = 0
             else:
                 n_iter_wo_improvement += 1
@@ -180,7 +362,7 @@ class LedidiWithCallback(Ledidi):
                 )
             )
 
-        if self.return_history:
+        if self.return_history or self.trajectory_interval is not None:
             return best_sequence, history
         return best_sequence
 
@@ -210,6 +392,7 @@ def ledidi_with_callback(
     n_repeats = kwargs.pop("n_repeats", 1)
     n_samples = kwargs.pop("n_samples", None)
     device = kwargs.pop("device", "cuda")
+    capture_history = return_history or kwargs.get("trajectory_interval") is not None
 
     if not isinstance(n_repeats, int) or n_repeats <= 0:
         msg = f"n_repeats must be a positive integer, not `{n_repeats}`"
@@ -240,7 +423,7 @@ def ledidi_with_callback(
             ).to(device)
             X_bar_ = designer.fit_transform(X, y_bar_i)
 
-            if return_history:
+            if capture_history:
                 X_bar_, history = X_bar_
                 histories[i].append(history)
 
@@ -259,7 +442,7 @@ def ledidi_with_callback(
     if n_repeats == 1:
         X_bar = X_bar[:, 0]  # type: ignore[call-overload]
         designers = [d[0] for d in designers]
-        histories = None if not return_history else [h[0] for h in histories]
+        histories = None if not capture_history else [h[0] for h in histories]
     else:
         # Flatten repeat and sample dims: (ny, n_repeats, n_samples, 4, L) -> (ny, n_repeats * n_samples, 4, L).
         # The block below further squeezes ny to 3D when len(y_bar) == 1.
@@ -269,14 +452,14 @@ def ledidi_with_callback(
     if len(y_bar) == 1:
         X_bar = X_bar[0]
         designers = designers[0]
-        histories = None if not return_history else histories[0]
+        histories = None if not capture_history else histories[0]
 
     ledidi_output = [X_bar]
 
     if return_designer:
         ledidi_output.append(designers)
 
-    if return_history:
+    if capture_history:
         ledidi_output.append(histories)
 
     return ledidi_output[0] if len(ledidi_output) == 1 else ledidi_output
@@ -1004,10 +1187,14 @@ class LedidiGenerator:
 
         objective = self.generation_objective
         targets_derived_from_model = False
+        prepared_objective_loss = None
         if objective is not None:
             objective = objective.to(device)
-            on_target_indices = self._objective_on_target_indices(target_metadata)
-            objective.prepare(y_orig, on_target_indices)
+            prepared_objective_loss = _PreparedObjectiveLoss(
+                objective,
+                baseline=y_orig,
+                on_target_indices=self._objective_on_target_indices(target_metadata),
+            )
             targets_derived_from_model = any(item.get("targets_derived_from_model", False) for item in target_metadata)
 
         if not targets_derived_from_model:
@@ -1016,12 +1203,8 @@ class LedidiGenerator:
         # Ensure return_history is enabled for logging and instantiate loss functions
         ledidi_params_with_history = self.ledidi_params.copy()
         ledidi_params_with_history["return_history"] = True
-        if objective is not None:
-
-            def objective_output_loss(predictions: torch.Tensor, _targets: torch.Tensor) -> torch.Tensor:
-                return objective(predictions)
-
-            ledidi_params_with_history["output_loss"] = objective_output_loss
+        if prepared_objective_loss is not None:
+            ledidi_params_with_history["output_loss"] = prepared_objective_loss
 
         # Create callback for real-time loss logging
         def loss_callback(iteration, input_loss, output_loss, total_loss, mean_edits, n_iter_wo_improvement):
@@ -1076,9 +1259,9 @@ class LedidiGenerator:
 
         objective_losses = None
         objective_component_losses = None
-        if objective is not None:
-            objective_losses = objective.per_sequence_loss(y_hat)
-            objective_component_losses = objective.component_per_sequence_losses(y_hat)
+        if prepared_objective_loss is not None:
+            objective_losses = prepared_objective_loss.per_sequence_loss(y_hat, y_bar)
+            objective_component_losses = prepared_objective_loss.component_per_sequence_losses(y_hat, y_bar)
             ranking = torch.argsort(objective_losses, stable=True)
             X_bar = X_bar.index_select(0, ranking.to(X_bar.device))
             y_hat = y_hat.index_select(0, ranking)
@@ -1292,6 +1475,71 @@ class LedidiGenerator:
             "n_total_tracks": offset,
         }
 
+    @classmethod
+    def _history_runs(cls, history: object) -> list[dict[str, Any]]:
+        """Flatten histories produced by targets and repeated Ledidi runs."""
+        if isinstance(history, dict):
+            return [history]
+        if isinstance(history, list):
+            return [run for item in history for run in cls._history_runs(item)]
+        return []
+
+    def _save_optimization_trajectories(self, history: object) -> list[Path]:
+        """Persist sampled Ledidi trajectories as compressed NumPy archives."""
+        runs = [run for run in self._history_runs(history) if run.get("trajectory")]
+        paths: list[Path] = []
+        for run_index, run in enumerate(runs):
+            trajectory = run["trajectory"]
+            component_names = sorted(trajectory[0].get("component_losses", {}))
+            arrays: dict[str, np.ndarray] = {
+                "iterations": np.asarray([entry["iteration"] for entry in trajectory], dtype=np.int64),
+                "best_sample_index": np.asarray([entry["best_sample_index"] for entry in trajectory], dtype=np.int64),
+                "sequence_indices": np.stack([entry["sequence_indices"].numpy() for entry in trajectory]).astype(
+                    np.int8
+                ),
+                "sampled_sequence_indices": np.stack(
+                    [entry["sampled_sequence_indices"].numpy() for entry in trajectory]
+                ).astype(np.int8),
+                "nucleotide_probabilities": np.stack(
+                    [entry["nucleotide_probabilities"].numpy() for entry in trajectory]
+                ).astype(np.float32),
+                "weights": np.stack([entry["weights"].numpy() for entry in trajectory]).astype(np.float32),
+                "batch_input_loss": np.asarray([entry["batch_input_loss"] for entry in trajectory], dtype=np.float32),
+                "batch_output_loss": np.asarray([entry["batch_output_loss"] for entry in trajectory], dtype=np.float32),
+                "batch_total_loss": np.asarray([entry["batch_total_loss"] for entry in trajectory], dtype=np.float32),
+                "input_loss": np.asarray([entry["input_loss"] for entry in trajectory], dtype=np.float32),
+                "sampled_input_loss": np.stack([entry["sampled_input_loss"].numpy() for entry in trajectory]).astype(
+                    np.float32
+                ),
+                "output_loss": np.asarray([entry["output_loss"] for entry in trajectory], dtype=np.float32),
+                "sampled_output_loss": np.stack([entry["sampled_output_loss"].numpy() for entry in trajectory]).astype(
+                    np.float32
+                ),
+                "edit_count": np.asarray([entry["edit_count"] for entry in trajectory], dtype=np.int64),
+                "sampled_edit_count": np.stack([entry["sampled_edit_count"].numpy() for entry in trajectory]).astype(
+                    np.int64
+                ),
+                "total_loss": np.asarray([entry["total_loss"] for entry in trajectory], dtype=np.float32),
+                "sampled_total_loss": np.stack([entry["sampled_total_loss"].numpy() for entry in trajectory]).astype(
+                    np.float32
+                ),
+            }
+            for name in component_names:
+                arrays[f"component__{name}"] = np.asarray(
+                    [entry["component_losses"][name] for entry in trajectory],
+                    dtype=np.float32,
+                )
+                arrays[f"sampled_component__{name}"] = np.stack(
+                    [entry["sampled_component_losses"][name].numpy() for entry in trajectory]
+                ).astype(np.float32)
+
+            suffix = "" if len(runs) == 1 else f"_run{run_index + 1}"
+            output_path = self.output_path / f"optimization_trajectory{suffix}.npz"
+            np.savez_compressed(output_path, **cast(dict[str, Any], arrays))
+            paths.append(output_path)
+            logger.info(f"Saved optimization trajectory to {output_path}")
+        return paths
+
     def _save_sequences(
         self,
         results: dict[str, Any],
@@ -1464,12 +1712,14 @@ class LedidiGenerator:
                 f.write(designed_seq + "\n")
 
         logger.info(f"Saved FASTA to {fasta_path}")
+        trajectory_paths = self._save_optimization_trajectories(results.get("optimization_history"))
         logger.info("Sequence saving complete!")
 
         return {
             "original": str(original_path),
             "designed": [str(p) for p in designed_paths],
             "fasta": str(fasta_path),
+            "trajectory": [str(path) for path in trajectory_paths],
             "evolution": str(self.output_path / "sequence_evolution.txt")
             if results.get("sequence_snapshots")
             else None,
@@ -1920,6 +2170,10 @@ class LedidiGenerator:
                 # Add evolution if exists
                 if save_paths.get("evolution") and save_paths["evolution"] and os.path.exists(save_paths["evolution"]):
                     artifact.add_file(save_paths["evolution"])
+
+                for trajectory_path in save_paths.get("trajectory", []):
+                    if trajectory_path and os.path.exists(trajectory_path):
+                        artifact.add_file(trajectory_path)
 
                 wandb.log_artifact(artifact)
                 logger.info("Uploaded sequence files as W&B artifacts")

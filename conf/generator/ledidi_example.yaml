@@ -46,6 +46,7 @@ ledidi_params:
   eps: 1e-4
   verbose: true
   return_history: true
+  trajectory_interval: null  # null disables capture; 1 captures every iteration
 logging_config: {}
 log_all_predictions: false
 output_path: ${hydra:run.dir}/generated_sequences
