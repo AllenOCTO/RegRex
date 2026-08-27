@@ -21,7 +21,7 @@ Before changing branches, state the proposed stack bottom to top and what each l
 
 ## Inspect first
 
-* Read applicable `AGENTS.md`, `CONTRIBUTING.md`, and PR instructions.
+* Apply repository guidance already supplied in the session. Open `CONTRIBUTING.md` or PR instructions only when their mechanics are needed and have not already been supplied.
 * Inspect `git status --short`, current branch, and relevant history.
 * Preserve unrelated working-tree changes.
 * Stage paths explicitly; never use `git add -A` in a dirty worktree.
@@ -62,11 +62,11 @@ gh stack init --base dev feat/foundation feat/dependent-layer
 Review each layer independently, not only the aggregate top diff:
 
 ```bash
-git diff dev...feat/foundation
-git diff feat/foundation...feat/dependent-layer
+git diff --stat dev...feat/foundation
+git diff --stat feat/foundation...feat/dependent-layer
 ```
 
-Run the tests/checks appropriate to each layer and follow repository review requirements.
+Then cover each layer's changed hunks in bounded, targeted excerpts. Run the tests/checks appropriate to each layer and follow repository review requirements.
 
 ## Submit
 
@@ -122,4 +122,4 @@ Before merging:
 
 After lower layers merge, run `gh stack sync`, verify the next PR now targets `dev`, and recheck its diff.
 
-Use `gh stack <command> --help` whenever exact current CLI flags or behavior are needed.
+Use `gh stack <command> --help` when an exact current flag or behavior remains unresolved.

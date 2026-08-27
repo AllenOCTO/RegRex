@@ -152,16 +152,8 @@ Additional safety contracts:
 
 ## Implementation expectations
 
-### Scope, reuse, and integration
+### Reuse and integration
 
-Make the smallest change that fully solves the requested problem.
-
-* Name affected modules and concerns before non-trivial work.
-* Inspect changed code and direct dependencies first.
-* Do not expand scope without a concrete reason.
-* Mention adjacent issues briefly, but do not fix them unless asked.
-* Avoid unrelated refactoring.
-* Prefer small, independently reviewable PRs.
 * Search for existing models, losses, metrics, data utilities, and helpers before writing new ones.
 * Extend or parameterize existing components instead of duplicating them.
 * Integrate with `BaseModel`, Hydra, the model registry, and project logging where applicable.
@@ -190,31 +182,16 @@ Partial-run coverage failures are not implementation failures. Full coverage bel
 
 ### Code style, documentation, and contributions
 
-Python naming, type hints, docstrings, and test conventions are authoritative in `.github/instructions/python.instructions.md`. Documentation and contribution workflows are authoritative in `CONTRIBUTING.md`. Formatting and lint rules live in `pyproject.toml` and pre-commit configuration.
+Apply Python-scoped instructions when the client supplies them; do not reopen their source solely because it is referenced here. Otherwise follow `pyproject.toml` and neighboring code. Consult `CONTRIBUTING.md` and the pull-request template only when the task involves their workflows.
 
 Edit percent-format tutorial Python sources, never generated `.ipynb` files. Extend an appropriate existing documentation page instead of creating a new Markdown file when possible.
 
-Contribution workflow and Conventional Commits are authoritative in `CONTRIBUTING.md`. Valid prefixes include `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, and `chore:`. PR mechanics and disclosure requirements live in `.github/PULL_REQUEST_TEMPLATE.md`.
+Conventional Commit prefixes include `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, and `chore:`.
 
-## Agent efficiency
+## Instruction and execution boundaries
 
-### Code review
-
-PR reviews must use the code-review skill, which owns review scope, finding thresholds, evidence requirements, and review-specific tool-output discipline.
-
-### General efficiency
-
-* Begin with the narrowest evidence that can answer the question.
-* Inspect direct dependencies before broadening a search.
-* Use focused tests and rely on green CI for unrelated suites.
 * Avoid `.venv/`, `data/`, checkpoints, run outputs, generated docs, and experiment directories unless explicitly required.
-* Do not reread unchanged source; retain a compact evidence record instead.
 * Do not infer current-session activity from pre-existing workspace or temporary files.
-* Stop exploration once the requested outcome is achieved and material uncertainties have been reported.
-* Prefer explicit, correct failures over clever or silent fallbacks.
-* Create only actionable issues. Follow [CONTRIBUTING.md](CONTRIBUTING.md): search first, verify against current `dev`, and define one scoped outcome with completion evidence.
-* Keep comments, tests, and documentation concise; every line should earn its place.
-
-Keep each complete tool result below approximately 300 lines or 6,000 tokens. Do not batch multiple substantial excerpts into one result. Store larger output under `/tmp` and return only targeted matches or summaries.
-
-When the task changes materially, provide a concise handoff and recommend continuing in a fresh thread.
+* Treat instructions already supplied by the client as loaded state. Open another instruction file only when it applies, has not been supplied, and resolves a current question.
+* For reviews, use the `code-review` skill without reopening instructions already in context.
+* For hosted agents that lack the personal policy: search before reading, keep excerpts and diffs targeted, do not reread unchanged material, and stop when evidence is sufficient.
