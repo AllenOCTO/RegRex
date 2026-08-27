@@ -245,7 +245,7 @@ def test_final_candidates_are_ranked_by_same_normalized_total(mock_ledidi, tmp_p
 
 
 @patch("regrex.generating.generator.ledidi_with_callback")
-def test_final_candidate_ranking_ignores_ambiguous_reference_positions(mock_ledidi, tmp_path: Path) -> None:
+def test_final_candidate_ranking_does_not_alias_ambiguous_reference_to_a(mock_ledidi, tmp_path: Path) -> None:
     def candidates(_oracle: torch.nn.Module, sequence: torch.Tensor, _targets: torch.Tensor, **_kwargs: object):
         c_at_ambiguous = sequence.clone()
         c_at_ambiguous[:, 1, 0] = 1.0
@@ -270,7 +270,7 @@ def test_final_candidate_ranking_ignores_ambiguous_reference_positions(mock_ledi
     assert results["designed_sequences"][0, 1, 0] == 1
     torch.testing.assert_close(
         edit_fractions,
-        torch.zeros_like(edit_fractions),
+        torch.full_like(edit_fractions, 1 / 16),
     )
 
 
