@@ -174,6 +174,30 @@ Results are saved to `hydraruns/<name>/generated_sequences/`:
 - Optimization history (loss curves, sequence stats)
 - W&B logs (if logger is configured)
 
+## Normalized output/edit balance
+
+Composite objectives already produce dimensionless output losses. To balance
+those against edit pressure without a running or path-dependent scale, enable:
+
+```bash
+generation_objective@generator.generation_objective=composite_specificity \
+loss_balance@generator.loss_balance=normalized \
+generator.loss_balance.output_weight=0.9 \
+generator.loss_balance.edit_budget_fraction=0.1
+```
+
+The total loss is `output_weight * output_loss + (1 - output_weight) *
+(edit_fraction / edit_budget_fraction)`. For example, 5% edits use 0.5 of a
+10% edit budget. The budget is a normalization scale, not a hard constraint;
+a separate edit cap is required to guarantee a maximum. Fractions use the full
+design length; positions frozen by `input_mask` remain in the denominator.
+Scales are fixed for the stage, and trajectory capture remains off unless explicitly
+enabled.
+Normalized mode uses a differentiable summed-L1 edit-count proxy; the
+configured `input_loss` remains reserved for canonical mode. Omitting
+`loss_balance` preserves Ledidi's configured `input_loss`, `output_loss`, and
+`l` equation exactly.
+
 Set `generator.ledidi_params.trajectory_interval=N` to also write compressed
 `optimization_trajectory*.npz` archives. Each captured pre-update state includes
 all sampled sequence indices, nucleotide probabilities, Ledidi weights, edit

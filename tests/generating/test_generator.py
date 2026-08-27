@@ -381,7 +381,44 @@ class TestLedidiGenerator:
 
         with patch("torch.cuda.is_available", return_value=False):
             results = generator.generate()
-            assert results is not None
+
+        assert results is not None
+        assert mock_ledidi_with_callback.call_args.kwargs["device"] == torch.device("cpu")
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_explicit_ledidi_device_controls_pipeline(self, mock_ledidi_with_callback):
+        model = MockEnformer(output_shape=(1, 1))
+        model.to = Mock(return_value=model)
+        provider = RandomSequenceProvider(length=16)
+        captured = {}
+
+        def capture_inputs(_oracle, sequence, targets, **kwargs):
+            captured["sequence_device"] = sequence.device
+            captured["target_device"] = targets.device
+            captured["ledidi_device"] = kwargs["device"]
+            return sequence.detach()
+
+        mock_ledidi_with_callback.side_effect = capture_inputs
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs={"tracks": [0], "signals": [2.0]},
+            ledidi_params={"device": "cpu"},
+        )
+
+        with (
+            patch("torch.cuda.is_available", return_value=True),
+            patch("torch.cuda.device_count") as mock_device_count,
+        ):
+            generator.generate()
+
+        model.to.assert_called_once_with(torch.device("cpu"))
+        mock_device_count.assert_not_called()
+        assert captured == {
+            "sequence_device": torch.device("cpu"),
+            "target_device": torch.device("cpu"),
+            "ledidi_device": "cpu",
+        }
 
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_improvements_calculation(self, mock_ledidi_with_callback):
@@ -1897,6 +1934,10 @@ class TestLoggingWrapper:
             mock_run.__bool__ = lambda self: True
             wrapper(x)
         assert mock_log.called
+        logged_keys = set(mock_log.call_args.args[0])
+        assert logged_keys
+        assert all(key.startswith("ledidi_realtime__") for key in logged_keys)
+        assert all("/" not in key for key in logged_keys)
         assert len(wrapper.sequence_snapshots) == 1
         snap = wrapper.sequence_snapshots[0]
         assert snap["call_count"] == 1
@@ -1975,7 +2016,7 @@ class TestLogOptimizationHistory:
             gen._log_optimization_history(history)
             assert mock_log.call_count == 1
             logged_entry = mock_log.call_args_list[0][0][0]
-            assert "ledidi/mean_edits" not in logged_entry
+            assert "ledidi__mean_edits" not in logged_entry
 
 
 class TestLedidiWithCallbackFunction:
