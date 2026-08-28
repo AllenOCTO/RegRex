@@ -1,6 +1,20 @@
-"""Variant effects task."""
+"""Variant effects task.
 
+Splits the science into two layers (see ``experiment_design_plan.md`` Phase 2):
+
+* :func:`predict_variants` — pure compute core. Given a loaded model and
+  already-loaded :class:`~regrex.data.variant_data.VariantData`, returns a typed
+  :class:`VariantEffectResult`. No filesystem writes, no plotting, no
+  ``HydraConfig``, no W&B.
+* :func:`run_variant_effects` — artifact runner. Owns config/output-dir handling,
+  variant loading, TSV/plot artifacts, and ranking/selection; delegates all
+  scientific computation to :func:`predict_variants`.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -13,36 +27,79 @@ from regrex.inference_tasks._common import sanitize_track_name
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
+if TYPE_CHECKING:
+    from regrex.data.variant_data import VariantData
+
 logger = setup_logger(__name__)
 
 
-def run_variant_effects(
-    model: BaseModel,
-    cfg: DictConfig,
-    output_dir: Path,
-) -> None:
-    """Compute predicted effect of SNPs on model output.
+@dataclass
+class VariantEffectResult:
+    """Typed result of a variant-effect prediction pass.
 
-    Accepts VCF/BCF/GVCF (set ``variant_effects.vcf_file``) or GWAS
-    Catalog TSV (set ``variant_effects.gwas_file``).  For each variant a
-    reference-genome window of ``model.input_length`` bp is centred on the
-    variant position.  WT and ALT sequences are run through the model and
-    the per-bin delta (ALT - WT) is summed and reported per requested
-    target track.
+    Produced by both the pure :func:`predict_variants` compute core and the
+    :func:`run_variant_effects` artifact runner (which additionally writes
+    ``table`` and derived rankings/plots to disk).
+
+    Attributes:
+        table: One row per successfully processed variant, carrying the
+            passthrough metadata columns from the input ``VariantData``
+            plus ``target_idx``, ``target_name``, and one ``delta_{track}``
+            column per entry in `target_names` (ALT - WT, summed over
+            output bins). Empty when no variants were processed.
+        target_indices: Model output-track indices used for prediction, in
+            the same order as `target_names`.
+        target_names: Human-readable names for `target_indices`, resolved
+            from `model.target_names` (and `species` for multi-species
+            models).
+        species: Species key used to select the model output head, or
+            None for single-species models.
+    """
+
+    table: pd.DataFrame
+    target_indices: list[int] = field(default_factory=list)
+    target_names: list[str] = field(default_factory=list)
+    species: str | None = None
+
+
+def predict_variants(
+    model: BaseModel,
+    variants: "VariantData",
+    *,
+    target_indices: Sequence[int] | None = None,
+    batch_size: int = 32,
+    device: str | torch.device | None = None,
+    species: str | None = None,
+) -> VariantEffectResult:
+    """Predict per-variant effect deltas for paired WT/ALT sequences.
+
+    Pure compute core: no filesystem writes, no plotting, no ``HydraConfig``,
+    no W&B. For each variant, the WT and ALT windows are run through `model`
+    and the per-bin output is summed and differenced (ALT - WT) for each
+    requested target track.
 
     Args:
         model: Model implementing BaseModel.
-        cfg: Full inference config.
-        output_dir: Directory for saved outputs.
+        variants: Paired WT/ALT sequence windows and metadata (see
+            :class:`~regrex.data.variant_data.VariantData`).
+        target_indices: Model output-track indices to report. If None, all
+            tracks (for `species`, when the model is multi-species) are
+            used, in model order.
+        batch_size: Number of variants per inference batch.
+        device: Device to run inference on. If None, uses the model's
+            current parameter device.
+        species: Species key selecting the model output head. Required
+            when `model.target_names` is a dict (multi-species model).
+
+    Returns:
+        VariantEffectResult with one row per successfully processed
+        variant plus the resolved target indices/names. `table` is empty
+        (but still typed) when `variants` is empty.
+
+    Raises:
+        ValueError: If `model.target_names` is a dict and `species` is
+            None or not a valid key.
     """
-    from pyfaidx import Fasta
-
-    from regrex.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
-
-    ve_cfg = cfg.variant_effects
-    species = cfg.get("species")
-
-    # Validate species for multi-species models
     if isinstance(model.target_names, dict) and species is None:
         available = list(model.target_names.keys())
         msg = (
@@ -52,44 +109,111 @@ def run_variant_effects(
         logger.error(msg)
         raise ValueError(msg)
 
-    # Resolve target indices / names
-    target_indices, target_names = _resolve_targets(ve_cfg, model, species)
+    resolved_target_indices, target_names = _resolve_targets(target_indices, model, species)
+
+    if len(variants) == 0:
+        return VariantEffectResult(
+            table=pd.DataFrame(),
+            target_indices=resolved_target_indices,
+            target_names=target_names,
+            species=species,
+        )
+
+    resolved_device = str(device) if device is not None else str(next(model.parameters()).device)
+    model.eval()
+
+    results = _run_inference(
+        model, variants, resolved_target_indices, target_names, batch_size, resolved_device, species
+    )
+
+    return VariantEffectResult(
+        table=pd.DataFrame(results),
+        target_indices=resolved_target_indices,
+        target_names=target_names,
+        species=species,
+    )
+
+
+def run_variant_effects(
+    model: BaseModel,
+    cfg: DictConfig,
+    output_dir: Path,
+) -> VariantEffectResult:
+    """Compute predicted effect of SNPs on model output and save artifacts.
+
+    Accepts VCF/BCF/GVCF (set ``variant_effects.vcf_file``) or GWAS
+    Catalog TSV (set ``variant_effects.gwas_file``).  For each variant a
+    reference-genome window of ``model.input_length`` bp is centred on the
+    variant position.  WT and ALT sequences are run through the model and
+    the per-bin delta (ALT - WT) is summed and reported per requested
+    target track. Delegates the actual prediction to :func:`predict_variants`;
+    this function owns variant loading, output artifacts (TSVs, rankings,
+    plots), and config/output-dir handling.
+
+    Args:
+        model: Model implementing BaseModel.
+        cfg: Full inference config.
+        output_dir: Directory for saved outputs.
+
+    Returns:
+        VariantEffectResult mirroring the saved ``variant_effects.tsv``
+        (empty when no variants were loaded or processed).
+    """
+    from pyfaidx import Fasta
+
+    from regrex.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
+
+    ve_cfg = cfg.variant_effects
+    species = cfg.get("species")
+
+    target_idx_cfg = _normalize_target_idx(ve_cfg.get("target_idx", None))
+    # Resolve/validate species+targets against the model up front so an invalid
+    # or missing species is reported before any variant-file I/O is attempted
+    # (matches pre-split error ordering).
+    target_indices, target_names = _resolve_targets(target_idx_cfg, model, species)
 
     # Load variants via VariantData
     variant_data = _load_variant_data(ve_cfg, model.input_length)
     if len(variant_data) == 0:
         logger.warning("No valid variants to process")
-        return
+        return VariantEffectResult(
+            table=pd.DataFrame(), target_indices=target_indices, target_names=target_names, species=species
+        )
 
     input_length = model.input_length
     batch_size = ve_cfg.get("batch_size", 32)
     device = str(next(model.parameters()).device)
-    model.eval()
 
-    # GPU inference
-    results = _run_inference(model, variant_data, target_indices, target_names, batch_size, device, species)
+    result = predict_variants(
+        model,
+        variant_data,
+        target_indices=target_indices,
+        batch_size=batch_size,
+        device=device,
+        species=species,
+    )
 
-    if not results:
+    if result.table.empty:
         logger.warning("No variants were successfully processed")
-        return
+        return result
 
-    result_df = pd.DataFrame(results)
+    result_df = result.table
     output_file = output_dir / ve_cfg.get("output_file", "variant_effects.tsv")
     result_df.to_csv(output_file, sep="\t", index=False)
     logger.info(f"Saved variant effects to {output_file}")
 
-    _save_targets_metadata(target_names, output_file.parent)
+    _save_targets_metadata(result.target_names, output_file.parent)
 
     # Multi-track prioritization
     dpi = cfg.plot.dpi
-    if len(target_names) > 1:
-        _run_multi_track_analysis(result_df, target_names, ve_cfg, output_dir, dpi=dpi)
+    if len(result.target_names) > 1:
+        _run_multi_track_analysis(result_df, result.target_names, ve_cfg, output_dir, dpi=dpi)
 
     # Per-target plots
     _generate_plots(
         result_df,
-        target_indices,
-        target_names,
+        result.target_indices,
+        result.target_names,
         ve_cfg,
         model,
         cfg,
@@ -102,17 +226,24 @@ def run_variant_effects(
         Fasta,
     )
 
+    return result
 
-def _resolve_targets(ve_cfg, model, species):
-    """Resolve target indices and names from config and model."""
-    target_idx_cfg = ve_cfg.get("target_idx", None)
+
+def _normalize_target_idx(target_idx_cfg: int | Sequence[int] | None) -> list[int] | None:
+    """Normalize the ``variant_effects.target_idx`` config value to a list of ints."""
     if target_idx_cfg is None:
-        target_indices = None
-    elif isinstance(target_idx_cfg, int):
-        target_indices = [target_idx_cfg]
-    else:
-        target_indices = list(target_idx_cfg)
+        return None
+    if isinstance(target_idx_cfg, int):
+        return [target_idx_cfg]
+    return list(target_idx_cfg)
 
+
+def _resolve_targets(
+    target_indices: Sequence[int] | None,
+    model: BaseModel,
+    species: str | None,
+) -> tuple[list[int], list[str]]:
+    """Resolve target indices and names from the model (and species, if multi-species)."""
     if isinstance(model.target_names, dict):
         sp = species
         if sp not in model.target_names:
@@ -124,11 +255,13 @@ def _resolve_targets(ve_cfg, model, species):
         all_target_names = model.target_names
 
     if target_indices is None:
-        target_indices = list(range(len(all_target_names)))
-        logger.info(f"target_idx not specified; using all {len(target_indices)} available targets")
+        resolved_indices = list(range(len(all_target_names)))
+        logger.info(f"target_idx not specified; using all {len(resolved_indices)} available targets")
+    else:
+        resolved_indices = list(target_indices)
 
-    target_names = [all_target_names[i] for i in target_indices]
-    return target_indices, target_names
+    target_names = [all_target_names[i] for i in resolved_indices]
+    return resolved_indices, target_names
 
 
 def _load_variant_data(ve_cfg, input_length):
