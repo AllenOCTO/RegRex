@@ -49,7 +49,7 @@ DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 BATCH_SIZE = 256
 N_REGIONS = 1000
 
-if ADATA_PATH is None or GENOME_FASTA is None:
+if not ADATA_PATH or not GENOME_FASTA:
     msg = (
         "Set REGREX_TUTORIAL_ADATA_PATH and REGREX_TUTORIAL_GENOME_FASTA to run this tutorial. "
         "The source-only docs build leaves them unset."
