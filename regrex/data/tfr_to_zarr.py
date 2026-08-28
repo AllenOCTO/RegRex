@@ -42,6 +42,7 @@ from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
 from regrex.data.dataset import stamp_schema_version
+from regrex.data.table_inventory import register_table
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import is_remote as _is_remote
 from regrex.utils.remote_paths import rglob as _glob
@@ -716,6 +717,14 @@ def convert_species(
         Path(tables_dir).mkdir(parents=True, exist_ok=True)
     coords_path = _join(tables_dir, f"{species_name}_coords.parquet")
     coords.to_parquet(coords_path, index=False)
+    # Registered only now: the inventory must describe tables that exist on disk.
+    register_table(
+        store_path=out_zarr,
+        species=species_name,
+        kind="coords",
+        table_path=coords_path,
+        produced_by="regrex.data.tfr_to_zarr",
+    )
 
     summary = {
         "species": species_name,

@@ -42,6 +42,13 @@ usage patterns.
       show_source: true
       members_order: source
 
+## Table inventory
+
+::: regrex.data.table_inventory
+    options:
+      show_source: true
+      members_order: source
+
 ## Zarr dataset
 
 ::: regrex.data.zarr_dataset

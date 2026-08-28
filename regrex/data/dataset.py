@@ -13,6 +13,11 @@ The store root carries a schema-version attr so a reader can tell how it was bui
 Stores written before the version existed report :data:`UNSPECIFIED_SCHEMA_VERSION`
 (``0``) and are read on a graceful legacy path rather than rejected.
 
+The store root also carries an optional table inventory (see
+:mod:`regrex.data.table_inventory`) listing the sidecars the dataset owns, with row
+counts and digests. It is additive: stores at schema v0/v1 without it stay readable and
+simply report no registered tables.
+
 The in-flight target-processing work (#411) adds derived ``target__<pipeline_id>``
 arrays inside each species group and a top-level ``target_processing/`` group; neither
 exists on ``dev`` yet. Species discovery keys off ``seq``+``target`` so such non-species
@@ -27,8 +32,18 @@ from typing import cast
 
 import zarr
 
+from regrex.data.table_inventory import (
+    EMPTY_INVENTORY,
+    TableEntry,
+    TableInventory,
+    TableKind,
+    TableStatus,
+    check_entry,
+    read_inventory,
+    table_filename,
+)
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import is_remote, rglob, rjoin, rparent
+from regrex.utils.remote_paths import path_exists, rglob, rjoin, rparent
 
 logger = setup_logger(__name__)
 
@@ -42,21 +57,55 @@ UNSPECIFIED_SCHEMA_VERSION = 0
 """Reported for legacy stores that predate :data:`SCHEMA_VERSION_KEY`."""
 
 
-def _path_exists(path: str | Path) -> bool:
-    """Existence check that works for local paths and fsspec URLs (``gs://``)."""
-    if is_remote(path):
-        import fsspec
+def resolve_tables_dir(store_path: str | Path, override: str | Path | None = None) -> str:
+    """Resolve the sidecar tables directory for a store.
 
-        fs, _, _ = fsspec.get_fs_token_paths(str(path))
-        return fs.exists(str(path))
-    return Path(path).exists()
+    Args:
+        store_path: Path to the ``*.zarr`` store root.
+        override: Explicit tables directory; when given it wins (external-table workflow).
 
-
-def _default_tables_dir(zarr_root: str | Path, override: str | Path | None) -> str:
-    """Resolve the coords/tables directory: explicit override, else ``tables/`` beside the store."""
+    Returns:
+        The tables directory: the override, else ``tables/`` inside the store's dataset dir.
+    """
     if override is not None:
         return str(override)
-    return rjoin(rparent(zarr_root), "tables")
+    return rjoin(rparent(store_path), "tables")
+
+
+def resolve_table_path(
+    store_path: str | Path,
+    species: str,
+    kind: TableKind,
+    tables_dir: str | Path | None = None,
+) -> str:
+    """Resolve the canonical path of one sidecar table.
+
+    Single place encoding the ``dataset_dir/tables/<species>_<kind>.parquet`` convention,
+    so readers, builders, and the inventory cannot drift apart.
+
+    Args:
+        store_path: Path to the ``*.zarr`` store root.
+        species: Species group the table describes.
+        kind: ``"coords"`` or ``"specificity"``.
+        tables_dir: Explicit tables directory override.
+
+    Returns:
+        The resolved table path (local path or URL).
+    """
+    return rjoin(resolve_tables_dir(store_path, tables_dir), table_filename(species, kind))
+
+
+def _table_present(inventory: TableInventory, store_path: str, species: str, kind: TableKind) -> bool:
+    """Whether a sidecar table is available, honouring its registered location.
+
+    A registered table (including one registered as *external*) is checked where the
+    inventory says it lives, so ``describe()`` cannot disagree with what readers do.
+    Unregistered legacy tables are looked up on the canonical path.
+    """
+    entry = inventory.entry_for(species, kind)
+    if entry is not None:
+        return path_exists(entry.resolve(rparent(store_path)))
+    return path_exists(resolve_table_path(store_path, species, kind))
 
 
 def stamp_schema_version(root: zarr.Group) -> None:
@@ -104,11 +153,12 @@ def resolve_store_path(path: str | Path) -> str:
         ValueError: The directory contains more than one ``*.zarr`` store (ambiguous).
     """
     s = str(path)
-    # A store root carries v3 ``zarr.json`` (or v2 ``.zgroup``); a ``.zarr`` name is taken
-    # as a store even if broken, so ``zarr.open_group`` surfaces the real error.
-    if _path_exists(rjoin(s, "zarr.json")) or _path_exists(rjoin(s, ".zgroup")):
-        return s
+    # A ``.zarr`` name is taken as a store even if broken, so ``zarr.open_group`` surfaces
+    # the real error. Checking the name first also keeps remote store paths I/O-free.
     if s.rstrip("/").endswith(".zarr"):
+        return s
+    # Otherwise a store root is recognised by its v3 ``zarr.json`` (or v2 ``.zgroup``).
+    if path_exists(rjoin(s, "zarr.json")) or path_exists(rjoin(s, ".zgroup")):
         return s
     candidates = sorted(rglob(rjoin(s, "*.zarr")))
     if len(candidates) == 1:
@@ -135,8 +185,10 @@ class SpeciesInfo:
         output_bins: Target bins per window (``target`` axis 1).
         n_celltypes: Output tracks ``C`` (``target`` axis 2).
         target_arrays: Names of target arrays present (``target`` plus any ``target__*``).
-        has_coords: Whether ``<species>_coords.parquet`` exists in the tables dir.
-        has_specificity: Whether ``<species>_specificity.parquet`` exists in the tables dir.
+        has_coords: Whether the coords table exists at its registered location, or on the
+            canonical ``tables/`` path when it is not registered.
+        has_specificity: Whether the specificity table exists at its registered location, or
+            on the canonical ``tables/`` path when it is not registered.
     """
 
     name: str
@@ -161,12 +213,44 @@ class RegRexDataset:
         tables_dir: Co-located ``tables/`` directory holding the parquet sidecars.
         schema_version: Store schema version (:data:`UNSPECIFIED_SCHEMA_VERSION` for legacy).
         species: Per-species discovered metadata.
+        inventory: Registered sidecar tables (empty for datasets built before the inventory).
     """
 
     store_path: str
     tables_dir: str
     schema_version: int
     species: tuple[SpeciesInfo, ...]
+    inventory: TableInventory = EMPTY_INVENTORY
+
+    @property
+    def dataset_dir(self) -> str:
+        """Directory holding the store and its co-located ``tables/``."""
+        return rparent(self.store_path)
+
+    @property
+    def is_self_contained(self) -> bool:
+        """True when every table this dataset registers lives inside its dataset directory.
+
+        False for legacy datasets with no inventory: absence of registration is unknown
+        provenance, not evidence of self-containment.
+        """
+        return self.inventory.is_self_contained
+
+    @property
+    def registered_tables(self) -> tuple[TableEntry, ...]:
+        """Sidecar tables registered by this dataset."""
+        return self.inventory.entries
+
+    def verify_tables(self) -> tuple[TableStatus, ...]:
+        """Check every registered table for presence and content drift.
+
+        Reads each registered sidecar once, so callers decide when to pay the cost
+        (dataset open, preview, or a pre-flight check) rather than paying it per sample.
+
+        Returns:
+            One :class:`~regrex.data.table_inventory.TableStatus` per registered table.
+        """
+        return tuple(check_entry(entry, self.dataset_dir) for entry in self.inventory.entries)
 
     @property
     def species_names(self) -> list[str]:
@@ -180,7 +264,14 @@ class RegRexDataset:
             f"RegRexDataset(schema_version={version})",
             f"  store:  {self.store_path}",
             f"  tables: {self.tables_dir}",
+            f"  registered tables: {len(self.inventory.entries)} "
+            f"(self_contained={'yes' if self.is_self_contained else 'no'})",
             f"  species ({len(self.species)}):",
+        ]
+        lines += [
+            f"    [{e.kind}] {e.species}  rows={e.n_rows}  sha256={e.sha256[:12]}  "
+            f"{'external' if e.external else e.path}"
+            for e in self.inventory.entries
         ]
         lines += [
             f"    {s.name}  N={s.n_samples}  bins={s.output_bins}  C={s.n_celltypes}  "
@@ -211,7 +302,8 @@ def open_dataset(path: str | Path) -> RegRexDataset:
     store_path = resolve_store_path(path)
     root = zarr.open_group(store_path, mode="r")
     schema_version = read_schema_version(root)
-    tables_dir = _default_tables_dir(store_path, None)
+    inventory = read_inventory(root)
+    tables_dir = resolve_tables_dir(store_path)
 
     species: list[SpeciesInfo] = []
     for name in sorted(root.group_keys()):
@@ -234,8 +326,8 @@ def open_dataset(path: str | Path) -> RegRexDataset:
                 output_bins=output_bins,
                 n_celltypes=n_celltypes,
                 target_arrays=target_arrays,
-                has_coords=_path_exists(rjoin(tables_dir, f"{name}_coords.parquet")),
-                has_specificity=_path_exists(rjoin(tables_dir, f"{name}_specificity.parquet")),
+                has_coords=_table_present(inventory, store_path, name, "coords"),
+                has_specificity=_table_present(inventory, store_path, name, "specificity"),
             )
         )
 
@@ -246,14 +338,16 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         raise ValueError(msg)
 
     logger.info(
-        "Opened RegRex dataset %s (schema_version=%d, species=%s)",
+        "Opened RegRex dataset %s (schema_version=%d, species=%s, registered_tables=%d)",
         store_path,
         schema_version,
         [s.name for s in species],
+        len(inventory.entries),
     )
     return RegRexDataset(
         store_path=str(store_path),
         tables_dir=str(tables_dir),
         schema_version=schema_version,
         species=tuple(species),
+        inventory=inventory,
     )

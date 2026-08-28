@@ -284,6 +284,24 @@ def _target_view_identity(dataset: object) -> dict[str, object]:
     return identity
 
 
+def _table_identity(dataset: object) -> dict[str, object]:
+    """Content identity of the registered sidecar tables the dataset actually used.
+
+    Coords determine split membership and the padding-derived masks; a specificity table,
+    when the filter is enabled, determines which rows are selected. Both therefore change
+    what a cache holds and must be part of its identity. Only registered tables contribute
+    (their digest is already known), and only content -- rows, SHA-256, kind, external flag
+    -- never filesystem paths, so a relocated dataset still hits its cache.
+
+    Datasets with no inventory contribute nothing, leaving legacy cache identities
+    byte-for-byte unchanged.
+    """
+    tables = getattr(dataset, "table_identity", None)
+    if not isinstance(tables, Mapping) or not tables:
+        return {}
+    return {"tables": _canonical_value(dict(tables))}
+
+
 def build_dataset_cache_identity(dataset: object) -> dict[str, object]:
     """Identify resolved split membership and target metadata for a dataset."""
     try:
@@ -307,6 +325,7 @@ def build_dataset_cache_identity(dataset: object) -> dict[str, object]:
                 str(species): _indices_identity(indices) for species, indices in sorted(sampling_indices.items())
             }
     identity.update(_target_view_identity(dataset))
+    identity.update(_table_identity(dataset))
     nested_datasets = getattr(dataset, "datasets", None)
     if isinstance(nested_datasets, Mapping):
         identity["datasets"] = {

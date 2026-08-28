@@ -152,6 +152,52 @@ The **schema version** on the store root lets a reader tell how a store was buil
 written before it existed report version `0` ("unspecified") and are read on a graceful
 legacy path rather than rejected.
 
+### Table inventory
+
+The store root also carries a **table inventory**: the list of sidecars the dataset owns,
+each with its dataset-relative path, row count, SHA-256 digest, kind, and the tool that
+produced it. Builders register a table only after writing it successfully, so the
+inventory never advertises a file that does not exist.
+
+At load time a registered table is verified once (presence + digest):
+
+- a **missing** registered coords table raises instead of silently falling back to
+  all-valid masks;
+- a **stale** table (content changed since registration) raises with instructions to
+  re-run the builder;
+- an **unregistered** table — any dataset built before the inventory — keeps loading on
+  the legacy path with a warning.
+
+Verification happens once per dataset construction (or explicitly via
+`RegRexDataset.verify_tables()`), never per sample. Pass `verify_tables=False` to
+`SingleSpecieDataset`/`ZarrDataModule` to skip it; the evaluation cache identity then
+digests the sidecars as they are on disk (marked `verified: false`) instead of trusting
+the registered digest, so a cache is never reused for content that changed.
+
+Without an explicit `tables_dir`/`table_path` override, a registered table is read from
+its registered location — including tables registered as external — so a stray file at
+the canonical path is never substituted for the dataset's real sidecar.
+
+Every sidecar a dataset actually reads enters its cache identity. Tables read from their
+registered location with verification enabled reuse the registered digest; overridden,
+unregistered, or unverified tables are digested from disk and marked `verified: false`.
+Legacy datasets therefore recompute evaluation caches once, after which a rewritten
+sidecar correctly invalidates them.
+
+External tables are registered by absolute path (remote URLs verbatim), so the inventory
+does not depend on the working directory the registration ran from, and `open_dataset()`
+reports `has_coords`/`has_specificity` from the registered location rather than the
+canonical one.
+
+Tables written outside the dataset directory (an explicit `tables_dir` or
+`specificity_filter.table_path`) are registered as **external**: they still work, but
+`RegRexDataset.is_self_contained` reports `False` rather than pretending otherwise. A
+legacy dataset with no inventory also reports `False`, since unregistered provenance is
+unknown, not verified.
+
+The inventory is an additive optional store attr, so schema v0/v1 datasets remain
+readable unchanged; rebuild (or re-run the builder) to gain integrity checking.
+
 !!! note "Target-processing additions (#411)"
     The in-flight target-processing work adds derived `target__<pipeline_id>` arrays inside
     each species group and a top-level `target_processing/` group describing how they were

@@ -39,6 +39,25 @@ def rparent(path: str | Path) -> str:
     return str(Path(s).parent)
 
 
+def path_exists(path: str | Path) -> bool:
+    """Existence check that works for local paths and fsspec URLs (``gs://``)."""
+    if is_remote(path):
+        import fsspec
+
+        fs, _, _ = fsspec.get_fs_token_paths(str(path))
+        return bool(fs.exists(str(path)))
+    return Path(path).exists()
+
+
+def open_binary(path: str | Path):  # noqa: ANN201 - returns a file-like object from either backend
+    """Open a path for binary reading, transparently handling fsspec URLs."""
+    if is_remote(path):
+        import fsspec
+
+        return fsspec.open(str(path), "rb").open()
+    return Path(path).open("rb")
+
+
 def rglob(pattern: str) -> list[str]:
     """Glob local or remote (fsspec) paths, returning fully-qualified paths."""
     if is_remote(pattern):
@@ -48,3 +67,37 @@ def rglob(pattern: str) -> list[str]:
         proto = str(pattern).split("://", 1)[0]
         return [f"{proto}://{p}" for p in fs.glob(pattern)]
     return glob.glob(pattern)
+
+
+def rrelative(base: str | Path, path: str | Path) -> str | None:
+    """Return ``path`` expressed relative to ``base``, or ``None`` when it is not under it.
+
+    Local paths are compared after resolution so symlinks and ``..`` segments do not
+    produce spurious "outside the tree" answers. A local/remote mix is never nested.
+
+    Args:
+        base: Directory the result is relative to.
+        path: Path or URL to express relative to ``base``.
+
+    Returns:
+        A POSIX-style relative path, or ``None`` if ``path`` lies outside ``base``.
+    """
+    if is_remote(base) != is_remote(path):
+        return None
+    if is_remote(base):
+        base_s = str(base).rstrip("/") + "/"
+        path_s = str(path)
+        return path_s[len(base_s) :] if path_s.startswith(base_s) else None
+    base_resolved = Path(base).expanduser().resolve()
+    path_resolved = Path(path).expanduser().resolve()
+    try:
+        return path_resolved.relative_to(base_resolved).as_posix()
+    except ValueError:
+        return None
+
+
+def rsame(left: str | Path, right: str | Path) -> bool:
+    """True when two paths designate the same location (local paths compared after resolution)."""
+    if is_remote(left) or is_remote(right):
+        return str(left).rstrip("/") == str(right).rstrip("/")
+    return Path(left).expanduser().resolve() == Path(right).expanduser().resolve()

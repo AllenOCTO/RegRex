@@ -34,6 +34,7 @@ import pyarrow.parquet as pq
 import zarr
 
 from regrex.utils.logger import setup_logger
+from regrex.utils.remote_paths import is_remote, path_exists
 
 logger = setup_logger(__name__)
 
@@ -241,7 +242,7 @@ def compute_specificity(
         logger.error(msg)
         raise ValueError(msg)
 
-    zarr_root = Path(zarr_root)
+    # Do not wrap in Path: it mangles fsspec URLs ("gs://b/x" -> "gs:/b/x").
     grp = cast(zarr.Group, zarr.open_group(str(zarr_root), mode="r")[species])
 
     if "target" not in grp or "id" not in grp:
@@ -307,20 +308,21 @@ def write_specificity_parquet(
     df: pd.DataFrame,
     metadata: dict,
     out_path: Path | str,
-) -> Path:
+) -> Path | str:
     """Write the specificity dataframe to parquet with metadata embedded.
 
     Args:
         df: Dataframe with columns id, specificity, method, is_specific.
         metadata: Provenance dict serialized under the ``regrex_specificity``
             parquet key.
-        out_path: Destination file path. Parent directories are created.
+        out_path: Destination file path or URL. Local parent directories are created.
 
     Returns:
-        The resolved output path.
+        The resolved output path (a ``Path`` locally, the URL string when remote).
     """
-    out_path = Path(out_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if not is_remote(out_path):
+        out_path = Path(out_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
 
     import regrex
 
@@ -332,7 +334,7 @@ def write_specificity_parquet(
     md[b"regrex_specificity"] = json.dumps(metadata_out).encode("utf-8")
 
     table = table.replace_schema_metadata(md)
-    pq.write_table(table, out_path)
+    pq.write_table(table, str(out_path))
     logger.info(f"Wrote specificity sidecar: {out_path}")
     return out_path
 
@@ -363,13 +365,13 @@ def load_specificity_mask(
         FileNotFoundError: If ``table_path`` does not exist.
         ValueError: If lengths mismatch or verified ids do not match.
     """
-    table_path = Path(table_path)
-    if not table_path.exists():
+    # Path() mangles fsspec URLs, so remote-aware existence checking is used instead.
+    if not path_exists(table_path):
         msg = f"[{species}] specificity sidecar not found: {table_path}"
         logger.error(msg)
         raise FileNotFoundError(msg)
 
-    df = pd.read_parquet(table_path, columns=["id", "is_specific"])
+    df = pd.read_parquet(str(table_path), columns=["id", "is_specific"])
 
     zarr_len = int(zarr_id_array.shape[0])
     if len(df) != zarr_len:

@@ -16,6 +16,7 @@ from zarr.codecs import Blosc
 
 from regrex.data.bigwig_signal import bigwig_bins_intervals
 from regrex.data.dataset import stamp_schema_version
+from regrex.data.table_inventory import register_table, store_path_of
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
 from regrex.utils.sequence_utils import adjust_sequence_to_length
@@ -690,6 +691,14 @@ def write_species(
     output_coords = tables_dir / f"{name}_coords.parquet"
     coords.to_parquet(output_coords, index=False)
     logger.info(f"[{name}] wrote {output_coords}")
+    # Registered only now: the inventory must describe tables that exist on disk.
+    register_table(
+        store_path=store_path_of(root),
+        species=name,
+        kind="coords",
+        table_path=output_coords,
+        produced_by="regrex.data.zarr_build.write_species",
+    )
 
     # Add ID array to zarr to match coords for data verification whenever subsetting & potentially plotting
     id_arr = g.create_array(

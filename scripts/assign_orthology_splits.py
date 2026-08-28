@@ -35,6 +35,7 @@ import pandas as pd
 import yaml
 
 from regrex.data.orthology import build_orthology_index, create_component_splits
+from regrex.data.table_inventory import refresh_registration
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__, show_stats=False, level="INFO")
@@ -122,6 +123,7 @@ def assign_splits_to_parquets(
     species_list: list[str],
     splits: dict,
     tables_dir: Path,
+    store_path: Path | str | None = None,
 ) -> dict:
     """Add 'split' column to each species' coords and save to output_dir.
 
@@ -129,6 +131,8 @@ def assign_splits_to_parquets(
         species_list: List of species names
         splits: Output from create_component_splits
         tables_dir: Directory containing original *_coords.parquet files
+        store_path: Dataset store whose table inventory should be refreshed after the
+            in-place rewrite. Datasets without a registered coords table are untouched.
 
     Returns:
         Dict with split counts per species
@@ -168,6 +172,14 @@ def assign_splits_to_parquets(
         output_path = tables_dir / f"{species}_coords.parquet"
         coords.to_parquet(coords_path, index=False)
         logger.info(f"[{species}] Updated {coords_path} with split assignments")
+        if store_path is not None:
+            refresh_registration(
+                store_path=store_path,
+                species=species,
+                kind="coords",
+                table_path=coords_path,
+                produced_by="scripts/assign_orthology_splits.py",
+            )
 
         # Log statistics
         split_counts = coords["split"].value_counts().to_dict()
@@ -265,6 +277,7 @@ def main():
         species_list=args.species,
         splits=splits,
         tables_dir=tables_dir,
+        store_path=args.zarr_root,
     )
 
     # Save metadata

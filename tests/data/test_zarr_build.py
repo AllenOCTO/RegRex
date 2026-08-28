@@ -529,6 +529,33 @@ class TestWriteSpeciesIntegration:
         np.testing.assert_array_equal(target[0, :, 0], np.ones(10, dtype=np.float32))
         np.testing.assert_array_equal(target[1, :, 0], np.full(10, 2.0, dtype=np.float32))
 
+    def test_written_coords_are_registered(self, temp_dir, test_files):
+        """The builder publishes the coords sidecar to the dataset table inventory."""
+        from regrex.data.table_inventory import read_inventory, table_digest
+
+        fasta_path, bed_path, bw_path = test_files
+        zarr_path = temp_dir / "test.zarr"
+        tables_dir = temp_dir / "tables"
+        root = zarr.open_group(str(zarr_path), mode="w")
+
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"Astrocyte": str(bw_path)},
+            L=1000,
+            bin_size=100,
+            B=2,
+            tables_dir=tables_dir,
+        )
+
+        entry = read_inventory(zarr.open_group(str(zarr_path), mode="r")).entry_for("test", "coords")
+        assert entry is not None
+        assert entry.path == "tables/test_coords.parquet"
+        assert entry.external is False
+        assert (entry.sha256, entry.n_rows) == table_digest(tables_dir / "test_coords.parquet")
+
 
 class TestBuildFromCfgChunkSize:
     """Tests for chunk_size config behavior in build_from_cfg."""
