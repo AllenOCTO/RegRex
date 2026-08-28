@@ -44,6 +44,9 @@ import copy
 import torch
 import torch.nn as nn
 
+from regrex.data.in_memory import InMemorySequenceDataModule
+from regrex.experiments.training import TrainingExperiment
+from regrex.models.base_model_finetune_module import BaseModelFinetuneModule
 from regrex.models.dilated_cnn import create_dilated_cnn
 from regrex.models.head_adapters import DilatedCNNAdapter, get_adapter_for_model
 from regrex.training.finetune_policy import FinetunePolicy
@@ -206,35 +209,71 @@ logger.info(f"Full finetune   : {full_trainable:>7,} / {full_total:,} params tra
 # %% [markdown]
 # ## 4. Train the head on the synthetic targets
 #
-# A short training loop over the head-only (frozen) adapter. No manual mode
-# management is needed: `head_only.apply_module_modes()` re-asserts the policy
-# (frozen backbone in `eval()`, trainable head in `train()`) — this is exactly what
-# the Lightning module does at every epoch boundary in `train.py`. Loss should drop
-# as the MLP head fits the teacher signal — confirming gradients flow to the new head.
+# We now hand the frozen adapter to the shared training stack instead of writing
+# a local loop. `BaseModelFinetuneModule` wraps the live `BaseModel`, and
+# `InMemorySequenceDataModule` supplies the synthetic tensors through the same
+# dictionary batch contract the rest of RegRex uses. `TrainingExperiment.finetune`
+# still owns orchestration, config composition, and the shared fine-tuning policy.
 
 # %%
-model = frozen
-head_only.apply_module_modes()
-loss_fn = nn.MSELoss()
-optimizer = torch.optim.Adam((p for p in model.parameters() if p.requires_grad), lr=1e-2)
+N_TRAIN = 192
+train_sequences = seqs[:N_TRAIN].cpu()
+train_targets = targets[:N_TRAIN].cpu()
+val_sequences = seqs[N_TRAIN:].cpu()
+val_targets = targets[N_TRAIN:].cpu()
+train_content_mask = torch.ones_like(train_sequences, dtype=torch.bool)
+val_content_mask = torch.ones_like(val_sequences, dtype=torch.bool)
 
-batch_size = 64
-n_epochs = 15
-for epoch in range(n_epochs):
-    perm = torch.randperm(N_SAMPLES, device=DEVICE)
-    epoch_loss = 0.0
-    n_batches = 0
-    for start in range(0, N_SAMPLES, batch_size):
-        idx = perm[start : start + batch_size]
-        preds = model(seqs[idx])  # (B, 1, C)
-        loss = loss_fn(preds, targets[idx])
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
-        epoch_loss += loss.item()
-        n_batches += 1
-    if epoch % 3 == 0 or epoch == n_epochs - 1:
-        logger.info(f"epoch {epoch:>2d}  mean MSE = {epoch_loss / n_batches:.4f}")
+training_backbone = copy.deepcopy(frozen).cpu()
+training_module = BaseModelFinetuneModule(
+    training_backbone,
+    loss_fn=nn.MSELoss(),
+    learning_rate=1e-2,
+    finetune_policy=FinetunePolicy(mode="head_only"),
+)
+
+datamodule = InMemorySequenceDataModule(
+    train_sequences=train_sequences,
+    train_targets=train_targets,
+    target_names=NEW_TRACKS,
+    batch_size=64,
+    val_sequences=val_sequences,
+    val_targets=val_targets,
+    train_content_mask=train_content_mask,
+    val_content_mask=val_content_mask,
+    shuffle=True,
+    drop_last=False,
+)
+
+experiment = TrainingExperiment.finetune(
+    preset="dilated_cnn",
+    data=None,
+    policy="head_only",
+    adapter={"num_tracks": len(NEW_TRACKS)},
+    name="dilated_cnn_synthetic_finetune",
+    model_object=training_module,
+    datamodule_object=datamodule,
+    overrides={
+        "trainer.max_epochs": 15,
+        "trainer.accelerator": "cpu",
+        "trainer.devices": 1,
+        "trainer.precision": "32-true",
+        "trainer.enable_progress_bar": False,
+    },
+    extra_overrides=[
+        "~logger",
+        "~callbacks@callbacks.early_stopping",
+        "~callbacks@callbacks.correlation_heatmap",
+        "~callbacks@callbacks.visualize_tracks",
+    ],
+)
+preview = experiment.preview()
+logger.info(f"Preview id: {preview.experiment_id}")
+logger.info(f"Preview choices: {preview.resolved_choices}")
+logger.info(f"Preview work estimate: {preview.estimated_work}")
+
+result = experiment.run()
+logger.info(f"Run metrics: {result.metrics}")
 
 # %% [markdown]
 # ## Summary
@@ -246,6 +285,8 @@ for epoch in range(n_epochs):
 #   config.
 # - Freezing is orthogonal: pair a frozen backbone with a linear or MLP head for a
 #   (non-)linear probe, or unfreeze it for a full finetune.
+# - A live `BaseModel` plus an in-memory datamodule can still flow through the
+#   shared `TrainingExperiment.finetune` orchestration without a tutorial-only loop.
 #
 # Next steps: point the backbone at a real checkpoint via `load_model(...)`, and
 # swap the synthetic targets for a `ZarrDataModule` / scalar dataset to run the
