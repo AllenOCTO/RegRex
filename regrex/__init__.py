@@ -13,8 +13,12 @@ __version__ = "0.4.2"  # x-release-please-version
 from . import evaluation, experiments, generating, hub, models, training, utils
 
 __all__ = [
-    "RegRexModel",
+    "BenchmarkExperiment",
+    "DataPreparationJob",
+    "GenerationExperiment",
     "InterpretationExperiment",
+    "RegRexModel",
+    "TrainingExperiment",
     "VariantEffectExperiment",
     "evaluation",
     "experiments",
@@ -27,10 +31,23 @@ __all__ = [
 ]
 
 _LAZY_ATTRS = {
-    "RegRexModel": ("regrex.model_facade", "RegRexModel"),
+    "BenchmarkExperiment": (
+        "regrex.experiments.benchmark",
+        "BenchmarkExperiment",
+    ),
+    "DataPreparationJob": ("regrex.data.preparation_job", "DataPreparationJob"),
+    "GenerationExperiment": (
+        "regrex.experiments.generation",
+        "GenerationExperiment",
+    ),
     "InterpretationExperiment": (
         "regrex.experiments.interpretation",
         "InterpretationExperiment",
+    ),
+    "RegRexModel": ("regrex.model_facade", "RegRexModel"),
+    "TrainingExperiment": (
+        "regrex.experiments.training",
+        "TrainingExperiment",
     ),
     "VariantEffectExperiment": (
         "regrex.experiments.variant_effects",
