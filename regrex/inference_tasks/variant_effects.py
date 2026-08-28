@@ -34,6 +34,17 @@ if TYPE_CHECKING:
 logger = setup_logger(__name__)
 
 
+def _empty_variant_table(variants: "VariantData", target_names: Sequence[str]) -> pd.DataFrame:
+    """Return an empty result table with the same schema as a non-empty prediction."""
+    columns = [
+        *variants.metadata_df.columns,
+        "target_idx",
+        "target_name",
+        *(f"delta_{target_name}" for target_name in target_names),
+    ]
+    return pd.DataFrame(columns=list(dict.fromkeys(columns)))
+
+
 @dataclass
 class VariantEffectResult:
     """Typed result of a variant-effect prediction pass.
@@ -119,7 +130,7 @@ def predict_variants(
 
     if len(variants) == 0:
         return VariantEffectResult(
-            table=pd.DataFrame(),
+            table=_empty_variant_table(variants, target_names),
             target_indices=resolved_target_indices,
             target_names=target_names,
             species=species,
@@ -184,7 +195,10 @@ def run_variant_effects(
     if len(variant_data) == 0:
         logger.warning("No valid variants to process")
         return VariantEffectResult(
-            table=pd.DataFrame(), target_indices=target_indices, target_names=target_names, species=species
+            table=_empty_variant_table(variant_data, target_names),
+            target_indices=target_indices,
+            target_names=target_names,
+            species=species,
         )
 
     input_length = model.input_length
