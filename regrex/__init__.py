@@ -14,6 +14,7 @@ from . import evaluation, experiments, generating, hub, models, training, utils
 
 __all__ = [
     "RegRexModel",
+    "InterpretationExperiment",
     "VariantEffectExperiment",
     "evaluation",
     "experiments",
@@ -27,6 +28,10 @@ __all__ = [
 
 _LAZY_ATTRS = {
     "RegRexModel": ("regrex.model_facade", "RegRexModel"),
+    "InterpretationExperiment": (
+        "regrex.experiments.interpretation",
+        "InterpretationExperiment",
+    ),
     "VariantEffectExperiment": (
         "regrex.experiments.variant_effects",
         "VariantEffectExperiment",

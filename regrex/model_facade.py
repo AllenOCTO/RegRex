@@ -18,6 +18,7 @@ import torch
 
 from regrex.data.base import BaseSequenceData
 from regrex.inference_tasks.variant_effects import VariantEffectResult, predict_variants
+from regrex.interpretation import contribution_scores
 from regrex.models.base import BaseModel
 from regrex.models.prediction import PredictionResult, predict_sequences
 from regrex.utils.logger import setup_logger
@@ -118,6 +119,31 @@ class RegRexModel:
             batch_size=1,
             device=device,
             species=species,
+        )
+
+    def contribution_scores(
+        self,
+        sequences: BaseSequenceData,
+        *,
+        target_idx: int | list[int] | None = None,
+        method: str = "expected_integrated_grad",
+        species: str | None = None,
+        output_dir: str | Path | None = None,
+        all_class_names: list[str] | None = None,
+        batch_size: int | None = None,
+        **kwargs: object,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Delegate contribution-score computation to the shared interpretation core."""
+        return contribution_scores(
+            self.model,
+            sequences,
+            target_idx=target_idx,
+            method=method,
+            species=species,
+            output_dir=output_dir,
+            all_class_names=all_class_names,
+            batch_size=batch_size,
+            **kwargs,
         )
 
 
