@@ -7,6 +7,8 @@ train and evaluate sequence-to-function models, interpret their predictions
 cell-type-specific enhancers, and predict the effects of non-coding variants.
 """
 
+import importlib.util
+
 __version__ = "0.4.2"  # x-release-please-version
 
 # Import main submodules to make them accessible
@@ -27,30 +29,27 @@ __all__ = [
 ]
 
 _LAZY_ATTRS = {
-    "BenchmarkExperiment": (
-        "regrex.experiments.benchmark",
-        "BenchmarkExperiment",
-    ),
-    "DataPreparationJob": ("regrex.data.preparation_job", "DataPreparationJob"),
-    "GenerationExperiment": (
-        "regrex.experiments.generation",
-        "GenerationExperiment",
-    ),
     "InterpretationExperiment": (
         "regrex.experiments.interpretation",
         "InterpretationExperiment",
     ),
     "RegRexModel": ("regrex.model_facade", "RegRexModel"),
-    "TrainingExperiment": (
-        "regrex.experiments.training",
-        "TrainingExperiment",
-    ),
     "VariantEffectExperiment": (
         "regrex.experiments.variant_effects",
         "VariantEffectExperiment",
     ),
     "load": ("regrex.model_facade", "load"),
 }
+
+_OPTIONAL_LAZY_ATTRS = {
+    "BenchmarkExperiment": ("regrex.experiments.benchmark", "BenchmarkExperiment"),
+    "DataPreparationJob": ("regrex.data.preparation_job", "DataPreparationJob"),
+    "GenerationExperiment": ("regrex.experiments.generation", "GenerationExperiment"),
+    "TrainingExperiment": ("regrex.experiments.training", "TrainingExperiment"),
+}
+_LAZY_ATTRS.update(
+    {name: target for name, target in _OPTIONAL_LAZY_ATTRS.items() if importlib.util.find_spec(target[0]) is not None}
+)
 
 
 def __getattr__(name: str) -> object:
