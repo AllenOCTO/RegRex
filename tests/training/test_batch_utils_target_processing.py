@@ -13,7 +13,7 @@ import torch
 
 from regrex.data.target_processing import TargetPipeline
 from regrex.data.target_transforms import BorzoiSquashedScale, SoftClipParams
-from regrex.training.batch_utils import process_multi_batch, process_single_batch
+from regrex.training.batch_utils import process_finetune_batch, process_multi_batch, process_single_batch
 from regrex.utils.sequence_encoding import NUM_BASES
 
 DEVICE = torch.device("cpu")
@@ -51,6 +51,23 @@ class _TinyModel(torch.nn.Module):
         if self._species is None:
             return out
         return {sp: out.clone() for sp in self._species}
+
+
+class _TinyFinetuneModel(torch.nn.Module):
+    """Minimal HeadAdapterWrapper-compatible model that records its loss target."""
+
+    def __init__(self, output_bins: int, num_tracks: int) -> None:
+        super().__init__()
+        self.output_bins = output_bins
+        self.num_tracks = num_tracks
+        self.p = torch.nn.Parameter(torch.zeros(1))
+        self.loss_target: torch.Tensor | None = None
+
+    def forward(self, seq: torch.Tensor, target: torch.Tensor | None = None) -> torch.Tensor:
+        if target is not None:
+            self.loss_target = target.detach().clone()
+            return target.mean() + self.p
+        return torch.zeros(seq.size(0), self.output_bins, self.num_tracks, device=seq.device) + self.p
 
 
 def _single_batch(bins: int, tracks: int, with_mask: bool = False) -> dict[str, torch.Tensor]:
@@ -112,6 +129,35 @@ def test_masked_bins_preserved_through_single_batch() -> None:
     clean = raw.clone()
     clean[~valid] = 0.0
     torch.testing.assert_close(target[valid], pipeline.forward(clean)[valid], rtol=0.0, atol=0.0)
+
+
+def test_pipeline_transforms_finetune_loss_and_metric_targets() -> None:
+    """The internal-loss path and returned metric target share transformed values."""
+    bins = 8
+    tracks = 3
+    model = _TinyFinetuneModel(output_bins=bins, num_tracks=tracks)
+    batch = _single_batch(bins=bins, tracks=tracks, with_mask=True)
+    batch["seq"] = torch.randint(0, NUM_BASES, (2, bins * 128))
+    batch["content_mask"] = torch.ones_like(batch["seq"], dtype=torch.bool)
+    valid = batch["target_mask"]
+    valid[0, 2] = False
+    sentinel = -99.0
+    batch["target"][~valid] = sentinel
+    raw = batch["target"].clone()
+    pipeline = _scale_pipeline([f"t{i}" for i in range(tracks)], 0.5, 1.5)
+
+    loss, _, target, _ = process_finetune_batch(
+        batch,
+        model,
+        torch.nn.PoissonNLLLoss(log_input=False),
+        DEVICE,
+        target_pipeline=pipeline,
+    )
+
+    assert model.loss_target is not None
+    torch.testing.assert_close(model.loss_target, target)
+    torch.testing.assert_close(loss, target.mean())
+    torch.testing.assert_close(target[~valid], raw[~valid], rtol=0.0, atol=0.0)
 
 
 def test_per_species_pipelines_are_applied_independently() -> None:
