@@ -76,3 +76,15 @@ class TestLoad:
                 "hf_token": None,
             },
         )
+
+
+def test_missing_lazy_workflow_behaves_like_missing_attribute(monkeypatch):
+    import regrex
+
+    monkeypatch.setitem(
+        regrex._LAZY_ATTRS,
+        "MissingWorkflow",
+        ("regrex.workflow_that_is_not_installed", "MissingWorkflow"),
+    )
+
+    assert getattr(regrex, "MissingWorkflow", None) is None

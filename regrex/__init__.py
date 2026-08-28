@@ -58,7 +58,13 @@ def __getattr__(name: str) -> object:
         import importlib
 
         module_name, attr_name = _LAZY_ATTRS[name]
-        value = getattr(importlib.import_module(module_name), attr_name)
+        try:
+            module = importlib.import_module(module_name)
+        except ModuleNotFoundError as exc:
+            if exc.name == module_name:
+                raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+            raise
+        value = getattr(module, attr_name)
         globals()[name] = value
         return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
