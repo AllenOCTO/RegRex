@@ -1,12 +1,15 @@
 """Tests for BaseLightningModule with a DilatedCNN _target_ config."""
 
 from collections.abc import Mapping
+from types import SimpleNamespace
 
 import pytest
 import torch
 from omegaconf import DictConfig, ListConfig
 from torch import Tensor
 
+from regrex.data.target_processing import TargetPipeline
+from regrex.data.target_transforms import BorzoiSquashedScale, SoftClipParams
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.utils.sequence_encoding import NUM_BASES
 
@@ -488,3 +491,67 @@ class TestSingleTrackPerTargetLogging:
         module.training_step({"human": _sp_batch(), "mouse": _sp_batch()}, 0)
         assert "train__corr__human__h0" in logged
         assert "train__corr__mouse__m0" in logged
+
+
+# ---------------------------------------------------------------------------
+# Target-pipeline binding in setup()
+# ---------------------------------------------------------------------------
+
+
+def _pipeline_for(track_names):
+    """A Borzoi squashed-scale pipeline over the given tracks."""
+    c = len(track_names)
+    params = SoftClipParams(
+        clip=torch.full((c,), 64.0, dtype=torch.float64),
+        clip_soft=torch.full((c,), 8.0, dtype=torch.float64),
+        scale=torch.ones(c, dtype=torch.float64),
+        power=torch.ones(c, dtype=torch.float64),
+        sum_stat=("mean",) * c,
+        track_names=tuple(track_names),
+    )
+    return TargetPipeline([BorzoiSquashedScale(params)])
+
+
+def test_setup_binds_datamodule_pipelines(single_species_config):
+    module = BaseLightningModule(**single_species_config)
+    pipeline = _pipeline_for(single_species_config["target_names"])
+    module._trainer = SimpleNamespace(datamodule=SimpleNamespace(target_pipelines={"human": pipeline}))
+
+    module.setup("fit")
+
+    assert module._target_pipelines == {"human": pipeline}
+
+
+def test_setup_clears_pipelines_when_reattached_to_a_plain_datamodule(single_species_config):
+    """A reused module must reflect the current datamodule, not keep the previous pipelines.
+
+    Regression: setup() returned early when the new datamodule had no pipelines, leaving
+    the module still processing targets with a pipeline that no longer applies.
+    """
+    module = BaseLightningModule(**single_species_config)
+    pipeline = _pipeline_for(single_species_config["target_names"])
+    module._trainer = SimpleNamespace(datamodule=SimpleNamespace(target_pipelines={"human": pipeline}))
+    module.setup("fit")
+    assert module._target_pipelines
+
+    # target_processing=null datamodule, then one that is not a ZarrDataModule at all.
+    module._trainer = SimpleNamespace(datamodule=SimpleNamespace(target_pipelines={}))
+    module.setup("fit")
+    assert module._target_pipelines == {}
+
+    module.setup("fit")
+    module._trainer = SimpleNamespace(datamodule=None)
+    module.setup("fit")
+    assert module._target_pipelines == {}
+
+
+def test_setup_rejects_a_pipeline_whose_tracks_mismatch_the_head(single_species_config):
+    module = BaseLightningModule(**single_species_config)
+    module._trainer = SimpleNamespace(
+        datamodule=SimpleNamespace(target_pipelines={"human": _pipeline_for(["other_0", "other_1"])})
+    )
+
+    with pytest.raises(ValueError, match="misaligned"):
+        module.setup("fit")
+    # A rejected binding must not leave a partially applied state behind.
+    assert module._target_pipelines == {}

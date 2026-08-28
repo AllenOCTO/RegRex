@@ -257,7 +257,7 @@ class BaseLightningModule(L.LightningModule):
         return cast(BaseModel, finetuning_model)
 
     def setup(self, stage: str) -> None:
-        """Bind per-species target pipelines from the datamodule (if any).
+        """Bind per-species target pipelines from the datamodule, replacing any prior ones.
 
         Lightning runs the datamodule's ``setup`` before the module's, so its built
         pipelines are available here. The pipeline's track order is checked against this
@@ -270,6 +270,10 @@ class BaseLightningModule(L.LightningModule):
         """
         datamodule = getattr(self.trainer, "datamodule", None)
         pipelines = getattr(datamodule, "target_pipelines", None)
+        # Reset first: a module reused across datamodules (or re-``setup`` after the
+        # target_processing config was cleared) must reflect the current datamodule
+        # rather than keep applying a previous one's pipelines.
+        self._target_pipelines = {}
         if not pipelines:
             return
         for sp, pipeline in pipelines.items():

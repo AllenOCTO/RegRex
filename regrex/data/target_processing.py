@@ -40,6 +40,7 @@ __all__ = [
     "TargetStageData",
     "TargetStageRecord",
     "TargetTransform",
+    "records_fingerprint",
 ]
 
 logger = setup_logger(__name__)
@@ -332,6 +333,26 @@ class TargetStageRecord:
         return record
 
 
+def records_fingerprint(records: Sequence[TargetStageRecord]) -> str:
+    """Stable SHA-256 fingerprint of an ordered stage-record sequence.
+
+    Shared by :attr:`TargetPipeline.fingerprint` and the storage layer so a fingerprint
+    read back from a store can be recomputed from its own records without rebuilding the
+    transforms, and both sides can never drift apart.
+
+    Args:
+        records: Stage records in application order.
+
+    Returns:
+        Hex SHA-256 digest of the canonical JSON of the ordered stage identities.
+    """
+    identity = {
+        "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
+        "stages": [record.identity() for record in records],
+    }
+    return hashlib.sha256(_canonical_json(identity).encode()).hexdigest()
+
+
 @dataclass(frozen=True)
 class TargetChunk:
     """Target values and optional bin-validity mask.
@@ -477,11 +498,7 @@ class TargetPipeline:
         Built from each stage's ``identity()`` (not ``to_dict()``) so provenance such as
         ``generator`` and ``regrex_version`` does not change what the pipeline is.
         """
-        identity = {
-            "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
-            "stages": [record.identity() for record in self._records],
-        }
-        return hashlib.sha256(_canonical_json(identity).encode()).hexdigest()
+        return records_fingerprint(self._records)
 
     def _validate_values(self, x: torch.Tensor) -> None:
         if x.dim() != 3:

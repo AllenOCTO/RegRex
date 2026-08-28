@@ -94,7 +94,7 @@ class SingleSpecieDataset(Dataset):
     ):
         """
         Args:
-            zarr_root: Path to zarr root
+            zarr_root: Path to the Zarr store, or to a dataset directory containing one.
             split: 'train', 'val', or 'test'
             species: Species name
             split_config: Split configuration (see _compute_split_indices)
@@ -109,7 +109,11 @@ class SingleSpecieDataset(Dataset):
                 such as `ReverseComplement` operate on.
             verify_on_init: If True and split_config method is 'orthology', verify index correspondence on init
         """
-        self.zarr_root = zarr_root if is_remote(zarr_root) else Path(zarr_root)
+        # Accept either a ``*.zarr`` store or the canonical dataset directory containing
+        # one, so callers holding a dataset path (e.g. the datamodule's ``zarr_root``)
+        # do not have to resolve it themselves.
+        resolved_root = resolve_store_path(zarr_root)
+        self.zarr_root = resolved_root if is_remote(resolved_root) else Path(resolved_root)
         self.split = split
         self.species = species
         self.target_array = target_array
@@ -731,7 +735,7 @@ class MultiSpecieRandomDataset(Dataset):
     ):
         """
         Args:
-            zarr_root: Path to zarr root
+            zarr_root: Path to the Zarr store, or to a dataset directory containing one.
             split: 'train', 'val', or 'test'
             species_list: List of species to include
             split_config: Split configuration (passed to SingleSpecieDataset)
@@ -745,7 +749,8 @@ class MultiSpecieRandomDataset(Dataset):
                 instances so per-species state (e.g. `StochasticShift`'s effective
                 `max_shift` after `validate`) can't leak across species.
         """
-        self.zarr_root = zarr_root if is_remote(zarr_root) else Path(zarr_root)
+        resolved_root = resolve_store_path(zarr_root)
+        self.zarr_root = resolved_root if is_remote(resolved_root) else Path(resolved_root)
         self.split = split
         self.species_list = species_list
         self.seed = seed
@@ -758,7 +763,7 @@ class MultiSpecieRandomDataset(Dataset):
 
         for species in species_list:
             dataset = SingleSpecieDataset(
-                zarr_root=zarr_root,
+                zarr_root=self.zarr_root,
                 split=split,
                 species=species,
                 split_config=split_config,

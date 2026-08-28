@@ -154,9 +154,10 @@ legacy path rather than rejected.
 
 !!! note "Target-processing additions (#411)"
     The in-flight target-processing work adds derived `target__<pipeline_id>` arrays inside
-    each species group and a top-level `target_processing/` group describing how they were
-    produced. These are **not** present on `dev`; `open_dataset` lists any `target__*`
-    arrays it finds and ignores non-species groups.
+    each species group and a top-level `target_processing/<species>/` group describing how
+    they were produced (runtime pipelines are resolved per species, so their persisted
+    provenance is namespaced by species). These are **not** present on `dev`; `open_dataset`
+    lists any `target__*` arrays it finds and ignores non-species groups.
 
 ## Quick Comparison
 

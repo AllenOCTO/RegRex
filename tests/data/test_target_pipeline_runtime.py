@@ -23,9 +23,12 @@ from regrex.data.target_processing import (
     TargetTransform,
 )
 from regrex.data.target_storage import (
+    TARGET_PIPELINE_FINGERPRINT_ATTR,
     TARGET_PROCESSING_GROUP,
+    TARGET_PROCESSING_STAGES_ATTR,
     load_fitted_pipeline_records,
     persist_fitted_pipeline,
+    persisted_pipeline_species,
 )
 from regrex.data.target_transforms import (
     BorzoiSquashedScale,
@@ -232,9 +235,9 @@ def test_persist_and_reconstruct_fitted_pipeline_round_trips() -> None:
     pipeline = TargetPipeline([_fit_per_track_scale(values, track_names, seed=11)])
 
     root = zarr.group(store=MemoryStore())
-    assert persist_fitted_pipeline(root, pipeline) is True
+    assert persist_fitted_pipeline(root, pipeline, "human") is True
 
-    loaded = load_fitted_pipeline_records(root)
+    loaded = load_fitted_pipeline_records(root, "human")
     assert loaded is not None
     records, fingerprint = loaded
     assert fingerprint == pipeline.fingerprint
@@ -259,9 +262,9 @@ def test_persist_skips_fully_external_pipeline() -> None:
     pipeline = _borzoi_pipeline(["a", "b"])
     root = zarr.group(store=MemoryStore())
 
-    assert persist_fitted_pipeline(root, pipeline) is False
+    assert persist_fitted_pipeline(root, pipeline, "human") is False
     assert TARGET_PROCESSING_GROUP not in root
-    assert load_fitted_pipeline_records(root) is None
+    assert load_fitted_pipeline_records(root, "human") is None
 
 
 # --------------------------------------------------------------------------------------
@@ -281,9 +284,9 @@ def test_persist_writes_every_stage_of_a_mixed_pipeline() -> None:
     pipeline = _mixed_pipeline(["a", "b", "c"])
     root = zarr.group(store=MemoryStore())
 
-    assert persist_fitted_pipeline(root, pipeline) is True
+    assert persist_fitted_pipeline(root, pipeline, "human") is True
 
-    loaded = load_fitted_pipeline_records(root)
+    loaded = load_fitted_pipeline_records(root, "human")
     assert loaded is not None
     records, _ = loaded
     assert [record.name for record in records] == ["borzoi_squashed_scale", _PerTrackScale.NAME]
@@ -297,8 +300,8 @@ def test_custom_registry_merges_over_the_shipped_reconstructors() -> None:
     """
     pipeline = _mixed_pipeline(["a", "b", "c"])
     root = zarr.group(store=MemoryStore())
-    persist_fitted_pipeline(root, pipeline)
-    loaded = load_fitted_pipeline_records(root)
+    persist_fitted_pipeline(root, pipeline, "human")
+    loaded = load_fitted_pipeline_records(root, "human")
     assert loaded is not None
     records, fingerprint = loaded
 
@@ -342,3 +345,154 @@ def test_unknown_stage_still_raises_with_a_custom_registry() -> None:
 
     with pytest.raises(KeyError, match="no reconstructor registered"):
         reconstruct_transform(unknown, registry=empty)
+
+
+# --------------------------------------------------------------------------------------
+# Per-species namespacing and fingerprint verification of persisted pipelines
+# --------------------------------------------------------------------------------------
+
+
+def _fitted_pipeline(track_names: Sequence[str], seed: int) -> TargetPipeline:
+    """A single-stage data-fitted pipeline, seeded so distinct seeds differ in identity."""
+    values = torch.rand(20, 4, len(track_names), dtype=torch.float64) * 10.0
+    return TargetPipeline([_fit_per_track_scale(values, track_names, seed)])
+
+
+def test_persisted_pipelines_are_namespaced_per_species() -> None:
+    """Persisting a second species must not overwrite the first: pipelines are per species."""
+    human = _fitted_pipeline(["h1", "h2"], seed=1)
+    mouse = _fitted_pipeline(["m1", "m2", "m3"], seed=2)
+    root = zarr.group(store=MemoryStore())
+
+    assert persist_fitted_pipeline(root, human, "human") is True
+    assert persist_fitted_pipeline(root, mouse, "mouse") is True
+
+    assert persisted_pipeline_species(root) == ["human", "mouse"]
+    loaded_human = load_fitted_pipeline_records(root, "human")
+    loaded_mouse = load_fitted_pipeline_records(root, "mouse")
+    assert loaded_human is not None
+    assert loaded_mouse is not None
+    assert loaded_human[1] == human.fingerprint
+    assert loaded_mouse[1] == mouse.fingerprint
+    assert [record.track_names for record in loaded_human[0]] == [("h1", "h2")]
+    assert [record.track_names for record in loaded_mouse[0]] == [("m1", "m2", "m3")]
+
+
+def test_load_returns_none_for_a_species_without_persisted_records() -> None:
+    """A store holding one species' records says nothing about another species."""
+    root = zarr.group(store=MemoryStore())
+    persist_fitted_pipeline(root, _fitted_pipeline(["h1", "h2"], seed=1), "human")
+
+    assert load_fitted_pipeline_records(root, "mouse") is None
+
+
+def test_persist_rejects_an_empty_species_name() -> None:
+    """An unnamed species would silently share one slot again."""
+    root = zarr.group(store=MemoryStore())
+
+    with pytest.raises(ValueError, match="species must be a non-empty name"):
+        persist_fitted_pipeline(root, _fitted_pipeline(["a", "b"], seed=1), "")
+
+
+def test_load_rejects_a_fingerprint_that_disagrees_with_its_records() -> None:
+    """A stale fingerprint paired with stages (a torn write) must not be trusted."""
+    pipeline = _fitted_pipeline(["a", "b"], seed=1)
+    root = zarr.group(store=MemoryStore())
+    persist_fitted_pipeline(root, pipeline, "human")
+
+    group = root[f"{TARGET_PROCESSING_GROUP}/human"]
+    assert isinstance(group, zarr.Group)
+    group.attrs[TARGET_PIPELINE_FINGERPRINT_ATTR] = _fitted_pipeline(["a", "b"], seed=99).fingerprint
+
+    with pytest.raises(ValueError, match="does not match"):
+        load_fitted_pipeline_records(root, "human")
+
+
+def test_load_rejects_stages_written_without_a_fingerprint() -> None:
+    """The fingerprint is written last, so stages without one mean an interrupted write."""
+    pipeline = _fitted_pipeline(["a", "b"], seed=1)
+    root = zarr.group(store=MemoryStore())
+    persist_fitted_pipeline(root, pipeline, "human")
+
+    group = root[f"{TARGET_PROCESSING_GROUP}/human"]
+    assert isinstance(group, zarr.Group)
+    group.attrs.put({TARGET_PROCESSING_STAGES_ATTR: group.attrs[TARGET_PROCESSING_STAGES_ATTR]})
+
+    with pytest.raises(ValueError, match="interrupted write"):
+        load_fitted_pipeline_records(root, "human")
+
+
+def _species_group(root: zarr.Group, name: str) -> None:
+    """Create a minimal group the loader recognizes as a species group (``seq`` + ``target``)."""
+    group = root.require_group(name)
+    group.create_array("seq", shape=(1, 4), dtype="uint8")
+    group.create_array("target", shape=(1, 2, 2), dtype="float32")
+
+
+def _write_legacy_records(root: zarr.Group, pipeline: TargetPipeline) -> None:
+    """Write the pre-namespacing layout: records directly on ``target_processing/``."""
+    legacy = root.require_group(TARGET_PROCESSING_GROUP)
+    legacy.attrs[TARGET_PROCESSING_STAGES_ATTR] = [record.to_dict() for record in pipeline.records]
+    legacy.attrs[TARGET_PIPELINE_FINGERPRINT_ATTR] = pipeline.fingerprint
+
+
+def test_legacy_unnamespaced_records_read_for_the_only_species() -> None:
+    """A single-species store attributes its unnamespaced records unambiguously."""
+    pipeline = _fitted_pipeline(["a", "b"], seed=1)
+    root = zarr.group(store=MemoryStore())
+    _species_group(root, "human")
+    _write_legacy_records(root, pipeline)
+
+    loaded = load_fitted_pipeline_records(root, "human")
+
+    assert loaded is not None
+    assert loaded[1] == pipeline.fingerprint
+    # Unnamespaced records name no species, so nothing is reported as per-species.
+    assert persisted_pipeline_species(root) == []
+
+
+def test_legacy_unnamespaced_records_rejected_in_a_multi_species_store() -> None:
+    """One species' fitted parameters must never be silently applied to another.
+
+    Regression: the legacy slot names no species, so it was returned for any requested one.
+    """
+    root = zarr.group(store=MemoryStore())
+    _species_group(root, "human")
+    _species_group(root, "mouse")
+    _write_legacy_records(root, _fitted_pipeline(["a", "b"], seed=1))
+
+    with pytest.raises(ValueError, match=r"cannot be attributed to species 'mouse'"):
+        load_fitted_pipeline_records(root, "mouse")
+    with pytest.raises(ValueError, match=r"species groups \['human', 'mouse'\]"):
+        load_fitted_pipeline_records(root, "human")
+
+
+def test_legacy_unnamespaced_records_rejected_for_a_different_species() -> None:
+    """A single-species store still refuses to hand its records to another species."""
+    root = zarr.group(store=MemoryStore())
+    _species_group(root, "human")
+    _write_legacy_records(root, _fitted_pipeline(["a", "b"], seed=1))
+
+    with pytest.raises(ValueError, match="cannot be attributed to species 'mouse'"):
+        load_fitted_pipeline_records(root, "mouse")
+
+
+def test_legacy_unnamespaced_records_rejected_without_an_identifiable_species() -> None:
+    """No species group means no evidence of ownership, so the records are not guessed."""
+    root = zarr.group(store=MemoryStore())
+    _write_legacy_records(root, _fitted_pipeline(["a", "b"], seed=1))
+
+    with pytest.raises(ValueError, match="no identifiable species group"):
+        load_fitted_pipeline_records(root, "human")
+
+
+def test_namespaced_records_are_read_without_species_group_evidence() -> None:
+    """The ambiguity check is legacy-only: namespaced records already name their species."""
+    pipeline = _fitted_pipeline(["a", "b"], seed=1)
+    root = zarr.group(store=MemoryStore())
+    persist_fitted_pipeline(root, pipeline, "human")
+
+    loaded = load_fitted_pipeline_records(root, "human")
+
+    assert loaded is not None
+    assert loaded[1] == pipeline.fingerprint

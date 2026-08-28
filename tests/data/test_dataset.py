@@ -163,3 +163,21 @@ def test_from_dataset_dir_matches_direct(tiny_dataset):
     torch.testing.assert_close(a["seq"], b["seq"])
     torch.testing.assert_close(a["target"], b["target"])
     torch.testing.assert_close(a["content_mask"], b["content_mask"])
+
+
+def test_single_specie_dataset_accepts_a_dataset_directory(tiny_dataset):
+    """The constructor itself resolves a dataset directory, not only ``from_dataset_dir``.
+
+    Regression: callers holding a dataset path (e.g. the datamodule's ``zarr_root``) passed
+    it straight to the constructor, which opened it as a store and failed.
+    """
+    via_dir = SingleSpecieDataset(
+        zarr_root=tiny_dataset["dataset_dir"], split="train", species="human", split_config=SPLIT_CONFIG
+    )
+    direct = SingleSpecieDataset(
+        zarr_root=tiny_dataset["store"], split="train", species="human", split_config=SPLIT_CONFIG
+    )
+
+    assert str(via_dir.zarr_root) == str(direct.zarr_root)
+    assert len(via_dir) == len(direct)
+    torch.testing.assert_close(via_dir[0]["target"], direct[0]["target"])

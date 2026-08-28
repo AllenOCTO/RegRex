@@ -234,3 +234,15 @@ def test_unknown_legacy_stored_space_warns_and_proceeds(tmp_path: Path, caplog) 
 
     assert "records no target output space" in caplog.text
     assert dm.target_pipelines["human"].output_space == "squashed"
+
+
+def test_setup_accepts_a_dataset_directory_root(tmp_path: Path) -> None:
+    """A dataset-directory ``zarr_root`` resolves to its store, so pipelines still build."""
+    store = _write_store(tmp_path, {"human": ["h0", "h1"]})
+    dm = _datamodule(tmp_path, "human", {"human": _borzoi_spec()})
+
+    dm.setup(stage=None)
+
+    assert set(dm.target_pipelines) == {"human"}
+    assert dm.train_dataset is not None
+    assert str(dm.train_dataset.zarr_root) == str(store)

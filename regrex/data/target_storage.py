@@ -18,6 +18,7 @@ from regrex.data.target_processing import (
     TARGET_PROCESSING_SCHEMA_VERSION,
     TargetPipeline,
     TargetStageRecord,
+    records_fingerprint,
 )
 from regrex.data.target_transforms import SQUASHED_SCALE_ZARR_ATTRS, SQUASHED_SPACE
 from regrex.utils.logger import setup_logger
@@ -32,6 +33,7 @@ __all__ = [
     "get_materialization_registry",
     "load_fitted_pipeline_records",
     "persist_fitted_pipeline",
+    "persisted_pipeline_species",
     "resolve_target_array",
     "stored_target_output_space",
     "validate_runtime_pipeline_space",
@@ -500,23 +502,37 @@ def validate_runtime_pipeline_space(
     raise ValueError(msg)
 
 
-def persist_fitted_pipeline(root: zarr.Group, pipeline: TargetPipeline) -> bool:
-    """Persist a pipeline's stage records and fingerprint when it is data-fitted.
+def persist_fitted_pipeline(root: zarr.Group, pipeline: TargetPipeline, species: str) -> bool:
+    """Persist one species' pipeline stage records and fingerprint when it is data-fitted.
 
     Externally parameterized pipelines (every stage ``fit_scope == "external"``, e.g.
     Borzoi's soft-clip) are reconstructed from config, so persisting them would store
     state that adds no identity the config lacks. Such pipelines are skipped.
 
+    Runtime pipelines are resolved per species, so records are namespaced under
+    ``target_processing/<species>/``; persisting a second species no longer overwrites
+    the first. The fingerprint is written *after* the stages and acts as the publish
+    marker: an interrupted write leaves stages without a fingerprint, which
+    :func:`load_fitted_pipeline_records` rejects rather than reading as complete.
+
     Args:
         root: Zarr group the ``target_processing/`` subgroup is written under.
         pipeline: Pipeline whose ordered records are persisted.
+        species: Species the pipeline applies to; namespaces the persisted records.
 
     Returns:
         ``True`` if records were written; ``False`` if the pipeline is fully external.
+
+    Raises:
+        ValueError: If ``species`` is empty.
     """
+    if not species:
+        msg = "species must be a non-empty name to persist a fitted target pipeline"
+        logger.error(msg)
+        raise ValueError(msg)
     if all(record.fit_scope == "external" for record in pipeline.records):
         return False
-    group = root.require_group(TARGET_PROCESSING_GROUP)
+    group = root.require_group(TARGET_PROCESSING_GROUP).require_group(species)
     # record.to_dict() is validated JSON, but its dict[str, object] type is opaque to the
     # zarr attrs setter's JSON annotation; the cast asserts what __post_init__ guarantees.
     group.attrs[TARGET_PROCESSING_STAGES_ATTR] = cast("list[JSON]", [record.to_dict() for record in pipeline.records])
@@ -524,35 +540,120 @@ def persist_fitted_pipeline(root: zarr.Group, pipeline: TargetPipeline) -> bool:
     return True
 
 
-def load_fitted_pipeline_records(root: zarr.Group) -> tuple[list[TargetStageRecord], str] | None:
-    """Load persisted data-fitted stage records and their pipeline fingerprint.
+def persisted_pipeline_species(root: zarr.Group) -> list[str]:
+    """Species names that carry persisted fitted-pipeline records, in sorted order.
 
-    Args:
-        root: Zarr group holding the ``target_processing/`` subgroup.
-
-    Returns:
-        ``(records, fingerprint)`` in application order, or ``None`` if no fitted
-        pipeline was persisted (the fully external / no-op case).
-
-    Raises:
-        ValueError: If the subgroup is present but its stored provenance is malformed.
+    Legacy stores written before per-species namespacing hold their records directly on
+    the ``target_processing/`` group and name no species, so they yield an empty list.
     """
     if TARGET_PROCESSING_GROUP not in root:
-        return None
+        return []
+    group = _target_processing_group(root)
+    return sorted(str(name) for name, _ in group.groups())
+
+
+def _target_processing_group(root: zarr.Group) -> zarr.Group:
+    """Return the ``target_processing/`` subgroup, rejecting a non-group at that path."""
     group = root[TARGET_PROCESSING_GROUP]
     if not isinstance(group, zarr.Group):
         msg = f"{TARGET_PROCESSING_GROUP!r} is not a Zarr group"
         logger.error(msg)
         raise ValueError(msg)
+    return group
 
-    stages = group.attrs.get(TARGET_PROCESSING_STAGES_ATTR)
-    fingerprint = group.attrs.get(TARGET_PIPELINE_FINGERPRINT_ATTR)
+
+def _species_group_names(root: zarr.Group) -> list[str]:
+    """Top-level groups that look like species groups, in sorted order.
+
+    Mirrors the dataset loader's criterion (a species group holds both ``seq`` and
+    ``target``), so provenance groups such as ``target_processing/`` are not counted.
+    """
+    return sorted(str(name) for name, group in root.groups() if "seq" in group and "target" in group)
+
+
+def _check_legacy_records_belong_to(root: zarr.Group, species: str) -> None:
+    """Reject unnamespaced legacy records the store cannot unambiguously attribute.
+
+    Fitted parameters are per species, so reading one species' records as another's would
+    silently transform targets with the wrong state. The legacy layout names no species,
+    so it is only trusted when the store holds exactly one species group and it is the
+    requested one.
+
+    Raises:
+        ValueError: The store has no identifiable species group, more than one, or one
+            that is not ``species``.
+    """
+    names = _species_group_names(root)
+    if names == [species]:
+        return
+    found = f"species groups {names}" if names else "no identifiable species group"
+    msg = (
+        f"Store holds unnamespaced target-processing records but {found}, so they cannot be "
+        f"attributed to species {species!r}; applying another species' fitted parameters would "
+        f"silently transform targets with the wrong state. Re-persist the pipeline per species "
+        f"under {TARGET_PROCESSING_GROUP}/<species>/."
+    )
+    logger.error(msg)
+    raise ValueError(msg)
+
+
+def load_fitted_pipeline_records(root: zarr.Group, species: str) -> tuple[list[TargetStageRecord], str] | None:
+    """Load one species' persisted data-fitted stage records and pipeline fingerprint.
+
+    The returned fingerprint is recomputed from the loaded records and checked against
+    the separately stored one, so a torn or interrupted write that pairs stages with a
+    stale fingerprint is rejected instead of being trusted.
+
+    Args:
+        root: Zarr group holding the ``target_processing/`` subgroup.
+        species: Species whose records to read.
+
+    Returns:
+        ``(records, fingerprint)`` in application order, or ``None`` if no fitted
+        pipeline was persisted for this species (the fully external / no-op case).
+
+    Raises:
+        ValueError: If the subgroup is present but its stored provenance is malformed,
+            incompletely written, disagrees with the fingerprint of its own records, or is
+            an unnamespaced legacy slot the store cannot attribute to ``species``.
+    """
+    if TARGET_PROCESSING_GROUP not in root:
+        return None
+    group = _target_processing_group(root)
+
+    if species in group:
+        source = group[species]
+        if not isinstance(source, zarr.Group):
+            msg = f"{TARGET_PROCESSING_GROUP}/{species!r} is not a Zarr group"
+            logger.error(msg)
+            raise ValueError(msg)
+        context = f"{TARGET_PROCESSING_GROUP}/{species}"
+    elif TARGET_PROCESSING_STAGES_ATTR in group.attrs:
+        # Legacy layout: a single unnamespaced slot written before pipelines were resolved
+        # per species. It names no species, so it may only be read when the store leaves no
+        # doubt about whose fitted parameters those are.
+        _check_legacy_records_belong_to(root, species)
+        logger.warning(
+            "Store holds unnamespaced target-processing records; reading them as species %r, "
+            "the store's only species. Re-persist to namespace them per species.",
+            species,
+        )
+        source = group
+        context = TARGET_PROCESSING_GROUP
+    else:
+        return None
+
+    stages = source.attrs.get(TARGET_PROCESSING_STAGES_ATTR)
+    fingerprint = source.attrs.get(TARGET_PIPELINE_FINGERPRINT_ATTR)
     if not isinstance(stages, Sequence) or isinstance(stages, str | bytes):
-        msg = f"{TARGET_PROCESSING_STAGES_ATTR} must be a sequence of stage records"
+        msg = f"{context}: {TARGET_PROCESSING_STAGES_ATTR} must be a sequence of stage records"
         logger.error(msg)
         raise ValueError(msg)
     if not isinstance(fingerprint, str) or not fingerprint:
-        msg = f"{TARGET_PIPELINE_FINGERPRINT_ATTR} must be a non-empty string"
+        msg = (
+            f"{context}: {TARGET_PIPELINE_FINGERPRINT_ATTR} must be a non-empty string; "
+            "the fingerprint is written last, so this looks like an interrupted write"
+        )
         logger.error(msg)
         raise ValueError(msg)
 
@@ -563,4 +664,14 @@ def load_fitted_pipeline_records(root: zarr.Group) -> tuple[list[TargetStageReco
             logger.error(msg)
             raise ValueError(msg)
         records.append(TargetStageRecord.from_dict(cast("Mapping[str, object]", stage)))
+
+    recomputed = records_fingerprint(records)
+    if recomputed != fingerprint:
+        msg = (
+            f"{context}: stored target pipeline fingerprint {fingerprint} does not match "
+            f"{recomputed} recomputed from its own stage records; the persisted provenance is "
+            "inconsistent (a torn or partially updated write)"
+        )
+        logger.error(msg)
+        raise ValueError(msg)
     return records, fingerprint
