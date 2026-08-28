@@ -29,6 +29,22 @@ class TestBuildProvenance:
         assert provenance.seed == 7
         assert provenance.completed_at is None
 
+    def test_serializes_single_and_grouped_artifact_paths(self):
+        provenance = build_provenance(
+            {"a": 1},
+            "abc123",
+            started_at=datetime(2024, 1, 1, tzinfo=UTC),
+            artifacts={
+                "summary": Path("summary.tsv"),
+                "designed": [Path("first.fa"), Path("second.fa")],
+            },
+        )
+
+        assert provenance.artifacts == {
+            "summary": "summary.tsv",
+            "designed": ["first.fa", "second.fa"],
+        }
+
 
 class TestWriteProvenance:
     def test_writes_json_file(self, tmp_path: Path):
