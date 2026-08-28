@@ -13,6 +13,7 @@ from regrex.experiments.identity import (
     canonical_json,
     canonical_value,
     compute_experiment_id,
+    resolve_config_for_identity,
     scientific_config_view,
 )
 from regrex.experiments.paths import resolve_output_dir
@@ -41,6 +42,7 @@ __all__ = [
     "compute_experiment_id",
     "describe_serializability",
     "is_json_safe",
+    "resolve_config_for_identity",
     "resolve_output_dir",
     "scientific_config_view",
     "write_provenance",

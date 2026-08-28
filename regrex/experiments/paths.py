@@ -35,6 +35,18 @@ def _hydra_runtime_output_dir() -> Path | None:
     return Path(HydraConfig.get().runtime.output_dir)
 
 
+def _config_runtime_output_dir(config: Mapping[str, object]) -> Path | None:
+    """Return the runtime directory stored on this composed config, if present."""
+    hydra_node = config.get("hydra")
+    if not isinstance(hydra_node, Mapping):
+        return None
+    runtime_node = hydra_node.get("runtime")
+    if not isinstance(runtime_node, Mapping):
+        return None
+    output_dir = runtime_node.get("output_dir")
+    return Path(str(output_dir)) if output_dir else None
+
+
 def resolve_output_dir(config: Mapping[str, object], *, now: datetime | None = None) -> Path:
     """Resolve the run's output directory, with or without an active Hydra runtime.
 
@@ -56,6 +68,15 @@ def resolve_output_dir(config: Mapping[str, object], *, now: datetime | None = N
     Raises:
         KeyError: If the output directory requires a name that is absent or mandatory-missing.
     """
+    if "hydra" in config:
+        config_output_dir = _config_runtime_output_dir(config)
+        if config_output_dir is not None:
+            return config_output_dir
+    else:
+        hydra_output_dir = _hydra_runtime_output_dir()
+        if hydra_output_dir is not None:
+            return hydra_output_dir
+
     timestamp = now or datetime.now()
     configured_run_dir = _configured_run_dir(config, timestamp)
     if configured_run_dir is not None:

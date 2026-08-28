@@ -49,6 +49,7 @@ def compose_experiment_config(
     *,
     config_dir: str | Path | None = None,
     extra_overrides: Sequence[str] = (),
+    return_hydra_config: bool = False,
 ) -> DictConfig:
     """Compose a bundled or user-owned config via the Hydra Compose API.
 
@@ -63,6 +64,12 @@ def compose_experiment_config(
         extra_overrides: Raw Hydra override strings applied after ``overrides``, so they
             always take precedence over the translated keyword overrides -- advanced,
             explicit overrides win.
+        return_hydra_config: When ``True``, the returned config carries a ``hydra`` node
+            (Hydra's own defaults-group choices, job/runtime metadata) alongside the
+            resolved config, matching ``hydra.compose(..., return_hydra_config=True)``.
+            Needed by callers (e.g. ``TrainingExperiment``) whose composed config contains
+            ``${hydra:...}`` interpolations that must resolve outside an active
+            ``@hydra.main`` run.
 
     Returns:
         A lazily resolved ``DictConfig`` including Hydra metadata so ``hydra.run.dir``

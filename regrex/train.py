@@ -22,21 +22,51 @@ To finetune a pretrained model::
     uv run python regrex/train.py --config-name config_finetune
     uv run python regrex/train.py --config-name config_finetune_borzoi
 
+<<<<<<< HEAD
 Choose one fine-tuning policy per run: ``head_only``, ``full``, or ``custom``.
+=======
+**Two-stage finetuning** (optional): add a ``two_stage`` block to a finetuning config to
+run a frozen-backbone head probe (Stage 1) followed by a reload-best + unfreeze + continue
+pass (Stage 2), matching the lentiMPRA reference recipe. Stage 1 uses the normal
+``finetuning.policy`` (e.g. ``head_only``) and ``trainer.max_epochs``; then
+the best Stage-1 checkpoint is reloaded, ``unfreeze_groups`` are unfrozen, and the whole
+model is trained for ``second_stage_epochs`` at ``second_stage_lr`` (see
+:func:`regrex.training.two_stage.run_second_stage`)::
+
+    two_stage:
+      enabled: true
+      second_stage_lr: 1e-5
+      second_stage_epochs: 50
+      unfreeze_groups: [encoder]
+
+This module is a thin ``@hydra.main`` adapter: the full implementation lives in
+:func:`regrex.training.runner.run_training`, shared with
+:class:`regrex.experiments.training.TrainingExperiment` (``TrainingExperiment.train(...)`` /
+``.finetune(...)``) so notebooks and the CLI run the exact same training loop.
+>>>>>>> cb176b9 (feat: add training experiment facade)
 """
 
 import hydra
-import lightning as L
 from dotenv import load_dotenv
-from hydra.core.hydra_config import HydraConfig
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 
+<<<<<<< HEAD
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
+=======
+from regrex.training.runner import (
+    TrainingResult,
+    _instantiate_callbacks,
+    _run_inloop_test,
+    _validate_two_stage_config,
+    run_training,
+)
+>>>>>>> cb176b9 (feat: add training experiment facade)
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
+<<<<<<< HEAD
 
 def _instantiate_callbacks(cfg: DictConfig) -> list:
     """Instantiate callbacks from ``cfg.callbacks``."""
@@ -220,6 +250,26 @@ def main(cfg: DictConfig):
     if trainer.checkpoint_callback:
         logger.info(f"Best model checkpoint: {trainer.checkpoint_callback.best_model_path}")
         logger.info(f"Last checkpoint: {trainer.checkpoint_callback.last_model_path}")
+=======
+# Backwards-compatible re-exports: these helpers now live in ``regrex.training.runner``
+# (shared with ``TrainingExperiment``), but existing tests and call sites import them from
+# this module.
+__all__ = [
+    "TrainingResult",
+    "_instantiate_callbacks",
+    "_run_inloop_test",
+    "_validate_two_stage_config",
+    "main",
+    "run_training",
+]
+
+
+@hydra.main(version_base=None, config_path="../conf", config_name="config_train")
+def main(cfg: DictConfig) -> TrainingResult:
+    """Main entry point for training and finetuning: a thin adapter over ``run_training``."""
+    load_dotenv()
+    return run_training(cfg)
+>>>>>>> cb176b9 (feat: add training experiment facade)
 
 
 if __name__ == "__main__":
