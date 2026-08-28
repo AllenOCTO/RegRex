@@ -42,6 +42,7 @@ from tqdm import tqdm
 
 from regrex.data.sequence_data import SequenceData
 from regrex.inference_tasks import run_embeddings
+from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
 matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
@@ -129,11 +130,46 @@ def load_sequences_from_fasta(cfg_data: DictConfig) -> tuple[list[str], pd.DataF
     return sequences, meta
 
 
-def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.DataFrame]:
+def _preflight_inference_targets(model: BaseModel, dataset) -> None:
+    """Check a model against the targets of the store inference reads from.
+
+    Inference does not consume targets, so this never blocks on labelling alone: the
+    :class:`~regrex.data.compatibility.Operation.INFER` policy treats track identity as
+    informational and only rejects what the model genuinely cannot consume, e.g. a window
+    or binning it was not built for. Legacy stores and checkpoints without recorded views
+    warn rather than fail.
+
+    Args:
+        model: Model about to run inference.
+        dataset: Per-species dataset the sequences come from.
+    """
+    from regrex.data.compatibility import Operation, check_compatibility, raise_for_issues, render_issues
+    from regrex.data.target_view import resolve_target_view
+
+    view = resolve_target_view(dataset)
+    issues = check_compatibility(
+        model=model,
+        views={view.species: view},
+        operation=Operation.INFER,
+        species=[view.species],
+        trained_views=model.trained_target_views,
+    )
+    logger.info("Model/data preflight (infer):\n%s", render_issues(issues))
+    raise_for_issues(issues, context="the inference run")
+
+
+def load_sequences_from_zarr(
+    cfg_data: DictConfig,
+    model: BaseModel | None = None,
+) -> tuple[torch.Tensor, pd.DataFrame]:
     """Load pre-built full-length genome windows from a zarr dataset.
 
     Args:
         cfg_data: The ``data`` sub-config (``conf/data/inference/zarr.yaml``).
+        model: Model the sequences will be fed to. When given, the dataset's resolved
+            target view is checked against the model (and against the views its checkpoint
+            was trained on) before any sequence is read. Optional so callers that only
+            want sequences keep working.
 
     Returns:
         Tuple of integer-encoded sequences (N, L) and metadata DataFrame.
@@ -163,6 +199,9 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
         split_config=split_config,
         verify_on_init=False,
     )
+
+    if model is not None:
+        _preflight_inference_targets(model, dataset)
 
     rng = np.random.default_rng(cfg_data.get("seed", 42))
     rng.shuffle(dataset.indices)
@@ -317,7 +356,7 @@ def _load_seq_data(cfg: DictConfig, model) -> SequenceData:
         return seq_data
 
     if cfg.data.get("zarr_root") is not None:
-        sequences, meta = load_sequences_from_zarr(cfg.data)
+        sequences, meta = load_sequences_from_zarr(cfg.data, model)
         seq_data = SequenceData.from_integer_encoded_with_model(sequences, model=model, metadata_df=meta)
         logger.info(f"Loaded {len(seq_data)} sequences from zarr, shape {seq_data.integer_encoded.shape}")
         return seq_data

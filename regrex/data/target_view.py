@@ -30,6 +30,7 @@ import zarr
 
 from regrex.data.target_processing import TargetPipeline
 from regrex.data.target_storage import (
+    TargetMaterializationRecord,
     get_materialization_registry,
     stored_target_output_space,
     validate_runtime_pipeline_space,
@@ -41,7 +42,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 logger = setup_logger(__name__)
 
-TARGET_VIEW_SCHEMA_VERSION = 1
+TARGET_VIEW_SCHEMA_VERSION = 2
 
 #: Inverse fidelity of a pipeline with no stages: the stored targets *are* the targets.
 IDENTITY_FIDELITY = "identity"
@@ -140,8 +141,15 @@ class TargetView:
             runtime pipeline's output space, or ``stored_space`` when no pipeline runs.
             ``None`` means unknown.
         pipeline_fingerprint: Fingerprint of the runtime pipeline, or ``None``.
-        materialization_fingerprint: Fingerprint of the published materialization the
-            selected array came from, or ``None`` for the source array.
+        processing_fingerprint: Fingerprint of the *effective* processing recipe that
+            produced the values this run sees, wherever that processing happened: the
+            runtime pipeline for the lazy route, the published record's pipeline
+            fingerprint for a materialized array, and their composition when a runtime
+            pipeline runs on top of a materialized array. This is the field that decides
+            scientific equivalence; ``None`` means unknown.
+        materialization_fingerprint: Fingerprint of the published materialization *artifact*
+            the selected array came from, or ``None`` for the source array. It identifies
+            the storage arrangement, not the science, and is compared separately.
         geometry: Shape facts needed for compatibility.
         inverse_fidelity: Weakest ``inverse_kind`` across the runtime pipeline's stages,
             or :data:`IDENTITY_FIDELITY` when no pipeline runs.
@@ -156,6 +164,7 @@ class TargetView:
     stored_space: str | None = None
     effective_space: str | None = None
     pipeline_fingerprint: str | None = None
+    processing_fingerprint: str | None = None
     materialization_fingerprint: str | None = None
     inverse_fidelity: str = IDENTITY_FIDELITY
     schema_version: int = TARGET_VIEW_SCHEMA_VERSION
@@ -194,6 +203,7 @@ class TargetView:
                 "stored": self.stored_space,
                 "effective": self.effective_space,
                 "pipeline_fingerprint": self.pipeline_fingerprint,
+                "processing_fingerprint": self.processing_fingerprint,
                 "materialization_fingerprint": self.materialization_fingerprint,
                 "inverse_fidelity": self.inverse_fidelity,
             },
@@ -226,6 +236,7 @@ class TargetView:
             stored_space=optional_str("stored"),
             effective_space=optional_str("effective"),
             pipeline_fingerprint=optional_str("pipeline_fingerprint"),
+            processing_fingerprint=optional_str("processing_fingerprint"),
             materialization_fingerprint=optional_str("materialization_fingerprint"),
             inverse_fidelity=str(space.get("inverse_fidelity", IDENTITY_FIDELITY)),
             schema_version=schema_version,
@@ -248,6 +259,60 @@ class TargetView:
             f"L={self.geometry.input_length}, bins={self.geometry.stored_target_bins}, "
             f"bin_size={bin_size}, inverse={self.inverse_fidelity}"
         )
+
+
+#: Hyperparameter key under which a checkpoint records its trained target views.
+TRAINED_TARGET_VIEWS_KEY = "trained_target_views"
+
+
+def target_views_to_records(views: Mapping[str, TargetView]) -> dict[str, dict[str, object]]:
+    """Serialize resolved views as plain JSON-compatible primitives.
+
+    The result contains only ``dict``/``list``/``str``/``int``/``bool``/``None``, so it
+    survives ``torch.load(..., weights_only=True)`` when stored in Lightning
+    hyperparameters. Dataset paths are deliberately not part of a view and are therefore
+    never written into a checkpoint.
+
+    Args:
+        views: Resolved views keyed by species.
+
+    Returns:
+        ``{species: view record}``.
+    """
+    return {str(species): view.to_dict() for species, view in views.items()}
+
+
+def target_views_from_records(value: object) -> dict[str, TargetView] | None:
+    """Rebuild views from :func:`target_views_to_records` output, tolerantly.
+
+    Legacy checkpoints record nothing, and a future schema may record something this
+    version cannot interpret. Both are *unknown provenance*, not errors: the caller then
+    proceeds with warnings (see
+    :func:`~regrex.data.compatibility.check_compatibility`).
+
+    Args:
+        value: Raw value read from checkpoint hyperparameters, of any type.
+
+    Returns:
+        ``{species: TargetView}``, or ``None`` when nothing interpretable is recorded.
+    """
+    if not isinstance(value, Mapping) or not value:
+        return None
+    views: dict[str, TargetView] = {}
+    for species, record in value.items():
+        if not isinstance(record, Mapping):
+            logger.warning("Checkpoint target view for %r is not a record; treating trained views as unknown.", species)
+            return None
+        try:
+            views[str(species)] = TargetView.from_dict(record)
+        except (KeyError, TypeError, ValueError) as error:
+            logger.warning(
+                "Could not read the checkpoint target view for %r (%s); treating trained views as unknown.",
+                species,
+                error,
+            )
+            return None
+    return views
 
 
 def pipeline_inverse_fidelity(pipeline: TargetPipeline | None) -> str:
@@ -306,6 +371,33 @@ def _track_names(dataset: SingleSpecieDataset) -> tuple[tuple[str, ...], bool]:
     return names, bool(dataset.celltype_names_from_metadata)
 
 
+def effective_processing_fingerprint(
+    pipeline: TargetPipeline | None,
+    record: TargetMaterializationRecord | None,
+) -> str | None:
+    """Fingerprint of the processing recipe behind the values a run actually sees.
+
+    The same recipe can be applied at two different times: lazily at runtime, or once when
+    a derived array was published. Comparing only the runtime pipeline would make a lazily
+    processed run look incomparable to the materialized array carrying the *same* recipe,
+    which is exactly the equivalence compatibility must recognise.
+
+    Args:
+        pipeline: Runtime pipeline applied to the stored targets, or ``None``.
+        record: Publication record of the selected array, or ``None`` for the source array.
+
+    Returns:
+        The recipe fingerprint, the composition ``"<published>+<runtime>"`` when a runtime
+        pipeline runs on top of a materialized array, or ``None`` when no processing is
+        recorded on either side (i.e. raw stored values, or unknown provenance).
+    """
+    published = None if record is None else record.pipeline_fingerprint
+    runtime = None if pipeline is None else pipeline.fingerprint
+    if published is not None and runtime is not None:
+        return f"{published}+{runtime}"
+    return published if runtime is None else runtime
+
+
 def resolve_target_view(
     dataset: SingleSpecieDataset,
     pipeline: TargetPipeline | None = None,
@@ -355,6 +447,7 @@ def resolve_target_view(
         stored_space=stored_space,
         effective_space=pipeline.output_space if pipeline is not None else stored_space,
         pipeline_fingerprint=None if pipeline is None else pipeline.fingerprint,
+        processing_fingerprint=effective_processing_fingerprint(pipeline, record),
         materialization_fingerprint=None if record is None else record.materialization_fingerprint,
         inverse_fidelity=pipeline_inverse_fidelity(pipeline),
     )

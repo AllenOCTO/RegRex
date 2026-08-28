@@ -63,6 +63,16 @@ def _view(
     )
 
 
+def _check(**kwargs) -> tuple[CompatibilityIssue, ...]:
+    """``check_compatibility`` without the trained-view warning these cases do not exercise.
+
+    Trained-view identity has its own suite (``test_trained_view_compatibility``); here the
+    checkpoint's views are simply unknown, which always adds one warning.
+    """
+    issues = check_compatibility(**kwargs)
+    return tuple(issue for issue in issues if issue.code != "trained_view_unknown")
+
+
 def _codes(issues: tuple[CompatibilityIssue, ...]) -> set[str]:
     return {issue.code for issue in issues}
 
@@ -70,7 +80,7 @@ def _codes(issues: tuple[CompatibilityIssue, ...]) -> set[str]:
 class TestOperationPolicy:
     def test_scratch_training_accepts_a_head_derived_from_the_data(self) -> None:
         """A derived head carries the data's own names, so nothing is required of it."""
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t0", "t1"]),
             views={"human": _view()},
             operation=Operation.TRAIN_SCRATCH,
@@ -78,7 +88,7 @@ class TestOperationPolicy:
         assert issues == ()
 
     def test_scratch_training_rejects_explicitly_configured_name_mismatch(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["a", "b"]),
             views={"human": _view()},
             operation=Operation.TRAIN_SCRATCH,
@@ -89,7 +99,7 @@ class TestOperationPolicy:
 
     def test_scratch_training_ordered_name_drift_is_rejected(self) -> None:
         """Same names in another order would mislabel every track."""
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t1", "t0"]),
             views={"human": _view()},
             operation=Operation.TRAIN_SCRATCH,
@@ -97,7 +107,7 @@ class TestOperationPolicy:
         assert _codes(issues) == {"track_names_mismatch"}
 
     def test_scratch_training_rejects_head_width_mismatch(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["a"]),
             views={"human": _view()},
             operation=Operation.TRAIN_SCRATCH,
@@ -106,7 +116,7 @@ class TestOperationPolicy:
 
     @pytest.mark.parametrize("operation", [Operation.RESUME, Operation.EVALUATE])
     def test_existing_head_requires_exact_track_order(self, operation: Operation) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t1", "t0"]),
             views={"human": _view()},
             operation=operation,
@@ -116,7 +126,7 @@ class TestOperationPolicy:
         assert mismatch.fix
 
     def test_matching_head_produces_no_issues(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t0", "t1"]),
             views={"human": _view()},
             operation=Operation.EVALUATE,
@@ -124,7 +134,7 @@ class TestOperationPolicy:
         assert issues == ()
 
     def test_finetuning_with_replacement_head_adapts_tracks(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["pre0", "pre1", "pre2"]),
             views={"human": _view()},
             operation=Operation.FINETUNE,
@@ -134,7 +144,7 @@ class TestOperationPolicy:
         assert all(issue.severity is Severity.WARNING for issue in issues)
 
     def test_finetuning_without_replacement_keeps_track_identity(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t1", "t0"]),
             views={"human": _view()},
             operation=Operation.FINETUNE,
@@ -142,7 +152,7 @@ class TestOperationPolicy:
         assert "track_order_mismatch" in _codes(issues)
 
     def test_inference_track_mismatch_is_a_warning(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t1", "t0"]),
             views={"human": _view()},
             operation=Operation.INFER,
@@ -152,7 +162,7 @@ class TestOperationPolicy:
 
 class TestGeometry:
     def test_input_length_mismatch_is_an_error(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t0", "t1"], input_length=64),
             views={"human": _view()},
             operation=Operation.EVALUATE,
@@ -162,7 +172,7 @@ class TestGeometry:
         assert issue.expected == "64 bp" and issue.actual == f"{_INPUT_LENGTH} bp"
 
     def test_bin_size_mismatch_is_an_error_when_both_known(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t0", "t1"], bin_size=16),
             views={"human": _view()},
             operation=Operation.EVALUATE,
@@ -170,7 +180,7 @@ class TestGeometry:
         assert "bin_size_mismatch" in _codes(issues)
 
     def test_unknown_bin_size_only_warns(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t0", "t1"]),
             views={"human": _view(bin_size=None)},
             operation=Operation.EVALUATE,
@@ -179,7 +189,7 @@ class TestGeometry:
         assert all(issue.severity is Severity.WARNING for issue in issues)
 
     def test_wider_stored_targets_are_a_valid_central_crop(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t0", "t1"]),
             views={"human": _view(stored_target_bins=_OUTPUT_BINS + 4)},
             operation=Operation.EVALUATE,
@@ -187,7 +197,7 @@ class TestGeometry:
         assert issues == ()
 
     def test_odd_crop_surplus_warns(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t0", "t1"]),
             views={"human": _view(stored_target_bins=_OUTPUT_BINS + 1)},
             operation=Operation.EVALUATE,
@@ -195,7 +205,7 @@ class TestGeometry:
         assert _codes(issues) == {"target_crop_off_center"}
 
     def test_insufficient_stored_bins_is_an_error(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t0", "t1"], output_bins=8),
             views={"human": _view()},
             operation=Operation.EVALUATE,
@@ -206,7 +216,7 @@ class TestGeometry:
 
 class TestTrackMapping:
     def test_explicit_subset_mapping_is_accepted(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t1"]),
             views={"human": _view(track_names=("t0", "t1", "t2"))},
             operation=Operation.EVALUATE,
@@ -215,7 +225,7 @@ class TestTrackMapping:
         assert issues == ()
 
     def test_mapping_naming_absent_tracks_is_an_error(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["tX"]),
             views={"human": _view(track_names=("t0", "t1", "t2"))},
             operation=Operation.EVALUATE,
@@ -226,7 +236,7 @@ class TestTrackMapping:
 
 class TestUnknownProvenance:
     def test_missing_view_warns_without_rejecting(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t0"]),
             views=None,
             operation=Operation.EVALUATE,
@@ -235,7 +245,7 @@ class TestUnknownProvenance:
         assert issues[0].severity is Severity.WARNING
 
     def test_unlabelled_tracks_cannot_refute_track_order(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["a", "b"]),
             views={"human": _view(track_names=("celltype_0", "celltype_1"), authoritative=False)},
             operation=Operation.EVALUATE,
@@ -244,7 +254,7 @@ class TestUnknownProvenance:
         assert issues[0].severity is Severity.WARNING
 
     def test_unknown_target_space_warns(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t0", "t1"]),
             views={"human": _view(effective_space=None)},
             operation=Operation.EVALUATE,
@@ -254,7 +264,7 @@ class TestUnknownProvenance:
 
 class TestRouting:
     def test_missing_species_head_is_an_error(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names={"human": ["t0", "t1"]}),
             views={"human": _view(), "mouse": _view(species="mouse")},
             operation=Operation.EVALUATE,
@@ -262,7 +272,7 @@ class TestRouting:
         assert "species_head_missing" in _codes(issues)
 
     def test_flat_head_with_several_species_is_ambiguous(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t0", "t1"]),
             views={"human": _view(), "mouse": _view(species="mouse")},
             operation=Operation.EVALUATE,
@@ -270,7 +280,7 @@ class TestRouting:
         assert "head_routing_ambiguous" in _codes(issues)
 
     def test_per_species_heads_are_checked_independently(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names={"human": ["t0", "t1"], "mouse": ["m1", "m0"]}),
             views={"human": _view(), "mouse": _view(species="mouse", track_names=("m0", "m1"))},
             operation=Operation.EVALUATE,
@@ -278,7 +288,7 @@ class TestRouting:
         assert [(issue.species, issue.code) for issue in issues] == [("mouse", "track_order_mismatch")]
 
     def test_requested_species_without_a_view_warns(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names={"human": ["t0", "t1"]}),
             views={"human": _view()},
             operation=Operation.EVALUATE,
@@ -289,7 +299,7 @@ class TestRouting:
 
 class TestReporting:
     def test_render_reports_counts_and_lines(self) -> None:
-        issues = check_compatibility(
+        issues = _check(
             model=FakeModel(target_names=["t1", "t0"], input_length=64),
             views={"human": _view()},
             operation=Operation.EVALUATE,

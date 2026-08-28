@@ -54,7 +54,7 @@ from regrex.data.compatibility import (
     raise_for_issues,
     render_issues,
 )
-from regrex.data.target_view import resolve_target_views
+from regrex.data.target_view import TargetView, resolve_target_views, target_views_from_records
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
 from regrex.training.two_stage import run_second_stage
@@ -138,8 +138,8 @@ class _CheckpointHead:
 
     Lightning restores weights *after* the preflight runs, so the freshly built module still
     carries the current data's head. Resuming must be checked against the head recorded in
-    the checkpoint's hyperparameters instead. Only ``target_names`` is read here; the full
-    persisted target view arrives with checkpoint persistence.
+    the checkpoint's hyperparameters instead; the checkpoint's full trained target views are
+    read alongside it (see :func:`_checkpoint_identity`).
     """
 
     input_length: int
@@ -148,34 +148,61 @@ class _CheckpointHead:
     target_names: list[str] | dict[str, list[str]]
 
 
-def _checkpoint_target_names(ckpt_path: str) -> list[str] | dict[str, list[str]] | None:
-    """Ordered track names recorded in a checkpoint's hyperparameters.
+@dataclass(frozen=True)
+class _CheckpointIdentity:
+    """What a checkpoint records about the head and data it was trained on.
+
+    Attributes:
+        target_names: Recorded ordered track names, or ``None`` for a checkpoint that
+            predates the hyperparameter.
+        trained_views: Recorded per-species target views, or ``None`` for a legacy
+            checkpoint that records none.
+    """
+
+    target_names: list[str] | dict[str, list[str]] | None
+    trained_views: dict[str, TargetView] | None
+
+
+def _checkpoint_identity(ckpt_path: str) -> _CheckpointIdentity:
+    """Read the trained head and trained target views out of a checkpoint.
+
+    Both are read with ``weights_only=True``: the preflight must not execute a checkpoint
+    pickle, and both records are stored as plain primitives for exactly that reason.
 
     Args:
         ckpt_path: Checkpoint the trainer will resume from.
 
     Returns:
-        The recorded ``target_names``, or ``None`` when the checkpoint is unreadable or
-        predates the hyperparameter (its head identity is then simply unknown).
+        The recorded identity; either field is ``None`` when the checkpoint is unreadable
+        or predates that record, which downstream treats as *unknown*, not compatible.
     """
     try:
         checkpoint = torch.load(ckpt_path, map_location="cpu", weights_only=True)
     except (OSError, RuntimeError, pickle.UnpicklingError) as error:
         logger.warning("Could not read hyperparameters from %s (%s); resuming without a head check.", ckpt_path, error)
-        return None
+        return _CheckpointIdentity(target_names=None, trained_views=None)
     hparams = checkpoint.get("hyper_parameters") or {}
-    target_names = hparams.get("target_names")
-    if isinstance(target_names, dict):
-        return {str(species): [str(name) for name in names] for species, names in target_names.items()}
-    if isinstance(target_names, (list, tuple)):
-        return [str(name) for name in target_names]
-    logger.warning("Checkpoint %s records no 'target_names'; resuming without a head check.", ckpt_path)
-    return None
+    trained_views = target_views_from_records(hparams.get("trained_target_views"))
+    if trained_views is None:
+        logger.warning(
+            "Checkpoint %s records no trained target views; resuming with legacy target_names checks only.", ckpt_path
+        )
+    raw_names = hparams.get("target_names")
+    if isinstance(raw_names, dict):
+        names: list[str] | dict[str, list[str]] | None = {
+            str(species): [str(name) for name in track_names] for species, track_names in raw_names.items()
+        }
+    elif isinstance(raw_names, (list, tuple)):
+        names = [str(name) for name in raw_names]
+    else:
+        names = None
+        logger.warning("Checkpoint %s records no 'target_names'; resuming without a head check.", ckpt_path)
+    return _CheckpointIdentity(target_names=names, trained_views=trained_views)
 
 
 def _preflight_compatibility(
     cfg: DictConfig,
-    datamodule,
+    views: dict[str, TargetView] | None,
     model: BaseLightningModule,
     *,
     is_finetuning: bool,
@@ -191,22 +218,25 @@ def _preflight_compatibility(
 
     Args:
         cfg: Resolved run configuration.
-        datamodule: Datamodule with ``setup()`` already called.
+        views: Target views resolved once from the set-up datamodule, or ``None`` when it
+            exposes no target contract.
         model: Lightning module wrapping the model about to be trained.
         is_finetuning: Whether the run adapts a pretrained model.
         ckpt_path: Checkpoint the trainer will resume from, or ``None`` for a fresh run.
     """
     checked: CompatibilityModel = model.model
+    trained_views = model.trained_target_views
     if ckpt_path:
         operation = Operation.RESUME
         replaces_head = False
-        trained_names = _checkpoint_target_names(ckpt_path)
-        if trained_names is not None:
+        identity = _checkpoint_identity(ckpt_path)
+        trained_views = identity.trained_views
+        if identity.target_names is not None:
             checked = _CheckpointHead(
                 input_length=model.model.input_length,
                 bin_size=model.model.bin_size,
                 output_bins=model.model.output_bins,
-                target_names=trained_names,
+                target_names=identity.target_names,
             )
     elif is_finetuning:
         operation = Operation.FINETUNE
@@ -217,9 +247,10 @@ def _preflight_compatibility(
 
     issues = check_compatibility(
         model=checked,
-        views=resolve_target_views(datamodule),
+        views=views,
         operation=operation,
         replaces_head=replaces_head,
+        trained_views=trained_views,
     )
     logger.info("Model/data preflight (%s):\n%s", operation.value, render_issues(issues))
     raise_for_issues(issues, context=f"the {operation.value} run")
@@ -307,7 +338,12 @@ def main(cfg: DictConfig):
     )
 
     ckpt_path = resolve_ckpt_path(cfg)
-    _preflight_compatibility(cfg, datamodule, model, is_finetuning=is_finetuning, ckpt_path=ckpt_path)
+    # Resolved once: the same views drive the preflight and become the checkpoint's record
+    # of what this run was trained on.
+    target_views = resolve_target_views(datamodule)
+    _preflight_compatibility(cfg, target_views, model, is_finetuning=is_finetuning, ckpt_path=ckpt_path)
+    if target_views is not None:
+        model.set_trained_target_views(target_views)
 
     # Instantiate callbacks
     logger.info("Setting up callbacks...")

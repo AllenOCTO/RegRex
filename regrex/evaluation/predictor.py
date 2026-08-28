@@ -383,8 +383,10 @@ def _preflight_compatibility(
     """Reject a model/data mismatch before any prediction or cache write.
 
     Runs once per entry, at the earliest point the routed heads and the set-up datamodule
-    are both known. A datamodule that exposes no target view (non-Zarr, legacy) yields
-    warnings only, preserving the previous behaviour of such entries.
+    are both known -- before any cached prediction is reused and before any forward pass.
+    A datamodule that exposes no target view (non-Zarr, legacy) and a checkpoint that
+    records no trained view (legacy, external weights) both yield warnings only, preserving
+    the previous behaviour of such entries.
     """
     species = [route.species for route in routes if route.species is not None]
     issues = check_compatibility(
@@ -392,6 +394,7 @@ def _preflight_compatibility(
         views=resolve_target_views(datamodule),
         operation=Operation.EVALUATE,
         species=species or None,
+        trained_views=model.trained_target_views,
     )
     logger.info("Model/data preflight for entry %r:\n%s", entry_name, render_issues(issues))
     raise_for_issues(issues, context=f"evaluation entry {entry_name!r}")

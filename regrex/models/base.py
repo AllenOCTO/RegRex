@@ -15,6 +15,7 @@ import torch.nn as nn
 from regrex.utils.logger import setup_logger
 
 if TYPE_CHECKING:
+    from regrex.data.target_view import TargetView
     from regrex.utils.fill_strategies import FillConfig
 
 logger = setup_logger(__name__)
@@ -148,6 +149,27 @@ class BaseModel(ABC, nn.Module):
     def output_bins(self) -> int:
         """Number of output bins. 1 for scalar/GAP models."""
         ...
+
+    @property
+    def trained_target_views(self) -> "dict[str, TargetView] | None":
+        """Per-species target views this model was trained on, when recorded.
+
+        This is the single carrier of trained-view identity after a model is loaded:
+        checkpoint loaders populate it via :meth:`set_trained_target_views` when the
+        checkpoint records the metadata, and it stays ``None`` for legacy checkpoints and
+        for externally published weights whose training targets are unknown. ``None``
+        means *unknown*, never *compatible*: compatibility checks downgrade to warnings.
+        """
+        return getattr(self, "_trained_target_views", None)
+
+    def set_trained_target_views(self, views: "dict[str, TargetView] | None") -> None:
+        """Record the per-species target views this model was trained on.
+
+        Args:
+            views: Resolved views keyed by species, or ``None`` to mark them unknown.
+        """
+        # Plain attribute, not a buffer/parameter: views are metadata, not model state.
+        object.__setattr__(self, "_trained_target_views", dict(views) if views else None)
 
     @property
     def num_tracks(self) -> int | dict[str, int]:

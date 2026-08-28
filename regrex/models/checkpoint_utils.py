@@ -1,5 +1,4 @@
 """Construction helpers for building models from pretrained foundation weights.
-
 :func:`load_model_from_pretrained` builds a model from an external source
 (HuggingFace native weights, a Lightning ``.ckpt`` hosted on the Hub, or
 AlphaGenome weights). It is used by the finetuning construction path (referenced
@@ -10,12 +9,69 @@ To *load a trained model for inference*, use
 local checkpoints, S3 URIs, and HuggingFace repos through a single entry point.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from regrex.data.target_view import TargetView
+
 logger = setup_logger(__name__)
+
+
+def read_trained_target_views(checkpoint_path: Any) -> "dict[str, TargetView] | None":
+    """Read the target views a Lightning checkpoint was trained on.
+
+    The record is stored as plain primitives under the ``trained_target_views``
+    hyperparameter, so it is read with ``weights_only=True``: no checkpoint pickle is
+    executed just to learn what a model was trained on.
+
+    Args:
+        checkpoint_path: Path to a Lightning ``.ckpt``.
+
+    Returns:
+        ``{species: TargetView}``, or ``None`` for legacy checkpoints, unreadable files,
+        and records this version cannot interpret (all mean *unknown*).
+    """
+    import pickle
+
+    import torch
+
+    from regrex.data.target_view import target_views_from_records
+
+    try:
+        checkpoint = torch.load(str(checkpoint_path), map_location="cpu", weights_only=True)
+    except (OSError, RuntimeError, pickle.UnpicklingError) as error:
+        logger.warning(
+            "Could not read trained target views from %s (%s); treating them as unknown.", checkpoint_path, error
+        )
+        return None
+    hparams = checkpoint.get("hyper_parameters") or {}
+    return target_views_from_records(hparams.get("trained_target_views"))
+
+
+def attach_trained_target_views(model: BaseModel, checkpoint_path: Any) -> BaseModel:
+    """Attach a checkpoint's trained target views to a freshly loaded model.
+
+    Loading routes that rebuild a model from a Lightning checkpoint call this so the
+    single carrier -- :attr:`~regrex.models.base.BaseModel.trained_target_views` -- is
+    populated regardless of which architecture-specific loader produced the model.
+
+    Args:
+        model: Model just built from ``checkpoint_path``.
+        checkpoint_path: The Lightning ``.ckpt`` it was built from.
+
+    Returns:
+        The same model, for call chaining.
+    """
+    views = read_trained_target_views(checkpoint_path)
+    if views is None:
+        logger.info("Checkpoint %s records no trained target views; they stay unknown.", checkpoint_path)
+    else:
+        logger.info("Checkpoint %s was trained on views for species %s.", checkpoint_path, sorted(views))
+    model.set_trained_target_views(views)
+    return model
 
 
 def load_model_from_pretrained(
@@ -133,7 +189,7 @@ def load_model_from_pretrained(
             )
 
         logger.info(f"Successfully loaded {type(model).__name__} from HuggingFace checkpoint")
-        return model
+        return attach_trained_target_views(model, local_path)
     elif source == "alphagenome":
         from pathlib import Path as _Path
 

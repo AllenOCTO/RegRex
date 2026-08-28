@@ -332,6 +332,7 @@ def _load_local_checkpoint(checkpoint_path: Path, *, device: str | None = None) 
     import torch
 
     from regrex.hub.model_card import _get_architecture
+    from regrex.models.checkpoint_utils import attach_trained_target_views
 
     checkpoint_path = Path(checkpoint_path)
     if not checkpoint_path.is_file():
@@ -347,10 +348,15 @@ def _load_local_checkpoint(checkpoint_path: Path, *, device: str | None = None) 
     architecture = _get_architecture(checkpoint.get("hyper_parameters", {}))
     if architecture is None:
         logger.info("Architecture not declared in checkpoint; using generic LightningModule reconstruction")
-        return _load_via_lightning_module(checkpoint_path)
+        model = _load_via_lightning_module(checkpoint_path)
+    else:
+        logger.info(f"Detected architecture: {architecture}")
+        model = _build_from_architecture(architecture, checkpoint_path, device)
 
-    logger.info(f"Detected architecture: {architecture}")
-    return _build_from_architecture(architecture, checkpoint_path, device)
+    # Single place where a checkpoint becomes a model, so also the single place that
+    # carries the checkpoint's trained target views onto it. Legacy checkpoints record
+    # none and the views stay unknown.
+    return attach_trained_target_views(model, checkpoint_path)
 
 
 def _build_from_architecture(

@@ -32,6 +32,7 @@ e.g. ``train__corr__human``, ``val__corr__mouse__track1``.
 """
 
 import copy
+from collections.abc import Mapping
 from typing import Any, Literal, cast
 
 import hydra
@@ -42,6 +43,7 @@ from omegaconf import ListConfig, OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from regrex.data.target_processing import TargetPipeline
+from regrex.data.target_view import TargetView, target_views_from_records, target_views_to_records
 from regrex.models.base import BaseModel
 from regrex.training.batch_utils import (
     process_multi_batch,
@@ -82,6 +84,7 @@ class BaseLightningModule(L.LightningModule):
         train_metrics_config: list[dict],
         val_metrics_config: list[dict],
         finetuning_config: dict | None = None,
+        trained_target_views: dict[str, dict] | None = None,
     ):
         super().__init__()
         self.save_hyperparameters(
@@ -93,6 +96,7 @@ class BaseLightningModule(L.LightningModule):
                 "train_metrics_config",
                 "val_metrics_config",
                 "finetuning_config",
+                "trained_target_views",
                 "species",
                 "target_names",
             ]
@@ -107,6 +111,7 @@ class BaseLightningModule(L.LightningModule):
                 "train_metrics_config": _to_plain(train_metrics_config),
                 "val_metrics_config": _to_plain(val_metrics_config),
                 "finetuning_config": _to_plain(finetuning_config),
+                "trained_target_views": _to_plain(trained_target_views),
                 "species": [species] if isinstance(species, str) else list(_to_plain(species)),
                 "target_names": _to_plain(target_names),
             }
@@ -158,6 +163,45 @@ class BaseLightningModule(L.LightningModule):
         else:
             self.train_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in train_metrics_config])
             self.val_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in val_metrics_config])
+
+        # A finetuning model may already carry the views its pretrained checkpoint was
+        # trained on; only an explicit record overrides them.
+        restored_views = target_views_from_records(_to_plain(trained_target_views))
+        if restored_views is not None:
+            self.model.set_trained_target_views(restored_views)
+
+    # ------------------------------------------------------------------
+    # Trained target views
+    # ------------------------------------------------------------------
+
+    @property
+    def trained_target_views(self) -> dict[str, TargetView] | None:
+        """Per-species target views this module's model was trained on, if known.
+
+        A fresh finetuning run records nothing in its own hyperparameters yet, but the
+        pretrained model it just loaded carries the views *its* checkpoint recorded. Falling
+        back to that carrier is what lets the finetuning preflight compare against real
+        provenance instead of treating it as unknown; the hyperparameter takes precedence
+        once :meth:`set_trained_target_views` binds the current run's views.
+        """
+        recorded = target_views_from_records(self.hparams.get("trained_target_views"))
+        return recorded if recorded is not None else self.model.trained_target_views
+
+    def set_trained_target_views(self, views: Mapping[str, TargetView] | None) -> None:
+        """Record the views this run trains on so the next checkpoint carries them.
+
+        The record is written to the hyperparameters as plain JSON-compatible primitives,
+        so every checkpoint Lightning writes afterwards carries it and
+        ``torch.load(..., weights_only=True)`` can read it back. It is also attached to the
+        underlying model, which is the carrier every loading route exposes.
+
+        Args:
+            views: Resolved views keyed by species, or ``None`` when the run's datamodule
+                exposes no target contract (non-Zarr); nothing is then recorded.
+        """
+        records = target_views_to_records(views) if views else None
+        self.hparams["trained_target_views"] = records
+        self.model.set_trained_target_views(dict(views) if views else None)
 
     def _build_finetuning_model(
         self,

@@ -20,6 +20,26 @@ genuinely differ:
 Storage self-consistency stays in :mod:`regrex.data.target_storage`, and pipeline/stored
 space agreement is enforced by the existing validators during view resolution. This module
 adds no duplicate error logic: it only compares model, run, and data.
+
+Trained-view policy
+-------------------
+When a checkpoint records the views it was trained on (``trained_views``), those are
+compared against the run's current views as well. The rules are deliberately conservative
+and only ever *reject on known conflicts*:
+
+* ``RESUME`` -- the same run continuing: geometry *and* stored crop, authoritative ordered
+  tracks, effective space, and a known processing recipe must all match.
+* ``EVALUATE`` -- a trained head scoring new data: a known effective-space or ordered-track
+  conflict is an error, but an explicit ordered track subset naming trained tracks is
+  allowed.
+* ``INFER`` -- predictions carry the model's own names, so conflicts only warn.
+* ``FINETUNE`` with a replacement head -- identity changes on purpose and is reported.
+
+*Unknown* is never treated as compatible or incompatible: a legacy checkpoint, an external
+public checkpoint, or a store with no recorded space or track names produces warnings.
+Storage arrangement (selected array name, materialization fingerprint) is not by itself a
+scientific incompatibility -- the same values can be delivered lazily or read back from a
+published derived array -- so it only ever warns.
 """
 
 from __future__ import annotations
@@ -168,10 +188,17 @@ def _model_species(model: CompatibilityModel) -> tuple[str, ...] | None:
     return tuple(str(species) for species in names) if isinstance(names, Mapping) else None
 
 
-def _check_geometry(model: CompatibilityModel, view: TargetView) -> list[CompatibilityIssue]:
-    """Input length, bin size, and stored-vs-consumed target bins."""
+def _check_geometry(model: CompatibilityModel, view: TargetView, operation: Operation) -> list[CompatibilityIssue]:
+    """Input length, bin size, and stored-vs-consumed target bins.
+
+    Only the input window is a hard requirement for every operation. The target side of the
+    geometry -- binning and stored bins -- is what a run *consumes targets* for, so an
+    inference run, which feeds sequences and reads predictions, reports those differences
+    instead of refusing to run against a store whose targets it never touches.
+    """
     issues: list[CompatibilityIssue] = []
     species = view.species
+    target_severity = Severity.WARNING if operation is Operation.INFER else Severity.ERROR
     model_input_length = int(model.input_length)
     if model_input_length != view.geometry.input_length:
         issues.append(
@@ -206,7 +233,7 @@ def _check_geometry(model: CompatibilityModel, view: TargetView) -> list[Compati
     elif view.geometry.bin_size != model_bin_size:
         issues.append(
             CompatibilityIssue(
-                severity=Severity.ERROR,
+                severity=target_severity,
                 code="bin_size_mismatch",
                 message="the model's output binning differs from the stored target binning",
                 species=species,
@@ -221,7 +248,7 @@ def _check_geometry(model: CompatibilityModel, view: TargetView) -> list[Compati
     if stored_bins < consumed_bins:
         issues.append(
             CompatibilityIssue(
-                severity=Severity.ERROR,
+                severity=target_severity,
                 code="target_bins_insufficient",
                 message="the stored targets have fewer bins than the model consumes; no central crop can supply them",
                 species=species,
@@ -363,7 +390,9 @@ def _check_tracks(
     if len(model_tracks) != len(data_tracks):
         issues.append(
             CompatibilityIssue(
-                severity=Severity.ERROR,
+                # Inference feeds sequences and reads the model's own tracks back, so a store
+                # with a different number of target tracks is irrelevant to what it produces.
+                severity=Severity.WARNING if operation is Operation.INFER else Severity.ERROR,
                 code="track_count_mismatch",
                 message="the trained head predicts a different number of tracks than the data provides",
                 species=species,
@@ -411,6 +440,296 @@ def _check_tracks(
                 "select the target array the model was trained on (data.target_array=<name>) or "
                 "supply an explicit ordered track mapping for this species"
             ),
+        )
+    )
+    return issues
+
+
+#: Geometry fields that must be identical for a resume to be the *same* scientific run.
+_RESUME_GEOMETRY_FIELDS = ("input_length", "bin_size", "num_tracks", "stored_target_bins", "shift_pad")
+
+#: Geometry fields the model architecture itself cannot survive a change of. Inference
+#: narrows this to the input window: it consumes no targets, so the target side of the
+#: geometry cannot make its predictions wrong.
+_HARD_GEOMETRY_FIELDS = ("input_length", "bin_size", "num_tracks")
+
+
+def _geometry_differences(trained: TargetView, current: TargetView, fields: Sequence[str]) -> list[str]:
+    """Names of geometry fields that differ between two views, ignoring unknowns."""
+    differences = []
+    for field in fields:
+        trained_value = getattr(trained.geometry, field)
+        current_value = getattr(current.geometry, field)
+        if trained_value is None or current_value is None:
+            continue
+        if trained_value != current_value:
+            differences.append(f"{field}: {trained_value} != {current_value}")
+    return differences
+
+
+def _trained_view_severity(operation: Operation, *, replaces_head: bool) -> Severity:
+    """Severity for a *known* trained-vs-current identity conflict.
+
+    ``INFER`` reports the model's own track names, and a fine-tune that replaces the head
+    adapts identity on purpose, so both only report. ``RESUME`` and ``EVALUATE`` reuse a
+    trained head against data that must mean the same thing, so they reject.
+    """
+    if operation is Operation.INFER:
+        return Severity.WARNING
+    if operation is Operation.FINETUNE and replaces_head:
+        return Severity.WARNING
+    return Severity.ERROR
+
+
+def _check_trained_geometry(
+    trained: TargetView,
+    current: TargetView,
+    operation: Operation,
+    *,
+    replaces_head: bool,
+) -> list[CompatibilityIssue]:
+    """Whether the trained geometry and crop still describe the current data."""
+    fields = ("input_length",) if operation is Operation.INFER else _HARD_GEOMETRY_FIELDS
+    hard = _geometry_differences(trained, current, fields)
+    if hard and not (operation is Operation.FINETUNE and replaces_head):
+        return [
+            CompatibilityIssue(
+                severity=Severity.ERROR,
+                code="trained_geometry_mismatch",
+                message="the data's geometry differs from the geometry the checkpoint was trained on",
+                species=current.species,
+                expected=trained.describe(),
+                actual=current.describe(),
+                fix="point the run at the dataset geometry the checkpoint was trained on, or retrain",
+            )
+        ]
+    if hard:
+        return [
+            CompatibilityIssue(
+                severity=Severity.WARNING,
+                code="trained_view_adapted",
+                message="the replacement head adapts the checkpoint's geometry to new data on purpose",
+                species=current.species,
+                expected=trained.describe(),
+                actual=current.describe(),
+            )
+        ]
+    if operation is not Operation.RESUME:
+        # A wider or narrower stored crop is legitimate outside a resume: the central crop
+        # to the model's output_bins is checked against the model geometry separately.
+        return []
+    crop = _geometry_differences(trained, current, _RESUME_GEOMETRY_FIELDS)
+    if not crop:
+        return []
+    return [
+        CompatibilityIssue(
+            severity=Severity.ERROR,
+            code="trained_geometry_mismatch",
+            message="resuming requires the same stored geometry and crop the run was trained with",
+            species=current.species,
+            expected=trained.describe(),
+            actual=current.describe(),
+            fix="resume against the dataset the run was trained on, or start a finetuning run instead",
+        )
+    ]
+
+
+def _check_trained_space(
+    trained: TargetView,
+    current: TargetView,
+    operation: Operation,
+    *,
+    replaces_head: bool,
+) -> list[CompatibilityIssue]:
+    """Whether the values mean the same thing as they did during training.
+
+    Conservative rules, applied only where both sides are *known*:
+
+    * ``effective_space`` -- what the loop actually sees. A known difference (e.g. raw
+      coverage now vs squashed then) is a real incompatibility.
+    * ``processing_fingerprint`` -- the *effective* recipe, whether applied lazily at
+      runtime or baked into a published array. Two known but different recipes producing the
+      same declared space still produce differently scaled values, so that is a conflict;
+      the same recipe applied on either route is not.
+    * ``materialization_fingerprint`` / ``target_array`` -- *storage arrangement*. The same
+      science can be delivered lazily from the source array or read back from a published
+      derived array, so a difference here only reports. One side being ``None`` (a source
+      array, or a legacy store) is unknown, never a conflict.
+    """
+    issues: list[CompatibilityIssue] = []
+    severity = _trained_view_severity(operation, replaces_head=replaces_head)
+    if trained.effective_space is None or current.effective_space is None:
+        issues.append(
+            CompatibilityIssue(
+                severity=Severity.WARNING,
+                code="trained_target_space_unknown",
+                message="the checkpoint's or the data's effective target space is unknown, so it cannot be compared",
+                species=current.species,
+                expected=trained.effective_space or "unknown",
+                actual=current.effective_space or "unknown",
+                fix="rebuild or publish targets that record their space so training and this run can be compared",
+            )
+        )
+    elif trained.effective_space != current.effective_space:
+        issues.append(
+            CompatibilityIssue(
+                severity=severity,
+                code="trained_target_space_mismatch",
+                message="this run's targets are in a different space than the checkpoint was trained on",
+                species=current.species,
+                expected=trained.effective_space,
+                actual=current.effective_space,
+                fix=(
+                    "select the target array or target_processing that reproduces the trained space "
+                    f"({trained.effective_space!r})"
+                ),
+            )
+        )
+    elif (
+        trained.processing_fingerprint is not None
+        and current.processing_fingerprint is not None
+        and trained.processing_fingerprint != current.processing_fingerprint
+    ):
+        issues.append(
+            CompatibilityIssue(
+                severity=severity,
+                code="trained_pipeline_mismatch",
+                message="the target-processing recipe differs from the one the checkpoint was trained with",
+                species=current.species,
+                expected=trained.processing_fingerprint[:12],
+                actual=current.processing_fingerprint[:12],
+                fix=(
+                    "restore the trained data.target_processing settings, or select the published "
+                    "target array carrying that recipe"
+                ),
+            )
+        )
+
+    if trained.target_array != current.target_array or (
+        trained.materialization_fingerprint != current.materialization_fingerprint
+    ):
+        issues.append(
+            CompatibilityIssue(
+                severity=Severity.WARNING,
+                code="trained_materialization_differs",
+                message=(
+                    "the targets come from a different storage route than during training; "
+                    "this is compatible only if the two routes deliver the same values"
+                ),
+                species=current.species,
+                expected=f"{trained.target_array!r} ({trained.materialization_fingerprint or 'source'})",
+                actual=f"{current.target_array!r} ({current.materialization_fingerprint or 'source'})",
+            )
+        )
+    return issues
+
+
+def _check_trained_tracks(
+    trained: TargetView,
+    current: TargetView,
+    operation: Operation,
+    *,
+    replaces_head: bool,
+    track_mapping: Sequence[str] | None,
+) -> list[CompatibilityIssue]:
+    """Whether the ordered tracks still are the ones the checkpoint learned."""
+    severity = _trained_view_severity(operation, replaces_head=replaces_head)
+    if not trained.track_names_authoritative or not current.track_names_authoritative:
+        if tuple(trained.track_names) == tuple(current.track_names):
+            return []
+        return [
+            CompatibilityIssue(
+                severity=Severity.WARNING,
+                code="trained_track_names_unknown",
+                message="one side records no authoritative track names, so trained track identity cannot be verified",
+                species=current.species,
+                expected=f"{list(trained.track_names[:3])}...",
+                actual=f"{list(current.track_names[:3])}...",
+                fix="rebuild the store with 'celltype_names' so trained track identity is checkable",
+            )
+        ]
+
+    if track_mapping is not None and operation is not Operation.RESUME:
+        # An explicit ordered subset is a deliberate statement of which trained tracks the
+        # run uses, so it is allowed as long as every named track was actually trained.
+        unknown = [name for name in track_mapping if name not in trained.track_names]
+        if unknown:
+            return [
+                CompatibilityIssue(
+                    severity=Severity.ERROR,
+                    code="trained_track_mapping_unresolved",
+                    message="the requested track mapping names tracks the checkpoint was never trained on",
+                    species=current.species,
+                    expected=f"a subset of {list(trained.track_names[:3])}...",
+                    actual=f"unknown {unknown}",
+                    fix="map only tracks present in the checkpoint's trained target view",
+                )
+            ]
+        return []
+
+    if tuple(trained.track_names) == tuple(current.track_names):
+        return []
+    return [
+        CompatibilityIssue(
+            severity=severity,
+            code="trained_track_order_mismatch",
+            message="the data's ordered tracks differ from the ones the checkpoint was trained on",
+            species=current.species,
+            expected=f"{list(trained.track_names[:3])}...",
+            actual=f"{list(current.track_names[:3])}...",
+            fix=(
+                "select the target array the checkpoint was trained on, or supply an explicit "
+                "ordered track mapping for this species"
+            ),
+        )
+    ]
+
+
+def _check_trained_view(
+    trained_views: Mapping[str, TargetView] | None,
+    view: TargetView,
+    operation: Operation,
+    *,
+    replaces_head: bool,
+    track_mapping: Sequence[str] | None,
+) -> list[CompatibilityIssue]:
+    """Compare one species' current view against the view the checkpoint was trained on."""
+    if operation is Operation.TRAIN_SCRATCH:
+        return []
+    if trained_views is None:
+        return [
+            CompatibilityIssue(
+                severity=Severity.WARNING,
+                code="trained_view_unknown",
+                message="the checkpoint records no trained target view, so trained-vs-current identity is unchecked",
+                species=view.species,
+                expected="a recorded trained target view",
+                actual="unknown (legacy checkpoint or external weights)",
+                fix="retrain or re-save the checkpoint with this version so it records its target views",
+            )
+        ]
+    trained = trained_views.get(view.species)
+    if trained is None:
+        return [
+            CompatibilityIssue(
+                severity=Severity.WARNING,
+                code="trained_view_unknown",
+                message="the checkpoint records no trained target view for this species",
+                species=view.species,
+                expected=f"one of {sorted(trained_views)}",
+                actual="none",
+                fix="route this run to a species the checkpoint was trained on, or accept the unchecked head",
+            )
+        ]
+    issues = _check_trained_geometry(trained, view, operation, replaces_head=replaces_head)
+    issues.extend(_check_trained_space(trained, view, operation, replaces_head=replaces_head))
+    issues.extend(
+        _check_trained_tracks(
+            trained,
+            view,
+            operation,
+            replaces_head=replaces_head,
+            track_mapping=track_mapping,
         )
     )
     return issues
@@ -464,6 +783,7 @@ def check_compatibility(
     species: Sequence[str] | None = None,
     replaces_head: bool = False,
     track_mapping: Mapping[str, Sequence[str]] | None = None,
+    trained_views: Mapping[str, TargetView] | None = None,
 ) -> tuple[CompatibilityIssue, ...]:
     """Compare a model against the resolved per-species target views for one operation.
 
@@ -479,6 +799,9 @@ def check_compatibility(
             identity is expected to change.
         track_mapping: Optional ``{species: [data track names]}`` giving the explicit
             ordered subset of data tracks the run uses instead of all of them.
+        trained_views: Views recorded in the model's checkpoint, i.e. what the model was
+            actually trained on. ``None`` means unknown (legacy checkpoint or externally
+            published weights) and only ever produces warnings.
 
     Returns:
         Issues in species order; empty when everything checkable agrees.
@@ -513,11 +836,20 @@ def check_compatibility(
                 )
             )
             continue
-        issues.extend(_check_geometry(model, view))
+        issues.extend(_check_geometry(model, view, operation))
         issues.extend(_check_target_space(view, operation))
         issues.extend(
             _check_tracks(
                 model,
+                view,
+                operation,
+                replaces_head=replaces_head,
+                track_mapping=mapping.get(name),
+            )
+        )
+        issues.extend(
+            _check_trained_view(
+                trained_views,
                 view,
                 operation,
                 replaces_head=replaces_head,

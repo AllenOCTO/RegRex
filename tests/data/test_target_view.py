@@ -23,6 +23,7 @@ from regrex.data.target_view import (
     TARGET_VIEW_SCHEMA_VERSION,
     TargetGeometry,
     TargetView,
+    effective_processing_fingerprint,
     resolve_target_views,
 )
 from regrex.utils.sequence_encoding import NUM_BASES
@@ -267,6 +268,7 @@ class TestSerialization:
             "stored",
             "effective",
             "pipeline_fingerprint",
+            "processing_fingerprint",
             "materialization_fingerprint",
             "inverse_fidelity",
         }
@@ -288,3 +290,27 @@ class TestSerialization:
                 track_names=("h0",),
                 geometry=TargetGeometry(input_length=128, stored_target_bins=8, num_tracks=2),
             )
+
+
+class TestEffectiveProcessingFingerprint:
+    """The recipe behind the values, wherever it was applied."""
+
+    class _Pipeline:
+        fingerprint = "runtime-1"
+
+    class _Record:
+        pipeline_fingerprint = "published-1"
+        materialization_fingerprint = "artifact-1"
+
+    def test_raw_stored_targets_have_no_recipe(self) -> None:
+        assert effective_processing_fingerprint(None, None) is None
+
+    def test_the_lazy_route_reports_the_runtime_pipeline(self) -> None:
+        assert effective_processing_fingerprint(self._Pipeline(), None) == "runtime-1"
+
+    def test_a_materialized_array_reports_the_recipe_it_was_published_with(self) -> None:
+        """Not the storage artifact: the artifact says nothing about the values' meaning."""
+        assert effective_processing_fingerprint(None, self._Record()) == "published-1"
+
+    def test_runtime_processing_on_a_materialized_array_composes_both(self) -> None:
+        assert effective_processing_fingerprint(self._Pipeline(), self._Record()) == "published-1+runtime-1"

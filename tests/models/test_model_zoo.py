@@ -8,6 +8,7 @@ import pytest
 import torch.nn as nn
 import yaml
 
+from regrex.models.base import BaseModel
 from regrex.models.model_zoo import (
     _build_from_architecture,
     _download_from_s3,
@@ -158,7 +159,7 @@ class TestLoadModelPretrained:
 
     @patch("regrex.models.model_zoo._load_pretrained_weights")
     def test_dispatches_to_pretrained(self, mock_pretrained, sample_registry):
-        mock_model = MagicMock(spec=nn.Module)
+        mock_model = MagicMock(spec=BaseModel)
         mock_pretrained.return_value = mock_model
 
         result = load_model("test-pretrained-model", registry_path=sample_registry)
@@ -168,7 +169,7 @@ class TestLoadModelPretrained:
 
     @patch("regrex.models.model_zoo._load_pretrained_weights")
     def test_passes_hf_token(self, mock_pretrained, sample_registry):
-        mock_pretrained.return_value = MagicMock(spec=nn.Module)
+        mock_pretrained.return_value = MagicMock(spec=BaseModel)
 
         load_model("test-pretrained-model", registry_path=sample_registry, hf_token="my-secret-token")
 
@@ -182,7 +183,7 @@ class TestLoadModelHuggingFaceCheckpoint:
 
     @patch("regrex.models.model_zoo._load_from_hf_repo")
     def test_dispatches_to_hf_repo(self, mock_hf_repo, sample_registry):
-        mock_model = MagicMock(spec=nn.Module)
+        mock_model = MagicMock(spec=BaseModel)
         mock_hf_repo.return_value = mock_model
 
         result = load_model("test-hf-model", registry_path=sample_registry)
@@ -201,7 +202,7 @@ class TestLoadModelHuggingFaceCheckpoint:
         ``from_pretrained`` path, which raised
         ``ValueError: HuggingFace loading not supported for architecture 'dilated_cnn'``.
         """
-        mock_hf_repo.return_value = MagicMock(spec=nn.Module)
+        mock_hf_repo.return_value = MagicMock(spec=BaseModel)
 
         load_model("test-hf-dilated-cnn", registry_path=sample_registry)
 
@@ -217,7 +218,7 @@ class TestLoadModelS3:
     @patch("regrex.models.model_zoo._download_from_s3")
     def test_dispatches_to_s3(self, mock_download, mock_load_ckpt, sample_registry):
         mock_download.return_value = Path("/tmp/cached.ckpt")
-        mock_model = MagicMock(spec=nn.Module)
+        mock_model = MagicMock(spec=BaseModel)
         mock_load_ckpt.return_value = mock_model
 
         result = load_model("test-s3-model", device="cpu", registry_path=sample_registry)
@@ -230,7 +231,7 @@ class TestLoadModelS3:
     @patch("regrex.models.model_zoo._download_from_s3")
     def test_custom_cache_dir(self, mock_download, mock_load_ckpt, sample_registry):
         mock_download.return_value = Path("/custom/cached.ckpt")
-        mock_load_ckpt.return_value = MagicMock(spec=nn.Module)
+        mock_load_ckpt.return_value = MagicMock(spec=BaseModel)
 
         load_model("test-s3-model", cache_dir="/custom/cache", registry_path=sample_registry)
 
@@ -332,13 +333,13 @@ class TestBuildFromArchitecture:
 
     @patch("regrex.models.enformer.load_enformer_from_lightning_checkpoint")
     def test_enformer_dispatches_correctly(self, mock_loader):
-        mock_loader.return_value = MagicMock(spec=nn.Module)
+        mock_loader.return_value = MagicMock(spec=BaseModel)
         _build_from_architecture("enformer", Path("/fake.ckpt"), "cpu")
         mock_loader.assert_called_once_with(Path("/fake.ckpt"), map_location="cpu")
 
     @patch("regrex.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint")
     def test_dilated_cnn_dispatches_correctly(self, mock_loader):
-        mock_loader.return_value = MagicMock(spec=nn.Module)
+        mock_loader.return_value = MagicMock(spec=BaseModel)
         _build_from_architecture("dilated_cnn", Path("/fake.ckpt"), "cuda:0")
         mock_loader.assert_called_once_with(Path("/fake.ckpt"), map_location="cuda:0")
 
@@ -346,7 +347,7 @@ class TestBuildFromArchitecture:
     @patch("regrex.models.model_zoo._load_via_lightning_module")
     def test_architecture_without_dedicated_loader_falls_back(self, mock_fallback, architecture):
         """AlphaGenome (no dedicated loader) and unknown archs reconstruct generically."""
-        mock_model = MagicMock(spec=nn.Module)
+        mock_model = MagicMock(spec=BaseModel)
         mock_fallback.return_value = mock_model
         result = _build_from_architecture(architecture, Path("/fake.ckpt"), None)
         mock_fallback.assert_called_once_with(Path("/fake.ckpt"))
@@ -383,7 +384,7 @@ class TestLoadModelDirectHubRepo:
 
     @patch("regrex.models.model_zoo._load_from_hf_repo")
     def test_repo_id_with_slash_triggers_hub_download(self, mock_hf_repo, sample_registry):
-        mock_model = MagicMock(spec=nn.Module)
+        mock_model = MagicMock(spec=BaseModel)
         mock_hf_repo.return_value = mock_model
 
         result = load_model("org/my-private-model", registry_path=sample_registry)
@@ -393,7 +394,7 @@ class TestLoadModelDirectHubRepo:
 
     @patch("regrex.models.model_zoo._load_from_hf_repo")
     def test_passes_hf_token_to_hub_repo_loader(self, mock_hf_repo, sample_registry):
-        mock_hf_repo.return_value = MagicMock(spec=nn.Module)
+        mock_hf_repo.return_value = MagicMock(spec=BaseModel)
 
         load_model("org/my-model", registry_path=sample_registry, hf_token="secret")
 
@@ -401,7 +402,7 @@ class TestLoadModelDirectHubRepo:
 
     @patch("regrex.models.model_zoo._load_from_hf_repo")
     def test_passes_device_and_cache_dir(self, mock_hf_repo, sample_registry):
-        mock_hf_repo.return_value = MagicMock(spec=nn.Module)
+        mock_hf_repo.return_value = MagicMock(spec=BaseModel)
 
         load_model(
             "org/my-model",
@@ -430,7 +431,7 @@ class TestLoadFromHfRepo:
     def test_downloads_and_loads_ckpt(self, mock_list, mock_download, mock_load_ckpt, _mock_token):
         mock_list.return_value = ["model.ckpt", "README.md"]
         mock_download.return_value = "/tmp/cached/model.ckpt"
-        mock_model = MagicMock(spec=nn.Module)
+        mock_model = MagicMock(spec=BaseModel)
         mock_load_ckpt.return_value = mock_model
 
         result = _load_from_hf_repo("org/model", hf_token="token")
@@ -471,7 +472,7 @@ class TestLoadLocalCheckpoint:
         ckpt = tmp_path / "model.ckpt"
         ckpt.write_text("fake")
         mock_torch_load.return_value = {"hyper_parameters": {}}
-        mock_model = MagicMock(spec=nn.Module)
+        mock_model = MagicMock(spec=BaseModel)
         mock_build.return_value = mock_model
 
         result = _load_local_checkpoint(ckpt, device="cpu")
@@ -486,7 +487,7 @@ class TestLoadLocalCheckpoint:
         ckpt = tmp_path / "model.ckpt"
         ckpt.write_text("fake")
         mock_torch_load.return_value = {"hyper_parameters": {"finetuning_config": {"adapter": {}}}}
-        mock_model = MagicMock(spec=nn.Module)
+        mock_model = MagicMock(spec=BaseModel)
         mock_fallback.return_value = mock_model
 
         result = _load_local_checkpoint(ckpt, device="cpu")
@@ -506,7 +507,7 @@ class TestLoadViaLightningModule:
     def test_finetuning_config_checkpoint_reconstructs(self, tmp_path):
         ckpt = tmp_path / "finetune.ckpt"
         self._save_checkpoint(ckpt, {"model_config": {}, "finetuning_config": {"adapter": {}}})
-        fake_model = MagicMock(spec=nn.Module)
+        fake_model = MagicMock(spec=BaseModel)
         fake_module = MagicMock()
         fake_module.model = fake_model
 

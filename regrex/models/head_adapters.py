@@ -27,6 +27,7 @@ from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_onehot
 
 if TYPE_CHECKING:
+    from regrex.data.target_view import TargetView
     from regrex.models.dilated_cnn import DilatedCNN
 
 logger = setup_logger(__name__)
@@ -80,6 +81,18 @@ class BaseAdapter(BaseModel):
     def target_names(self, value: list[str] | dict[str, list[str]]) -> None:
         """Allow overriding target names."""
         self._target_names = value
+
+    @property
+    def trained_target_views(self) -> "dict[str, TargetView] | None":
+        """Trained views carried by the wrapped model until the run binds its own.
+
+        An adapter replaces the head, not the pretrained provenance: what the wrapped model
+        was trained on stays the honest answer until the current run attaches its resolved
+        views. Adapters set on this object take precedence, so binding the run's views works
+        exactly as it does on any other model.
+        """
+        own = getattr(self, "_trained_target_views", None)
+        return own if own is not None else self.base_model.trained_target_views
 
     @property
     def input_length(self) -> int:

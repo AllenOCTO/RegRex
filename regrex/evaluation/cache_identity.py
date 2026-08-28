@@ -20,7 +20,7 @@ from regrex.data.target_transforms import BorzoiSquashedScale
 from regrex.models.base import BaseModel
 from regrex.utils.versioning import get_git_info
 
-PREDICTION_CACHE_SCHEMA_VERSION = 4
+PREDICTION_CACHE_SCHEMA_VERSION = 5
 _HASH_CHUNK_SIZE_BYTES = 1024 * 1024
 _PATH_KEY_SUFFIXES = ("_path", "_root", "_dir")
 _ZARR_METADATA_NAMES = {".zarray", ".zattrs", ".zgroup", ".zmetadata", "zarr.json"}
@@ -316,6 +316,26 @@ def build_dataset_cache_identity(dataset: object) -> dict[str, object]:
     return identity
 
 
+def _trained_view_identity(model: BaseModel) -> dict[str, str] | None:
+    """Per-species fingerprints of the views a model's checkpoint was trained on.
+
+    The model state fingerprint covers weights only, so two checkpoints with identical
+    weights but different recorded trained views would otherwise share a cache entry.
+    This is the *checkpoint's* trained identity, deliberately distinct from the runtime
+    target-view key the dataset identity already carries for the current run.
+
+    Args:
+        model: Loaded model, possibly carrying trained views.
+
+    Returns:
+        ``{species: fingerprint}``, or ``None`` when the trained views are unknown.
+    """
+    views = model.trained_target_views
+    if not views:
+        return None
+    return {species: view.fingerprint for species, view in sorted(views.items())}
+
+
 def build_prediction_cache_identity(
     model: BaseModel,
     model_reference: str | None,
@@ -341,6 +361,7 @@ def build_prediction_cache_identity(
             "state_sha256": _model_state_fingerprint(model),
             "structure": _model_structure_identity(model),
             "target_names": _canonical_value(model.target_names),
+            "trained_target_views": _trained_view_identity(model),
             "input_length": model.input_length,
             "bin_size": model.bin_size,
             "output_bins": model.output_bins,
