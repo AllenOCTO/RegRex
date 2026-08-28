@@ -197,7 +197,7 @@ def _validate_optional_mask(
 ) -> None:
     """Reject a mask for a split that has no sequence tensors."""
     if content_mask is not None and sequences is None:
-        msg = f"{split}_content_mask requires the corresponding {split}_sequences and targets"
+        msg = f"{split}_content_mask requires the corresponding {split}_sequences and {split}_targets"
         logger.error(msg)
         raise ValueError(msg)
 
