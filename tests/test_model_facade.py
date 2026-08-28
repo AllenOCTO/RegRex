@@ -46,12 +46,7 @@ class TestRegRexModel:
             RegRexModel(model).predict_variant(variant_data)
 
     def test_predict_variant_returns_single_row(self, model, variant_data):
-        single = VariantData(
-            wt_sequences=variant_data.wt_sequences[:1],
-            alt_sequences=variant_data.alt_sequences[:1],
-            metadata_df=variant_data._metadata_df.iloc[:1],
-            input_length=SEQ_LEN,
-        )
+        single = variant_data[:1]
         result = RegRexModel(model).predict_variant(single)
         assert len(result.table) == 1
 
