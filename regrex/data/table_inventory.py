@@ -276,8 +276,16 @@ def register_table(
         The registered entry.
 
     Raises:
+        ValueError: ``kind`` is not one of ``TABLE_KINDS``.
         FileNotFoundError: ``table_path`` does not exist.
     """
+    # ``TableKind`` is only a static hint, so untyped callers (Hydra configs, scripts) could
+    # otherwise persist an entry that no reader ever looks for.
+    if kind not in TABLE_KINDS:
+        msg = f"[{species}] cannot register table: unknown kind {kind!r}; expected one of {list(TABLE_KINDS)}."
+        logger.error(msg)
+        raise ValueError(msg)
+
     if not path_exists(table_path):
         msg = f"[{species}] cannot register {kind} table: {table_path} does not exist"
         logger.error(msg)

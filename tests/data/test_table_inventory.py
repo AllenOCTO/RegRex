@@ -84,6 +84,23 @@ class TestRegistration:
         assert (entry.sha256, entry.n_rows) == (sha256, N)
         assert entry.produced_by == "test"
 
+    def test_unknown_kind_is_rejected_before_writing(self, dataset_dir):
+        """``TableKind`` is a static hint only; an untyped caller must not poison the store."""
+        store = dataset_dir / "data.zarr"
+        coords_path = dataset_dir / "tables" / f"{SPECIES}_coords.parquet"
+        before = read_inventory(zarr.open_group(str(store), mode="r"))
+
+        with pytest.raises(ValueError, match="unknown kind"):
+            register_table(
+                store_path=store,
+                species=SPECIES,
+                kind="cords",  # type: ignore[arg-type]
+                table_path=coords_path,
+                produced_by="test",
+            )
+
+        assert read_inventory(zarr.open_group(str(store), mode="r")) == before
+
     def test_legacy_store_reports_empty_inventory(self, tmp_path):
         _build_dataset_dir(tmp_path / "ds", register=False)
         assert read_inventory(zarr.open_group(str(tmp_path / "ds" / "data.zarr"), mode="r")) == EMPTY_INVENTORY

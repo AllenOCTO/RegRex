@@ -285,16 +285,19 @@ def _target_view_identity(dataset: object) -> dict[str, object]:
 
 
 def _table_identity(dataset: object) -> dict[str, object]:
-    """Content identity of the registered sidecar tables the dataset actually used.
+    """Content identity of every sidecar table the dataset actually read.
 
     Coords determine split membership and the padding-derived masks; a specificity table,
     when the filter is enabled, determines which rows are selected. Both therefore change
-    what a cache holds and must be part of its identity. Only registered tables contribute
-    (their digest is already known), and only content -- rows, SHA-256, kind, external flag
-    -- never filesystem paths, so a relocated dataset still hits its cache.
+    what a cache holds and must be part of its identity. Registered tables read from their
+    registered location with verification enabled contribute their known digest; tables that
+    were overridden, unregistered, or read with verification disabled contribute a digest of
+    the file as read, marked unverified. Only content -- rows, SHA-256, kind, external and
+    registration flags -- contributes, never filesystem paths, so a relocated dataset still
+    hits its cache.
 
-    Datasets with no inventory contribute nothing, leaving legacy cache identities
-    byte-for-byte unchanged.
+    Datasets that expose no table identity at all (for example non-Zarr or mock datasets)
+    contribute nothing, leaving those cache identities byte-for-byte unchanged.
     """
     tables = getattr(dataset, "table_identity", None)
     if not isinstance(tables, Mapping) or not tables:
