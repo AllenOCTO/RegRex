@@ -37,6 +37,7 @@ defaults:
   - callbacks@callbacks.early_stopping: early_stopping
   - callbacks@callbacks.correlation_heatmap: correlation_heatmap
   - callbacks@callbacks.visualize_tracks: visualize_tracks
+  - finetune_policy@finetuning.policy: full
   - override hydra/job_logging: custom
   - _self_
 
@@ -66,8 +67,7 @@ finetuning:
 
   # 3. Freeze nothing — fine-tune the entire model end to end. An empty
   #    freeze_groups leaves all parameters trainable.
-  freezing:
-    freeze_groups: []
+  # Full finetune: see the finetune_policy config group (full).
 
 # Model config (unused in fine-tuning, kept for compatibility).
 model_config: {}

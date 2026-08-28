@@ -1,0 +1,7 @@
+# Explicit group selection. Usually set one; when both are set, trainable groups
+# override broader frozen groups.
+#   trainable_groups: [embedders, head]  # everything else frozen and in eval()
+#   frozen_groups: [conv_tower, transformer]  # everything else trainable and in train()
+mode: custom
+trainable_groups: [head]
+adapt_batchnorm: false

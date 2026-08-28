@@ -32,7 +32,7 @@ e.g. ``train__corr__human``, ``val__corr__mouse__track1``.
 """
 
 import copy
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import hydra
 import lightning as L
@@ -47,6 +47,9 @@ from regrex.training.batch_utils import (
     process_single_batch,
 )
 from regrex.utils.logger import setup_logger
+
+if TYPE_CHECKING:
+    from regrex.training.finetune_policy import FinetunePolicy, ResolvedFinetunePolicy
 
 logger = setup_logger(__name__)
 
@@ -115,7 +118,8 @@ class BaseLightningModule(L.LightningModule):
         self.mode = mode
         self.species = species if isinstance(species, (list, ListConfig)) else [species]
 
-        # Finetuning mode: load pretrained model, optionally adapt it, apply freezing
+        # Finetuning mode: load pretrained model, optionally adapt it, apply the policy
+        self._finetune_policy: ResolvedFinetunePolicy | None = None
         if finetuning_config is not None:
             self.model: BaseModel = self._build_finetuning_model(finetuning_config, target_names)
         else:
@@ -170,14 +174,15 @@ class BaseLightningModule(L.LightningModule):
             finetuning_config: Dict with keys:
                 - pretrained_model: config for loading pretrained model
                 - adapter: optional config for changing the prediction interface
-                - freezing: config for freezing (freeze_groups or unfreeze_groups)
+                - policy: fine-tuning policy (see :mod:`regrex.training.finetune_policy`)
+                - freezing: deprecated inline freezing block (requires_grad only)
             target_names: Target names for the new head
 
         Returns:
             Model ready for finetuning
         """
         from regrex.models.head_adapters import get_adapter_for_model
-        from regrex.training.freezing import apply_freezing_config
+        from regrex.training.finetune_policy import build_policy
 
         logger.info("Building model for finetuning mode")
 
@@ -244,14 +249,57 @@ class BaseLightningModule(L.LightningModule):
             finetuning_model = pretrained_model
             logger.info(f"Using pretrained model unchanged with {num_tracks} output tracks")
 
-        # 4. Apply freezing
-        freezing_config = finetuning_config.get("freezing")
-        if freezing_config:
-            apply_freezing_config(finetuning_model, freezing_config)
-        else:
-            logger.warning("No freezing config provided - all parameters will be trainable")
+        # 4. Apply the fine-tuning policy (parameter freezing + module train/eval modes)
+        policy = build_policy(finetuning_config)
+        resolved = policy.resolve(cast(nn.Module, finetuning_model))
+        resolved.apply()
+        logger.info(resolved.describe())
+        self._finetune_policy = resolved
 
         return cast(BaseModel, finetuning_model)
+
+    # ------------------------------------------------------------------
+    # Fine-tuning policy lifecycle
+    # ------------------------------------------------------------------
+
+    @property
+    def finetune_policy(self) -> "FinetunePolicy | None":
+        """The active fine-tuning policy, or ``None`` when training from scratch."""
+        resolved = getattr(self, "_finetune_policy", None)
+        return resolved.policy if resolved is not None else None
+
+    def set_finetune_policy(self, policy: "FinetunePolicy") -> None:
+        """Replace the active fine-tuning policy and apply it immediately.
+
+        Used by two-stage fine-tuning, where Stage 2 unfreezes backbone groups. Without
+        this the Stage-1 policy would be re-asserted at the next epoch boundary.
+
+        Args:
+            policy: The new policy to resolve and apply.
+        """
+        resolved = policy.resolve(cast(nn.Module, self.model))
+        resolved.apply()
+        logger.info(resolved.describe())
+        self._finetune_policy = resolved
+
+    def _reassert_finetune_modes(self) -> None:
+        """Re-apply module train/eval modes after Lightning flips the whole module."""
+        resolved = getattr(self, "_finetune_policy", None)
+        if resolved is not None:
+            resolved.apply_module_modes()
+
+    def on_train_start(self) -> None:
+        """Assert the fine-tuning policy's module modes at the start of fit."""
+        self._reassert_finetune_modes()
+
+    def on_train_epoch_start(self) -> None:
+        """Re-assert module modes: Lightning calls ``train()`` on the whole module here."""
+        self._reassert_finetune_modes()
+
+    def on_validation_model_train(self) -> None:
+        """Restore training modes after validation, honouring the fine-tuning policy."""
+        super().on_validation_model_train()
+        self._reassert_finetune_modes()
 
     # ------------------------------------------------------------------
     # Forward

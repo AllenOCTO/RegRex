@@ -47,7 +47,7 @@ Key `finetuning` options in `conf/config_finetune.yaml`:
 |-----------|-------------|---------|
 | `finetuning.pretrained_model.model_name` | HuggingFace model ID | `EleutherAI/enformer-official-rough` |
 | `finetuning.adapter.post_transformer_embed` | Use pre-pointwise embeddings | `false` |
-| `finetuning.freezing.unfreeze_groups` | Parameter groups to keep trainable | `[head]` |
+| `finetune_policy@finetuning.policy` | Fine-tuning policy group (`head_only`, `full`, `custom`) | `head_only` |
 
 ## Borzoi finetuning
 
@@ -85,7 +85,7 @@ Key `finetuning` options in `conf/config_finetune_alphagenome.yaml`:
 | `finetuning.pretrained_model.primary_resolution` | Output resolution (1 or 128 bp) | `128` |
 | `finetuning.pretrained_model.prediction_space` | Wrapper output space; see [training](training.md#alphagenome) | `experimental` |
 | `finetuning.adapter.modality` | Head modality (must match above) | `atac` |
-| `finetuning.freezing.unfreeze_groups` | Parameter groups to keep trainable | `[head]` |
+| `finetune_policy@finetuning.policy` | Fine-tuning policy group (`head_only`, `full`, `custom`) | `head_only` |
 
 To finetune with a different modality (e.g. RNA-seq):
 
@@ -102,7 +102,8 @@ To partially unfreeze (embedders + head, transformer stays frozen):
 
 ```bash
 uv run python regrex/train.py --config-name config_finetune_alphagenome \
-    'finetuning.freezing.unfreeze_groups=[embedders,head]' \
+    finetune_policy@finetuning.policy=custom \
+    'finetuning.policy.trainable_groups=[embedders,head]' \
     data.zarr_root=/path/to/data.zarr \
     data.split_config.tables_dir=/path/to/tables \
     name=finetuned_alphagenome_partial
@@ -121,20 +122,43 @@ uv sync --group notebooks
 uv run jupytext --to notebook tutorials/dilated_cnn_finetuning.py
 ```
 
-## Switching between `unfreeze_groups` and `freeze_groups`
+## Fine-tuning policy
 
-The default configs use `unfreeze_groups` (freeze everything except listed groups). To use `freeze_groups` instead (keep everything trainable except listed groups), you must remove the existing key with `~` and add the new one with `+`:
+A fine-tuning policy controls **both** which parameters receive gradients and which
+modules run in `train()` vs `eval()`. Freezing `requires_grad` alone is not enough:
+Lightning puts the whole model in `train()` at every epoch, so a "frozen" backbone would
+keep adapting its BatchNorm running statistics and applying Dropout noise. The policy is
+re-asserted at every train-mode transition (fit start, epoch start, after validation).
+
+Policies live in the `finetune_policy` config group and are composed into
+`finetuning.policy`:
+
+| Policy | Semantics |
+|--------|-----------|
+| `head_only` (default) | Head group(s) trainable and in `train()`; every other module frozen and in `eval()`. Fails loudly if no trainable head group can be identified. |
+| `full` | Whole model trainable and in `train()`. |
+| `custom` | Set `trainable_groups` (everything else frozen), `frozen_groups` (everything else trainable), or both when a narrower trainable group must override a broader frozen group. Module modes are derived from trainability. |
+
+`adapt_batchnorm: false` (the default) holds frozen BatchNorm running statistics fixed.
+Set it to `true` to let frozen normalization layers keep adapting to the fine-tuning data.
 
 ```bash
 # Freeze only the conv_tower; everything else (transformer + head) stays trainable
 uv run python regrex/train.py --config-name config_finetune \
-    '~finetuning.freezing.unfreeze_groups' \
-    '+finetuning.freezing.freeze_groups=[conv_tower]' \
+    finetune_policy@finetuning.policy=custom \
+    '~finetuning.policy.trainable_groups' \
+    '+finetuning.policy.frozen_groups=[conv_tower]' \
     data=single_species data.zarr_root=/path/to/data.zarr \
     name=enformer_freeze_conv
+
+# Full finetune with BatchNorm adaptation
+uv run python regrex/train.py --config-name config_finetune_dilated_cnn \
+    finetune_policy@finetuning.policy=full \
+    finetuning.policy.adapt_batchnorm=true \
+    name=dilated_cnn_full
 ```
 
-This is necessary because Hydra's struct mode does not allow adding undeclared keys without `+`, and having both `freeze_groups` and `unfreeze_groups` present raises an error. Available groups per model:
+Available groups per model:
 
 | Model | Groups |
 |-------|--------|
@@ -143,7 +167,12 @@ This is necessary because Hydra's struct mode does not allow adding undeclared k
 | AlphaGenome | `backbone`, `encoder`, `transformer`, `embedders`, `head` |
 | DilatedCNN | `backbone`, `conv_blocks`, `head` |
 
-Alternatively, edit the YAML config directly to use `freeze_groups` without any CLI gymnastics.
+Each run logs one summary line describing the active policy, the frozen/trainable groups,
+the module-mode behaviour, BatchNorm adaptation, and the trainable parameter share.
+
+The older inline `finetuning.freezing` block (`freeze_groups` / `unfreeze_groups`) still
+works and is mapped onto an equivalent `custom` policy, but it is deprecated and logs a
+warning; it must not be combined with `finetuning.policy`.
 
 ## Differences from training from scratch
 
@@ -151,7 +180,7 @@ Alternatively, edit the YAML config directly to use `freeze_groups` without any 
 |--------|---------------|---------------------|
 | Model init | Random weights | Pretrained from HuggingFace |
 | Default LR | `1e-4` | `1e-4` |
-| Layer freezing | No | Yes (configurable) |
+| Layer freezing | No | Yes (via `finetune_policy`) |
 | DilatedCNN support | Yes | Yes |
 
 ## Outputs

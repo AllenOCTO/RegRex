@@ -11,6 +11,7 @@ defaults:
   - callbacks@callbacks.early_stopping: early_stopping
   - callbacks@callbacks.correlation_heatmap: correlation_heatmap
   - callbacks@callbacks.visualize_tracks: visualize_tracks
+  - finetune_policy@finetuning.policy: head_only
   - override hydra/job_logging: custom
   - _self_
 
@@ -46,13 +47,7 @@ finetuning:
     # num_tracks is inferred from data.target_names
 
   # 3. Freezing configuration
-  freezing:
-    unfreeze_groups: [head]  # Keep only the new head trainable, freeze everything else
-    # For more control, use freeze_groups instead:
-    #   - Enformer:    freeze_groups: [backbone, conv_tower]
-    #   - Borzoi:      freeze_groups: [conv_tower, transformer]
-    #   - AlphaGenome: freeze_groups: [encoder, transformer]   (see config_finetune_alphagenome.yaml)
-    #   - DilatedCNN:  freeze_groups: [backbone]               (see config_finetune_dilated_cnn.yaml)
+  # 3. Fine-tuning policy: see the finetune_policy config group (head_only by default).
     # To partially unfreeze the transformer:
     #   unfreeze_groups: [head, transformer]
 

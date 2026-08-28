@@ -72,6 +72,13 @@ def run_second_stage[ModuleT: L.LightningModule](
     # the whole model at second_stage_lr.
     unfreeze_named_groups(cast(nn.Module, model.model), unfreeze_groups)
 
+    # Widen the fine-tuning policy so the newly trainable groups also run in train() mode;
+    # otherwise the Stage-1 policy would re-freeze them at the next epoch boundary.
+    policy = getattr(model, "finetune_policy", None)
+    set_policy = getattr(model, "set_finetune_policy", None)
+    if policy is not None and callable(set_policy):
+        set_policy(policy.with_additional_trainable_groups(unfreeze_groups))
+
     trainer = make_trainer(second_stage_epochs)
     logger.info(f"Stage 2: fitting for up to {second_stage_epochs} epochs (unfroze {unfreeze_groups})")
     trainer.fit(model, datamodule=datamodule)

@@ -25,7 +25,7 @@ To finetune a pretrained model::
 **Two-stage finetuning** (optional): add a ``two_stage`` block to a finetuning config to
 run a frozen-backbone head probe (Stage 1) followed by a reload-best + unfreeze + continue
 pass (Stage 2), matching the lentiMPRA reference recipe. Stage 1 uses the normal
-``finetuning.freezing`` (e.g. ``unfreeze_groups: [head]``) and ``trainer.max_epochs``; then
+``finetuning.policy`` (e.g. ``head_only``) and ``trainer.max_epochs``; then
 the best Stage-1 checkpoint is reloaded, ``unfreeze_groups`` are unfrozen, and the whole
 model is trained for ``second_stage_epochs`` at ``second_stage_lr`` (see
 :func:`regrex.training.two_stage.run_second_stage`)::
@@ -177,11 +177,6 @@ def main(cfg: DictConfig):
             logger.info(f"  Adapter type: {cfg.finetuning.adapter.get('model_type', 'generic')}")
         else:
             logger.info("  Adapter: none (pretrained model is used unchanged)")
-        if "freezing" in cfg.finetuning:
-            if "freeze_groups" in cfg.finetuning.freezing:
-                logger.info(f"  Freeze groups: {cfg.finetuning.freezing.freeze_groups}")
-            elif "unfreeze_groups" in cfg.finetuning.freezing:
-                logger.info(f"  Unfreeze groups: {cfg.finetuning.freezing.unfreeze_groups}")
         model_config = cfg.get("model_config", {})
     else:
         logger.info(f"Initializing {model_choice} model in {cfg.mode} mode...")

@@ -63,7 +63,7 @@ from regrex.data.sequence_classification import SequenceClassificationDataModule
 from regrex.data.splitters import KFoldSplitter
 from regrex.models.head_adapters import DilatedCNNAdapter
 from regrex.models.model_zoo import load_model
-from regrex.training.freezing import apply_freezing_config
+from regrex.training.finetune_policy import FinetunePolicy
 from regrex.training.metrics import (
     MulticlassAUROCMetric,
     MulticlassBalancedAccuracyMetric,
@@ -115,11 +115,11 @@ logger.info(f"train={len(datamodule.train_dataset)}  val={len(datamodule.val_dat
 pretrained = load_model("BG-human-dilatedCNN", mode="train")
 adapter = DilatedCNNAdapter(pretrained, num_tracks=len(class_names), disable_output_activation=True).to(DEVICE)
 adapter.target_names = class_names
-apply_freezing_config(adapter, {"unfreeze_groups": ["head"]})
-
-# eval() so the frozen backbone's BatchNorm running stats are not updated by finetuning;
-# the head has no BatchNorm and still receives gradients.
-adapter.eval()
+# The head_only policy freezes the backbone *and* puts it in eval(), so its BatchNorm
+# running stats are not updated by finetuning; the head still receives gradients.
+head_only = FinetunePolicy(mode="head_only").resolve(adapter)
+head_only.apply()
+logger.info(head_only.describe())
 trainable = [p for p in adapter.parameters() if p.requires_grad]
 logger.info(f"Trainable params: {sum(p.numel() for p in trainable)}")
 
@@ -196,6 +196,6 @@ plt.show()
 #   above, or loop `fold=0..4` here) and pool the held-out predictions before scoring.
 # * A **linear probe** on the frozen accessibility backbone is the quick baseline and
 #   tends to score near chance here. To let the model actually fit the task, unfreeze the
-#   backbone — `apply_freezing_config(adapter, {"unfreeze_groups": ["head", "backbone"]})`
-#   above, or `finetuning.freezing.unfreeze_groups=[head,backbone]` on the `train.py`
+#   backbone — `FinetunePolicy(mode="full").resolve(adapter).apply()`
+#   above, or `finetune_policy@finetuning.policy=full` on the `train.py`
 #   command — ideally as a longer GPU job.
