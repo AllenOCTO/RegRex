@@ -29,7 +29,7 @@ from regrex.generating.results import GenerationResult
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
-logger = setup_logger(__name__, level="DEBUG")
+logger = setup_logger(__name__)
 
 #: Matches ``conf/generator/*.yaml``'s default ``output_path: ${hydra:run.dir}/generated_sequences``.
 _DEFAULT_ARTIFACT_SUBDIR = "generated_sequences"
@@ -178,8 +178,8 @@ def run_generation(
             resolved_generator.log_results(raw_results)
 
         logger.info("Generation workflow completed successfully!")
-    except Exception as exc:
-        logger.error(f"Generation failed: {exc}")
+    except Exception:
+        logger.exception("Generation failed")
         raise
     finally:
         if wandb_run:

@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import torch
-from omegaconf import OmegaConf
+from omegaconf import DictConfig, OmegaConf
 
 from regrex.experiments.generation import GenerationExperiment
 from regrex.generating.results import GenerationResult
@@ -44,7 +44,7 @@ class _MockOracle(torch.nn.Module):
         return self.linear.parameters()
 
 
-def _base_config(tmp_path: Path) -> OmegaConf:
+def _base_config(tmp_path: Path) -> DictConfig:
     return OmegaConf.create(
         {
             "name": "test-generation-experiment",
