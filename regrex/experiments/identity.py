@@ -12,6 +12,9 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import cast
+
+from omegaconf import DictConfig, OmegaConf
 
 #: Bumping this changes every experiment id. Bump only when the identity payload shape
 #: (not the scientific config itself) changes in a way that should invalidate old ids.
@@ -40,6 +43,7 @@ DEFAULT_EXCLUDED_KEY_NAMES: frozenset[str] = frozenset(
     {
         "num_workers",
         "output_dir",
+        "output_path",
         "work_dir",
         "run_dir",
         "dpi",
@@ -122,6 +126,47 @@ def scientific_config_view(
     }
 
 
+def resolve_config_for_identity(
+    config: Mapping[str, object],
+    *,
+    excluded_paths: frozenset[str] = DEFAULT_EXCLUDED_PATHS,
+    excluded_key_names: frozenset[str] = DEFAULT_EXCLUDED_KEY_NAMES,
+) -> dict[str, object]:
+    """Filter operational keys before resolving a Hydra configuration.
+
+    Filtering first prevents operational interpolations such as
+    ``${hydra:run.dir}`` from requiring an active Hydra runtime merely to compute
+    scientific identity. Plain mappings retain their existing literal-value behavior.
+
+    Args:
+        config: Plain mapping or OmegaConf ``DictConfig``.
+        excluded_paths: Dotted paths and subtrees to remove.
+        excluded_key_names: Bare key names to remove at any depth.
+
+    Returns:
+        A plain dictionary containing only resolved scientific configuration.
+    """
+    if not isinstance(config, DictConfig):
+        return scientific_config_view(
+            config,
+            excluded_paths=excluded_paths,
+            excluded_key_names=excluded_key_names,
+        )
+
+    unresolved = OmegaConf.to_container(config, resolve=False)
+    if not isinstance(unresolved, Mapping):
+        raise TypeError("experiment configuration must resolve to a mapping")
+    filtered = scientific_config_view(
+        cast(Mapping[str, object], unresolved),
+        excluded_paths=excluded_paths,
+        excluded_key_names=excluded_key_names,
+    )
+    resolved = OmegaConf.to_container(OmegaConf.create(filtered), resolve=True)
+    if not isinstance(resolved, dict):
+        raise TypeError("experiment configuration must resolve to a dictionary")
+    return cast(dict[str, object], resolved)
+
+
 def compute_experiment_id(
     config: Mapping[str, object],
     *,
@@ -150,8 +195,10 @@ def compute_experiment_id(
     Returns:
         A ``length``-character lowercase hex digest.
     """
-    scientific_view = scientific_config_view(
-        config, excluded_paths=excluded_paths, excluded_key_names=excluded_key_names
+    scientific_view = resolve_config_for_identity(
+        config,
+        excluded_paths=excluded_paths,
+        excluded_key_names=excluded_key_names,
     )
     payload = {"schema_version": schema_version, "config": scientific_view}
     digest = hashlib.sha256(canonical_json(payload).encode()).hexdigest()
