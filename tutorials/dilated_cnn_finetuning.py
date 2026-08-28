@@ -248,11 +248,13 @@ experiment = TrainingExperiment.finetune(
     preset="dilated_cnn",
     data=None,
     policy="head_only",
+    loss="mse",
     adapter={"num_tracks": len(NEW_TRACKS)},
     name="dilated_cnn_synthetic_finetune",
     model_object=training_module,
     datamodule_object=datamodule,
     overrides={
+        "learning_rate": 1e-2,
         "trainer.max_epochs": 15,
         "trainer.accelerator": "cpu",
         "trainer.devices": 1,
