@@ -142,10 +142,18 @@ class TestRunnerExperimentParity:
 
         assert isinstance(experiment_result, GenerationResult)
         assert isinstance(direct_result, GenerationResult)
-        torch.testing.assert_close(
-            experiment_result["designed_sequences"].shape, direct_result["designed_sequences"].shape
-        )
+        assert experiment_result["designed_sequences"].shape == direct_result["designed_sequences"].shape
         assert experiment_result.output_dir == expected_output_dir
+
+    def test_output_dir_is_stable_for_experiment_lifetime(self, tmp_path):
+        cfg = _base_config(tmp_path)
+        del cfg.name
+        experiment = GenerationExperiment(cfg, models=[_MockOracle()])
+
+        first = experiment.output_dir
+        second = experiment.output_dir
+
+        assert first == second
 
 
 class TestGenerationResult:

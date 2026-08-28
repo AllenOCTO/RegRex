@@ -71,6 +71,7 @@ class GenerationExperiment:
             self._models = None
         self._sequence_provider = sequence_provider
         self._generator = generator
+        self._resolved_output_dir: Path | None = None
 
     @classmethod
     def from_config(
@@ -123,10 +124,12 @@ class GenerationExperiment:
         keyed on ``experiment_id`` instead of raising, since ``name`` is cosmetic for
         generation, not part of the scientific identity.
         """
-        try:
-            return resolve_output_dir(self.config)
-        except KeyError:
-            return resolve_output_dir({"name": self.experiment_id})
+        if self._resolved_output_dir is None:
+            try:
+                self._resolved_output_dir = resolve_output_dir(self.config)
+            except KeyError:
+                self._resolved_output_dir = resolve_output_dir({"name": self.experiment_id})
+        return self._resolved_output_dir
 
     def _live_objects(self) -> dict[str, Any]:
         """Map live (non-config) inputs by name, for serializability reporting."""
