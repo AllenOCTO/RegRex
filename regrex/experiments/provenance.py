@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import platform
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,7 +37,7 @@ class Provenance:
     host: str
     started_at: str
     completed_at: str | None
-    artifacts: dict[str, str] = field(default_factory=dict)
+    artifacts: dict[str, str | list[str]] = field(default_factory=dict)
 
     def to_json_dict(self) -> dict[str, object]:
         """Return this provenance record as a plain JSON-safe dict."""
@@ -52,7 +52,7 @@ def build_provenance(
     completed_at: datetime | None = None,
     seed: int | None = None,
     device: str | None = None,
-    artifacts: Mapping[str, Path] | None = None,
+    artifacts: Mapping[str, Path | Sequence[Path]] | None = None,
 ) -> Provenance:
     """Build a :class:`Provenance` record from a resolved config and run metadata.
 
@@ -66,7 +66,8 @@ def build_provenance(
         completed_at: Run end time, if the run has finished.
         seed: Seed used for the run, if any.
         device: Device the run executed on, if known.
-        artifacts: Mapping of artifact name to path; stored as strings.
+        artifacts: Mapping of artifact name to one path or an ordered path
+            sequence; stored as strings or string lists.
 
     Returns:
         A JSON-safe :class:`Provenance` record ready for :func:`write_provenance`.
@@ -84,7 +85,10 @@ def build_provenance(
         host=platform.node(),
         started_at=started_at.astimezone(UTC).isoformat(),
         completed_at=completed_at.astimezone(UTC).isoformat() if completed_at is not None else None,
-        artifacts={name: str(path) for name, path in (artifacts or {}).items()},
+        artifacts={
+            name: str(paths) if isinstance(paths, Path) else [str(path) for path in paths]
+            for name, paths in (artifacts or {}).items()
+        },
     )
 
 
