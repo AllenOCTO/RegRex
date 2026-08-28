@@ -224,9 +224,9 @@ val_targets = targets[N_TRAIN:].cpu()
 train_content_mask = torch.ones_like(train_sequences, dtype=torch.bool)
 val_content_mask = torch.ones_like(val_sequences, dtype=torch.bool)
 
-training_backbone = copy.deepcopy(frozen).cpu()
+training_model = copy.deepcopy(frozen).cpu()
 training_module = BaseModelFinetuneModule(
-    training_backbone,
+    training_model,
     loss_fn=nn.MSELoss(),
     learning_rate=1e-2,
 )
@@ -255,6 +255,7 @@ experiment = TrainingExperiment.finetune(
     datamodule_object=datamodule,
     overrides={
         "learning_rate": 1e-2,
+        "data.batch_size": 64,
         "trainer.max_epochs": 15,
         "trainer.accelerator": "cpu",
         "trainer.devices": 1,
