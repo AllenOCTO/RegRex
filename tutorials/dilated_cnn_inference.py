@@ -126,6 +126,21 @@ logger.info(f"Predictions shape: {tuple(result.predictions.shape)}")
 logger.info(f"Tracks: {len(result.target_names)}")
 
 # %% [markdown]
+# The same call is available through the shorter interactive facade, which
+# wraps an already-loaded model (composition, not subclassing) and delegates
+# to the identical `predict_sequences` core above:
+#
+# ```python
+# from regrex.model_facade import RegRexModel
+#
+# result = RegRexModel(model).predict(genomic_data, batch_size=BATCH_SIZE, show_progress=True)
+# ```
+#
+# A config-driven, headless equivalent (`InferenceExperiment`) is used by
+# `regrex/inference.py task=predict`; see the inference guide for the
+# `preview()`/`save_config()`/`run()` surface it adds on top of the same core.
+
+# %% [markdown]
 # ## Predictions as DataFrame
 #
 # This model is scalar (``output_bins == 1``), so ``to_scalar_frame()`` gives one

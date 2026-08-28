@@ -15,6 +15,7 @@ from regrex.experiments.identity import (
     compute_experiment_id,
     scientific_config_view,
 )
+from regrex.experiments.inference import InferenceExperiment, InferenceExperimentResult
 from regrex.experiments.paths import resolve_output_dir
 from regrex.experiments.preview import (
     CompatibilityIssue,
@@ -31,6 +32,8 @@ __all__ = [
     "DEFAULT_EXCLUDED_PATHS",
     "CompatibilityIssue",
     "ExperimentPreview",
+    "InferenceExperiment",
+    "InferenceExperimentResult",
     "NonSerializableInput",
     "Provenance",
     "build_provenance",
