@@ -56,6 +56,17 @@ usage patterns.
       show_source: true
       members_order: source
 
+## Data preparation job
+
+`DataPreparationJob` is a thin, config-driven Python facade over `zarr_build`'s
+`build_from_cfg`: `python -m regrex.data.zarr_build` and `DataPreparationJob(...).run()`
+delegate to the exact same build implementation.
+
+::: regrex.data.preparation_job
+    options:
+      show_source: true
+      members_order: source
+
 ## Sequence providers
 
 ::: regrex.data.sequences.SequenceProvider
