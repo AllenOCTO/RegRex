@@ -24,6 +24,12 @@
     options:
       show_source: true
 
+## BenchmarkExperiment
+
+::: regrex.experiments.benchmark
+    options:
+      show_source: true
+
 ## Reporter
 
 ::: regrex.evaluation.reporter

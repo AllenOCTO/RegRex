@@ -7,6 +7,12 @@ primitives), plus task-specific ``Experiment`` classes built on them, including
 :class:`regrex.experiments.interpretation.InterpretationExperiment`. Common experiment
 classes are re-exported here; selected classes are also available as lazy top-level
 ``regrex`` imports.
+
+``BenchmarkExperiment``/``BenchmarkPreview`` are imported from
+:mod:`regrex.experiments.benchmark` directly rather than re-exported here: that module
+imports back into :mod:`regrex.evaluation`, and :mod:`regrex.evaluation.cache_identity`
+imports this package's :mod:`~regrex.experiments.identity` module, so re-exporting it here
+would create an import cycle.
 """
 
 from regrex.experiments.compose import compose_experiment_config

@@ -27,9 +27,10 @@ import torch
 from dotenv import load_dotenv
 from omegaconf import DictConfig
 
-from regrex.evaluation.evaluator import EvaluationResults, run_evaluation
+from regrex.evaluation.evaluator import EvaluationResults
 from regrex.evaluation.manifest import EvaluationManifest
 from regrex.evaluation.reporter import log_to_wandb, write_summary, write_validated_enhancer_summary
+from regrex.experiments.benchmark import BenchmarkExperiment
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -46,9 +47,11 @@ def _build_manifest(cfg: DictConfig) -> EvaluationManifest:
 def main(cfg: DictConfig) -> None:
     """Run evaluation from Hydra config.
 
-    Reads the eval config into a unified manifest, runs it through the single
-    :func:`run_evaluation` entry point, then writes the artifacts for whichever
-    evaluation modes the manifest's entries requested.
+    Thin adapter: reads the eval config into a unified manifest, delegates all
+    evaluation logic to :class:`~regrex.experiments.benchmark.BenchmarkExperiment`
+    (itself a facade over :func:`~regrex.evaluation.evaluator.run_evaluation`), then
+    writes the artifacts for whichever evaluation modes the manifest's entries
+    requested.
     """
     torch.manual_seed(cfg.get("seed", 42))
 
@@ -57,8 +60,8 @@ def main(cfg: DictConfig) -> None:
     logger.info("  Output dir: %s", cfg.get("output_dir", "eval_output"))
 
     manifest = _build_manifest(cfg)
-    result = run_evaluation(manifest, cfg)
-    assert result is None or isinstance(result, EvaluationResults)
+    experiment = BenchmarkExperiment(config=cfg, manifest=manifest)
+    result = experiment.run()
     _report_results(result, cfg)
 
     logger.info("Evaluation complete. Results in: %s", cfg.get("output_dir", "eval_output"))

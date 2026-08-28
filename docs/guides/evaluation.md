@@ -210,6 +210,34 @@ The evaluation harness is structured as:
 3. **Explicit input views** — Each metric declares whether it operates on
    `per_bin_masked` `(B, L, C)` or `collapsed_scalar` `(N, C)` data.
 
+### `BenchmarkExperiment` facade
+
+`regrex.experiments.benchmark.BenchmarkExperiment` is a thin, config-driven facade
+over `run_evaluation()` — it adds no evaluation algorithm or second prediction cache.
+`regrex/evaluate.py`'s `@hydra.main` body is itself a thin adapter that builds one and
+calls `.run()`:
+
+```python
+from regrex.experiments.benchmark import BenchmarkExperiment
+
+# From conf/config_evaluate.yaml + conf/eval/*.yaml, like the CLI:
+experiment = BenchmarkExperiment.from_config(overrides={"eval": "example"})
+
+# Or from an already-built EvaluationManifest (e.g. assembled in a notebook):
+experiment = BenchmarkExperiment.from_manifest(manifest)
+
+experiment.preview()       # models/datasets/entry counts + serializability — no model/data load
+experiment.experiment_id   # deterministic id over the manifest's parsed entries
+experiment.save_config("resolved_config.yaml")
+results = experiment.run()  # same EvaluationResults as run_evaluation(); writes provenance.json
+```
+
+`preview()` never loads a checkpoint or instantiates a dataset — it only inspects the
+already-parsed manifest entries. Passing an already-built `EvaluationManifest` (via
+`from_manifest` or the constructor's `manifest=` argument) is treated as a live/injected
+input and reported under `preview().non_serializable`, since it cannot be reconstructed
+from `config.eval` alone for a headless rerun.
+
 ## Examples
 
 ### Evaluate multiple models
