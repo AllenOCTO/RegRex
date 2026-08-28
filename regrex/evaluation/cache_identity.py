@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import inspect
-import json
 from collections.abc import Mapping, Sequence, Sized
 from enum import Enum
 from pathlib import Path
@@ -17,6 +16,8 @@ import regrex
 from regrex.data.target_processing import TargetPipeline
 from regrex.data.target_storage import TARGET_PIPELINE_FINGERPRINT_ATTR
 from regrex.data.target_transforms import BorzoiSquashedScale
+from regrex.experiments.identity import canonical_json as _canonical_json
+from regrex.experiments.identity import canonical_value as _canonical_value
 from regrex.models.base import BaseModel
 from regrex.utils.versioning import get_git_info
 
@@ -29,23 +30,9 @@ _PATH_KEY_SUFFIXES = ("_path", "_root", "_dir")
 _ZARR_METADATA_NAMES = {".zarray", ".zattrs", ".zgroup", ".zmetadata", "zarr.json"}
 _UNSUPPORTED_CONFIG_VALUE = object()
 
-
-def _canonical_value(value: object) -> object:
-    """Convert configuration values to deterministic JSON-compatible objects."""
-    if isinstance(value, Mapping):
-        return {str(key): _canonical_value(item) for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))}
-    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
-        return [_canonical_value(item) for item in value]
-    if isinstance(value, Path):
-        return str(value)
-    if value is None or isinstance(value, bool | int | float | str):
-        return value
-    return repr(value)
-
-
-def _canonical_json(value: object) -> str:
-    """Serialize an identity object deterministically."""
-    return json.dumps(_canonical_value(value), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+# `_canonical_value`/`_canonical_json` are the single canonicalizer in
+# `regrex.experiments.identity`, reused here (not reimplemented) so prediction-cache
+# identity and experiment identity always canonicalize configuration the same way.
 
 
 def _sha256_file(path: Path) -> str:
