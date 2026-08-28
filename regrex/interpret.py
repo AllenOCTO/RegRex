@@ -45,7 +45,7 @@ from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
-from regrex.inference import _load_seq_data
+from regrex.data.inference_inputs import load_seq_data
 from regrex.inference_tasks import (
     run_contributions,
     run_genomic_region,
@@ -105,7 +105,7 @@ def main(cfg: DictConfig) -> None:
         raise ValueError(msg)
 
     # Load and encode sequences
-    seq_data = _load_seq_data(cfg, model)
+    seq_data = load_seq_data(cfg, model)
 
     # Infer task from which task-specific config key is present
     task = cfg.get("task", None)

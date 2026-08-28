@@ -6,6 +6,7 @@
 defaults:
   - data: inference/tsv
   - model: enformer_pretrained
+  - task: null  # embeddings (default section below) | predict
   - override hydra/job_logging: custom
   - _self_
 

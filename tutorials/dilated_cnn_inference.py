@@ -35,6 +35,7 @@ from scipy.stats import pearsonr
 
 from regrex.data import GenomicData
 from regrex.models import load_model
+from regrex.models.prediction import predict_sequences
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger("dilated_cnn_inference")
@@ -117,27 +118,24 @@ logger.info(f"Encoded {len(genomic_data)} regions to length {genomic_data.target
 # ## Run batched inference
 
 # %%
-all_preds = []
-
-with torch.no_grad():
-    for _start, _end, batch in genomic_data.iter_onehot_batches(BATCH_SIZE, desc="Inference"):
-        # ``batch`` is already on the model's device, padded to seq_len, dtype float32.
-        preds = model.forward_onehot(batch).cpu().numpy()
-        all_preds.append(preds)
-
-predictions = np.concatenate(all_preds, axis=0)  # (N_REGIONS, 1, NUM_CLASSES)
-# for compatibility all models output (B, output_bins, num_classes) even if output_bins=1,
-# so we squeeze that dimension here from (N_REGIONS, 1, NUM_CLASSES) to (N_REGIONS, NUM_CLASSES)
-predictions = predictions.squeeze(1)  # remove length-1 dimension
-logger.info(f"Predictions shape: {predictions.shape}")
-logger.info(f"Value range: [{predictions.min():.2f}, {predictions.max():.2f}]")
+# ``predict_sequences`` owns batching, device transfer, eval mode, and gradient
+# suppression, and returns raw predictions in the canonical
+# (N_REGIONS, output_bins, NUM_CLASSES) shape.
+result = predict_sequences(model, genomic_data, batch_size=BATCH_SIZE, show_progress=True)
+logger.info(f"Predictions shape: {tuple(result.predictions.shape)}")
+logger.info(f"Tracks: {len(result.target_names)}")
 
 # %% [markdown]
 # ## Predictions as DataFrame
+#
+# This model is scalar (``output_bins == 1``), so ``to_scalar_frame()`` gives one
+# row per region and one column per cell type — no manual bin squeezing.
 
 # %%
-pred_df = pd.DataFrame(predictions, index=selected.index, columns=cell_type_names)
+pred_df = result.to_scalar_frame().set_index(selected.index)[list(result.target_names)]
 pred_df.index.name = "region"
+predictions = pred_df.to_numpy()
+logger.info(f"Value range: [{predictions.min():.2f}, {predictions.max():.2f}]")
 pred_df.head()
 
 # %% [markdown]
