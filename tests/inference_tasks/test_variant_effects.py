@@ -176,6 +176,29 @@ class TestPredictVariantsPure:
             single.table.sort_values("pos").reset_index(drop=True),
         )
 
+    @pytest.mark.parametrize("target_indices", [[-1], [NUM_TRACKS]])
+    def test_invalid_target_indices_raise_value_error(self, model, variant_data, target_indices):
+        with pytest.raises(ValueError, match="valid range"):
+            predict_variants(model, variant_data, target_indices=target_indices, device="cpu")
+
+    def test_non_positive_batch_size_raises_value_error(self, model, variant_data):
+        with pytest.raises(ValueError, match="batch_size must be positive"):
+            predict_variants(model, variant_data, batch_size=0, device="cpu")
+
+    def test_explicit_device_moves_model(self, model, variant_data, monkeypatch):
+        original_to = model.to
+        devices: list[str] = []
+
+        def _move(device):
+            devices.append(str(device))
+            return original_to(device)
+
+        monkeypatch.setattr(model, "to", _move)
+
+        predict_variants(model, variant_data, device="cpu")
+
+        assert devices == ["cpu"]
+
 
 class TestRunnerEquivalence:
     """Runner output must match the pure compute core's values exactly."""
