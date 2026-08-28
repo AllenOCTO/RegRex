@@ -60,13 +60,23 @@ class TestLoad:
     def test_load_delegates_to_model_zoo(self, monkeypatch, model):
         calls = {}
 
-        def fake_load_model(name, *, device=None, mode="eval", cache_dir=None):
-            calls["args"] = (name, device, mode, cache_dir)
+        def fake_load_model(name, **kwargs):
+            calls["args"] = (name, kwargs)
             return model
 
-        monkeypatch.setattr("regrex.model_facade.load_model", fake_load_model)
+        monkeypatch.setattr("regrex.models.model_zoo.load_model", fake_load_model)
         facade = load("some-model", device="cpu")
 
         assert isinstance(facade, RegRexModel)
         assert facade.model is model
-        assert calls["args"] == ("some-model", "cpu", "eval", None)
+        assert calls["args"] == (
+            "some-model",
+            {
+                "device": "cpu",
+                "mode": "eval",
+                "cache_dir": None,
+                "registry_path": None,
+                "s3_kwargs": None,
+                "hf_token": None,
+            },
+        )
