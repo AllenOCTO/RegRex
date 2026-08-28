@@ -20,7 +20,6 @@ from regrex.experiments.training import FINETUNE_PRESETS, TrainingExperiment
 from regrex.models.base_model_finetune_module import BaseModelFinetuneModule
 from regrex.models.dilated_cnn import create_dilated_cnn
 from regrex.models.head_adapters import DilatedCNNAdapter
-from regrex.training.finetune_policy import FinetunePolicy
 from regrex.training.runner import TrainingResult, run_training
 from regrex.utils.sequence_encoding import NUM_BASES
 
@@ -276,8 +275,7 @@ class TestRunnerAndTrainingResult:
 class TestLiveBaseModelFinetuningPath:
     """A live BaseModel plus in-memory tensors can flow through ``TrainingExperiment.finetune``."""
 
-    def test_finetune_with_live_base_model_and_tensor_datamodule(self, monkeypatch, tmp_path) -> None:
-        monkeypatch.setenv("HYDRA_OUTPUT_DIR", str(tmp_path))
+    def test_finetune_with_live_base_model_and_tensor_datamodule(self, tmp_path) -> None:
         torch.manual_seed(0)
 
         seq_len = 32
@@ -320,7 +318,6 @@ class TestLiveBaseModelFinetuningPath:
             frozen,
             loss_fn=nn.MSELoss(),
             learning_rate=1e-2,
-            finetune_policy=FinetunePolicy(mode="head_only"),
         )
         datamodule = InMemorySequenceDataModule(
             train_sequences=train_sequences,
@@ -338,7 +335,7 @@ class TestLiveBaseModelFinetuningPath:
             preset="dilated_cnn",
             policy="head_only",
             adapter={"num_tracks": len(target_tracks)},
-            name="synthetic_live_path",
+            name=f"{tmp_path.parent.name}_{tmp_path.name}_synthetic_live_path",
             model_object=training_module,
             datamodule_object=datamodule,
             overrides=_FAST_FIT_OVERRIDES,
@@ -352,6 +349,9 @@ class TestLiveBaseModelFinetuningPath:
         result = experiment.run()
 
         assert isinstance(result, TrainingResult)
+        assert training_module.finetune_policy is not None
+        assert training_module.finetune_policy.mode == "head_only"
+        assert training_module.finetune_policy.trainable_groups == ("head",)
         assert result.output_dir.exists()
         assert (result.output_dir / "provenance.json").exists()
         assert "train__loss" in result.metrics or "val__loss" in result.metrics
