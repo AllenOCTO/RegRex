@@ -146,6 +146,11 @@ pred_df.head()
 
 # %%
 selected_var_indices = adata.var_names.get_indexer(pred_df.index)
+if (selected_var_indices < 0).any():
+    missing = pred_df.index[selected_var_indices < 0].tolist()
+    msg = f"Predicted regions are absent from AnnData var_names: {missing[:5]}"
+    logger.error(msg)
+    raise ValueError(msg)
 measured = adata.X[:, selected_var_indices].T
 if hasattr(measured, "toarray"):
     measured = measured.toarray()
