@@ -282,6 +282,7 @@ class TrainingExperiment:
         adapter_override_strings = [
             f"++finetuning.adapter.{key}={_format_adapter_value(value)}"
             for key, value in (adapter_overrides or {}).items()
+            if value is not None
         ]
 
         merged = {**group_overrides, **dict(overrides or {})}

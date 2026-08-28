@@ -146,6 +146,10 @@ class TestOverridePrecedence:
         experiment = TrainingExperiment.finetune(preset="borzoi", adapter={"num_tracks": 7}, name="x")
         assert experiment.config.finetuning.adapter.num_tracks == 7
 
+    def test_none_adapter_value_keeps_composed_default(self) -> None:
+        experiment = TrainingExperiment.finetune(preset="borzoi", adapter={"num_tracks": None}, name="x")
+        assert experiment.config.finetuning.adapter.get("num_tracks") is None
+
     def test_head_kwarg_is_an_alias_for_adapter(self) -> None:
         experiment = TrainingExperiment.finetune(preset="borzoi", head={"num_tracks": 9}, name="x")
         assert experiment.config.finetuning.adapter.num_tracks == 9
