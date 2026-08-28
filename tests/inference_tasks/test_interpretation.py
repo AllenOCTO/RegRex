@@ -128,3 +128,14 @@ class TestRunResult:
         assert (tmp_path / "provenance.json").exists()
         assert result.provenance.artifacts == {"provenance": str(tmp_path / "provenance.json")}
         assert result.config["name"] == "interpret"
+
+    def test_parameterless_model_uses_requested_device_in_provenance(
+        self, monkeypatch, model, seq_data, tmp_path: Path
+    ):
+        cfg = _make_cfg()
+        monkeypatch.setattr(model, "parameters", lambda: iter(()))
+        monkeypatch.setattr("regrex.inference_tasks.interpretation.run_contributions", lambda *_args: None)
+
+        result = run_interpretation(cfg, model=model, seq_data=seq_data, output_dir=tmp_path)
+
+        assert result.provenance.device == "cpu"

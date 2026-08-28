@@ -66,6 +66,13 @@ class TestPreviewNoIO:
         assert {item.name for item in preview.non_serializable} == {"model", "seq_data"}
         assert preview.estimated_work["n_sequences"] == 1
 
+    def test_preview_counts_omegaconf_target_list(self, tmp_path: Path):
+        cfg = _make_cfg(**{"contributions.target_idx": [0, 1]})
+
+        preview = InterpretationExperiment(config=cfg, output_dir=tmp_path).preview()
+
+        assert preview.estimated_work["n_target_tracks"] == 2
+
 
 class TestConfigRoundTrip:
     def test_save_and_reload_preserves_experiment_id(self, tmp_path: Path):

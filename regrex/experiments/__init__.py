@@ -2,13 +2,11 @@
 
 This package provides the shared building blocks (config composition, deterministic
 scientific identity, output-directory resolution, provenance, and metadata-only preview
-primitives), plus task-specific ``Experiment`` classes built on them, e.g.
+primitives), plus task-specific ``Experiment`` classes built on them, including
 :class:`regrex.experiments.variant_effects.VariantEffectExperiment` and
-:class:`regrex.experiments.interpretation.InterpretationExperiment`. Task modules are
-imported directly (``from regrex.experiments.variant_effects import
-VariantEffectExperiment``) rather than re-exported here, so importing this package stays
-cheap; ``regrex.VariantEffectExperiment`` and ``regrex.InterpretationExperiment`` are
-also available as lazy top-level imports.
+:class:`regrex.experiments.interpretation.InterpretationExperiment`. Common experiment
+classes are re-exported here; selected classes are also available as lazy top-level
+``regrex`` imports.
 """
 
 from regrex.experiments.compose import compose_experiment_config

@@ -229,7 +229,7 @@ def _count_target_indices(task_cfg: object) -> int | None:
         return None
     if isinstance(target_idx, int):
         return 1
-    if isinstance(target_idx, (list, tuple)):
+    if isinstance(target_idx, Sequence) and not isinstance(target_idx, str | bytes):
         return len(target_idx)
     return None
 

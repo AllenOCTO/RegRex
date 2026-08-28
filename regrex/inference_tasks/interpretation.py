@@ -144,7 +144,7 @@ def run_interpretation(
         started_at=started_at,
         completed_at=datetime.now(),
         seed=int(seed) if seed is not None else None,
-        device=str(next(resolved_model.parameters()).device),
+        device=_model_device(resolved_model, fallback=device),
         artifacts={"provenance": provenance_path},
     )
     provenance_path = write_provenance(output_path, provenance)
@@ -194,3 +194,9 @@ def _resolve_device(device: str) -> str:
     if device == "auto":
         return "cuda" if torch.cuda.is_available() else "cpu"
     return device
+
+
+def _model_device(model: BaseModel, *, fallback: str) -> str:
+    """Return the parameter device, or the requested device for parameterless models."""
+    parameter = next(model.parameters(), None)
+    return str(parameter.device) if parameter is not None else fallback
