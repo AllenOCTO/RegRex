@@ -23,7 +23,7 @@ from regrex.inference_tasks.variant_effects import (
     run_variant_effects,
 )
 from regrex.models.base import BaseModel
-from regrex.utils.sequence_encoding import indices_to_onehot
+from regrex.utils.sequence_encoding import NUM_BASES, indices_to_onehot
 from tests.interpretation.conftest import LinearScalarModel
 
 SEQ_LEN = 32
@@ -38,7 +38,9 @@ class DictHeadModel(BaseModel):
         tracks = tracks or {"human": 2, "mouse": 1}
         self._seq_len = seq_len
         self._target_names = {sp: [f"{sp}_track_{i}" for i in range(n)] for sp, n in tracks.items()}
-        self.heads = torch.nn.ModuleDict({sp: torch.nn.Linear(seq_len * 4, n, bias=False) for sp, n in tracks.items()})
+        self.heads = torch.nn.ModuleDict(
+            {sp: torch.nn.Linear(seq_len * NUM_BASES, n, bias=False) for sp, n in tracks.items()}
+        )
         for head in self.heads.values():
             torch.nn.init.ones_(head.weight)
 
@@ -82,9 +84,9 @@ def model() -> LinearScalarModel:
 def variant_data() -> VariantData:
     torch.manual_seed(0)
     n = 6
-    wt = torch.randint(0, 4, (n, SEQ_LEN), dtype=torch.int64)
+    wt = torch.randint(0, NUM_BASES, (n, SEQ_LEN), dtype=torch.int64)
     alt = wt.clone()
-    alt[:, SEQ_LEN // 2] = (wt[:, SEQ_LEN // 2] + 1) % 4  # single-base substitution
+    alt[:, SEQ_LEN // 2] = (wt[:, SEQ_LEN // 2] + 1) % NUM_BASES
     meta = pd.DataFrame(
         {
             "chrom": ["1"] * n,
@@ -156,6 +158,15 @@ class TestPredictVariantsPure:
         assert result.table.empty
         assert result.target_indices == list(range(NUM_TRACKS))
         assert result.target_names == list(model.target_names)
+        assert list(result.table.columns) == [
+            "chrom",
+            "pos",
+            "ref",
+            "alt",
+            "target_idx",
+            "target_name",
+            *(f"delta_{name}" for name in model.target_names),
+        ]
 
     def test_multi_species_requires_species(self, variant_data):
         m = DictHeadModel(seq_len=SEQ_LEN)
@@ -203,7 +214,7 @@ class TestPredictVariantsPure:
 class TestRunnerEquivalence:
     """Runner output must match the pure compute core's values exactly."""
 
-    def _write_variant_files(self, tmp_path: Path, variant_data: VariantData) -> tuple[Path, Path]:
+    def _write_variant_files(self, tmp_path: Path) -> tuple[Path, Path]:
         chrom_seq = "ACGT" * 50
         fasta_path = tmp_path / "test.fa"
         with open(fasta_path, "w") as fh:
@@ -222,7 +233,7 @@ class TestRunnerEquivalence:
         return fasta_path, gwas_path
 
     def test_runner_matches_compute_core(self, model, tmp_path):
-        fasta_path, gwas_path = self._write_variant_files(tmp_path, None)
+        fasta_path, gwas_path = self._write_variant_files(tmp_path)
         cfg = _make_cfg(
             tmp_path,
             **{
@@ -259,7 +270,7 @@ class TestRunnerEquivalence:
         )
 
     def test_runner_returns_typed_empty_result_when_no_variants(self, model, tmp_path):
-        fasta_path, gwas_path = self._write_variant_files(tmp_path, None)
+        fasta_path, gwas_path = self._write_variant_files(tmp_path)
         # Position far outside the tiny fixture chromosome -> no valid variants.
         pd.DataFrame(
             {
