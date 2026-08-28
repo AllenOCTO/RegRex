@@ -30,7 +30,7 @@ logger = setup_logger(__name__)
 
 
 def resolve_output_paths(cfg: dict) -> tuple[str, list[str], dict[str, str]]:
-    """Resolve store, species, and per-species output paths without touching the filesystem.
+    """Resolve the store, species, and per-species output paths.
 
     Paths stay strings throughout: ``pathlib.Path`` mangles fsspec URLs
     (``gs://b/x`` -> ``gs:/b/x``), which would corrupt remote datasets.

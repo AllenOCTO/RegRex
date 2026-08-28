@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import glob
 from pathlib import Path
+from typing import BinaryIO
 
 
 def is_remote(path: str | Path) -> bool:
@@ -49,7 +50,7 @@ def path_exists(path: str | Path) -> bool:
     return Path(path).exists()
 
 
-def open_binary(path: str | Path):  # noqa: ANN201 - returns a file-like object from either backend
+def open_binary(path: str | Path) -> BinaryIO:
     """Open a path for binary reading, transparently handling fsspec URLs."""
     if is_remote(path):
         import fsspec
