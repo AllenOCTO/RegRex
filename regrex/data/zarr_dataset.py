@@ -206,6 +206,11 @@ class SingleSpecieDataset(Dataset):
         for aug in self.augmentations:
             aug.validate(self)
 
+        # Whether the names below came from store metadata. Downstream contracts (e.g.
+        # regrex.data.target_view) must not treat positional placeholders as track labels,
+        # and that cannot be recovered from the text: a store may legitimately record
+        # "celltype_0", "celltype_1", ... as real names.
+        self.celltype_names_from_metadata = True
         if "celltype_names" in self.specie_group.attrs:
             self.celltype_names = self.specie_group.attrs["celltype_names"]
         elif "celltype_names" in self.targets.attrs:
@@ -215,6 +220,7 @@ class SingleSpecieDataset(Dataset):
             logger.warning(f"[{species}] No celltype_names in metadata, using indices")
             n_celltypes = self.targets.shape[2]
             self.celltype_names = [f"celltype_{i}" for i in range(n_celltypes)]
+            self.celltype_names_from_metadata = False
 
         # Similarity (optional)
         self.has_similarity = "similarity" in self.specie_group

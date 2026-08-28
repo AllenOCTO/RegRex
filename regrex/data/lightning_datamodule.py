@@ -217,7 +217,7 @@ class ZarrDataModule(L.LightningDataModule):
         """
         return [str(name) for name in cast("Sequence[object]", dataset.celltype_names)]
 
-    def _species_datasets(self) -> dict[str, SingleSpecieDataset]:
+    def species_datasets(self) -> dict[str, SingleSpecieDataset]:
         """Map each species to one already-constructed per-species dataset.
 
         Any split serves: track metadata and the stored target space are split-independent.
@@ -255,7 +255,7 @@ class ZarrDataModule(L.LightningDataModule):
             logger.error(msg)
             raise ValueError(msg)
 
-        datasets = self._species_datasets()
+        datasets = self.species_datasets()
         for species, spec in self.target_processing.items():
             if "transforms" not in spec or "output_space" not in spec:
                 msg = f"target_processing[{species!r}] must define 'transforms' and 'output_space'"

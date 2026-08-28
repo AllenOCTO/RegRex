@@ -37,12 +37,24 @@ model is trained for ``second_stage_epochs`` at ``second_stage_lr`` (see
       unfreeze_groups: [encoder]
 """
 
+import pickle
+from dataclasses import dataclass
+
 import hydra
 import lightning as L
+import torch
 from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
+from regrex.data.compatibility import (
+    CompatibilityModel,
+    Operation,
+    check_compatibility,
+    raise_for_issues,
+    render_issues,
+)
+from regrex.data.target_view import resolve_target_views
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
 from regrex.training.two_stage import run_second_stage
@@ -118,6 +130,99 @@ def _run_inloop_test(trainer: L.Trainer, model: L.LightningModule, datamodule) -
             "Evaluate the best checkpoint separately with regrex/inference.py.",
             type(model).__name__,
         )
+
+
+@dataclass(frozen=True)
+class _CheckpointHead:
+    """The head a checkpoint was trained with, on top of the live model's geometry.
+
+    Lightning restores weights *after* the preflight runs, so the freshly built module still
+    carries the current data's head. Resuming must be checked against the head recorded in
+    the checkpoint's hyperparameters instead. Only ``target_names`` is read here; the full
+    persisted target view arrives with checkpoint persistence.
+    """
+
+    input_length: int
+    bin_size: int
+    output_bins: int
+    target_names: list[str] | dict[str, list[str]]
+
+
+def _checkpoint_target_names(ckpt_path: str) -> list[str] | dict[str, list[str]] | None:
+    """Ordered track names recorded in a checkpoint's hyperparameters.
+
+    Args:
+        ckpt_path: Checkpoint the trainer will resume from.
+
+    Returns:
+        The recorded ``target_names``, or ``None`` when the checkpoint is unreadable or
+        predates the hyperparameter (its head identity is then simply unknown).
+    """
+    try:
+        checkpoint = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    except (OSError, RuntimeError, pickle.UnpicklingError) as error:
+        logger.warning("Could not read hyperparameters from %s (%s); resuming without a head check.", ckpt_path, error)
+        return None
+    hparams = checkpoint.get("hyper_parameters") or {}
+    target_names = hparams.get("target_names")
+    if isinstance(target_names, dict):
+        return {str(species): [str(name) for name in names] for species, names in target_names.items()}
+    if isinstance(target_names, list | tuple):
+        return [str(name) for name in target_names]
+    logger.warning("Checkpoint %s records no 'target_names'; resuming without a head check.", ckpt_path)
+    return None
+
+
+def _preflight_compatibility(
+    cfg: DictConfig,
+    datamodule,
+    model: BaseLightningModule,
+    *,
+    is_finetuning: bool,
+    ckpt_path: str | None,
+) -> None:
+    """Reject a model/data mismatch before the trainer spends any compute.
+
+    Runs at the earliest point both sides exist: the datamodule has been set up (so its
+    target views are resolvable) and the model has been built. A ``ckpt_path`` means the
+    run continues a trained head, so resume semantics take precedence even when the config
+    is a finetuning one, and the checkpoint's recorded ``target_names`` -- not the freshly
+    constructed head -- are compared against the data.
+
+    Args:
+        cfg: Resolved run configuration.
+        datamodule: Datamodule with ``setup()`` already called.
+        model: Lightning module wrapping the model about to be trained.
+        is_finetuning: Whether the run adapts a pretrained model.
+        ckpt_path: Checkpoint the trainer will resume from, or ``None`` for a fresh run.
+    """
+    checked: CompatibilityModel = model.model
+    if ckpt_path:
+        operation = Operation.RESUME
+        replaces_head = False
+        trained_names = _checkpoint_target_names(ckpt_path)
+        if trained_names is not None:
+            checked = _CheckpointHead(
+                input_length=model.model.input_length,
+                bin_size=model.model.bin_size,
+                output_bins=model.model.output_bins,
+                target_names=trained_names,
+            )
+    elif is_finetuning:
+        operation = Operation.FINETUNE
+        replaces_head = cfg.finetuning.get("adapter") is not None
+    else:
+        operation = Operation.TRAIN_SCRATCH
+        replaces_head = False
+
+    issues = check_compatibility(
+        model=checked,
+        views=resolve_target_views(datamodule),
+        operation=operation,
+        replaces_head=replaces_head,
+    )
+    logger.info("Model/data preflight (%s):\n%s", operation.value, render_issues(issues))
+    raise_for_issues(issues, context=f"the {operation.value} run")
 
 
 @hydra.main(version_base=None, config_path="../conf", config_name="config_train")
@@ -201,6 +306,9 @@ def main(cfg: DictConfig):
         finetuning_config=cfg.get("finetuning"),
     )
 
+    ckpt_path = resolve_ckpt_path(cfg)
+    _preflight_compatibility(cfg, datamodule, model, is_finetuning=is_finetuning, ckpt_path=ckpt_path)
+
     # Instantiate callbacks
     logger.info("Setting up callbacks...")
     callbacks = _instantiate_callbacks(cfg)
@@ -243,7 +351,7 @@ def main(cfg: DictConfig):
     trainer.fit(
         model=model,
         datamodule=datamodule,
-        ckpt_path=resolve_ckpt_path(cfg),
+        ckpt_path=ckpt_path,
     )
 
     # Stage 2 (two-stage finetuning): reload the best Stage-1 checkpoint, unfreeze the

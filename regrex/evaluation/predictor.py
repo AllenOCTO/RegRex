@@ -11,8 +11,10 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from regrex.data.compatibility import Operation, check_compatibility, raise_for_issues, render_issues
 from regrex.data.target_processing import TargetPipeline, TargetTransform
 from regrex.data.target_transforms import BorzoiSquashedScale, build_target_pipeline
+from regrex.data.target_view import resolve_target_views
 from regrex.evaluation.cache_identity import (
     build_dataset_cache_identity,
     build_prediction_cache_identity,
@@ -372,6 +374,29 @@ def _get_eval_dataloader(datamodule: L.LightningDataModule, split: str) -> DataL
     return new_loader
 
 
+def _preflight_compatibility(
+    model: BaseModel,
+    datamodule: L.LightningDataModule,
+    routes: Sequence[_PredictionRoute],
+    entry_name: str,
+) -> None:
+    """Reject a model/data mismatch before any prediction or cache write.
+
+    Runs once per entry, at the earliest point the routed heads and the set-up datamodule
+    are both known. A datamodule that exposes no target view (non-Zarr, legacy) yields
+    warnings only, preserving the previous behaviour of such entries.
+    """
+    species = [route.species for route in routes if route.species is not None]
+    issues = check_compatibility(
+        model=model,
+        views=resolve_target_views(datamodule),
+        operation=Operation.EVALUATE,
+        species=species or None,
+    )
+    logger.info("Model/data preflight for entry %r:\n%s", entry_name, render_issues(issues))
+    raise_for_issues(issues, context=f"evaluation entry {entry_name!r}")
+
+
 def predict_and_cache(
     model: BaseModel,
     datamodule: L.LightningDataModule,
@@ -409,6 +434,7 @@ def predict_and_cache(
             model's target vocabulary, or a requested species has no data.
     """
     routes = _resolve_prediction_routes(model, species_list)
+    _preflight_compatibility(model, datamodule, routes, entry_name)
     cache_dir.mkdir(parents=True, exist_ok=True)
     results: dict[str | tuple[str, str], PredBundle] = {}
     cache_reuse_enabled = use_cache and data_config is not None
