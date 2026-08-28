@@ -167,7 +167,7 @@ def _checkpoint_target_names(ckpt_path: str) -> list[str] | dict[str, list[str]]
     target_names = hparams.get("target_names")
     if isinstance(target_names, dict):
         return {str(species): [str(name) for name in names] for species, names in target_names.items()}
-    if isinstance(target_names, list | tuple):
+    if isinstance(target_names, (list, tuple)):
         return [str(name) for name in target_names]
     logger.warning("Checkpoint %s records no 'target_names'; resuming without a head check.", ckpt_path)
     return None
