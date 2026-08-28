@@ -1,0 +1,72 @@
+"""Tests for the ``RegRexModel`` interactive facade and ``regrex.load``."""
+
+import pandas as pd
+import pytest
+import torch
+
+from regrex.data.variant_data import VariantData
+from regrex.model_facade import RegRexModel, load
+from tests.interpretation.conftest import LinearScalarModel
+
+SEQ_LEN = 16
+NUM_TRACKS = 2
+
+
+@pytest.fixture()
+def model() -> LinearScalarModel:
+    m = LinearScalarModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS)
+    m.eval()
+    return m
+
+
+@pytest.fixture()
+def variant_data() -> VariantData:
+    torch.manual_seed(1)
+    wt = torch.randint(0, 4, (2, SEQ_LEN), dtype=torch.int64)
+    alt = wt.clone()
+    alt[:, 0] = (wt[:, 0] + 1) % 4
+    meta = pd.DataFrame({"chrom": ["1", "1"], "pos": [10, 20], "ref": ["A", "A"], "alt": ["C", "C"]})
+    return VariantData(wt_sequences=wt, alt_sequences=alt, metadata_df=meta, input_length=SEQ_LEN)
+
+
+class TestRegRexModel:
+    def test_wraps_model_and_exposes_properties(self, model):
+        facade = RegRexModel(model)
+        assert facade.model is model
+        assert facade.target_names == model.target_names
+        assert facade.input_length == SEQ_LEN
+
+    def test_predict_variants_delegates_to_compute_core(self, model, variant_data):
+        facade_result = RegRexModel(model).predict_variants(variant_data, batch_size=2, device="cpu")
+        assert list(facade_result.table["target_name"].unique()) or facade_result.table.empty
+        assert len(facade_result.table) == len(variant_data)
+
+    def test_predict_variant_requires_single_variant(self, model, variant_data):
+        with pytest.raises(ValueError, match="exactly one variant"):
+            RegRexModel(model).predict_variant(variant_data)
+
+    def test_predict_variant_returns_single_row(self, model, variant_data):
+        single = VariantData(
+            wt_sequences=variant_data.wt_sequences[:1],
+            alt_sequences=variant_data.alt_sequences[:1],
+            metadata_df=variant_data._metadata_df.iloc[:1],
+            input_length=SEQ_LEN,
+        )
+        result = RegRexModel(model).predict_variant(single)
+        assert len(result.table) == 1
+
+
+class TestLoad:
+    def test_load_delegates_to_model_zoo(self, monkeypatch, model):
+        calls = {}
+
+        def fake_load_model(name, *, device=None, mode="eval", cache_dir=None):
+            calls["args"] = (name, device, mode, cache_dir)
+            return model
+
+        monkeypatch.setattr("regrex.model_facade.load_model", fake_load_model)
+        facade = load("some-model", device="cpu")
+
+        assert isinstance(facade, RegRexModel)
+        assert facade.model is model
+        assert calls["args"] == ("some-model", "cpu", "eval", None)

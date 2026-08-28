@@ -166,7 +166,7 @@ def run_variant_effects(
     ve_cfg = cfg.variant_effects
     species = cfg.get("species")
 
-    target_idx_cfg = _normalize_target_idx(ve_cfg.get("target_idx", None))
+    target_idx_cfg = normalize_target_idx(ve_cfg.get("target_idx", None))
     # Resolve/validate species+targets against the model up front so an invalid
     # or missing species is reported before any variant-file I/O is attempted
     # (matches pre-split error ordering).
@@ -229,8 +229,12 @@ def run_variant_effects(
     return result
 
 
-def _normalize_target_idx(target_idx_cfg: int | Sequence[int] | None) -> list[int] | None:
-    """Normalize the ``variant_effects.target_idx`` config value to a list of ints."""
+def normalize_target_idx(target_idx_cfg: int | Sequence[int] | None) -> list[int] | None:
+    """Normalize the ``variant_effects.target_idx`` config value to a list of ints.
+
+    Public (not task-private) because :class:`~regrex.experiments.variant_effects.VariantEffectExperiment`
+    reuses it to interpret the same config value without duplicating the coercion rule.
+    """
     if target_idx_cfg is None:
         return None
     if isinstance(target_idx_cfg, int):

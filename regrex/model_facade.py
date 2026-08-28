@@ -1,11 +1,8 @@
 """Interactive single-model facade: ``RegRexModel`` and ``regrex.load(...)``.
 
-This is the "single loaded model, in-memory, no artifacts" access mode described in
-the experiment design plan, as opposed to the config-driven ``*Experiment`` classes
-under :mod:`regrex.experiments`. Both modes call the same scientific implementation:
-``RegRexModel.predict`` and ``InferenceExperiment.run`` both delegate to
-:func:`regrex.models.prediction.predict_sequences`, so results are identical for the
-same model/sequences/seed.
+This is the in-memory, artifact-free access mode described in the experiment design
+plan. Each task method delegates to the same pure compute core as its corresponding
+config-driven experiment, so both access modes preserve the same scientific behavior.
 
 ``load()`` delegates exclusively to :func:`regrex.models.model_zoo.load_model`; no
 second model-resolution path is introduced here.
@@ -15,23 +12,27 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import torch
 
 from regrex.data.base import BaseSequenceData
+from regrex.inference_tasks.variant_effects import VariantEffectResult, predict_variants
 from regrex.models.base import BaseModel
 from regrex.models.prediction import PredictionResult, predict_sequences
+from regrex.utils.logger import setup_logger
+
+if TYPE_CHECKING:
+    from regrex.data.variant_data import VariantData
+
+logger = setup_logger(__name__)
 
 
 class RegRexModel:
     """Lightweight interactive wrapper around a loaded :class:`BaseModel`.
 
     Composition, not subclassing: ``RegRexModel`` does not implement the
-    :class:`BaseModel` interface (no ``forward``/``forward_onehot``) and cannot be
-    used where a ``BaseModel`` is required. It wraps an already-loaded model and
-    exposes a smaller, notebook-friendly surface -- read-only geometry properties
-    plus :meth:`predict`.
+    :class:`BaseModel` interface and cannot be used where a ``BaseModel`` is required.
     """
 
     def __init__(self, model: BaseModel) -> None:
@@ -42,7 +43,7 @@ class RegRexModel:
 
     @property
     def target_names(self) -> list[str] | dict[str, list[str]]:
-        """Ordered track names for the wrapped model (see ``BaseModel.target_names``)."""
+        """Ordered track names for the wrapped model."""
         return self.model.target_names
 
     @property
@@ -69,22 +70,7 @@ class RegRexModel:
         device: str | torch.device | None = None,
         show_progress: bool = False,
     ) -> PredictionResult:
-        """Predict over ``sequences`` with the wrapped model.
-
-        Delegates entirely to :func:`regrex.models.prediction.predict_sequences`;
-        see that function for the full argument and return-value contract.
-
-        Args:
-            sequences: Sequence container, integer-encoded tensor ``(N, L)``, or DNA
-                strings.
-            batch_size: Number of sequences per forward pass.
-            species: Species head for multi-species models.
-            device: Optional device to move the model to before predicting.
-            show_progress: Whether to display a progress bar while batching.
-
-        Returns:
-            A :class:`~regrex.models.prediction.PredictionResult`.
-        """
+        """Predict over sequences through the shared plain-prediction compute core."""
         return predict_sequences(
             self.model,
             sequences,
@@ -92,6 +78,46 @@ class RegRexModel:
             species=species,
             device=device,
             show_progress=show_progress,
+        )
+
+    def predict_variants(
+        self,
+        variants: VariantData,
+        *,
+        target_indices: Sequence[int] | None = None,
+        batch_size: int = 32,
+        device: str | torch.device | None = None,
+        species: str | None = None,
+    ) -> VariantEffectResult:
+        """Predict effect deltas through the shared variant-effect compute core."""
+        return predict_variants(
+            self.model,
+            variants,
+            target_indices=target_indices,
+            batch_size=batch_size,
+            device=device,
+            species=species,
+        )
+
+    def predict_variant(
+        self,
+        variant: VariantData,
+        *,
+        target_indices: Sequence[int] | None = None,
+        device: str | torch.device | None = None,
+        species: str | None = None,
+    ) -> VariantEffectResult:
+        """Predict one variant, requiring a single-row :class:`VariantData`."""
+        if len(variant) != 1:
+            msg = f"predict_variant expects exactly one variant, got {len(variant)}"
+            logger.error(msg)
+            raise ValueError(msg)
+        return self.predict_variants(
+            variant,
+            target_indices=target_indices,
+            batch_size=1,
+            device=device,
+            species=species,
         )
 
 
@@ -105,26 +131,7 @@ def load(
     s3_kwargs: dict | None = None,
     hf_token: str | None = None,
 ) -> RegRexModel:
-    """Load a model by name and wrap it as an interactive :class:`RegRexModel`.
-
-    Delegates exclusively to :func:`regrex.models.model_zoo.load_model`: registered
-    model names, ``s3://`` URIs, local ``.ckpt`` paths, and HuggingFace repo ids are
-    all resolved there. This function adds no model-resolution logic of its own; see
-    ``load_model`` for the full parameter contract.
-
-    Args:
-        name: Registered model name, ``s3://`` URI, local ``.ckpt`` path, or
-            HuggingFace repo id.
-        device: Map checkpoint weights to this device (e.g. ``"cpu"``, ``"cuda:0"``).
-        mode: ``"eval"`` (default) for inference, or ``"train"`` to continue training.
-        cache_dir: Local directory for caching downloaded checkpoints.
-        registry_path: Override the default YAML registry file.
-        s3_kwargs: Extra keyword arguments forwarded to the S3 client.
-        hf_token: HuggingFace Hub token for accessing private models.
-
-    Returns:
-        A :class:`RegRexModel` wrapping the loaded model.
-    """
+    """Load a model through ``load_model`` and wrap it for interactive use."""
     from regrex.models.model_zoo import load_model
 
     model = load_model(

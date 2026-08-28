@@ -274,6 +274,31 @@ uv run python regrex/variant_effects.py \
     variant_effects.fasta_file=/path/to/hg38.fa
 ```
 
+`regrex/variant_effects.py` is a thin `@hydra.main` adapter over
+`regrex.experiments.variant_effects.VariantEffectExperiment`, which itself delegates all
+science to `regrex.inference_tasks.variant_effects.predict_variants`/`run_variant_effects`.
+The same experiment is usable from Python without Hydra CLI overrides:
+
+```python
+from regrex.experiments.variant_effects import VariantEffectExperiment
+
+experiment = VariantEffectExperiment.from_config(
+    {"variant_effects.gwas_file": "gwas.tsv", "variant_effects.fasta_file": "hg38.fa"},
+)
+experiment.preview()          # metadata-only: no model weights or variant files loaded
+result = experiment.run()     # writes the same TSV/ranking/plot artifacts as the CLI
+```
+
+For a single already-loaded model and an in-memory variant, use the interactive facade
+instead — it calls the exact same compute core, so results are numerically identical:
+
+```python
+import regrex
+
+model = regrex.load("BG-human-dilatedCNN")
+result = model.predict_variant(variant)  # a VariantData with exactly one row
+```
+
 ### Interpretation: Genomic region visualization
 
 ```bash

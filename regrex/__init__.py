@@ -14,6 +14,7 @@ from . import evaluation, experiments, generating, hub, models, training, utils
 
 __all__ = [
     "RegRexModel",
+    "VariantEffectExperiment",
     "evaluation",
     "experiments",
     "generating",
@@ -24,16 +25,23 @@ __all__ = [
     "utils",
 ]
 
+_LAZY_ATTRS = {
+    "RegRexModel": ("regrex.model_facade", "RegRexModel"),
+    "VariantEffectExperiment": (
+        "regrex.experiments.variant_effects",
+        "VariantEffectExperiment",
+    ),
+    "load": ("regrex.model_facade", "load"),
+}
 
-# ``RegRexModel``/``load`` are the interactive single-model facade
-# (``regrex.model_facade``). They are exposed lazily via module ``__getattr__``
-# so ``import regrex`` does not pay for them (and their ``regrex.models.model_zoo``
-# dependency chain) unless actually used.
-def __getattr__(name: str):  # noqa: ANN202 - PEP 562 module getattr
-    if name in {"RegRexModel", "load"}:
-        from regrex.model_facade import RegRexModel, load
 
-        globals()["RegRexModel"] = RegRexModel
-        globals()["load"] = load
-        return globals()[name]
+def __getattr__(name: str) -> object:
+    """Resolve facade symbols lazily so ``import regrex`` stays lightweight."""
+    if name in _LAZY_ATTRS:
+        import importlib
+
+        module_name, attr_name = _LAZY_ATTRS[name]
+        value = getattr(importlib.import_module(module_name), attr_name)
+        globals()[name] = value
+        return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

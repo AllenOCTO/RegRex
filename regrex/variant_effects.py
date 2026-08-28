@@ -6,6 +6,11 @@ on reference vs alternative allele sequences.
 
 Input: GWAS Catalog TSV or VCF/BCF file + reference genome FASTA.
 
+Thin ``@hydra.main`` adapter: all science, artifact, and provenance handling live in
+``regrex.experiments.variant_effects.VariantEffectExperiment`` (config composition,
+model loading, device resolution) and ``regrex.inference_tasks.variant_effects``
+(``predict_variants``/``run_variant_effects``, the actual compute core and runner).
+
 Usage examples::
 
     # GWAS Catalog input
@@ -24,16 +29,13 @@ Usage examples::
 """
 
 import os
-from pathlib import Path
 
 import hydra
 import matplotlib
-import torch
 from dotenv import load_dotenv
-from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
-from regrex.inference_tasks import run_variant_effects
+from regrex.experiments.variant_effects import VariantEffectExperiment
 from regrex.utils.logger import setup_logger
 
 matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
@@ -48,39 +50,11 @@ def main(cfg: DictConfig) -> None:
 
     logger.info("Configuration:\n%s", OmegaConf.to_yaml(cfg))
 
-    torch.manual_seed(cfg.seed)
-    output_dir = Path(HydraConfig.get().runtime.output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    logger.info(f"Output directory: {output_dir}")
+    experiment = VariantEffectExperiment(config=cfg)
+    logger.info(f"Output directory: {experiment.output_dir}")
 
-    # Resolve device
-    if cfg.device == "auto":
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-    else:
-        device = cfg.device
-    logger.info(f"Device: {device}")
-
-    # Load model
-    logger.info("Loading model...")
-    model = hydra.utils.instantiate(cfg.model)
-    model.to(device)
-    model.eval()
-    logger.info(f"Model: {type(model).__name__}, input_length={model.input_length}")
-
-    # Validate species for multi-species models
-    if isinstance(model.target_names, dict) and cfg.get("species") is None:
-        available = list(model.target_names.keys())
-        msg = (
-            f"Model has multiple species heads {available} but 'species' is not set. "
-            f"Add species={available[0]!r} (or another species) to your command."
-        )
-        logger.error(msg)
-        raise ValueError(msg)
-
-    # Run VEP
-    logger.info("Running variant effect prediction...")
-    run_variant_effects(model, cfg, output_dir)
-    logger.info("Variant effect prediction complete.")
+    experiment.run()
+    logger.info(f"Variant effect prediction complete. experiment_id={experiment.experiment_id}")
 
 
 if __name__ == "__main__":

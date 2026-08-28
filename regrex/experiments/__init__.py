@@ -1,9 +1,12 @@
 """Reusable foundations for config-driven ``Experiment`` facades.
 
-This package currently provides the shared building blocks (config composition,
-deterministic scientific identity, output-directory resolution, provenance, and
-metadata-only preview primitives) used by task-specific ``Experiment`` classes added in
-later slices. It does not yet define any ``Experiment`` subclasses.
+This package provides the shared building blocks (config composition, deterministic
+scientific identity, output-directory resolution, provenance, and metadata-only preview
+primitives), plus task-specific ``Experiment`` classes built on them, e.g.
+:class:`regrex.experiments.variant_effects.VariantEffectExperiment`. Task modules are
+imported directly (``from regrex.experiments.variant_effects import
+VariantEffectExperiment``) rather than re-exported here, so importing this package stays
+cheap; ``regrex.VariantEffectExperiment`` is also available as a lazy top-level import.
 """
 
 from regrex.experiments.compose import compose_experiment_config
