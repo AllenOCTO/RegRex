@@ -21,6 +21,7 @@ from regrex.data.variant_data import VariantData
 from regrex.experiments.variant_effects import VariantEffectExperiment
 from regrex.inference_tasks.variant_effects import run_variant_effects
 from regrex.model_facade import RegRexModel
+from regrex.utils.sequence_encoding import NUM_BASES
 from tests.interpretation.conftest import LinearScalarModel
 
 SEQ_LEN = 32
@@ -61,9 +62,9 @@ def model() -> LinearScalarModel:
 @pytest.fixture()
 def single_variant() -> VariantData:
     torch.manual_seed(0)
-    wt = torch.randint(0, 4, (1, SEQ_LEN), dtype=torch.int64)
+    wt = torch.randint(0, NUM_BASES, (1, SEQ_LEN), dtype=torch.int64)
     alt = wt.clone()
-    alt[:, SEQ_LEN // 2] = (wt[:, SEQ_LEN // 2] + 1) % 4
+    alt[:, SEQ_LEN // 2] = (wt[:, SEQ_LEN // 2] + 1) % NUM_BASES
     meta = pd.DataFrame({"chrom": ["1"], "pos": [100], "ref": ["A"], "alt": ["C"]})
     return VariantData(wt_sequences=wt, alt_sequences=alt, metadata_df=meta, input_length=SEQ_LEN)
 
