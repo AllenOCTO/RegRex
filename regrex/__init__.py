@@ -10,6 +10,6 @@ cell-type-specific enhancers, and predict the effects of non-coding variants.
 __version__ = "0.4.2"  # x-release-please-version
 
 # Import main submodules to make them accessible
-from . import evaluation, generating, hub, models, training, utils
+from . import evaluation, experiments, generating, hub, models, training, utils
 
-__all__ = ["evaluation", "generating", "hub", "models", "training", "utils"]
+__all__ = ["evaluation", "experiments", "generating", "hub", "models", "training", "utils"]
