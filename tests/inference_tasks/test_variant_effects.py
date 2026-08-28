@@ -192,6 +192,10 @@ class TestPredictVariantsPure:
         with pytest.raises(ValueError, match="valid range"):
             predict_variants(model, variant_data, target_indices=target_indices, device="cpu")
 
+    def test_duplicate_target_indices_raise_value_error(self, model, variant_data):
+        with pytest.raises(ValueError, match="must be unique"):
+            predict_variants(model, variant_data, target_indices=[0, 0], device="cpu")
+
     def test_non_positive_batch_size_raises_value_error(self, model, variant_data):
         with pytest.raises(ValueError, match="batch_size must be positive"):
             predict_variants(model, variant_data, batch_size=0, device="cpu")
