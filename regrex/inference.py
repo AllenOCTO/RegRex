@@ -43,7 +43,8 @@ from regrex.data.inference_inputs import (
     load_sequences_from_tabular,
     load_sequences_from_zarr,
 )
-from regrex.inference_tasks import run_embeddings, run_predict
+from regrex.experiments.inference import InferenceExperiment
+from regrex.inference_tasks import run_embeddings
 from regrex.utils.logger import setup_logger
 
 matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
@@ -119,7 +120,10 @@ def main(cfg: DictConfig) -> None:
     if task == "embeddings":
         run_embeddings(model, seq_data, cfg, output_dir)
     elif task == "predict":
-        run_predict(model, seq_data, cfg, output_dir)
+        # Thin adapter: the model/sequences are already loaded above (shared with
+        # the embeddings path), so they are injected rather than re-resolved from
+        # cfg.model/cfg.data. See regrex.experiments.inference.InferenceExperiment.
+        InferenceExperiment(cfg, model=model, sequences=seq_data).run()
     else:
         msg = f"Unknown task: {task!r}. Valid tasks: embeddings, predict"
         logger.error(msg)

@@ -139,6 +139,50 @@ A single DNA string is treated as one sequence, just like a one-element list.
 An explicit `device=` moves the model and rebinds the container's batch destination
 without changing the original container, its encoded sequences, or its metadata.
 
+### Shorter interactive API: `regrex.load` + `RegRexModel`
+
+For notebooks, `regrex.load(...)` resolves a model exactly like the CLI's
+`model=` group (registry name, `s3://` URI, local `.ckpt`, or HuggingFace repo,
+via the same `regrex.models.model_zoo.load_model`) and wraps it in a
+`RegRexModel` — a thin, non-subclassing wrapper whose `.predict(...)` calls the
+same `predict_sequences` core used above:
+
+```python
+import regrex
+
+model = regrex.load("dilated_cnn_public")   # -> RegRexModel
+result = model.predict(sequences, batch_size=16, species="human")
+result.to_frame()
+```
+
+`regrex.load`/`regrex.RegRexModel` are resolved lazily, so `import regrex`
+stays cheap even if you never call them.
+
+### Config-driven runs: `InferenceExperiment`
+
+`regrex/inference.py`'s `task=predict` path is a thin adapter over
+`InferenceExperiment`, which composes the same Hydra config as the CLI, exposes
+it as `experiment.config`, and can preview a run's inputs (model/data choices,
+sequence count if already known, and any non-serializable live objects) before
+touching a model or a sequence file:
+
+```python
+from regrex.experiments.inference import InferenceExperiment
+
+experiment = InferenceExperiment.from_config(
+    {"model": "dilated_cnn", "data.file_path": "sequences.tsv", "predict.batch_size": 16}
+)
+experiment.preview()          # metadata only — no weights or sequence files loaded
+experiment.save_config("run_config.yaml")
+result = experiment.run()     # -> InferenceExperimentResult(prediction, experiment_id, artifacts, provenance, ...)
+result.prediction.to_frame()  # the same PredictionResult as predict_sequences()/RegRexModel.predict()
+```
+
+An already-loaded model and/or sequences can be injected instead of resolved
+from config (`InferenceExperiment(config, model=my_model, sequences=my_seqs)`);
+`preview()` reports any injected live object as non-serializable, since it
+cannot run headless.
+
 ### Interpretation: Contribution scores
 
 ```bash
