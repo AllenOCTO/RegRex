@@ -5,8 +5,6 @@ serialization reporting, and :class:`TrainingResult`.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import lightning as L
 import torch
 import torch.nn.functional as F
@@ -188,7 +186,7 @@ class TestPreviewMetadataOnly:
 
         monkeypatch.setattr("hydra.utils.instantiate", _boom)
         preview = experiment.preview()
-        assert preview.output_dir == Path("hydraruns") / "preview_only_2" or preview.output_dir.name
+        assert "preview_only_2" in preview.output_dir.parts
 
     def test_preview_reports_resolved_choices_and_estimated_work(self) -> None:
         experiment = TrainingExperiment.train(model="dilated_cnn", name="preview_choices")
