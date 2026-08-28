@@ -64,6 +64,31 @@ Borzoi's published training objective — a Poisson term on the per-track total 
 multinomial term on the per-bin profile shape (see the [Loss](training.md#loss) section
 in the training guide). Override with `loss=poisson` for a per-element Poisson NLL.
 
+The same run, previewed and launched from Python via
+`regrex.experiments.training.TrainingExperiment` (a facade over the same
+`run_training`/`regrex/train.py` implementation — no separate config system, no separate
+training loop):
+
+```python
+from regrex.experiments.training import TrainingExperiment
+
+experiment = TrainingExperiment.finetune(
+    preset="borzoi",
+    data="single_species_tables",
+    policy="head_only",  # conf/finetune_policy/head_only.yaml
+    name="finetuned_borzoi",
+    overrides={"trainer.max_epochs": 10},
+)
+preview = experiment.preview()
+print(preview.experiment_id, preview.resolved_choices, preview.estimated_work)
+# result = experiment.run()  # fits once the preview looks right; a TrainingResult
+```
+
+`preset` selects the base `conf/config_finetune_borzoi.yaml`; `data`/`policy`/`loss`/
+`optimizer` select the corresponding config group; `head`/`adapter` (mutually exclusive)
+merge overrides onto `finetuning.adapter`. Any argument left as `None` keeps that config's
+composed default, and `overrides`/`extra_overrides` always win over the keyword arguments.
+
 ## AlphaGenome finetuning
 
 AlphaGenome uses 1 Mbp input windows and is pretrained on multiple assay modalities (ATAC, DNase, RNA-seq, CAGE, etc.). The default config replaces the ATAC head.

@@ -50,7 +50,6 @@ DEFAULT_EXCLUDED_KEY_NAMES: frozenset[str] = frozenset(
     }
 )
 
-
 def canonical_value(value: object) -> object:
     """Convert configuration values to best-effort deterministic JSON-compatible objects.
 

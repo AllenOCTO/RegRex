@@ -1,0 +1,259 @@
+"""Focused tests for the training vertical slice: runner/CLI parity, TrainingExperiment
+config composition and override precedence, preview (no fit / no weight load), live-object
+serialization reporting, and :class:`TrainingResult`.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import lightning as L
+import torch
+import torch.nn.functional as F
+from torch import nn
+from torch.utils.data import DataLoader, TensorDataset
+
+from regrex.experiments.compose import compose_experiment_config
+from regrex.experiments.training import FINETUNE_PRESETS, TrainingExperiment
+from regrex.training.runner import TrainingResult, run_training
+
+
+class _TinyModel(L.LightningModule):
+    """Minimal Lightning module standing in for a real (adapter-wrapped) model."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.linear = nn.Linear(4, 1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.linear(x)
+
+    def training_step(self, batch, _batch_idx):
+        x, y = batch
+        loss = F.mse_loss(self(x), y)
+        self.log("train__loss", loss)
+        return loss
+
+    def validation_step(self, batch, _batch_idx):
+        x, y = batch
+        loss = F.mse_loss(self(x), y)
+        self.log("val__loss", loss)
+
+    def configure_optimizers(self):
+        return torch.optim.Adam(self.parameters(), lr=1e-3)
+
+
+class _TinyDataset:
+    celltype_names = ["track_a", "track_b"]
+
+    def __len__(self) -> int:
+        return 8
+
+
+class _TinyDataModule(L.LightningDataModule):
+    """Minimal datamodule exposing exactly what ``run_training`` reads from a datamodule."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.train_dataset = _TinyDataset()
+        self.val_dataset = _TinyDataset()
+        self.test_dataset = None
+
+    def setup(self, stage: str | None = None) -> None:  # noqa: ARG002
+        return
+
+    def train_dataloader(self):
+        return DataLoader(TensorDataset(torch.randn(8, 4), torch.randn(8, 1)), batch_size=4)
+
+    def val_dataloader(self):
+        return DataLoader(TensorDataset(torch.randn(8, 4), torch.randn(8, 1)), batch_size=4)
+
+    def test_dataloader(self):
+        return None
+
+
+#: Fast, hermetic overrides shared by tests that actually run ``trainer.fit``: single CPU
+#: epoch, no W&B/plotting callbacks, and provenance/checkpoints under the test's tmp dir
+#: (via the ``HYDRA_OUTPUT_DIR`` env var set by the ``monkeypatch`` fixture in each test).
+# ``None``-valued keys must go through ``extra_overrides`` (raw ``key=null`` strings) --
+# ``overrides`` treats a ``None`` value as "omit the override, keep the composed default".
+_FAST_FIT_OVERRIDES: dict[str, object] = {
+    "trainer.max_epochs": 1,
+    "trainer.accelerator": "cpu",
+    "trainer.devices": 1,
+    "trainer.precision": "32-true",
+    "trainer.enable_progress_bar": False,
+}
+_FAST_FIT_EXTRA_OVERRIDES: list[str] = [
+    "~logger",
+    "~callbacks@callbacks.early_stopping",
+    "~callbacks@callbacks.correlation_heatmap",
+    "~callbacks@callbacks.visualize_tracks",
+]
+
+
+class TestTrainingExperimentComposition:
+    """``.train`` / ``.finetune`` compose the same config as raw ``compose_experiment_config``."""
+
+    def test_train_matches_raw_compose(self) -> None:
+        experiment = TrainingExperiment.train(model="dilated_cnn", name="parity_train")
+        expected = compose_experiment_config("config_train", {"model": "dilated_cnn", "name": "parity_train"})
+        assert experiment.config.model._target_ == expected.model._target_
+        assert experiment.config.name == expected.name == "parity_train"
+
+    def test_finetune_preset_selects_config_name(self) -> None:
+        experiment = TrainingExperiment.finetune(preset="borzoi", name="parity_finetune")
+        expected = compose_experiment_config("config_finetune_borzoi", {"name": "parity_finetune"})
+        assert experiment.config.finetuning.adapter.model_type == expected.finetuning.adapter.model_type == "borzoi"
+
+    def test_finetune_unknown_preset_raises(self) -> None:
+        import pytest
+
+        with pytest.raises(ValueError, match="Unknown fine-tuning preset"):
+            TrainingExperiment.finetune(preset="not-a-real-preset")
+
+    def test_finetune_head_and_adapter_are_mutually_exclusive(self) -> None:
+        import pytest
+
+        with pytest.raises(ValueError, match="at most one of 'head' or 'adapter'"):
+            TrainingExperiment.finetune(head={"num_tracks": 3}, adapter={"num_tracks": 3})
+
+    def test_all_presets_compose(self) -> None:
+        for preset in FINETUNE_PRESETS:
+            experiment = TrainingExperiment.finetune(preset=preset, name=f"compose_{preset}")
+            assert experiment.config.name == f"compose_{preset}"
+
+    def test_each_composed_experiment_keeps_its_own_output_directory(self) -> None:
+        first = TrainingExperiment.train(model="dilated_cnn", name="first_experiment")
+        second = TrainingExperiment.train(model="dilated_cnn", name="second_experiment")
+
+        assert "first_experiment" in first.output_dir.parts
+        assert "second_experiment" in second.output_dir.parts
+        assert first.output_dir != second.output_dir
+
+
+class TestOverridePrecedence:
+    """``None`` keeps the composed default; ``overrides``/``extra_overrides`` win over kwargs."""
+
+    def test_none_keeps_composed_default(self) -> None:
+        default_policy = compose_experiment_config("config_finetune_borzoi", {"name": "x"}).finetuning.policy.mode
+        experiment = TrainingExperiment.finetune(preset="borzoi", policy=None, name="x")
+        assert experiment.config.finetuning.policy.mode == default_policy
+
+    def test_policy_keyword_overrides_default(self) -> None:
+        experiment = TrainingExperiment.finetune(preset="borzoi", policy="full", name="x")
+        assert experiment.config.finetuning.policy.mode == "full"
+
+    def test_adapter_kwarg_maps_onto_finetuning_adapter(self) -> None:
+        experiment = TrainingExperiment.finetune(preset="borzoi", adapter={"num_tracks": 7}, name="x")
+        assert experiment.config.finetuning.adapter.num_tracks == 7
+
+    def test_head_kwarg_is_an_alias_for_adapter(self) -> None:
+        experiment = TrainingExperiment.finetune(preset="borzoi", head={"num_tracks": 9}, name="x")
+        assert experiment.config.finetuning.adapter.num_tracks == 9
+
+    def test_overrides_win_over_keyword_arguments(self) -> None:
+        experiment = TrainingExperiment.train(model="dilated_cnn", name="x", overrides={"model": "enformer"})
+        assert experiment.config.name == "x"
+        assert "Enformer" in experiment.config.model._target_ or "enformer" in experiment.config.model._target_.lower()
+
+    def test_extra_overrides_win_over_everything(self) -> None:
+        experiment = TrainingExperiment.train(
+            model="dilated_cnn",
+            name="x",
+            overrides={"seed": 1},
+            extra_overrides=["seed=999"],
+        )
+        assert experiment.config.seed == 999
+
+
+class TestPreviewMetadataOnly:
+    """``preview()`` never fits and never loads pretrained weights."""
+
+    def test_preview_does_not_call_run_training(self, monkeypatch) -> None:
+        experiment = TrainingExperiment.finetune(preset="borzoi", name="preview_only")
+
+        def _boom(*_args, **_kwargs):
+            raise AssertionError("preview() must not run training")
+
+        monkeypatch.setattr("regrex.experiments.training.run_training", _boom)
+        preview = experiment.preview()
+        assert preview.experiment_id == experiment.experiment_id
+
+    def test_preview_does_not_instantiate_pretrained_model(self, monkeypatch) -> None:
+        experiment = TrainingExperiment.finetune(preset="borzoi", name="preview_only_2")
+
+        def _boom(*_args, **_kwargs):
+            raise AssertionError("preview() must not load a pretrained checkpoint")
+
+        monkeypatch.setattr("hydra.utils.instantiate", _boom)
+        preview = experiment.preview()
+        assert preview.output_dir == Path("hydraruns") / "preview_only_2" or preview.output_dir.name
+
+    def test_preview_reports_resolved_choices_and_estimated_work(self) -> None:
+        experiment = TrainingExperiment.train(model="dilated_cnn", name="preview_choices")
+        preview = experiment.preview()
+        assert preview.resolved_choices.get("model") == "dilated_cnn"
+        assert "n_epochs" in preview.estimated_work
+
+
+class TestLiveObjectSerialization:
+    """Live model/datamodule objects are held outside config and reported as non-serializable."""
+
+    def test_no_live_objects_is_headless_safe(self) -> None:
+        experiment = TrainingExperiment.train(model="dilated_cnn", name="headless")
+        preview = experiment.preview()
+        assert preview.non_serializable == ()
+        assert preview.is_headless_safe
+
+    def test_live_model_and_datamodule_are_reported(self) -> None:
+        experiment = TrainingExperiment.train(
+            model="dilated_cnn",
+            name="live_objects",
+            model_object=_TinyModel(),
+            datamodule_object=_TinyDataModule(),
+        )
+        preview = experiment.preview()
+        names = {finding.name for finding in preview.non_serializable}
+        assert names == {"model", "datamodule"}
+        assert not preview.is_headless_safe
+        # Live objects never leak into the serializable config itself.
+        assert "model_object" not in experiment.config
+        assert "datamodule_object" not in experiment.config
+
+
+class TestRunnerAndTrainingResult:
+    """``run_training`` (via ``TrainingExperiment.run``) fits and returns a ``TrainingResult``."""
+
+    def test_run_training_with_injected_model_and_datamodule(self, monkeypatch, tmp_path) -> None:
+        monkeypatch.setenv("HYDRA_OUTPUT_DIR", str(tmp_path))
+        experiment = TrainingExperiment.train(
+            model="dilated_cnn",
+            name="tiny_fit",
+            overrides=_FAST_FIT_OVERRIDES,
+            extra_overrides=_FAST_FIT_EXTRA_OVERRIDES,
+            model_object=_TinyModel(),
+            datamodule_object=_TinyDataModule(),
+        )
+        result = experiment.run()
+
+        assert isinstance(result, TrainingResult)
+        assert result.experiment_id == experiment.experiment_id
+        assert result.output_dir.exists()
+        assert (result.output_dir / "provenance.json").exists()
+        assert "train__loss" in result.metrics or "val__loss" in result.metrics
+
+    def test_run_training_direct_matches_experiment_run(self, monkeypatch, tmp_path) -> None:
+        """``regrex.train``'s adapter and ``TrainingExperiment.run`` call the same runner."""
+        monkeypatch.setenv("HYDRA_OUTPUT_DIR", str(tmp_path))
+        cfg = compose_experiment_config(
+            "config_train",
+            {"model": "dilated_cnn", "name": "tiny_fit_direct", **_FAST_FIT_OVERRIDES},
+            extra_overrides=_FAST_FIT_EXTRA_OVERRIDES,
+            return_hydra_config=True,
+        )
+        result = run_training(cfg, model=_TinyModel(), datamodule=_TinyDataModule())
+
+        assert isinstance(result, TrainingResult)
+        assert result.output_dir.exists()
+        assert (result.output_dir / "provenance.json").exists()

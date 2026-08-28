@@ -48,6 +48,7 @@ def compose_experiment_config(
     overrides: Mapping[str, object] | None = None,
     *,
     extra_overrides: Sequence[str] = (),
+    return_hydra_config: bool = False,
 ) -> DictConfig:
     """Compose a top-level ``conf/config_*.yaml`` file via the Hydra Compose API.
 
@@ -59,6 +60,12 @@ def compose_experiment_config(
         extra_overrides: Raw Hydra override strings applied after ``overrides``, so they
             always take precedence over the translated keyword overrides -- advanced,
             explicit overrides win.
+        return_hydra_config: When ``True``, the returned config carries a ``hydra`` node
+            (Hydra's own defaults-group choices, job/runtime metadata) alongside the
+            resolved config, matching ``hydra.compose(..., return_hydra_config=True)``.
+            Needed by callers (e.g. ``TrainingExperiment``) whose composed config contains
+            ``${hydra:...}`` interpolations that must resolve outside an active
+            ``@hydra.main`` run.
 
     Returns:
         The resolved ``DictConfig``, composed identically to what ``@hydra.main`` would
@@ -68,4 +75,4 @@ def compose_experiment_config(
     override_strings = _override_strings(overrides or {})
     override_strings.extend(extra_overrides)
     with initialize_config_dir(version_base=None, config_dir=str(CONFIG_DIR)):
-        return compose(config_name=config_name, overrides=override_strings)
+        return compose(config_name=config_name, overrides=override_strings, return_hydra_config=return_hydra_config)
