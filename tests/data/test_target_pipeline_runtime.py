@@ -1,13 +1,15 @@
 """Tests for the lazy runtime target-processing engine.
 
 Covers the chunkwise forward equivalence, invalid-bin preservation, reconstruction
-from persisted records, and seed-deterministic fitting + persistence round-trip.
+from persisted records (including mixed built-in + data-fitted pipelines), and
+seed-deterministic fitting + persistence round-trip.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 
+import pytest
 import torch
 import zarr
 from zarr.storage import MemoryStore
@@ -30,11 +32,12 @@ from regrex.data.target_transforms import (
     SoftClipParams,
     build_target_pipeline,
     reconstruct_pipeline,
+    reconstruct_transform,
 )
 
 
-def _borzoi_pipeline(track_names: Sequence[str]) -> TargetPipeline:
-    """A small per-track Borzoi squashed-scale pipeline (mean tracks, power 1.0)."""
+def _borzoi_transform(track_names: Sequence[str]) -> BorzoiSquashedScale:
+    """A small per-track Borzoi squashed-scale transform (mean tracks, power 1.0)."""
     c = len(track_names)
     params = SoftClipParams(
         clip=torch.full((c,), 64.0, dtype=torch.float64),
@@ -44,7 +47,12 @@ def _borzoi_pipeline(track_names: Sequence[str]) -> TargetPipeline:
         sum_stat=("mean",) * c,
         track_names=tuple(track_names),
     )
-    return TargetPipeline([BorzoiSquashedScale(params)])
+    return BorzoiSquashedScale(params)
+
+
+def _borzoi_pipeline(track_names: Sequence[str]) -> TargetPipeline:
+    """A single-stage pipeline wrapping :func:`_borzoi_transform`."""
+    return TargetPipeline([_borzoi_transform(track_names)])
 
 
 # --------------------------------------------------------------------------------------
@@ -132,10 +140,21 @@ class _PerTrackScale:
     NAME = "synthetic_per_track_scale"
     VERSION = "1"
 
-    def __init__(self, scale: torch.Tensor, track_names: Sequence[str], seed: int) -> None:
+    def __init__(
+        self,
+        scale: torch.Tensor,
+        track_names: Sequence[str],
+        seed: int,
+        input_space: str = "raw",
+        output_space: str = "scaled",
+    ) -> None:
         self._scale = scale.to(torch.float64)
         self._track_names = tuple(track_names)
         self._seed = seed
+        # Parameterized so this stage can also sit after a built-in stage, whose output space
+        # it must consume; the spaces are recorded fields, so reconstruction restores them.
+        self._input_space = input_space
+        self._output_space = output_space
 
     @property
     def record(self) -> TargetStageRecord:
@@ -144,8 +163,8 @@ class _PerTrackScale:
                 "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
                 "name": self.NAME,
                 "implementation_version": self.VERSION,
-                "input_space": "raw",
-                "output_space": "scaled",
+                "input_space": self._input_space,
+                "output_space": self._output_space,
                 "inverse_kind": "exact",
                 "application": "per_track",
                 "fit_scope": "all",
@@ -163,7 +182,13 @@ class _PerTrackScale:
         return x / self._scale.view(1, 1, -1).to(device=x.device, dtype=x.dtype)
 
 
-def _fit_per_track_scale(values: torch.Tensor, track_names: Sequence[str], seed: int) -> _PerTrackScale:
+def _fit_per_track_scale(
+    values: torch.Tensor,
+    track_names: Sequence[str],
+    seed: int,
+    input_space: str = "raw",
+    output_space: str = "scaled",
+) -> _PerTrackScale:
     """Fit a per-track scale as the mean over a seeded bootstrap sample of rows.
 
     The bootstrap draw derives entirely from ``seed`` so the fit is reproducible: the
@@ -173,7 +198,7 @@ def _fit_per_track_scale(values: torch.Tensor, track_names: Sequence[str], seed:
     generator = torch.Generator().manual_seed(seed)
     sampled = torch.randint(0, n_rows, (n_rows,), generator=generator)
     scale = values[sampled].mean(dim=(0, 1)).to(torch.float64) + 1.0  # +1 keeps scale > 0
-    return _PerTrackScale(scale, track_names, seed)
+    return _PerTrackScale(scale, track_names, seed, input_space, output_space)
 
 
 _SYNTHETIC_RECONSTRUCTORS: Mapping[tuple[str, str], Callable[[TargetStageRecord], TargetTransform]] = {
@@ -181,6 +206,8 @@ _SYNTHETIC_RECONSTRUCTORS: Mapping[tuple[str, str], Callable[[TargetStageRecord]
         torch.tensor(list(record.parameters["scale"]), dtype=torch.float64),  # type: ignore[arg-type]
         record.track_names,
         int(record.parameters["seed"]),  # type: ignore[call-overload]
+        record.input_space,
+        record.output_space,
     ),
 }
 
@@ -235,3 +262,83 @@ def test_persist_skips_fully_external_pipeline() -> None:
     assert persist_fitted_pipeline(root, pipeline) is False
     assert TARGET_PROCESSING_GROUP not in root
     assert load_fitted_pipeline_records(root) is None
+
+
+# --------------------------------------------------------------------------------------
+# Mixed external + data-fitted pipelines: a custom registry must not hide the built-ins
+# --------------------------------------------------------------------------------------
+
+
+def _mixed_pipeline(track_names: Sequence[str], seed: int = 3) -> TargetPipeline:
+    """Built-in Borzoi squashed-scale followed by a data-fitted per-track scale."""
+    values = torch.rand(20, 4, len(track_names), dtype=torch.float64) * 10.0
+    fitted = _fit_per_track_scale(values, track_names, seed, input_space="squashed", output_space="scaled")
+    return TargetPipeline([_borzoi_transform(track_names), fitted])
+
+
+def test_persist_writes_every_stage_of_a_mixed_pipeline() -> None:
+    """One fitted stage makes the whole pipeline persistable, built-in stages included."""
+    pipeline = _mixed_pipeline(["a", "b", "c"])
+    root = zarr.group(store=MemoryStore())
+
+    assert persist_fitted_pipeline(root, pipeline) is True
+
+    loaded = load_fitted_pipeline_records(root)
+    assert loaded is not None
+    records, _ = loaded
+    assert [record.name for record in records] == ["borzoi_squashed_scale", _PerTrackScale.NAME]
+
+
+def test_custom_registry_merges_over_the_shipped_reconstructors() -> None:
+    """A caller supplying only its fitted stage must still reconstruct built-in stages.
+
+    Regression: a custom registry used to *replace* RECONSTRUCTORS, so reconstructing a
+    persisted mixed pipeline raised KeyError on the built-in Borzoi stage.
+    """
+    pipeline = _mixed_pipeline(["a", "b", "c"])
+    root = zarr.group(store=MemoryStore())
+    persist_fitted_pipeline(root, pipeline)
+    loaded = load_fitted_pipeline_records(root)
+    assert loaded is not None
+    records, fingerprint = loaded
+
+    rebuilt = reconstruct_pipeline(records, registry=_SYNTHETIC_RECONSTRUCTORS)
+
+    assert rebuilt.fingerprint == fingerprint == pipeline.fingerprint
+    target = torch.rand(2, 4, 3, dtype=torch.float64) * 30.0
+    torch.testing.assert_close(rebuilt.forward(target), pipeline.forward(target), rtol=0.0, atol=0.0)
+
+
+def test_shipped_stage_reconstructs_when_a_custom_registry_is_given() -> None:
+    """The built-in lookup stays reachable even for a pipeline of only built-in stages."""
+    pipeline = _borzoi_pipeline(["a", "b"])
+
+    rebuilt = reconstruct_pipeline(pipeline.records, registry=_SYNTHETIC_RECONSTRUCTORS)
+
+    assert rebuilt.fingerprint == pipeline.fingerprint
+
+
+def test_custom_entry_overrides_a_shipped_reconstructor() -> None:
+    """A colliding key intentionally overrides the shipped entry, not the other way round."""
+    pipeline = _borzoi_pipeline(["a", "b"])
+    record = pipeline.records[0]
+    sentinel = _fit_per_track_scale(
+        torch.ones(4, 2, 2, dtype=torch.float64), record.track_names, seed=1, input_space="coverage"
+    )
+
+    rebuilt = reconstruct_transform(
+        record, registry={(record.name, record.implementation_version): lambda _record: sentinel}
+    )
+
+    assert rebuilt is sentinel
+
+
+def test_unknown_stage_still_raises_with_a_custom_registry() -> None:
+    """Merging must not make an unregistered stage silently resolvable."""
+    unknown = _fit_per_track_scale(
+        torch.ones(4, 2, 2, dtype=torch.float64), ["a", "b"], seed=1, output_space="other"
+    ).record
+    empty: Mapping[tuple[str, str], Callable[[TargetStageRecord], TargetTransform]] = {}
+
+    with pytest.raises(KeyError, match="no reconstructor registered"):
+        reconstruct_transform(unknown, registry=empty)

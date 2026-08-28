@@ -722,14 +722,18 @@ def reconstruct_transform(
 
     Args:
         record: Serialized stage identity and fitted state.
-        registry: Reconstructor lookup keyed by ``(name, implementation_version)``;
-            defaults to :data:`RECONSTRUCTORS`. Pass a custom mapping to reconstruct
-            transforms not in the shipped registry (e.g. a data-fitted stage).
+        registry: Extra reconstructors keyed by ``(name, implementation_version)``, merged
+            *over* :data:`RECONSTRUCTORS` rather than replacing it. A mixed pipeline persists
+            every stage, including externally parameterized built-ins such as Borzoi's
+            soft-clip, so a caller supplying only its data-fitted stage must still be able to
+            reconstruct the built-ins alongside it. An entry whose key collides with a shipped
+            one intentionally overrides it, which is how a caller substitutes its own
+            implementation of a known stage.
 
     Raises:
         KeyError: If no reconstructor is registered for the record's identity.
     """
-    lookup = RECONSTRUCTORS if registry is None else registry
+    lookup = dict(RECONSTRUCTORS) if registry is None else {**RECONSTRUCTORS, **registry}
     key = (record.name, record.implementation_version)
     if key not in lookup:
         msg = f"no reconstructor registered for {key}; known: {sorted(lookup)}"
@@ -747,7 +751,9 @@ def reconstruct_pipeline(
 
     Args:
         records: Stage records in application order.
-        registry: Reconstructor lookup; see :func:`reconstruct_transform`.
+        registry: Extra reconstructors merged over the shipped ones; see
+            :func:`reconstruct_transform`. A mixed pipeline of built-in and data-fitted stages
+            therefore needs only its fitted stages supplied here.
 
     Returns:
         The reconstructed pipeline. Its fingerprint equals the source pipeline's when

@@ -14,6 +14,7 @@ import torch
 from regrex.data.target_processing import TargetPipeline
 from regrex.data.target_transforms import BorzoiSquashedScale, SoftClipParams
 from regrex.training.batch_utils import process_multi_batch, process_single_batch
+from regrex.utils.sequence_encoding import NUM_BASES
 
 DEVICE = torch.device("cpu")
 BIN_SIZE = 32
@@ -55,7 +56,7 @@ class _TinyModel(torch.nn.Module):
 def _single_batch(bins: int, tracks: int, with_mask: bool = False) -> dict[str, torch.Tensor]:
     length = bins * BIN_SIZE
     batch: dict[str, torch.Tensor] = {
-        "seq": torch.randint(0, 4, (2, length)),
+        "seq": torch.randint(0, NUM_BASES, (2, length)),
         "target": torch.rand(2, bins, tracks) * 40.0,
         "content_mask": torch.ones(2, length, dtype=torch.bool),
     }
