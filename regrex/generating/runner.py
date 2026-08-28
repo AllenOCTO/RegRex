@@ -23,7 +23,7 @@ from omegaconf import DictConfig, ListConfig, OmegaConf, open_dict
 from omegaconf.errors import InterpolationResolutionError
 
 from regrex.experiments.identity import compute_experiment_id
-from regrex.experiments.provenance import build_provenance
+from regrex.experiments.provenance import build_provenance, write_provenance
 from regrex.generating.generator import LedidiGenerator
 from regrex.generating.results import GenerationResult
 from regrex.models.base import BaseModel
@@ -199,8 +199,9 @@ def run_generation(
         completed_at=completed_at,
         seed=cfg.get("seed"),
         device=str(device),
-        artifacts=artifacts,  # type: ignore[arg-type]
+        artifacts=artifacts,
     )
+    artifacts["provenance"] = write_provenance(output_dir, provenance)
     return GenerationResult(
         raw=raw_results,
         config=resolved_config,

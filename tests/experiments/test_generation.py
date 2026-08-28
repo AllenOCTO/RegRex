@@ -166,3 +166,6 @@ class TestGenerationResult:
         assert result.get("does_not_exist", "default") == "default"
         assert "original" in result.artifacts
         assert isinstance(result.artifacts["original"], Path)
+        assert result.artifacts["provenance"] == result.output_dir / "provenance.json"
+        assert (result.output_dir / "provenance.json").exists()
+        assert isinstance(result.provenance.artifacts["designed"], list)
