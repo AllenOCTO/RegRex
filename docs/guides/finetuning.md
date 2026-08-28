@@ -140,7 +140,7 @@ By default the adapter replaces the pretrained head with a single linear layer s
 
 The same argument flows through the model-agnostic entry point `get_adapter_for_model(...)`, so it is reachable from a Hydra `finetuning.adapter` config (`_partial_: true`) without any model-specific code.
 
-For a runnable, fully synthetic walkthrough (linear probe vs. custom MLP head, freezing vs. full finetune, and a short training loop) see `tutorials/dilated_cnn_finetuning.py`:
+For a runnable, fully synthetic walkthrough (linear probe vs. custom MLP head, freezing vs. full finetune, and the shared `TrainingExperiment.finetune` path with an in-memory datamodule) see `tutorials/dilated_cnn_finetuning.py`:
 
 ```bash
 uv sync --group notebooks

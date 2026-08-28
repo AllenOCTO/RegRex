@@ -3,6 +3,7 @@
 from .base import BaseSequenceData
 from .dataset import REGREX_DATASET_SCHEMA_VERSION, RegRexDataset, open_dataset
 from .genomic_data import GenomicData
+from .in_memory import InMemorySequenceDataModule, InMemorySequenceDataset
 from .sequence_data import SequenceData
 from .sequences import (
     FileSequenceProvider,
@@ -25,6 +26,8 @@ __all__ = [
     "open_dataset",
     "REGREX_DATASET_SCHEMA_VERSION",
     "GenomicData",
+    "InMemorySequenceDataModule",
+    "InMemorySequenceDataset",
     "SequenceData",
     "VariantData",
     "BorzoiSquashedScale",

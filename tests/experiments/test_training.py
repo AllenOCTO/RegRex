@@ -5,15 +5,24 @@ serialization reporting, and :class:`TrainingResult`.
 
 from __future__ import annotations
 
+import copy
+
 import lightning as L
+import pytest
 import torch
 import torch.nn.functional as F
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
+from regrex.data.in_memory import InMemorySequenceDataModule
 from regrex.experiments.compose import compose_experiment_config
 from regrex.experiments.training import FINETUNE_PRESETS, TrainingExperiment
+from regrex.models.base_model_finetune_module import BaseModelFinetuneModule
+from regrex.models.dilated_cnn import create_dilated_cnn
+from regrex.models.head_adapters import DilatedCNNAdapter
+from regrex.training.finetune_policy import FinetunePolicy
 from regrex.training.runner import TrainingResult, run_training
+from regrex.utils.sequence_encoding import NUM_BASES
 
 
 class _TinyModel(L.LightningModule):
@@ -262,3 +271,110 @@ class TestRunnerAndTrainingResult:
         assert isinstance(result, TrainingResult)
         assert result.output_dir.exists()
         assert (result.output_dir / "provenance.json").exists()
+
+
+class TestLiveBaseModelFinetuningPath:
+    """A live BaseModel plus in-memory tensors can flow through ``TrainingExperiment.finetune``."""
+
+    def test_finetune_with_live_base_model_and_tensor_datamodule(self, monkeypatch, tmp_path) -> None:
+        monkeypatch.setenv("HYDRA_OUTPUT_DIR", str(tmp_path))
+        torch.manual_seed(0)
+
+        seq_len = 32
+        source_tracks = ["source_a", "source_b"]
+        target_tracks = ["target_a", "target_b", "target_c"]
+
+        pretrained = create_dilated_cnn(
+            target_names=source_tracks,
+            seq_len=seq_len,
+            output_length=1,
+            first_conv_filters=8,
+            first_conv_filter_size=5,
+            first_conv_pool=None,
+            first_conv_activation={"_target_": "torch.nn.ReLU"},
+            first_conv_normalization=None,
+            first_conv_dropout=None,
+            n_dil_layers=2,
+            num_filters=8,
+            filter_size=3,
+            activation={"_target_": "torch.nn.ReLU"},
+            normalization=None,
+            dropout=None,
+            output_activation=None,
+            dense_bias=True,
+        )
+
+        sequences = torch.randint(0, NUM_BASES, (24, seq_len))
+        with torch.no_grad():
+            source_out = pretrained(sequences)
+        projection = torch.randn(len(source_tracks), len(target_tracks))
+        targets = source_out @ projection
+
+        train_sequences, val_sequences = sequences[:16], sequences[16:]
+        train_targets, val_targets = targets[:16], targets[16:]
+        train_mask = torch.ones_like(train_sequences, dtype=torch.bool)
+        val_mask = torch.ones_like(val_sequences, dtype=torch.bool)
+
+        frozen = DilatedCNNAdapter(copy.deepcopy(pretrained), num_tracks=len(target_tracks))
+        training_module = BaseModelFinetuneModule(
+            frozen,
+            loss_fn=nn.MSELoss(),
+            learning_rate=1e-2,
+            finetune_policy=FinetunePolicy(mode="head_only"),
+        )
+        datamodule = InMemorySequenceDataModule(
+            train_sequences=train_sequences,
+            train_targets=train_targets,
+            target_names=target_tracks,
+            val_sequences=val_sequences,
+            val_targets=val_targets,
+            train_content_mask=train_mask,
+            val_content_mask=val_mask,
+            batch_size=8,
+            shuffle=True,
+        )
+
+        experiment = TrainingExperiment.finetune(
+            preset="dilated_cnn",
+            policy="head_only",
+            adapter={"num_tracks": len(target_tracks)},
+            name="synthetic_live_path",
+            model_object=training_module,
+            datamodule_object=datamodule,
+            overrides=_FAST_FIT_OVERRIDES,
+            extra_overrides=_FAST_FIT_EXTRA_OVERRIDES,
+        )
+
+        preview = experiment.preview()
+        assert not preview.is_headless_safe
+        assert {finding.name for finding in preview.non_serializable} == {"model", "datamodule"}
+
+        result = experiment.run()
+
+        assert isinstance(result, TrainingResult)
+        assert result.output_dir.exists()
+        assert (result.output_dir / "provenance.json").exists()
+        assert "train__loss" in result.metrics or "val__loss" in result.metrics
+
+    def test_in_memory_data_rejects_target_track_mismatch(self) -> None:
+        sequences = torch.zeros((2, 8), dtype=torch.long)
+        targets = torch.zeros((2, 1, 2))
+
+        with pytest.raises(ValueError, match="targets carry 2 tracks"):
+            InMemorySequenceDataModule(
+                train_sequences=sequences,
+                train_targets=targets,
+                target_names=["only_one"],
+            )
+
+    def test_in_memory_data_requires_complete_validation_split(self) -> None:
+        sequences = torch.zeros((2, 8), dtype=torch.long)
+        targets = torch.zeros((2, 1, 1))
+
+        with pytest.raises(ValueError, match="provided together"):
+            InMemorySequenceDataModule(
+                train_sequences=sequences,
+                train_targets=targets,
+                target_names=["target"],
+                val_sequences=sequences,
+            )
