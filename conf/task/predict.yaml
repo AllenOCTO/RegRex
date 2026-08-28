@@ -1,0 +1,17 @@
+# @package _global_
+# Plain prediction task: run the model over the configured sequences and write
+# raw predictions plus a tidy table.
+#
+# Usage:
+#   uv run python regrex/inference.py task=predict model=dilated_cnn \
+#       data.file_path=my_enhancers.tsv data.sequence_column=sequence
+task: predict
+
+predict:
+  batch_size: 8
+  show_progress: true
+  save_predictions: true   # raw (N, output_bins, C) tensor + track names
+  save_table: true         # wide table for scalar models, long table for binned models
+  predictions_filename: predictions.pt
+  table_filename: predictions.tsv
+  config_filename: predict_config.yaml

@@ -4,6 +4,10 @@
     Three entry points, each with a clear purpose:
 
     ```bash
+    # Inference: plain predictions
+    uv run python regrex/inference.py \
+        data.file_path=sequences.tsv task=predict
+
     # Inference: embeddings
     uv run python regrex/inference.py \
         data.file_path=sequences.tsv task=embeddings
@@ -24,7 +28,7 @@ Post-training analysis is split into three entry points based on what you need:
 
 | Entry point | Config | What it does |
 |---|---|---|
-| `inference.py` | `config_inference.yaml` | Run the model forward: extract embeddings |
+| `inference.py` | `config_inference.yaml` | Run the model forward: plain predictions (`task=predict`), embeddings (`task=embeddings`) |
 | `interpret.py` | `config_interpret.yaml` | Understand the model: attribution scores, motif discovery, ISM |
 | `variant_effects.py` | `config_variant_effects.yaml` | Predict variant impact: compare WT vs ALT predictions |
 
@@ -68,6 +72,63 @@ uv run python regrex/inference.py \
     data.file_path=/path/to/sequences.fa \
     task=embeddings
 ```
+
+### Inference: Plain predictions
+
+```bash
+uv run python regrex/inference.py \
+    model=dilated_cnn \
+    data.file_path=/path/to/sequences.tsv \
+    data.sequence_column=sequence \
+    task=predict \
+    predict.batch_size=16
+```
+
+Artifacts written to the run directory:
+
+| File | Contents |
+|---|---|
+| `predictions.pt` | Raw `(N, output_bins, C)` tensor plus `target_names`, `species`, `bin_size` |
+| `predictions.tsv` | Tidy table — see the schema rules below |
+| `predict_config.yaml` | Resolved `predict` options, model, species, and output geometry |
+
+Table semantics are explicit, never a silent flatten:
+
+- **scalar models** (`output_bins == 1`): wide table, one row per sequence,
+  `sequence_index` + optional `sequence_id`/metadata columns + one column per
+  track name. The bin axis is squeezed exactly once, here.
+- **binned models** (`output_bins > 1`): long table, one row per
+  (sequence, bin, target), with `bin_index`, `bin_start`, `bin_end`, `target`,
+  and `prediction`. Bin coordinates are relative to the model input window.
+
+For multi-species models, `species=` is required and selects both the forward
+head and the track names in the result.
+
+### Python API: `predict_sequences`
+
+The CLI task is a thin artifact layer over a pure compute core, so notebooks and
+scripts share the same batching, device transfer, and result assembly:
+
+```python
+from regrex.models.prediction import predict_sequences
+
+result = predict_sequences(
+    model,                    # any BaseModel
+    sequences,                # SequenceData, integer tensor (N, L), or DNA strings
+    batch_size=16,
+    species="human",          # required for multi-species models
+    device="cuda",            # optional; model stays put when None
+)
+
+result.predictions            # (N, output_bins, C) tensor on CPU
+result.target_names           # ordered track names for the selected head
+result.to_frame()             # wide table (scalar) or long table (binned)
+result.to_long_frame()        # always the long form
+```
+
+`predict_sequences` never touches Hydra, the filesystem, W&B, or plotting: it
+runs under `eval()` + `torch.no_grad()` and returns a typed
+`PredictionResult`.
 
 ### Interpretation: Contribution scores
 
