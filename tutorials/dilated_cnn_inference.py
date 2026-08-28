@@ -12,20 +12,19 @@
 # ---
 
 # %% [markdown]
-# # Dilated CNN Inference from AnnData regions
+# # Dilated CNN inference from AnnData regions
 #
-# Run inference on the dilated CNN model ported from CREsted (Keras) to
-# regrex (PyTorch).
-#
-# The model predicts accessibility across 59 brain cell types for 2114 bp
-# DNA input sequences. We load regions from a CREsted-style AnnData object,
-# fetch the corresponding genomic sequences from hg38, and compare predictions
-# against measured accessibility.
+# Predict accessibility for brain cell types from genomic regions stored in an
+# AnnData object, then compare predictions against measured accessibility. Set
+# `REGREX_TUTORIAL_ADATA_PATH` and `REGREX_TUTORIAL_GENOME_FASTA` to point at
+# your local AnnData and hg38 files.
 
 # %% [markdown]
 # ## Setup
 
 # %%
+import os
+
 import anndata as ad
 import matplotlib.pyplot as plt
 import numpy as np
@@ -34,8 +33,8 @@ import torch
 from scipy.stats import pearsonr
 
 from regrex.data import GenomicData
+from regrex.model_facade import RegRexModel
 from regrex.models import load_model
-from regrex.models.prediction import predict_sequences
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger("dilated_cnn_inference")
@@ -44,18 +43,24 @@ logger = setup_logger("dilated_cnn_inference")
 # ## Configuration
 
 # %%
-ADATA_PATH = "/data/kasia/models/brain/crested/human_basalganglia_hmba_pre-print_crested.h5ad"
-GENOME_FASTA = "/data/kasia/data/genomes/fasta/hg38.fa"
+ADATA_PATH = os.environ.get("REGREX_TUTORIAL_ADATA_PATH")
+GENOME_FASTA = os.environ.get("REGREX_TUTORIAL_GENOME_FASTA")
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 BATCH_SIZE = 256
+N_REGIONS = 1000
+
+if ADATA_PATH is None or GENOME_FASTA is None:
+    msg = (
+        "Set REGREX_TUTORIAL_ADATA_PATH and REGREX_TUTORIAL_GENOME_FASTA to run this tutorial. "
+        "The source-only docs build leaves them unset."
+    )
+    logger.error(msg)
+    raise ValueError(msg)
 
 # %% [markdown]
 # ## Load AnnData
 #
-# The AnnData object stores:
-# - **obs** (rows): 59 brain cell types (= model output classes)
-# - **var** (columns): ~1.36M genomic regions with `chr`, `start`, `end`, `split`
-# - **X**: measured accessibility matrix (cell types x regions)
+# The AnnData object stores 59 brain cell types and ~1.36M genomic regions.
 
 # %%
 adata = ad.read_h5ad(ADATA_PATH, backed="r")
@@ -64,40 +69,28 @@ logger.info(f"Cell types: {len(adata.obs_names)}")
 logger.info(f"Regions: {len(adata.var_names)}")
 
 # %% [markdown]
-# ## Load model from Lightning checkpoint
+# ## Load the pretrained model
 #
-# The checkpoint contains the full model config (architecture, target names)
-# so no manual reconstruction is needed.
+# The shared interactive facade handles batching, device transfer, eval mode,
+# and tidy prediction results.
 
 # %%
-model = load_model("BG-human-dilatedCNN")
-model.to(DEVICE)
-cell_type_names = model.target_names
-SEQ_LEN = model.input_length
+base_model = load_model("BG-human-dilatedCNN", device=DEVICE)
+model = RegRexModel(base_model)
+cell_type_names = list(base_model.target_names)
+SEQ_LEN = base_model.input_length
 logger.info(f"Loaded model onto {DEVICE} ({len(cell_type_names)} cell types, seq_len={SEQ_LEN})")
 
 # %% [markdown]
 # ## Select regions for inference
 #
-# Pick test-split regions (unseen during training). Adjust `N_REGIONS` as needed.
+# Use test-split regions that were unseen during training.
 
 # %%
 test_regions = adata.var[adata.var["split"] == "test"]
 logger.info(f"Test regions available: {len(test_regions)}")
 
-N_REGIONS = 1000
 selected = test_regions.head(N_REGIONS).copy()
-logger.info(f"Selected {len(selected)} regions for inference")
-selected.head()
-
-# %% [markdown]
-# ## Fetch sequences from genome
-#
-# Build a :class:`GenomicData` container that fetches each region from
-# the FASTA, centres it within the model's input window, and exposes a
-# memory-bounded one-hot iterator for inference.
-
-# %%
 selected = selected.assign(
     Coordinates=selected["chr"].astype(str)
     + ":"
@@ -105,49 +98,42 @@ selected = selected.assign(
     + "-"
     + selected["end"].astype(int).astype(str),
 )
+logger.info(f"Selected {len(selected)} regions for inference")
+selected.head()
 
+# %% [markdown]
+# ## Fetch sequences from hg38
+#
+# `GenomicData.from_model(...)` centers each region in the model's input window
+# and preserves the AnnData index for later comparison.
+
+# %%
 genomic_data = GenomicData.from_model(
     selected,
     genome_path=GENOME_FASTA,
-    model=model,
+    model=base_model,
     coord_column="Coordinates",
 )
 logger.info(f"Encoded {len(genomic_data)} regions to length {genomic_data.target_length}")
 
 # %% [markdown]
 # ## Run batched inference
+#
+# `RegRexModel.predict(...)` reuses the shared prediction path used by the new
+# inference experiment layer.
 
 # %%
-# ``predict_sequences`` owns batching, device transfer, eval mode, and gradient
-# suppression, and returns raw predictions in the canonical
-# (N_REGIONS, output_bins, NUM_CLASSES) shape.
-result = predict_sequences(model, genomic_data, batch_size=BATCH_SIZE, show_progress=True)
+result = model.predict(genomic_data, batch_size=BATCH_SIZE, show_progress=True)
 logger.info(f"Predictions shape: {tuple(result.predictions.shape)}")
 logger.info(f"Tracks: {len(result.target_names)}")
 
 # %% [markdown]
-# The same call is available through the shorter interactive facade, which
-# wraps an already-loaded model (composition, not subclassing) and delegates
-# to the identical `predict_sequences` core above:
+# ## Predictions as a DataFrame
 #
-# ```python
-# from regrex.model_facade import RegRexModel
-#
-# result = RegRexModel(model).predict(genomic_data, batch_size=BATCH_SIZE, show_progress=True)
-# ```
-#
-# A config-driven, headless equivalent (`InferenceExperiment`) is used by
-# `regrex/inference.py task=predict`; see the inference guide for the
-# `preview()`/`save_config()`/`run()` surface it adds on top of the same core.
-
-# %% [markdown]
-# ## Predictions as DataFrame
-#
-# This model is scalar (``output_bins == 1``), so ``to_scalar_frame()`` gives one
-# row per region and one column per cell type — no manual bin squeezing.
+# Scalar outputs are already stored in the canonical tidy result object.
 
 # %%
-pred_df = result.to_scalar_frame().set_index(selected.index)[list(result.target_names)]
+pred_df = result.to_scalar_frame().set_index("sequence_id")[list(result.target_names)]
 pred_df.index.name = "region"
 predictions = pred_df.to_numpy()
 logger.info(f"Value range: [{predictions.min():.2f}, {predictions.max():.2f}]")
@@ -156,17 +142,16 @@ pred_df.head()
 # %% [markdown]
 # ## Compare to measured accessibility
 #
-# Load the ground-truth values from the adata X matrix for the selected regions.
+# Transpose the AnnData matrix so rows align with the predicted regions.
 
 # %%
-# adata.X is (cell_types, regions) — transpose to (regions, cell_types) to match pred_df
-selected_var_indices = adata.var_names.get_indexer(selected.index)
+selected_var_indices = adata.var_names.get_indexer(pred_df.index)
 measured = adata.X[:, selected_var_indices].T
 if hasattr(measured, "toarray"):
     measured = measured.toarray()
 measured = np.array(measured, dtype=np.float32)
 
-measured_df = pd.DataFrame(measured, index=selected.index, columns=cell_type_names)
+measured_df = pd.DataFrame(measured, index=pred_df.index, columns=cell_type_names)
 logger.info(f"Measured shape: {measured_df.shape}")
 
 # %% [markdown]
@@ -180,7 +165,7 @@ for ct in cell_type_names:
 
 corr_series = pd.Series(correlations).sort_values(ascending=False)
 logger.info(f"Mean Pearson r across cell types: {corr_series.mean():.4f}")
-corr_series
+_ = corr_series
 
 # %%
 fig, ax = plt.subplots(figsize=(16, 5))
@@ -193,14 +178,14 @@ plt.tight_layout()
 plt.show()
 
 # %% [markdown]
-# ## Scatter plots for top cell types
+# ## Scatter plots for the top cell types
 
 # %%
 top_n = 4
 top_celltypes = corr_series.head(top_n).index.tolist()
 
 fig, axes = plt.subplots(1, top_n, figsize=(4 * top_n, 4))
-for ax, ct in zip(axes, top_celltypes):
+for ax, ct in zip(axes, top_celltypes, strict=True):
     ax.scatter(measured_df[ct], pred_df[ct], alpha=0.3, s=5)
     ax.set_xlabel("Measured")
     ax.set_ylabel("Predicted")
