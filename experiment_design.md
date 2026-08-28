@@ -354,7 +354,29 @@ That config can seed a larger task-specific experiment.
 - Keep common single-model operations on `RegRexModel`.
 - Keep multi-model and large-scale concerns in experiments.
 - Generalize shared experiment machinery only after two case studies expose real duplication.
--
+
+### Abstraction decision after the concrete slices
+
+The implemented training, inference, variant-effect, generation, benchmarking, and
+data-preparation slices confirm a common public lifecycle:
+
+- `config`
+- `experiment_id`
+- `output_dir`
+- `preview()`
+- `save_config()`
+- `run()`
+
+They do not justify a shared base class. Construction, injected live objects, output-path
+rules, runner behavior, and result types remain task-specific. Forcing those differences
+through inheritance would add extension hooks and conditionals without removing
+scientific or orchestration duplication.
+
+After the concrete PRs land together, add a small structural `Protocol` and shared
+conformance tests for the lifecycle above if downstream typing or generic tooling needs
+them. Keep result types concrete. Do not add an abstract `Experiment` hierarchy or a
+generic result base unless a later caller demonstrates behavior that cannot be expressed
+by the protocol and existing helpers.
 
 ## Side quest: frozen-backbone behavior
 
