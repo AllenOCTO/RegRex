@@ -1,6 +1,10 @@
 """Tests for deterministic scientific experiment identity."""
 
-from regrex.experiments.identity import compute_experiment_id, scientific_config_view
+from regrex.experiments.identity import (
+    compute_experiment_id,
+    resolve_config_for_identity,
+    scientific_config_view,
+)
 
 
 class TestComputeExperimentId:
@@ -39,6 +43,18 @@ class TestComputeExperimentId:
         }
         assert compute_experiment_id(base) == compute_experiment_id(changed)
 
+    def test_excludes_hydra_output_interpolation_before_resolution(self):
+        from omegaconf import OmegaConf
+
+        config = OmegaConf.create(
+            {
+                "model": {"name": "dilated_cnn"},
+                "output_path": "${hydra:run.dir}/artifacts",
+            }
+        )
+
+        assert compute_experiment_id(config) == compute_experiment_id({"model": {"name": "dilated_cnn"}})
+
     def test_length_is_configurable(self):
         assert len(compute_experiment_id({"a": 1}, length=8)) == 8
 
@@ -61,3 +77,18 @@ class TestScientificConfigView:
     def test_keeps_scientific_keys_untouched(self):
         view = scientific_config_view({"loss": {"name": "poisson"}, "seed": 7})
         assert view == {"loss": {"name": "poisson"}, "seed": 7}
+
+
+class TestResolveConfigForIdentity:
+    def test_resolves_scientific_interpolations_after_filtering(self):
+        from omegaconf import OmegaConf
+
+        config = OmegaConf.create(
+            {
+                "seed": 7,
+                "derived_seed": "${seed}",
+                "output_path": "${hydra:run.dir}/artifacts",
+            }
+        )
+
+        assert resolve_config_for_identity(config) == {"seed": 7, "derived_seed": 7}
