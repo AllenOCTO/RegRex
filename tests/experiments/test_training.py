@@ -383,10 +383,18 @@ class TestLiveBaseModelFinetuningPath:
         sequences = torch.zeros((2, 8), dtype=torch.long)
         targets = torch.zeros((2, 1, 1))
 
-        with pytest.raises(ValueError, match="validation_content_mask requires"):
+        with pytest.raises(ValueError, match="val_content_mask requires"):
             InMemorySequenceDataModule(
                 train_sequences=sequences,
                 train_targets=targets,
                 target_names=["target"],
                 val_content_mask=torch.ones_like(sequences, dtype=torch.bool),
+            )
+
+    def test_in_memory_data_rejects_non_integer_sequences(self) -> None:
+        with pytest.raises(TypeError, match="torch.int64"):
+            InMemorySequenceDataModule(
+                train_sequences=torch.zeros((2, 8)),
+                train_targets=torch.zeros((2, 1, 1)),
+                target_names=["target"],
             )

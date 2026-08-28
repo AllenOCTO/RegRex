@@ -28,6 +28,10 @@ class InMemorySequenceDataset(Dataset):
             msg = f"sequences must have shape (N, L), got {tuple(sequences.shape)}"
             logger.error(msg)
             raise ValueError(msg)
+        if sequences.dtype != torch.int64:
+            msg = f"sequences must use torch.int64 integer encoding, got {sequences.dtype}"
+            logger.error(msg)
+            raise TypeError(msg)
         if targets.ndim != 3:
             msg = f"targets must have shape (N, output_bins, C), got {tuple(targets.shape)}"
             logger.error(msg)
@@ -109,12 +113,12 @@ class InMemorySequenceDataModule(L.LightningDataModule):
         self.drop_last = drop_last
         self.shuffle = shuffle
         self.target_names = list(target_names)
-        _validate_optional_split("validation", val_sequences, val_targets)
+        _validate_optional_split("val", val_sequences, val_targets)
         _validate_optional_split("test", test_sequences, test_targets)
-        _validate_optional_mask("validation", val_sequences, val_content_mask)
+        _validate_optional_mask("val", val_sequences, val_content_mask)
         _validate_optional_mask("test", test_sequences, test_content_mask)
         for split, sequences, targets in (
-            ("validation", val_sequences, val_targets),
+            ("val", val_sequences, val_targets),
             ("test", test_sequences, test_targets),
         ):
             if sequences is not None and targets is not None:
