@@ -31,6 +31,7 @@ from regrex.experiments.paths import resolve_output_dir
 from regrex.experiments.provenance import Provenance, build_provenance, write_provenance
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
+from regrex.training.finetune_policy import build_policy
 from regrex.training.two_stage import run_second_stage
 from regrex.utils.logger import setup_logger
 
@@ -312,6 +313,16 @@ def run_training(
             val_metrics_config=cfg.metrics.val_metrics,
             finetuning_config=cfg.get("finetuning"),
         )
+    elif is_finetuning:
+        set_policy = getattr(model, "set_finetune_policy", None)
+        if not callable(set_policy):
+            msg = (
+                "An injected model used for fine-tuning must implement "
+                "set_finetune_policy(policy) so the configured policy cannot be ignored."
+            )
+            logger.error(msg)
+            raise TypeError(msg)
+        set_policy(build_policy(cfg.finetuning))
 
     # Instantiate callbacks
     logger.info("Setting up callbacks...")
