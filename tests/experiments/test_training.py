@@ -223,11 +223,10 @@ class TestLiveObjectSerialization:
 class TestRunnerAndTrainingResult:
     """``run_training`` (via ``TrainingExperiment.run``) fits and returns a ``TrainingResult``."""
 
-    def test_run_training_with_injected_model_and_datamodule(self, monkeypatch, tmp_path) -> None:
-        monkeypatch.setenv("HYDRA_OUTPUT_DIR", str(tmp_path))
+    def test_run_training_with_injected_model_and_datamodule(self, tmp_path) -> None:
         experiment = TrainingExperiment.train(
             model="dilated_cnn",
-            name="tiny_fit",
+            name=f"{tmp_path.parent.name}_{tmp_path.name}_tiny_fit",
             overrides=_FAST_FIT_OVERRIDES,
             extra_overrides=_FAST_FIT_EXTRA_OVERRIDES,
             model_object=_TinyModel(),
@@ -241,16 +240,20 @@ class TestRunnerAndTrainingResult:
         assert (result.output_dir / "provenance.json").exists()
         assert "train__loss" in result.metrics or "val__loss" in result.metrics
 
-    def test_run_training_direct_matches_experiment_run(self, monkeypatch, tmp_path) -> None:
+    def test_run_training_direct_matches_experiment_run(self, tmp_path) -> None:
         """``regrex.train``'s adapter and ``TrainingExperiment.run`` call the same runner."""
-        monkeypatch.setenv("HYDRA_OUTPUT_DIR", str(tmp_path))
         cfg = compose_experiment_config(
             "config_train",
             {"model": "dilated_cnn", "name": "tiny_fit_direct", **_FAST_FIT_OVERRIDES},
             extra_overrides=_FAST_FIT_EXTRA_OVERRIDES,
             return_hydra_config=True,
         )
-        result = run_training(cfg, model=_TinyModel(), datamodule=_TinyDataModule())
+        result = run_training(
+            cfg,
+            model=_TinyModel(),
+            datamodule=_TinyDataModule(),
+            output_dir=tmp_path / "tiny_fit_direct",
+        )
 
         assert isinstance(result, TrainingResult)
         assert result.output_dir.exists()
