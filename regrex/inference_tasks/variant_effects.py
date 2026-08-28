@@ -13,6 +13,7 @@ Splits the science into two layers (see ``experiment_design_plan.md`` Phase 2):
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from numbers import Integral
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -97,9 +98,14 @@ def predict_variants(
         (but still typed) when `variants` is empty.
 
     Raises:
-        ValueError: If `model.target_names` is a dict and `species` is
-            None or not a valid key.
+        ValueError: If `batch_size` is not positive, the species is invalid,
+            or a target index is outside the selected model head.
     """
+    if batch_size <= 0:
+        msg = f"batch_size must be positive, got {batch_size}"
+        logger.error(msg)
+        raise ValueError(msg)
+
     if isinstance(model.target_names, dict) and species is None:
         available = list(model.target_names.keys())
         msg = (
@@ -120,6 +126,7 @@ def predict_variants(
         )
 
     resolved_device = str(device) if device is not None else str(next(model.parameters()).device)
+    model.to(resolved_device)
     model.eval()
 
     results = _run_inference(
@@ -262,7 +269,16 @@ def _resolve_targets(
         resolved_indices = list(range(len(all_target_names)))
         logger.info(f"target_idx not specified; using all {len(resolved_indices)} available targets")
     else:
-        resolved_indices = list(target_indices)
+        invalid_indices = [
+            index
+            for index in target_indices
+            if isinstance(index, bool) or not isinstance(index, Integral) or index < 0 or index >= len(all_target_names)
+        ]
+        if invalid_indices:
+            msg = f"Target indices {invalid_indices} are outside the valid range [0, {len(all_target_names) - 1}]"
+            logger.error(msg)
+            raise ValueError(msg)
+        resolved_indices = [int(index) for index in target_indices]
 
     target_names = [all_target_names[i] for i in resolved_indices]
     return resolved_indices, target_names
