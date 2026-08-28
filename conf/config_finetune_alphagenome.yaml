@@ -11,6 +11,7 @@ defaults:
   - callbacks@callbacks.early_stopping: early_stopping
   - callbacks@callbacks.correlation_heatmap: correlation_heatmap
   - callbacks@callbacks.visualize_tracks: visualize_tracks
+  - finetune_policy@finetuning.policy: head_only
   - override hydra/job_logging: custom
   - _self_
 
@@ -49,10 +50,9 @@ finetuning:
     primary_resolution: 128      # must match pretrained_model.primary_resolution
 
   # 3. Freeze everything except the new head.
-  freezing:
-    unfreeze_groups: [head]
-    # For partial unfreezing, e.g. fine-tune embedders + head (transformer stays frozen):
-    # unfreeze_groups: [embedders, head]
+  # Fine-tuning policy: see the finetune_policy config group (head_only by default).
+  # For partial unfreezing, e.g. embedders + head (transformer stays frozen):
+  #   finetune_policy@finetuning.policy=custom 'finetuning.policy.trainable_groups=[embedders,head]'
 
 hydra:
   job:

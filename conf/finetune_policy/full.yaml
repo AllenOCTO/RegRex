@@ -1,0 +1,3 @@
+# Full finetune: every module trainable and in train() mode.
+mode: full
+adapt_batchnorm: false

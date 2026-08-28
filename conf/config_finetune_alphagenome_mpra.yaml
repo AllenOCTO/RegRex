@@ -21,6 +21,7 @@ defaults:
   - scheduler: constant_lr          # flat LR, matching the reference
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.early_stopping: early_stopping
+  - finetune_policy@finetuning.policy: head_only
   - override hydra/job_logging: custom
   - _self_
 
@@ -69,8 +70,7 @@ finetuning:
     hidden_sizes: [1024]
     dropout: 0.1
     input_length: ${data.input_length}
-  freezing:
-    unfreeze_groups: [head]          # Stage 1: probe the frozen encoder
+  # Stage 1 probes the frozen encoder via the finetune_policy group (head_only).
 
 two_stage:
   enabled: true

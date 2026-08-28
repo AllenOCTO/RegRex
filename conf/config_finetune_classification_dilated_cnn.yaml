@@ -20,6 +20,7 @@ defaults:
   - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.early_stopping: early_stopping
+  - finetune_policy@finetuning.policy: head_only
   - override hydra/job_logging: custom
   - _self_
 
@@ -47,8 +48,7 @@ finetuning:
     model_type: dilated_cnn
     disable_output_activation: true  # classification head emits raw logits for CrossEntropyLoss
 
-  freezing:
-    unfreeze_groups: [head]  # linear probe: train only the new head, freeze the backbone
+  # Fine-tuning policy: see the finetune_policy config group (head_only linear probe).
 
 model_config: {}
 

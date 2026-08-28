@@ -1,0 +1,8 @@
+# Linear/non-linear probe: train the new head, freeze the backbone.
+# Frozen modules also run in eval() — their BatchNorm running statistics stay fixed
+# and their Dropout is inactive — while the head trains normally.
+mode: head_only
+# freezing_structure groups kept trainable; defaults to [head] when omitted.
+trainable_groups: [head]
+# Set true to let frozen BatchNorm layers keep adapting their running statistics.
+adapt_batchnorm: false

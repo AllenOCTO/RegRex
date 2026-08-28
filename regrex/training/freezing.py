@@ -1,6 +1,13 @@
 """
 Layer freezing utilities for finetuning.
 
+.. deprecated::
+    :func:`apply_freezing_config` toggles ``requires_grad`` only and leaves module
+    train/eval modes untouched. Use :mod:`regrex.training.finetune_policy` (the
+    ``finetune_policy`` config group), which also controls module modes so frozen
+    modules stop updating BatchNorm statistics and applying Dropout. The helpers below
+    remain as the shared resolution primitives used by the policy.
+
 Provides named-group freezing based on model metadata. Models define their
 freezing_structure (mapping group names to module paths), and configs specify
 which groups to freeze/unfreeze.
@@ -106,6 +113,25 @@ def _resolve_module_paths(
     return modules
 
 
+def resolve_group_modules(
+    model: nn.Module,
+    freezing_structure: dict[str, list[str]],
+    group_names: list[str],
+) -> list[nn.Module]:
+    """
+    Resolve named groups to the modules they cover.
+
+    Args:
+        model: Model instance
+        freezing_structure: Dict mapping group names to module path patterns
+        group_names: Group names to resolve
+
+    Returns:
+        Modules covered by the requested groups
+    """
+    return _resolve_module_paths(model, freezing_structure, group_names)
+
+
 def freeze_named_groups(
     model: nn.Module,
     groups_to_freeze: list[str],
@@ -208,6 +234,9 @@ def freeze_all_except_groups(
 def apply_freezing_config(model: nn.Module, freezing_config: dict[str, Any]) -> None:
     """
     Apply freezing configuration to a model.
+
+    .. deprecated:: Use :class:`regrex.training.finetune_policy.FinetunePolicy` instead;
+        this function does not manage module train/eval modes.
 
     Config can specify either freeze_groups or unfreeze_groups (not both).
 

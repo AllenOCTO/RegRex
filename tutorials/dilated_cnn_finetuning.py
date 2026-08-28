@@ -46,7 +46,7 @@ import torch.nn as nn
 
 from regrex.models.dilated_cnn import create_dilated_cnn
 from regrex.models.head_adapters import DilatedCNNAdapter, get_adapter_for_model
-from regrex.training.freezing import apply_freezing_config
+from regrex.training.finetune_policy import FinetunePolicy
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import NUM_BASES
 
@@ -145,6 +145,7 @@ logger.info(f"Output shape: {tuple(out.shape)}  (B, output_bins, new_tracks)")
 # it is used directly instead of mirroring the old linear layer. `in_features` is
 # inferred from the pretrained head so the new head slots in cleanly.
 
+
 # %%
 def mlp_head(in_features: int, num_tracks: int) -> nn.Module:
     """A two-hidden-layer MLP head with dropout."""
@@ -158,9 +159,7 @@ def mlp_head(in_features: int, num_tracks: int) -> nn.Module:
     )
 
 
-mlp_adapter = DilatedCNNAdapter(
-    copy.deepcopy(pretrained), num_tracks=len(NEW_TRACKS), head_factory=mlp_head
-).to(DEVICE)
+mlp_adapter = DilatedCNNAdapter(copy.deepcopy(pretrained), num_tracks=len(NEW_TRACKS), head_factory=mlp_head).to(DEVICE)
 mlp_adapter.target_names = NEW_TRACKS
 
 with torch.no_grad():
@@ -185,15 +184,19 @@ logger.info(f"Registry-built head type: {type(registry_adapter.base_model.output
 # ## 3. Freeze the backbone vs. full finetune
 #
 # Whether this is a *probe* (frozen backbone) or a *full finetune* is controlled
-# by the freezing config, independently of the head. `apply_freezing_config` with
-# `unfreeze_groups=[head]` freezes everything except the head.
+# by the fine-tuning policy, independently of the head. `FinetunePolicy(mode="head_only")`
+# freezes everything except the head **and** puts the frozen modules in `eval()`, so the
+# backbone's BatchNorm running statistics stay fixed and its Dropout is inactive. This is
+# the same policy `train.py` composes from `conf/finetune_policy/head_only.yaml`.
 
 # %%
 frozen = DilatedCNNAdapter(copy.deepcopy(pretrained), num_tracks=len(NEW_TRACKS), head_factory=mlp_head).to(DEVICE)
-apply_freezing_config(frozen, {"unfreeze_groups": ["head"]})
+head_only = FinetunePolicy(mode="head_only").resolve(frozen)
+head_only.apply()
+logger.info(head_only.describe())
 
 full = DilatedCNNAdapter(copy.deepcopy(pretrained), num_tracks=len(NEW_TRACKS), head_factory=mlp_head).to(DEVICE)
-# no freezing config -> everything trainable
+FinetunePolicy(mode="full").resolve(full).apply()  # everything trainable, everything in train()
 
 frozen_trainable, frozen_total = count_params(frozen)
 full_trainable, full_total = count_params(full)
@@ -203,16 +206,15 @@ logger.info(f"Full finetune   : {full_trainable:>7,} / {full_total:,} params tra
 # %% [markdown]
 # ## 4. Train the head on the synthetic targets
 #
-# A short training loop over the head-only (frozen) adapter. We put the whole
-# adapter in `eval()` mode so the frozen backbone's BatchNorm running statistics
-# don't drift, then flip only the trainable head back to `train()` so its Dropout
-# stays active while it learns. Loss should drop as the MLP head fits the teacher
-# signal — confirming gradients flow to the new head.
+# A short training loop over the head-only (frozen) adapter. No manual mode
+# management is needed: `head_only.apply_module_modes()` re-asserts the policy
+# (frozen backbone in `eval()`, trainable head in `train()`) — this is exactly what
+# the Lightning module does at every epoch boundary in `train.py`. Loss should drop
+# as the MLP head fits the teacher signal — confirming gradients flow to the new head.
 
 # %%
 model = frozen
-model.eval()  # freeze backbone stats: BatchNorm/Dropout in inference mode
-model.base_model.output_linear.train()  # re-enable the trainable head's Dropout
+head_only.apply_module_modes()
 loss_fn = nn.MSELoss()
 optimizer = torch.optim.Adam((p for p in model.parameters() if p.requires_grad), lr=1e-2)
 

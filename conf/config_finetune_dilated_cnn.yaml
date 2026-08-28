@@ -11,6 +11,7 @@ defaults:
   - callbacks@callbacks.early_stopping: early_stopping
   - callbacks@callbacks.correlation_heatmap: correlation_heatmap
   - callbacks@callbacks.visualize_tracks: visualize_tracks
+  - finetune_policy@finetuning.policy: head_only
   - override hydra/job_logging: custom
   - _self_
 
@@ -46,11 +47,9 @@ finetuning:
     # num_tracks is inferred from data target_names
 
   # 3. Freezing configuration
-  freezing:
-    unfreeze_groups: [head]  # Keep only the new output_linear trainable, freeze backbone
-    # For partial backbone unfreezing, use freeze_groups instead:
-    #   freeze_groups: [backbone]       # freeze first_conv + dil_layers
-    #   freeze_groups: [conv_blocks]    # freeze dil_layers only
+  # 3. Fine-tuning policy: see the finetune_policy config group (head_only by default).
+  # For partial backbone unfreezing:
+  #   finetune_policy@finetuning.policy=custom 'finetuning.policy.frozen_groups=[backbone]'
 
 # Model config (unused in finetuning, kept for compatibility)
 model_config: {}
