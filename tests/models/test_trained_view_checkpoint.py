@@ -200,6 +200,20 @@ class TestModelCarrier:
 
         assert model.trained_target_views is None
 
+    def test_legacy_checkpoint_preserves_existing_model_views(self, tmp_path) -> None:
+        views = {"human": _view()}
+        module = BaseLightningModule(**_module_config())
+        hparams = dict(module.hparams)
+        del hparams["trained_target_views"]
+        path = tmp_path / "legacy.ckpt"
+        torch.save({"state_dict": module.state_dict(), "hyper_parameters": hparams}, path)
+        model = TinyModel(target_names=["t0", "t1"])
+        model.set_trained_target_views(views)
+
+        attached = attach_trained_target_views(model, path)
+
+        assert attached.trained_target_views == views
+
 
 class _PassThroughAdapter(BaseAdapter):
     """Smallest adapter: replaces the head width, delegates everything else."""

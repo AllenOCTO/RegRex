@@ -70,7 +70,7 @@ def attach_trained_target_views(model: BaseModel, checkpoint_path: Any) -> BaseM
         logger.info("Checkpoint %s records no trained target views; they stay unknown.", checkpoint_path)
     else:
         logger.info("Checkpoint %s was trained on views for species %s.", checkpoint_path, sorted(views))
-    model.set_trained_target_views(views)
+        model.set_trained_target_views(views)
     return model
 
 
