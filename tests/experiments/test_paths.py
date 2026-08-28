@@ -24,3 +24,19 @@ class TestResolveOutputDir:
     def test_missing_name_raises_outside_hydra_runtime(self):
         with pytest.raises(KeyError):
             resolve_output_dir({})
+
+    def test_uses_literal_configured_hydra_run_dir_without_name(self):
+        result = resolve_output_dir({"hydra": {"run": {"dir": "hydraruns/eval"}}})
+        assert result == Path("hydraruns/eval")
+
+    def test_resolves_supported_hydra_run_dir_interpolations(self, monkeypatch):
+        monkeypatch.setenv("HYDRA_OUTPUT_DIR", "custom_root")
+        now = datetime(2024, 1, 2, 3, 4, 5)
+        config = {
+            "name": "my_run",
+            "hydra": {"run": {"dir": "${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${now:%Y-%m-%d}/${now:%H-%M-%S}"}},
+        }
+
+        result = resolve_output_dir(config, now=now)
+
+        assert result == Path("custom_root/my_run/2024-01-02/03-04-05")

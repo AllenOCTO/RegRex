@@ -52,13 +52,14 @@ DEFAULT_EXCLUDED_KEY_NAMES: frozenset[str] = frozenset(
 
 
 def canonical_value(value: object) -> object:
-    """Convert configuration values to deterministic JSON-compatible objects.
+    """Convert configuration values to best-effort deterministic JSON-compatible objects.
 
     Mappings are recursively converted with keys sorted as strings; sequences (other than
     strings/bytes) are recursively converted element-wise; ``Path`` becomes its string
     form; ``None``/``bool``/``int``/``float``/``str`` pass through unchanged. Anything else
     falls back to ``repr()`` so the result is always JSON-serializable, even if not
-    round-trippable.
+    round-trippable. Stable identities therefore require JSON-safe configuration values;
+    unsupported objects may have process-specific representations.
     """
     if isinstance(value, Mapping):
         return {str(key): canonical_value(item) for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))}
