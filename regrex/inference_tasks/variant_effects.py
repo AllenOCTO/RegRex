@@ -289,6 +289,16 @@ def _resolve_targets(
             logger.error(msg)
             raise ValueError(msg)
         resolved_indices = [int(index) for index in target_indices]
+        seen: set[int] = set()
+        duplicate_indices: list[int] = []
+        for index in resolved_indices:
+            if index in seen and index not in duplicate_indices:
+                duplicate_indices.append(index)
+            seen.add(index)
+        if duplicate_indices:
+            msg = f"Target indices must be unique; duplicates: {duplicate_indices}"
+            logger.error(msg)
+            raise ValueError(msg)
 
     target_names = [all_target_names[i] for i in resolved_indices]
     return resolved_indices, target_names
