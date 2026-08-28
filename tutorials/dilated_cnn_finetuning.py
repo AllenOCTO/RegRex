@@ -229,7 +229,6 @@ training_module = BaseModelFinetuneModule(
     training_backbone,
     loss_fn=nn.MSELoss(),
     learning_rate=1e-2,
-    finetune_policy=FinetunePolicy(mode="head_only"),
 )
 
 datamodule = InMemorySequenceDataModule(
