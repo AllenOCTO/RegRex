@@ -68,7 +68,6 @@ def resolve_output_dir(config: Mapping[str, object], *, now: datetime | None = N
         hydra_output_dir = _hydra_runtime_output_dir()
         if hydra_output_dir is not None:
             return hydra_output_dir
-
     timestamp = now or datetime.now()
     configured_run_dir = _configured_run_dir(config, timestamp)
     if configured_run_dir is not None:
