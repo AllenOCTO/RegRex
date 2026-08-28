@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
 import zarr
 
-from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
+from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION, TargetPipeline
 from regrex.data.target_storage import (
     TARGET_MATERIALIZATIONS_ATTR,
     TARGET_PIPELINE_FINGERPRINT_ATTR,
@@ -14,7 +15,26 @@ from regrex.data.target_storage import (
     TargetMaterializationRecord,
     get_materialization_registry,
     resolve_target_array,
+    stored_target_output_space,
+    validate_runtime_pipeline_space,
 )
+from regrex.data.target_transforms import (
+    SQUASHED_SCALE_ZARR_ATTRS,
+    SQUASHED_SPACE,
+    BorzoiSquashedScale,
+    SoftClipParams,
+)
+
+
+def _soft_clip_params(track_names: tuple[str, ...] = ("track_a", "track_b")) -> SoftClipParams:
+    return SoftClipParams.from_targets_df(
+        pd.DataFrame(
+            [
+                {"sum_stat": "mean", "clip_soft": 32, "scale": 2.0, "clip": 128, "identifier": track}
+                for track in track_names
+            ]
+        )
+    )
 
 
 def _record(fingerprint: str = "fp123") -> TargetMaterializationRecord:
@@ -230,3 +250,58 @@ def test_resolve_rejects_source_array_track_order_mismatch(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="track order"):
         resolve_target_array(group, "target_affine")
+
+
+class TestStoredTargetOutputSpace:
+    """The source array carries no registry record, so its transform attrs are the only evidence."""
+
+    def test_bare_source_array_space_is_unknown(self, tmp_path) -> None:
+        """A legacy 'target' with no transform attrs must not be guessed as coverage."""
+        assert stored_target_output_space(_group(tmp_path), "target") is None
+
+    def test_recorded_soft_clip_attrs_mean_squashed(self, tmp_path) -> None:
+        """tfr_to_zarr records the params it already applied, so the values are squashed."""
+        group = _group(tmp_path)
+        for key in SQUASHED_SCALE_ZARR_ATTRS:
+            group["target"].attrs[key] = ["mean", "mean"] if key.endswith("sum_stat") else [1.0, 1.0]
+
+        assert stored_target_output_space(group, "target") == SQUASHED_SPACE
+
+    def test_incomplete_soft_clip_attrs_still_mean_squashed(self, tmp_path, caplog) -> None:
+        """Only the squashing build path writes these attrs; a partial record is not 'coverage'."""
+        group = _group(tmp_path)
+        group["target"].attrs[SQUASHED_SCALE_ZARR_ATTRS[1]] = [1.0, 1.0]
+
+        with caplog.at_level("WARNING"):
+            space = stored_target_output_space(group, "target")
+
+        assert space == SQUASHED_SPACE
+        assert "transform metadata is incomplete" in caplog.text
+
+    def test_published_array_uses_its_registry_record(self, tmp_path) -> None:
+        group = _group(tmp_path)
+        record = _record()
+        _publish_derived(group, record)
+
+        assert stored_target_output_space(group, "target_affine") == record.output_space
+
+
+class TestValidateRuntimePipelineSpace:
+    def test_squashed_store_rejects_a_coverage_to_squashed_pipeline(self) -> None:
+        """The blocking case: re-squashing already-squashed TFRecord-derived targets."""
+        pipeline = TargetPipeline([BorzoiSquashedScale(_soft_clip_params())])
+
+        with pytest.raises(ValueError, match="would process them twice"):
+            validate_runtime_pipeline_space(pipeline, SQUASHED_SPACE, context="ctx")
+
+    def test_coverage_store_accepts_a_coverage_to_squashed_pipeline(self) -> None:
+        pipeline = TargetPipeline([BorzoiSquashedScale(_soft_clip_params())])
+        validate_runtime_pipeline_space(pipeline, "coverage", context="ctx")
+
+    def test_unknown_space_warns_and_proceeds(self, caplog) -> None:
+        pipeline = TargetPipeline([BorzoiSquashedScale(_soft_clip_params())])
+
+        with caplog.at_level("WARNING"):
+            validate_runtime_pipeline_space(pipeline, None, context="ctx")
+
+        assert "records no target output space" in caplog.text

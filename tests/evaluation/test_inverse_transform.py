@@ -202,25 +202,25 @@ class TestResolveUntransform:
         assert resolve_inverse_transform(None, _DataModule(make_params()), "test", ["a", "b"]) is None
 
     def test_auto_reads_params_from_the_dataset(self):
-        transform = resolve_inverse_transform("auto", _DataModule(make_params()), "test", ["a", "b"])
+        pipeline = resolve_inverse_transform("auto", _DataModule(make_params()), "test", ["a", "b"])
 
-        assert transform.params.track_names == ("a", "b")
-        torch.testing.assert_close(transform.params.clip_soft, torch.full((2,), 32.0, dtype=torch.float64))
+        assert pipeline.track_names == ("a", "b")
+        assert pipeline.records[0].parameters["clip_soft"] == (32.0, 32.0)
 
     def test_auto_orders_params_by_prediction_track_order(self):
-        transform = resolve_inverse_transform("auto", _DataModule(make_params(("b", "a"))), "test", ["a", "b"])
-        assert transform.params.track_names == ("a", "b")
+        pipeline = resolve_inverse_transform("auto", _DataModule(make_params(("b", "a"))), "test", ["a", "b"])
+        assert pipeline.track_names == ("a", "b")
 
     def test_auto_raises_when_the_dataset_records_no_params(self):
-        with pytest.raises(ValueError, match="inverse_transform='auto' needs the target-space parameters"):
+        with pytest.raises(ValueError, match="needs either a runtime target pipeline"):
             resolve_inverse_transform("auto", _DataModule(None), "test", ["a", "b"])
 
     def test_explicit_spec_does_not_consult_the_dataset(self):
         spec = {"name": "borzoi_squashed_scale", "params": SHARED_PARAMS}
 
-        transform = resolve_inverse_transform(spec, _DataModule(None), "test", ["a", "b"])
+        pipeline = resolve_inverse_transform(spec, _DataModule(None), "test", ["a", "b"])
 
-        assert transform.params.track_names == ("a", "b")
+        assert pipeline.track_names == ("a", "b")
 
 
 @pytest.fixture
@@ -273,10 +273,10 @@ class TestMultiSpeciesAutoRealWrapper:
     def test_auto_reads_params_through_the_real_wrapper(self, multi_species_zarr):
         datamodule = _RealMultiSpeciesDataModule(*multi_species_zarr)
 
-        transform = resolve_inverse_transform("auto", datamodule, "test", ["a", "b"], species="human")
+        pipeline = resolve_inverse_transform("auto", datamodule, "test", ["a", "b"], species="human")
 
-        assert transform.params.track_names == ("a", "b")
-        torch.testing.assert_close(transform.params.clip_soft, make_params().clip_soft)
+        assert pipeline.track_names == ("a", "b")
+        assert pipeline.records[0].parameters["clip_soft"] == tuple(make_params().clip_soft.tolist())
 
     def test_real_wrapper_itself_exposes_no_params_api(self, multi_species_zarr):
         """Why the species hop is needed: the wrapper has no target_transform_params()."""
@@ -288,7 +288,7 @@ class TestMultiSpeciesAutoRealWrapper:
     def test_species_without_recorded_params_raises(self, multi_species_zarr):
         datamodule = _RealMultiSpeciesDataModule(*multi_species_zarr)
 
-        with pytest.raises(ValueError, match="needs the target-space parameters"):
+        with pytest.raises(ValueError, match="needs either a runtime target pipeline"):
             resolve_inverse_transform("auto", datamodule, "test", ["a", "b"], species="mouse")
 
 
@@ -298,9 +298,9 @@ class TestMultiSpeciesAuto:
     def test_auto_reads_the_selected_species_dataset(self):
         datamodule = _MultiSpeciesDataModule({"human": make_params(), "mouse": None})
 
-        transform = resolve_inverse_transform("auto", datamodule, "test", ["a", "b"], species="human")
+        pipeline = resolve_inverse_transform("auto", datamodule, "test", ["a", "b"], species="human")
 
-        assert transform.params.track_names == ("a", "b")
+        assert pipeline.track_names == ("a", "b")
 
     def test_auto_without_a_species_raises_rather_than_reporting_missing_params(self):
         datamodule = _MultiSpeciesDataModule({"human": make_params()})
@@ -317,7 +317,7 @@ class TestMultiSpeciesAuto:
     def test_selected_species_without_params_still_raises(self):
         datamodule = _MultiSpeciesDataModule({"human": make_params(), "mouse": None})
 
-        with pytest.raises(ValueError, match="needs the target-space parameters"):
+        with pytest.raises(ValueError, match="needs either a runtime target pipeline"):
             resolve_inverse_transform("auto", datamodule, "test", ["a", "b"], species="mouse")
 
 

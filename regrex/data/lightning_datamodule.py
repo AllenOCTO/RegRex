@@ -14,6 +14,7 @@ from torch.utils.data import DataLoader
 
 from regrex.data.augmentations import Augmentation
 from regrex.data.target_processing import TargetPipeline
+from regrex.data.target_storage import stored_target_output_space, validate_runtime_pipeline_space
 from regrex.data.target_transforms import build_target_pipeline
 from regrex.data.zarr_dataset import (
     MultiSpecieEpochSampler,
@@ -129,9 +130,6 @@ class ZarrDataModule(L.LightningDataModule):
         Args:
             stage: ``"train"``, ``"test"``, or ``None`` (both).
         """
-        # Pipelines are split-independent, so build them once regardless of stage.
-        self._build_target_pipelines()
-
         if stage == "train" or stage is None:
             if self.mode == "single-species":
                 self.train_dataset = SingleSpecieDataset(
@@ -206,29 +204,43 @@ class ZarrDataModule(L.LightningDataModule):
                 logger.info("Test split is empty; skipping test.")
                 self.test_dataset = None
 
-    def _read_celltype_names(self, zarr_group: zarr.Group, species: str) -> list[str]:
-        """Read a species' target track names (the ``C`` axis order) from the store."""
-        specie_group = zarr_group[species]
-        if not isinstance(specie_group, zarr.Group):
-            msg = f"species entry {species!r} is not a Zarr group"
-            logger.error(msg)
-            raise TypeError(msg)
-        if "celltype_names" in specie_group.attrs:
-            names = specie_group.attrs["celltype_names"]
-        elif self.target_array in specie_group and "celltype_names" in specie_group[self.target_array].attrs:
-            names = specie_group[self.target_array].attrs["celltype_names"]
-        else:
-            msg = f"No celltype_names metadata found for {species!r}; cannot align a target pipeline"
-            logger.error(msg)
-            raise ValueError(msg)
-        return [str(name) for name in cast("Sequence[object]", names)]
+        # Pipelines are split-independent and read metadata off the datasets just built,
+        # so they are resolved once here rather than per split.
+        self._build_target_pipelines()
+
+    def _read_celltype_names(self, dataset: SingleSpecieDataset) -> list[str]:
+        """Return a dataset's target track names in ``C``-axis order.
+
+        Read from the dataset that already resolved the *selected* target array, so a
+        published derived array's own ``celltype_names`` are used rather than those of a
+        hardcoded ``"target"`` array, and no second Zarr lookup is opened here.
+        """
+        return [str(name) for name in cast("Sequence[object]", dataset.celltype_names)]
+
+    def _species_datasets(self) -> dict[str, SingleSpecieDataset]:
+        """Map each species to one already-constructed per-species dataset.
+
+        Any split serves: track metadata and the stored target space are split-independent.
+        """
+        resolved: dict[str, SingleSpecieDataset] = {}
+        for dataset in (self.train_dataset, self.val_dataset, self.test_dataset):
+            if dataset is None:
+                continue
+            if isinstance(dataset, MultiSpecieRandomDataset):
+                for species, per_species in dataset.datasets.items():
+                    resolved.setdefault(str(species), per_species)
+            else:
+                resolved.setdefault(dataset.species, dataset)
+        return resolved
 
     def _build_target_pipelines(self) -> None:
         """Build one :class:`TargetPipeline` per configured species (idempotent).
 
-        Runs on every rank in :meth:`setup`; it only reads the store, never writes.
-        Each pipeline is validated against the store's track order and the configured
-        output space so a misconfigured spec fails at setup, not mid-training.
+        Runs on every rank at the end of :meth:`setup`, reusing the datasets it just built
+        so the track order comes from the *selected* target array and the store is opened
+        once. Each pipeline is validated against that track order, the configured output
+        space, and the stored target space, so a misconfigured spec fails at setup rather
+        than mid-training.
 
         TODO(#389): pipelines are built from config only. The data-fitted
         ``TargetFitter.fit()`` lifecycle (fit-once, persist, reuse) is out of scope here
@@ -243,22 +255,33 @@ class ZarrDataModule(L.LightningDataModule):
             logger.error(msg)
             raise ValueError(msg)
 
-        zarr_group = zarr.open(str(self.zarr_root), mode="r")
-        if not isinstance(zarr_group, zarr.Group):
-            msg = f"zarr root {self.zarr_root} is not a Zarr group"
-            logger.error(msg)
-            raise TypeError(msg)
+        datasets = self._species_datasets()
         for species, spec in self.target_processing.items():
             if "transforms" not in spec or "output_space" not in spec:
                 msg = f"target_processing[{species!r}] must define 'transforms' and 'output_space'"
                 logger.error(msg)
                 raise ValueError(msg)
-            track_names = self._read_celltype_names(zarr_group, species)
+            dataset = datasets.get(species)
+            if dataset is None:
+                msg = (
+                    f"target_processing[{species!r}] is configured but no dataset was built for it; "
+                    "every configured split is empty for this species"
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            track_names = self._read_celltype_names(dataset)
             pipeline = build_target_pipeline(spec["transforms"], track_names)
             if pipeline is None:
                 logger.info("target_processing[%s] has no transforms; leaving raw targets.", species)
                 continue
             pipeline.validate_target_space(track_names=track_names, output_space=str(spec["output_space"]))
+            validate_runtime_pipeline_space(
+                pipeline,
+                # SingleSpecieDataset resolved this group when it opened the store; zarr's
+                # __getitem__ return type is a union, so narrow it back to the group it is.
+                stored_target_output_space(cast("zarr.Group", dataset.specie_group), dataset.target_array),
+                context=f"species {species!r} target array {dataset.target_array!r}",
+            )
             self.target_pipelines[species] = pipeline
             logger.info(
                 "Built target pipeline for %s: %s -> %s (%d tracks, fingerprint %s)",

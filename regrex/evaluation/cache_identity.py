@@ -364,17 +364,35 @@ def finalize_prediction_cache_identity(
     dataset_identity: Mapping[str, object],
     species: str | None,
     target_names: Sequence[str],
+    *,
+    runtime_pipeline: TargetPipeline | None = None,
 ) -> tuple[dict[str, object], str]:
-    """Fingerprint the split, dataset, head, and ordered vocabulary."""
-    identity = {
-        **base_identity,
-        "evaluation": {
-            "split": split,
-            "dataset": dataset_identity,
-            "species": species,
-            "target_names": list(target_names),
-        },
+    """Fingerprint the split, dataset, head, ordered vocabulary, and runtime target processing.
+
+    Args:
+        base_identity: Model, data, and code identity shared by all splits.
+        split: Split being evaluated.
+        dataset_identity: Identity of the resolved split dataset.
+        species: Head/species being evaluated, or ``None`` for a flat single-head run.
+        target_names: Ordered track vocabulary of the evaluated head.
+        runtime_pipeline: Effective runtime target pipeline applied to this head's targets
+            before metrics, or ``None`` for the no-op path. Two runs whose stored targets are
+            identical but whose runtime pipelines differ produce different cached targets, so
+            the pipeline fingerprint participates in cache identity. The key is omitted
+            entirely when there is no pipeline, keeping legacy identities byte-identical.
+
+    Returns:
+        The full identity and its fingerprint.
+    """
+    evaluation: dict[str, object] = {
+        "split": split,
+        "dataset": dataset_identity,
+        "species": species,
+        "target_names": list(target_names),
     }
+    if runtime_pipeline is not None:
+        evaluation["runtime_target_processing"] = runtime_pipeline.fingerprint
+    identity = {**base_identity, "evaluation": evaluation}
     fingerprint = hashlib.sha256(_canonical_json(identity).encode()).hexdigest()
     return identity, fingerprint
 

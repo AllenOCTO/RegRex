@@ -263,6 +263,10 @@ class BaseLightningModule(L.LightningModule):
         pipelines are available here. The pipeline's track order is checked against this
         model's per-species target names so a mismatched target space fails at setup
         rather than silently training against the wrong tracks.
+
+        Train/val optimization metrics stay in the pipeline's output space (model space);
+        the same datamodule pipelines are what manifest evaluation applies to targets, so
+        train and eval score the same space.
         """
         datamodule = getattr(self.trainer, "datamodule", None)
         pipelines = getattr(datamodule, "target_pipelines", None)
@@ -278,9 +282,6 @@ class BaseLightningModule(L.LightningModule):
                 logger.error(msg)
                 raise ValueError(msg)
         self._target_pipelines = dict(pipelines)
-        # TODO: eval-time application of this training pipeline (regrex/evaluation/predictor.py)
-        # is deliberately NOT wired here; the train/eval target-space composition is an open
-        # design decision owned by the eval PR, not this engine.
 
     # ------------------------------------------------------------------
     # Forward

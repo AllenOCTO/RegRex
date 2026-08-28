@@ -44,9 +44,12 @@ from regrex.data.target_processing import (
 from regrex.utils.logger import setup_logger
 
 __all__ = [
+    "COVERAGE_SPACE",
     "PUBLISHED_RECIPE",
     "RECONSTRUCTORS",
     "SMOOTHED_RECIPE",
+    "SQUASHED_SCALE_ZARR_ATTRS",
+    "SQUASHED_SPACE",
     "SQUASH_RECIPES",
     "TRANSFORM_REGISTRY",
     "BorzoiSquashedScale",
@@ -73,6 +76,18 @@ SUM_STAT_POWERS = {"mean": NO_POWER, "sum": NO_POWER, SUM_SQRT: SUM_SQRT_POWER}
 #: Prefix under which :mod:`regrex.data.tfr_to_zarr` stores the per-track parameters on the
 #: zarr ``target`` array attrs.
 ZARR_ATTR_PREFIX = "track_"
+
+#: Named target spaces :class:`BorzoiSquashedScale` maps between. The transform consumes raw
+#: coverage and produces the squashed-scale values Borzoi's released targets are stored in.
+COVERAGE_SPACE = "coverage"
+SQUASHED_SPACE = "squashed"
+
+#: Target-array attrs that describe the per-track soft-clip parameters. Their presence is the
+#: only record a legacy ``target`` array carries that its values are already squashed, so both
+#: :meth:`SoftClipParams.from_zarr_attrs` and the stored-space check read this one definition.
+SQUASHED_SCALE_ZARR_ATTRS: tuple[str, ...] = tuple(
+    f"{ZARR_ATTR_PREFIX}{col}" for col in ("clip", "clip_soft", "scale", SUM_STAT_COLUMN)
+)
 
 type SquashRecipe = Literal["published", "smoothed"]
 
@@ -254,7 +269,7 @@ class SoftClipParams:
                 parameters cannot be un-squashed, and guessing defaults would silently
                 mis-scale most tracks.
         """
-        required = [f"{ZARR_ATTR_PREFIX}{col}" for col in ("clip", "clip_soft", "scale", SUM_STAT_COLUMN)]
+        required = list(SQUASHED_SCALE_ZARR_ATTRS)
         missing = [key for key in (*required, "celltype_names") if key not in attrs]
         if missing:
             msg = (
@@ -430,8 +445,8 @@ class BorzoiSquashedScale:
                 "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
                 "name": "borzoi_squashed_scale",
                 "implementation_version": "1",
-                "input_space": "coverage",
-                "output_space": "squashed",
+                "input_space": COVERAGE_SPACE,
+                "output_space": SQUASHED_SPACE,
                 "inverse_kind": "lossy",
                 "application": "per_track",
                 "fit_scope": "external",

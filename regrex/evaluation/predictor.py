@@ -12,7 +12,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from regrex.data.target_processing import TargetPipeline, TargetTransform
-from regrex.data.target_transforms import BorzoiSquashedScale, build_target_transform
+from regrex.data.target_transforms import BorzoiSquashedScale, build_target_pipeline
 from regrex.evaluation.cache_identity import (
     build_dataset_cache_identity,
     build_prediction_cache_identity,
@@ -182,12 +182,71 @@ def _select_species_batch(
     return species_batch
 
 
+def _resolve_runtime_pipeline(
+    datamodule: L.LightningDataModule,
+    species: str | None,
+    target_names: Sequence[str],
+) -> TargetPipeline | None:
+    """Return the datamodule's effective runtime target pipeline for one evaluated head.
+
+    The datamodule is the single source of runtime target processing: whatever it applied to
+    training targets must also be applied here, or model-space predictions would be scored
+    against raw stored targets.
+
+    Args:
+        datamodule: Datamodule with ``setup()`` already called.
+        species: Head/species being evaluated, or ``None`` for a flat single-head run.
+        target_names: Ordered track vocabulary of the evaluated head.
+
+    Returns:
+        The pipeline for this head, or ``None`` when the datamodule configures none.
+
+    Raises:
+        ValueError: If a flat run cannot attribute a pipeline to exactly one species, or if
+            the resolved pipeline's track order disagrees with the evaluated head's.
+    """
+    pipelines = getattr(datamodule, "target_pipelines", None)
+    if not pipelines:
+        return None
+
+    if species is not None:
+        pipeline = pipelines.get(species)
+    else:
+        datamodule_species = list(getattr(datamodule, "species", []) or [])
+        candidates = sorted(pipelines)
+        if len(datamodule_species) == 1:
+            pipeline = pipelines.get(datamodule_species[0])
+        elif len(candidates) == 1:
+            pipeline = pipelines[candidates[0]]
+        else:
+            msg = (
+                f"The datamodule applies target processing for species {candidates}, but the entry "
+                "sets no 'eval_species'; name the species so its runtime pipeline can be applied "
+                "instead of scoring model-space predictions against raw targets."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+    if pipeline is None:
+        return None
+    if pipeline.track_names != tuple(target_names):
+        msg = (
+            f"runtime target pipeline for species {species!r} has tracks {pipeline.track_names[:5]}... "
+            f"but the evaluated head expects {tuple(target_names)[:5]}...; the pipeline and the "
+            "evaluated target space are misaligned"
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return pipeline
+
+
 def _run_inference(
     model: BaseModel,
     loader: DataLoader,
     device: torch.device,
     routes: list[_PredictionRoute],
     split: str,
+    target_pipelines: Mapping[str | None, TargetPipeline | None] | None = None,
 ) -> dict[str | None, tuple[np.ndarray, np.ndarray, np.ndarray]]:
     # The batch helper requires a two-argument loss even though evaluation discards it.
     dummy_loss = torch.nn.MSELoss()
@@ -195,14 +254,21 @@ def _run_inference(
         route.species: [] for route in routes
     }
     routed_models = {route.species: _HeadSelectingModel(model, route.model_head) for route in routes}
+    pipelines = target_pipelines or {}
 
     model.eval()
     with torch.no_grad():
         for batch in loader:
             for route in routes:
                 selected_batch = _select_species_batch(batch, route.species, split)
+                # Targets go through the same runtime pipeline training used, so cached targets
+                # live in the model's output space and model-space metrics stay comparable.
                 _, output, target, mask = process_single_batch(
-                    selected_batch, routed_models[route.species], dummy_loss, device
+                    selected_batch,
+                    routed_models[route.species],
+                    dummy_loss,
+                    device,
+                    pipelines.get(route.species),
                 )
                 collected[route.species].append(
                     (output.cpu().float().numpy(), target.cpu().float().numpy(), mask.cpu().float().numpy())
@@ -349,6 +415,20 @@ def predict_and_cache(
     if use_cache and data_config is None:
         logger.warning("Prediction cache reuse disabled because data_config was not provided.")
     base_cache_identity = build_prediction_cache_identity(model, model_reference, data_config or {})
+    # Resolved once: the runtime pipeline is split-independent and belongs to the head, and it
+    # must reach both inference (forward on targets) and the cache identity.
+    runtime_pipelines: dict[str | None, TargetPipeline | None] = {
+        route.species: _resolve_runtime_pipeline(datamodule, route.species, route.target_names) for route in routes
+    }
+    for species, pipeline in runtime_pipelines.items():
+        if pipeline is not None:
+            logger.info(
+                "Applying runtime target pipeline for head %r: %s -> %s (fingerprint %s)",
+                species,
+                pipeline.input_space,
+                pipeline.output_space,
+                pipeline.fingerprint[:12],
+            )
 
     for split in splits:
         loader = _get_eval_dataloader(datamodule, split)
@@ -366,6 +446,7 @@ def predict_and_cache(
                 dataset_identity,
                 species,
                 target_names,
+                runtime_pipeline=runtime_pipelines[species],
             )
             if cache_reuse_enabled and cache_file.exists():
                 cached_bundle = _load_cache(cache_file, cache_fingerprint, split, species, target_names)
@@ -381,7 +462,9 @@ def predict_and_cache(
                 split,
                 list(pending),
             )
-            predictions = _run_inference(model, loader, device, [head.route for head in pending.values()], split)
+            predictions = _run_inference(
+                model, loader, device, [head.route for head in pending.values()], split, runtime_pipelines
+            )
             for species, head in pending.items():
                 bundle = _build_bundle(predictions[species], split, species, head.route.target_names)
                 logger.info(
@@ -405,12 +488,12 @@ def predict_and_cache(
     return results
 
 
-def inverse_transform_bundle(bundle: PredBundle, transform: TargetTransform) -> PredBundle:
+def inverse_transform_bundle(bundle: PredBundle, transform: TargetPipeline | TargetTransform) -> PredBundle:
     """Return a bundle with predictions and targets mapped back to coverage space.
 
-    Applied after prediction and caching, never before: the cache holds raw model output, so
-    the same cached predictions can be scored in either space and the cache identity does not
-    depend on the reporting space.
+    Applied after prediction and caching, never before: the cache holds the model-space
+    predictions and targets, so the same cached arrays can be scored in either space and the
+    cache identity does not depend on the reporting space.
 
     Collapsed arrays are recomputed from the un-transformed bins rather than un-transformed
     directly -- the transform is non-linear, so the mean of un-squashed bins is not the
@@ -422,12 +505,13 @@ def inverse_transform_bundle(bundle: PredBundle, transform: TargetTransform) -> 
 
     Args:
         bundle: Predictions in the model's target space.
-        transform: Transform whose track axis matches ``bundle.preds``.
+        transform: Pipeline whose track axis matches ``bundle.preds``. A bare transform is
+            accepted and wrapped in a single-stage pipeline for backwards compatibility.
 
     Returns:
         A new bundle in coverage space; ``mask`` is unchanged.
     """
-    pipeline = TargetPipeline([transform])
+    pipeline = transform if isinstance(transform, TargetPipeline) else TargetPipeline([transform])
     # Invalid bins can hold values outside the transform's domain (e.g. negative fill), which the
     # inverse rejects. They cannot affect any metric, so neutralize them to zero before inverting.
     # Valid bins are left untouched, so a genuinely out-of-domain prediction there still fails loudly.
@@ -479,41 +563,59 @@ def resolve_inverse_transform(
     split: str,
     track_names: Sequence[str],
     species: str | None = None,
-) -> TargetTransform | None:
-    """Resolve an entry's ``inverse_transform`` setting into a transform, or ``None``.
+) -> TargetPipeline | None:
+    """Resolve an entry's ``inverse_transform`` setting into a pipeline, or ``None``.
+
+    ``"auto"`` prefers the datamodule's *runtime* pipeline -- the same object that produced the
+    forward-processed targets -- so forward and inverse always come from one specification.
+    Only when the datamodule configures no runtime processing does it fall back to the legacy
+    stored per-track params recorded on the dataset by ``tfr_to_zarr`` or a transformed
+    ``zarr_build``.
 
     Args:
-        spec: ``None`` (report in model space), ``"auto"`` (read the params recorded on the
-            dataset, which is what a zarr built by ``tfr_to_zarr`` or a transformed
-            ``zarr_build`` carries), or an explicit
+        spec: ``None`` (report in model space), ``"auto"`` (use the runtime pipeline, else the
+            params recorded on the dataset), or an explicit
             :func:`~regrex.data.target_transforms.build_target_transform` spec.
-        datamodule: Datamodule whose dataset is consulted by ``"auto"``.
+        datamodule: Datamodule whose runtime pipelines and dataset are consulted by ``"auto"``.
         split: Split whose dataset to read.
         track_names: Track order of the predictions being scored.
-        species: Species whose dataset holds the parameters. Required by ``"auto"`` on a
+        species: Species whose pipeline/dataset holds the parameters. Required by ``"auto"`` on a
             multi-species datamodule, whose split dataset wraps one dataset per species.
 
     Returns:
-        The transform, or ``None`` when ``spec`` is ``None``.
+        The pipeline, or ``None`` when ``spec`` is ``None``.
 
     Raises:
-        ValueError: If ``"auto"`` is requested but the dataset records no target-space params.
+        ValueError: If ``"auto"`` is requested but neither a runtime pipeline nor stored
+            target-space params are available.
     """
     if spec is None:
         return None
     if spec != "auto":
-        return build_target_transform(cast("Mapping[str, object]", spec), track_names)
+        pipeline = build_target_pipeline([cast("Mapping[str, object]", spec)], track_names)
+        if pipeline is None:
+            msg = "inverse_transform was given an empty transform spec; use null to report in model space."
+            logger.error(msg)
+            raise ValueError(msg)
+        return pipeline
+
+    runtime_pipeline = _resolve_runtime_pipeline(datamodule, species, track_names)
+    if runtime_pipeline is not None:
+        return runtime_pipeline
 
     dataset = _species_dataset(_get_eval_dataloader(datamodule, split).dataset, species)
     params = getattr(dataset, "target_transform_params", lambda: None)()
     if params is None:
         msg = (
-            f"inverse_transform='auto' needs the target-space parameters recorded on the {split} dataset, "
-            "but it has none. Datasets built from published TFRecords carry them; ones built from "
-            "bigWigs carry them only when zarr_build applied a target transform. Note that a zarr "
-            "converted before the parameters were persisted may still hold squashed targets -- in "
-            "that case give an explicit transform spec rather than assuming raw coverage."
+            f"inverse_transform='auto' needs either a runtime target pipeline on the datamodule or the "
+            f"target-space parameters recorded on the {split} dataset, but it has neither. Datasets built "
+            "from published TFRecords carry them; ones built from bigWigs carry them only when zarr_build "
+            "applied a target transform. Note that a zarr converted before the parameters were persisted "
+            "may still hold squashed targets -- in that case give an explicit transform spec rather than "
+            "assuming raw coverage."
         )
         logger.error(msg)
         raise ValueError(msg)
-    return BorzoiSquashedScale(params.select(list(track_names)))
+    # Legacy fallback only: the stored attrs describe the space the targets were *built* in, which
+    # is a different (and weaker) record than a runtime pipeline.
+    return TargetPipeline([BorzoiSquashedScale(params.select(list(track_names)))])

@@ -19,6 +19,7 @@ from regrex.data.target_processing import (
     TargetPipeline,
     TargetStageRecord,
 )
+from regrex.data.target_transforms import SQUASHED_SCALE_ZARR_ATTRS, SQUASHED_SPACE
 from regrex.utils.logger import setup_logger
 
 __all__ = [
@@ -32,6 +33,8 @@ __all__ = [
     "load_fitted_pipeline_records",
     "persist_fitted_pipeline",
     "resolve_target_array",
+    "stored_target_output_space",
+    "validate_runtime_pipeline_space",
 ]
 
 logger = setup_logger(__name__)
@@ -394,6 +397,107 @@ def resolve_target_array(
         logger.error(msg)
         raise ValueError(msg)
     return target
+
+
+def stored_target_output_space(group: zarr.Group, array_name: str) -> str | None:
+    """Return the recorded output space of a stored target array, or ``None`` when unrecorded.
+
+    A published derived array carries an authoritative space in the materialization registry.
+    The legacy source array ``"target"`` has no registry record, but a store written from
+    published Borzoi TFRecords by :mod:`regrex.data.tfr_to_zarr` records the per-track
+    soft-clip parameters it *already applied* on the array attrs. Those attrs are therefore
+    authoritative evidence that the stored values are squashed, not raw coverage, and must be
+    honoured -- otherwise a ``coverage -> squashed`` runtime pipeline would be accepted and
+    would squash the targets a second time.
+
+    A ``"target"`` array with no such attrs is genuinely unknown: it may hold raw coverage, or
+    squashed values written before the parameters were persisted. That is reported as ``None``
+    so callers surface the ambiguity instead of guessing a space.
+
+    Args:
+        group: Species group holding the target arrays and the materialization registry.
+        array_name: Name of the selected target array.
+
+    Returns:
+        The recorded output space, or ``None`` when the store does not record one.
+    """
+    if array_name == "target":
+        return _legacy_source_output_space(group, array_name)
+    record = get_materialization_registry(group).get(array_name)
+    return None if record is None else record.output_space
+
+
+def _legacy_source_output_space(group: zarr.Group, array_name: str) -> str | None:
+    """Infer the space of the registry-less source array from its recorded transform attrs.
+
+    Partial attrs are treated as squashed evidence too: they can only have been written by the
+    transform-recording build path, and inferring "raw coverage" from an incomplete record is
+    exactly the guess that would double-process the targets.
+    """
+    target = group[array_name]
+    attrs = target.attrs
+    present = [key for key in SQUASHED_SCALE_ZARR_ATTRS if key in attrs]
+    if not present:
+        return None
+    if len(present) != len(SQUASHED_SCALE_ZARR_ATTRS):
+        logger.warning(
+            "target array %r records only %s of the soft-clip attrs %s; treating its targets as "
+            "%r because only the squashed-scale build path writes these attrs, but the store's "
+            "transform metadata is incomplete and should be rebuilt.",
+            array_name,
+            present,
+            list(SQUASHED_SCALE_ZARR_ATTRS),
+            SQUASHED_SPACE,
+        )
+    return SQUASHED_SPACE
+
+
+def validate_runtime_pipeline_space(
+    pipeline: TargetPipeline,
+    stored_output_space: str | None,
+    *,
+    context: str,
+) -> None:
+    """Check a runtime pipeline can consume the stored targets it will be applied to.
+
+    Args:
+        pipeline: Runtime pipeline that will transform the stored targets.
+        stored_output_space: Space of the stored targets, or ``None`` when the store
+            records none (see :func:`stored_target_output_space`).
+        context: Human-readable identification of the store/species/array, used in messages.
+
+    Raises:
+        ValueError: If the stored space is already the pipeline's output space
+            (applying it would double-process the targets), or if it is some other
+            space the pipeline does not consume.
+    """
+    if stored_output_space is None:
+        # An unknown legacy space is not guessed: the pipeline is applied as configured and the
+        # ambiguity is surfaced, because silently assuming "raw" could double-process the targets.
+        logger.warning(
+            "%s records no target output space; applying the runtime pipeline %s -> %s without "
+            "verifying the stored space. Publish a derived target array (or rebuild the store) to "
+            "make this checkable.",
+            context,
+            pipeline.input_space,
+            pipeline.output_space,
+        )
+        return
+    if stored_output_space == pipeline.input_space:
+        return
+    if stored_output_space == pipeline.output_space:
+        msg = (
+            f"{context} already stores targets in {stored_output_space!r}, which is the runtime "
+            f"pipeline's output space; applying it would process them twice"
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    msg = (
+        f"{context} stores targets in {stored_output_space!r}, but the runtime pipeline consumes "
+        f"{pipeline.input_space!r}"
+    )
+    logger.error(msg)
+    raise ValueError(msg)
 
 
 def persist_fitted_pipeline(root: zarr.Group, pipeline: TargetPipeline) -> bool:

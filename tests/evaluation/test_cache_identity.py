@@ -127,3 +127,34 @@ def test_nested_multi_species_identity_recurses(tmp_path):
         identity["datasets"]["human"]["target_processing"]
         == TargetPipeline([BorzoiSquashedScale(make_params())]).fingerprint
     )
+
+
+class TestRuntimePipelineIdentity:
+    """The runtime pipeline changes what the cached targets are, so it must be in the key."""
+
+    def _fingerprint(self, pipeline: TargetPipeline | None) -> str:
+        dataset_identity = build_dataset_cache_identity(_Dataset(None))
+        _, fingerprint = finalize_prediction_cache_identity(
+            {}, "test", dataset_identity, None, ["a", "b"], runtime_pipeline=pipeline
+        )
+        return fingerprint
+
+    def test_no_runtime_pipeline_is_byte_identical_to_the_legacy_identity(self):
+        """target_processing=null with no stored view metadata must not invalidate old caches."""
+        dataset_identity = build_dataset_cache_identity(_Dataset(None))
+        legacy = finalize_prediction_cache_identity({}, "test", dataset_identity, None, ["a", "b"])
+        assert "runtime_target_processing" not in legacy[0]["evaluation"]
+        assert legacy[1] == self._fingerprint(None)
+
+    def test_different_runtime_pipelines_produce_different_keys(self):
+        first = TargetPipeline([BorzoiSquashedScale(make_params(clip_soft=32))])
+        second = TargetPipeline([BorzoiSquashedScale(make_params(clip_soft=64))])
+        assert self._fingerprint(first) != self._fingerprint(second)
+
+    def test_equal_runtime_pipelines_produce_equal_keys(self):
+        assert self._fingerprint(TargetPipeline([BorzoiSquashedScale(make_params())])) == self._fingerprint(
+            TargetPipeline([BorzoiSquashedScale(make_params())])
+        )
+
+    def test_adding_a_runtime_pipeline_changes_the_key(self):
+        assert self._fingerprint(None) != self._fingerprint(TargetPipeline([BorzoiSquashedScale(make_params())]))

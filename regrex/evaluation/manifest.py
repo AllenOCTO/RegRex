@@ -194,8 +194,9 @@ class EvalEntry:
             Reserved for stage 2+ (multi-head routing); currently unused.
         inverse_transform: Report metrics in raw coverage space instead of the model's target
             space. ``None`` (default) scores predictions as the model emits them;
-            ``"auto"`` inverts using the target-space params recorded on the dataset; a
-            mapping is an explicit
+            ``"auto"`` inverts using the datamodule's runtime target pipeline when one is
+            configured, otherwise the target-space params recorded on the dataset (legacy);
+            a mapping is an explicit
             :func:`~regrex.data.target_transforms.build_target_transform` spec.
     """
 
