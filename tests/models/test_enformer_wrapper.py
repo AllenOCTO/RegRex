@@ -163,12 +163,13 @@ class TestPredictOnSequence:
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
         seq = torch.randn(1, 196608, NUM_BASES)
-        metadata = {"original_length": 256, "left_pad": 98176, "right_pad": 98176}
+        metadata = {"original_length": 256, "left_pad": 0, "right_pad": 196352}
 
         output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=False)
 
-        # Should return full output
+        # Full-output mode does not slice, even when the design lies outside output coverage.
         assert output.shape == (1, 896, 5313)
+        assert info["bin_mapping"]["design_bin_start"] == -320
         assert info["extracted_design"] is False
         assert "bin_mapping" in info
         assert "metadata" in info
@@ -360,17 +361,15 @@ class TestMetadata:
         assert info["metadata"] == metadata
         assert info["metadata"]["original_chrom"] == "chr9"
 
-    def test_minimal_metadata(self, mock_enformer_from_hparams):
-        """Test with minimal metadata (only required fields)."""
+    def test_minimal_metadata_outside_output_coverage(self, mock_enformer_from_hparams):
+        """Test that minimal metadata cannot select cropped-away input bins."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
         seq = torch.randn(1, 196608, NUM_BASES)
         metadata = {"original_length": 256}  # Minimal metadata
 
-        output, info = wrapper.predict_on_sequence(seq, metadata, extract_design=True)
-
-        # Should work with minimal metadata (assumes left_pad=0)
-        assert output.shape[1] == 2  # 256bp = 2 bins
+        with pytest.raises(ValueError, match="outside the available range"):
+            wrapper.predict_on_sequence(seq, metadata, extract_design=True)
 
 
 class TestIntegrationScenarios:
@@ -458,18 +457,15 @@ class TestEdgeCases:
 
         assert predictions.shape == (1, 80, 5313)
 
-    def test_zero_left_pad(self, mock_enformer_from_hparams):
-        """Test when sequence starts at position 0."""
+    def test_zero_left_pad_outside_output_coverage(self, mock_enformer_from_hparams):
+        """Test that cropped-away leading input bins cannot be extracted."""
         wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
 
         seq = torch.randn(1, 196608, NUM_BASES)
         metadata = {"original_length": 256, "left_pad": 0}
 
-        predictions, info = wrapper.predict_on_sequence(seq, metadata, extract_design=True)
-
-        # Should extract from the beginning
-        assert predictions.shape == (1, 2, 5313)
-        assert info["bin_mapping"]["design_bin_start"] == 0
+        with pytest.raises(ValueError, match="outside the available range"):
+            wrapper.predict_on_sequence(seq, metadata, extract_design=True)
 
 
 class TestBaseModelInterface:

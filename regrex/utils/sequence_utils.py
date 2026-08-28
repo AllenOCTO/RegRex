@@ -526,6 +526,7 @@ def extract_sequence_signal(
     model_output: torch.Tensor,
     metadata: dict,
     bin_size: int,
+    input_length: int,
 ) -> torch.Tensor:
     """
     Extract model predictions corresponding to the sequence (original) region.
@@ -540,35 +541,35 @@ def extract_sequence_signal(
                  - 'left_pad': number of bases padded on left
                  - 'original_length': length of original region in bp
         bin_size: Size of each output bin in base pairs
+        input_length: Full model input length in base pairs, used to locate the
+            symmetrically center-cropped output
 
     Returns:
         Cropped output tensor (B, sequence_bins, C) or (B, sequence_bins)
         containing only predictions for the sequence region
 
+    Raises:
+        ValueError: If the sequence region falls outside the model output coverage
+
     Examples:
         >>> seq, metadata = seq_provider.get_sequence(region, sequence_length=model.input_length)
         >>> outputs = model(seq)["human"]  # (1, 896, 5313)
-        >>> sequence_signal = extract_sequence_signal(outputs, metadata, model.bin_size)
+        >>> sequence_signal = extract_sequence_signal(outputs, metadata, model.bin_size, model.input_length)
         >>> # sequence_signal shape: (1, sequence_bins, 5313) where sequence_bins = original_length // bin_size
     """
-    # Calculate which bins correspond to the sequence region
-    # The sequence region starts at 'left_pad' bp and ends at 'left_pad + original_length' bp
-    left_pad = metadata.get("left_pad", 0)
+    mapping = compute_output_bin_mapping(metadata, bin_size, model_output.shape[1], input_length)
+    bin_start = mapping["design_bin_start"]
+    bin_end = mapping["design_bin_end"]
     original_length = metadata["original_length"]
+    left_pad = metadata.get("left_pad", 0)
 
-    # Convert bp positions to bin indices
-    # Note: We need to handle partial bins - if the sequence region doesn't start/end
-    # exactly on a bin boundary, we include the partial bin
-    bin_start = left_pad // bin_size
-    bin_end = (left_pad + original_length + bin_size - 1) // bin_size  # Ceiling division
-
-    # Ensure we don't exceed model output dimensions
-    if bin_end > model_output.shape[1]:
-        logger.warning(
-            f"Calculated bin_end ({bin_end}) exceeds model output bins ({model_output.shape[1]}). "
-            f"Clamping to model output size."
+    if bin_start < 0 or bin_end > model_output.shape[1]:
+        msg = (
+            f"Sequence region maps to output bins [{bin_start}:{bin_end}], outside the "
+            f"available range [0:{model_output.shape[1]}] after center cropping"
         )
-        bin_end = model_output.shape[1]
+        logger.error(msg)
+        raise ValueError(msg)
 
     # Extract sequence bins
     sequence_output = model_output[:, bin_start:bin_end]
@@ -582,7 +583,7 @@ def extract_sequence_signal(
     return sequence_output
 
 
-# Keep backward compatibility alias
+# Legacy name alias
 extract_design_signal = extract_sequence_signal
 
 
@@ -590,6 +591,7 @@ def compute_output_bin_mapping(
     metadata: dict,
     bin_size: int,
     model_output_bins: int,
+    input_length: int,
 ) -> dict:
     """
     Compute detailed mapping between input sequence positions and output bins.
@@ -601,6 +603,8 @@ def compute_output_bin_mapping(
         metadata: Metadata dict from GenomicRegionProvider.get_sequence()
         bin_size: Size of each output bin in base pairs
         model_output_bins: Total number of bins in model output
+        input_length: Full model input length in base pairs, used to locate the
+            symmetrically center-cropped output
 
     Returns:
         Dict containing:
@@ -615,8 +619,9 @@ def compute_output_bin_mapping(
     left_pad = metadata.get("left_pad", 0)
     original_length = metadata["original_length"]
 
-    bin_start = left_pad // bin_size
-    bin_end = (left_pad + original_length + bin_size - 1) // bin_size
+    crop_offset = max((input_length // bin_size - model_output_bins) // 2, 0)
+    bin_start = left_pad // bin_size - crop_offset
+    bin_end = (left_pad + original_length + bin_size - 1) // bin_size - crop_offset
 
     return {
         "design_bin_start": bin_start,

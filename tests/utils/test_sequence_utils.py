@@ -95,18 +95,30 @@ class TestExtractSequenceSignal:
             "left_pad": 98176,  # divisible by 128
         }
 
-        signal = extract_sequence_signal(model_output, metadata, bin_size=128)
+        signal = extract_sequence_signal(model_output, metadata, bin_size=128, input_length=196608)
 
         # Should extract 2 bins (256 / 128 = 2)
         expected_bins = 2
         assert signal.shape == (1, expected_bins, 5313)
+
+    def test_borzoi_center_crop_offset(self):
+        """Test that Borzoi input bins map to center-cropped output bins."""
+        model_output = torch.arange(6144).reshape(1, 6144)
+        metadata = {"original_length": 64, "left_pad": 262112}
+
+        signal = extract_sequence_signal(model_output, metadata, bin_size=32, input_length=524288)
+        mapping = compute_output_bin_mapping(metadata, 32, 6144, 524288)
+
+        torch.testing.assert_close(signal, torch.tensor([[3071, 3072]]))
+        assert mapping["design_bin_start"] == 3071
+        assert mapping["design_bin_end"] == 3073
 
     def test_extract_single_bin(self):
         """Test extracting signal for single bin."""
         model_output = torch.randn(1, 896, 5313)
         metadata = {"original_length": 128, "left_pad": 98176}
 
-        signal = extract_sequence_signal(model_output, metadata, bin_size=128)
+        signal = extract_sequence_signal(model_output, metadata, bin_size=128, input_length=196608)
         assert signal.shape == (1, 1, 5313)
 
     def test_extract_multiple_bins(self):
@@ -114,7 +126,7 @@ class TestExtractSequenceSignal:
         model_output = torch.randn(2, 896, 100)
         metadata = {"original_length": 512, "left_pad": 98048}  # 4 bins
 
-        signal = extract_sequence_signal(model_output, metadata, bin_size=128)
+        signal = extract_sequence_signal(model_output, metadata, bin_size=128, input_length=196608)
         assert signal.shape == (2, 4, 100)
 
     def test_extract_without_left_pad(self):
@@ -122,7 +134,7 @@ class TestExtractSequenceSignal:
         model_output = torch.randn(1, 896, 10)
         metadata = {"original_length": 256, "left_pad": 0}
 
-        signal = extract_sequence_signal(model_output, metadata, bin_size=128)
+        signal = extract_sequence_signal(model_output, metadata, bin_size=128, input_length=114688)
         # Should extract first 2 bins
         assert signal.shape == (1, 2, 10)
         # Verify it's actually the first bins
@@ -134,18 +146,17 @@ class TestExtractSequenceSignal:
         # 200bp region should cover 2 bins (ceiling division)
         metadata = {"original_length": 200, "left_pad": 98176}
 
-        signal = extract_sequence_signal(model_output, metadata, bin_size=128)
+        signal = extract_sequence_signal(model_output, metadata, bin_size=128, input_length=196608)
         # Ceiling division: (200 + 127) // 128 = 2
         assert signal.shape == (1, 2, 5313)
 
-    def test_bin_clamping_at_edges(self):
-        """Test that extraction doesn't exceed model output dimensions."""
-        model_output = torch.randn(1, 10, 100)  # Small output
+    def test_rejects_region_outside_output_coverage(self):
+        """Test that extraction rejects regions removed by center cropping."""
+        model_output = torch.randn(1, 10, 100)
         metadata = {"original_length": 1000, "left_pad": 5}
 
-        # Should clamp to available bins
-        signal = extract_sequence_signal(model_output, metadata, bin_size=128)
-        assert signal.shape[1] <= 10
+        with pytest.raises(ValueError, match="outside the available range"):
+            extract_sequence_signal(model_output, metadata, bin_size=128, input_length=2560)
 
 
 class TestComputeOutputBinMapping:
@@ -154,10 +165,10 @@ class TestComputeOutputBinMapping:
     def test_basic_mapping(self):
         """Test basic bin mapping computation."""
         metadata = {"original_length": 256, "left_pad": 98176}
-        mapping = compute_output_bin_mapping(metadata, bin_size=128, model_output_bins=896)
+        mapping = compute_output_bin_mapping(metadata, bin_size=128, model_output_bins=896, input_length=196608)
 
-        assert mapping["design_bin_start"] == 767  # 98176 // 128
-        assert mapping["design_bin_end"] == 769  # ceiling of (98176 + 256) / 128
+        assert mapping["design_bin_start"] == 447  # 767 input bin - 320-bin crop offset
+        assert mapping["design_bin_end"] == 449
         assert mapping["design_bins_count"] == 2
         assert mapping["bin_size"] == 128
         assert mapping["total_bins"] == 896
@@ -165,7 +176,7 @@ class TestComputeOutputBinMapping:
     def test_mapping_at_start(self):
         """Test mapping when sequence is at the start."""
         metadata = {"original_length": 128, "left_pad": 0}
-        mapping = compute_output_bin_mapping(metadata, bin_size=128, model_output_bins=896)
+        mapping = compute_output_bin_mapping(metadata, bin_size=128, model_output_bins=896, input_length=114688)
 
         assert mapping["design_bin_start"] == 0
         assert mapping["design_bin_end"] == 1
@@ -175,7 +186,7 @@ class TestComputeOutputBinMapping:
     def test_mapping_with_partial_bins(self):
         """Test mapping with non-aligned sequence."""
         metadata = {"original_length": 200, "left_pad": 100}
-        mapping = compute_output_bin_mapping(metadata, bin_size=128, model_output_bins=896)
+        mapping = compute_output_bin_mapping(metadata, bin_size=128, model_output_bins=896, input_length=114688)
 
         # 100 // 128 = 0
         assert mapping["design_bin_start"] == 0
@@ -301,13 +312,13 @@ class TestIntegration:
 
         # Step 4: Extract signal for original sequence
         metadata = {"original_length": adjusted_length, "left_pad": left_pad}
-        extracted = extract_sequence_signal(model_output, metadata, bin_size)
+        extracted = extract_sequence_signal(model_output, metadata, bin_size, target_length)
 
         # Should extract 2 bins (256 / 128)
         assert extracted.shape == (1, 2, 100)
 
         # Step 5: Verify bin mapping
-        mapping = compute_output_bin_mapping(metadata, bin_size, output_bins)
+        mapping = compute_output_bin_mapping(metadata, bin_size, output_bins, target_length)
         assert mapping["design_bins_count"] == 2
         assert mapping["design_bin_start"] == left_pad // bin_size
         assert mapping["design_bin_end"] == mapping["design_bin_start"] + 2
@@ -331,7 +342,7 @@ class TestIntegration:
 
         # Extract signal
         metadata = {"original_length": adjusted, "left_pad": left}
-        signal = extract_sequence_signal(model_output, metadata, bin_size)
+        signal = extract_sequence_signal(model_output, metadata, bin_size, target_length)
 
         # Should extract 4 bins
         assert signal.shape == (1, 4, 5313)
@@ -581,7 +592,7 @@ class TestSequenceUtilsEdgeCases:
         model_output = torch.randn(1, 896, 100)
         metadata = {"original_length": 256}  # No left_pad specified
 
-        signal = extract_sequence_signal(model_output, metadata, bin_size=128)
+        signal = extract_sequence_signal(model_output, metadata, bin_size=128, input_length=114688)
         # Should assume left_pad=0
         assert signal.shape == (1, 2, 100)
 
@@ -613,7 +624,7 @@ class TestRealWorldScenarios:
 
         # Step 5: Extract design signal
         metadata = {"original_length": adjusted, "left_pad": left}
-        design_signal = extract_sequence_signal(model_output, metadata, bin_size)
+        design_signal = extract_sequence_signal(model_output, metadata, bin_size, model_input)
 
         expected_bins = adjusted // bin_size
         assert design_signal.shape == (1, expected_bins, 5313)
@@ -634,7 +645,7 @@ class TestRealWorldScenarios:
         # Simulate extracting the signal
         metadata = {"original_length": adjusted, "left_pad": left}
         model_output = torch.randn(1, 896, 5313)
-        signal = extract_sequence_signal(model_output, metadata, bin_size)
+        signal = extract_sequence_signal(model_output, metadata, bin_size, target_length)
 
         assert signal.shape == (1, 2, 5313)  # 256bp = 2 bins
 
@@ -659,7 +670,7 @@ class TestRealWorldScenarios:
         # Extract signals
         model_output = torch.randn(batch_size, 896, 5313)
         metadata = {"original_length": adjusted, "left_pad": left}
-        signals = extract_sequence_signal(model_output, metadata, bin_size)
+        signals = extract_sequence_signal(model_output, metadata, bin_size, 196608)
 
         assert signals.shape == (batch_size, 4, 5313)
 
