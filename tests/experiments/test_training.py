@@ -378,3 +378,15 @@ class TestLiveBaseModelFinetuningPath:
                 target_names=["target"],
                 val_sequences=sequences,
             )
+
+    def test_in_memory_data_rejects_mask_without_split(self) -> None:
+        sequences = torch.zeros((2, 8), dtype=torch.long)
+        targets = torch.zeros((2, 1, 1))
+
+        with pytest.raises(ValueError, match="validation_content_mask requires"):
+            InMemorySequenceDataModule(
+                train_sequences=sequences,
+                train_targets=targets,
+                target_names=["target"],
+                val_content_mask=torch.ones_like(sequences, dtype=torch.bool),
+            )

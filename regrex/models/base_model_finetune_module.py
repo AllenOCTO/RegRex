@@ -101,12 +101,12 @@ class BaseModelFinetuneModule(L.LightningModule):
 
     def training_step(self, batch: dict[str, torch.Tensor], _batch_idx: int) -> torch.Tensor:
         loss, _, _, _ = process_single_batch(batch, self.model, self.loss_fn, self.device)
-        self.log("train__loss", loss, prog_bar=True, on_step=True, on_epoch=True, sync_dist=False)
+        self.log("train__loss", loss, prog_bar=True, on_step=True, on_epoch=True, sync_dist=True)
         return loss
 
     def validation_step(self, batch: dict[str, torch.Tensor], _batch_idx: int) -> torch.Tensor:
         loss, _, _, _ = process_single_batch(batch, self.model, self.loss_fn, self.device)
-        self.log("val__loss", loss, prog_bar=True, on_step=False, on_epoch=True, sync_dist=False)
+        self.log("val__loss", loss, prog_bar=True, on_step=False, on_epoch=True, sync_dist=True)
         return loss
 
     def configure_optimizers(self) -> torch.optim.Optimizer:

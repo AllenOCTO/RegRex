@@ -111,6 +111,8 @@ class InMemorySequenceDataModule(L.LightningDataModule):
         self.target_names = list(target_names)
         _validate_optional_split("validation", val_sequences, val_targets)
         _validate_optional_split("test", test_sequences, test_targets)
+        _validate_optional_mask("validation", val_sequences, val_content_mask)
+        _validate_optional_mask("test", test_sequences, test_content_mask)
         for split, sequences, targets in (
             ("validation", val_sequences, val_targets),
             ("test", test_sequences, test_targets),
@@ -180,6 +182,18 @@ def _validate_optional_split(
     """Require optional split sequences and targets to be supplied together."""
     if (sequences is None) != (targets is None):
         msg = f"{split}_sequences and {split}_targets must be provided together"
+        logger.error(msg)
+        raise ValueError(msg)
+
+
+def _validate_optional_mask(
+    split: str,
+    sequences: torch.Tensor | None,
+    content_mask: torch.Tensor | None,
+) -> None:
+    """Reject a mask for a split that has no sequence tensors."""
+    if content_mask is not None and sequences is None:
+        msg = f"{split}_content_mask requires the corresponding {split}_sequences and targets"
         logger.error(msg)
         raise ValueError(msg)
 
