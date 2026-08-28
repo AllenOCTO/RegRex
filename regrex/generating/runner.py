@@ -59,7 +59,7 @@ def _resolve_runtime_config(cfg: DictConfig, output_dir: Path) -> dict[str, Any]
     unresolved = OmegaConf.to_container(cfg, resolve=False)
     if not isinstance(unresolved, Mapping):
         raise TypeError("generation config must resolve to a mapping")
-    runtime_cfg = OmegaConf.create(unresolved)
+    runtime_cfg = OmegaConf.create(dict(unresolved))
     with open_dict(runtime_cfg):
         runtime_cfg.generator.output_path = str(
             _resolve_generator_output_path(cfg.generator, output_dir / _DEFAULT_ARTIFACT_SUBDIR)
