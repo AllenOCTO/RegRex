@@ -10,6 +10,7 @@ is unavailable, keeping both entry points writing into the same directory layout
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -51,8 +52,34 @@ def resolve_output_dir(config: Mapping[str, object], *, now: datetime | None = N
     if hydra_output_dir is not None:
         return hydra_output_dir
 
+    timestamp = now or datetime.now()
+    configured_run_dir = _configured_run_dir(config, timestamp)
+    if configured_run_dir is not None:
+        return configured_run_dir
+
     if "name" not in config:
         raise KeyError("config must define 'name' to resolve an output directory outside a Hydra runtime")
-    timestamp = now or datetime.now()
     root = os.environ.get(_HYDRA_OUTPUT_DIR_ENV, _DEFAULT_RUN_ROOT)
     return Path(root) / str(config["name"]) / timestamp.strftime("%Y-%m-%d") / timestamp.strftime("%H-%M-%S")
+
+
+def _configured_run_dir(config: Mapping[str, object], timestamp: datetime) -> Path | None:
+    """Resolve the interpolation forms used by repository ``hydra.run.dir`` values."""
+    hydra = config.get("hydra")
+    if not isinstance(hydra, Mapping):
+        return None
+    run = hydra.get("run")
+    if not isinstance(run, Mapping) or run.get("dir") is None:
+        return None
+
+    value = str(run["dir"])
+    value = value.replace(
+        "${oc.env:HYDRA_OUTPUT_DIR,hydraruns}",
+        os.environ.get(_HYDRA_OUTPUT_DIR_ENV, _DEFAULT_RUN_ROOT),
+    )
+    if "${name}" in value:
+        if "name" not in config:
+            raise KeyError("config must define 'name' because hydra.run.dir references it")
+        value = value.replace("${name}", str(config["name"]))
+    value = re.sub(r"\$\{now:([^}]+)\}", lambda match: timestamp.strftime(match.group(1)), value)
+    return Path(value)
