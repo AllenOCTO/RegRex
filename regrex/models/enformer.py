@@ -1,12 +1,15 @@
 """Enformer wrapper for single-species training (Mode 1)."""
 
 from pathlib import Path
+from types import MethodType
 from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
 import torch
 import torch.nn as nn
+from einops import rearrange
 from enformer_pytorch import Enformer
+from torch.utils.checkpoint import checkpoint_sequential
 
 from regrex.models.base import BaseModel, ModelConstraints
 from regrex.models.output_crop import ExactOutputCrop
@@ -24,6 +27,16 @@ ENFORMER_DEFAULT_INPUT_LENGTH: int = 196_608
 ENFORMER_DEFAULT_BIN_SIZE: int = 128
 ENFORMER_DEFAULT_OUTPUT_BINS: int = 896
 ENFORMER_DEFAULT_DIM: int = 1536
+
+
+def _trunk_checkpointed_non_reentrant(model: Any, x: torch.Tensor) -> torch.Tensor:
+    x = rearrange(x, "B L C -> B C L")
+    x = model.stem(x)
+    x = model.conv_tower(x)
+    x = rearrange(x, "B C L -> B L C")
+    x = checkpoint_sequential(model.transformer, len(model.transformer), x, use_reentrant=False)
+    x = model.crop_final(x)
+    return model.final_pointwise(x)
 
 
 def load_pretrained_target_names(
@@ -178,6 +191,8 @@ class EnformerWrapper(BaseModel):
             **enformer_kwargs,
         )
         _set_output_crop(self.model, output_bins)
+        if use_checkpointing:
+            self.model.trunk_checkpointed = MethodType(_trunk_checkpointed_non_reentrant, self.model)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor | dict[str, torch.Tensor]:  # type: ignore[override]
         """
@@ -688,6 +703,18 @@ def load_enformer_from_lightning_checkpoint(
     # Extract hyperparameters from checkpoint
     hyper_parameters = checkpoint.get("hyper_parameters", {})
     model_config = hyper_parameters.get("model_config", {})
+
+    if "model_species" not in hyper_parameters:
+        head_prefix = "model.model._heads."
+        checkpoint_species = list(
+            dict.fromkeys(
+                key[len(head_prefix) :].split(".", maxsplit=1)[0]
+                for key in checkpoint.get("state_dict", {})
+                if key.startswith(head_prefix)
+            )
+        )
+        if checkpoint_species:
+            hyper_parameters["model_species"] = checkpoint_species
 
     input_length = model_config.get("input_length", ENFORMER_DEFAULT_INPUT_LENGTH)
     bin_size = model_config.get("bin_size", ENFORMER_DEFAULT_BIN_SIZE)

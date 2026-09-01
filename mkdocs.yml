@@ -130,6 +130,7 @@ nav:
       - Push a model to Hugging Face Hub: generated/tutorials/push_model_to_hub.ipynb
   - Guides:
       - Training: guides/training.md
+      - Enformer Training Parity: guides/enformer-parity.md
       - Finetuning: guides/finetuning.md
       - Inference: guides/inference.md
       - Evaluation: guides/evaluation.md

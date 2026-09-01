@@ -1,0 +1,12 @@
+# Aggregate-only variant of enformer.yaml for high-track-count models
+# (Enformer / Basenji2, 5313+ tracks) where per-track W&B keys are unwieldy.
+# Logs only scalar means; drop-in replacement for `metrics=enformer`.
+
+train_metrics:
+  - _target_: regrex.training.metrics.PearsonCorrMeanPerTarget
+
+val_metrics:
+  - _target_: regrex.training.metrics.MaskedMeanAbsoluteError
+  - _target_: regrex.training.metrics.MaskedMeanSquaredError
+  - _target_: regrex.training.metrics.MaskedCosineSimilarity
+  - _target_: regrex.training.metrics.PearsonCorrMeanPerTarget

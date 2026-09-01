@@ -12,7 +12,9 @@ from torch.utils.data import DataLoader
 
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import (
+    apply_warm_start,
     get_wandb_run_id,
+    load_checkpoint_hparams,
     resolve_ckpt_path,
     save_wandb_run_id,
     setup_logger_with_wandb_resume,
@@ -151,6 +153,28 @@ def test_checkpoint_names_allow_matching_species_regardless_of_mapping_order():
     BaseLightningModule.on_load_checkpoint(
         module, {"hyper_parameters": {"target_names": {"mouse": ["M"], "human": ["C", "A"]}}}
     )
+
+
+def test_load_checkpoint_hparams(tmp_path):
+    """Checkpoint metadata can be read without restoring trainer state."""
+    checkpoint_path = tmp_path / "model.ckpt"
+    expected = {"species": ["human", "mouse"], "target_names": {"human": ["track"]}}
+    torch.save({"hyper_parameters": expected, "state_dict": {}}, checkpoint_path)
+
+    assert load_checkpoint_hparams(checkpoint_path) == expected
+
+
+def test_apply_warm_start_loads_weights_only(tmp_path):
+    """Warm start copies parameters from a Lightning state dict."""
+    source = torch.nn.Linear(2, 1)
+    target = torch.nn.Linear(2, 1)
+    checkpoint_path = tmp_path / "model.ckpt"
+    torch.save({"state_dict": source.state_dict()}, checkpoint_path)
+
+    apply_warm_start(target, checkpoint_path)
+
+    torch.testing.assert_close(target.weight, source.weight)
+    torch.testing.assert_close(target.bias, source.bias)
 
 
 @pytest.fixture
@@ -396,6 +420,18 @@ def test_setup_logger_saves_run_id_for_new_run(run_dir):
         setup_logger_with_wandb_resume(cfg)
 
     assert get_wandb_run_id(run_dir) == new_run_id
+
+
+def test_setup_logger_saves_callable_run_id(run_dir):
+    """Callable W&B run IDs are resolved before persistence."""
+    cfg = OmegaConf.create({"logger": {"_target_": "lightning.pytorch.loggers.WandbLogger"}})
+    mock_logger = MagicMock()
+    mock_logger.experiment.id = lambda: "callable_run_id"
+
+    with patch("regrex.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger):
+        setup_logger_with_wandb_resume(cfg)
+
+    assert get_wandb_run_id(run_dir) == "callable_run_id"
 
 
 def test_setup_logger_no_resume_args_for_fresh_run(run_dir):

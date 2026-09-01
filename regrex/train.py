@@ -53,7 +53,12 @@ from regrex._config import _config_path
 from regrex.data.loading.lightning_datamodule import ZarrDataModule
 from regrex.models.base import BaseModel
 from regrex.models.lightning_module import BaseLightningModule
-from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
+from regrex.training.checkpoint_utils import (
+    apply_warm_start,
+    load_checkpoint_hparams,
+    resolve_ckpt_path,
+    setup_logger_with_wandb_resume,
+)
 from regrex.training.run_metadata import RunMetadata
 from regrex.training.two_stage import run_second_stage
 from regrex.utils.logger import setup_logger
@@ -235,6 +240,28 @@ def fit(
             logger.info(f"Initializing {model_choice} model in {cfg.mode} mode...")
             model_config = cfg.model
 
+        model_species = None
+        warm_start_from = cfg.get("warm_start_from")
+        if warm_start_from:
+            checkpoint_hparams = load_checkpoint_hparams(warm_start_from)
+            checkpoint_target_names = checkpoint_hparams.get("target_names")
+            model_species = checkpoint_hparams.get("model_species", checkpoint_hparams.get("species"))
+            if checkpoint_target_names is None or model_species is None:
+                msg = "Warm-start checkpoint must contain target_names and species hyperparameters."
+                logger.error(msg)
+                raise ValueError(msg)
+            if isinstance(target_names, Mapping):
+                matches_data = isinstance(checkpoint_target_names, Mapping) and all(
+                    checkpoint_target_names.get(species) == list(names) for species, names in target_names.items()
+                )
+            else:
+                matches_data = checkpoint_target_names == list(target_names)
+            if not matches_data:
+                msg = "Warm-start checkpoint must preserve the data's ordered targets for every training species."
+                logger.error(msg)
+                raise ValueError(msg)
+            target_names = checkpoint_target_names
+
         model = BaseLightningModule(
             mode=cfg.mode,
             species=cfg.data.species,
@@ -250,7 +277,11 @@ def fit(
             input_length=input_length,
             network=network,
             loss_fn=loss,
+            model_species=model_species,
         )
+
+        if warm_start_from:
+            apply_warm_start(model, warm_start_from)
 
         # Instantiate callbacks
         logger.info("Setting up callbacks...")

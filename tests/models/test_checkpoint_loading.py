@@ -150,6 +150,35 @@ class TestCheckpointMetadataPropagation:
         # Should keep the existing custom value
         assert model.input_length == 131_072
 
+    @patch("regrex.models.enformer.torch.load")
+    @patch("regrex.models.enformer.Path")
+    def test_reconstructs_retained_checkpoint_heads(self, mock_path_cls, mock_torch_load):
+        """A human-only fine-tune checkpoint can retain human and mouse heads."""
+        from regrex.models.enformer import load_enformer_from_lightning_checkpoint
+
+        fake_lightning = MagicMock()
+        fake_lightning.model = MagicMock(input_length=ENFORMER_DEFAULT_INPUT_LENGTH)
+        mock_torch_load.return_value = {
+            "hyper_parameters": {
+                "species": ["human"],
+                "target_names": {"human": ["h"], "mouse": ["m"]},
+                "model_config": {},
+            },
+            "state_dict": {
+                "model.model._heads.human.0.weight": torch.ones(1),
+                "model.model._heads.mouse.0.weight": torch.ones(1),
+            },
+        }
+        mock_path_cls.return_value.exists.return_value = True
+
+        with patch(
+            "regrex.models.lightning_module.BaseLightningModule",
+            return_value=fake_lightning,
+        ) as mock_lightning_cls:
+            load_enformer_from_lightning_checkpoint("fake/path.ckpt")
+
+        assert mock_lightning_cls.call_args.kwargs["model_species"] == ["human", "mouse"]
+
 
 def _save_lightning_checkpoint(path: Path, model_config: dict, **hyper_parameters) -> Path:
     """Write a minimal synthetic Lightning checkpoint with the given model config."""

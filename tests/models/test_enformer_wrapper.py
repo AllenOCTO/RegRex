@@ -15,7 +15,7 @@ import pytest
 import torch
 
 from regrex.models.base import BaseModel
-from regrex.models.enformer import EnformerWrapper
+from regrex.models.enformer import EnformerWrapper, _trunk_checkpointed_non_reentrant
 from regrex.utils.sequence_encoding import NUM_BASES
 
 
@@ -107,6 +107,20 @@ class TestModelProperties:
         assert wrapper.bin_size == 64
         assert wrapper.output_bins == 2048
         assert wrapper.output_length_bp == 2048 * 64
+
+    def test_checkpointing_uses_non_reentrant_variant(self) -> None:
+        model = Mock()
+        model.stem.side_effect = lambda x: x
+        model.conv_tower.side_effect = lambda x: x
+        model.transformer = [Mock()]
+        model.crop_final.side_effect = lambda x: x
+        model.final_pointwise.side_effect = lambda x: x
+        x = torch.randn(2, 8, 4)
+
+        with patch("regrex.models.enformer.checkpoint_sequential", return_value=x) as checkpoint:
+            _trunk_checkpointed_non_reentrant(model, x)
+
+        assert checkpoint.call_args.kwargs["use_reentrant"] is False
 
 
 class TestForwardPass:

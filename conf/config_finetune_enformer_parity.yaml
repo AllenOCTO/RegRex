@@ -1,0 +1,65 @@
+defaults:
+  - data: enformer_barnyard
+  - datamodule: published
+  - model: enformer
+  - logger: wandb
+  - training: default
+  - task: profile_regression
+  - callbacks@callbacks.final_checkpoint: model_checkpoint
+  - override metrics: enformer_aggregate
+  - override optimizer: adam
+  - override scheduler: constant_lr
+  - override trainer: ddp
+  - override hydra/job_logging: custom
+  - _self_
+
+seed: 2137
+learning_rate: 0.0001
+mode: ${data.mode}
+name: enformer_parity_phase2_human_batch8_nonreentrant
+warm_start_from: ???
+
+model:
+  use_checkpointing: true
+
+data:
+  split_config:
+    column: split
+  species:
+    - human
+  batch_size: 8
+  num_workers: 1
+
+trainer:
+  max_steps: 30000
+  max_epochs: -1
+  accumulate_grad_batches: 1
+  sync_batchnorm: true
+  strategy:
+    find_unused_parameters: true
+
+callbacks:
+  early_stopping: null
+  correlation_heatmap: null
+  visualize_tracks: null
+  final_checkpoint:
+    filename: 'final-{step}'
+    monitor: null
+    save_top_k: 1
+    save_last: false
+    every_n_train_steps: 30000
+    every_n_epochs: null
+    save_on_train_epoch_end: false
+
+logger:
+  project: parity_exp
+
+matmul_precision:
+  _target_: torch.set_float32_matmul_precision
+  precision: highest
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: hydraruns/${name}
