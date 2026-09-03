@@ -68,7 +68,7 @@ def write_fasta(
         for chrom, size, offset, bpl, bytpl in fai_rows:
             fai.write(f"{chrom}\t{size}\t{offset}\t{bpl}\t{bytpl}\n")
 
-    sizes_path = output_fa.replace(".fa", "") + ".chrom.sizes"
+    sizes_path = output_fa.removesuffix(".fa") + ".chrom.sizes"
     logger.info(f"Writing chrom sizes → {sizes_path}")
     with open(sizes_path, "w") as sz:
         for chrom, size in chrom_sizes.items():

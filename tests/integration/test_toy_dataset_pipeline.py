@@ -21,6 +21,7 @@ import torch
 from regrex.data.zarr_build import build_from_cfg
 from regrex.data.zarr_dataset import SingleSpecieDataset
 from regrex.models.dilated_cnn import DilatedCNN
+from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
 
 # ── Test-dataset sizing ────────────────────────────────────────────────────────
 # These are intentionally smaller than the defaults in create_toy_dataset.py so
@@ -258,9 +259,8 @@ class TestNarrowPreset:
     def test_sequence_values_in_valid_range(self, toy_zarr_roots):
         ds = SingleSpecieDataset(toy_zarr_roots["narrow"], "train", _SPECIES, _SPLIT_CONFIG)
         seq = ds[0]["seq"]
-        # Integer encoding: 0=A, 1=C, 2=G, 3=T, 4=N, -1=padding
-        assert seq.min() >= -1, f"Sequence index below -1: {seq.min()}"
-        assert seq.max() <= 4, f"Sequence index above 4: {seq.max()}"
+        assert seq.min() >= PADDING_INDEX, f"Sequence index below PADDING_INDEX ({PADDING_INDEX}): {seq.min()}"
+        assert seq.max() <= N_INDEX, f"Sequence index above N_INDEX ({N_INDEX}): {seq.max()}"
 
 
 @pytest.mark.integration

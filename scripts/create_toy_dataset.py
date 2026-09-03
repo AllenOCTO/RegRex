@@ -19,7 +19,7 @@ Output layout under ``--output-dir``:
     │       └── toy_coords.parquet
     └── wide/
         ├── wide_windows.bed    (one row per WIDE_SEQ_LEN window)
-        ├── wide.zarr/          (transformer preset: output_bins=WIDE_BIN_SIZE)
+        ├── wide.zarr/          (transformer preset: output_bins=WIDE_SEQ_LEN // WIDE_BIN_SIZE)
         └── tables/
             └── toy_coords.parquet
 
@@ -161,13 +161,14 @@ def _zarr_cfg(
     seq_len: int,
     bin_size: int | None,
     species: str,
+    n_workers: int = N_WORKERS,
 ) -> dict:
     cfg: dict = {
         "out_zarr": str(zarr_path),
         "sequence_length": seq_len,
         "batch_size": BATCH_SIZE,
         "chunk_size": CHUNK_SIZE,
-        "n_workers": N_WORKERS,
+        "n_workers": n_workers,
         "aggregation_method": "mean",
         "store_seq_onehot": False,
         "species": {
@@ -200,6 +201,7 @@ def build(
     peaks_per_mb: int = PEAKS_PER_MB,
     seed: int = SEED,
     species: str = SPECIES,
+    n_workers: int = N_WORKERS,
 ) -> None:
     """Build the full toy dataset in ``output_dir``."""
     fasta_dir = output_dir / "fasta"
@@ -240,7 +242,7 @@ def build(
         logger.info(f"  BED: {n_windows} windows")
 
         zarr_path = preset_dir / f"{name}.zarr"
-        cfg = _zarr_cfg(zarr_path, fasta_path, bed_path, bigwigs, seq_len, bin_size, species)
+        cfg = _zarr_cfg(zarr_path, fasta_path, bed_path, bigwigs, seq_len, bin_size, species, n_workers=n_workers)
         build_from_cfg(cfg)
 
         output_bins = 1 if bin_size is None else seq_len // bin_size
@@ -280,7 +282,7 @@ Example:
     args = parser.parse_args()
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    build(output_dir=args.output_dir, seed=args.seed)
+    build(output_dir=args.output_dir, seed=args.seed, n_workers=args.n_workers)
 
 
 if __name__ == "__main__":
