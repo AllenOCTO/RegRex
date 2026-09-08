@@ -68,6 +68,7 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
         seed: int = 42,
         species: str = "Homo_sapiens",
         mode: str = "single-species",
+        allow_nan_targets: bool = False,
     ) -> None:
         """Initialize the data module.
 
@@ -84,6 +85,8 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
             seed: Seed forwarded to the splitter for reproducibility.
             species: Species tag; read by ``train.py`` for interface parity.
             mode: Must be ``"single-species"`` (so ``cfg.mode = ${data.mode}`` resolves).
+            allow_nan_targets: Keep ``NaN`` entries for masked multi-task training while
+                rejecting infinite values. Defaults to ``False``.
         """
         super().__init__(
             table_path=table_path,
@@ -107,18 +110,34 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
             msg = "target_columns must be non-empty"
             logger.error(msg)
             raise ValueError(msg)
+        self.allow_nan_targets = allow_nan_targets
 
     def _target_columns(self) -> list[str]:
         return self.target_columns
 
+    def _drop_mask(self, df: pd.DataFrame, target_cols: list[str]) -> pd.Series:
+        """Return rows without a sequence or any measured target."""
+        if not self.allow_nan_targets:
+            return super()._drop_mask(df, target_cols)
+        targets = df[target_cols].replace(r"(?i)^nan$", "", regex=True)
+        return df[self.sequence_column].eq("") | targets.eq("").all(axis=1)
+
     def _build_dataset(self, df: pd.DataFrame) -> SequenceRegressionDataset:
+        target_df = df[self.target_columns]
+        if self.allow_nan_targets:
+            target_df = target_df.replace("", np.nan)
         try:
-            targets = df[self.target_columns].astype(np.float32).to_numpy()
+            targets = target_df.astype(np.float32).to_numpy()
         except ValueError as exc:
             msg = f"target column(s) {self.target_columns} must be numeric: {exc}"
             logger.error(msg)
             raise ValueError(msg) from exc
-        if not np.isfinite(targets).all():
+        if self.allow_nan_targets and np.isinf(targets).any():
+            n_bad = int(np.isinf(targets).any(axis=1).sum())
+            msg = f"{n_bad} row(s) have an infinite value in target column(s) {self.target_columns}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if not self.allow_nan_targets and not np.isfinite(targets).all():
             n_bad = int((~np.isfinite(targets)).any(axis=1).sum())
             msg = f"{n_bad} row(s) have a non-finite (NaN/inf) value in target column(s) {self.target_columns}"
             logger.error(msg)
