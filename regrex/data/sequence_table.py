@@ -207,13 +207,18 @@ class SequenceTableDataModule(L.LightningDataModule):
         for col in target_cols:
             df[col] = df[col].str.strip()
 
-        blank = df[self.sequence_column].eq("")
-        for col in target_cols:
-            blank = blank | df[col].eq("")
+        blank = self._drop_mask(df, target_cols)
         n_blank = int(blank.sum())
         if n_blank:
             logger.info("Dropping %d rows with a blank sequence or target", n_blank)
         return df[~blank].reset_index(drop=True)
+
+    def _drop_mask(self, df: pd.DataFrame, target_cols: list[str]) -> pd.Series:
+        """Return rows with a blank sequence or target."""
+        blank = df[self.sequence_column].eq("")
+        for col in target_cols:
+            blank = blank | df[col].eq("")
+        return blank
 
     def _split_indices(self, df: pd.DataFrame) -> SplitIndices:
         """Delegate to the injected splitter."""
