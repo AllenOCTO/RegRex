@@ -172,6 +172,7 @@ def test_allow_nan_targets_keeps_partial_measurements(tmp_path):
 def test_allow_nan_targets_drops_unmeasured_rows_and_rejects_inf(tmp_path):
     rows = [
         {"seq": SEQ, "a": float("nan"), "b": float("nan"), "split": "train"},
+        {"seq": SEQ, "a": "nan", "b": "NaN", "split": "train"},
         {"seq": SEQ, "a": 1.0, "b": 2.0, "split": "train"},
         {"seq": SEQ, "a": 3.0, "b": "inf", "split": "train"},
     ]
