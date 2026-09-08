@@ -46,8 +46,27 @@ class MaskedMSELoss(nn.Module):
             Scalar MSE over the valid entries. A batch with no valid entry returns a
             graph-preserving zero (rather than ``NaN`` from a 0/0 mean).
         """
+        if y_pred.dim() != 3:
+            msg = (
+                f"MaskedMSELoss expects 3-D (B, output_bins, C) input, got {tuple(y_pred.shape)}. "
+                "This loss requires unflattened tensors so per-track NaN targets can be masked elementwise."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
         if y_pred.shape != y_true.shape:
-            msg = f"MaskedMSELoss expects matching shapes, got y_pred {tuple(y_pred.shape)} vs y_true {tuple(y_true.shape)}"
+            msg = (
+                "MaskedMSELoss expects matching shapes, got "
+                f"y_pred {tuple(y_pred.shape)} vs y_true {tuple(y_true.shape)}"
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        if mask is not None and mask.shape != y_pred.shape:
+            msg = (
+                "MaskedMSELoss expects mask shape matching y_pred/y_true, got "
+                f"mask {tuple(mask.shape)} vs y_pred {tuple(y_pred.shape)}"
+            )
             logger.error(msg)
             raise ValueError(msg)
 
