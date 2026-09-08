@@ -151,6 +151,37 @@ def test_non_finite_target_raises(tmp_path):
         dm.setup()
 
 
+def test_allow_nan_targets_keeps_nan(tmp_path):
+    # An unmeasured track is NaN; allow_nan_targets keeps it (masked multi-task) instead of raising.
+    rows = [
+        {"seq": SEQ, "a": 1.0, "b": float("nan"), "split": "train"},
+        {"seq": SEQ, "a": 2.0, "b": 3.0, "split": "train"},
+    ]
+    dm = _make_dm(tmp_path, rows, splitter=ColumnSplitter("split"), target_columns=["a", "b"], allow_nan_targets=True)
+    dm.setup()  # does not raise
+    targets = dm.train_dataset._targets  # (N, 1, 2)
+    assert torch.isnan(targets[:, 0, 0]).sum() == 0  # measured track 'a' stays finite
+    assert torch.isnan(targets[:, 0, 1]).sum() == 1  # exactly the one unmeasured 'b'
+
+
+def test_allow_nan_targets_still_rejects_inf(tmp_path):
+    rows = [{"seq": SEQ, "y": 1.0, "split": "train"}, {"seq": SEQ, "y": "inf", "split": "train"}]
+    dm = _make_dm(tmp_path, rows, splitter=ColumnSplitter("split"), allow_nan_targets=True)
+    with pytest.raises(ValueError, match="infinite"):
+        dm.setup()
+
+
+def test_allow_nan_targets_drops_all_unmeasured_row(tmp_path):
+    # A row with no measured target is still dropped; only partial-NaN rows are kept.
+    rows = [
+        {"seq": SEQ, "a": float("nan"), "b": float("nan"), "split": "train"},
+        {"seq": SEQ, "a": 1.0, "b": 2.0, "split": "train"},
+    ]
+    dm = _make_dm(tmp_path, rows, splitter=ColumnSplitter("split"), target_columns=["a", "b"], allow_nan_targets=True)
+    dm.setup()
+    assert len(dm.train_dataset) == 1
+
+
 # ---------------------------------------------------------------------------
 # Splitter passthrough
 # ---------------------------------------------------------------------------
