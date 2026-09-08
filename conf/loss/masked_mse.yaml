@@ -1,0 +1,3 @@
+# Masked multi-task MSE: NaN target entries (unmeasured tracks) are ignored.
+# Pair with data.allow_nan_targets=true so unmeasured tracks reach the loss as NaN.
+_target_: regrex.losses.MaskedMSELoss
