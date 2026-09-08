@@ -123,7 +123,7 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
         if not target_cols:
             return blank_seq
         targets = df[target_cols].replace(r"(?i)^nan$", "", regex=True)
-        return blank_seq | targets.eq("").all(axis=1)
+        return blank_seq | targets.isin([""]).all(axis=1)
 
     def _build_dataset(self, df: pd.DataFrame) -> SequenceRegressionDataset:
         target_df = df[self.target_columns]
