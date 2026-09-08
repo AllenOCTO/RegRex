@@ -116,6 +116,9 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
     def _target_columns(self) -> list[str]:
         return self.target_columns
 
+    def _drop_mask(self, df: pd.DataFrame, target_cols: list[str]) -> pd.Series:
+        if not self.allow_nan_targets:
+            return super()._drop_mask(df, target_cols)
         blank_seq = df[self.sequence_column].eq("")
         if not target_cols:
             return blank_seq
