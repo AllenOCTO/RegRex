@@ -151,6 +151,52 @@ def test_non_finite_target_raises(tmp_path):
         dm.setup()
 
 
+def test_allow_nan_targets_keeps_partial_measurements(tmp_path):
+    rows = [
+        {"seq": SEQ, "a": 1.0, "b": float("nan"), "split": "train"},
+        {"seq": SEQ, "a": 2.0, "b": 3.0, "split": "train"},
+    ]
+    dm = _make_dm(
+        tmp_path,
+        rows,
+        splitter=ColumnSplitter("split"),
+        target_columns=["a", "b"],
+        allow_nan_targets=True,
+    )
+    dm.setup()
+    targets = dm.train_dataset._targets
+    assert not torch.isnan(targets[:, 0, 0]).any()
+    assert torch.isnan(targets[:, 0, 1]).sum() == 1
+
+
+def test_allow_nan_targets_drops_unmeasured_rows_and_rejects_inf(tmp_path):
+    rows = [
+        {"seq": SEQ, "a": float("nan"), "b": float("nan"), "split": "train"},
+        {"seq": SEQ, "a": 1.0, "b": 2.0, "split": "train"},
+        {"seq": SEQ, "a": 3.0, "b": "inf", "split": "train"},
+    ]
+    dm = _make_dm(
+        tmp_path,
+        rows,
+        splitter=ColumnSplitter("split"),
+        target_columns=["a", "b"],
+        allow_nan_targets=True,
+    )
+    with pytest.raises(ValueError, match="infinite"):
+        dm.setup()
+
+    rows.pop()
+    dm = _make_dm(
+        tmp_path,
+        rows,
+        splitter=ColumnSplitter("split"),
+        target_columns=["a", "b"],
+        allow_nan_targets=True,
+    )
+    dm.setup()
+    assert len(dm.train_dataset) == 1
+
+
 # ---------------------------------------------------------------------------
 # Splitter passthrough
 # ---------------------------------------------------------------------------
