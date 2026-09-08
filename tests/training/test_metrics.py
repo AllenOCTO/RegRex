@@ -285,6 +285,69 @@ class TestPearsonCorrAcrossBatchPerTarget:
         mask = torch.ones(8, 1, 3)
         metric.update(pred, target, mask=mask)  # should not raise
 
+    def test_nan_targets_skipped_per_track(self):
+        """A NaN target (unmeasured track) is excluded from that track's correlation only."""
+        torch.manual_seed(5)
+        N, C = 20, 3
+        pred = torch.randn(N, C)
+        target = torch.randn(N, C)
+        # Mask out a different subset of sequences per track.
+        nan_rows = {0: [1, 4, 9], 1: [], 2: [0, 2, 3, 15]}
+        for c, rows in nan_rows.items():
+            target[rows, c] = float("nan")
+
+        metric = PearsonCorrAcrossBatchPerTarget()
+        metric.update(pred, target)
+        result = metric.compute()
+
+        for c in range(C):
+            valid = ~torch.isnan(target[:, c])
+            expected, _ = pearsonr(pred[valid, c].numpy(), target[valid, c].numpy())
+            assert pytest.approx(result[c].item(), abs=1e-5) == expected
+
+    def test_dense_targets_unchanged_by_nan_path(self):
+        """With no NaN, the per-track correlation equals scipy on the full column."""
+        torch.manual_seed(6)
+        N, C = 15, 4
+        pred = torch.randn(N, C)
+        target = torch.randn(N, C)
+        metric = PearsonCorrAcrossBatchPerTarget()
+        metric.update(pred, target)
+        result = metric.compute()
+        for c in range(C):
+            expected, _ = pearsonr(pred[:, c].numpy(), target[:, c].numpy())
+            assert pytest.approx(result[c].item(), abs=1e-5) == expected
+
+    def test_track_with_fewer_than_two_valid_returns_zero(self):
+        """An all-NaN track and a single-valid-point track both return 0 (undefined corr)."""
+        N = 10
+        pred = torch.randn(N, 2)
+        target = torch.randn(N, 2)
+        target[:, 0] = float("nan")  # fully unmeasured track
+        target[1:, 1] = float("nan")  # only one measured point
+        metric = PearsonCorrAcrossBatchPerTarget()
+        metric.update(pred, target)
+        result = metric.compute()
+        assert result[0].item() == 0.0
+        assert result[1].item() == 0.0
+
+    def test_nan_targets_accumulate_across_batches(self):
+        """Per-track NaN masking is consistent whether fed in one batch or several."""
+        torch.manual_seed(7)
+        N, C = 24, 3
+        pred = torch.randn(N, C)
+        target = torch.randn(N, C)
+        target[[2, 5, 11, 20], 1] = float("nan")
+
+        full = PearsonCorrAcrossBatchPerTarget()
+        full.update(pred, target)
+
+        split = PearsonCorrAcrossBatchPerTarget()
+        split.update(pred[:12], target[:12])
+        split.update(pred[12:], target[12:])
+
+        assert torch.allclose(full.compute(), split.compute(), atol=1e-5)
+
 
 class TestPearsonCorrMeanAcrossBatchPerTarget:
     """PearsonCorrMeanAcrossBatchPerTarget — scalar train metric for scalar models."""

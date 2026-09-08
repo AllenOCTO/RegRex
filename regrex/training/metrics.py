@@ -278,6 +278,14 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
 
     Use for scalar-output models (DilatedCNN with GAP): each sequence produces a
     single value per target and correlation is measured across sequences.
+
+    ``NaN`` targets are skipped **per (sequence, target)**: for masked multi-task
+    regression a sequence measures only some tracks, and the unmeasured ones arrive
+    as ``NaN`` (the ``NaN`` is the mask — see
+    :class:`~regrex.data.sequence_regression.SequenceRegressionDataModule` with
+    ``allow_nan_targets=True``). Each track therefore correlates over only the
+    sequences that measured it. With no ``NaN`` present this is identical to the
+    plain across-batch correlation.
     """
 
     higher_is_better: bool = True
@@ -351,18 +359,28 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
         all_preds = self._maybe_log(all_preds)
         all_targets = self._maybe_log(all_targets)
 
-        pred_mean = all_preds.mean(dim=0, keepdim=True)  # (1, C)
-        target_mean = all_targets.mean(dim=0, keepdim=True)  # (1, C)
+        # A (sequence, target) with a NaN target is an unmeasured track: exclude it from
+        # that track's correlation. valid is (N, C); each column keeps its own rows, so
+        # means/sums below are reduced over the per-track valid counts.
+        valid = ~torch.isnan(all_targets)  # (N, C)
+        n_valid = valid.sum(dim=0)  # (C,)
 
-        pred_c = all_preds - pred_mean  # (N, C)
-        target_c = all_targets - target_mean  # (N, C)
+        preds_v = torch.where(valid, all_preds, torch.zeros_like(all_preds))
+        targets_v = torch.where(valid, all_targets, torch.zeros_like(all_targets))
+        pred_mean = preds_v.sum(dim=0) / n_valid.clamp(min=1)  # (C,)
+        target_mean = targets_v.sum(dim=0) / n_valid.clamp(min=1)  # (C,)
+
+        # Center only valid rows; masked rows stay 0 so they add nothing to the sums.
+        pred_c = torch.where(valid, all_preds - pred_mean, torch.zeros_like(all_preds))  # (N, C)
+        target_c = torch.where(valid, all_targets - target_mean, torch.zeros_like(all_targets))  # (N, C)
 
         cov = (pred_c * target_c).sum(dim=0)  # (C,)
         pred_std = (pred_c**2).sum(dim=0).sqrt()  # (C,)
         target_std = (target_c**2).sum(dim=0).sqrt()  # (C,)
 
+        # Correlation needs >= 2 valid points and non-degenerate spread; else 0.
         denom = pred_std * target_std
-        corr = torch.where(denom > 1e-8, cov / denom, torch.zeros_like(cov))
+        corr = torch.where((n_valid >= 2) & (denom > 1e-8), cov / denom, torch.zeros_like(cov))
         return torch.nan_to_num(corr, nan=0.0)  # (C,)
 
 
