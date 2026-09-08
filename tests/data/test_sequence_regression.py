@@ -171,10 +171,9 @@ def test_allow_nan_targets_still_rejects_inf(tmp_path):
         dm.setup()
 
 
-def test_allow_nan_targets_drops_all_unmeasured_row(tmp_path):
-    # A row with no measured target is still dropped; only partial-NaN rows are kept.
     rows = [
         {"seq": SEQ, "a": float("nan"), "b": float("nan"), "split": "train"},
+        {"seq": SEQ, "a": "nan", "b": "nan", "split": "train"},
         {"seq": SEQ, "a": 1.0, "b": 2.0, "split": "train"},
     ]
     dm = _make_dm(tmp_path, rows, splitter=ColumnSplitter("split"), target_columns=["a", "b"], allow_nan_targets=True)
