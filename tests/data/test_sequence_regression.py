@@ -170,7 +170,6 @@ def test_allow_nan_targets_still_rejects_inf(tmp_path):
     with pytest.raises(ValueError, match="infinite"):
         dm.setup()
 
-
     rows = [
         {"seq": SEQ, "a": float("nan"), "b": float("nan"), "split": "train"},
         {"seq": SEQ, "a": "nan", "b": "nan", "split": "train"},
