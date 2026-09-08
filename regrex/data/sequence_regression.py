@@ -116,14 +116,11 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
     def _target_columns(self) -> list[str]:
         return self.target_columns
 
-    def _drop_mask(self, df: pd.DataFrame, target_cols: list[str]) -> pd.Series:
-        """Keep rows with at least one measured target when ``allow_nan_targets`` is set."""
-        if not self.allow_nan_targets:
-            return super()._drop_mask(df, target_cols)
         blank_seq = df[self.sequence_column].eq("")
         if not target_cols:
             return blank_seq
-        return blank_seq | df[target_cols].eq("").all(axis=1)
+        targets = df[target_cols].replace(r"(?i)^nan$", "", regex=True)
+        return blank_seq | targets.eq("").all(axis=1)
 
     def _build_dataset(self, df: pd.DataFrame) -> SequenceRegressionDataset:
         target_df = df[self.target_columns]
