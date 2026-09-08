@@ -20,13 +20,13 @@ class MaskedMSELoss(nn.Module):
     this is identical to :class:`torch.nn.MSELoss` (``reduction="mean"``).
 
     ``needs_window_structure`` makes ``batch_utils.compute_masked_loss`` route the intact
-    ``(B, bins, C)`` predictions/targets and the ``(B, bins, C)`` content mask here, rather
+    ``(B, output_bins, C)`` predictions/targets and the ``(B, output_bins, C)`` content mask here, rather
     than the flattened ``(N_valid, C)`` fast path — the per-track ``NaN`` pattern is not
     channel-uniform, so the validity mask must be applied elementwise at this level.
 
     Shape:
-        * ``y_pred``, ``y_true``: ``(B, bins, C)`` (batch, positions/bins, cell types).
-        * ``mask``: optional ``(B, bins, C)`` boolean/float content mask (``True`` = valid
+        * ``y_pred``, ``y_true``: ``(B, output_bins, C)`` (batch, output bins, cell types).
+        * ``mask``: optional ``(B, output_bins, C)`` boolean/float content mask (``True`` = valid
           bin); combined elementwise with ``~isnan(y_true)``. ``None`` treats all bins valid.
     """
 
