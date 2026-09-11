@@ -1,8 +1,8 @@
 """Shared training/fine-tuning runner extracted from ``regrex/train.py``.
 
 :func:`run_training` contains the full training-and-fine-tuning body (seeding, datamodule
-setup, target-name resolution, two-stage-config preflight, model/callback/logger
-construction, checkpoint resume, ``trainer.fit``, two-stage fine-tuning, the in-loop test,
+setup, target-name resolution, legacy-config rejection, model/callback/logger
+construction, checkpoint resume, ``trainer.fit``, the in-loop test,
 and provenance/artifact reporting). The ``@hydra.main`` CLI (:mod:`regrex.train`) and
 :class:`regrex.experiments.training.TrainingExperiment` both call this single
 implementation -- there is exactly one training loop.
@@ -17,6 +17,7 @@ composed with ``return_hydra_config=True`` carry a ``hydra`` node whose
 
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,6 @@ from regrex.experiments.provenance import Provenance, build_provenance, write_pr
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
 from regrex.training.finetune_policy import build_policy
-from regrex.training.two_stage import run_second_stage
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -47,7 +47,7 @@ class TrainingResult:
             :func:`regrex.experiments.identity.compute_experiment_id`).
         provenance: JSON-safe provenance record (git info, seed, device, timestamps).
         output_dir: Directory the run wrote checkpoints/provenance/artifacts into.
-        best_ckpt_path: Best-checkpoint path from the (final-stage) ``ModelCheckpoint``
+        best_ckpt_path: Best-checkpoint path from the ``ModelCheckpoint``
             callback, or ``None`` if no such callback was configured.
         last_ckpt_path: Last-checkpoint path, or ``None``.
         metrics: Final ``trainer.callback_metrics``, converted to plain floats.
@@ -82,45 +82,30 @@ class TrainingResult:
         )
 
 
-def _instantiate_callbacks(cfg: DictConfig, ckpt_subdir: str | None = None) -> list:
-    """Instantiate callbacks from ``cfg.callbacks``.
-
-    When ``ckpt_subdir`` is given, any callback exposing a ``dirpath`` (e.g.
-    ModelCheckpoint) is redirected to that subdirectory -- used to keep Stage-2
-    checkpoints separate from Stage 1 in two-stage finetuning.
-    """
+def _instantiate_callbacks(cfg: DictConfig) -> list:
+    """Instantiate callbacks from ``cfg.callbacks``."""
     callbacks: list = []
     if "callbacks" in cfg:
         for callback_name, callback_cfg in cfg.callbacks.items():
             if callback_cfg is None:  # allow disabling a callback with null
                 continue
-            if ckpt_subdir is not None and callback_cfg.get("dirpath") is not None:
-                callback_cfg = OmegaConf.merge(callback_cfg, {"dirpath": f"{callback_cfg.dirpath}/{ckpt_subdir}"})
             callbacks.append(hydra.utils.instantiate(callback_cfg))
             logger.info(f"  Added callback: {callback_name}")
     return callbacks
 
 
-def _validate_two_stage_config(cfg: DictConfig, is_finetuning: bool) -> None:
-    """Preflight-validate the ``two_stage`` config so an invalid setup fails before Stage 1.
-
-    Raises (before any ``trainer.fit``) when ``two_stage.enabled`` but the run cannot perform
-    Stage 2: not a finetuning config, or a missing ``second_stage_lr`` / ``second_stage_epochs``.
-    A no-op when two-stage is absent or disabled. (The best-Stage-1-checkpoint check can only
-    happen after Stage 1 and stays in ``run_second_stage``.)
-    """
+def _reject_removed_training_options(cfg: DictConfig) -> None:
+    """Reject legacy training features before initializing data or models."""
     two_stage = cfg.get("two_stage")
     if two_stage is None or not two_stage.get("enabled", False):
         return
-    if not is_finetuning:
-        msg = "two_stage finetuning requires a finetuning config (a freezable pretrained backbone)."
-        logger.error(msg)
-        raise ValueError(msg)
-    missing = [key for key in ("second_stage_lr", "second_stage_epochs") if two_stage.get(key) is None]
-    if missing:
-        msg = f"two_stage.enabled requires {missing} to be set."
-        logger.error(msg)
-        raise ValueError(msg)
+    message = (
+        "Two-stage fine-tuning has been removed. Remove the two_stage block and choose "
+        "one finetuning.policy per run: head_only, full, or custom. "
+        "Set trainer.max_epochs and learning_rate for that run."
+    )
+    logger.error(message)
+    raise ValueError(message)
 
 
 def _run_inloop_test(trainer: L.Trainer, model: L.LightningModule, datamodule) -> None:
@@ -149,6 +134,34 @@ def _run_inloop_test(trainer: L.Trainer, model: L.LightningModule, datamodule) -
             "Evaluate the best checkpoint separately with regrex/inference.py.",
             type(model).__name__,
         )
+
+
+def _apply_injected_finetune_policy(model: L.LightningModule, cfg: DictConfig) -> None:
+    """Apply the run policy to an injected model and preserve base-module checkpoint state."""
+    policy = build_policy(cfg)
+    if isinstance(model, BaseLightningModule):
+        saved_config = model.hparams.get("finetuning_config")
+        if not saved_config:
+            message = "An injected BaseLightningModule must be constructed with finetuning_config for fine-tuning."
+            logger.error(message)
+            raise TypeError(message)
+        resolved = policy.resolve(model.model)
+        updated_config = deepcopy(dict(saved_config))
+        updated_config.pop("freezing", None)
+        updated_config["policy"] = policy.to_dict()
+        resolved.apply()
+        model._finetune_policy = resolved
+        model.hparams["finetuning_config"] = updated_config
+        return
+    set_policy = getattr(model, "set_finetune_policy", None)
+    if not callable(set_policy):
+        message = (
+            "An injected model used for fine-tuning must implement "
+            "set_finetune_policy(policy) so the configured policy cannot be ignored."
+        )
+        logger.error(message)
+        raise TypeError(message)
+    set_policy(policy)
 
 
 def _resolve_model_choice_label(cfg: DictConfig, is_finetuning: bool) -> str | None:
@@ -220,7 +233,9 @@ def run_training(
             of constructing :class:`~regrex.models.lightning_module.BaseLightningModule`
             from ``cfg`` -- lets a caller (e.g. an ``Experiment``) inject a live model that
             cannot be expressed in config; ``preview()`` on that caller reports it as
-            non-serializable.
+            non-serializable. Injected base modules must have a saved finetuning config;
+            their policy and checkpoint config are updated to match this run. Other modules
+            must implement ``set_finetune_policy(policy)``. Two-stage training is removed.
         datamodule: Optional pre-built datamodule, used as-is instead of
             ``hydra.utils.instantiate(cfg.data)``. Same live-object escape hatch as
             ``model``.
@@ -236,8 +251,7 @@ def run_training(
     started_at = datetime.now(UTC)
     is_finetuning = cfg.get("finetuning") is not None
 
-    # Preflight: reject an invalid two-stage config now, before Stage 1 spends any compute.
-    _validate_two_stage_config(cfg, is_finetuning)
+    _reject_removed_training_options(cfg)
 
     resolved_output_dir = Path(output_dir) if output_dir is not None else resolve_output_dir(cfg)
     _ensure_hydra_runtime(cfg, resolved_output_dir)
@@ -314,15 +328,7 @@ def run_training(
             finetuning_config=cfg.get("finetuning"),
         )
     elif is_finetuning:
-        set_policy = getattr(model, "set_finetune_policy", None)
-        if not callable(set_policy):
-            msg = (
-                "An injected model used for fine-tuning must implement "
-                "set_finetune_policy(policy) so the configured policy cannot be ignored."
-            )
-            logger.error(msg)
-            raise TypeError(msg)
-        set_policy(build_policy(cfg.finetuning))
+        _apply_injected_finetune_policy(model, cfg.finetuning)
 
     # Instantiate callbacks
     logger.info("Setting up callbacks...")
@@ -361,37 +367,12 @@ def run_training(
     if datamodule_any.test_dataset is not None:
         logger.info(f"  Test dataset size: {len(datamodule_any.test_dataset)}")
 
-    # Fit (Stage 1 when two-stage finetuning is enabled)
     logger.info(f"Starting {'finetuning' if is_finetuning else 'training'}...")
     trainer.fit(
         model=model,
         datamodule=datamodule,
         ckpt_path=resolve_ckpt_path(cfg),
     )
-
-    # Stage 2 (two-stage finetuning): reload the best Stage-1 checkpoint, unfreeze the
-    # backbone group(s), and continue training the whole model at second_stage_lr.
-    two_stage = cfg.get("two_stage")
-    if two_stage is not None and two_stage.get("enabled", False):
-        # Config was preflighted before Stage 1 (see _validate_two_stage_config); only the
-        # best-checkpoint existence can fail here, and that is guarded in run_second_stage.
-        stage1_best = trainer.checkpoint_callback.best_model_path if trainer.checkpoint_callback else ""
-        model, trainer = run_second_stage(
-            stage1_best_ckpt=stage1_best,
-            module_class=BaseLightningModule,
-            second_stage_lr=two_stage.second_stage_lr,
-            second_stage_epochs=two_stage.second_stage_epochs,
-            unfreeze_groups=list(two_stage.get("unfreeze_groups", ["encoder"])),
-            datamodule=datamodule,
-            # Stage 2 gets fresh callbacks in a stage2/ subdir so its checkpoints don't
-            # collide with Stage 1's (which stay in the run's base checkpoint dir).
-            make_trainer=lambda max_epochs: hydra.utils.instantiate(
-                cfg.trainer,
-                callbacks=_instantiate_callbacks(cfg, ckpt_subdir="stage2"),
-                logger=lightning_logger,
-                max_epochs=max_epochs,
-            ),
-        )
 
     # Held-out evaluation lives in regrex/inference.py; only run an in-loop test if the
     # model defines a test_step (BaseLightningModule does not).

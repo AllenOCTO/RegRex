@@ -49,7 +49,7 @@ def compose_experiment_config(
     *,
     config_dir: str | Path | None = None,
     extra_overrides: Sequence[str] = (),
-    return_hydra_config: bool = False,
+    return_hydra_config: bool = True,
 ) -> DictConfig:
     """Compose a bundled or user-owned config via the Hydra Compose API.
 
@@ -72,7 +72,7 @@ def compose_experiment_config(
             ``@hydra.main`` run.
 
     Returns:
-        A lazily resolved ``DictConfig`` including Hydra metadata so ``hydra.run.dir``
+        A lazily resolved ``DictConfig`` including Hydra metadata by default so ``hydra.run.dir``
         remains available outside a runtime. Runtime-only metadata is not resolved,
         and ``HydraConfig`` is not initialized.
     """
@@ -92,4 +92,4 @@ def compose_experiment_config(
                 searchpath.append(f"file://{bundled_dir}")
                 override_strings.append(f"hydra.searchpath={_format_override_value(searchpath)}")
         with initialize_config_dir(version_base=None, config_dir=str(primary_dir)):
-            return compose(config_name=config_name, overrides=override_strings, return_hydra_config=True)
+            return compose(config_name=config_name, overrides=override_strings, return_hydra_config=return_hydra_config)

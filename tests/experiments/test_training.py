@@ -9,12 +9,13 @@ import lightning as L
 import pytest
 import torch
 import torch.nn.functional as F
+from omegaconf import OmegaConf
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from regrex.experiments.compose import compose_experiment_config
 from regrex.experiments.training import FINETUNE_PRESETS, TrainingExperiment
-from regrex.training.runner import TrainingResult, run_training
+from regrex.training.runner import TrainingResult, _apply_injected_finetune_policy, run_training
 
 
 class _TinyModel(L.LightningModule):
@@ -250,6 +251,70 @@ class TestLiveObjectSerialization:
 
 class TestRunnerAndTrainingResult:
     """``run_training`` (via ``TrainingExperiment.run``) fits and returns a ``TrainingResult``."""
+
+    @pytest.mark.parametrize("injected", [False, True])
+    def test_removed_two_stage_rejected_by_shared_runner(self, injected) -> None:
+        config = OmegaConf.create({"two_stage": {"enabled": True}, "finetuning": {}})
+
+        with pytest.raises(ValueError, match="removed.*head_only, full, or custom"):
+            run_training(config, model=_TinyModel() if injected else None)
+
+    def test_custom_injected_model_policy_hook(self) -> None:
+        class PolicyModel(_TinyModel):
+            def set_finetune_policy(self, policy):
+                self.policy = policy
+
+        model = PolicyModel()
+        _apply_injected_finetune_policy(model, OmegaConf.create({"policy": {"mode": "full"}}))
+        assert model.policy.mode == "full"
+
+    def test_custom_injected_model_requires_policy_hook(self) -> None:
+        with pytest.raises(TypeError, match="set_finetune_policy"):
+            _apply_injected_finetune_policy(_TinyModel(), OmegaConf.create({"policy": {"mode": "full"}}))
+
+    @pytest.mark.parametrize("mode", ["head_only", "full", "custom"])
+    def test_injected_base_policy_survives_checkpoint(self, tmp_path, mode) -> None:
+        from tests.training.test_finetune_policy import _CheckpointPolicyLit, _loader, _trainer
+
+        config = {
+            "pretrained_model": {"_target_": "tests.training.test_finetune_policy._TinyFinetuneModel"},
+            "freezing": {"freeze_groups": []},
+        }
+        model = _CheckpointPolicyLit(
+            mode="single-species",
+            species="human",
+            target_names=["track_0"],
+            model_config={},
+            optimizer_config={"_target_": "torch.optim.Adam"},
+            scheduler_config={"_target_": "torch.optim.lr_scheduler.StepLR", "step_size": 10},
+            loss_fn_config={"_target_": "torch.nn.MSELoss"},
+            learning_rate=1e-2,
+            train_metrics_config=[],
+            val_metrics_config=[],
+            finetuning_config=config,
+        )
+        policy = {"mode": mode}
+        if mode == "custom":
+            policy.update(trainable_groups=["readout"], freezing_structure={"readout": ["head"]})
+        _apply_injected_finetune_policy(model, OmegaConf.create({"policy": policy}))
+        trainer = _trainer(1)
+        trainer.fit(model, _loader())
+        checkpoint = tmp_path / "injected.ckpt"
+        trainer.save_checkpoint(checkpoint)
+
+        restored = _CheckpointPolicyLit.load_from_checkpoint(checkpoint, weights_only=True)
+        assert restored.finetune_policy.to_dict() == model.finetune_policy.to_dict()
+        assert "freezing" not in restored.hparams["finetuning_config"]
+        assert restored.hparams["finetuning_config"]["pretrained_model"] == config["pretrained_model"]
+        assert "freezing" in config
+        assert [parameter.requires_grad for parameter in restored.parameters()] == [
+            parameter.requires_grad for parameter in model.parameters()
+        ]
+        restored.train()
+        restored.on_train_start()
+        assert restored.model.backbone_norm.training is (mode == "full")
+        assert restored.model.backbone_dropout.training is (mode == "full")
+        assert restored.model.head_dropout.training
 
     def test_run_training_with_injected_model_and_datamodule(self, tmp_path) -> None:
         experiment = TrainingExperiment.train(
