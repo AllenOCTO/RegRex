@@ -2,21 +2,19 @@
 
 Lets the ``Experiment`` facade, tests, and notebooks build the same resolved
 configuration that ``@hydra.main`` produces for the CLIs, using the Hydra Compose API
-pinned to the repository's ``conf/`` tree (not the caller's working directory).
+with packaged configuration resources (or the source tree in editable installs).
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from importlib.resources import as_file, files
 from pathlib import Path
 
 from hydra import compose, initialize_config_dir
-from omegaconf import DictConfig
-
-#: Absolute path to the repository's Hydra config tree, resolved relative to this file so
-#: composition works regardless of the caller's current working directory.
-CONFIG_DIR: Path = Path(__file__).resolve().parents[2] / "conf"
+from hydra.core.override_parser.overrides_parser import OverridesParser
+from omegaconf import DictConfig, OmegaConf
 
 
 def _format_override_value(value: object) -> str:
@@ -47,25 +45,42 @@ def compose_experiment_config(
     config_name: str,
     overrides: Mapping[str, object] | None = None,
     *,
+    config_dir: str | Path | None = None,
     extra_overrides: Sequence[str] = (),
 ) -> DictConfig:
-    """Compose a top-level ``conf/config_*.yaml`` file via the Hydra Compose API.
+    """Compose a bundled or user-owned config via the Hydra Compose API.
 
     Args:
-        config_name: Name of a config under ``conf/`` (e.g. ``"config_evaluate"``), without
-            the ``.yaml`` suffix.
+        config_name: Name of a config (e.g. ``"config_evaluate"``), without the
+            ``.yaml`` suffix.
         overrides: Dotted-key/value pairs translated to ``key=value`` override strings and
             applied first. A ``None`` value is omitted so the composed default is kept.
+        config_dir: Optional primary config directory. Relative paths are resolved from
+            the current working directory. Bundled presets are available through
+            ``hydra.searchpath``; an explicit search-path override replaces this fallback.
         extra_overrides: Raw Hydra override strings applied after ``overrides``, so they
             always take precedence over the translated keyword overrides -- advanced,
             explicit overrides win.
 
     Returns:
-        The resolved ``DictConfig``, composed identically to what ``@hydra.main`` would
-        produce for the same config name and overrides, without requiring a running Hydra
-        app or ``HydraConfig`` initialization.
+        A lazily resolved ``DictConfig`` including Hydra metadata so ``hydra.run.dir``
+        remains available outside a runtime. Runtime-only metadata is not resolved,
+        and ``HydraConfig`` is not initialized.
     """
     override_strings = _override_strings(overrides or {})
     override_strings.extend(extra_overrides)
-    with initialize_config_dir(version_base=None, config_dir=str(CONFIG_DIR)):
-        return compose(config_name=config_name, overrides=override_strings)
+    config_resource = files("regrex").joinpath("conf")
+    if not config_resource.is_dir():
+        config_resource = Path(__file__).resolve().parents[2] / "conf"
+    with as_file(config_resource) as bundled_dir:
+        primary_dir = Path(config_dir).expanduser().resolve() if config_dir is not None else bundled_dir
+        if config_dir is not None:
+            parsed_overrides = OverridesParser.create().parse_overrides(override_strings)
+            if not any(override.get_key_element() == "hydra.searchpath" for override in parsed_overrides):
+                config_file = primary_dir / (config_name if config_name.endswith(".yaml") else f"{config_name}.yaml")
+                primary_config = OmegaConf.load(config_file) if config_file.is_file() else OmegaConf.create({})
+                searchpath = list(OmegaConf.select(primary_config, "hydra.searchpath", default=[]) or [])
+                searchpath.append(f"file://{bundled_dir}")
+                override_strings.append(f"hydra.searchpath={_format_override_value(searchpath)}")
+        with initialize_config_dir(version_base=None, config_dir=str(primary_dir)):
+            return compose(config_name=config_name, overrides=override_strings, return_hydra_config=True)

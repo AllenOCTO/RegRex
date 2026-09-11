@@ -1,5 +1,8 @@
 """Tests for deterministic scientific experiment identity."""
 
+from hydra.core.hydra_config import HydraConfig
+
+from regrex.experiments.compose import compose_experiment_config
 from regrex.experiments.identity import (
     compute_experiment_id,
     resolve_config_for_identity,
@@ -8,6 +11,20 @@ from regrex.experiments.identity import (
 
 
 class TestComputeExperimentId:
+    def test_composed_training_identity_ignores_output_destinations(self, monkeypatch):
+        monkeypatch.setattr(HydraConfig.instance(), "cfg", None)
+        config = compose_experiment_config("config_train", {"name": "example"})
+        original_id = compute_experiment_id(config)
+
+        config.hydra.run.dir = "/tmp/another-run"
+        config.trainer.default_root_dir = "/tmp/another-root"
+        config.callbacks.model_checkpoint.dirpath = "/tmp/another-checkpoint"
+
+        assert compute_experiment_id(config) == original_id
+        config.learning_rate *= 2
+        assert compute_experiment_id(config) != original_id
+        assert not HydraConfig.initialized()
+
     def test_stable_across_key_ordering(self):
         a = {"model": {"name": "dilated_cnn", "depth": 4}, "seed": 1}
         b = {"seed": 1, "model": {"depth": 4, "name": "dilated_cnn"}}

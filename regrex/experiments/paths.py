@@ -2,9 +2,9 @@
 
 CLIs launched via ``@hydra.main`` get their output directory from ``HydraConfig``, which
 Hydra only initializes for its own runtime. The Compose API path (tests, notebooks, the
-``Experiment`` facade) never initializes ``HydraConfig``, so this module resolves the same
-``${name}/${date}/${time}`` layout directly from the resolved config when ``HydraConfig``
-is unavailable, keeping both entry points writing into the same directory layout.
+``Experiment`` facade) retains ``hydra.run.dir`` without initializing ``HydraConfig``.
+Composed runs use that template; plain mappings without it fall back to the runtime
+directory or the legacy ``${name}/${date}/${time}`` layout.
 """
 
 from __future__ import annotations
@@ -14,6 +14,9 @@ import re
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
+from typing import cast
+
+from omegaconf import DictConfig, OmegaConf
 
 _DEFAULT_RUN_ROOT = "hydraruns"
 _HYDRA_OUTPUT_DIR_ENV = "HYDRA_OUTPUT_DIR"
@@ -31,14 +34,15 @@ def _hydra_runtime_output_dir() -> Path | None:
 def resolve_output_dir(config: Mapping[str, object], *, now: datetime | None = None) -> Path:
     """Resolve the run's output directory, with or without an active Hydra runtime.
 
-    Under an active ``@hydra.main`` runtime, this returns ``HydraConfig``'s authoritative
-    ``runtime.output_dir``. Otherwise it reconstructs the same
+    Composed configs use their own ``hydra.run.dir``, even if another run initialized
+    ``HydraConfig``. CLI configs (which Hydra strips of metadata) use the active runtime's
+    ``runtime.output_dir``. Without either, this reconstructs the
     ``${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${now:%Y-%m-%d}/${now:%H-%M-%S}``
     layout used by the repository's Hydra configs directly from ``config``.
 
     Args:
-        config: Resolved experiment config. Must expose a ``name`` key when no active
-            Hydra runtime is present.
+        config: Experiment config, optionally with unresolved Hydra metadata. Must expose
+            ``name`` if neither a configured run directory nor a runtime is available.
         now: Timestamp used to fill ``${date}/${time}`` outside a Hydra runtime. Defaults
             to the current time; pass an explicit value for deterministic tests.
 
@@ -48,14 +52,14 @@ def resolve_output_dir(config: Mapping[str, object], *, now: datetime | None = N
     Raises:
         KeyError: If no Hydra runtime is active and ``config`` has no ``name`` key.
     """
-    hydra_output_dir = _hydra_runtime_output_dir()
-    if hydra_output_dir is not None:
-        return hydra_output_dir
-
     timestamp = now or datetime.now()
     configured_run_dir = _configured_run_dir(config, timestamp)
     if configured_run_dir is not None:
         return configured_run_dir
+
+    hydra_output_dir = _hydra_runtime_output_dir()
+    if hydra_output_dir is not None:
+        return hydra_output_dir
 
     if "name" not in config:
         raise KeyError("config must define 'name' to resolve an output directory outside a Hydra runtime")
@@ -65,6 +69,11 @@ def resolve_output_dir(config: Mapping[str, object], *, now: datetime | None = N
 
 def _configured_run_dir(config: Mapping[str, object], timestamp: datetime) -> Path | None:
     """Resolve the interpolation forms used by repository ``hydra.run.dir`` values."""
+    if isinstance(config, DictConfig):
+        unresolved = OmegaConf.to_container(config, resolve=False)
+        if not isinstance(unresolved, Mapping):
+            return None
+        config = cast(Mapping[str, object], unresolved)
     hydra = config.get("hydra")
     if not isinstance(hydra, Mapping):
         return None

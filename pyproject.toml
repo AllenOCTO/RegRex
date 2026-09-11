@@ -55,7 +55,10 @@ default-groups = []
 no-build-isolation-package = ["flash-attn"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["regrex"]
+packages = ["regrex", "conf"]
+
+[tool.hatch.build.targets.wheel.sources]
+"conf" = "regrex/conf"
 
 [[tool.uv.index]]
 name = "pytorch-cu128"
