@@ -6,6 +6,7 @@ serialization reporting, and :class:`TrainingResult`.
 from __future__ import annotations
 
 import lightning as L
+import pytest
 import torch
 import torch.nn.functional as F
 from torch import nn
@@ -153,6 +154,29 @@ class TestOverridePrecedence:
     def test_head_kwarg_is_an_alias_for_adapter(self) -> None:
         experiment = TrainingExperiment.finetune(preset="borzoi", head={"num_tracks": 9}, name="x")
         assert experiment.config.finetuning.adapter.num_tracks == 9
+
+    @pytest.mark.parametrize("keyword", ["head", "adapter"])
+    @pytest.mark.parametrize("prefix", ["", "++"])
+    @pytest.mark.parametrize("field,initial,override", [("num_tracks", 7, 11), ("model_type", "enformer", "borzoi")])
+    def test_overrides_win_over_adapter_keywords(self, keyword, prefix, field, initial, override) -> None:
+        experiment = TrainingExperiment.finetune(
+            preset="borzoi",
+            name="x",
+            **{keyword: {field: initial}},
+            overrides={f"{prefix}finetuning.adapter.{field}": override},
+        )
+        assert experiment.config.finetuning.adapter[field] == override
+
+    @pytest.mark.parametrize("keyword", ["head", "adapter"])
+    def test_extra_overrides_win_over_adapter_keywords_and_mapping(self, keyword) -> None:
+        experiment = TrainingExperiment.finetune(
+            preset="borzoi",
+            name="x",
+            **{keyword: {"num_tracks": 7}},
+            overrides={"++finetuning.adapter.num_tracks": 11},
+            extra_overrides=["++finetuning.adapter.num_tracks=13"],
+        )
+        assert experiment.config.finetuning.adapter.num_tracks == 13
 
     def test_overrides_win_over_keyword_arguments(self) -> None:
         experiment = TrainingExperiment.train(model="dilated_cnn", name="x", overrides={"model": "enformer"})

@@ -38,7 +38,6 @@ from pathlib import Path
 import lightning as L
 from omegaconf import DictConfig, OmegaConf
 
-from regrex.experiments.compose import _format_override_value as _format_adapter_value
 from regrex.experiments.compose import compose_experiment_config
 from regrex.experiments.identity import compute_experiment_id, resolve_config_for_identity
 from regrex.experiments.paths import resolve_output_dir
@@ -279,17 +278,15 @@ class TrainingExperiment:
         # defines the key (e.g. ``model_type``) or not (e.g. ``num_tracks``, usually only
         # a comment in the preset's YAML).
         adapter_overrides = head if head is not None else adapter
-        adapter_override_strings = [
-            f"++finetuning.adapter.{key}={_format_adapter_value(value)}"
-            for key, value in (adapter_overrides or {}).items()
-            if value is not None
-        ]
+        group_overrides.update(
+            {f"++finetuning.adapter.{key}": value for key, value in (adapter_overrides or {}).items()}
+        )
 
         merged = {**group_overrides, **dict(overrides or {})}
         return cls.from_config(
             config_name,
             merged,
-            extra_overrides=[*adapter_override_strings, *extra_overrides],
+            extra_overrides=extra_overrides,
             model=model_object,
             datamodule=datamodule_object,
         )

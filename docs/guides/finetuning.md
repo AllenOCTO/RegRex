@@ -87,7 +87,10 @@ print(preview.experiment_id, preview.resolved_choices, preview.estimated_work)
 `preset` selects the base `conf/config_finetune_borzoi.yaml`; `data`/`policy`/`loss`/
 `optimizer` select the corresponding config group; `head`/`adapter` (mutually exclusive)
 merge overrides onto `finetuning.adapter`. Any argument left as `None` keeps that config's
-composed default, and `overrides`/`extra_overrides` always win over the keyword arguments.
+composed default. Precedence, from lowest to highest, is facade keyword arguments
+(including `head`/`adapter`) → `overrides` → `extra_overrides`. For example,
+`adapter={"num_tracks": 7}` with `overrides={"finetuning.adapter.num_tracks": 11}` uses
+11 tracks; adding `extra_overrides=["++finetuning.adapter.num_tracks=13"]` uses 13 instead.
 
 ## AlphaGenome finetuning
 
