@@ -26,28 +26,23 @@ Do not launch specialist agents or perform repository-wide exploration in focuse
 
 ## Establish scope
 
-1. Read applicable repository guidance, including `AGENTS.md` and instructions nearer the changed files.
-2. Establish the real base, head, complete diff, and relevant history with `git`, typically using `git status`,
-   `git merge-base`, `git diff`, and `git log`. Use the merge base so unrelated branch changes do not distort the diff.
-3. For a GitHub PR, inspect its purpose, checks, prior reviews, and inline threads with `gh`, typically using
-   `gh pr view`, `gh pr checks`, and `gh api`.
+1. Apply repository guidance already supplied in the session. Load a nearer instruction file only when it applies and has not already been supplied.
+2. Establish the base, head, ancestry, changed paths, and diff size. Start with `git status`, `git diff --stat` or `--name-only`, and relevant history; then cover the complete diff in bounded, targeted hunks.
+3. For a GitHub PR, inspect its purpose, checks, prior reviews, and inline threads with `gh` when available.
 4. During a re-review, verify previous findings against the current head. Do not repeat resolved or outdated findings.
 
 ## Build repository evidence
 
-Before making design or duplication claims:
+Before making a design, consistency, or duplication claim:
 
-- Search existing implementations, configuration, and tests with `rg` or `git grep`. Consult `git log -p`, `git blame`,
-  or `gh search code` only when they add evidence.
-- Inspect comparable modules to learn conventions for naming, construction, inheritance, configuration, registration,
-  error handling, and testing.
-- Use history when the intent or compatibility of a change is suspicious and cannot be established from current code.
+- Search existing implementations, configuration, and tests only as needed to test the concrete concern.
+- Inspect comparable modules when their construction, inheritance, configuration, registration, error handling, or testing conventions are material to the concern.
+- Use history only when current code cannot establish intent or compatibility.
 
 Cite the exact existing file and symbol for a duplication claim. Briefly state search coverage in the summary when no
 overlap was found rather than producing repetitive "nothing found" comments.
 
-Run focused, read-only validation when it can confirm or reject a suspected issue. Do not turn review into
-implementation work.
+Run focused, read-only validation when it can confirm or reject a suspected issue. Do not turn review into implementation work.
 
 ## Review by risk
 
@@ -68,17 +63,13 @@ linter-detectable style trivia unless it exposes a real maintainability problem 
 
 ## Evaluate design proportionally
 
-- **Reuse:** Verify duplication against an exact existing symbol. Apply DRY to duplicated knowledge, not merely similar
-  syntax.
-- **Fit and extensibility:** Judge repository consistency and the ability to accommodate evidenced, foreseeable variants
-  separately.
+- **Reuse:** Verify duplication against an exact existing symbol. Apply DRY to duplicated knowledge, not merely similar syntax.
+- **Fit and extensibility:** Judge repository consistency and the ability to accommodate evidenced, foreseeable variants separately.
 - **Readability and changeability:** Ask whether the behavior is understandable now and safely modifiable later.
-- **Proportionality:** Flag hardcoding, verbosity, or abstraction only when it creates a concrete maintenance cost.
-  Accept reasonable YAGNI choices.
+- **Proportionality:** Flag hardcoding, verbosity, or abstraction only when it creates a concrete maintenance cost. Accept reasonable YAGNI choices.
 - **Tests:** Check that changed behavior and bug regressions are covered without testing implementation details.
 
-Treat design concerns as non-blocking unless they expose an actual correctness problem. Apply repository requirements
-when judging test coverage.
+Treat design concerns as non-blocking unless they expose an actual correctness problem. Apply repository requirements when judging test coverage.
 
 ## Apply a strict finding threshold
 
@@ -92,8 +83,7 @@ Report a finding only when all of these are present:
 Give a practical correction when it is not obvious.
 
 Do not report untouched pre-existing problems, vague suspicions, personal preferences, resolved review comments, or
-speculative future needs. If an uncertainty is material but unconfirmed, label it as a residual risk or question, not a
-finding.
+speculative future needs. If an uncertainty is material but unconfirmed, label it as a residual risk or question, not a finding.
 
 ## Deliver the review
 
@@ -103,17 +93,16 @@ Lead with findings, ordered by severity:
   reproducibility, or another concrete failure.
 - **Worth noting:** Actionable but non-blocking design, readability, duplication, or test concern.
 
-For each finding, give the location, problem, consequence, and evidence. Attach comments to the narrowest useful lines
-when the review surface supports inline comments.
+For each finding, give the location, problem, consequence, and evidence. Attach comments to the narrowest useful lines when the review surface supports inline comments.
 
 If no actionable issues remain, say so plainly and state that the change is ready from the review perspective. Do not
 invent a finding to justify the review. List material residual risks or validation gaps separately from confirmed issues.
 
 ## Context efficiency
 
-- Never print an entire large source file when targeted symbols or excerpts suffice.
-- Download external files to `/tmp`, then inspect with `rg -n -C` or narrow `sed` ranges.
-- Default to at most 200 lines from a file per tool call.
-- Redirect verbose command output to a file and inspect only failures, matches, and final summaries.
-- Do not reread unchanged source. Maintain a compact evidence table.
-- Do not infer current-session actions from pre-existing repository or `/tmp` artifacts.
+- Keep a compact evidence table of paths, symbols, revisions, checks, and unresolved questions.
+- Do not reread unchanged instructions or source already represented in that table.
+- Keep ordinary excerpts and command results near 200 lines or 4,000 tokens; split complete-diff coverage into bounded hunks.
+- Return one substantial excerpt, diff, log, or test result at a time; never combine an instruction read with one.
+- Redirect verbose output to a temporary file, then inspect only relevant matches, failures, or summaries.
+- Every additional search, read, history query, or test must resolve a specific review question.
