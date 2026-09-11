@@ -27,9 +27,8 @@ _PATH_KEY_SUFFIXES = ("_path", "_root", "_dir")
 _ZARR_METADATA_NAMES = {".zarray", ".zattrs", ".zgroup", ".zmetadata", "zarr.json"}
 _UNSUPPORTED_CONFIG_VALUE = object()
 
-# `_canonical_value`/`_canonical_json` are the single canonicalizer in
-# `regrex.experiments.identity`, reused here (not reimplemented) so prediction-cache
-# identity and experiment identity always canonicalize configuration the same way.
+# Share deterministic serialization with experiment identities; prediction caches
+# define their own identity payload and invalidation rules.
 
 
 def _sha256_file(path: Path) -> str:

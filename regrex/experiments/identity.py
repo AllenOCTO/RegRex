@@ -16,9 +16,9 @@ from typing import cast
 
 from omegaconf import DictConfig, OmegaConf
 
-#: Bumping this changes every experiment id. Bump only when the identity payload shape
-#: (not the scientific config itself) changes in a way that should invalidate old ids.
-EXPERIMENT_ID_SCHEMA_VERSION = 1
+#: Version of the identity payload and default filtering policy. Version 2 retains
+#: training device/node counts; ids recorded under version 1 must be recomputed.
+EXPERIMENT_ID_SCHEMA_VERSION = 2
 
 #: Length, in hex characters, of the truncated identity digest returned by
 #: :func:`compute_experiment_id`.
@@ -26,13 +26,12 @@ EXPERIMENT_ID_LENGTH = 16
 
 #: Dotted config paths excluded from the scientific experiment identity, matched as an
 #: exact path or as a subtree (``"hydra.job.chdir"`` is excluded by the ``"hydra"`` entry).
-#: These control Hydra's own bookkeeping or hardware/parallelism, not what science is run.
+#: These control bookkeeping and output destinations. Training device/node counts remain
+#: in the identity because distributed topology can change effective batch size.
 DEFAULT_EXCLUDED_PATHS: frozenset[str] = frozenset(
     {
         "hydra",
         "logger",
-        "trainer.devices",
-        "trainer.num_nodes",
         "trainer.default_root_dir",
         "callbacks.model_checkpoint.dirpath",
     }
@@ -185,21 +184,23 @@ def compute_experiment_id(
     schema_version: int = EXPERIMENT_ID_SCHEMA_VERSION,
     length: int = EXPERIMENT_ID_LENGTH,
 ) -> str:
-    """Compute a deterministic id for the scientific content of ``config``.
+    """Compute a deterministic fingerprint of the selected experiment configuration.
 
     The id is stable across key ordering and across plain-``dict``/``DictConfig`` inputs
     because both are canonicalized identically by :func:`canonical_value`. It changes
     whenever a scientific config value changes, and is unaffected by changes to keys
     excluded by ``excluded_paths``/``excluded_key_names`` (operational concerns such as
-    ``hydra.*``, ``trainer.devices``, ``num_workers``, output directories, and
-    ``plot.dpi``).
+    ``hydra.*``, ``num_workers``, output directories, and ``plot.dpi``). Training
+    device/node counts are retained. Equal ids do not establish equal input file
+    contents or numerical results; this is not a unique execution id.
 
     Args:
         config: Fully resolved experiment configuration (``dict`` or ``DictConfig``).
         excluded_paths: Dotted paths (and their subtrees) to drop before hashing.
         excluded_key_names: Bare key names to drop at any depth before hashing.
-        schema_version: Version tag mixed into the hash payload; bump to invalidate all
-            previously computed ids after an identity-payload-shape change.
+        schema_version: Version tag mixed into the hash payload; bump when the payload
+            shape or default filtering policy changes. This tag does not select a
+            historical filtering policy.
         length: Number of hex characters of the SHA-256 digest to return.
 
     Returns:

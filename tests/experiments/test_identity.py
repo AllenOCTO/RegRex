@@ -6,6 +6,7 @@ from omegaconf import OmegaConf
 
 from regrex.experiments.compose import compose_experiment_config
 from regrex.experiments.identity import (
+    EXPERIMENT_ID_SCHEMA_VERSION,
     compute_experiment_id,
     resolve_config_for_identity,
     scientific_config_view,
@@ -16,7 +17,10 @@ class TestComputeExperimentId:
     @pytest.mark.parametrize("as_omegaconf", [False, True])
     @pytest.mark.parametrize(
         "operational",
-        [{"trainer": {"devices": 1}}, {"callbacks": {"model_checkpoint": {"dirpath": "${hydra:run.dir}"}}}],
+        [
+            {"trainer": {"default_root_dir": "/tmp/run"}},
+            {"callbacks": {"model_checkpoint": {"dirpath": "${hydra:run.dir}"}}},
+        ],
     )
     def test_adding_operational_only_branch_preserves_identity(self, operational, as_omegaconf):
         config = {"seed": 7, **operational}
@@ -55,6 +59,18 @@ class TestComputeExperimentId:
         changed = {"model": {"name": "enformer"}, "seed": 1}
         assert compute_experiment_id(base) != compute_experiment_id(changed)
 
+    @pytest.mark.parametrize("as_omegaconf", [False, True])
+    @pytest.mark.parametrize("key", ["devices", "num_nodes"])
+    def test_training_topology_changes_identity(self, key, as_omegaconf):
+        base = {"trainer": {key: 1}, "seed": 7}
+        changed = {"trainer": {key: 4}, "seed": 7}
+        if as_omegaconf:
+            base = OmegaConf.create(base)
+            changed = OmegaConf.create(changed)
+
+        assert compute_experiment_id(base) != compute_experiment_id(changed)
+        assert compute_experiment_id(base) != compute_experiment_id({"seed": 7})
+
     def test_unchanged_by_default_excluded_keys(self):
         base = {
             "model": {"name": "dilated_cnn"},
@@ -67,7 +83,7 @@ class TestComputeExperimentId:
         changed = {
             "model": {"name": "dilated_cnn"},
             "hydra": {"run": {"dir": "b"}},
-            "trainer": {"devices": 8, "num_workers": 16},
+            "trainer": {"devices": 1, "num_workers": 16},
             "output_dir": "/tmp/b",
             "logger": {"project": "y"},
             "plot": {"dpi": 72},
@@ -93,6 +109,10 @@ class TestComputeExperimentId:
         config = {"a": 1}
         assert compute_experiment_id(config, schema_version=1) != compute_experiment_id(config, schema_version=2)
 
+    def test_default_schema_versions_topology_policy(self):
+        assert EXPERIMENT_ID_SCHEMA_VERSION == 2
+        assert compute_experiment_id({"seed": 7}) == compute_experiment_id({"seed": 7}, schema_version=2)
+
 
 class TestScientificConfigView:
     def test_drops_excluded_subtree_and_key_names(self):
@@ -111,9 +131,9 @@ class TestScientificConfigView:
         assert scientific_config_view(config) == {"empty": {}, "steps": [{}, {"depth": 2}], "empty_list": []}
 
     def test_preserves_scientific_siblings(self):
-        config = {"trainer": {"devices": 1, "max_epochs": 5}}
+        config = {"trainer": {"devices": 1, "num_nodes": 2, "max_epochs": 5, "num_workers": 4}}
 
-        assert scientific_config_view(config) == {"trainer": {"max_epochs": 5}}
+        assert scientific_config_view(config) == {"trainer": {"devices": 1, "num_nodes": 2, "max_epochs": 5}}
 
     def test_keeps_scientific_keys_untouched(self):
         view = scientific_config_view({"loss": {"name": "poisson"}, "seed": 7})
