@@ -33,6 +33,8 @@ DEFAULT_EXCLUDED_PATHS: frozenset[str] = frozenset(
         "logger",
         "trainer.devices",
         "trainer.num_nodes",
+        "trainer.default_root_dir",
+        "callbacks.model_checkpoint.dirpath",
     }
 )
 
