@@ -268,20 +268,6 @@ class BaseLightningModule(L.LightningModule):
         resolved = getattr(self, "_finetune_policy", None)
         return resolved.policy if resolved is not None else None
 
-    def set_finetune_policy(self, policy: "FinetunePolicy") -> None:
-        """Replace the active fine-tuning policy and apply it immediately.
-
-        Used by two-stage fine-tuning, where Stage 2 unfreezes backbone groups. Without
-        this the Stage-1 policy would be re-asserted at the next epoch boundary.
-
-        Args:
-            policy: The new policy to resolve and apply.
-        """
-        resolved = policy.resolve(cast(nn.Module, self.model))
-        resolved.apply()
-        logger.info(resolved.describe())
-        self._finetune_policy = resolved
-
     def _reassert_finetune_modes(self) -> None:
         """Re-apply module train/eval modes after Lightning flips the whole module."""
         resolved = getattr(self, "_finetune_policy", None)

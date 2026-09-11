@@ -78,7 +78,8 @@ class _PolicyLit(BaseLightningModule):
         self.mode = "single-species"
         self.val_metrics = nn.ModuleList()
         self.mode_log: list[dict[str, bool]] = []
-        self.set_finetune_policy(policy)
+        self._finetune_policy = policy.resolve(self.model)
+        self._finetune_policy.apply()
 
     def training_step(self, batch: tuple[torch.Tensor, torch.Tensor], batch_idx: int) -> torch.Tensor:
         x, y = batch
@@ -98,6 +99,99 @@ class _PolicyLit(BaseLightningModule):
 
     def configure_optimizers(self) -> torch.optim.Optimizer:
         return torch.optim.Adam((p for p in self.parameters() if p.requires_grad), lr=self.learning_rate)
+
+
+class _CheckpointPolicyLit(BaseLightningModule):
+    def training_step(self, batch, batch_idx):
+        inputs, targets = batch
+        return F.mse_loss(self.model(inputs), targets)
+
+
+class TestPolicyCheckpoint:
+    @pytest.mark.parametrize(
+        "policy,norm_training,dropout_training,norm_trainable",
+        [
+            (FinetunePolicy(mode="head_only"), False, False, False),
+            (FinetunePolicy(mode="full"), True, True, True),
+            (
+                FinetunePolicy(mode="custom", frozen_groups=("backbone",), trainable_groups=("backbone_norm",)),
+                True,
+                False,
+                True,
+            ),
+            (
+                FinetunePolicy(
+                    mode="custom",
+                    trainable_groups=("readout",),
+                    freezing_structure={"readout": ["head"]},
+                ),
+                False,
+                False,
+                False,
+            ),
+            (FinetunePolicy(mode="head_only", adapt_batchnorm=True), True, False, False),
+        ],
+    )
+    def test_single_stage_checkpoint_restores_policy(
+        self, tmp_path, policy, norm_training, dropout_training, norm_trainable
+    ):
+        from omegaconf import OmegaConf
+
+        finetuning_config = {
+            "pretrained_model": {"_target_": f"{__name__}._TinyFinetuneModel"},
+            "policy": policy.to_dict(),
+        }
+        module = _CheckpointPolicyLit(
+            mode="single-species",
+            species="human",
+            target_names=["track_0"],
+            model_config={},
+            optimizer_config={"_target_": "torch.optim.Adam"},
+            scheduler_config={"_target_": "torch.optim.lr_scheduler.StepLR", "step_size": 10},
+            loss_fn_config={"_target_": "torch.nn.MSELoss"},
+            learning_rate=1e-2,
+            train_metrics_config=[],
+            val_metrics_config=[],
+            finetuning_config=OmegaConf.create(finetuning_config),
+        )
+        trainer = _trainer(1)
+        trainer.fit(module, _loader())
+        checkpoint = tmp_path / "policy.ckpt"
+        trainer.save_checkpoint(checkpoint)
+
+        saved = torch.load(checkpoint, weights_only=True)
+        assert saved["hyper_parameters"]["finetuning_config"] == finetuning_config
+        assert type(saved["hyper_parameters"]["finetuning_config"]["policy"]) is dict
+        restored = _CheckpointPolicyLit.load_from_checkpoint(checkpoint, weights_only=True)
+        assert restored.finetune_policy.to_dict() == policy.to_dict()
+        assert [parameter.requires_grad for parameter in restored.parameters()] == [
+            parameter.requires_grad for parameter in module.parameters()
+        ]
+
+        restored.train()
+        restored.on_train_start()
+        restored.on_train_epoch_start()
+        model = restored.model
+        assert model.backbone_norm.training is norm_training
+        assert model.backbone_dropout.training is dropout_training
+        assert model.head_dropout.training
+        assert all(parameter.requires_grad is norm_trainable for parameter in model.backbone_norm.parameters())
+        assert all(parameter.requires_grad for parameter in model.head.parameters())
+        tracked = model.backbone_norm.num_batches_tracked.item()
+        before = model.backbone_norm.running_mean.clone()
+        model(torch.randn(16, INPUT_DIM) + 5)
+        assert model.backbone_norm.num_batches_tracked.item() == tracked + int(norm_training)
+        if norm_training:
+            assert not torch.equal(model.backbone_norm.running_mean, before)
+        else:
+            torch.testing.assert_close(model.backbone_norm.running_mean, before)
+        probe = torch.ones(64, INPUT_DIM)
+        dropped = model.backbone_dropout(probe)
+        if dropout_training:
+            assert not torch.equal(dropped, probe)
+        else:
+            torch.testing.assert_close(dropped, probe)
+        assert not torch.equal(model.head_dropout(probe), probe)
 
 
 def _loader() -> DataLoader:
@@ -214,23 +308,32 @@ class TestPolicyResolution:
         assert "eval()" in description
         assert "BatchNorm adaptation disabled" in description
 
-    def test_additional_trainable_groups_widen_policy(self) -> None:
-        widened = FinetunePolicy(mode="head_only").with_additional_trainable_groups(["backbone"])
-        assert widened.mode == "custom"
-        assert set(widened.trainable_groups) == {"head", "backbone"}
+    def test_nested_trainable_group_overrides_a_broader_frozen_group(self) -> None:
         model = _TinyFinetuneModel()
-        widened.resolve(model).apply()
-        assert all(p.requires_grad for p in model.parameters())
+        policy = FinetunePolicy(mode="custom", frozen_groups=("backbone",), trainable_groups=("backbone_norm",))
 
-    def test_additional_group_overrides_a_broader_frozen_group(self) -> None:
-        model = _TinyFinetuneModel()
-        policy = FinetunePolicy(mode="custom", frozen_groups=("backbone",))
-
-        widened = policy.with_additional_trainable_groups(["backbone_norm"])
-        widened.resolve(model).apply()
+        policy.resolve(model).apply()
 
         assert all(p.requires_grad for p in model.backbone_norm.parameters())
         assert not any(p.requires_grad for p in model.backbone[0].parameters())
+        assert model.backbone_norm.training
+        assert not model.backbone_dropout.training
+
+    def test_custom_structure_serializes_as_plain_data(self) -> None:
+        from omegaconf import OmegaConf
+
+        structure = {"norm": ["backbone.1"], "head": ["head"]}
+        policy = FinetunePolicy.from_config(
+            OmegaConf.create({"mode": "custom", "trainable_groups": ["norm"], "freezing_structure": structure})
+        )
+
+        serialized = policy.to_dict()
+
+        assert type(serialized["freezing_structure"]) is dict
+        assert type(serialized["freezing_structure"]["norm"]) is list
+        assert serialized["freezing_structure"] == structure
+        restored = FinetunePolicy.from_config(serialized)
+        assert restored.freezing_structure == structure
 
 
 class TestLightningLifecycle:

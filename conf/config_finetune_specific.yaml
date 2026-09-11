@@ -1,5 +1,5 @@
-# Two-stage DilatedCNN fine-tuning (DeepBICCN2-style): pretrain on all peaks,
-# then fine-tune on the subset of cell-type-specific peaks (specificity filter).
+# DilatedCNN fine-tuning (DeepBICCN2-style) on cell-type-specific peaks.
+# Load a checkpoint from a separate pretraining run on all peaks.
 #
 # Modeled on DeepBICCN2: mouse (mm10) cortex, dilated_cnn architecture, scalar
 # peak regression over 19 cell types, CosineMSELogLoss. Mirrors

@@ -4,8 +4,8 @@ Per-region specificity scoring for peak-regression fine-tuning.
 Produces a per-region scalar (Gini or proportion) across cell types and a
 boolean ``is_specific`` flag, stored as a sidecar parquet next to
 ``<species>_coords.parquet``. Downstream, :class:`~regrex.data.zarr_dataset.SingleSpecieDataset`
-can filter its split indices to keep only rows flagged specific, enabling
-two-stage training (pretrain on all peaks, then fine-tune on specific peaks).
+can filter its split indices to keep only rows flagged specific for a fine-tuning run
+using a checkpoint from separate pretraining on all peaks.
 
 Sidecar schema
 --------------

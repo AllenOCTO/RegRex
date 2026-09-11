@@ -124,6 +124,20 @@ uv run jupytext --to notebook tutorials/dilated_cnn_finetuning.py
 
 ## Fine-tuning policy
 
+Choose one policy per run: `head_only`, `full`, or `custom`. Configure the run's
+`learning_rate` and `trainer.max_epochs` explicitly when changing the training recipe.
+
+Two-stage fine-tuning has been removed. Delete legacy `two_stage` blocks; an enabled
+block now raises a migration error before data or model initialization. Training no longer
+reloads a best checkpoint to switch policies or creates stage-specific checkpoint directories.
+The AlphaGenome MPRA preset retains its initial `head_only` policy, learning rate, and
+100-epoch limit as an ordinary single-stage run. It no longer implements the former
+probe-then-unfreeze recipe.
+
+Policies are configured at model construction and restored from checkpoint configuration.
+The former `set_finetune_policy()` and `with_additional_trainable_groups()` methods have
+been removed; select the desired policy in the configuration before starting a run.
+
 A fine-tuning policy controls **both** which parameters receive gradients and which
 modules run in `train()` vs `eval()`. Freezing `requires_grad` alone is not enough:
 Lightning puts the whole model in `train()` at every epoch, so a "frozen" backbone would

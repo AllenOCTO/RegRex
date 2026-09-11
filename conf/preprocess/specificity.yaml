@@ -1,4 +1,4 @@
-# Specificity sidecar for two-stage peak-regression fine-tuning.
+# Specificity sidecar for peak-regression fine-tuning on cell-type-specific peaks.
 #
 # Computes a per-region scalar (Gini or proportion) across cell types and a
 # boolean `is_specific` flag, written to

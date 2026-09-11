@@ -50,7 +50,9 @@ finetuning:
 
   # 3. Fine-tuning policy comes from the finetune_policy config group (head_only by default).
   # Override groups from the CLI, e.g.:
-  #   finetune_policy@finetuning.policy=custom 'finetuning.policy.frozen_groups=[conv_tower,transformer]'
+  #   finetune_policy@finetuning.policy=custom \
+  #     '~finetuning.policy.trainable_groups' \
+  #     '+finetuning.policy.frozen_groups=[conv_tower,transformer]'
 
 # Model config (unused in finetuning, kept for compatibility)
 model_config: {}

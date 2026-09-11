@@ -188,43 +188,17 @@ class FinetunePolicy:
             return cls(mode="custom", frozen_groups=freeze_groups, freezing_structure=structure)
         return cls(mode="full", freezing_structure=structure)
 
-    def with_additional_trainable_groups(self, groups: Sequence[str]) -> "FinetunePolicy":
-        """Return a policy that additionally trains ``groups`` (used by two-stage fine-tuning).
-
-        Args:
-            groups: ``freezing_structure`` group names to make trainable.
-
-        Returns:
-            A new policy; ``full`` is returned unchanged.
-        """
-        extra = _as_group_tuple(groups)
-        if self.mode == "full" or not extra:
-            return self
-        if self.frozen_groups:
-            merged = tuple(dict.fromkeys(self.trainable_groups + extra))
-            return FinetunePolicy(
-                mode="custom",
-                trainable_groups=merged,
-                frozen_groups=self.frozen_groups,
-                adapt_batchnorm=self.adapt_batchnorm,
-                freezing_structure=self.freezing_structure,
-            )
-        merged = tuple(dict.fromkeys(self.effective_trainable_groups + extra))
-        return FinetunePolicy(
-            mode="custom",
-            trainable_groups=merged,
-            adapt_batchnorm=self.adapt_batchnorm,
-            freezing_structure=self.freezing_structure,
-        )
-
     def to_dict(self) -> dict[str, Any]:
         """Return a plain, checkpoint-serializable representation."""
-        return {
+        config: dict[str, Any] = {
             "mode": self.mode,
             "trainable_groups": list(self.trainable_groups),
             "frozen_groups": list(self.frozen_groups),
             "adapt_batchnorm": self.adapt_batchnorm,
         }
+        if self.freezing_structure is not None:
+            config["freezing_structure"] = {str(group): list(paths) for group, paths in self.freezing_structure.items()}
+        return config
 
     def resolve(self, model: nn.Module) -> "ResolvedFinetunePolicy":
         """Resolve group names against a model into an ordered apply plan.

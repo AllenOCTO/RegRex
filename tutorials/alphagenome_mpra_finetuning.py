@@ -12,13 +12,12 @@
 # ---
 
 # %% [markdown]
-# # Fine-tuning AlphaGenome on lentiMPRA activity (two-stage)
+# # Fine-tuning AlphaGenome on lentiMPRA activity
 #
 # We fine-tune the pretrained **AlphaGenome** encoder into a **sequence-to-value** predictor
-# of lentiMPRA reporter activity for a single cell type (**HepG2** here), reproducing the
-# [autosome-ru/human_legnet](https://github.com/autosome-ru/human_legnet) + `alphagenome_FT_MPRA`
-# recipe. The held-out fold reaches a pooled Pearson of **~0.86** (linear probe) and **~0.89**
-# (full fine-tune). Background and results writeup:
+# of lentiMPRA reporter activity for a single cell type (**HepG2** here), using data from
+# [autosome-ru/human_legnet](https://github.com/autosome-ru/human_legnet).
+# This tutorial trains the readout with the encoder frozen. Background on the dataset:
 # [genomicsxai.github.io/blogs/2026-002](https://genomicsxai.github.io/blogs/2026-002/).
 #
 # *By Alan Murphy, Alejandra Durán, and Peter K. Koo.*
@@ -30,14 +29,13 @@
 # * head — the `alphagenome_mpra` adapter (`AlphaGenomeAdapter` scalar readout: encoder →
 #   `ScalarReadoutHead` → one value per sequence)
 # * loss / metrics — `conf/loss/mse.yaml`, pooled Pearson from `conf/metrics/dilated_cnn.yaml`
-# * schedule — the two-stage trainer in `regrex/train.py` (probe the frozen encoder, reload
-#   the best probe, then unfreeze the encoder), all wired by
-#   `conf/config_finetune_alphagenome_mpra.yaml`
+# * policy — one `head_only` run in `regrex/train.py`, configured by
+#   `conf/config_finetune_alphagenome_mpra.yaml`; choose `full` or `custom` for other runs
 
 # %% [markdown]
 # ## The recommended way: `train.py`
 #
-# Fine-tuning is a normal training run. Prepare the data, then launch the two-stage config:
+# Fine-tuning is a normal training run. Prepare the data, then launch the config:
 #
 # ```bash
 # # download + build the 281 bp construct + fold split
@@ -47,8 +45,8 @@
 #   data.table_path=data/lentimpra/HepG2_train.csv
 # ```
 #
-# The rest of this tutorial runs those same steps so you can inspect the data, run the two
-# stages, and score the held-out fold.
+# The rest of this tutorial runs those same steps so you can inspect the data, train,
+# and score the held-out fold.
 
 # %% [markdown]
 # ## Setup
@@ -168,19 +166,19 @@ logger.info(
 )
 
 # %% [markdown]
-# ## Two-stage fine-tuning — run the canonical pipeline
+# ## Single-stage fine-tuning — run the canonical pipeline
 #
-# The two stages (probe the frozen encoder → reload the best probe → unfreeze the encoder)
-# are orchestrated by `regrex/train.py` from `config_finetune_alphagenome_mpra.yaml`, which
-# pins the reference hyperparameters: 281 bp input, `flatten` pooling over 3 encoder bins,
-# a `[1024]` hidden head with 0.1 dropout, a constant LR of 3e-4 in both stages, effective
+# `regrex/train.py` uses `config_finetune_alphagenome_mpra.yaml` to train the readout
+# with the encoder frozen: 281 bp input, `flatten` pooling over 3 encoder bins,
+# a `[1024]` hidden head with 0.1 dropout, a constant LR of 3e-4, effective
 # batch 1024, and best-by-val checkpoint selection. This cell invokes that real entrypoint
 # rather than duplicating its training logic.
 #
 # Published previews set `REGREX_TUTORIAL_MODE=preview`: one training and validation batch
-# per stage, batch size 1, and one epoch per stage. These smoke-test metrics do **not** claim
-# to reproduce the reference result. Set `REGREX_TUTORIAL_MODE=full` to use the configured
-# 100/50 epochs and evaluate the complete held-out fold.
+# for the run, batch size 1, and one epoch. These smoke-test metrics do **not** claim
+# to reproduce published results. Set `REGREX_TUTORIAL_MODE=full` to use the configured
+# 100 epochs and evaluate the complete held-out fold. This execution setting is separate
+# from the fine-tuning policy: the default remains `head_only` in both execution modes.
 # %%
 train_command = [
     sys.executable,
@@ -204,20 +202,19 @@ if PREVIEW:
             "+trainer.limit_val_batches=1",
             "+trainer.num_sanity_val_steps=0",
             "callbacks.early_stopping.patience=1",
-            "two_stage.second_stage_epochs=1",
         ]
     )
 subprocess.run(train_command, cwd=REPO, check=True)
 
 # %% [markdown]
-# The preview deliberately checks orchestration, checkpointing, reload/unfreeze, inference,
-# and plotting with minimal compute. Use full mode for scientifically comparable metrics.
+# The preview checks training, checkpoint reload, inference, and plotting with minimal
+# compute. Use full mode to evaluate the complete held-out fold.
 
 
 # %% [markdown]
 # ## Evaluate on the held-out test fold
 #
-# We load each stage's best-by-val checkpoint and score with
+# We load the run's best-by-val checkpoint and score with
 # `PearsonCorrAcrossBatchPerTarget`. Preview mode uses the first eight test sequences; full
 # mode uses the complete test split.
 # %%
@@ -241,7 +238,7 @@ def pooled_pearson(preds: torch.Tensor, targets: torch.Tensor) -> float:
 
 
 def latest_checkpoint(directory: Path) -> Path:
-    """Return the newest checkpoint in a training-stage directory."""
+    """Return the newest checkpoint in a run's checkpoint directory."""
     checkpoints = list(directory.glob("*.ckpt"))
     if not checkpoints:
         msg = f"No checkpoint found in {directory}"
@@ -250,27 +247,24 @@ def latest_checkpoint(directory: Path) -> Path:
     return max(checkpoints, key=lambda checkpoint: checkpoint.stat().st_mtime)
 
 
-stage1_ckpt = latest_checkpoint(RUN_DIR / "checkpoints")
-stage2_ckpt = latest_checkpoint(RUN_DIR / "checkpoints" / "stage2")
-p1, t1 = predict_test(stage1_ckpt)
-p2, t2 = predict_test(stage2_ckpt)
-r_probe, r_finetune = pooled_pearson(p1, t1), pooled_pearson(p2, t2)
-if not all(torch.isfinite(tensor).all() for tensor in (p1, t1, p2, t2)):
+checkpoint = latest_checkpoint(RUN_DIR / "checkpoints")
+predictions, targets = predict_test(checkpoint)
+correlation = pooled_pearson(predictions, targets)
+if not all(torch.isfinite(tensor).all() for tensor in (predictions, targets)):
     msg = "Evaluation produced non-finite predictions or targets"
     logger.error(msg)
     raise RuntimeError(msg)
-scope = f"first {len(t2)} test sequences (preview smoke test)" if PREVIEW else "complete held-out test fold"
-logger.info("%s Pearson — Stage 1: %.3f  Stage 2: %.3f", scope, r_probe, r_finetune)
-logger.info("Reference (alphagenome_FT_MPRA HepG2): 0.864 probe / 0.887 fine-tuned")
+scope = f"first {len(targets)} test sequences (preview smoke test)" if PREVIEW else "complete held-out test fold"
+logger.info("%s Pearson: %.3f", scope, correlation)
 pd.DataFrame(
-    {"stage": ["Stage 1 (probe)", "Stage 2 (fine-tuned)"], "Pearson r": [r_probe, r_finetune]},
+    {"policy": ["head_only"], "Pearson r": [correlation]},
 ).style.format({"Pearson r": "{:.3f}"}).set_caption(scope)
 
 # %% [markdown]
 # ## Predicted vs measured — fine-tuned model, test fold
 # %%
-pred = p2.flatten().numpy()
-meas = t2.flatten().numpy()
+pred = predictions.flatten().numpy()
+meas = targets.flatten().numpy()
 fig, ax = plt.subplots(figsize=(5, 5))
 ax.scatter(meas, pred, s=3, alpha=0.15)
 ax.axline((meas.mean(), meas.mean()), slope=1, color="k", ls="--", alpha=0.4, label="y = x")
@@ -278,7 +272,7 @@ plot_scope = "preview subset" if PREVIEW else "held-out test fold"
 ax.set(
     xlabel="measured activity",
     ylabel="predicted activity",
-    title=f"{CELL_TYPE} {plot_scope} — Pearson r = {r_finetune:.3f}",
+    title=f"{CELL_TYPE} {plot_scope} — Pearson r = {correlation:.3f}",
 )
 ax.legend(loc="upper left", fontsize=8)
 fig.tight_layout()
@@ -286,6 +280,5 @@ plt.show()
 
 # %% [markdown]
 # In preview mode, this scatter plot verifies the complete executable path and is not an
-# estimate of full-fold performance. In full mode, compare the two-stage Pearson values with
-# the published ~0.864 probe / ~0.887 fine-tuned reference; normal variation is expected from
-# hardware and dependency differences.
+# estimate of full-fold performance. Full mode measures the held-out performance of this
+# single head-only run; it does not reproduce a schedule that changes policies mid-run.

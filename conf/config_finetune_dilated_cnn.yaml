@@ -46,10 +46,11 @@ finetuning:
     model_type: dilated_cnn  # Use DilatedCNNAdapter (replaces output_linear)
     # num_tracks is inferred from data target_names
 
-  # 3. Freezing configuration
   # 3. Fine-tuning policy: see the finetune_policy config group (head_only by default).
-  # For partial backbone unfreezing:
-  #   finetune_policy@finetuning.policy=custom 'finetuning.policy.frozen_groups=[backbone]'
+  # To freeze the backbone while leaving all other groups trainable:
+  #   finetune_policy@finetuning.policy=custom \
+  #     '~finetuning.policy.trainable_groups' \
+  #     '+finetuning.policy.frozen_groups=[backbone]'
 
 # Model config (unused in finetuning, kept for compatibility)
 model_config: {}
