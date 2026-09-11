@@ -16,7 +16,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import cast
 
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import MISSING, DictConfig, OmegaConf
+
+from regrex.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 _DEFAULT_RUN_ROOT = "hydraruns"
 _HYDRA_OUTPUT_DIR_ENV = "HYDRA_OUTPUT_DIR"
@@ -50,7 +54,7 @@ def resolve_output_dir(config: Mapping[str, object], *, now: datetime | None = N
         Path to the run's output directory. The directory is not created.
 
     Raises:
-        KeyError: If no Hydra runtime is active and ``config`` has no ``name`` key.
+        KeyError: If the output directory requires a name that is absent or mandatory-missing.
     """
     timestamp = now or datetime.now()
     configured_run_dir = _configured_run_dir(config, timestamp)
@@ -87,8 +91,10 @@ def _configured_run_dir(config: Mapping[str, object], timestamp: datetime) -> Pa
         os.environ.get(_HYDRA_OUTPUT_DIR_ENV, _DEFAULT_RUN_ROOT),
     )
     if "${name}" in value:
-        if "name" not in config:
-            raise KeyError("config must define 'name' because hydra.run.dir references it")
+        if "name" not in config or config["name"] == MISSING:
+            message = "config must define 'name' because hydra.run.dir references it"
+            logger.error(message)
+            raise KeyError(message)
         value = value.replace("${name}", str(config["name"]))
     value = re.sub(r"\$\{now:([^}]+)\}", lambda match: timestamp.strftime(match.group(1)), value)
     return Path(value)

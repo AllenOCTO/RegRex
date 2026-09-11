@@ -11,6 +11,13 @@ from regrex.experiments.paths import resolve_output_dir
 
 
 class TestResolveOutputDir:
+    def test_composed_training_requires_name(self, monkeypatch):
+        monkeypatch.setattr(HydraConfig.instance(), "cfg", None)
+        config = compose_experiment_config("config_train")
+
+        with pytest.raises(KeyError, match="name"):
+            resolve_output_dir(config)
+
     @pytest.mark.parametrize(
         "config_name,overrides,directory",
         [("config_evaluate", {}, "eval"), ("config_train", {"name": "example"}, "example")],

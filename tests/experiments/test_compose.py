@@ -8,6 +8,12 @@ from regrex.experiments.compose import compose_experiment_config
 
 
 class TestComposeExperimentConfig:
+    @pytest.mark.parametrize("value", [None, [None, "None"], {"nested": None}])
+    def test_nested_none_is_hydra_null(self, value) -> None:
+        cfg = compose_experiment_config("config_evaluate", {"++custom": {"value": value}})
+
+        assert OmegaConf.to_container(cfg.custom) == {"value": value}
+
     @pytest.mark.parametrize("override_source", ["config", "mapping", "extra"])
     def test_custom_searchpath_is_preserved(self, tmp_path, override_source) -> None:
         additional = tmp_path / "additional"
