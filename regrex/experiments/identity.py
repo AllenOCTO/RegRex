@@ -91,6 +91,9 @@ def _is_excluded(path: tuple[str, ...], excluded_paths: frozenset[str], excluded
     return False
 
 
+_FILTERED_BRANCH = object()
+
+
 def _filtered_view(
     value: object,
     path: tuple[str, ...],
@@ -98,13 +101,18 @@ def _filtered_view(
     excluded_key_names: frozenset[str],
 ) -> object:
     if isinstance(value, Mapping):
-        return {
-            str(key): _filtered_view(item, (*path, str(key)), excluded_paths, excluded_key_names)
-            for key, item in value.items()
-            if not _is_excluded((*path, str(key)), excluded_paths, excluded_key_names)
-        }
+        filtered: dict[str, object] = {}
+        for key, item in value.items():
+            child_path = (*path, str(key))
+            if _is_excluded(child_path, excluded_paths, excluded_key_names):
+                continue
+            child = _filtered_view(item, child_path, excluded_paths, excluded_key_names)
+            if child is not _FILTERED_BRANCH:
+                filtered[str(key)] = child
+        return _FILTERED_BRANCH if value and not filtered else filtered
     if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
-        return [_filtered_view(item, path, excluded_paths, excluded_key_names) for item in value]
+        children = [_filtered_view(item, path, excluded_paths, excluded_key_names) for item in value]
+        return [{} if child is _FILTERED_BRANCH else child for child in children]
     return value
 
 
@@ -121,12 +129,11 @@ def scientific_config_view(
     matched at any depth, e.g. ``data.loader.num_workers`` and ``trainer.num_workers`` are
     both dropped by ``"num_workers"``). See ``DEFAULT_EXCLUDED_PATHS`` and
     ``DEFAULT_EXCLUDED_KEY_NAMES`` for the documented default policy and its rationale.
+    Mapping branches emptied by filtering are omitted; explicit empty containers and
+    sequence positions are preserved.
     """
-    return {
-        str(key): _filtered_view(item, (str(key),), excluded_paths, excluded_key_names)
-        for key, item in config.items()
-        if not _is_excluded((str(key),), excluded_paths, excluded_key_names)
-    }
+    filtered = _filtered_view(config, (), excluded_paths, excluded_key_names)
+    return {} if filtered is _FILTERED_BRANCH else cast(dict[str, object], filtered)
 
 
 def resolve_config_for_identity(

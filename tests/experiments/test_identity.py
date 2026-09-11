@@ -1,6 +1,8 @@
 """Tests for deterministic scientific experiment identity."""
 
+import pytest
 from hydra.core.hydra_config import HydraConfig
+from omegaconf import OmegaConf
 
 from regrex.experiments.compose import compose_experiment_config
 from regrex.experiments.identity import (
@@ -11,6 +13,18 @@ from regrex.experiments.identity import (
 
 
 class TestComputeExperimentId:
+    @pytest.mark.parametrize("as_omegaconf", [False, True])
+    @pytest.mark.parametrize(
+        "operational",
+        [{"trainer": {"devices": 1}}, {"callbacks": {"model_checkpoint": {"dirpath": "${hydra:run.dir}"}}}],
+    )
+    def test_adding_operational_only_branch_preserves_identity(self, operational, as_omegaconf):
+        config = {"seed": 7, **operational}
+        if as_omegaconf:
+            config = OmegaConf.create(config)
+
+        assert compute_experiment_id(config) == compute_experiment_id({"seed": 7})
+
     def test_composed_training_identity_ignores_output_destinations(self, monkeypatch):
         monkeypatch.setattr(HydraConfig.instance(), "cfg", None)
         config = compose_experiment_config("config_train", {"name": "example"})
@@ -89,7 +103,17 @@ class TestScientificConfigView:
                 "trainer": {"num_workers": 4},
             }
         )
-        assert view == {"model": {"name": "dilated_cnn"}, "trainer": {}}
+        assert view == {"model": {"name": "dilated_cnn"}}
+
+    def test_preserves_explicit_empty_containers_and_sequence_positions(self):
+        config = {"empty": {}, "steps": [{"num_workers": 4}, {"depth": 2}], "empty_list": []}
+
+        assert scientific_config_view(config) == {"empty": {}, "steps": [{}, {"depth": 2}], "empty_list": []}
+
+    def test_preserves_scientific_siblings(self):
+        config = {"trainer": {"devices": 1, "max_epochs": 5}}
+
+        assert scientific_config_view(config) == {"trainer": {"max_epochs": 5}}
 
     def test_keeps_scientific_keys_untouched(self):
         view = scientific_config_view({"loss": {"name": "poisson"}, "seed": 7})

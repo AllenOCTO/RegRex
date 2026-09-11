@@ -19,6 +19,8 @@ from omegaconf import DictConfig, OmegaConf
 
 def _format_override_value(value: object) -> str:
     """Render a Python value as a Hydra override-string value."""
+    if value is None:
+        return "null"
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, str):
