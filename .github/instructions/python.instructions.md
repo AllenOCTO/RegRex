@@ -45,3 +45,49 @@ applyTo: "**/*.py"
 - **UP**: Use modern Python syntax (3.10+ patterns, `|` union types, etc.)
 - **C4**: Unnecessary list/dict comprehension wrapping (use generator directly)
 - **I001**: Import sorting — stdlib, third-party, first-party (`regrex`)
+
+## Patterns specific to this codebase
+
+### Sequence encoding — always use constants
+
+```python
+# Correct
+from regrex.utils.sequence_encoding import NUC_TO_IDX, PADDING_INDEX
+if base_idx == NUC_TO_IDX["A"]: ...
+
+# Wrong — never hardcode
+if base_idx == 0: ...
+```
+
+### Logger — never print
+
+```python
+from regrex.utils.logger import setup_logger
+logger = setup_logger(__name__)
+
+# Correct
+logger.info("Training started with %d tracks", num_tracks)
+
+# Before raising, always log for readable tracebacks
+logger.error("Expected %d tracks, got %d", expected, actual)
+raise ValueError(f"Expected {expected} tracks, got {actual}")
+```
+
+### Config — no magic numbers
+
+```python
+# Correct — values from config or model properties
+output = model(x)  # shape determined by model.output_bins, model.num_tracks
+
+# Wrong — hardcoded shape assumptions
+assert output.shape == (batch_size, 896, 5313)
+```
+
+### BaseModel compliance
+
+All models must implement:
+
+- `forward(x: torch.Tensor) -> torch.Tensor` — integer `(B, L)` input
+- `forward_onehot(x: torch.Tensor) -> torch.Tensor` — one-hot `(B, L, NUM_BASES)` input, must preserve gradients
+- Properties: `target_names`, `input_length`, `bin_size`, `output_bins`
+- Output: always `(B, output_bins, num_tracks)`
