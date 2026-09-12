@@ -299,7 +299,12 @@ class ResolvedFinetunePolicy:
             if self.policy.adapt_batchnorm
             else "disabled (frozen BatchNorm running stats are held fixed)"
         )
-        trainable_desc = ", ".join(self.trainable_group_names) if self.trainable_group_names else "whole model"
+        if self.trainable_group_names:
+            trainable_desc = ", ".join(self.trainable_group_names)
+        elif self.frozen_group_names:
+            trainable_desc = "everything else"
+        else:
+            trainable_desc = "whole model"
         return (
             f"Fine-tuning policy '{self.policy.mode}': trainable groups [{trainable_desc}], "
             f"frozen groups [{frozen_desc}]; {module_modes}; BatchNorm adaptation {batchnorm}; "
@@ -360,6 +365,13 @@ def _resolve_policy(policy: FinetunePolicy, model: nn.Module) -> ResolvedFinetun
         steps: list[tuple[tuple[nn.Module, ...], bool]] = [((model,), True), (frozen_modules, False)]
         if policy.trainable_groups:
             trainable_modules = tuple(resolve_group_modules(model, structure, list(policy.trainable_groups)))
+            if not trainable_modules:
+                msg = (
+                    f"Fine-tuning policy 'custom' trainable_groups {list(policy.trainable_groups)} matched no modules "
+                    f"in {type(model).__name__}. Available groups: {sorted(structure)}."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
             steps.append((trainable_modules, True))
         return ResolvedFinetunePolicy(
             policy=policy,

@@ -4,10 +4,50 @@ from pathlib import Path
 
 import pytest
 from hydra import compose, initialize_config_dir
+from hydra.errors import ConfigCompositionException
 
 from regrex.training.finetune_policy import build_policy
 
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "conf"
+
+
+def test_documented_borzoi_partial_override():
+    with initialize_config_dir(version_base=None, config_dir=str(CONFIG_DIR)):
+        config = compose(
+            config_name="config_finetune_borzoi",
+            overrides=[
+                "finetune_policy@finetuning.policy=custom",
+                "finetuning.policy.trainable_groups=[head,transformer]",
+            ],
+        )
+
+    policy = build_policy(config.finetuning)
+    assert policy.mode == "custom"
+    assert policy.trainable_groups == ("head", "transformer")
+
+
+@pytest.mark.parametrize("config_name", sorted(path.stem for path in CONFIG_DIR.glob("config_finetune*.yaml")))
+def test_legacy_preset_override_requires_explicit_migration(config_name):
+    with initialize_config_dir(version_base=None, config_dir=str(CONFIG_DIR)):
+        with pytest.raises(ConfigCompositionException, match="finetuning.freezing.unfreeze_groups"):
+            compose(config_name=config_name, overrides=["finetuning.freezing.unfreeze_groups=[head]"])
+
+        conflicting = compose(config_name=config_name, overrides=["+finetuning.freezing.unfreeze_groups=[head]"])
+        with pytest.raises(ValueError, match="both set"):
+            build_policy(conflicting.finetuning)
+
+        migrated = compose(
+            config_name=config_name,
+            overrides=[
+                "~finetune_policy@finetuning.policy",
+                "+finetuning.freezing.unfreeze_groups=[head,transformer]",
+            ],
+        )
+
+    assert "policy" not in migrated.finetuning
+    policy = build_policy(migrated.finetuning)
+    assert policy.mode == "custom"
+    assert policy.trainable_groups == ("head", "transformer")
 
 
 @pytest.mark.parametrize(

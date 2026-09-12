@@ -46,10 +46,9 @@ finetuning:
     # species: human  # Optional: defaults to "human" if available
     # num_tracks is inferred from data.target_names
 
-  # 3. Freezing configuration
   # 3. Fine-tuning policy: see the finetune_policy config group (head_only by default).
-    # To partially unfreeze the transformer:
-    #   unfreeze_groups: [head, transformer]
+  # To partially unfreeze the transformer:
+  #   finetune_policy@finetuning.policy=custom 'finetuning.policy.trainable_groups=[head,transformer]'
 
 # Model config (unused in finetuning, kept for compatibility)
 model_config: {}

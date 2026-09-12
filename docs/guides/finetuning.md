@@ -184,9 +184,39 @@ Available groups per model:
 Each run logs one summary line describing the active policy, the frozen/trainable groups,
 the module-mode behaviour, BatchNorm adaptation, and the trainable parameter share.
 
-The older inline `finetuning.freezing` block (`freeze_groups` / `unfreeze_groups`) still
-works and is mapped onto an equivalent `custom` policy, but it is deprecated and logs a
-warning; it must not be combined with `finetuning.policy`.
+### Legacy override migration
+
+Standalone configurations and checkpoints containing only the older inline
+`finetuning.freezing` block (`freeze_groups` / `unfreeze_groups`) remain supported through
+the deprecated policy conversion. They must not also configure `finetuning.policy`.
+
+**Bundled-preset overrides require migration.** Every fine-tuning preset now composes a
+nonempty `finetuning.policy` and no longer declares `finetuning.freezing`. An old CLI
+override such as `finetuning.freezing.unfreeze_groups=[head]` therefore fails Hydra
+composition. Adding it with `+` still conflicts with the preset's policy and is rejected;
+neither block silently takes precedence.
+
+Prefer replacing the old override with the custom policy syntax:
+
+```bash
+uv run python regrex/train.py --config-name config_finetune_borzoi \
+    finetune_policy@finetuning.policy=custom \
+    'finetuning.policy.trainable_groups=[head,transformer]' \
+    data.zarr_root=/path/to/data.zarr name=borzoi_partial
+```
+
+For a temporary legacy migration path, explicitly remove the composed policy group before
+adding the deprecated block:
+
+```bash
+uv run python regrex/train.py --config-name config_finetune_borzoi \
+    '~finetune_policy@finetuning.policy' \
+    '+finetuning.freezing.unfreeze_groups=[head,transformer]' \
+    data.zarr_root=/path/to/data.zarr name=borzoi_legacy
+```
+
+Legacy conversion does not reproduce the old module-mode behavior: frozen BatchNorm and
+Dropout now stay in evaluation mode unless BatchNorm adaptation is explicitly enabled.
 
 ## Differences from training from scratch
 

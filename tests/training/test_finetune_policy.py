@@ -222,6 +222,36 @@ def _fit(policy: FinetunePolicy, max_epochs: int = 1, with_validation: bool = Fa
 
 
 class TestPolicyParsing:
+    @pytest.mark.parametrize("paths", [[], ["missing.module"]])
+    def test_custom_rejects_empty_nested_trainable_override(self, paths):
+        model = _TinyFinetuneModel()
+        policy = FinetunePolicy(
+            mode="custom",
+            frozen_groups=("backbone",),
+            trainable_groups=("nested",),
+            freezing_structure={"backbone": ["backbone"], "nested": paths},
+        )
+
+        with pytest.raises(ValueError, match="trainable_groups.*matched no modules"):
+            policy.resolve(model)
+
+        assert all(parameter.requires_grad for parameter in model.parameters())
+        assert all(module.training for module in model.modules())
+
+    @pytest.mark.parametrize(
+        "policy,description",
+        [
+            (FinetunePolicy(mode="full"), "whole model"),
+            (FinetunePolicy(mode="head_only"), "head"),
+            (FinetunePolicy(mode="custom", frozen_groups=("backbone",)), "everything else"),
+        ],
+    )
+    def test_summary_describes_trainable_groups(self, policy, description):
+        resolved = policy.resolve(_TinyFinetuneModel())
+        resolved.apply()
+
+        assert f"trainable groups [{description}]" in resolved.describe()
+
     def test_head_only_defaults_to_head_group(self) -> None:
         assert FinetunePolicy(mode="head_only").effective_trainable_groups == ("head",)
 
