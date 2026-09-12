@@ -81,6 +81,71 @@ rather than guessed; known incompatibilities must fail before training or evalua
 
 `RegRexModel` wraps a `BaseModel`; it does not replace the model contract.
 
+## Sequential experiments
+
+A task-specific experiment represents one configured operation. A sequential experiment
+assembles those operations into an ordered recipe. Both call the same shared task
+runners; neither launches CLI subprocesses nor implements another training loop.
+Hydra composes each stage's configuration. The recipe adds stage names and artifact
+references, not a second configuration system.
+
+### Initial scope and acceptance recipes
+
+1. **AlphaGenome MPRA:** train the readout for up to 100 epochs, select its best validation
+   checkpoint, then train the head and encoder for up to 50 epochs. Both stages use the
+   preset's constant learning rate of `3e-4`, data split, and early-stopping patience of 5.
+   Checkpoint handoff is automatic; the established MPRA command remains a one-command
+   workflow throughout migration.
+2. **Sequential regression:** all peaks, variable peaks, then marker peaks. Each stage
+   may select different data, optimization settings, trainable groups, and checkpoint
+   monitoring metric/direction. Preserve the existing head for identical ordered targets;
+   a changed prediction interface requires an explicitly configured replacement head.
+
+Initially execute training/fine-tuning stages sequentially. Regression-to-classification,
+LoRA implementation, arbitrary dependency graphs, parallel execution, and automatic cluster
+scheduling are deferred. Their future support must extend task preparation and artifact
+contracts, not add model-specific branches to the coordinator.
+
+### Stage and handoff contract
+
+| Concern | Contract |
+| --- | --- |
+| Configuration | Each stage selects a Hydra config and overrides, including its own data, loss, metrics, policy, learning rate, and epoch budget. |
+| Initialization | A later stage names an earlier stage's `best_checkpoint`; missing checkpoints fail explicitly. |
+| Selection | The producing task's checkpoint callback owns the monitor and min/max direction. The coordinator does not rank checkpoints again. |
+| Transfer | Load model weights, including the trained head unless replacement is explicit. Apply the new stage's policy; create fresh optimizer, scheduler, callbacks, and epoch accounting. |
+| Isolation | Each stage has its own output/checkpoint directory. Initial sequential execution requires a fresh experiment directory and rejects resume requests or pre-existing outputs rather than guessing completion. |
+| Provenance | Persist the full stage configurations, actual input checkpoint references, and stage results. Record both intended recipe and resolved handoffs; filtered fingerprints are not execution provenance. |
+| Failure | Stop on a failed stage and retain completed artifacts. Do not silently substitute last weights, skip stages, or continue with partial results. |
+| Preview | Show stage order, configuration, intended handoffs, and known compatibility without loading models. Mark checks needing future artifacts as pending and perform them before the consuming stage trains. |
+
+Initializing a new stage from weights is distinct from resuming the same stage's optimizer
+and progress. Recipe restart/resume is deferred; standalone task resume remains supported.
+Frozen-module mode corrections are documented separately from preserving the MPRA stage
+recipe; equal stage budgets do not imply numerical equivalence with legacy runs.
+
+### Other task boundaries
+
+Training returns checkpoint artifacts; inference accepts a model reference and produces
+predictions; benchmarking accepts model references and owns prediction caching and scoring.
+A training-to-benchmark stage can therefore pass the selected checkpoint directly.
+Inference-to-scoring of exact saved predictions needs an explicit compatible artifact
+input; do not assume benchmark manifests already consume `PredictionResult` or duplicate
+evaluation logic in the coordinator.
+
+Future inference, evaluation, interpretation, or generation stages use their existing
+task configs and typed results. Add each task adapter when a concrete recipe needs it.
+LoRA belongs to model preparation/checkpoint reconstruction, independently of stage order.
+
+### Delivery and migration
+
+- #436 establishes single-run fine-tuning policy while retaining automatic MPRA staging.
+- #444 provides the shared training runner and task result used by CLI and Python.
+- A dependent PR introduces sequential execution and migrates MPRA before removing the
+  legacy special-case stage runner.
+- A follow-up adds the three-stage regression recipe and exercises changed data,
+  checkpoint metrics, and explicit head preservation/replacement.
+
 ## TL;DR: Before and after
 
 | Case | Before | After |
