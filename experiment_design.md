@@ -83,6 +83,9 @@ rather than guessed; known incompatibilities must fail before training or evalua
 
 ## Sequential experiments
 
+**Coordination status (2026-09-12):** implementation is paused pending the Monday
+discussion. The sequential API below is a proposal, not an implemented interface.
+
 A task-specific experiment represents one configured operation. A sequential experiment
 assembles those operations into an ordered recipe. Both call the same shared task
 runners; neither launches CLI subprocesses nor implements another training loop.
@@ -139,12 +142,126 @@ LoRA belongs to model preparation/checkpoint reconstruction, independently of st
 
 ### Delivery and migration
 
-- #436 establishes single-run fine-tuning policy while retaining automatic MPRA staging.
-- #444 provides the shared training runner and task result used by CLI and Python.
-- A dependent PR introduces sequential execution and migrates MPRA before removing the
-  legacy special-case stage runner.
-- A follow-up adds the three-stage regression recipe and exercises changed data,
-  checkpoint metrics, and explicit head preservation/replacement.
+Proposed order, subject to Monday's coordination:
+
+1. #436 establishes single-run policy without leaving automatic MPRA unsupported.
+2. #444 provides the shared training runner and task result used by CLI and Python.
+3. A separate dependent PR introduces sequential execution and migrates MPRA.
+4. A follow-up adds three-stage regression with changed data and checkpoint metrics.
+
+### Monday decision: migration, not two competing training loops
+
+| | Published branch behavior | Proposed migration |
+| --- | --- | --- |
+| Nelson's #436 (`edfa08c`) / #444 (`c3eabc6`) changes | Remove automatic two-stage execution; select one policy per run. | Keep this simple single-run contract as the reusable building block. |
+| Kasia's requested user experience | One command must still perform AG MPRA probe -> best checkpoint -> encoder + head training; later support regression chains. | Coordinate runs in a thin sequential recipe, not in an MPRA-specific training loop. |
+| Decision to settle together | The current removal branches do not supply an automatic replacement. | Either retain the old path temporarily, or hold removal until the replacement can land with it. |
+
+This records the published code and requested behavior, not an assertion about Nelson's
+preferred long-term orchestration design. The local restoration patch for #436 is
+uncommitted and unpushed. Classification transitions and LoRA implementation remain deferred.
+
+### Concrete before/after map
+
+"Before" means the existing standalone workflow; "after" shows intended Python ergonomics.
+All snippets below are pseudocode: `stage`, `best`, `SequentialExperiment`, convenience
+arguments, and recipe names are illustrative, not currently available API promises.
+Each config names an ordinary Hydra task config, including data, loss, optimizer,
+checkpoint monitor/mode, and budget. `run()` and the corresponding CLI use the same runner.
+
+| Capability | Before | Proposed access / existing PR building blocks |
+| --- | --- | --- |
+| Train a model | Hydra training command | `TrainingExperiment` -> shared trainer: #444; policy: #436; foundations: #437 |
+| Train, then fine-tune on subsets | Separate commands plus checkpoint/config handoff | Sequential recipe over #444; new regression-chain follow-up |
+| AG MPRA encoder fine-tuning | One command with embedded two-stage logic on `dev`; removed on current #436/#444 | Same one-command outcome through a new sequential-MPRA PR |
+| Predict / contributions / motifs | Separate inference and interpretation workflows | Prediction #435 -> facade #441; contributions/seqlets #446; motif discovery remains its own task |
+| Benchmark models | Evaluation command + model/dataset manifest | `BenchmarkExperiment` #440; keep its existing prediction cache and metrics |
+
+**1. Train once: no sequential machinery required.**
+
+```python
+# Before: train.py --config-name config_train model=dilated_cnn ...
+# After: Python access to the same configured training operation.
+trained = TrainingExperiment.from_config("dcnn_all_peaks").run()
+checkpoint = trained.best_ckpt_path
+```
+
+**2. Train and fine-tune on subsets: automate only the handoffs.**
+
+```python
+# Before: run A; choose A's best checkpoint; configure/run B; repeat for C.
+# After: each stage keeps its own data and checkpoint-selection settings.
+experiment = SequentialExperiment([
+    stage("all", task="train", config="dcnn_all_peaks"),
+    stage("variable", task="finetune", config="dcnn_variable_peaks",
+          initialize_from=best("all"), transfer="model"),
+    stage("marker", task="finetune", config="dcnn_marker_peaks",
+          initialize_from=best("variable"), transfer="model"),
+])
+results = experiment.run()
+```
+
+Here `transfer="model"` preserves the head and requires compatible ordered targets.
+Changing peak rows does not itself require a new head. For different output targets,
+explicit head replacement and compatibility checks are required; classification is deferred.
+`best("all")` uses the producing stage's configured monitor/mode, not a global metric.
+
+**3. AG MPRA: retain one command; express its two fits as a recipe.**
+
+The budgets and handoff below preserve the existing `dev` MPRA preset and
+`run_second_stage` behavior; the proposed change is where orchestration lives.
+
+```python
+# Before on dev: train.py --config-name config_finetune_alphagenome_mpra ...
+# After: the established MPRA entry path dispatches this recipe automatically.
+experiment = SequentialExperiment([
+    stage("probe", task="finetune", config="ag_mpra_probe"),       # head; <=100 epochs
+    stage("finetune", task="finetune", config="ag_mpra_finetune",  # head + encoder; <=50
+          initialize_from=best("probe"), transfer="model"),
+])
+results = experiment.run()
+```
+
+Both configs share the MPRA data/head settings, constant LR `3e-4`, and patience 5.
+Stage two preserves the learned head, applies its own trainable selection, and starts fresh
+optimizer/scheduler/callback state. There is no human intervention or checkpoint resume.
+The recipe supplies ordering; the trainer still owns both fits.
+
+**4. Use a trained model: interactive calls or configured task execution.**
+
+```python
+# Before: load a model and prepare/call prediction or attribution utilities.
+model = regrex.load(checkpoint)
+predictions = model.predict(sequences)
+contributions = model.contribution_scores(sequences)
+# For a saved/configured attribution or seqlet job, reuse the interpretation task:
+interpretation = InterpretationExperiment.from_config("contribution_job").run()
+```
+
+The configured job must reference the chosen model and data. Contribution scores,
+seqlet extraction, and motif discovery are different outputs; neither a facade nor the
+sequential coordinator should pretend that computing contributions also discovers motifs.
+Adding these as sequential stages is later task-adapter work, not needed for initial MPRA.
+
+**5. Benchmark selected models: pass checkpoints, not arbitrary prediction files.**
+
+```python
+# Before: evaluate.py --config-name config_evaluate ... with a benchmark manifest.
+# After: same evaluator, with manifest model references set to selected checkpoints.
+benchmark = BenchmarkExperiment.from_config("benchmark_selected_models")
+report = benchmark.run()
+```
+
+The manifest can compare the selected all/variable/marker checkpoints against configured
+datasets. Benchmarking owns prediction caching and scoring. Scoring an earlier inference
+artifact directly needs a separate explicit input contract; #440 does not provide that
+handoff today.
+
+PR #432 adds target-view compatibility preflight; #433 binds checkpoints to those target
+views. They become relevant when output tracks or target processing change, but are not
+automatically prerequisites for chaining runs that only change peak rows. #447/#448
+cover live-object fine-tuning and its tutorial; they are not the headless sequencing layer.
+PR #450 exposes task facades publicly; it should not gain orchestration logic.
 
 ## TL;DR: Before and after
 
