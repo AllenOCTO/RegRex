@@ -34,13 +34,19 @@ model is trained for ``second_stage_epochs`` at ``second_stage_lr`` (see
       enabled: true
       second_stage_lr: 1e-5
       second_stage_epochs: 50
+      second_stage_early_stopping_patience: null
       unfreeze_groups: [encoder]
+
+By default both stages inherit ``callbacks.early_stopping.patience``. Set
+``second_stage_early_stopping_patience`` to a non-negative integer to override
+only Stage 2; Stage 1 and the shared callback configuration remain unchanged.
 """
 
 import hydra
 import lightning as L
 from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
+from lightning.pytorch.callbacks import EarlyStopping
 from omegaconf import DictConfig, OmegaConf
 
 from regrex.models.lightning_module import BaseLightningModule
@@ -51,12 +57,16 @@ from regrex.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
-def _instantiate_callbacks(cfg: DictConfig, ckpt_subdir: str | None = None) -> list:
+def _instantiate_callbacks(
+    cfg: DictConfig, ckpt_subdir: str | None = None, *, early_stopping_patience: int | None = None
+) -> list:
     """Instantiate callbacks from ``cfg.callbacks``.
 
     When ``ckpt_subdir`` is given, any callback exposing a ``dirpath`` (e.g.
     ModelCheckpoint) is redirected to that subdirectory — used to keep Stage-2
     checkpoints separate from Stage 1 in two-stage finetuning.
+    An explicit patience overrides only the named early-stopping callback,
+    without mutating the shared configuration used by Stage 1.
     """
     callbacks: list = []
     if "callbacks" in cfg:
@@ -65,8 +75,13 @@ def _instantiate_callbacks(cfg: DictConfig, ckpt_subdir: str | None = None) -> l
                 continue
             if ckpt_subdir is not None and callback_cfg.get("dirpath") is not None:
                 callback_cfg = OmegaConf.merge(callback_cfg, {"dirpath": f"{callback_cfg.dirpath}/{ckpt_subdir}"})
-            callbacks.append(hydra.utils.instantiate(callback_cfg))
+            if callback_name == "early_stopping" and early_stopping_patience is not None:
+                callback_cfg = OmegaConf.merge(callback_cfg, {"patience": early_stopping_patience})
+            callback = hydra.utils.instantiate(callback_cfg)
+            callbacks.append(callback)
             logger.info(f"  Added callback: {callback_name}")
+            if isinstance(callback, EarlyStopping):
+                logger.info(f"  Early stopping ({ckpt_subdir or 'stage1'}): patience={callback.patience}")
     return callbacks
 
 
@@ -90,6 +105,20 @@ def _validate_two_stage_config(cfg: DictConfig, is_finetuning: bool) -> None:
         msg = f"two_stage.enabled requires {missing} to be set."
         logger.error(msg)
         raise ValueError(msg)
+    patience = two_stage.get("second_stage_early_stopping_patience")
+    if patience is not None:
+        if isinstance(patience, bool) or not isinstance(patience, int) or patience < 0:
+            msg = "two_stage.second_stage_early_stopping_patience must be a non-negative integer or null."
+            logger.error(msg)
+            raise ValueError(msg)
+        if OmegaConf.select(cfg, "callbacks.early_stopping") is None:
+            msg = "A Stage-2 patience override requires callbacks.early_stopping to be enabled."
+            logger.error(msg)
+            raise ValueError(msg)
+        if OmegaConf.select(cfg, "callbacks.early_stopping.patience") is None:
+            msg = "A Stage-2 patience override requires callbacks.early_stopping.patience to be configured."
+            logger.error(msg)
+            raise ValueError(msg)
 
 
 def _run_inloop_test(trainer: L.Trainer, model: L.LightningModule, datamodule) -> None:
@@ -264,7 +293,11 @@ def main(cfg: DictConfig):
             # collide with Stage 1's (which stay in the run's base checkpoint dir).
             make_trainer=lambda max_epochs: hydra.utils.instantiate(
                 cfg.trainer,
-                callbacks=_instantiate_callbacks(cfg, ckpt_subdir="stage2"),
+                callbacks=_instantiate_callbacks(
+                    cfg,
+                    ckpt_subdir="stage2",
+                    early_stopping_patience=two_stage.get("second_stage_early_stopping_patience"),
+                ),
                 logger=lightning_logger,
                 max_epochs=max_epochs,
             ),

@@ -5,7 +5,7 @@ import pytest
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from lightning.pytorch.callbacks import ModelCheckpoint
+from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader, TensorDataset
 
@@ -110,6 +110,40 @@ class TestRunSecondStage:
 
 
 class TestInstantiateCallbacksSubdir:
+    @pytest.mark.parametrize("override,expected", [(None, 100), (5, 5), (0, 0)])
+    def test_stage2_patience_does_not_mutate_stage1(self, override, expected, caplog):
+        from regrex.train import _instantiate_callbacks, _validate_two_stage_config
+
+        cfg = OmegaConf.create(
+            {
+                "two_stage": {
+                    "enabled": True,
+                    "second_stage_lr": 1e-3,
+                    "second_stage_epochs": 50,
+                    "second_stage_early_stopping_patience": override,
+                },
+                "callbacks": {
+                    "early_stopping": {
+                        "_target_": "lightning.pytorch.callbacks.EarlyStopping",
+                        "monitor": "val__loss",
+                        "patience": 100,
+                        "min_delta": 1e-4,
+                    }
+                },
+            }
+        )
+        _validate_two_stage_config(cfg, is_finetuning=True)
+        stage1 = _instantiate_callbacks(cfg)[0]
+        stage2 = _instantiate_callbacks(cfg, ckpt_subdir="stage2", early_stopping_patience=override)[0]
+        assert isinstance(stage1, EarlyStopping) and isinstance(stage2, EarlyStopping)
+        assert stage1.patience == 100
+        assert stage2.patience == expected
+        assert stage2.min_delta == stage1.min_delta
+        assert cfg.callbacks.early_stopping.patience == 100
+        assert cfg.callbacks.early_stopping.min_delta == 1e-4
+        assert "Early stopping (stage1): patience=100" in caplog.text
+        assert f"Early stopping (stage2): patience={expected}" in caplog.text
+
     def test_checkpoint_dirpath_redirected_to_subdir(self, tmp_path):
         from regrex.train import _instantiate_callbacks
 
@@ -191,9 +225,46 @@ class TestTwoStagePreflight:
         cfg = self._cfg(enabled=True, second_stage_lr=1e-5, second_stage_epochs=10)
         _validate_two_stage_config(cfg, is_finetuning=True)  # no raise
 
+    @pytest.mark.parametrize("patience", [-1, True, 2.5, "5"])
+    def test_invalid_stage2_patience_fails_before_training(self, patience):
+        from regrex.train import _validate_two_stage_config
+
+        cfg = self._cfg(
+            enabled=True, second_stage_lr=1e-5, second_stage_epochs=50, second_stage_early_stopping_patience=patience
+        )
+        with pytest.raises(ValueError, match="non-negative integer"):
+            _validate_two_stage_config(cfg, is_finetuning=True)
+
+    def test_stage2_patience_requires_enabled_callback(self):
+        from regrex.train import _validate_two_stage_config
+
+        cfg = self._cfg(
+            enabled=True, second_stage_lr=1e-5, second_stage_epochs=50, second_stage_early_stopping_patience=5
+        )
+        with pytest.raises(ValueError, match="requires callbacks.early_stopping"):
+            _validate_two_stage_config(cfg, is_finetuning=True)
+
     def test_disabled_or_absent_is_noop(self):
         from regrex.train import _validate_two_stage_config
 
         # Disabled two_stage, or no two_stage block at all, never raises — even without finetuning.
         _validate_two_stage_config(self._cfg(enabled=False), is_finetuning=False)
         _validate_two_stage_config(self._cfg(), is_finetuning=False)
+
+    @pytest.mark.parametrize("patience_config", [{}, {"patience": None}])
+    def test_stage2_patience_requires_configured_callback_patience(self, patience_config):
+        from regrex.train import _validate_two_stage_config
+
+        cfg = self._cfg(
+            enabled=True, second_stage_lr=1e-5, second_stage_epochs=50, second_stage_early_stopping_patience=5
+        )
+        cfg.callbacks = {
+            "early_stopping": {
+                "_target_": "lightning.pytorch.callbacks.EarlyStopping",
+                "monitor": "val__loss",
+                **patience_config,
+            }
+        }
+        OmegaConf.set_struct(cfg, True)
+        with pytest.raises(ValueError, match="patience to be configured"):
+            _validate_two_stage_config(cfg, is_finetuning=True)

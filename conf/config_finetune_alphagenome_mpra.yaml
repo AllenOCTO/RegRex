@@ -76,6 +76,7 @@ two_stage:
   enabled: true
   second_stage_lr: 3e-4              # same flat LR as Stage 1
   second_stage_epochs: 50
+  second_stage_early_stopping_patience: null  # null inherits the shared callback patience
   unfreeze_groups: [encoder]         # Stage 2: reload best probe, unfreeze the encoder
 
 hydra:
