@@ -45,6 +45,14 @@ class _StubEncoder(nn.Module):
         return trunk, None
 
 
+class _BinnedStubEncoder(nn.Module):
+    """AlphaGenome-geometry stub with 128-bp, ceil-mode encoder bins."""
+
+    def forward(self, x: torch.Tensor):
+        trunk = nn.functional.max_pool1d(x.transpose(1, 2), kernel_size=128, stride=128, ceil_mode=True)
+        return trunk, None
+
+
 @pytest.fixture
 def ag_wrapper(mock_alphagenome_cls):  # noqa: F811
     """AlphaGenomeWrapper with a lightweight differentiable encoder stub."""
@@ -132,6 +140,71 @@ class TestReadoutDelegation:
         adapter = _scalar_adapter(ag_wrapper, num_tracks=1, in_channels=32)
         assert adapter.readout.head.in_features == 32
         assert adapter.forward_onehot(_onehot(2)).shape == (2, 1, 1)
+
+
+class TestAdaptivePoolingContentMask:
+    def test_bp_mask_maps_to_centered_span_and_keeps_partial_edge(self):
+        mask = torch.zeros(1, 5 * 128, dtype=torch.bool)
+        start = (mask.size(1) - _MPRA_LENGTH) // 2
+        mask[:, start : start + _MPRA_LENGTH] = True  # final content bin represents only 25 bp
+
+        actual = AlphaGenomeAdapter._encoder_bin_mask(mask, mask.shape, input_bins=5)
+
+        assert actual.tolist() == [[False, True, True, True, False]]
+
+        # In a 512-bp frame the 281-bp content overlaps all four physical bins.
+        # Span mapping still selects ceil(281 / 128) == 3 centered encoder positions.
+        frame_mask = torch.zeros(1, 512, dtype=torch.bool)
+        start = (512 - _MPRA_LENGTH) // 2
+        frame_mask[:, start : start + _MPRA_LENGTH] = True
+        actual = AlphaGenomeAdapter._encoder_bin_mask(frame_mask, frame_mask.shape, input_bins=4)
+        assert actual.tolist() == [[True, True, True, False]]
+
+    def test_adaptive_pooling_is_the_only_new_mask_consumer(self, ag_wrapper):
+        adaptive = _scalar_adapter(ag_wrapper, pooling=AdaptiveAvgPoolFlatten(2))
+        fixed = _scalar_adapter(ag_wrapper, pooling=FlattenPool(_STUB_BINS))
+        assert adaptive.consumes_content_mask is True
+        assert fixed.consumes_content_mask is False
+
+    def test_scalar_prediction_is_padding_invariant(self, ag_wrapper):
+        ag_wrapper.model.encoder = _BinnedStubEncoder()
+        adapter = _scalar_adapter(
+            ag_wrapper,
+            num_tracks=2,
+            in_channels=4,
+            pooling=AdaptiveAvgPoolFlatten(output_bins=2),
+        )
+        torch.manual_seed(7)
+        content_value = torch.rand(1, 1, 4) + 1
+        content = content_value.expand(1, _MPRA_LENGTH, 4)
+
+        predictions = []
+        for frame_length in (_MPRA_LENGTH, 512, 1024):
+            left_padding = (frame_length - _MPRA_LENGTH) // 2
+            frame = torch.zeros(1, frame_length, 4)
+            frame[:, left_padding : left_padding + _MPRA_LENGTH] = content
+            mask = torch.zeros(1, frame_length, dtype=torch.bool)
+            mask[:, left_padding : left_padding + _MPRA_LENGTH] = True
+            predictions.append(adapter.forward_onehot(frame, content_mask=mask))
+
+        for prediction in predictions[1:]:
+            torch.testing.assert_close(prediction, predictions[0], rtol=1e-6, atol=1e-7)
+
+    def test_invalid_bp_mask_or_encoder_geometry_fails_clearly(self):
+        mask = torch.ones(1, _MPRA_LENGTH, dtype=torch.bool)
+        with pytest.raises(ValueError, match="content_mask shape"):
+            AlphaGenomeAdapter._encoder_bin_mask(mask[:, :-1], mask.shape, input_bins=3)
+        with pytest.raises(ValueError, match="dtype bool"):
+            AlphaGenomeAdapter._encoder_bin_mask(mask.float(), mask.shape, input_bins=3)
+        with pytest.raises(ValueError, match="non-empty"):
+            AlphaGenomeAdapter._encoder_bin_mask(torch.zeros_like(mask), mask.shape, input_bins=3)
+        disjoint = torch.zeros_like(mask)
+        disjoint[:, 0] = True
+        disjoint[:, -1] = True
+        with pytest.raises(ValueError, match="centered contiguous"):
+            AlphaGenomeAdapter._encoder_bin_mask(disjoint, mask.shape, input_bins=3)
+        with pytest.raises(ValueError, match="encoder returned"):
+            AlphaGenomeAdapter._encoder_bin_mask(mask, mask.shape, input_bins=4)
 
 
 class TestGradientFlow:

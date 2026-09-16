@@ -63,9 +63,9 @@ class ScalarReadoutHead(nn.Module):
       ``(B, output_bins, C)`` output convention. A channels-first producer
       ``(B, in_channels, input_bins)`` must be transposed by the caller (issue #260).
     - Optional ``bin_mask``: ``(B, input_bins)`` bool, ``True`` = real content. ``None``
-      means every position counts (unmasked), identical to no masking. The head does not
-      derive the mask from a bp-resolution ``content_mask`` — that reduction depends on
-      the backbone downsampling factor and belongs to the #260 wiring.
+      means every position counts (unmasked), identical to no masking. The head accepts
+      an already reduced mask; backbone-specific callers are responsible for mapping a
+      bp-resolution ``content_mask`` to encoder positions.
     - Output: ``(B, 1, C)`` — one bin, ``C = num_tracks``. Reuses the
       classification/regression loss + metric contracts on ``(B, 1, C)`` targets.
 
