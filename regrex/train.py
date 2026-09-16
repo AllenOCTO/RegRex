@@ -22,7 +22,8 @@ To finetune a pretrained model::
     uv run python regrex/train.py --config-name config_finetune
     uv run python regrex/train.py --config-name config_finetune_borzoi
 
-Choose one fine-tuning policy per run: ``head_only``, ``full``, or ``custom``.
+Choose ``head_only``, ``full``, or ``custom``; optionally enable two-stage fine-tuning
+to reload the best checkpoint and train additional groups with a fresh optimizer.
 """
 
 import hydra
@@ -33,35 +34,44 @@ from omegaconf import DictConfig, OmegaConf
 
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
+from regrex.training.two_stage import run_second_stage
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
 
-def _instantiate_callbacks(cfg: DictConfig) -> list:
-    """Instantiate callbacks from ``cfg.callbacks``."""
+def _instantiate_callbacks(cfg: DictConfig, ckpt_subdir: str | None = None) -> list:
+    """Instantiate fresh callbacks, optionally placing checkpoints in a stage subdirectory."""
     callbacks: list = []
     if "callbacks" in cfg:
         for callback_name, callback_cfg in cfg.callbacks.items():
             if callback_cfg is None:  # allow disabling a callback with null
                 continue
+            if ckpt_subdir is not None and callback_cfg.get("dirpath") is not None:
+                callback_cfg = OmegaConf.merge(callback_cfg, {"dirpath": f"{callback_cfg.dirpath}/{ckpt_subdir}"})
             callbacks.append(hydra.utils.instantiate(callback_cfg))
             logger.info(f"  Added callback: {callback_name}")
     return callbacks
 
 
-def _reject_removed_training_options(cfg: DictConfig) -> None:
-    """Reject legacy training features before initializing data or models."""
+def _validate_two_stage_config(cfg: DictConfig, is_finetuning: bool) -> None:
+    """Reject incomplete two-stage requests before initializing data or models."""
     two_stage = cfg.get("two_stage")
     if two_stage is None or not two_stage.get("enabled", False):
         return
-    message = (
-        "Two-stage fine-tuning has been removed. Remove the two_stage block and choose "
-        "one finetuning.policy per run: head_only, full, or custom. "
-        "Set trainer.max_epochs and learning_rate for that run."
-    )
-    logger.error(message)
-    raise ValueError(message)
+    if not is_finetuning:
+        message = "two_stage fine-tuning requires a finetuning config."
+        logger.error(message)
+        raise ValueError(message)
+    missing = [key for key in ("second_stage_lr", "second_stage_epochs") if two_stage.get(key) is None]
+    if missing:
+        message = f"two_stage.enabled requires {missing} to be set."
+        logger.error(message)
+        raise ValueError(message)
+    if two_stage.second_stage_lr <= 0 or two_stage.second_stage_epochs <= 0:
+        message = "two_stage.second_stage_lr and second_stage_epochs must be positive."
+        logger.error(message)
+        raise ValueError(message)
 
 
 def _run_inloop_test(trainer: L.Trainer, model: L.LightningModule, datamodule) -> None:
@@ -95,9 +105,9 @@ def _run_inloop_test(trainer: L.Trainer, model: L.LightningModule, datamodule) -
 @hydra.main(version_base=None, config_path="../conf", config_name="config_train")
 def main(cfg: DictConfig):
     """Main entry point for training and finetuning."""
-    _reject_removed_training_options(cfg)
-    load_dotenv()
     is_finetuning = cfg.get("finetuning") is not None
+    _validate_two_stage_config(cfg, is_finetuning)
+    load_dotenv()
 
     hydra_cfg = HydraConfig.get()
     # The "model" defaults key is only present in training configs, not finetuning ones.
@@ -209,6 +219,24 @@ def main(cfg: DictConfig):
         datamodule=datamodule,
         ckpt_path=resolve_ckpt_path(cfg),
     )
+
+    two_stage = cfg.get("two_stage")
+    if two_stage is not None and two_stage.get("enabled", False):
+        stage1_best = trainer.checkpoint_callback.best_model_path if trainer.checkpoint_callback else ""
+        model, trainer = run_second_stage(
+            stage1_best_ckpt=stage1_best,
+            module_class=BaseLightningModule,
+            second_stage_lr=two_stage.second_stage_lr,
+            second_stage_epochs=two_stage.second_stage_epochs,
+            unfreeze_groups=list(two_stage.get("unfreeze_groups", ["encoder"])),
+            datamodule=datamodule,
+            make_trainer=lambda max_epochs: hydra.utils.instantiate(
+                cfg.trainer,
+                callbacks=_instantiate_callbacks(cfg, ckpt_subdir="stage2"),
+                logger=lightning_logger,
+                max_epochs=max_epochs,
+            ),
+        )
 
     # Held-out evaluation lives in regrex/inference.py; only run an in-loop test if the
     # model defines a test_step (BaseLightningModule does not).

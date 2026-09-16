@@ -1,4 +1,4 @@
-"""Composition-only checks for bundled single-stage fine-tuning presets."""
+"""Composition-only checks for bundled fine-tuning presets and policies."""
 
 from pathlib import Path
 
@@ -76,10 +76,13 @@ def test_documented_frozen_only_override(config_name, frozen_groups):
 @pytest.mark.parametrize("config_name", sorted(path.stem for path in CONFIG_DIR.glob("config_finetune*.yaml")))
 @pytest.mark.parametrize("policy_name", ["head_only", "full", "custom"])
 def test_presets_compose_with_single_stage_policies(config_name, policy_name):
+    overrides = [f"finetune_policy@finetuning.policy={policy_name}"]
+    if config_name == "config_finetune_alphagenome_mpra":
+        overrides.append("two_stage.enabled=false")
     with initialize_config_dir(version_base=None, config_dir=str(CONFIG_DIR)):
-        config = compose(config_name=config_name, overrides=[f"finetune_policy@finetuning.policy={policy_name}"])
+        config = compose(config_name=config_name, overrides=overrides)
 
-    assert "two_stage" not in config
+    assert not config.get("two_stage", {}).get("enabled", False)
     assert build_policy(config.finetuning).mode == policy_name
 
 
@@ -91,3 +94,26 @@ def test_mpra_retains_initial_policy_and_training_settings():
     assert config.trainer.max_epochs == 100
     assert config.learning_rate == 3e-4
     assert config.trainer.accumulate_grad_batches == 4
+    assert config.two_stage.enabled
+    assert config.two_stage.second_stage_lr == 3e-4
+    assert config.two_stage.second_stage_epochs == 50
+    assert list(config.two_stage.unfreeze_groups) == ["encoder"]
+
+
+def test_documented_two_stage_dilated_cnn_override():
+    with initialize_config_dir(version_base=None, config_dir=str(CONFIG_DIR)):
+        config = compose(
+            config_name="config_finetune_dilated_cnn",
+            overrides=[
+                "+two_stage.enabled=true",
+                "+two_stage.second_stage_lr=1e-5",
+                "+two_stage.second_stage_epochs=10",
+                "+two_stage.unfreeze_groups=[backbone]",
+            ],
+        )
+
+    assert build_policy(config.finetuning).mode == "head_only"
+    assert config.two_stage.enabled
+    assert config.two_stage.second_stage_lr == 1e-5
+    assert config.two_stage.second_stage_epochs == 10
+    assert list(config.two_stage.unfreeze_groups) == ["backbone"]

@@ -124,19 +124,44 @@ uv run jupytext --to notebook tutorials/dilated_cnn_finetuning.py
 
 ## Fine-tuning policy
 
-Choose one policy per run: `head_only`, `full`, or `custom`. Configure the run's
-`learning_rate` and `trainer.max_epochs` explicitly when changing the training recipe.
+Choose an initial policy: `head_only`, `full`, or `custom`. Configure `learning_rate` and
+`trainer.max_epochs` for the run, or for Stage 1 when two-stage fine-tuning is enabled.
+Policies are restored from checkpoint configuration, including changes made between stages.
 
-Two-stage fine-tuning has been removed. Delete legacy `two_stage` blocks; an enabled
-block now raises a migration error before data or model initialization. Training no longer
-reloads a best checkpoint to switch policies or creates stage-specific checkpoint directories.
-The AlphaGenome MPRA preset retains its initial `head_only` policy, learning rate, and
-100-epoch limit as an ordinary single-stage run. It no longer implements the former
-probe-then-unfreeze recipe.
+### Optional two-stage fine-tuning
 
-Policies are configured at model construction and restored from checkpoint configuration.
-The former `set_finetune_policy()` and `with_additional_trainable_groups()` methods have
-been removed; select the desired policy in the configuration before starting a run.
+With `two_stage.enabled=true`, training reloads the best Stage-1 checkpoint, adds
+`two_stage.unfreeze_groups` to the active policy, and fits with a fresh optimizer and
+scheduler at `two_stage.second_stage_lr` for up to `two_stage.second_stage_epochs`.
+This is a separate fit, not an optimizer-state resume. Existing trainable groups,
+custom freezing structures, and `adapt_batchnorm` are preserved. Newly unfrozen groups
+also enter `train()` mode; remaining frozen groups retain their policy-defined modes.
+
+Stage 2 gets fresh callbacks and writes checkpoints under `stage2/` within the configured
+checkpoint directory. Stage 1 must produce a best checkpoint; otherwise Stage 2 fails
+explicitly. Enabled requests without a fine-tuning config, learning rate, or epoch budget
+are rejected before initialization. Learning rate and epoch budget must be positive.
+Only load trusted checkpoints.
+
+The AlphaGenome MPRA preset enables this recipe by default: a `head_only` probe with
+up to 100 epochs, followed by encoder unfreezing for up to 50 epochs, both at `3e-4`.
+Use `two_stage.enabled=false` for a single-stage run. Other presets remain single-stage
+unless explicitly enabled, for example:
+
+```bash
+uv run python regrex/train.py --config-name config_finetune_dilated_cnn \
+    +two_stage.enabled=true \
+    +two_stage.second_stage_lr=1e-5 \
+    +two_stage.second_stage_epochs=10 \
+    '+two_stage.unfreeze_groups=[backbone]'
+```
+
+Use group names from the model's `freezing_structure`; the default is `[encoder]`.
+Programmatic callers can use `with_additional_trainable_groups()` and
+`set_finetune_policy()` before creating a new optimizer. The latter updates the live
+policy and checkpoint configuration so Stage-2 reloads do not restore Stage-1 freezing.
+
+### Policy semantics
 
 A fine-tuning policy controls **both** which parameters receive gradients and which
 modules run in `train()` vs `eval()`. Freezing `requires_grad` alone is not enough:

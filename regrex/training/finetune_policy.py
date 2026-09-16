@@ -188,6 +188,27 @@ class FinetunePolicy:
             return cls(mode="custom", frozen_groups=freeze_groups, freezing_structure=structure)
         return cls(mode="full", freezing_structure=structure)
 
+    def with_additional_trainable_groups(self, groups: Sequence[str]) -> "FinetunePolicy":
+        """Return a policy that also trains the requested groups in the next stage.
+
+        Args:
+            groups: Named freezing groups to unfreeze, preserving existing overrides.
+
+        Returns:
+            The expanded policy, or this policy when no expansion is needed.
+        """
+        extra = _as_group_tuple(groups)
+        if self.mode == "full" or not extra:
+            return self
+        merged = tuple(dict.fromkeys(self.effective_trainable_groups + extra))
+        return FinetunePolicy(
+            mode="custom",
+            trainable_groups=merged,
+            frozen_groups=self.frozen_groups,
+            adapt_batchnorm=self.adapt_batchnorm,
+            freezing_structure=self.freezing_structure,
+        )
+
     def to_dict(self) -> dict[str, Any]:
         """Return a plain, checkpoint-serializable representation."""
         config: dict[str, Any] = {
