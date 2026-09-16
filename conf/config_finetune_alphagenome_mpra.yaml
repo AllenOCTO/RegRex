@@ -1,6 +1,7 @@
-# AlphaGenome head-only fine-tuning on lentiMPRA activity (scalar sequence-to-value).
+# Two-stage AlphaGenome fine-tuning on lentiMPRA activity (scalar sequence-to-value).
 #
-# Uses the autosome-ru/human_legnet HepG2 data with a frozen-encoder readout, scoring
+# Trains a frozen-encoder readout, then reloads the best probe and unfreezes the encoder.
+# Uses the autosome-ru/human_legnet HepG2 data, scoring
 # the 281 bp reporter construct (CRE + promoter + barcode) down to one activity value.
 #
 # Prepare the data with the companion tutorial (tutorials/alphagenome_mpra_finetuning.py):
@@ -68,6 +69,12 @@ finetuning:
     hidden_sizes: [1024]
     dropout: 0.1
     input_length: ${data.input_length}
+
+two_stage:
+  enabled: true
+  second_stage_lr: 3e-4
+  second_stage_epochs: 50
+  unfreeze_groups: [encoder]
 
 hydra:
   job:

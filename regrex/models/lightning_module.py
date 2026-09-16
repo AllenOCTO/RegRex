@@ -268,6 +268,24 @@ class BaseLightningModule(L.LightningModule):
         resolved = getattr(self, "_finetune_policy", None)
         return resolved.policy if resolved is not None else None
 
+    def set_finetune_policy(self, policy: "FinetunePolicy") -> None:
+        """Apply a new policy before fitting and persist it in future checkpoints.
+
+        Args:
+            policy: Policy to resolve against the existing model. Call before building
+                the next stage's optimizer so it includes newly trainable parameters.
+        """
+        resolved = policy.resolve(cast(nn.Module, self.model))
+        resolved.apply()
+        self._finetune_policy = resolved
+        config = self.hparams.get("finetuning_config")
+        if config is not None:
+            config = copy.deepcopy(_to_plain(config))
+            config.pop("freezing", None)
+            config["policy"] = policy.to_dict()
+            self.hparams["finetuning_config"] = config
+        logger.info(resolved.describe())
+
     def _reassert_finetune_modes(self) -> None:
         """Re-apply module train/eval modes after Lightning flips the whole module."""
         resolved = getattr(self, "_finetune_policy", None)

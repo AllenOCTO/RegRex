@@ -11,6 +11,7 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.finetune_policy import FinetunePolicy, build_policy
+from regrex.training.two_stage import run_second_stage
 
 INPUT_DIM = 4
 NUM_TRACKS = 1
@@ -107,7 +108,39 @@ class _CheckpointPolicyLit(BaseLightningModule):
         return F.mse_loss(self.model(inputs), targets)
 
 
+@pytest.mark.parametrize(
+    "policy",
+    [
+        FinetunePolicy(mode="head_only"),
+        FinetunePolicy(mode="full"),
+        FinetunePolicy(mode="custom", frozen_groups=("backbone",)),
+        FinetunePolicy(mode="custom", trainable_groups=("head",)),
+        FinetunePolicy(
+            mode="custom",
+            frozen_groups=("backbone",),
+            trainable_groups=("backbone_norm",),
+            adapt_batchnorm=True,
+            freezing_structure={"backbone": ["backbone"], "backbone_norm": ["backbone.1"]},
+        ),
+    ],
+)
+def test_additional_trainable_groups_preserve_policy_settings(policy):
+    model = _TinyFinetuneModel()
+    expanded = policy.with_additional_trainable_groups(["backbone", "backbone"])
+    expanded.resolve(model).apply()
+
+    assert all(parameter.requires_grad for parameter in model.parameters())
+    assert all(module.training for module in model.backbone.modules())
+    assert all(module.training for module in model.head.modules())
+    assert expanded.adapt_batchnorm == policy.adapt_batchnorm
+    assert expanded.freezing_structure == policy.freezing_structure
+    assert expanded.trainable_groups.count("backbone") <= 1
+    assert policy.with_additional_trainable_groups([]) is policy
+    assert FinetunePolicy.from_config(expanded.to_dict()).to_dict() == expanded.to_dict()
+
+
 class TestPolicyCheckpoint:
+    @pytest.mark.parametrize("two_stage", [False, True])
     @pytest.mark.parametrize(
         "policy,norm_training,dropout_training,norm_trainable",
         [
@@ -133,7 +166,7 @@ class TestPolicyCheckpoint:
         ],
     )
     def test_single_stage_checkpoint_restores_policy(
-        self, tmp_path, policy, norm_training, dropout_training, norm_trainable
+        self, tmp_path, policy, norm_training, dropout_training, norm_trainable, two_stage
     ):
         from omegaconf import OmegaConf
 
@@ -158,6 +191,33 @@ class TestPolicyCheckpoint:
         trainer.fit(module, _loader())
         checkpoint = tmp_path / "policy.ckpt"
         trainer.save_checkpoint(checkpoint)
+
+        if two_stage:
+            group = "readout" if policy.freezing_structure else "backbone"
+            original_weights = module.model.backbone[0].weight.detach().clone()
+            module, trainer = run_second_stage(
+                stage1_best_ckpt=str(checkpoint),
+                module_class=_CheckpointPolicyLit,
+                second_stage_lr=1e-3,
+                second_stage_epochs=2,
+                unfreeze_groups=[group],
+                datamodule=L.LightningDataModule.from_datasets(train_dataset=_loader().dataset, batch_size=4),
+                make_trainer=_trainer,
+            )
+            policy = policy.with_additional_trainable_groups([group])
+            finetuning_config["policy"] = policy.to_dict()
+            if group == "backbone":
+                norm_training = dropout_training = norm_trainable = True
+                assert not torch.equal(module.model.backbone[0].weight, original_weights)
+            assert module.learning_rate == 1e-3
+            optimizer = trainer.optimizers[0]
+            assert optimizer.param_groups[0]["lr"] == 1e-3
+            assert {
+                id(parameter) for group_config in optimizer.param_groups for parameter in group_config["params"]
+            } == {id(parameter) for parameter in module.parameters() if parameter.requires_grad}
+            assert all(state["step"].item() == 8 for state in optimizer.state.values())
+            checkpoint = tmp_path / "stage2.ckpt"
+            trainer.save_checkpoint(checkpoint)
 
         saved = torch.load(checkpoint, weights_only=True)
         assert saved["hyper_parameters"]["finetuning_config"] == finetuning_config
@@ -192,6 +252,20 @@ class TestPolicyCheckpoint:
         else:
             torch.testing.assert_close(dropped, probe)
         assert not torch.equal(model.head_dropout(probe), probe)
+
+
+@pytest.mark.parametrize("filename", ["", "missing.ckpt"])
+def test_second_stage_requires_best_checkpoint(tmp_path, filename):
+    with pytest.raises(ValueError, match="no best checkpoint"):
+        run_second_stage(
+            stage1_best_ckpt=str(tmp_path / filename) if filename else "",
+            module_class=_CheckpointPolicyLit,
+            second_stage_lr=1e-3,
+            second_stage_epochs=1,
+            unfreeze_groups=["backbone"],
+            datamodule=L.LightningDataModule(),
+            make_trainer=_trainer,
+        )
 
 
 def _loader() -> DataLoader:

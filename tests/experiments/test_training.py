@@ -253,11 +253,23 @@ class TestRunnerAndTrainingResult:
     """``run_training`` (via ``TrainingExperiment.run``) fits and returns a ``TrainingResult``."""
 
     @pytest.mark.parametrize("injected", [False, True])
-    def test_removed_two_stage_rejected_by_shared_runner(self, injected) -> None:
+    def test_incomplete_two_stage_rejected_by_shared_runner(self, injected) -> None:
         config = OmegaConf.create({"two_stage": {"enabled": True}, "finetuning": {}})
 
-        with pytest.raises(ValueError, match="removed.*head_only, full, or custom"):
+        with pytest.raises(ValueError, match="second_stage_lr"):
             run_training(config, model=_TinyModel() if injected else None)
+
+    def test_two_stage_rejects_injected_model_before_initialization(self, monkeypatch) -> None:
+        config = OmegaConf.create(
+            {"two_stage": {"enabled": True, "second_stage_lr": 1e-4, "second_stage_epochs": 2}, "finetuning": {}}
+        )
+
+        def unexpected_call(*args, **kwargs):
+            pytest.fail("Injected two-stage models must be rejected before initialization")
+
+        monkeypatch.setattr("regrex.training.runner.resolve_output_dir", unexpected_call)
+        with pytest.raises(ValueError, match="config-built model.*injected models"):
+            run_training(config, model=_TinyModel())
 
     def test_custom_injected_model_policy_hook(self) -> None:
         class PolicyModel(_TinyModel):
