@@ -28,7 +28,7 @@ from omegaconf import DictConfig, OmegaConf, open_dict
 
 from regrex.experiments.identity import compute_experiment_id, resolve_config_for_identity
 from regrex.experiments.paths import resolve_output_dir
-from regrex.experiments.provenance import Provenance, build_provenance, write_provenance
+from regrex.experiments.provenance import Provenance, build_provenance, resolve_run_config, write_provenance
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
 from regrex.training.finetune_policy import build_policy
@@ -42,7 +42,7 @@ class TrainingResult:
     """Typed result of :func:`run_training`.
 
     Attributes:
-        config: The fully resolved config the run executed with.
+        config: Independent snapshot of resolved run settings, retaining unset Hydra metadata.
         experiment_id: Deterministic id of the scientific content of ``config`` (see
             :func:`regrex.experiments.identity.compute_experiment_id`).
         provenance: JSON-safe provenance record (git info, seed, device, timestamps).
@@ -428,8 +428,9 @@ def run_training(
 
     resolved_config = resolve_config_for_identity(cfg)
     experiment_id = compute_experiment_id(resolved_config)
+    run_config = resolve_run_config(cfg)
     provenance = build_provenance(
-        resolved_config,
+        run_config,
         experiment_id,
         started_at=started_at,
         completed_at=datetime.now(UTC),
@@ -440,7 +441,7 @@ def run_training(
     artifacts["provenance"] = write_provenance(resolved_output_dir, provenance)
 
     return TrainingResult(
-        config=cfg,
+        config=OmegaConf.create(run_config),
         experiment_id=experiment_id,
         provenance=provenance,
         output_dir=resolved_output_dir,

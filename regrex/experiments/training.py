@@ -242,7 +242,9 @@ class TrainingExperiment:
                 talk about "the model's output head" without a second config system).
                 Mutually exclusive with ``adapter``.
             adapter: Overrides merged onto ``finetuning.adapter`` (e.g.
-                ``{"num_tracks": 32}``). Mutually exclusive with ``head``.
+                ``{"model_type": "borzoi"}``). Mutually exclusive with ``head``.
+                Output track count is derived from dataset target names; an optional
+                ``num_tracks`` must match that count when the model is constructed.
             loss: ``conf/loss/*.yaml`` preset. ``None`` keeps the preset's default.
             optimizer: ``conf/optimizer/*.yaml`` preset. ``None`` keeps the preset's
                 default.

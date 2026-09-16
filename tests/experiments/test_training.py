@@ -5,6 +5,8 @@ serialization reporting, and :class:`TrainingResult`.
 
 from __future__ import annotations
 
+import json
+
 import lightning as L
 import pytest
 import torch
@@ -14,8 +16,14 @@ from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from regrex.experiments.compose import compose_experiment_config
+from regrex.experiments.identity import compute_experiment_id, resolve_config_for_identity
+from regrex.experiments.provenance import resolve_run_config
 from regrex.experiments.training import FINETUNE_PRESETS, TrainingExperiment
-from regrex.training.runner import TrainingResult, _apply_injected_finetune_policy, run_training
+from regrex.training.runner import (
+    TrainingResult,
+    _apply_injected_finetune_policy,
+    run_training,
+)
 
 
 class _TinyModel(L.LightningModule):
@@ -252,6 +260,70 @@ class TestLiveObjectSerialization:
 class TestRunnerAndTrainingResult:
     """``run_training`` (via ``TrainingExperiment.run``) fits and returns a ``TrainingResult``."""
 
+    def test_full_provenance_preserves_operational_fields_without_changing_identity(self) -> None:
+        config = OmegaConf.create(
+            {
+                "seed": 7,
+                "data": {"num_workers": 2, "zarr_root": "/data/run.zarr"},
+                "logger": {"save_dir": "/output/logs", "tags": ["seed-${seed}"]},
+                "checkpoint_path": "/checkpoints/start.ckpt",
+                "hydra": {"job": {"num": "???"}, "sweep": {"subdir": "${hydra.job.num}"}},
+            }
+        )
+        identity = compute_experiment_id(resolve_config_for_identity(config))
+        recorded = resolve_run_config(config)
+        assert recorded["data"] == {"num_workers": 2, "zarr_root": "/data/run.zarr"}
+        assert recorded["logger"] == {"save_dir": "/output/logs", "tags": ["seed-7"]}
+        assert recorded["checkpoint_path"] == "/checkpoints/start.ckpt"
+        assert recorded["hydra"] == {"job": {"num": "???"}, "sweep": {"subdir": "${hydra.job.num}"}}
+        config.data.num_workers = 8
+        config.logger.save_dir = "/other/logs"
+        assert compute_experiment_id(resolve_config_for_identity(config)) == identity
+        assert resolve_run_config(config) != recorded
+
+    def test_provenance_does_not_hide_invalid_run_interpolations(self) -> None:
+        from omegaconf.errors import InterpolationToMissingValueError
+
+        config = OmegaConf.create({"missing": "???", "learning_rate": "${missing}"})
+        with pytest.raises(InterpolationToMissingValueError):
+            resolve_run_config(config)
+
+    @pytest.mark.parametrize("configured_tracks", [None, 2, 3])
+    def test_facade_adapter_track_count_at_runtime(self, configured_tracks) -> None:
+        from regrex.models.lightning_module import BaseLightningModule
+
+        experiment = TrainingExperiment.finetune(
+            preset="borzoi",
+            adapter={"model_type": "generic", "head_attr_name": "head", "num_tracks": configured_tracks},
+        )
+        experiment.config.finetuning.pretrained_model = {
+            "_target_": "tests.training.test_finetune_policy._TinyFinetuneModel"
+        }
+        arguments = {
+            "mode": "single-species",
+            "species": "human",
+            "target_names": ["track_a", "track_b"],
+            "model_config": {},
+            "optimizer_config": {"_target_": "torch.optim.Adam"},
+            "scheduler_config": {},
+            "loss_fn_config": {"_target_": "torch.nn.MSELoss"},
+            "learning_rate": 1e-3,
+            "train_metrics_config": [],
+            "val_metrics_config": [],
+            "finetuning_config": experiment.config.finetuning,
+        }
+        if configured_tracks == 3:
+            with pytest.raises(ValueError, match="num_tracks=3.*2 dataset target names"):
+                BaseLightningModule(**arguments)
+            return
+
+        module = BaseLightningModule(**arguments)
+        prediction = module.model(torch.randn(4, 4))
+        assert prediction.shape == (4, 2)
+        prediction.sum().backward()
+        assert module.model.base_model.head.weight.grad is not None
+        assert module.model.target_names == ["track_a", "track_b"]
+
     @pytest.mark.parametrize("injected", [False, True])
     def test_incomplete_two_stage_rejected_by_shared_runner(self, injected) -> None:
         config = OmegaConf.create({"two_stage": {"enabled": True}, "finetuning": {}})
@@ -328,22 +400,56 @@ class TestRunnerAndTrainingResult:
         assert restored.model.backbone_dropout.training is (mode == "full")
         assert restored.model.head_dropout.training
 
-    def test_run_training_with_injected_model_and_datamodule(self, tmp_path) -> None:
+    @pytest.mark.parametrize("logger_enabled", [False, True])
+    def test_run_training_with_injected_model_and_datamodule(self, tmp_path, monkeypatch, logger_enabled) -> None:
+        monkeypatch.setenv("HYDRA_OUTPUT_DIR", str(tmp_path))
         experiment = TrainingExperiment.train(
             model="dilated_cnn",
             name=f"{tmp_path.parent.name}_{tmp_path.name}_tiny_fit",
-            overrides=_FAST_FIT_OVERRIDES,
-            extra_overrides=_FAST_FIT_EXTRA_OVERRIDES,
+            overrides={**_FAST_FIT_OVERRIDES, "hydra.run.dir": str(tmp_path / "tiny_fit")},
+            extra_overrides=[
+                override for override in _FAST_FIT_EXTRA_OVERRIDES if not (logger_enabled and override == "~logger")
+            ],
             model_object=_TinyModel(),
             datamodule_object=_TinyDataModule(),
         )
+        if logger_enabled:
+            experiment.config.logger = {
+                "_target_": "lightning.pytorch.loggers.CSVLogger",
+                "save_dir": "${hydra:runtime.output_dir}",
+                "name": "logs",
+                "version": 0,
+            }
         result = experiment.run()
 
         assert isinstance(result, TrainingResult)
         assert result.experiment_id == experiment.experiment_id
         assert result.output_dir.exists()
+        assert result.output_dir.is_relative_to(tmp_path)
         assert (result.output_dir / "provenance.json").exists()
         assert "train__loss" in result.metrics or "val__loss" in result.metrics
+        recorded = json.loads((result.output_dir / "provenance.json").read_text())["config"]
+        assert recorded["data"]["num_workers"] == experiment.config.data.num_workers
+        assert recorded["hydra"]["runtime"]["output_dir"] == str(result.output_dir)
+        assert recorded["callbacks"]["model_checkpoint"]["dirpath"] == str(result.output_dir / "checkpoints")
+        assert all(path.is_relative_to(tmp_path) for path in result.artifacts.values())
+        if logger_enabled:
+            logged = OmegaConf.load(result.output_dir / "logs" / "version_0" / "hparams.yaml")
+            assert logged.logger.save_dir == str(result.output_dir)
+            assert logged.callbacks.model_checkpoint.dirpath == str(result.output_dir / "checkpoints")
+
+        assert result.config is not experiment.config
+        snapshot = OmegaConf.to_container(result.config, resolve=False)
+        TrainingExperiment.train(
+            model="dilated_cnn",
+            name="second_experiment",
+            overrides={"hydra.run.dir": str(tmp_path / "second")},
+        )
+        experiment.config.seed += 1
+        assert result.config.callbacks.model_checkpoint.dirpath == str(result.output_dir / "checkpoints")
+        assert result.config.trainer.default_root_dir == str(result.output_dir)
+        assert result.config.data.seed == recorded["seed"]
+        assert OmegaConf.to_container(result.config, resolve=False) == snapshot
 
     def test_run_training_direct_matches_experiment_run(self, tmp_path) -> None:
         """``regrex.train``'s adapter and ``TrainingExperiment.run`` call the same runner."""

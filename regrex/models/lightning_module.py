@@ -217,6 +217,14 @@ class BaseLightningModule(L.LightningModule):
         if adapter_config:
             model_type = adapter_config.get("model_type", "generic")
             adapter_kwargs = {k: v for k, v in adapter_config.items() if k != "model_type"}
+            configured_tracks = adapter_kwargs.pop("num_tracks", None)
+            if configured_tracks is not None and configured_tracks != num_tracks:
+                message = (
+                    f"finetuning.adapter.num_tracks={configured_tracks} does not match "
+                    f"the {num_tracks} dataset target names; output tracks are data-derived."
+                )
+                logger.error(message)
+                raise ValueError(message)
             finetuning_model = get_adapter_for_model(
                 model=pretrained_model,
                 model_type=model_type,

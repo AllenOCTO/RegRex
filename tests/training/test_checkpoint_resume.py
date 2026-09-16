@@ -198,6 +198,41 @@ def test_setup_logger_returns_none_when_no_logger_key(run_dir):
     assert setup_logger_with_wandb_resume(cfg) is None
 
 
+@pytest.mark.parametrize("resume", [False, True])
+def test_setup_logger_resolves_composed_config_with_unset_hydra_metadata(run_dir, resume):
+    run_id = "composed_run"
+    if resume:
+        save_wandb_run_id(run_dir, run_id)
+    cfg = OmegaConf.create(
+        {
+            "seed": 7,
+            "hydra": {
+                "runtime": {"output_dir": str(run_dir)},
+                "job": {"num": "???"},
+                "sweep": {"subdir": "${hydra.job.num}"},
+            },
+            "logger": {
+                "_target_": "lightning.pytorch.loggers.WandbLogger",
+                "save_dir": "${hydra.runtime.output_dir}",
+            },
+            "data": {"num_workers": 2, "seed": "${seed}"},
+        }
+    )
+    mock_logger = MagicMock()
+    mock_logger.experiment.id = run_id
+
+    with patch("regrex.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger) as instantiate:
+        assert setup_logger_with_wandb_resume(cfg) is mock_logger
+
+    mock_logger.log_hyperparams.assert_called_once()
+    logged = mock_logger.log_hyperparams.call_args.args[0]
+    assert logged["logger"]["save_dir"] == str(run_dir)
+    assert logged["data"] == {"num_workers": 2, "seed": 7}
+    assert logged["hydra"]["sweep"]["subdir"] == "${hydra.job.num}"
+    assert (instantiate.call_args.kwargs.get("resume") == "allow") is resume
+    assert get_wandb_run_id(run_dir) == run_id
+
+
 def test_setup_logger_resumes_wandb_run(run_dir):
     """When wandb_run_id.txt exists, the WandbLogger is created with id and resume."""
     run_id = "existing_run_42"

@@ -15,6 +15,7 @@ import hydra
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
+from regrex.experiments.provenance import resolve_run_config
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -142,7 +143,7 @@ def setup_logger_with_wandb_resume(cfg: DictConfig) -> object | None:
     if lightning_logger is None:
         return None
 
-    lightning_logger.log_hyperparams(OmegaConf.to_container(cfg, resolve=True))
+    lightning_logger.log_hyperparams(resolve_run_config(cfg))
 
     if is_wandb:
         # Persist run ID for future restarts.  Accessing .experiment triggers

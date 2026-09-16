@@ -90,7 +90,15 @@ merge overrides onto `finetuning.adapter`. Any argument left as `None` keeps tha
 composed default. Precedence, from lowest to highest, is facade keyword arguments
 (including `head`/`adapter`) → `overrides` → `extra_overrides`. For example,
 `adapter={"num_tracks": 7}` with `overrides={"finetuning.adapter.num_tracks": 11}` uses
-11 tracks; adding `extra_overrides=["++finetuning.adapter.num_tracks=13"]` uses 13 instead.
+11 as the configured count; adding `extra_overrides=["++finetuning.adapter.num_tracks=13"]`
+sets it to 13 instead. This does not change the dataset: the configured count must match
+the number of dataset target names at model construction or the run raises `ValueError`.
+Normally omit `num_tracks` and let the adapter infer it from the data.
+
+Run provenance retains the full configuration, including worker counts, logger settings,
+checkpoint paths, and available Hydra metadata. Operational settings are excluded only
+from the experiment ID. Unset values and unused Hydra sweep templates remain explicit
+in provenance rather than being fabricated or silently dropped.
 
 ## AlphaGenome finetuning
 

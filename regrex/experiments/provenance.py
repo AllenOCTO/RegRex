@@ -8,7 +8,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
+
+from omegaconf import DictConfig, ListConfig, OmegaConf
+from omegaconf.errors import InterpolationToMissingValueError, MissingMandatoryValue
 
 import regrex
 from regrex.experiments.identity import canonical_value
@@ -42,6 +45,40 @@ class Provenance:
     def to_json_dict(self) -> dict[str, object]:
         """Return this provenance record as a plain JSON-safe dict."""
         return asdict(self)
+
+
+def resolve_run_config(config: DictConfig) -> dict[str, object]:
+    """Resolve run settings while retaining unset values and unused Hydra templates.
+
+    Args:
+        config: Run configuration with optional Hydra runtime and sweep metadata.
+
+    Returns:
+        An independent plain mapping suitable for logging and provenance. Explicit
+        missing values and Hydra interpolations into unset sweep metadata are retained.
+    """
+
+    def resolve_node(node: Any, hydra_metadata: bool = False) -> Any:
+        if not isinstance(node, (DictConfig, ListConfig)):
+            return node
+        raw: Any = OmegaConf.to_container(node, resolve=False)
+        keys = node.keys() if isinstance(node, DictConfig) else range(len(node))
+        resolved = {}
+        for key in keys:
+            if OmegaConf.is_missing(node, key):
+                resolved[key] = raw[key]
+                continue
+            allow_missing = hydra_metadata or (node is config and key == "hydra")
+            try:
+                value = node[key] if isinstance(node, DictConfig) else node[cast(int, key)]
+                resolved[key] = resolve_node(value, allow_missing)
+            except (InterpolationToMissingValueError, MissingMandatoryValue):
+                if not allow_missing:
+                    raise
+                resolved[key] = raw[key]
+        return list(resolved.values()) if isinstance(node, ListConfig) else resolved
+
+    return cast(dict[str, object], resolve_node(config))
 
 
 def build_provenance(
