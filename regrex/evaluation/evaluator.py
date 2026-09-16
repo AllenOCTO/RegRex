@@ -4,6 +4,7 @@ Iterates over manifest entries, loads models and data, runs predictions,
 computes metrics, and produces a tidy results DataFrame.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -15,6 +16,7 @@ from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 
 from regrex.evaluation._config_helpers import get_config_dir
+from regrex.evaluation.accessibility import write_accessibility_report
 from regrex.evaluation.manifest import (
     EvalEntry,
     EvaluationManifest,
@@ -62,16 +64,17 @@ class EvaluationResults:
     validated_enhancer: ValidatedEnhancerResult | None = None
 
 
-def _resolve_data_config(dataset_name: str, seed: int) -> DictConfig:
-    """Load a data config from conf/data/{dataset_name}.yaml.
+def _resolve_data_config(dataset_name: str, seed: int, *, overrides: Mapping[str, object] | None = None) -> DictConfig:
+    """Load a named conf/data preset or an explicit YAML path.
 
     Loads the YAML directly via OmegaConf (avoids GlobalHydra conflicts when
     called inside a ``@hydra.main()`` process) and resolves the ``${seed}``
     interpolation.
 
     Args:
-        dataset_name: Name matching a YAML file under ``conf/data/``.
+        dataset_name: Name under ``conf/data/`` or path to a data-module YAML.
         seed: Random seed to interpolate into the config.
+        overrides: Entry-specific settings merged before resolving interpolations.
 
     Returns:
         Resolved DictConfig for the data module.
@@ -80,13 +83,18 @@ def _resolve_data_config(dataset_name: str, seed: int) -> DictConfig:
         FileNotFoundError: If the data config file does not exist.
     """
     config_dir = get_config_dir()
-    data_config_path = config_dir / "data" / f"{dataset_name}.yaml"
+    dataset_path = Path(dataset_name)
+    data_config_path = (
+        dataset_path if dataset_path.suffix in (".yaml", ".yml") else config_dir / "data" / f"{dataset_name}.yaml"
+    )
 
     if not data_config_path.exists():
         logger.error("Data config not found: %s", data_config_path)
         raise FileNotFoundError(f"Data config not found: {data_config_path}")
 
     cfg = OmegaConf.load(data_config_path)
+    if overrides:
+        cfg = OmegaConf.merge(cfg, dict(overrides))
     # Resolve ${seed} interpolation by providing it as a parent context
     parent = OmegaConf.create({"seed": seed})
     cfg = OmegaConf.merge(parent, {"data": cfg})
@@ -229,7 +237,8 @@ def _run_stage1_evaluation(
 
         model = load_model(entry.model, device=str(device))
 
-        data_cfg = _resolve_data_config(entry.dataset, seed)
+        data_cfg = _resolve_data_config(entry.dataset, seed, overrides=entry.data_overrides)
+        resolved_data = cast(dict[str, object], OmegaConf.to_container(data_cfg, resolve=True))
         datamodule = instantiate(data_cfg)
         needs_train_val = any(s in ("train", "val") for s in entry.splits)
         if needs_train_val:
@@ -245,9 +254,10 @@ def _run_stage1_evaluation(
             device=device,
             cache_dir=cache_dir,
             model_reference=entry.model,
-            data_config=cast(dict[str, object], OmegaConf.to_container(data_cfg, resolve=True)),
+            data_config=resolved_data,
             species_list=entry.eval_species,
             use_cache=use_cache,
+            validate_target_names=entry.accessibility is not None,
         )
 
         for bundle in bundles.values():
@@ -283,6 +293,34 @@ def _run_stage1_evaluation(
 
             metric_results = _compute_metrics_for_bundle(bundle, entry.metrics, device, metric_batch_size)
 
+            if entry.accessibility is not None:
+                per_track = write_accessibility_report(
+                    bundle,
+                    entry.accessibility,
+                    output_dir=Path(cfg.get("output_dir", "eval_output")),
+                    entry_name=entry.name,
+                    model_reference=entry.model,
+                    dataset=entry.dataset,
+                    reporting_space=reporting_space,
+                    seed=seed,
+                    data_config=resolved_data,
+                )
+                for metric in ("pearson", "spearman"):
+                    values = per_track[metric].dropna().to_numpy()
+                    metric_results.append(
+                        {
+                            "metric": f"accessibility_{metric}",
+                            "mean": float(values.mean()) if values.size else float("nan"),
+                            "median": float(np.median(values)) if values.size else float("nan"),
+                            "std": float(values.std()) if values.size else float("nan"),
+                            "n_tracks": len(per_track),
+                            "target_names": per_track["track"].tolist(),
+                            "reporting_space": (
+                                f"log1p({reporting_space})" if entry.accessibility.log_transform else reporting_space
+                            ),
+                        }
+                    )
+
             for result in metric_results:
                 all_rows.append(
                     {
@@ -295,10 +333,10 @@ def _run_stage1_evaluation(
                         "median": result["median"],
                         "std": result["std"],
                         "n_tracks": result["n_tracks"],
-                        "target_names": list(bundle.target_names),
+                        "target_names": result.get("target_names", list(bundle.target_names)),
                         # Values from different spaces are not comparable, and nothing else in
                         # the row distinguishes them.
-                        "reporting_space": reporting_space,
+                        "reporting_space": result.get("reporting_space", reporting_space),
                     }
                 )
 

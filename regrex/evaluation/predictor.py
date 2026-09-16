@@ -318,6 +318,7 @@ def predict_and_cache(
     *,
     model_reference: str | None = None,
     data_config: Mapping[str, object] | None = None,
+    validate_target_names: bool = False,
 ) -> dict[str | tuple[str, str], PredBundle]:
     """Predict and cache each requested split and head without merging identities.
 
@@ -333,6 +334,8 @@ def predict_and_cache(
         model_reference: Manifest model reference used to load ``model``.
         data_config: Fully resolved data-module configuration. Cache reuse is
             disabled when omitted because the dataset identity is incomplete.
+        validate_target_names: Require the dataset's ordered vocabulary to match
+            the model before inference or cache reuse (accessibility reports).
 
     Returns:
         Bundles ordered by split and species. Single-head runs use split keys;
@@ -352,6 +355,21 @@ def predict_and_cache(
 
     for split in splits:
         loader = _get_eval_dataloader(datamodule, split)
+        if validate_target_names:
+            for route in routes:
+                dataset = _species_dataset(loader.dataset, route.species)
+                names = getattr(dataset, "celltype_names", None)
+                if names is None:
+                    names = getattr(dataset, "target_names", None)
+                if names is None or list(names) != list(route.target_names):
+                    msg = (
+                        f"Accessibility target vocabulary/order mismatch for split {split!r}, "
+                        f"species {route.species!r}. Dataset target_names/celltype_names must exactly match "
+                        "the checkpoint; use its original measured target matrix, not a different normalization "
+                        "or cell-type subset. Tracks are never aligned by position alone."
+                    )
+                    logger.error(msg)
+                    raise ValueError(msg)
         dataset_identity = build_dataset_cache_identity(loader.dataset)
 
         split_bundles: dict[str | None, PredBundle] = {}

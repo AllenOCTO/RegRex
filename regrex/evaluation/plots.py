@@ -1,4 +1,4 @@
-"""Plotting helpers for validated-enhancer evaluation outputs.
+"""Plotting helpers for accessibility and validated-enhancer evaluation outputs.
 
 Most plots derive from the per-row results table produced by
 :func:`regrex.evaluation.validated_enhancers.run_validated_enhancer_eval`.
@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import matplotlib
 
@@ -22,7 +23,140 @@ from sklearn.metrics import auc, roc_curve
 
 from regrex.utils.logger import setup_logger
 
+if TYPE_CHECKING:
+    from regrex.evaluation.accessibility import AccessibilityConfig, AccessibilityCorrelations
+
 logger = setup_logger(__name__)
+
+
+def plot_accessibility_heatmap(
+    result: AccessibilityCorrelations,
+    config: AccessibilityConfig,
+    out: Path,
+    *,
+    title: str,
+) -> None:
+    """Plot measured upper / predicted lower correlations on identical cell-type axes."""
+    names = result.per_track["track"].tolist()
+    cmap = plt.get_cmap(config.cmap).copy()
+    cmap.set_bad("lightgrey")
+    fig, ax = plt.subplots(figsize=(config.heatmap_size, config.heatmap_size), layout="constrained")
+    try:
+        image = ax.imshow(
+            np.ma.masked_invalid(result.combined_correlation),
+            cmap=cmap,
+            vmin=config.vmin,
+            vmax=config.vmax,
+            interpolation="nearest",
+        )
+        ax.set_xticks(range(len(names)), names, rotation=90, fontsize=config.label_fontsize)
+        ax.set_yticks(range(len(names)), names, fontsize=config.label_fontsize)
+        transform = "log1p" if config.log_transform else "untransformed"
+        ax.set_title(
+            f"{title}\nUpper: measured | Lower: predicted | Diagonal: measured vs predicted\n"
+            f"{config.correlation_method.capitalize()}, {transform}; {len(result.measured):,} peaks",
+            fontsize=config.title_fontsize,
+        )
+        ax.set_xlabel("Cell type")
+        ax.set_ylabel("Cell type")
+        fig.colorbar(
+            image, ax=ax, shrink=0.7, label=f"{config.correlation_method.capitalize()} correlation", extend="both"
+        )
+        for suffix in ("png", "pdf"):
+            fig.savefig(out / f"correlation_heatmap.{suffix}", dpi=config.dpi)
+    finally:
+        plt.close(fig)
+
+
+def _draw_accessibility_scatter(
+    ax: plt.Axes,
+    measured: np.ndarray,
+    predicted: np.ndarray,
+    config: AccessibilityConfig,
+    rng: np.random.Generator,
+    *,
+    title: str,
+    reporting_space: str,
+) -> None:
+    n_values = measured.size
+    if config.max_scatter_points is not None and n_values > config.max_scatter_points:
+        sample = rng.choice(n_values, size=config.max_scatter_points, replace=False)
+        measured, predicted = measured[sample], predicted[sample]
+    if config.density_indication:
+        points = ax.hexbin(
+            measured, predicted, gridsize=config.scatter_gridsize, mincnt=1, bins="log", cmap=config.cmap
+        )
+        ax.figure.colorbar(points, ax=ax, label="Plotted points per hexagon (log scale)")
+    else:
+        ax.scatter(measured, predicted, s=config.scatter_point_size, alpha=config.scatter_alpha, rasterized=True)
+    ax.margins(config.scatter_padding)
+    if config.square or config.identity_line:
+        # Matplotlib expands constant-valued axes safely; share those limits
+        # instead of inventing a signal-scale-dependent minimum range.
+        xlim, ylim = ax.get_xlim(), ax.get_ylim()
+        limits = (min(xlim[0], ylim[0]), max(xlim[1], ylim[1]))
+        if config.identity_line:
+            ax.plot(limits, limits, "--", color="black", linewidth=1, label="y = x")
+            ax.legend(loc="lower right")
+        if config.square:
+            ax.set_xlim(limits)
+            ax.set_ylim(limits)
+            ax.set_aspect("equal", adjustable="box")
+    scale = f"log1p({reporting_space})" if config.log_transform else reporting_space
+    ax.set_xlabel(f"Measured accessibility [{scale}]")
+    ax.set_ylabel(f"Predicted accessibility [{scale}]")
+    ax.set_title(f"{title}\nPlotted {measured.size:,} / {n_values:,} values", fontsize=config.scatter_fontsize)
+
+
+def plot_accessibility_scatter(
+    result: AccessibilityCorrelations,
+    config: AccessibilityConfig,
+    out: Path,
+    *,
+    title: str,
+    reporting_space: str,
+    seed: int,
+) -> None:
+    """Plot pooled peak/track values and, optionally, one PDF page per cell type.
+
+    Density uses hexagonal counts of the displayed points, not a KDE. Sampling
+    affects rendering only; annotations refer to full-data per-track statistics.
+    """
+    from matplotlib.backends.backend_pdf import PdfPages
+
+    rng = np.random.default_rng(seed)
+    median = result.per_track["pearson"].median()
+    fig, ax = plt.subplots(figsize=config.scatter_size, layout="constrained")
+    try:
+        _draw_accessibility_scatter(
+            ax,
+            result.measured.reshape(-1),
+            result.predicted.reshape(-1),
+            config,
+            rng,
+            title=f"{title}\nMedian per-cell-type Pearson r = {median:.3f} (all retained peaks)",
+            reporting_space=reporting_space,
+        )
+        fig.savefig(out / "scatter.png", dpi=config.dpi)
+    finally:
+        plt.close(fig)
+    if config.scatter_per_track:
+        with PdfPages(out / "scatter_per_track.pdf") as pdf:
+            for index, (_, row) in enumerate(result.per_track.iterrows()):
+                fig, ax = plt.subplots(figsize=config.scatter_size, layout="constrained")
+                try:
+                    _draw_accessibility_scatter(
+                        ax,
+                        result.measured[:, index],
+                        result.predicted[:, index],
+                        config,
+                        rng,
+                        title=f"{title}\n{row['track']} | Pearson r = {row['pearson']:.3f}, Spearman = {row['spearman']:.3f}",
+                        reporting_space=reporting_space,
+                    )
+                    pdf.savefig(fig, dpi=config.dpi)
+                finally:
+                    plt.close(fig)
 
 
 def _ordered_labels(per_row: pd.DataFrame) -> list[str]:

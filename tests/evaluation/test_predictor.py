@@ -237,6 +237,26 @@ def test_matching_identity_reuses_cache(tmp_path: Path) -> None:
     torch.testing.assert_close(torch.from_numpy(second), torch.from_numpy(first))
 
 
+def test_accessibility_rejects_changed_target_names_before_cache_reuse(tmp_path: Path) -> None:
+    model = _CountingModel()
+    datamodule = _PredictionDataModule()
+    arguments = {
+        "model": model,
+        "datamodule": datamodule,
+        "entry_name": "accessibility",
+        "splits": ["test"],
+        "device": torch.device("cpu"),
+        "cache_dir": tmp_path,
+        "data_config": {"seed": 42},
+        "validate_target_names": True,
+    }
+    predict_and_cache(**arguments)
+    datamodule.test_dataset.celltype_names = ["another_cell_type"]
+    with pytest.raises(ValueError, match="vocabulary/order mismatch"):
+        predict_and_cache(**arguments)
+    assert model.calls == 1
+
+
 def test_cache_metadata_does_not_persist_data_config(tmp_path: Path) -> None:
     cache_dir = tmp_path / "cache"
     _predict(

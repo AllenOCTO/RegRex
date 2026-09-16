@@ -25,8 +25,10 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
 from omegaconf import DictConfig, ListConfig, OmegaConf
+from omegaconf.errors import OmegaConfBaseException
 
 from regrex.data.bigwig_signal import BIGWIG_SUMMARY_METHODS, BigWigSummary
+from regrex.evaluation.accessibility import AccessibilityConfig
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
@@ -186,7 +188,9 @@ class EvalEntry:
     Args:
         name: Identity label for this entry (defaults to ``model`` when omitted).
         model: Model reference to load — a Lightning ``.ckpt`` path for Stage 1.
-        dataset: Name of a ``conf/data/*`` config (resolved by Hydra compose).
+        dataset: Name of a ``conf/data/*`` preset or explicit data-module YAML path.
+        data_overrides: Entry-specific data settings merged into that preset.
+        accessibility: Opt-in paired peak accessibility plots and correlations.
         splits: Which data splits to evaluate on.
         metrics: Which metrics to compute (keys into :data:`METRIC_REGISTRY`).
         eval_species: Species whose data to score (for multi-species datasets).
@@ -207,11 +211,20 @@ class EvalEntry:
     eval_species: list[str] | None = None
     model_species: str | None = None
     inverse_transform: str | Mapping[str, object] | None = None
+    data_overrides: dict[str, object] = field(default_factory=dict)
+    accessibility: AccessibilityConfig | None = None
 
 
 def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
     """Construct an :class:`EvalEntry` from an expanded entry config dict."""
     _require_entry_fields(raw, ("model", "dataset"), index)
+
+    if str(raw["dataset"]).strip() in ("", "??", "???"):
+        msg = (
+            f"Entry {index}: set 'dataset' to a data preset or YAML path with this model's measured targets and splits"
+        )
+        logger.error(msg)
+        raise ValueError(msg)
 
     splits_raw = raw.get("splits", ["test"])
     if not isinstance(splits_raw, (ListConfig, list)):
@@ -259,6 +272,26 @@ def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
     )
 
     model = str(raw["model"])
+    overrides = raw.get("data_overrides", {})
+    if not isinstance(overrides, Mapping):
+        msg = f"Entry {index} 'data_overrides' must be a mapping"
+        logger.error(msg)
+        raise ValueError(msg)
+    accessibility_raw = raw.get("accessibility")
+    accessibility = None
+    if accessibility_raw is not None and accessibility_raw is not False:
+        if accessibility_raw is True:
+            accessibility_raw = {}
+        if not isinstance(accessibility_raw, Mapping):
+            msg = f"Entry {index} 'accessibility' must be a mapping or boolean"
+            logger.error(msg)
+            raise ValueError(msg)
+        try:
+            structured = OmegaConf.merge(OmegaConf.structured(AccessibilityConfig), dict(accessibility_raw))
+            accessibility = cast(AccessibilityConfig, OmegaConf.to_object(structured))
+        except (ValueError, TypeError, OmegaConfBaseException) as exc:
+            logger.error("Invalid accessibility options for entry %d: %s", index, exc)
+            raise
     entry = EvalEntry(
         name=str(raw.get("name") or model),
         model=model,
@@ -268,6 +301,8 @@ def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
         eval_species=eval_species,
         model_species=model_species,
         inverse_transform=cast("str | Mapping[str, object] | None", inverse_transform),
+        data_overrides=dict(overrides),
+        accessibility=accessibility,
     )
 
     if not Path(entry.model).exists():
