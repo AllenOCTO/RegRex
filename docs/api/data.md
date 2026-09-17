@@ -62,6 +62,43 @@ usage patterns.
 `build_from_cfg`: `python -m regrex.data.zarr_build` and `DataPreparationJob(...).run()`
 delegate to the exact same build implementation.
 
+For a single species, pass input paths directly; no Hydra or OmegaConf setup is required:
+
+```python
+from regrex.data.preparation_job import DataPreparationJob
+
+job = DataPreparationJob.from_inputs(
+  fasta="reference.fa",
+  regions="regions.bed",
+  tracks={
+    "celltype_A": "celltype_A.bw",
+    "celltype_B": "celltype_B.bw",
+  },
+  species="Homo_sapiens",
+  output="outputs/dataset.zarr",
+  sequence_length=1000,
+  bin_size=100,
+)
+
+preview = job.preview()
+job.save_config("outputs/preparation.yaml")
+result = job.run()
+```
+
+Paths accept strings or `pathlib.Path` objects. Track insertion order determines target
+order. Omitting `bin_size` scores each original BED region as one target bin; setting it
+scores the sequence window in bins of that width. Signal aggregation defaults to `mean`;
+use `aggregation_method="sum"` for summed signal.
+
+Construction validates basic arguments without reading input files. Inspect
+`preview.compatibility` and `preview.non_serializable` before running; preview does not
+check input-file existence or contents. Use a fresh output path for a new dataset.
+`result.output_dir` points to the Zarr store and `result.provenance_path` to its provenance.
+The generated configuration remains available as `job.config`.
+
+For presets, multiple species, or advanced preprocessing options, the existing
+`DataPreparationJob.from_config(...)` and `DataPreparationJob(config)` APIs remain available.
+
 ::: regrex.data.preparation_job
     options:
       show_source: true

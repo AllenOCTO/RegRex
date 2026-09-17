@@ -15,7 +15,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 from omegaconf import DictConfig, OmegaConf
 
@@ -57,6 +57,82 @@ class DataPreparationJob:
 
     def __init__(self, config: DictConfig) -> None:
         self.config = config
+
+    @classmethod
+    def from_inputs(
+        cls,
+        *,
+        fasta: str | Path,
+        regions: str | Path,
+        tracks: Mapping[str, str | Path],
+        species: str,
+        output: str | Path,
+        sequence_length: int,
+        bin_size: int | None = None,
+        batch_size: int = 64,
+        aggregation_method: Literal["mean", "sum"] = "mean",
+        chrom_mapping: str | Path | None = None,
+    ) -> DataPreparationJob:
+        """Create a single-species job without constructing a configuration manually.
+
+        Args:
+            fasta: Reference genome FASTA path.
+            regions: BED path defining the regions to process.
+            tracks: Output track names mapped to BigWig paths, in target order.
+            species: Name of the species group in the output store.
+            output: Destination Zarr store path.
+            sequence_length: Input sequence window length in base pairs.
+            bin_size: Target bin width in base pairs; None scores each original
+                BED region as a single bin.
+            batch_size: Number of regions processed per batch.
+            aggregation_method: Reduction applied to BigWig signal within each bin.
+            chrom_mapping: Optional chromosome-name mapping file.
+
+        Returns:
+            A job with an inspectable, saveable configuration. No input files are read.
+
+        Raises:
+            ValueError: Species or tracks are empty, sizes are not positive integers,
+                or the aggregation method is unsupported.
+        """
+        if not species.strip() or not tracks or any(not name.strip() for name in tracks):
+            message = "species and tracks must contain non-empty names"
+            logger.error(message)
+            raise ValueError(message)
+        sizes = {"sequence_length": sequence_length, "batch_size": batch_size}
+        if bin_size is not None:
+            sizes["bin_size"] = bin_size
+        for name, value in sizes.items():
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                message = f"{name} must be a positive integer"
+                logger.error(message)
+                raise ValueError(message)
+        if aggregation_method not in ("mean", "sum"):
+            message = "aggregation_method must be 'mean' or 'sum'"
+            logger.error(message)
+            raise ValueError(message)
+
+        return cls(
+            OmegaConf.create(
+                {
+                    "preprocess": {
+                        "out_zarr": str(output),
+                        "sequence_length": sequence_length,
+                        "bin_size": bin_size,
+                        "batch_size": batch_size,
+                        "aggregation_method": aggregation_method,
+                        "species": {
+                            species: {
+                                "fasta": str(fasta),
+                                "bed": str(regions),
+                                "bigwigs": {name: str(path) for name, path in tracks.items()},
+                                "chrom_mapping": str(chrom_mapping) if chrom_mapping is not None else None,
+                            }
+                        },
+                    }
+                }
+            )
+        )
 
     @classmethod
     def from_config(

@@ -80,6 +80,91 @@ class TestDataPreparationJobConfig:
         assert job.config.preprocess.batch_size == 99
 
 
+class TestDataPreparationJobInputs:
+    def test_from_inputs_builds_config_without_io(self, temp_dir: Path):
+        tracks = {"track_B": temp_dir / "B.bw", "track_A": "A.bw"}
+        job = DataPreparationJob.from_inputs(
+            fasta=temp_dir / "reference.fa",
+            regions="regions.bed",
+            tracks=tracks,
+            species="human",
+            output=temp_dir / "dataset.zarr",
+            sequence_length=1000,
+            bin_size=100,
+            batch_size=8,
+            aggregation_method="sum",
+            chrom_mapping=temp_dir / "mapping.tsv",
+        )
+
+        assert OmegaConf.to_container(job.config, resolve=True) == {
+            "preprocess": {
+                "out_zarr": str(temp_dir / "dataset.zarr"),
+                "sequence_length": 1000,
+                "bin_size": 100,
+                "batch_size": 8,
+                "aggregation_method": "sum",
+                "species": {
+                    "human": {
+                        "fasta": str(temp_dir / "reference.fa"),
+                        "bed": "regions.bed",
+                        "bigwigs": {"track_B": str(temp_dir / "B.bw"), "track_A": "A.bw"},
+                        "chrom_mapping": str(temp_dir / "mapping.tsv"),
+                    }
+                },
+            }
+        }
+        assert list(job.config.preprocess.species.human.bigwigs) == ["track_B", "track_A"]
+        tracks.clear()
+        preview = job.preview()
+        assert preview.compatibility == ()
+        assert preview.non_serializable == ()
+        assert preview.estimated_work == {"n_species": 1, "n_bigwigs": 2}
+        assert not job.output_dir.exists()
+        saved = job.save_config(temp_dir / "config.yaml")
+        assert DataPreparationJob(OmegaConf.load(saved)).experiment_id == job.experiment_id
+
+    def test_from_inputs_defaults(self):
+        job = DataPreparationJob.from_inputs(
+            fasta="reference.fa",
+            regions="regions.bed",
+            tracks={"track": "signal.bw"},
+            species="human",
+            output="dataset.zarr",
+            sequence_length=1000,
+        )
+        assert job.config.preprocess.bin_size is None
+        assert job.config.preprocess.batch_size == 64
+        assert job.config.preprocess.aggregation_method == "mean"
+        assert job.config.preprocess.species.human.chrom_mapping is None
+
+    @pytest.mark.parametrize(
+        "overrides, message",
+        [
+            ({"species": " "}, "non-empty names"),
+            ({"tracks": {}}, "non-empty names"),
+            ({"tracks": {"": "signal.bw"}}, "non-empty names"),
+            ({"sequence_length": 0}, "sequence_length must be a positive integer"),
+            ({"sequence_length": True}, "sequence_length must be a positive integer"),
+            ({"bin_size": -1}, "bin_size must be a positive integer"),
+            ({"bin_size": 1.5}, "bin_size must be a positive integer"),
+            ({"batch_size": 0}, "batch_size must be a positive integer"),
+            ({"aggregation_method": "median"}, "aggregation_method must be"),
+        ],
+    )
+    def test_from_inputs_rejects_invalid_arguments(self, overrides, message):
+        inputs = {
+            "fasta": "reference.fa",
+            "regions": "regions.bed",
+            "tracks": {"track": "signal.bw"},
+            "species": "human",
+            "output": "dataset.zarr",
+            "sequence_length": 1000,
+        }
+        inputs.update(overrides)
+        with pytest.raises(ValueError, match=message):
+            DataPreparationJob.from_inputs(**inputs)
+
+
 class TestDataPreparationJobIdentity:
     def test_experiment_id_stable_for_equivalent_config(self, temp_dir: Path, synthetic_inputs):
         config = _job_config(synthetic_inputs, temp_dir / "dataset.zarr")
@@ -143,13 +228,26 @@ class TestDataPreparationJobPreview:
 
 
 class TestDataPreparationJobRunnerParity:
-    def test_run_matches_direct_build_from_cfg(self, temp_dir: Path, synthetic_inputs):
+    @pytest.mark.parametrize("from_inputs", [False, True])
+    def test_run_matches_direct_build_from_cfg(self, temp_dir: Path, synthetic_inputs, from_inputs):
         """`DataPreparationJob.run()` and the CLI's `build_from_cfg` call must agree."""
         direct_out = temp_dir / "direct.zarr"
         build_from_cfg(_build_cfg_dict(synthetic_inputs, direct_out))
 
         job_out = temp_dir / "job.zarr"
-        job = DataPreparationJob(_job_config(synthetic_inputs, job_out))
+        if from_inputs:
+            job = DataPreparationJob.from_inputs(
+                fasta=synthetic_inputs["fasta"],
+                regions=synthetic_inputs["bed"],
+                tracks={"celltype_A": synthetic_inputs["bw"]},
+                species="test_species",
+                output=job_out,
+                sequence_length=1000,
+                bin_size=100,
+                batch_size=8,
+            )
+        else:
+            job = DataPreparationJob(_job_config(synthetic_inputs, job_out))
         result = job.run()
 
         direct_group = zarr.open_group(str(direct_out), mode="r")["test_species"]
