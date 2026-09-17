@@ -56,18 +56,18 @@ usage patterns.
       show_source: true
       members_order: source
 
-## Data preparation job
+## Dataset builder
 
-`DataPreparationJob` is a thin, config-driven Python facade over `zarr_build`'s
-`build_from_cfg`: `python -m regrex.data.zarr_build` and `DataPreparationJob(...).run()`
+`DatasetBuilder` is a thin, config-driven Python facade over `zarr_build`'s
+`build_from_cfg`: `python -m regrex.data.zarr_build` and `DatasetBuilder(...).run()`
 delegate to the exact same build implementation.
 
 For a single species, pass input paths directly; no Hydra or OmegaConf setup is required:
 
 ```python
-from regrex.data.preparation_job import DataPreparationJob
+from regrex.data.dataset_builder import DatasetBuilder
 
-job = DataPreparationJob.from_inputs(
+builder = DatasetBuilder.from_inputs(
   fasta="reference.fa",
   regions="regions.bed",
   tracks={
@@ -80,9 +80,9 @@ job = DataPreparationJob.from_inputs(
   bin_size=100,
 )
 
-preview = job.preview()
-job.save_config("outputs/preparation.yaml")
-result = job.run()
+preview = builder.preview()
+builder.save_config("outputs/preparation.yaml")
+result = builder.run()
 ```
 
 Paths accept strings or `pathlib.Path` objects. Track insertion order determines target
@@ -94,12 +94,16 @@ Construction validates basic arguments without reading input files. Inspect
 `preview.compatibility` and `preview.non_serializable` before running; preview does not
 check input-file existence or contents. Use a fresh output path for a new dataset.
 `result.output_dir` points to the Zarr store and `result.provenance_path` to its provenance.
-The generated configuration remains available as `job.config`.
+The generated configuration remains available as `builder.config`.
 
 For presets, multiple species, or advanced preprocessing options, the existing
-`DataPreparationJob.from_config(...)` and `DataPreparationJob(config)` APIs remain available.
+`DatasetBuilder.from_config(...)` and `DatasetBuilder(config)` APIs remain available.
 
-::: regrex.data.preparation_job
+This replaces `DataPreparationJob` and `DataPreparationResult` from
+`regrex.data.preparation_job`. Update imports to `DatasetBuilder` and
+`DatasetBuildResult` from `regrex.data.dataset_builder`; the old names are not aliases.
+
+::: regrex.data.dataset_builder
     options:
       show_source: true
       members_order: source

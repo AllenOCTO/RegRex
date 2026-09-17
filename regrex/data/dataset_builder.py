@@ -1,9 +1,9 @@
-"""``DataPreparationJob``: a thin, previewable, provenance-tracked wrapper over zarr_build.
+"""``DatasetBuilder``: a thin, previewable, provenance-tracked wrapper over zarr_build.
 
 This module adds no second preprocessing algorithm. All science stays in
 :func:`regrex.data.zarr_build.build_from_cfg`; the Hydra CLI
-(``python -m regrex.data.zarr_build``) and :meth:`DataPreparationJob.run` both call that
-same function, so there is exactly one build implementation. ``DataPreparationJob`` only
+(``python -m regrex.data.zarr_build``) and :meth:`DatasetBuilder.run` both call that
+same function, so there is exactly one build implementation. ``DatasetBuilder`` only
 adds the uniform, config-driven job surface (``config``, ``experiment_id``, ``preview``,
 ``save_config``, ``run``) built entirely from the ``regrex.experiments`` foundation
 helpers (identity, provenance, preview, compose).
@@ -37,8 +37,8 @@ DEFAULT_CONFIG_NAME = "data_preprocess"
 
 
 @dataclass(frozen=True)
-class DataPreparationResult:
-    """Typed result of a completed :meth:`DataPreparationJob.run`."""
+class DatasetBuildResult:
+    """Typed result of a completed :meth:`DatasetBuilder.run`."""
 
     config: DictConfig
     experiment_id: str
@@ -47,7 +47,7 @@ class DataPreparationResult:
     provenance_path: Path
 
 
-class DataPreparationJob:
+class DatasetBuilder:
     """Config-driven job wrapping the existing ``regrex.data.zarr_build`` build.
 
     ``output_dir`` is the explicit ``preprocess.out_zarr`` path from config -- the dataset
@@ -72,7 +72,7 @@ class DataPreparationJob:
         batch_size: int = 64,
         aggregation_method: Literal["mean", "sum"] = "mean",
         chrom_mapping: str | Path | None = None,
-    ) -> DataPreparationJob:
+    ) -> DatasetBuilder:
         """Create a single-species job without constructing a configuration manually.
 
         Args:
@@ -141,7 +141,7 @@ class DataPreparationJob:
         overrides: Mapping[str, object] | None = None,
         *,
         extra_overrides: Sequence[str] = (),
-    ) -> DataPreparationJob:
+    ) -> DatasetBuilder:
         """Compose ``config_name`` via the Hydra Compose API and build a job from it.
 
         Args:
@@ -224,7 +224,7 @@ class DataPreparationJob:
         OmegaConf.save(self.config, path)
         return path
 
-    def run(self) -> DataPreparationResult:
+    def run(self) -> DatasetBuildResult:
         """Build the dataset by delegating to ``build_from_cfg`` and write provenance.
 
         This is the same code path as ``python -m regrex.data.zarr_build``: both call
@@ -237,7 +237,7 @@ class DataPreparationJob:
 
         preprocess_cfg = cast(dict, OmegaConf.to_container(self.config.preprocess, resolve=True))
         build_from_cfg(preprocess_cfg)
-        logger.info("DataPreparationJob %s wrote dataset to %s", experiment_id, output_dir)
+        logger.info("DatasetBuilder %s wrote dataset to %s", experiment_id, output_dir)
 
         completed_at = datetime.now(UTC)
         provenance = build_provenance(
@@ -248,7 +248,7 @@ class DataPreparationJob:
         )
         provenance_path = write_provenance(output_dir, provenance)
 
-        return DataPreparationResult(
+        return DatasetBuildResult(
             config=self.config,
             experiment_id=experiment_id,
             output_dir=output_dir,
