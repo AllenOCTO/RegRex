@@ -15,16 +15,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
 
+import torch
 from omegaconf import DictConfig, OmegaConf
 
 from regrex.evaluation.evaluator import EvaluationResults, run_evaluation
 from regrex.evaluation.manifest import EvaluationManifest
 from regrex.experiments.compose import compose_experiment_config
-from regrex.experiments.identity import compute_experiment_id
+from regrex.experiments.identity import canonical_value, compute_experiment_id, resolve_config_for_identity
 from regrex.experiments.preview import ExperimentPreview, check_serializability
-from regrex.experiments.provenance import build_provenance, write_provenance
+from regrex.experiments.provenance import build_provenance, resolve_run_config, write_provenance
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -34,7 +34,7 @@ CONFIG_NAME = "config_evaluate"
 
 
 def _manifest_identity_payload(manifest: EvaluationManifest) -> dict[str, object]:
-    """Canonical, JSON-safe representation of a manifest's entries for identity hashing.
+    """Parsed manifest entries shared by identity hashing and provenance snapshots.
 
     Using the parsed entries (rather than the raw ``config.eval`` subtree) means the
     experiment id reflects what will actually run even when ``manifest`` was injected
@@ -68,8 +68,9 @@ class BenchmarkExperiment:
 
     Construct via :meth:`from_config` (compose ``conf/config_evaluate.yaml`` and parse its
     manifest, matching ``regrex/evaluate.py``) or :meth:`from_manifest` (inject an
-    already-built, possibly live, manifest). Direct construction is also supported for
-    callers that already hold a resolved ``DictConfig``.
+    already-built, possibly live, manifest). :meth:`from_inputs` accepts a manifest and
+    explicit run settings without composing configuration. Direct construction is also
+    supported for callers that already hold a resolved ``DictConfig``.
 
     Args:
         config: Resolved ``config_evaluate``-shaped configuration, as produced by
@@ -91,6 +92,60 @@ class BenchmarkExperiment:
         self._injected_manifest = self.manifest is not None
         if self.manifest is None:
             self.manifest = EvaluationManifest.from_config(self.config.eval)
+
+    @classmethod
+    def from_inputs(
+        cls,
+        *,
+        manifest: EvaluationManifest,
+        output: str | Path,
+        cache_dir: str | Path = "cache/eval",
+        use_cache: bool = True,
+        device: str | torch.device = "cpu",
+        metric_batch_size: int = 64,
+        seed: int = 42,
+    ) -> BenchmarkExperiment:
+        """Create a benchmark from a parsed manifest and explicit settings without I/O.
+
+        Args:
+            manifest: Parsed evaluation jobs, reused as-is. Models and datasets are
+                resolved by the existing evaluator only when the experiment runs.
+            output: Run directory for evaluation outputs and provenance.
+            cache_dir: Prediction cache directory, matching the CLI default.
+            use_cache: Whether the evaluator reuses cached predictions.
+            device: Evaluation device, including indexed CUDA devices. "auto" selects
+                CUDA when available at construction time, otherwise CPU.
+            metric_batch_size: Positive integer batch size for Stage 1 metric updates.
+            seed: Random seed applied by the evaluator at run time.
+
+        Returns:
+            An experiment with editable configuration. Construction and preview do not
+            compose Hydra presets, load models/data, or create output/cache directories.
+            Reinject the manifest after reloading saved configuration; live inputs are
+            reported by :meth:`preview` and recorded separately in run provenance.
+
+        Raises:
+            ValueError: If metric_batch_size is not a positive integer.
+        """
+        if isinstance(metric_batch_size, bool) or not isinstance(metric_batch_size, int) or metric_batch_size <= 0:
+            message = "metric_batch_size must be a positive integer"
+            logger.error(message)
+            raise ValueError(message)
+
+        resolved_device = str(device)
+        if resolved_device == "auto":
+            resolved_device = "cuda" if torch.cuda.is_available() else "cpu"
+        config = OmegaConf.create(
+            {
+                "seed": seed,
+                "device": resolved_device,
+                "output_dir": str(output),
+                "cache_dir": str(cache_dir),
+                "use_cache": use_cache,
+                "metric_batch_size": metric_batch_size,
+            }
+        )
+        return cls(config=config, manifest=manifest)
 
     @classmethod
     def from_config(
@@ -152,8 +207,7 @@ class BenchmarkExperiment:
         config or injected via :meth:`from_manifest`.
         """
         assert self.manifest is not None  # set in __post_init__
-        resolved = cast("dict[str, object]", OmegaConf.to_container(self.config, resolve=True))
-        payload = dict(resolved)
+        payload = resolve_config_for_identity(self.config)
         payload["eval"] = _manifest_identity_payload(self.manifest)
         return compute_experiment_id(payload)
 
@@ -215,7 +269,9 @@ class BenchmarkExperiment:
         prediction cache, and metrics -- happens inside
         :func:`regrex.evaluation.evaluator.run_evaluation`; this method only records
         timing and writes ``provenance.json`` into :attr:`output_dir`, alongside the
-        artifacts ``regrex/evaluate.py`` already writes there.
+        artifacts ``regrex/evaluate.py`` already writes there. Provenance preserves the
+        original ``config.eval`` when present and records the parsed entries used for this run in
+        ``config.evaluated_manifest``, snapshotted before evaluation starts.
 
         Returns:
             The same :class:`~regrex.evaluation.evaluator.EvaluationResults` a direct
@@ -223,6 +279,8 @@ class BenchmarkExperiment:
         """
         assert self.manifest is not None  # set in __post_init__
         experiment_id = self.experiment_id
+        resolved_config = resolve_run_config(self.config)
+        resolved_config["evaluated_manifest"] = canonical_value(_manifest_identity_payload(self.manifest))
         output_dir = self.output_dir
         started_at = datetime.now(UTC)
 
@@ -232,7 +290,7 @@ class BenchmarkExperiment:
         seed = self.config.get("seed")
         device = self.config.get("device")
         provenance = build_provenance(
-            cast("dict[str, object]", OmegaConf.to_container(self.config, resolve=True)),
+            resolved_config,
             experiment_id,
             started_at=started_at,
             completed_at=completed_at,

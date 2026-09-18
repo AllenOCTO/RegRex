@@ -9,10 +9,15 @@ identical results and hit the prediction cache exactly the same number of times,
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
+import pytest
+import torch
+from hydra.core.hydra_config import HydraConfig
 from omegaconf import OmegaConf
 
 from regrex.evaluation.evaluator import EvaluationResults, run_evaluation
@@ -172,6 +177,173 @@ class TestBenchmarkExperimentConfigPrecedence:
         default = BenchmarkExperiment.from_config()
         overridden = BenchmarkExperiment.from_config(overrides={"seed": None})
         assert overridden.config.seed == default.config.seed
+
+
+class TestBenchmarkExperimentFromInputs:
+    def test_construction_is_lazy_and_config_is_serializable(self, tmp_path: Path) -> None:
+        manifest = _mock_manifest()
+        output = tmp_path / "out"
+        cache = tmp_path / "cache"
+        with (
+            patch("regrex.experiments.benchmark.compose_experiment_config", side_effect=AssertionError("Composed")),
+            patch("regrex.experiments.benchmark.run_evaluation", side_effect=AssertionError("Evaluated")),
+            patch("regrex.evaluation.evaluator.load_model", side_effect=AssertionError("Loaded model")),
+            patch("regrex.evaluation.evaluator._resolve_data_config", side_effect=AssertionError("Loaded data")),
+        ):
+            experiment = BenchmarkExperiment.from_inputs(
+                manifest=manifest,
+                output=output,
+                cache_dir=cache,
+                use_cache=False,
+                device=torch.device("cpu"),
+                metric_batch_size=2,
+                seed=7,
+            )
+            preview = experiment.preview()
+
+        assert experiment.manifest is manifest
+        assert preview.models == ("checkpoints/toy_model.ckpt",)
+        assert preview.datasets == ("single_species_toy",)
+        assert preview.non_serializable[0].name == "manifest"
+        assert not preview.is_headless_safe
+        assert preview.output_dir == output
+        assert not output.exists() and not cache.exists()
+        config = OmegaConf.to_container(experiment.config, resolve=True)
+        assert config == {
+            "seed": 7,
+            "device": "cpu",
+            "output_dir": str(output),
+            "cache_dir": str(cache),
+            "use_cache": False,
+            "metric_batch_size": 2,
+        }
+        json.dumps(config)
+
+    def test_run_parity_and_saved_config_reinjection(self, tmp_path: Path) -> None:
+        manifest = _mock_manifest()
+        experiment = BenchmarkExperiment.from_inputs(
+            manifest=manifest,
+            output=tmp_path / "out",
+            cache_dir=tmp_path / "cache",
+            use_cache=False,
+        )
+        saved = experiment.save_config(tmp_path / "settings.yaml")
+        reloaded = BenchmarkExperiment(config=OmegaConf.load(saved), manifest=manifest)
+        assert reloaded.experiment_id == experiment.experiment_id
+        assert reloaded.config == experiment.config
+        assert "eval" not in reloaded.config
+
+        patchers = _patched_evaluator()
+        with patchers[0], patchers[1], patchers[2], patchers[3]:
+            direct = run_evaluation(manifest, experiment.config)
+        patchers = _patched_evaluator()
+        with patchers[0], patchers[1] as resolve_data, patchers[2], patchers[3] as predict:
+            result = reloaded.run()
+
+        pd.testing.assert_frame_equal(result.stage1, direct.stage1)
+        resolve_data.assert_called_once_with("single_species_toy", 42)
+        predict.assert_called_once()
+        assert predict.call_args.kwargs["cache_dir"] == tmp_path / "cache"
+        assert predict.call_args.kwargs["use_cache"] is False
+        assert predict.call_args.kwargs["device"] == torch.device("cpu")
+        provenance = json.loads((reloaded.output_dir / "provenance.json").read_text())
+        assert provenance["config"]["evaluated_manifest"]["entries"][0]["metrics"] == ["mae", "mse"]
+        assert provenance["experiment_id"] == experiment.experiment_id
+
+    @pytest.mark.parametrize(
+        ("device", "cuda_available", "expected"),
+        [("cpu", True, "cpu"), ("cuda:1", False, "cuda:1"), ("auto", True, "cuda"), ("auto", False, "cpu")],
+    )
+    def test_device_selection(self, tmp_path: Path, device: str, cuda_available: bool, expected: str) -> None:
+        with patch("torch.cuda.is_available", return_value=cuda_available):
+            experiment = BenchmarkExperiment.from_inputs(manifest=_mock_manifest(), output=tmp_path, device=device)
+        assert experiment.config.device == expected
+
+    @pytest.mark.parametrize("batch_size", [0, -1, True, 1.5])
+    def test_invalid_metric_batch_size(self, tmp_path: Path, batch_size: object) -> None:
+        with pytest.raises(ValueError, match="metric_batch_size must be a positive integer"):
+            BenchmarkExperiment.from_inputs(manifest=_mock_manifest(), output=tmp_path, metric_batch_size=batch_size)
+
+    def test_identity_ignores_output_and_tracks_settings(self, tmp_path: Path) -> None:
+        manifest = _mock_manifest()
+        first = BenchmarkExperiment.from_inputs(manifest=manifest, output=tmp_path / "first")
+        second = BenchmarkExperiment.from_inputs(manifest=manifest, output=tmp_path / "second")
+        assert first.experiment_id == second.experiment_id
+        second.config.seed = 99
+        assert first.experiment_id != second.experiment_id
+
+
+class TestBenchmarkExperimentRuntime:
+    @pytest.mark.parametrize("factory", ["from_config", "from_manifest"])
+    def test_composed_preview_and_run_without_hydra_runtime(self, tmp_path: Path, factory: str) -> None:
+        with patch.object(HydraConfig.instance(), "cfg", None):
+            overrides = {"output_dir": str(tmp_path / "out"), "seed": 123}
+            experiment = (
+                BenchmarkExperiment.from_config(overrides=overrides)
+                if factory == "from_config"
+                else BenchmarkExperiment.from_manifest(_mock_manifest(), overrides=overrides)
+            )
+            assert not HydraConfig.initialized()
+            original_config = OmegaConf.to_container(experiment.config, resolve=False)
+            preview = experiment.preview()
+            experiment_id = experiment.experiment_id
+            expected = MagicMock(spec=EvaluationResults)
+
+            with patch("regrex.experiments.benchmark.run_evaluation", return_value=expected) as evaluate:
+                result = experiment.run()
+
+            evaluate.assert_called_once_with(experiment.manifest, experiment.config)
+            assert result is expected
+            assert preview.experiment_id == experiment_id
+            assert preview.output_dir == tmp_path / "out"
+            provenance = json.loads((experiment.output_dir / "provenance.json").read_text())
+            assert provenance["experiment_id"] == experiment_id
+            assert provenance["seed"] == 123
+            assert provenance["config"]["output_dir"] == str(tmp_path / "out")
+            assert provenance["config"]["hydra"]["job"]["num"] == "???"
+            assert provenance["config"]["hydra"]["sweep"]["subdir"] == "${hydra.job.num}"
+            assert (
+                provenance["config"]["hydra"]["job_logging"]["handlers"]["file"]["filename"]
+                == (original_config["hydra"]["job_logging"]["handlers"]["file"]["filename"])
+            )
+            assert OmegaConf.to_container(experiment.config, resolve=False) == original_config
+
+    @pytest.mark.parametrize("mutate_during_run", [False, True])
+    def test_provenance_snapshots_evaluated_manifest(self, tmp_path: Path, mutate_during_run: bool) -> None:
+        configured_manifest = {
+            "manifest": {"entries": [{"model": "configured.ckpt", "dataset": "configured_dataset", "metrics": ["mae"]}]}
+        }
+        cfg = _mock_cfg(tmp_path)
+        cfg.eval = configured_manifest
+        manifest = _mock_manifest()
+        entry = manifest.stage1_entries[0]
+        entry.model = "injected.ckpt"
+        entry.dataset = "injected_dataset"
+        entry.metrics = ["mse", "cosine"]
+        experiment = BenchmarkExperiment(config=cfg, manifest=manifest)
+        experiment_id = experiment.experiment_id
+        expected = MagicMock(spec=EvaluationResults)
+
+        def evaluate(actual_manifest, actual_config):
+            assert actual_manifest is manifest
+            assert actual_config is cfg
+            if mutate_during_run:
+                entry.metrics.append("mae")
+            return expected
+
+        with patch("regrex.experiments.benchmark.run_evaluation", side_effect=evaluate):
+            assert experiment.run() is expected
+
+        provenance = json.loads((experiment.output_dir / "provenance.json").read_text())
+        assert provenance["experiment_id"] == experiment_id
+        assert provenance["config"]["eval"] == configured_manifest
+        evaluated = provenance["config"]["evaluated_manifest"]["entries"]
+        assert len(evaluated) == 1
+        assert evaluated[0]["model"] == "injected.ckpt"
+        assert evaluated[0]["dataset"] == "injected_dataset"
+        assert evaluated[0]["metrics"] == ["mse", "cosine"]
+        assert evaluated[0]["splits"] == ["test"]
+        assert "evaluated_manifest" not in experiment.config
 
 
 class TestBenchmarkExperimentIdentity:

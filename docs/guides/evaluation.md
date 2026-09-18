@@ -232,11 +232,49 @@ experiment.save_config("resolved_config.yaml")
 results = experiment.run()  # same EvaluationResults as run_evaluation(); writes provenance.json
 ```
 
+For a parsed manifest and explicit run settings, use `from_inputs()` without Hydra
+composition or configuration files:
+
+```python
+experiment = BenchmarkExperiment.from_inputs(
+  manifest=manifest,
+  output="runs/benchmark",
+  cache_dir="cache/eval",
+  use_cache=True,
+  device="cpu",
+  metric_batch_size=64,
+  seed=42,
+)
+results = experiment.run()
+```
+
+Construction does not load models or datasets, or create output/cache directories.
+Models and datasets named by the manifest are resolved only during `run()` through the
+existing evaluator. `device="auto"` selects CUDA when available at construction time,
+otherwise CPU; explicit devices such as `"cuda:1"` are retained. `metric_batch_size`
+must be a positive integer and controls Stage 1 metric updates, not model batch sizes.
+
 `preview()` never loads a checkpoint or instantiates a dataset — it only inspects the
 already-parsed manifest entries. Passing an already-built `EvaluationManifest` (via
-`from_manifest` or the constructor's `manifest=` argument) is treated as a live/injected
+`from_inputs`, `from_manifest`, or the constructor's `manifest=` argument) is treated as a live/injected
 input and reported under `preview().non_serializable`, since it cannot be reconstructed
 from `config.eval` alone for a headless rerun.
+
+The live manifest is not embedded in the settings saved by `from_inputs()`; reinject it
+after reloading:
+
+```python
+from omegaconf import OmegaConf
+
+experiment.save_config("runs/benchmark.yaml")
+reloaded = BenchmarkExperiment(OmegaConf.load("runs/benchmark.yaml"), manifest=manifest)
+```
+
+All factories support identity, preview, and execution without an active Hydra runtime.
+In `provenance.json`, `config.eval` retains the original configured manifest when present, while
+`config.evaluated_manifest.entries` records a canonical snapshot of the parsed entries
+actually passed to evaluation, including models, datasets, splits, and metrics. The
+snapshot is captured before evaluation starts, including for injected manifests.
 
 ## Examples
 
