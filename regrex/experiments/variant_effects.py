@@ -27,7 +27,7 @@ from regrex.experiments.compose import compose_experiment_config
 from regrex.experiments.identity import compute_experiment_id
 from regrex.experiments.paths import resolve_output_dir
 from regrex.experiments.preview import ExperimentPreview, check_serializability
-from regrex.experiments.provenance import build_provenance, write_provenance
+from regrex.experiments.provenance import build_provenance, resolve_run_config, write_provenance
 from regrex.inference_tasks.variant_effects import (
     VariantEffectResult,
     normalize_target_idx,
@@ -54,7 +54,8 @@ class VariantEffectExperiment:
             `@hydra.main` (CLI) or :meth:`from_config` (notebooks/tests).
         model: An already-loaded model to use instead of instantiating
             `config.model`. Held on the experiment, never placed in `config`
-            (see :meth:`preview`'s `non_serializable` report).
+            (see :meth:`preview`'s `non_serializable` report). Moved to the
+            configured device when `run()` is called.
         variants: Already-loaded variant data to use instead of loading
             `config.variant_effects.vcf_file`/`gwas_file`. When provided,
             `run()` calls the pure `predict_variants` compute core directly
@@ -77,6 +78,59 @@ class VariantEffectExperiment:
         self._model = model
         self._variants = variants
         self._explicit_output_dir = Path(output_dir) if output_dir is not None else None
+
+    @classmethod
+    def from_inputs(
+        cls,
+        *,
+        model: BaseModel,
+        variants: VariantData,
+        output: str | Path,
+        target_indices: int | Sequence[int] | None = None,
+        batch_size: int = 32,
+        species: str | None = None,
+        device: str | torch.device | None = None,
+        seed: int = 42,
+    ) -> VariantEffectExperiment:
+        """Create a variant-effect experiment directly from loaded inputs without I/O.
+
+        Args:
+            model: Loaded model; no weights are loaded during construction.
+            variants: Paired WT/ALT sequences and metadata compatible with the model.
+            output: Directory for provenance; live inputs do not produce TSVs or plots.
+            target_indices: Target index or indices to report, or None for all tracks.
+            batch_size: Variants per inference batch; must be a positive integer.
+            species: Required head name for multi-species models.
+            device: Device used at run time, including "auto". None records the
+                model's current device without moving it during construction.
+            seed: Random seed applied when the experiment runs.
+
+        Returns:
+            An experiment with inspectable configuration. Injected model and variant
+            data must be supplied again after reloading a saved configuration.
+
+        Raises:
+            ValueError: If batch_size is not a positive integer.
+        """
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
+            message = "batch_size must be a positive integer"
+            logger.error(message)
+            raise ValueError(message)
+
+        config = OmegaConf.create(
+            {
+                "name": "variant_effects",
+                "seed": seed,
+                "species": species,
+                "device": str(device) if device is not None else str(next(model.parameters()).device),
+                "hydra": {"run": {"dir": str(output)}},
+                "variant_effects": {
+                    "target_idx": normalize_target_idx(target_indices),
+                    "batch_size": batch_size,
+                },
+            }
+        )
+        return cls(config=config, model=model, variants=variants)
 
     @classmethod
     def from_config(
@@ -199,14 +253,13 @@ class VariantEffectExperiment:
                 self._variants,
                 target_indices=target_indices,
                 batch_size=batch_size,
-                device=self._resolve_device(),
                 species=self._config.get("species"),
             )
         else:
             result = run_variant_effects(model, self._config, output_dir)
 
         provenance = build_provenance(
-            self._config,
+            resolve_run_config(self._config),
             self.experiment_id,
             started_at=started_at,
             completed_at=datetime.now(),
@@ -217,12 +270,12 @@ class VariantEffectExperiment:
         return result
 
     def _resolve_model(self) -> BaseModel:
-        """Return the injected model, or instantiate and place `config.model` (unchanged from the CLI)."""
-        if self._model is not None:
-            return self._model
-        model = hydra.utils.instantiate(self._config.model)
+        """Place either the injected or instantiated model on the configured device."""
+        model = self._model
+        if model is None:
+            model = hydra.utils.instantiate(self._config.model)
+            model.eval()
         model.to(self._resolve_device())
-        model.eval()
         return model
 
     def _resolve_device(self) -> str:

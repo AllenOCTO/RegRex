@@ -289,8 +289,46 @@ experiment.preview()          # metadata-only: no model weights or variant files
 result = experiment.run()     # writes the same TSV/ranking/plot artifacts as the CLI
 ```
 
-For a single already-loaded model and an in-memory variant, use the interactive facade
-instead — it calls the exact same compute core, so results are numerically identical:
+With a loaded `BaseModel` and `VariantData`, use `from_inputs()` to build the
+configuration directly:
+
+```python
+experiment = VariantEffectExperiment.from_inputs(
+    model=my_model,
+    variants=my_variants,
+    output="variant_results/my_run",
+    target_indices=[0, 1],
+    batch_size=16,
+    device="cpu",
+)
+experiment.preview()
+experiment.save_config("variant_run.yaml")
+result = experiment.run()
+result.table
+```
+
+Construction and preview perform no I/O or prediction. `target_indices` accepts
+a single index, a sequence of indices, or `None` for all tracks. Supply `species`
+for multi-species models. When `device` is omitted, the constructor records the
+model's current device; an explicit device (including `"auto"`) is applied at
+run time. Config-driven runs also apply their configured device to injected
+models, whether variants are supplied in memory or loaded from files.
+
+Live-input runs return `VariantEffectResult` and write provenance, but do not
+produce the file-backed runner's TSVs, rankings, or plots. Saved configuration
+does not contain the injected model or variants; preview flags this limitation.
+Reload with the same live inputs:
+
+```python
+from omegaconf import OmegaConf
+
+reloaded = VariantEffectExperiment(
+    OmegaConf.load("variant_run.yaml"), model=my_model, variants=my_variants
+)
+```
+
+For a single already-loaded model and an in-memory variant without experiment
+artifacts, use the interactive facade; it calls the same compute core:
 
 ```python
 import regrex
