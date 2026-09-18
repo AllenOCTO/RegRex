@@ -27,7 +27,7 @@ from regrex.experiments.preview import (
     ExperimentPreview,
     check_serializability,
 )
-from regrex.experiments.provenance import Provenance, build_provenance, write_provenance
+from regrex.experiments.provenance import Provenance, build_provenance, resolve_run_config, write_provenance
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -162,7 +162,7 @@ class DatasetBuilder:
     def experiment_id(self) -> str:
         """Deterministic id for the scientific content of ``self.config``."""
         return compute_experiment_id(
-            cast(dict, OmegaConf.to_container(self.config, resolve=True)),
+            self.config,
             excluded_key_names=DEFAULT_EXCLUDED_KEY_NAMES | {"out_zarr"},
         )
 
@@ -207,7 +207,7 @@ class DatasetBuilder:
             "n_species": len(species),
             "n_bigwigs": sum(len(spec.get("bigwigs") or {}) for spec in species.values()),
         }
-        non_serializable = check_serializability({"config": self.config})
+        non_serializable = check_serializability({"config": resolve_run_config(self.config)})
 
         return ExperimentPreview(
             experiment_id=self.experiment_id,
@@ -241,7 +241,7 @@ class DatasetBuilder:
 
         completed_at = datetime.now(UTC)
         provenance = build_provenance(
-            cast(dict, OmegaConf.to_container(self.config, resolve=True)),
+            resolve_run_config(self.config),
             experiment_id,
             started_at=started_at,
             completed_at=completed_at,

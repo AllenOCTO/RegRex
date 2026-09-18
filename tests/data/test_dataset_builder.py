@@ -166,6 +166,24 @@ class TestDatasetBuilderInputs:
 
 
 class TestDatasetBuilderIdentity:
+    def test_composed_config_identity_and_preview_ignore_hydra(self, temp_dir: Path):
+        job = DatasetBuilder.from_config(overrides={"preprocess.out_zarr": str(temp_dir / "dataset.zarr")})
+        assert OmegaConf.is_missing(job.config.hydra.runtime, "output_dir")
+        assert OmegaConf.is_missing(job.config.hydra.job, "num")
+        without_hydra = OmegaConf.masked_copy(job.config, [key for key in job.config if key != "hydra"])
+
+        experiment_id = job.experiment_id
+        assert experiment_id == DatasetBuilder(without_hydra).experiment_id
+        preview = job.preview()
+        assert preview.experiment_id == experiment_id
+        assert preview.output_dir == temp_dir / "dataset.zarr"
+        assert preview.non_serializable == ()
+        assert not preview.output_dir.exists()
+
+        job.config.hydra.runtime.output_dir = str(temp_dir / "hydra_run")
+        job.config.preprocess.out_zarr = str(temp_dir / "moved.zarr")
+        assert job.experiment_id == experiment_id
+
     def test_experiment_id_stable_for_equivalent_config(self, temp_dir: Path, synthetic_inputs):
         config = _job_config(synthetic_inputs, temp_dir / "dataset.zarr")
         job_a = DatasetBuilder(config)
@@ -258,9 +276,15 @@ class TestDatasetBuilderRunnerParity:
 
 
 class TestDatasetBuilderResultAndArtifacts:
-    def test_run_writes_provenance_with_matching_experiment_id(self, temp_dir: Path, synthetic_inputs):
+    @pytest.mark.parametrize("composed", [False, True])
+    def test_run_writes_provenance_with_matching_experiment_id(self, temp_dir: Path, synthetic_inputs, composed):
         out_zarr = temp_dir / "dataset.zarr"
-        job = DatasetBuilder(_job_config(synthetic_inputs, out_zarr))
+        config = _job_config(synthetic_inputs, out_zarr)
+        if composed:
+            job = DatasetBuilder.from_config()
+            job.config.preprocess = config.preprocess
+        else:
+            job = DatasetBuilder(config)
 
         result = job.run()
 
@@ -268,6 +292,10 @@ class TestDatasetBuilderResultAndArtifacts:
         assert result.provenance_path == out_zarr / "provenance.json"
         assert result.provenance_path.exists()
         assert result.provenance.experiment_id == job.experiment_id
+        if composed:
+            assert result.provenance.config["hydra"]["runtime"]["output_dir"] == "???"
+            assert result.provenance.config["hydra"]["sweep"]["subdir"] == "${hydra.job.num}"
+        assert result.provenance.config["preprocess"]["out_zarr"] == str(out_zarr)
 
     def test_save_config_round_trips_experiment_id(self, temp_dir: Path, synthetic_inputs):
         out_zarr = temp_dir / "dataset.zarr"
