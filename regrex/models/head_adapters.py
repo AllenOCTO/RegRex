@@ -649,7 +649,7 @@ class AlphaGenomeAdapter(BaseAdapter):
         """
         from regrex.models.alphagenome import ALPHAGENOME_DEFAULT_BIN_SIZE
 
-        if content_mask.shape != input_shape:
+        if tuple(content_mask.shape) != input_shape:
             msg = f"content_mask shape {tuple(content_mask.shape)} must match sequence shape {input_shape}."
             logger.error(msg)
             raise ValueError(msg)
