@@ -12,7 +12,8 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
-from typing import TYPE_CHECKING
+from copy import copy
+from typing import TYPE_CHECKING, Self
 
 import pandas as pd
 import torch
@@ -134,6 +135,16 @@ class BaseSequenceData(ABC):
     def model_device(self) -> torch.device:
         """Device that one-hot batches are moved to in :meth:`prepare_onehot`."""
         return self._model_device
+
+    def with_model_device(self, device: str | torch.device) -> Self:
+        """Return a shallow copy with a new destination for one-hot batches.
+
+        Encoded sequences, metadata, and subclass state are shared without moving
+        the stored tensors or changing the original container.
+        """
+        rebound = copy(self)
+        rebound._model_device = torch.device(device)
+        return rebound
 
     def assert_compatible_with(self, model: BaseModel) -> None:
         """Raise ``ValueError`` if *model* is not compatible with this batch.

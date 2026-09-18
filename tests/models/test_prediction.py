@@ -96,6 +96,18 @@ class _MultiSpeciesModel(_ScalarModel):
         return self._names
 
 
+class _CroppedModel(_BinnedModel):
+    """Binned model returning the central bins of a (B, L, 4) input."""
+
+    @property
+    def output_bins(self) -> int:
+        return super().output_bins - 2
+
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:  # noqa: ARG002
+        pooled = x.reshape(x.shape[0], self.input_length // self.bin_size, self.bin_size * NUM_BASES)
+        return self.proj(pooled)[:, 1:-1, :]
+
+
 @pytest.fixture()
 def sequences() -> torch.Tensor:
     torch.manual_seed(0)
@@ -134,6 +146,23 @@ class TestPredictSequences:
         result = predict_sequences(_ScalarModel().eval(), ["ACGT" * (SEQ_LEN // 4)], batch_size=1)
         assert result.predictions.shape == (1, 1, 3)
 
+    def test_single_string_matches_one_sequence_list(self) -> None:
+        model = _ScalarModel().eval()
+        single = predict_sequences(model, "ACGT")
+        wrapped = predict_sequences(model, ["ACGT"])
+        assert single.n_sequences == 1
+        torch.testing.assert_close(single.predictions, wrapped.predictions)
+
+    def test_explicit_sequence_ids_take_precedence(self, sequences: torch.Tensor) -> None:
+        model = _ScalarModel().eval()
+        identifiers = [f"enhancer_{index}" for index in range(len(sequences))]
+        metadata = pd.DataFrame({"sequence_id": identifiers})
+        seq_data = SequenceData.from_integer_encoded_with_model(sequences, model=model, metadata_df=metadata)
+        result = predict_sequences(model, seq_data)
+        assert result.sequence_ids == identifiers
+        assert result.to_frame()["sequence_id"].tolist() == identifiers
+        assert result.to_long_frame()["sequence_id"].drop_duplicates().tolist() == identifiers
+
     def test_accepts_sequence_data_container(self, sequences: torch.Tensor) -> None:
         model = _ScalarModel().eval()
         seq_data = SequenceData.from_integer_encoded_with_model(
@@ -142,6 +171,7 @@ class TestPredictSequences:
         result = predict_sequences(model, seq_data, batch_size=4)
         assert result.metadata_df is not None
         assert list(result.metadata_df["label"]) == list("abcdefg")
+        assert result.sequence_ids == [str(index) for index in range(len(sequences))]
 
     def test_wrong_input_length_raises(self) -> None:
         model = _ScalarModel().eval()
@@ -156,6 +186,34 @@ class TestPredictSequences:
         result = predict_sequences(_ScalarModel().eval(), sequences, batch_size=2, device="cpu")
         assert result.predictions.device.type == "cpu"
         assert result.provenance["device"] == "cpu"
+
+    @pytest.mark.skipif(not torch.cuda.is_available(), reason="Requires CUDA for a real device transition")
+    @pytest.mark.parametrize(("source_device", "target_device"), [("cpu", "cuda"), ("cuda", "cpu")])
+    def test_device_override_rebinds_container(self, source_device: str, target_device: str) -> None:
+        model = _ScalarModel().to(source_device).eval()
+        metadata = pd.DataFrame({"label": ["first", "second"]}, index=["enhancer_A", "enhancer_B"])
+        seq_data = SequenceData.from_model(["ACGT", "TGCA"], model=model, metadata_df=metadata)
+        original_device = seq_data.model_device
+        original_encoding = seq_data.integer_encoded.clone()
+        expected = predict_sequences(model, seq_data)
+
+        result = predict_sequences(model, seq_data, device=target_device)
+
+        torch.testing.assert_close(result.predictions, expected.predictions)
+        assert next(model.parameters()).device.type == target_device
+        assert result.predictions.device.type == "cpu"
+        assert seq_data.model_device == original_device
+        torch.testing.assert_close(seq_data.integer_encoded, original_encoding)
+        assert seq_data.original_lengths == [4, 4]
+        assert result.sequence_ids == ["enhancer_A", "enhancer_B"]
+        assert result.metadata_df is not None
+        pd.testing.assert_frame_equal(result.metadata_df, metadata)
+
+    @pytest.mark.parametrize(("input_length", "bin_size"), [(SEQ_LEN + 1, 1), (SEQ_LEN, BIN_SIZE)])
+    def test_device_override_still_rejects_incompatible_geometry(self, input_length: int, bin_size: int) -> None:
+        seq_data = SequenceData(["ACGT"], input_length=input_length, bin_size=bin_size)
+        with pytest.raises(ValueError, match="input_length|bin_size"):
+            predict_sequences(_ScalarModel().eval(), seq_data, device="cpu")
 
     def test_model_training_mode_restored(self, sequences: torch.Tensor) -> None:
         model = _ScalarModel().train()
@@ -187,6 +245,13 @@ class TestSpeciesHandling:
 
 
 class TestPredictionResultTables:
+    def test_cropped_bins_use_input_window_coordinates(self, sequences: torch.Tensor) -> None:
+        result = predict_sequences(_CroppedModel().eval(), sequences)
+        frame = result.to_long_frame()
+        assert frame["bin_start"].min() == BIN_SIZE
+        assert frame["bin_end"].max() == SEQ_LEN - BIN_SIZE
+        assert result.output_offset == BIN_SIZE
+
     def test_scalar_frame_schema_and_values(self, sequences: torch.Tensor) -> None:
         model = _ScalarModel().eval()
         result = predict_sequences(model, sequences, batch_size=4)

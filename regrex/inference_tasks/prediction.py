@@ -34,7 +34,7 @@ def run_predict(
     Artifacts written into ``output_dir``:
 
     - ``predictions.pt`` — raw ``(N, output_bins, C)`` tensor plus track names,
-      species and bin size (skipped when ``predict.save_predictions=false``).
+            species, bin size and output offset (skipped when ``predict.save_predictions=false``).
     - ``predictions.tsv`` — wide per-sequence table for scalar models, tidy long
       table (one row per sequence/bin/target) for binned models.
     - ``predict_config.yaml`` — the resolved ``predict`` options and run
@@ -77,6 +77,7 @@ def run_predict(
                 "target_names": result.target_names,
                 "species": result.species,
                 "bin_size": result.bin_size,
+                "output_offset": result.output_offset,
                 "model_name": result.model_name,
             },
             predictions_path,
@@ -96,6 +97,7 @@ def run_predict(
             "model": result.model_name,
             "n_sequences": result.n_sequences,
             "output_bins": result.output_bins,
+            "output_offset": result.output_offset,
             "num_tracks": result.num_tracks,
             "target_names": result.target_names,
         }

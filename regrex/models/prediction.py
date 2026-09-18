@@ -48,6 +48,8 @@ class PredictionResult:
         model_name: Class name of the model that produced the predictions.
         provenance: Free-form, small provenance mapping for the future facade
             layer (e.g. batch size, device).
+        output_offset: Start of the centered binned output window in input-relative
+            base pairs. Zero for full-window outputs and scalar models.
     """
 
     predictions: torch.Tensor
@@ -58,6 +60,7 @@ class PredictionResult:
     metadata_df: pd.DataFrame | None = None
     model_name: str | None = None
     provenance: dict[str, str | int] = field(default_factory=dict)
+    output_offset: int = 0
 
     def __post_init__(self) -> None:
         if self.predictions.ndim != 3:
@@ -137,7 +140,8 @@ class PredictionResult:
         """Tidy long table with one row per (sequence, bin, target).
 
         Bin coordinates are relative to the model input window:
-        ``bin_start = bin_index * bin_size`` and ``bin_end = bin_start + bin_size``.
+        ``bin_start = output_offset + bin_index * bin_size`` and
+        ``bin_end = bin_start + bin_size``.
 
         Returns:
             DataFrame with ``sequence_index``, optional ``sequence_id`` and
@@ -156,8 +160,8 @@ class PredictionResult:
         targets = [name for _ in range(self.n_sequences) for _ in range(n_bins) for name in self.target_names]
 
         long_frame[BIN_INDEX_COLUMN] = bin_index
-        long_frame["bin_start"] = [b * self.bin_size for b in bin_index]
-        long_frame["bin_end"] = [(b + 1) * self.bin_size for b in bin_index]
+        long_frame["bin_start"] = [self.output_offset + bin_idx * self.bin_size for bin_idx in bin_index]
+        long_frame["bin_end"] = [self.output_offset + (bin_idx + 1) * self.bin_size for bin_idx in bin_index]
         long_frame[TARGET_COLUMN] = targets
         long_frame[PREDICTION_COLUMN] = values
         return long_frame
@@ -242,14 +246,14 @@ def resolve_target_names(model: BaseModel, species: str | None) -> list[str]:
 
 
 def as_sequence_data(
-    sequences: BaseSequenceData | torch.Tensor | Sequence[str],
+    sequences: BaseSequenceData | torch.Tensor | str | Sequence[str],
     model: BaseModel,
 ) -> BaseSequenceData:
     """Coerce a canonical sequence input into a :class:`BaseSequenceData`.
 
     Args:
         sequences: Existing sequence container, integer-encoded tensor ``(N, L)``,
-            or a sequence of DNA strings.
+            a single DNA string, or a sequence of DNA strings.
         model: Model the container will be bound to (geometry and device).
 
     Returns:
@@ -278,6 +282,8 @@ def as_sequence_data(
             logger.error(msg)
             raise ValueError(msg)
         return SequenceData.from_integer_encoded_with_model(sequences.long(), model=model)
+    if isinstance(sequences, str):
+        return SequenceData.from_model([sequences], model=model)
     if isinstance(sequences, Sequence) and all(isinstance(item, str) for item in sequences):
         return SequenceData.from_model(list(sequences), model=model)
 
@@ -291,7 +297,7 @@ def as_sequence_data(
 
 def predict_sequences(
     model: BaseModel,
-    sequences: BaseSequenceData | torch.Tensor | Sequence[str],
+    sequences: BaseSequenceData | torch.Tensor | str | Sequence[str],
     *,
     batch_size: int = 8,
     species: str | None = None,
@@ -307,14 +313,15 @@ def predict_sequences(
 
     Args:
         model: Loaded model implementing :class:`~regrex.models.base.BaseModel`.
-        sequences: Sequence container, integer-encoded tensor ``(N, L)``, or DNA
-            strings.
+        sequences: Sequence container, integer-encoded tensor ``(N, L)``, a single
+            DNA string, or a sequence of DNA strings.
         batch_size: Number of sequences per forward pass; the final batch may be
             shorter.
         species: Species head for multi-species models. Required (and validated)
             when the model exposes species-keyed ``target_names``.
         device: Optional device to move the model to before predicting. When
-            ``None`` the model stays where it is.
+            ``None`` the model stays where it is. Existing containers are rebound
+            to the requested device without modifying the original container.
         show_progress: Whether to display a progress bar while batching.
 
     Returns:
@@ -336,6 +343,10 @@ def predict_sequences(
 
     if device is not None:
         model.to(torch.device(device))
+        if isinstance(sequences, BaseSequenceData):
+            parameter = next(model.parameters(), None)
+            model_device = parameter.device if parameter is not None else torch.device(device)
+            sequences = sequences.with_model_device(model_device)
 
     seq_data = as_sequence_data(sequences, model)
     seq_data.assert_compatible_with(model)
@@ -369,18 +380,26 @@ def predict_sequences(
     else:
         predictions = torch.empty(0, model.output_bins, len(target_names))
 
+    metadata = seq_data.metadata_df
+    sequence_ids = (
+        metadata[SEQUENCE_ID_COLUMN].astype(str).tolist()
+        if metadata is not None and SEQUENCE_ID_COLUMN in metadata.columns
+        else seq_data.names
+    )
+
     return PredictionResult(
         predictions=predictions,
         target_names=target_names,
         species=resolved_species,
         bin_size=model.bin_size,
-        sequence_ids=seq_data.names,
-        metadata_df=seq_data.metadata_df,
+        sequence_ids=sequence_ids,
+        metadata_df=metadata,
         model_name=type(model).__name__,
         provenance={
             "batch_size": batch_size,
             "device": str(next(model.parameters()).device) if any(True for _ in model.parameters()) else "cpu",
         },
+        output_offset=(model.input_length - model.output_length_bp) // 2 if model.output_bins > 1 else 0,
     )
 
 

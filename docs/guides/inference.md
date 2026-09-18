@@ -88,7 +88,7 @@ Artifacts written to the run directory:
 
 | File | Contents |
 |---|---|
-| `predictions.pt` | Raw `(N, output_bins, C)` tensor plus `target_names`, `species`, `bin_size` |
+| `predictions.pt` | Raw `(N, output_bins, C)` tensor plus `target_names`, `species`, `bin_size`, `output_offset` |
 | `predictions.tsv` | Tidy table — see the schema rules below |
 | `predict_config.yaml` | Resolved `predict` options, model, species, and output geometry |
 
@@ -100,6 +100,11 @@ Table semantics are explicit, never a silent flatten:
 - **binned models** (`output_bins > 1`): long table, one row per
   (sequence, bin, target), with `bin_index`, `bin_start`, `bin_end`, `target`,
   and `prediction`. Bin coordinates are relative to the model input window.
+    Center-cropped outputs include `output_offset = (input_length - output_bins * bin_size) // 2`:
+    `bin_start = output_offset + bin_index * bin_size` and `bin_end = bin_start + bin_size`.
+
+Explicit `sequence_id` columns (including FASTA record IDs) are preserved;
+the metadata index is used only when no explicit ID column is present.
 
 For multi-species models, `species=` is required and selects both the forward
 head and the track names in the result.
@@ -129,6 +134,10 @@ result.to_long_frame()        # always the long form
 `predict_sequences` never touches Hydra, the filesystem, W&B, or plotting: it
 runs under `eval()` + `torch.no_grad()` and returns a typed
 `PredictionResult`.
+
+A single DNA string is treated as one sequence, just like a one-element list.
+An explicit `device=` moves the model and rebinds the container's batch destination
+without changing the original container, its encoded sequences, or its metadata.
 
 ### Interpretation: Contribution scores
 
