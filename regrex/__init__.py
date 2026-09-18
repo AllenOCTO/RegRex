@@ -7,16 +7,18 @@ train and evaluate sequence-to-function models, interpret their predictions
 cell-type-specific enhancers, and predict the effects of non-coding variants.
 """
 
-import importlib.util
-
 __version__ = "0.4.2"  # x-release-please-version
 
 # Import main submodules to make them accessible
 from . import evaluation, experiments, generating, hub, models, training, utils
 
 __all__ = [
+    "BenchmarkExperiment",
+    "DatasetBuilder",
+    "GenerationExperiment",
     "InterpretationExperiment",
     "RegRexModel",
+    "TrainingExperiment",
     "VariantEffectExperiment",
     "evaluation",
     "experiments",
@@ -29,27 +31,21 @@ __all__ = [
 ]
 
 _LAZY_ATTRS = {
+    "BenchmarkExperiment": ("regrex.experiments.benchmark", "BenchmarkExperiment"),
+    "DatasetBuilder": ("regrex.data.dataset_builder", "DatasetBuilder"),
+    "GenerationExperiment": ("regrex.experiments.generation", "GenerationExperiment"),
     "InterpretationExperiment": (
         "regrex.experiments.interpretation",
         "InterpretationExperiment",
     ),
     "RegRexModel": ("regrex.model_facade", "RegRexModel"),
+    "TrainingExperiment": ("regrex.experiments.training", "TrainingExperiment"),
     "VariantEffectExperiment": (
         "regrex.experiments.variant_effects",
         "VariantEffectExperiment",
     ),
     "load": ("regrex.model_facade", "load"),
 }
-
-_OPTIONAL_LAZY_ATTRS = {
-    "BenchmarkExperiment": ("regrex.experiments.benchmark", "BenchmarkExperiment"),
-    "DataPreparationJob": ("regrex.data.preparation_job", "DataPreparationJob"),
-    "GenerationExperiment": ("regrex.experiments.generation", "GenerationExperiment"),
-    "TrainingExperiment": ("regrex.experiments.training", "TrainingExperiment"),
-}
-_LAZY_ATTRS.update(
-    {name: target for name, target in _OPTIONAL_LAZY_ATTRS.items() if importlib.util.find_spec(target[0]) is not None}
-)
 
 
 def __getattr__(name: str) -> object:
@@ -58,12 +54,7 @@ def __getattr__(name: str) -> object:
         import importlib
 
         module_name, attr_name = _LAZY_ATTRS[name]
-        try:
-            module = importlib.import_module(module_name)
-        except ModuleNotFoundError as exc:
-            if exc.name == module_name:
-                raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
-            raise
+        module = importlib.import_module(module_name)
         value = getattr(module, attr_name)
         globals()[name] = value
         return value

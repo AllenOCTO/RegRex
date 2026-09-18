@@ -1,5 +1,8 @@
 """Tests for the ``RegRexModel`` interactive facade and ``regrex.load``."""
 
+import importlib
+from unittest.mock import patch
+
 import pandas as pd
 import pytest
 import torch
@@ -78,7 +81,43 @@ class TestLoad:
         )
 
 
-def test_missing_lazy_workflow_behaves_like_missing_attribute(monkeypatch):
+def test_dataset_builder_public_export():
+    import regrex
+    from regrex import DatasetBuilder
+    from regrex.data.dataset_builder import DatasetBuilder as DatasetBuilderImplementation
+
+    assert DatasetBuilder is DatasetBuilderImplementation
+    assert regrex.DatasetBuilder is DatasetBuilder
+
+
+@pytest.mark.parametrize(
+    ("name", "module_name"),
+    [
+        ("BenchmarkExperiment", "regrex.experiments.benchmark"),
+        ("DatasetBuilder", "regrex.data.dataset_builder"),
+        ("GenerationExperiment", "regrex.experiments.generation"),
+        ("InterpretationExperiment", "regrex.experiments.interpretation"),
+        ("RegRexModel", "regrex.model_facade"),
+        ("TrainingExperiment", "regrex.experiments.training"),
+        ("VariantEffectExperiment", "regrex.experiments.variant_effects"),
+        ("load", "regrex.model_facade"),
+    ],
+)
+def test_public_exports_resolve_lazily_and_cache(name: str, module_name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    import regrex
+
+    expected = getattr(importlib.import_module(module_name), name)
+    monkeypatch.delitem(regrex.__dict__, name, raising=False)
+    assert name in regrex.__all__
+    assert name not in vars(regrex)
+
+    with patch("importlib.import_module", wraps=importlib.import_module) as import_module:
+        assert getattr(regrex, name) is expected
+        assert getattr(regrex, name) is expected
+        import_module.assert_called_once_with(module_name)
+
+
+def test_missing_required_workflow_propagates_import_error(monkeypatch: pytest.MonkeyPatch) -> None:
     import regrex
 
     monkeypatch.setitem(
@@ -87,4 +126,13 @@ def test_missing_lazy_workflow_behaves_like_missing_attribute(monkeypatch):
         ("regrex.workflow_that_is_not_installed", "MissingWorkflow"),
     )
 
-    assert getattr(regrex, "MissingWorkflow", None) is None
+    with pytest.raises(ModuleNotFoundError, match="regrex.workflow_that_is_not_installed"):
+        getattr(regrex, "MissingWorkflow", None)
+
+
+def test_unknown_workflow_behaves_like_missing_attribute() -> None:
+    import regrex
+
+    assert getattr(regrex, "UnknownWorkflow", None) is None
+    with pytest.raises(AttributeError, match="UnknownWorkflow"):
+        assert regrex.UnknownWorkflow is None
