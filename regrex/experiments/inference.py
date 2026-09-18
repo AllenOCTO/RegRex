@@ -31,6 +31,7 @@ from regrex.experiments.paths import resolve_output_dir
 from regrex.experiments.preview import ExperimentPreview, NonSerializableInput, check_serializability
 from regrex.experiments.provenance import Provenance, build_provenance, resolve_run_config, write_provenance
 from regrex.inference_tasks.prediction import (
+    DEFAULT_BATCH_SIZE,
     DEFAULT_CONFIG_FILENAME,
     DEFAULT_PREDICTIONS_FILENAME,
     DEFAULT_TABLE_FILENAME,
@@ -96,6 +97,64 @@ class InferenceExperiment:
         self.config = config
         self._model = model
         self._sequences = sequences
+
+    @classmethod
+    def from_inputs(
+        cls,
+        *,
+        model: BaseModel,
+        sequences: str | SequenceInput,
+        output: str | Path,
+        batch_size: int = DEFAULT_BATCH_SIZE,
+        species: str | None = None,
+        seed: int = 42,
+        show_progress: bool = True,
+        save_predictions: bool = True,
+        save_table: bool = True,
+    ) -> InferenceExperiment:
+        """Create a prediction experiment without constructing a configuration manually.
+
+        Args:
+            model: Loaded model, reused on its current device without loading weights.
+            sequences: DNA string, sequence of strings, integer tensor ``(N, L)``,
+                or sequence container compatible with the model.
+            output: Directory for prediction artifacts and provenance.
+            batch_size: Number of sequences per forward pass; must be a positive integer.
+            species: Required head name for models with species-keyed targets.
+            seed: Random seed applied when the experiment runs.
+            show_progress: Whether to display prediction batch progress.
+            save_predictions: Whether to save the raw prediction tensor.
+            save_table: Whether to save the prediction table.
+
+        Returns:
+            An experiment with inspectable configuration. Construction performs no I/O
+            or prediction. Injected inputs must be supplied again after saving/reloading
+            the configuration, as reported by :meth:`preview`.
+
+        Raises:
+            ValueError: If batch_size is not a positive integer.
+        """
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
+            message = "batch_size must be a positive integer"
+            logger.error(message)
+            raise ValueError(message)
+
+        config = OmegaConf.create(
+            {
+                "name": "inference",
+                "task": "predict",
+                "seed": seed,
+                "species": species,
+                "hydra": {"run": {"dir": str(output)}},
+                "predict": {
+                    "batch_size": batch_size,
+                    "show_progress": show_progress,
+                    "save_predictions": save_predictions,
+                    "save_table": save_table,
+                },
+            }
+        )
+        return cls(config, model=model, sequences=[sequences] if isinstance(sequences, str) else sequences)
 
     @classmethod
     def from_config(

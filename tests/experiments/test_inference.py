@@ -16,11 +16,12 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
+from regrex.data.sequence_data import SequenceData
 from regrex.experiments.inference import InferenceExperiment
 from regrex.inference_tasks import run_predict
 from regrex.model_facade import RegRexModel
 from regrex.utils.sequence_encoding import NUM_BASES
-from tests.models.test_prediction import SEQ_LEN, _BinnedModel, _ScalarModel
+from tests.models.test_prediction import SEQ_LEN, _BinnedModel, _MultiSpeciesModel, _ScalarModel
 
 
 def _minimal_config(**overrides: object) -> OmegaConf:
@@ -32,6 +33,84 @@ def _minimal_config(**overrides: object) -> OmegaConf:
     }
     base.update(overrides)
     return OmegaConf.create(base)
+
+
+class TestFromInputs:
+    def test_builds_config_and_preview_without_creating_output(self, tmp_path: Path) -> None:
+        output = tmp_path / "predictions"
+        model = _ScalarModel().train()
+        experiment = InferenceExperiment.from_inputs(
+            model=model, sequences=["ACGT"], output=output, batch_size=3, seed=123, show_progress=False
+        )
+
+        assert OmegaConf.to_container(experiment.config, resolve=True) == {
+            "name": "inference",
+            "task": "predict",
+            "seed": 123,
+            "species": None,
+            "hydra": {"run": {"dir": str(output)}},
+            "predict": {"batch_size": 3, "show_progress": False, "save_predictions": True, "save_table": True},
+        }
+        preview = experiment.preview()
+        assert preview.output_dir == output
+        assert preview.estimated_work == {"batch_size": 3, "n_sequences": 1}
+        assert {item.name for item in preview.non_serializable} == {"model", "sequences"}
+        assert not preview.is_headless_safe
+        assert not output.exists()
+        assert model.training
+
+    @pytest.mark.parametrize("input_kind", ["string", "strings", "tensor", "container"])
+    def test_runs_and_reloads_supported_inputs(self, tmp_path: Path, input_kind: str) -> None:
+        model = _ScalarModel().eval()
+        strings = ["ACGT" * (SEQ_LEN // NUM_BASES)]
+        metadata = pd.DataFrame({"label": ["enhancer"]})
+        container = SequenceData.from_model(strings, model=model, metadata_df=metadata)
+        sequences = {
+            "string": strings[0],
+            "strings": strings,
+            "tensor": container.integer_encoded,
+            "container": container,
+        }[input_kind]
+        experiment = InferenceExperiment.from_inputs(model=model, sequences=sequences, output=str(tmp_path))
+        assert experiment.config.predict.batch_size == 8
+        saved_path = experiment.save_config(tmp_path / "config.yaml")
+        result = experiment.run()
+        expected = RegRexModel(model).predict(strings)
+        torch.testing.assert_close(result.prediction.predictions, expected.predictions)
+        assert result.output_dir == tmp_path
+        assert {"predictions", "table", "config", "provenance"} == set(result.artifacts)
+        assert result.artifacts["provenance"].exists()
+        if input_kind == "container":
+            pd.testing.assert_frame_equal(result.prediction.metadata_df, metadata)
+
+        reloaded = InferenceExperiment.from_config_file(saved_path, model=model, sequences=container)
+        assert reloaded.experiment_id == experiment.experiment_id
+        torch.testing.assert_close(reloaded.run().prediction.predictions, expected.predictions)
+
+    def test_passes_species_and_save_options(self, tmp_path: Path) -> None:
+        model = _MultiSpeciesModel().eval()
+        strings = ["ACGT" * (SEQ_LEN // NUM_BASES)]
+        experiment = InferenceExperiment.from_inputs(
+            model=model,
+            sequences=strings,
+            output=tmp_path,
+            species="mouse",
+            batch_size=1,
+            save_predictions=False,
+            save_table=False,
+        )
+        result = experiment.run()
+        expected = RegRexModel(model).predict(strings, species="mouse", batch_size=1)
+        torch.testing.assert_close(result.prediction.predictions, expected.predictions)
+        assert result.prediction.species == "mouse"
+        assert set(result.artifacts) == {"config", "provenance"}
+
+    @pytest.mark.parametrize("batch_size", [0, -1, True, 1.5])
+    def test_rejects_invalid_batch_size(self, tmp_path: Path, batch_size) -> None:
+        with pytest.raises(ValueError, match="batch_size must be a positive integer"):
+            InferenceExperiment.from_inputs(
+                model=_ScalarModel(), sequences=["ACGT"], output=tmp_path, batch_size=batch_size
+            )
 
 
 class TestFacadeExperimentEquivalence:

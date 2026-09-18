@@ -178,10 +178,37 @@ result = experiment.run()     # -> InferenceExperimentResult(prediction, experim
 result.prediction.to_frame()  # the same PredictionResult as predict_sequences()/RegRexModel.predict()
 ```
 
-An already-loaded model and/or sequences can be injected instead of resolved
-from config (`InferenceExperiment(config, model=my_model, sequences=my_seqs)`);
-`preview()` reports any injected live object as non-serializable, since it
-cannot run headless.
+With an already-loaded `BaseModel` and sequences, `from_inputs()` builds the
+configuration directly, without Hydra composition or a sequence file:
+
+```python
+experiment = InferenceExperiment.from_inputs(
+    model=my_model,
+    sequences=my_seqs,
+    output="predictions/my_run",
+    batch_size=16,
+    species="human",
+    show_progress=False,
+)
+experiment.preview()
+experiment.save_config("run_config.yaml")
+result = experiment.run()
+result.prediction.to_frame()
+```
+
+Inputs may be a single DNA string, a sequence of strings, an integer tensor
+`(N, L)`, or a compatible sequence container. The loaded model stays on its
+current device. For single-species models, omit `species`. Set
+`save_predictions=False` or `save_table=False` to disable either output;
+configuration and provenance are still written. Construction and preview do
+not run inference or create the output directory.
+
+`preview()` reports injected models and sequences, including lists of DNA strings,
+as preventing headless replay: these inputs are not stored by `save_config()`.
+Supply them again when calling
+`InferenceExperiment.from_config_file("run_config.yaml", model=my_model, sequences=my_seqs)`.
+An already-loaded model and/or sequences can also be injected into an existing
+configuration with `InferenceExperiment(config, model=my_model, sequences=my_seqs)`.
 
 ### Interpretation: Contribution scores
 
