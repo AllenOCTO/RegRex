@@ -8,9 +8,11 @@ for the same in-memory model/sequences, metadata-only ``preview()`` (no I/O),
 ``run_predict`` directly.
 """
 
+import json
 from pathlib import Path
 
 import pandas as pd
+import pytest
 import torch
 from omegaconf import OmegaConf
 
@@ -94,6 +96,28 @@ class TestPreviewNoIO:
 
 
 class TestSaveConfigRoundtrip:
+    @pytest.mark.parametrize("sequences", [["ACGT" * (SEQ_LEN // NUM_BASES)], []])
+    def test_injected_strings_require_reinjection_after_reload(self, tmp_path: Path, sequences: list[str]) -> None:
+        cfg = _minimal_config(
+            hydra={"run": {"dir": str(tmp_path / "output")}},
+            model={"_target_": "tests.models.test_prediction._ScalarModel"},
+            data={"source": "tabular", "file_path": str(tmp_path / "different.tsv")},
+        )
+        experiment = InferenceExperiment(cfg, sequences=sequences)
+        preview = experiment.preview()
+        assert not preview.is_headless_safe
+        assert [item.name for item in preview.non_serializable] == ["sequences"]
+        assert "not saved" in preview.non_serializable[0].reason
+
+        saved_path = experiment.save_config(tmp_path / "config.yaml")
+        reloaded = InferenceExperiment.from_config_file(saved_path)
+        assert OmegaConf.to_container(reloaded.config) == OmegaConf.to_container(cfg)
+        assert "n_sequences" not in reloaded.preview().estimated_work
+
+        reinjected = InferenceExperiment.from_config_file(saved_path, sequences=sequences)
+        assert not reinjected.preview().is_headless_safe
+        assert reinjected.preview().estimated_work["n_sequences"] == len(sequences)
+
     def test_from_config_file_preserves_experiment_id(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setenv("HYDRA_OUTPUT_DIR", str(tmp_path))
         experiment = InferenceExperiment(_minimal_config(model={"_target_": "does.not.exist.Model"}))
@@ -108,6 +132,58 @@ class TestSaveConfigRoundtrip:
 
 class TestCliCompatibility:
     """The task=predict thin adapter must reuse run_predict unchanged."""
+
+    def test_composed_run_writes_readable_provenance(self, tmp_path: Path) -> None:
+        experiment = InferenceExperiment.from_config(
+            overrides={
+                "hydra.run.dir": str(tmp_path),
+                "predict.show_progress": False,
+                "data.file_path": str(tmp_path / "unused.tsv"),
+            },
+            model=_ScalarModel().eval(),
+            sequences=["ACGT" * (SEQ_LEN // NUM_BASES)],
+        )
+        assert OmegaConf.is_missing(experiment.config.hydra.runtime, "output_dir")
+        result = experiment.run()
+
+        provenance = json.loads(result.artifacts["provenance"].read_text())
+        assert result.prediction.n_sequences == 1
+        assert provenance["experiment_id"] == result.experiment_id
+        assert provenance["config"]["hydra"]["runtime"]["output_dir"] == "???"
+        assert provenance["config"]["hydra"]["sweep"]["subdir"] == "${hydra.job.num}"
+        assert all(path.exists() for path in result.artifacts.values())
+
+    @pytest.mark.parametrize(
+        ("save_predictions", "save_table"), [(False, False), (False, True), (True, False), (True, True)]
+    )
+    def test_reused_directory_excludes_disabled_artifacts(
+        self, tmp_path: Path, save_predictions: bool, save_table: bool
+    ) -> None:
+        cfg = _minimal_config(hydra={"run": {"dir": str(tmp_path)}})
+        cfg.predict.save_predictions = save_predictions
+        cfg.predict.save_table = save_table
+        cfg.predict.predictions_filename = "custom_predictions.pt"
+        cfg.predict.table_filename = "custom_table.tsv"
+        predictions_path = tmp_path / cfg.predict.predictions_filename
+        table_path = tmp_path / cfg.predict.table_filename
+        predictions_path.write_bytes(b"previous predictions")
+        table_path.write_text("previous table")
+
+        result = InferenceExperiment(
+            cfg, model=_ScalarModel().eval(), sequences=["ACGT" * (SEQ_LEN // NUM_BASES)]
+        ).run()
+
+        provenance = json.loads(result.artifacts["provenance"].read_text())
+        assert result.output_dir == tmp_path
+        for name, enabled in [("predictions", save_predictions), ("table", save_table)]:
+            assert (name in result.artifacts) == enabled
+            assert (name in result.provenance.artifacts) == enabled
+            assert (name in provenance["artifacts"]) == enabled
+        assert {"config", "provenance"}.issubset(result.artifacts)
+        if not save_predictions:
+            assert predictions_path.read_bytes() == b"previous predictions"
+        if not save_table:
+            assert table_path.read_text() == "previous table"
 
     def test_experiment_run_matches_direct_run_predict(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setenv("HYDRA_OUTPUT_DIR", str(tmp_path))

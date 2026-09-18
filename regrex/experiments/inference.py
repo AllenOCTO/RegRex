@@ -28,8 +28,8 @@ from regrex.data.inference_inputs import load_seq_data
 from regrex.experiments.compose import compose_experiment_config
 from regrex.experiments.identity import compute_experiment_id
 from regrex.experiments.paths import resolve_output_dir
-from regrex.experiments.preview import ExperimentPreview, check_serializability
-from regrex.experiments.provenance import Provenance, build_provenance, write_provenance
+from regrex.experiments.preview import ExperimentPreview, NonSerializableInput, check_serializability
+from regrex.experiments.provenance import Provenance, build_provenance, resolve_run_config, write_provenance
 from regrex.inference_tasks.prediction import (
     DEFAULT_CONFIG_FILENAME,
     DEFAULT_PREDICTIONS_FILENAME,
@@ -160,11 +160,21 @@ class InferenceExperiment:
         if n_sequences is not None:
             estimated_work["n_sequences"] = n_sequences
 
+        non_serializable = check_serializability({"model": self._model})
+        if self._sequences is not None:
+            non_serializable += (
+                NonSerializableInput(
+                    name="sequences",
+                    type_name=f"{type(self._sequences).__module__}.{type(self._sequences).__qualname__}",
+                    reason="Injected sequences are not saved in the config; re-inject them after reloading.",
+                ),
+            )
+
         return ExperimentPreview(
             experiment_id=self.experiment_id,
             output_dir=self.output_dir,
             resolved_choices=resolved_choices,
-            non_serializable=check_serializability({"model": self._model, "sequences": self._sequences}),
+            non_serializable=non_serializable,
             compatibility=(),
             estimated_work=estimated_work,
         )
@@ -178,7 +188,7 @@ class InferenceExperiment:
         return len(self._sequences)
 
     def save_config(self, path: str | Path) -> Path:
-        """Write the resolved config to ``path`` as YAML for later reload via :meth:`from_config_file`."""
+        """Save configuration as YAML; injected models and sequences must be supplied again on reload."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         OmegaConf.save(self.config, path)
@@ -201,10 +211,14 @@ class InferenceExperiment:
     def _artifact_paths(self, output_dir: Path) -> dict[str, Path]:
         predict_cfg = self.config.get("predict") or OmegaConf.create({})
         candidates = {
-            "predictions": output_dir / str(predict_cfg.get("predictions_filename", DEFAULT_PREDICTIONS_FILENAME)),
-            "table": output_dir / str(predict_cfg.get("table_filename", DEFAULT_TABLE_FILENAME)),
             "config": output_dir / str(predict_cfg.get("config_filename", DEFAULT_CONFIG_FILENAME)),
         }
+        if bool(predict_cfg.get("save_predictions", True)):
+            candidates["predictions"] = output_dir / str(
+                predict_cfg.get("predictions_filename", DEFAULT_PREDICTIONS_FILENAME)
+            )
+        if bool(predict_cfg.get("save_table", True)):
+            candidates["table"] = output_dir / str(predict_cfg.get("table_filename", DEFAULT_TABLE_FILENAME))
         return {name: path for name, path in candidates.items() if path.exists()}
 
     def run(self) -> InferenceExperimentResult:
@@ -229,7 +243,7 @@ class InferenceExperiment:
         artifacts = self._artifact_paths(output_dir)
         device = str(next(model.parameters()).device) if any(True for _ in model.parameters()) else None
         provenance = build_provenance(
-            self.config,
+            resolve_run_config(self.config),
             experiment_id,
             started_at=started_at,
             completed_at=datetime.now(),
