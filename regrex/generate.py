@@ -2,7 +2,7 @@
 Thin Hydra CLI adapter for sequence generation using Ledidi optimization.
 
 All orchestration (oracle-model/provider/generator instantiation, the W&B lifecycle, and
-artifact wiring) lives in ``regrex.generating.runner.run_generation``, reached here via
+artifact wiring) lives in ``regrex.experiments.generation.run_generation``, reached here via
 ``regrex.experiments.generation.GenerationExperiment``. This module only composes the
 Hydra config and prints it, matching the previous CLI's startup logging.
 """

@@ -125,7 +125,7 @@ class TestGenerateRealExecution:
             }
         )
 
-        with patch("regrex.generating.runner.wandb") as mock_wandb:
+        with patch("regrex.experiments.generation.wandb") as mock_wandb:
             mock_run = MagicMock()
             mock_wandb.init.return_value = mock_run
             mock_wandb.run = mock_run

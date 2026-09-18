@@ -36,6 +36,60 @@ uv run python regrex/generate.py \
     name=hepg2_high_hct116_low
 ```
 
+## Python experiments
+
+Use `GenerationExperiment.from_inputs()` with an already-loaded oracle model and a
+sequence provider. No model loading, sequence sampling, device moves, or output creation
+happens until `run()`:
+
+```python
+from regrex.data.sequences import RandomSequenceProvider
+from regrex.experiments.generation import GenerationExperiment
+
+provider = RandomSequenceProvider(length=256, random_state=42)
+experiment = GenerationExperiment.from_inputs(
+    model=model,
+    sequence_provider=provider,
+    target_configs={"tracks": [0], "signals": [2.0], "species": "human"},
+    ledidi_params={"max_iter": 100, "batch_size": 4},
+    output="runs/my_design",
+)
+preview = experiment.preview()
+result = experiment.run()
+designed = result["designed_sequences"]
+```
+
+For multiple oracles, pass `models=[model_a, model_b]` instead of `model`. A single
+target mapping is shared across models; a list must contain one mapping per model.
+Settings remain editable through `experiment.config`. This constructor uses Ledidi's
+defaults for omitted optimizer settings and does not enable W&B logging. Use
+`from_config()` for the bundled Hydra presets and configured logging.
+
+An explicit `device` overrides `ledidi_params.device`; when both are omitted, the first
+model's current device is recorded and used for all oracles at run time. `device="auto"`
+selects CUDA when available, otherwise CPU. The `seed` argument is recorded in provenance;
+live providers retain their own random-state settings.
+
+Sequence artifacts are written under `output/generated_sequences`, with `provenance.json`
+in `output`. `GenerationResult` preserves the raw generator result plus config, identity,
+and artifact metadata. The result type and shared `run_generation` function now live in
+`regrex.experiments.generation`; the former `regrex.generating.results` and
+`regrex.generating.runner` modules have been removed.
+
+Live models and providers are not embedded in saved YAML, and `preview()` flags them as
+non-serializable. Reinject them when reloading:
+
+```python
+from omegaconf import OmegaConf
+
+experiment.save_config("runs/my_design.yaml")
+reloaded = GenerationExperiment(
+    OmegaConf.load("runs/my_design.yaml"),
+    model=model,
+    sequence_provider=provider,
+)
+```
+
 ## Single-model vs multi-model generation
 
 ### Single-model (default)

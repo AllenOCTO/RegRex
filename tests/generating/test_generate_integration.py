@@ -127,7 +127,7 @@ class TestGenerateMainFunction:
             cfg.logger = {"project": "test-project", "name": "test-run"}
 
             # Mock wandb at the module level
-            with patch("regrex.generating.runner.wandb") as mock_wandb:
+            with patch("regrex.experiments.generation.wandb") as mock_wandb:
                 mock_run = MagicMock()
                 mock_wandb.init.return_value = mock_run
                 mock_wandb.run = mock_run
@@ -248,7 +248,7 @@ class TestConfigurationValidation:
 class TestEndToEndWorkflow:
     """Test complete end-to-end workflows."""
 
-    @patch("regrex.generating.runner.wandb")
+    @patch("regrex.experiments.generation.wandb")
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_full_workflow_random_sequences(self, mock_ledidi_with_callback, mock_wandb):
         """Test full workflow with random sequence generation."""
@@ -286,7 +286,7 @@ class TestEndToEndWorkflow:
         # Should complete successfully
         assert success or mock_ledidi_with_callback.called
 
-    @patch("regrex.generating.runner.wandb")
+    @patch("regrex.experiments.generation.wandb")
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_full_workflow_yaml_sequences(self, mock_ledidi_with_callback, mock_wandb):
         """Test full workflow with YAML-defined sequences."""
@@ -322,7 +322,7 @@ class TestEndToEndWorkflow:
 class TestLoggingAndOutput:
     """Test logging and output functionality."""
 
-    @patch("regrex.generating.runner.wandb")
+    @patch("regrex.experiments.generation.wandb")
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_results_logging(self, mock_ledidi_with_callback, mock_wandb):
         """Test that results are logged correctly."""
@@ -360,7 +360,7 @@ class TestLoggingAndOutput:
         if mock_wandb.log.called:
             assert True
 
-    @patch("regrex.generating.runner.wandb")
+    @patch("regrex.experiments.generation.wandb")
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_config_printing(self, mock_ledidi_with_callback, mock_wandb, capsys):
         """Test that configuration is printed."""
@@ -397,7 +397,7 @@ class TestLoggingAndOutput:
 class TestEdgeCasesAndErrors:
     """Test edge cases and error conditions in integration."""
 
-    @patch("regrex.generating.runner.wandb")
+    @patch("regrex.experiments.generation.wandb")
     def test_missing_model_config(self, mock_wandb):
         """Test error handling when model config is missing."""
         mock_wandb.init.return_value = None
@@ -419,7 +419,7 @@ class TestEdgeCasesAndErrors:
         with pytest.raises((KeyError, AttributeError, ValueError, RuntimeError)):  # Should raise some error
             main.__wrapped__(cfg)
 
-    @patch("regrex.generating.runner.wandb")
+    @patch("regrex.experiments.generation.wandb")
     def test_missing_data_config(self, mock_wandb):
         """Test error handling when data config is missing."""
         mock_wandb.init.return_value = None
@@ -438,7 +438,7 @@ class TestEdgeCasesAndErrors:
         with pytest.raises((KeyError, AttributeError, ValueError, RuntimeError)):
             main.__wrapped__(cfg)
 
-    @patch("regrex.generating.runner.wandb")
+    @patch("regrex.experiments.generation.wandb")
     def test_missing_generator_config(self, mock_wandb):
         """Test error handling when generator config is missing."""
         mock_wandb.init.return_value = None
@@ -457,7 +457,7 @@ class TestEdgeCasesAndErrors:
         with pytest.raises((KeyError, AttributeError, ValueError, RuntimeError)):
             main.__wrapped__(cfg)
 
-    @patch("regrex.generating.runner.wandb")
+    @patch("regrex.experiments.generation.wandb")
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_wandb_cleanup_on_error(self, mock_ledidi_with_callback, mock_wandb):
         """Test that W&B is cleaned up properly on error."""
