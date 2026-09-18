@@ -47,6 +47,8 @@ def run_contributions(
     integer_encoded = seq_data.integer_encoded
     original_lengths = seq_data.original_lengths
     meta = seq_data.metadata_df
+    if meta is None:
+        meta = pd.DataFrame(index=pd.RangeIndex(len(seq_data)))
 
     target_indices = _resolve_target_indices(cont_cfg, model)
 
@@ -61,7 +63,7 @@ def run_contributions(
         by_target_dir.mkdir(exist_ok=True)
 
     logger.info(f"Computing contributions using {backend} backend for {len(target_indices)} target(s)")
-    device = str(seq_data.device)
+    device = str(seq_data.model_device)
     dpi = cfg.plot.dpi
     max_plot_points = cfg.plot.max_plot_points
 

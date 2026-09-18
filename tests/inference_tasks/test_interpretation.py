@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pandas as pd
 import pytest
 import torch
 from omegaconf import OmegaConf
@@ -109,6 +110,54 @@ class TestRunnerValidation:
 
         with pytest.raises(ValueError, match="not available"):
             run_interpretation(cfg, model=model, seq_data=seq_data, output_dir=tmp_path)
+
+
+class TestInjectedDevicePlacement:
+    @pytest.mark.skipif(not torch.cuda.is_available(), reason="Requires CUDA for real device transitions")
+    @pytest.mark.parametrize("task", ["contributions", "marginalization"])
+    @pytest.mark.parametrize(
+        ("source_device", "requested_device"), [("cpu", "auto"), ("cpu", "cuda:0"), ("cuda:0", "cpu")]
+    )
+    def test_rebinds_inputs_and_passes_resolved_device(
+        self, monkeypatch, model, tmp_path: Path, task: str, source_device: str, requested_device: str
+    ):
+        model.to(source_device)
+        metadata = pd.DataFrame({"label": ["enhancer"]})
+        sequences = SequenceData.from_model(["A" * SEQ_LEN], model=model, metadata_df=metadata)
+        original_device = sequences.model_device
+        original_encoding = sequences.integer_encoded.clone()
+        cfg = _make_cfg(task=task, device=requested_device)
+        calls = []
+
+        def check_inputs(received_model, received_sequences, received_cfg, *args):
+            calls.append(received_sequences)
+            resolved_device = next(received_model.parameters()).device
+            assert resolved_device.type == ("cpu" if requested_device == "cpu" else "cuda")
+            assert received_sequences.model_device == resolved_device
+            received_sequences.assert_compatible_with(received_model)
+            assert received_sequences is not sequences
+            assert received_sequences.integer_encoded is sequences.integer_encoded
+            pd.testing.assert_frame_equal(received_sequences.metadata_df, metadata)
+            assert received_cfg is cfg
+            if task == "marginalization":
+                assert torch.device(args[0]) == resolved_device
+            assert args[-1] == tmp_path
+
+        monkeypatch.setattr(f"regrex.inference_tasks.interpretation.run_{task}", check_inputs)
+
+        result = run_interpretation(cfg, model=model, seq_data=sequences, output_dir=tmp_path)
+
+        assert len(calls) == 1
+        assert torch.device(result.provenance.device) == next(model.parameters()).device
+        assert sequences.model_device == original_device
+        torch.testing.assert_close(sequences.integer_encoded, original_encoding)
+        pd.testing.assert_frame_equal(sequences.metadata_df, metadata)
+
+    def test_rebinding_still_rejects_incompatible_geometry(self, model, tmp_path: Path):
+        sequences = SequenceData(["A" * SEQ_LEN], input_length=SEQ_LEN + 1, bin_size=model.bin_size)
+
+        with pytest.raises(ValueError, match="input_length"):
+            run_interpretation(_make_cfg(), model=model, seq_data=sequences, output_dir=tmp_path)
 
 
 class TestRunResult:

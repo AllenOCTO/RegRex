@@ -99,7 +99,7 @@ def run_interpretation(
     seq_data: BaseSequenceData | None = None,
     output_dir: str | Path | None = None,
 ) -> InterpretationRunResult:
-    """Run one interpretation task and return the run summary."""
+    """Run a task on the configured device, rebinding injected data without mutating it."""
     logger.info("Configuration:\n%s", OmegaConf.to_yaml(cfg))
 
     started_at = datetime.now()
@@ -114,14 +114,17 @@ def run_interpretation(
     logger.info("Output directory: %s", output_path)
 
     device = _resolve_device(str(cfg.get("device", "auto")))
-    logger.info("Device: %s", device)
 
     resolved_model = _resolve_model(cfg, device, model=model)
+    device = _model_device(resolved_model, fallback=device)
+    logger.info("Device: %s", device)
     logger.info("Model: %s, input_length=%d", type(resolved_model).__name__, resolved_model.input_length)
 
     _validate_species(cfg, resolved_model)
 
-    resolved_seq_data = seq_data if seq_data is not None else load_seq_data(cfg, resolved_model)
+    resolved_seq_data = (
+        seq_data.with_model_device(device) if seq_data is not None else load_seq_data(cfg, resolved_model)
+    )
     resolved_seq_data.assert_compatible_with(resolved_model)
 
     logger.info("Running task: %s", task)
@@ -144,7 +147,7 @@ def run_interpretation(
         started_at=started_at,
         completed_at=datetime.now(),
         seed=int(seed) if seed is not None else None,
-        device=_model_device(resolved_model, fallback=device),
+        device=device,
         artifacts={"provenance": provenance_path},
     )
     provenance_path = write_provenance(output_path, provenance)

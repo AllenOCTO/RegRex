@@ -212,6 +212,43 @@ configuration with `InferenceExperiment(config, model=my_model, sequences=my_seq
 
 ### Interpretation: Contribution scores
 
+For a loaded `BaseModel` and sequence container, use the direct-input experiment API:
+
+```python
+from regrex.experiments.interpretation import InterpretationExperiment
+
+experiment = InterpretationExperiment.from_inputs(
+    model=my_model,
+    seq_data=my_sequences,
+    output="interpretation/my_run",
+    task="contributions",
+    task_options={"method": "saliency_map", "target_idx": 0, "n_sequences": 5},
+)
+experiment.preview()
+experiment.save_config("interpretation_run.yaml")
+result = experiment.run()
+```
+
+`from_inputs()` reads the selected bundled task preset, but does not load weights
+or sequence files, move the model, run attribution, or create output directories.
+`task` defaults to `contributions`; it also accepts `seqlets`,
+`saturation_mutagenesis`, `marginalization`, and `genomic_region`. `task_options`
+merges into that task's settings, including nested mappings; task-specific files
+and metadata requirements still apply.
+
+Supply `species` for multi-species models. Without `device`, the constructor
+records the model's current device. `device="auto"` selects CUDA when available
+at construction time, otherwise CPU; placement occurs on `run()`. Injected
+sequence containers are rebound without changing the caller's container.
+
+Results include provenance and the output directory. Task runners write their
+own plots and other outputs; the artifact manifest lists provenance only.
+Saved configs exclude the live inputs: reload with
+`InterpretationExperiment(OmegaConf.load("interpretation_run.yaml"), model=my_model, seq_data=my_sequences)`
+after importing `OmegaConf` from `omegaconf`.
+
+The equivalent CLI contribution task is:
+
 ```bash
 uv run python regrex/interpret.py \
     model=enformer_pretrained \

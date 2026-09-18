@@ -76,6 +76,62 @@ class InterpretationExperiment:
         self._explicit_output_dir = Path(output_dir) if output_dir is not None else None
 
     @classmethod
+    def from_inputs(
+        cls,
+        *,
+        model: BaseModel,
+        seq_data: BaseSequenceData,
+        output: str | Path,
+        task: str = "contributions",
+        task_options: Mapping[str, object] | None = None,
+        species: str | None = None,
+        device: str | torch.device | None = None,
+        seed: int = 42,
+    ) -> InterpretationExperiment:
+        """Build an experiment from loaded inputs and the selected bundled task preset.
+
+        Args:
+            model: Already-loaded model; no weights are loaded during construction.
+            seq_data: Compatible sequence container, with optional metadata.
+            output: Directory for task outputs and provenance.
+            task: Interpretation task name; defaults to contributions.
+            task_options: Settings merged into the selected task section, such as
+                method, target_idx, n_sequences, or batch_size. Nested mappings merge.
+            species: Required head name for multi-species models.
+            device: Requested device, or None to record the model's current device.
+                "auto" selects CUDA when available at construction time, else CPU.
+            seed: Random seed applied when the experiment runs.
+
+        Returns:
+            An experiment with editable configuration. Construction reads bundled
+            presets only: no sequence files, model loading, prediction, or output
+            creation. Saved configuration requires reinjecting the live inputs.
+
+        Raises:
+            ValueError: If task is not a supported interpretation task.
+        """
+        task = resolve_interpretation_task({"task": task})
+        config = compose_experiment_config(
+            DEFAULT_CONFIG_NAME,
+            {"task": task},
+            extra_overrides=["~model"],
+            return_hydra_config=False,
+        )
+        OmegaConf.set_struct(config, False)
+        parameter = next(model.parameters(), None)
+        model_device = parameter.device if parameter is not None else seq_data.model_device
+        config.task = task
+        config.species = species
+        config.seed = seed
+        config.device = _resolve_device(str(device)) if device is not None else str(model_device)
+        config.data.file_path = None
+        config.hydra = {"run": {"dir": str(output)}}
+        if "species" in config[task]:
+            config[task].species = species
+        config[task] = OmegaConf.merge(config[task], dict(task_options or {}))
+        return cls(config, model=model, seq_data=seq_data)
+
+    @classmethod
     def from_config(
         cls,
         overrides: Mapping[str, object] | None = None,
@@ -129,7 +185,7 @@ class InterpretationExperiment:
         )
 
     def save_config(self, path: str | Path) -> Path:
-        """Write the resolved config to ``path`` as YAML for later reload."""
+        """Write configuration as YAML; reinject live models and sequence data on reload."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         OmegaConf.save(self._config, path)
