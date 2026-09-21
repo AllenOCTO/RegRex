@@ -13,6 +13,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 
+from regrex.data.table_access import resolve_table
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__, show_stats=False, level="INFO")
@@ -95,7 +96,9 @@ def build_orthology_index(
         zarr_root: Path to zarr root (e.g., toy_dataset.zarr)
         orthology_graph: NetworkX graph with (species, window_id) nodes
         species_list: List of species names
-        tables_dir: Path to tables directory (default: zarr_root.parent / "tables")
+        tables_dir: Directory of legacy ``<species>_coords.parquet`` files. Default: each
+            species' coords table as resolved by :mod:`regrex.data.table_access` (native table
+            in the store, or the registered/canonical parquet sidecar).
         add_within_species_edges: If True, add edges for overlapping windows
                                  within each species (default: True)
         overlap_threshold_percent: Minimum overlap % to add edge (default: 30.0)
@@ -109,20 +112,17 @@ def build_orthology_index(
             - 'species': List of species
             - 'metadata': Various statistics
     """
-    if tables_dir is None:
-        tables_dir = zarr_root.parent / "tables"
-
     logger.info(f"Building orthology index for {len(species_list)} species")
 
     # Load coordinate tables for each species
     species_coords = {}
     for species in species_list:
-        coords_path = tables_dir / f"{species}_coords.parquet"
-        if not coords_path.exists():
-            msg = f"Coords file not found: {coords_path}"
+        coords_ref = resolve_table(zarr_root, species, "coords", tables_dir_override=tables_dir)
+        if not coords_ref.exists:
+            msg = f"Coords file not found: {coords_ref.location}"
             logger.error(msg)
             raise FileNotFoundError(msg)
-        species_coords[species] = pd.read_parquet(coords_path)
+        species_coords[species] = coords_ref.read()
         logger.info(f"  {species}: {len(species_coords[species])} windows")
 
     # Add within-species overlap edges

@@ -1,8 +1,9 @@
 # Specificity sidecar for two-stage peak-regression fine-tuning.
 #
 # Computes a per-region scalar (Gini or proportion) across cell types and a
-# boolean `is_specific` flag, written to
-# `<tables_dir>/<species>_specificity.parquet` (default: `<zarr_root>.parent/tables`).
+# boolean `is_specific` flag, stored as the native table `<species>/tables/specificity`
+# inside the store (default), or as the legacy sidecar
+# `<tables_dir>/<species>_specificity.parquet` when `tables_dir` is set.
 #
 # Typical invocation:
 #   uv run python scripts/compute_specificity.py \
@@ -16,8 +17,8 @@ zarr_root: ???
 # Species groups inside the zarr to score.
 species: [mouse]
 
-# Where to write `<species>_specificity.parquet`. Defaults to
-# `<zarr_root>.parent/tables` when null.
+# Directory for a legacy `<species>_specificity.parquet` sidecar. null (default) stores
+# the table natively inside the store instead.
 tables_dir: null
 
 # Score to compute per region across cell types.

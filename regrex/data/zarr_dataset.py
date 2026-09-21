@@ -13,20 +13,14 @@ import zarr
 from torch.utils.data import Dataset, Sampler
 
 from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
-from regrex.data.dataset import resolve_store_path, resolve_table_path
-from regrex.data.specificity import load_specificity_mask
-from regrex.data.table_inventory import (
-    TableEntry,
-    TableInventory,
-    TableKind,
-    read_inventory,
-    table_digest,
-    verify_entry,
-)
+from regrex.data.dataset import resolve_store_path
+from regrex.data.specificity import specificity_mask_from_frame
+from regrex.data.table_access import TableRef, resolve_table
+from regrex.data.table_inventory import TableInventory, TableKind, read_inventory
 from regrex.data.target_storage import resolve_target_array
 from regrex.data.target_transforms import ZARR_ATTR_PREFIX, SoftClipParams
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import is_remote, path_exists, rparent, rrelative, rsame
+from regrex.utils.remote_paths import is_remote, rparent
 
 logger = setup_logger(__name__)
 
@@ -117,9 +111,11 @@ class SingleSpecieDataset(Dataset):
                 to a deterministic center crop when absent) that later augmentations
                 such as `ReverseComplement` operate on.
             verify_on_init: If True and split_config method is 'orthology', verify index correspondence on init
-            verify_tables: Verify sidecar tables registered in the dataset's table inventory
-                (presence + SHA-256) once during initialization. Registered tables that are
-                missing or stale raise; unregistered legacy tables are read as before.
+            verify_tables: Verify tables registered in the dataset's table inventory
+                (SHA-256 for parquet sidecars, logical digest plus a full ``id`` alignment check
+                for native Zarr tables) once during initialization. Registered tables that are
+                missing always raise; stale ones raise when verifying. Unregistered legacy
+                sidecars are read as before.
         """
         # Accept the canonical dataset directory as well as the historical store path.
         store_path = resolve_store_path(zarr_root)
@@ -135,11 +131,11 @@ class SingleSpecieDataset(Dataset):
         self.zarr_group = zarr.open_group(str(self.zarr_root), mode="r")
         self.specie_group = self.zarr_group[species]
         self.inventory: TableInventory = read_inventory(self.zarr_group)
-        self._checked_tables: dict[str, str] = {}
-        # Every sidecar this dataset actually reads, keyed by kind: (entry-or-None, path,
-        # verified). Overridden/unregistered tables are recorded too, so a cache identity
-        # cannot ignore mask or row-selection content that came from outside the inventory.
-        self._used_tables: dict[TableKind, tuple[TableEntry | None, str, bool]] = {}
+        self._resolved_tables: dict[tuple[TableKind, str | None, str | None], TableRef] = {}
+        # Every table this dataset actually reads, keyed by kind. Overridden/unregistered
+        # tables are recorded too, so a cache identity cannot ignore mask or row-selection
+        # content that came from outside the inventory.
+        self._used_tables: dict[TableKind, TableRef] = {}
         self._table_identity: dict[str, object] | None = None
 
         # Compute split indices based on configuration
@@ -159,22 +155,23 @@ class SingleSpecieDataset(Dataset):
         self.shift_pad = int(self.sequences.attrs.get("shift_pad", 0))
         self.input_length = self.sequences.shape[1] - 2 * self.shift_pad
 
-        # Load per-window padding from the coords parquet so __getitem__ can
+        # Load per-window padding from the coords table so __getitem__ can
         # produce a geometric content_mask (and target_mask) without reading the
-        # full sequence array. Legacy parquets without target-invalidity columns
+        # full sequence array. Legacy tables without target-invalidity columns
         # omit target_mask so training can derive it from content_mask.
-        coords_path = self._resolve_table("coords", tables_dir_override=split_config.get("tables_dir"))
+        coords_ref = self._resolve_table("coords", tables_dir_override=split_config.get("tables_dir"))
         self._padding: np.ndarray | None = None  # (N, 4) int32: [left_pad, right_pad, n_left_inv, n_right_inv]
         self._has_target_invalidity = False
-        if path_exists(coords_path):
-            _coords = pd.read_parquet(coords_path)
+        if coords_ref.exists:
+            _coords = coords_ref.read()
             if len(_coords) != self.sequences.shape[0]:
                 msg = (
-                    f"[{species}] coords parquet has {len(_coords)} rows but the zarr "
+                    f"[{species}] coords table has {len(_coords)} rows but the zarr "
                     f"sequence array has {self.sequences.shape[0]}"
                 )
                 logger.error(msg)
                 raise ValueError(msg)
+            self._check_native_ids(coords_ref)
             if "left_pad" in _coords.columns and "right_pad" in _coords.columns:
                 lp = _coords["left_pad"].values.astype(np.int32)
                 rp = _coords["right_pad"].values.astype(np.int32)
@@ -183,7 +180,7 @@ class SingleSpecieDataset(Dataset):
                 self._has_target_invalidity = not missing_target_invalidity
                 if missing_target_invalidity:
                     logger.warning(
-                        "[%s] coords parquet lacks target-invalidity columns %s; "
+                        "[%s] coords table lacks target-invalidity columns %s; "
                         "'target_mask' will be omitted so training derives it from "
                         "'content_mask' (legacy dataset). Rebuild the zarr to store "
                         "explicit target validity.",
@@ -203,17 +200,16 @@ class SingleSpecieDataset(Dataset):
                 self._padding = np.stack([lp, rp, nl, nr], axis=1)
             else:
                 logger.warning(
-                    "[%s] coords parquet lacks 'left_pad'/'right_pad' columns; "
+                    "[%s] coords table lacks 'left_pad'/'right_pad' columns; "
                     "content_mask will be all-valid and 'target_mask' will be omitted "
                     "(legacy dataset). Rebuild the zarr to enable accurate masking.",
                     species,
                 )
         else:
             logger.warning(
-                "[%s] coords parquet not found at %s; content_mask will be all-valid "
-                "and 'target_mask' will be omitted.",
+                "[%s] coords table not found at %s; content_mask will be all-valid and 'target_mask' will be omitted.",
                 species,
-                coords_path,
+                coords_ref.location,
             )
 
         self.augmentations = build_augmentations(augmentations)
@@ -321,14 +317,14 @@ class SingleSpecieDataset(Dataset):
             List of indices for windows on specified chromosomes
         """
         # Load coords — allow explicit override via split_config["tables_dir"]
-        coords_path = self._resolve_table("coords", tables_dir_override=split_config.get("tables_dir"))
+        coords_ref = self._resolve_table("coords", tables_dir_override=split_config.get("tables_dir"))
 
-        if not path_exists(coords_path):
-            msg = f"Coords file not found: {coords_path}"
+        if not coords_ref.exists:
+            msg = f"Coords file not found: {coords_ref.location}"
             logger.error(msg)
             raise FileNotFoundError(msg)
 
-        coords = pd.read_parquet(coords_path)
+        coords = coords_ref.read()
 
         # Get chromosome list for this split
         chr_key = f"{self.split}_chroms"
@@ -425,28 +421,26 @@ class SingleSpecieDataset(Dataset):
         return indices
 
     def _split_by_orthology(self, split_config: dict) -> list[int]:
-        """Load precomputed orthology splits from disk.
+        """Load precomputed orthology splits from the coords table.
 
         Args:
-            split_config: Must contain 'splits_dir' pointing to directory
-                         with *_coords.parquet files including 'split' column.
+            split_config: ``splits_dir`` (optional) points to a directory of legacy
+                         ``*_coords.parquet`` files with a 'split' column and overrides the
+                         dataset's own coords table. Without it the dataset's registered
+                         (native or parquet) coords table must carry the 'split' column.
 
         Returns:
             List of indices for this split
         """
-        # Load coords from tables_dir
-        splits_dir = split_config.get("splits_dir")
-        if splits_dir is None:
-            msg = "'splits_dir' must be provided in split_config for orthology-based splitting."
-            logger.error(msg)
-            raise ValueError(msg)
-        coords_path = self._resolve_table("coords", tables_dir_override=splits_dir)
+        # An explicit splits_dir is a legacy external-table override; otherwise the dataset's own table.
+        coords_ref = self._resolve_table("coords", tables_dir_override=split_config.get("splits_dir"))
 
-        if not path_exists(coords_path):
-            raise FileNotFoundError(f"Coords file not found: {coords_path}")
+        if not coords_ref.exists:
+            raise FileNotFoundError(f"Coords file not found: {coords_ref.location}")
 
         # Check if splits have been assigned
-        coords = pd.read_parquet(coords_path)
+        coords = coords_ref.read()
+        coords_path = coords_ref.location
         if "split" not in coords.columns:
             msg = (
                 f"No 'split' column in {coords_path}. "
@@ -480,19 +474,19 @@ class SingleSpecieDataset(Dataset):
         """Optionally restrict ``self.indices`` to specific peaks.
 
         Reads ``split_config["specificity_filter"]`` and, when enabled and the
-        current split is listed in ``apply_to``, loads the sidecar parquet and
-        intersects the base split indices with rows where ``is_specific`` is
-        ``True``.
+        current split is listed in ``apply_to``, loads the specificity table (native,
+        or a parquet sidecar) and intersects the base split indices with rows where
+        ``is_specific`` is ``True``.
 
         Split-config schema::
 
             specificity_filter:
               enabled: bool              # default false; no-op when false
-              table_path: str | null     # default: <zarr_root>.parent/tables/<species>_specificity.parquet
+              table_path: str | null     # explicit parquet override; default: the dataset's own table
               apply_to: [train, val, test]   # default: all three
 
-        Sidecar id alignment is sample-verified against ``<species>/id`` to
-        catch stale/rebuilt zarrs.
+        Table id alignment is verified against ``<species>/id`` (fully for native tables,
+        by sampling for parquet sidecars) to catch stale/rebuilt zarrs.
         """
         filt_cfg = split_config.get("specificity_filter") or {}
         if not filt_cfg.get("enabled", False):
@@ -514,9 +508,15 @@ class SingleSpecieDataset(Dataset):
             logger.error(msg)
             raise ValueError(msg)
 
-        table_path = self._resolve_specificity_table_path(split_config, filt_cfg)
-        mask = load_specificity_mask(
-            table_path=table_path,
+        table_ref = self._resolve_specificity_table(split_config, filt_cfg)
+        table_path = table_ref.location
+        if not table_ref.exists:
+            msg = f"[{self.species}] specificity sidecar not found: {table_path}"
+            logger.error(msg)
+            raise FileNotFoundError(msg)
+        self._check_native_ids(table_ref)
+        mask = specificity_mask_from_frame(
+            table_ref.read(columns=["id", "is_specific"]),
             zarr_id_array=self.specie_group["id"],
             species=self.species,
         )
@@ -538,8 +538,8 @@ class SingleSpecieDataset(Dataset):
             f"({100.0 * after / max(1, before):.1f}%); sidecar={table_path}"
         )
 
-    def _resolve_specificity_table_path(self, split_config: dict, filt_cfg: dict) -> str:
-        """Resolve (and, when registered, verify) the specificity sidecar path."""
+    def _resolve_specificity_table(self, split_config: dict, filt_cfg: dict) -> TableRef:
+        """Resolve (and, when registered, verify) the specificity table."""
         return self._resolve_table(
             "specificity",
             path_override=filt_cfg.get("table_path"),
@@ -551,112 +551,63 @@ class SingleSpecieDataset(Dataset):
         kind: TableKind,
         path_override: str | Path | None = None,
         tables_dir_override: str | Path | None = None,
-    ) -> str:
-        """Resolve one sidecar table path, verifying it when the dataset registers it.
+    ) -> TableRef:
+        """Resolve one table through the shared precedence rule.
 
-        Without an explicit override the registered entry decides where the table lives, so
-        a dataset whose table was registered as *external* keeps reading it from there
-        instead of silently falling back to an unrelated (or absent) canonical file. An
-        explicit ``path_override``/``tables_dir_override`` always wins: it is a deliberate
-        external-table request, is used as given, and is not checked against the inventory.
-
-        A registered table read from its registered location is checked once (presence +
-        digest) and recorded as used, so its content enters cache identities. An
-        unregistered table is read on the legacy path with a warning.
-
-        Args:
-            kind: ``"coords"`` or ``"specificity"``.
-            path_override: Explicit table file (external-table workflow).
-            tables_dir_override: Explicit tables directory.
-
-        Returns:
-            The resolved table path.
+        See :mod:`regrex.data.table_access`: an explicit ``path_override`` /
+        ``tables_dir_override`` is a deliberate external Parquet table and wins; otherwise a
+        registered table (native or parquet) is used and must be present and, with
+        ``verify_tables``, unchanged; only an unregistered dataset reads the legacy sidecar path.
+        Each distinct request is resolved (and verified) once and recorded as used, so its
+        content enters cache identities.
 
         Raises:
             FileNotFoundError: A registered table is missing.
             ValueError: A registered table's content no longer matches its digest.
         """
-        entry = self.inventory.entry_for(self.species, kind)
-        has_override = path_override is not None or tables_dir_override is not None
-        if path_override is not None:
-            path = str(path_override)
-        elif tables_dir_override is not None:
-            path = resolve_table_path(self.zarr_root, self.species, kind, tables_dir_override)
-        elif entry is not None:
-            path = entry.resolve(self.dataset_dir)
-        else:
-            path = resolve_table_path(self.zarr_root, self.species, kind)
-
-        if path in self._checked_tables:
-            return path
-
-        registered_here = entry is not None and not (has_override and not rsame(entry.resolve(self.dataset_dir), path))
-        if entry is None:
-            if not self.inventory.is_empty:
-                logger.warning(
-                    "[%s] %s table %s is not registered in this dataset's table inventory; "
-                    "reading it on the legacy path without integrity checks.",
-                    self.species,
-                    kind,
-                    path,
-                )
-        elif not registered_here:
-            logger.warning(
-                "[%s] using %s table %s, which is not the registered %s; "
-                "skipping inventory verification for this override.",
+        key = (
+            kind,
+            None if path_override is None else str(path_override),
+            None if tables_dir_override is None else str(tables_dir_override),
+        )
+        ref = self._resolved_tables.get(key)
+        if ref is None:
+            ref = resolve_table(
+                self.zarr_root,
                 self.species,
                 kind,
-                path,
-                entry.resolve(self.dataset_dir),
+                root=self.zarr_group,
+                inventory=self.inventory,
+                path_override=path_override,
+                tables_dir_override=tables_dir_override,
+                verify=self.verify_tables,
             )
+            self._resolved_tables[key] = ref
+        self._used_tables[kind] = ref
+        return ref
 
-        verified = registered_here and self.verify_tables
-        if verified and entry is not None:
-            verify_entry(entry, self.dataset_dir)
-        self._used_tables[kind] = (entry if registered_here else None, path, verified)
-
-        self._checked_tables[path] = path
-        return path
+    def _check_native_ids(self, ref: TableRef) -> None:
+        """Full ``id`` alignment check for a native table (parquet keeps its sampled checks)."""
+        if ref.is_native and self.verify_tables and "id" in self.specie_group:
+            ref.check_ids(self.specie_group["id"])
 
     @property
     def table_identity(self) -> dict[str, object]:
-        """Content identity of every sidecar table this dataset actually read.
+        """Content identity of every table this dataset actually read.
 
         A registered table read from its registered location with verification enabled
-        reuses its registered digest. Every other table that was read — an explicit
+        reuses its registered digest. Every other table that was read -- an explicit
         ``tables_dir``/``table_path`` override, an unregistered legacy table, or any table
-        read with ``verify_tables=False`` — is digested from disk and marked
+        read with ``verify_tables=False`` -- is digested from disk and marked
         ``verified: False``, so an evaluation cache is never reused when the masks or row
         selection it was built from changed. A table that disappeared is identified as
-        absent rather than through a stale digest.
+        absent rather than through a stale digest. Native tables carry ``storage: "zarr"``
+        and a logical digest that is unrelated to any parquet file digest.
 
         Paths never enter the identity, so relocating a dataset does not invalidate caches.
         """
         if self._table_identity is None:
-            identity: dict[str, object] = {}
-            for kind, (entry, path, verified) in sorted(self._used_tables.items()):
-                if verified and entry is not None:
-                    identity[kind] = entry.identity()
-                    continue
-                # Either verification was skipped or the table is unregistered/overridden:
-                # the registered digest (if any) may not describe what was read, so identify
-                # the file that is on disk right now.
-                external = entry.external if entry is not None else rrelative(self.dataset_dir, path) is None
-                if not path_exists(path):
-                    # Reachable when a table is removed after the dataset was built; identify
-                    # it as absent rather than raising from a property or reusing a digest.
-                    identity[kind] = {"kind": kind, "present": False, "external": external}
-                    continue
-                sha256, n_rows = table_digest(path)
-                identity[kind] = {
-                    "kind": kind,
-                    "n_rows": n_rows,
-                    "sha256": sha256,
-                    "external": external,
-                    "verified": False,
-                    "registered": entry is not None,
-                }
-            self._table_identity = identity
+            self._table_identity = {kind: ref.identity() for kind, ref in sorted(self._used_tables.items())}
         return self._table_identity
 
     def _verify_index_correspondence(self, n_random_checks: int = 20, check_boundaries: bool = True):
@@ -669,13 +620,13 @@ class SingleSpecieDataset(Dataset):
         """
         logger.info(f"[{self.species}][{self.split}] Verifying index correspondence...")
 
-        coords_path = self._resolve_table("coords")
+        coords_ref = self._resolve_table("coords")
 
-        if not path_exists(coords_path):
-            logger.warning(f"Cannot verify: {coords_path} not found")
+        if not coords_ref.exists:
+            logger.warning(f"Cannot verify: {coords_ref.location} not found")
             return
 
-        coords = pd.read_parquet(coords_path)
+        coords = coords_ref.read()
 
         # Check 1: Index must be sequential 0-based (FAST - just metadata check)
         if not coords.index.equals(pd.RangeIndex(len(coords))):

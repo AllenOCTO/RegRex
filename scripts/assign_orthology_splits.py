@@ -6,10 +6,13 @@ This script:
 1. Loads orthology graph from enhancer-designer-data outputs
 2. Loads zarr coordinate tables
 3. Computes component-based train/val/test splits using orthology
-4. Updates coords WITH 'split' column to new parquet files
-5. Saves metadata for reproducibility
+4. Adds the 'split' column to each species' coords table: the native table inside the
+   store (or the registered parquet sidecar of a legacy dataset), rewritten in place and
+   re-registered so integrity checks and cache identities follow the change
+5. Saves metadata for reproducibility (in the native table's provenance attr; a legacy
+   ``--tables-dir`` also gets ``split_metadata.yaml``)
 
-The output files can then be used directly by the datamodule for training.
+The updated coords can then be used directly by the datamodule for training.
 
 Usage:
     python scripts/assign_orthology_splits.py \\
@@ -19,7 +22,7 @@ Usage:
         --ratios 0.8 0.1 0.1 \\
         --seed 42
 
-Output:
+Output with an explicit legacy ``--tables-dir``:
     tables-dir/
     ├── split_metadata.yaml                          # Split parameters for reproducibility
     ├── Homo_sapiens_coords.parquet      # Updated coords with 'split' column
@@ -35,6 +38,7 @@ import pandas as pd
 import yaml
 
 from regrex.data.orthology import build_orthology_index, create_component_splits
+from regrex.data.table_access import update_table
 from regrex.data.table_inventory import refresh_registration
 from regrex.utils.logger import setup_logger
 
@@ -82,7 +86,10 @@ def parse_args():
     parser.add_argument(
         "--tables-dir",
         type=Path,
-        help="Directory with coord parquet files (default: zarr_root.parent/tables)",
+        help=(
+            "Directory with legacy coord parquet files. Default: the dataset's own coords tables "
+            "(native tables in the store, or the registered/canonical sidecars of a legacy dataset)."
+        ),
     )
     parser.add_argument(
         "--min-component-size",
@@ -119,20 +126,37 @@ def load_orthology_graph(path: Path):
     return graph_data
 
 
+def _with_split_columns(coords: pd.DataFrame, splits: dict, species: str) -> pd.DataFrame:
+    """Return ``coords`` with 'split' and 'in_orthology_graph' columns from ``splits``."""
+    coords = coords.copy()
+    coords["split"] = None
+    # Mark which windows are in the orthology graph
+    coords["in_orthology_graph"] = False
+    for split_name in ["train", "val", "test"]:
+        indices = splits[split_name][species]
+        coords.loc[indices, "split"] = split_name
+        coords.loc[indices, "in_orthology_graph"] = True
+    return coords
+
+
 def assign_splits_to_parquets(
     species_list: list[str],
     splits: dict,
-    tables_dir: Path,
+    tables_dir: Path | None,
     store_path: Path | str | None = None,
+    provenance: dict | None = None,
 ) -> dict:
-    """Add 'split' column to each species' coords and save to output_dir.
+    """Add 'split' column to each species' coords table in place.
 
     Args:
         species_list: List of species names
         splits: Output from create_component_splits
-        tables_dir: Directory containing original *_coords.parquet files
-        store_path: Dataset store whose table inventory should be refreshed after the
-            in-place rewrite. Datasets without a registered coords table are untouched.
+        tables_dir: Directory of legacy ``*_coords.parquet`` files, or ``None`` to update each
+            dataset's own coords table (native, or its registered/canonical parquet sidecar).
+        store_path: Dataset store. Required when ``tables_dir`` is ``None``; otherwise, if given,
+            the table inventory is refreshed after the in-place rewrite (datasets without a
+            registered coords table are untouched).
+        provenance: Small JSON descriptor kept beside a native table.
 
     Returns:
         Dict with split counts per species
@@ -140,26 +164,41 @@ def assign_splits_to_parquets(
     stats = {}
 
     for species in species_list:
-        # Load original coords
-        coords_path = tables_dir / f"{species}_coords.parquet"
-        if not coords_path.exists():
-            msg = f"Coords file not found: {coords_path}"
-            logger.error(msg)
-            raise FileNotFoundError(msg)
+        if tables_dir is None:
+            if store_path is None:
+                msg = "store_path is required to update a dataset's own coords tables (tables_dir is None)."
+                logger.error(msg)
+                raise ValueError(msg)
+            coords = update_table(
+                store_path,
+                species,
+                "coords",
+                lambda frame, sp=species: _with_split_columns(frame, splits, sp),
+                produced_by="scripts/assign_orthology_splits.py",
+                provenance=provenance,
+            )
+            logger.info(f"[{species}] Updated the dataset's coords table with split assignments")
+        else:
+            # Load original coords
+            coords_path = tables_dir / f"{species}_coords.parquet"
+            if not coords_path.exists():
+                msg = f"Coords file not found: {coords_path}"
+                logger.error(msg)
+                raise FileNotFoundError(msg)
 
-        coords = pd.read_parquet(coords_path)
-        logger.info(f"[{species}] Loaded {len(coords)} windows from {coords_path}")
-
-        # Add split column
-        coords["split"] = None
-
-        # Mark which windows are in the orthology graph
-        coords["in_orthology_graph"] = False
-
-        for split_name in ["train", "val", "test"]:
-            indices = splits[split_name][species]
-            coords.loc[indices, "split"] = split_name
-            coords.loc[indices, "in_orthology_graph"] = True
+            coords = pd.read_parquet(coords_path)
+            logger.info(f"[{species}] Loaded {len(coords)} windows from {coords_path}")
+            coords = _with_split_columns(coords, splits, species)
+            coords.to_parquet(coords_path, index=False)
+            logger.info(f"[{species}] Updated {coords_path} with split assignments")
+            if store_path is not None:
+                refresh_registration(
+                    store_path=store_path,
+                    species=species,
+                    kind="coords",
+                    table_path=coords_path,
+                    produced_by="scripts/assign_orthology_splits.py",
+                )
 
         # Check for unassigned windows
         n_unassigned = coords["split"].isna().sum()
@@ -168,29 +207,27 @@ def assign_splits_to_parquets(
                 f"[{species}] {n_unassigned}/{len(coords)} windows not in orthology graph (excluded from splits)"
             )
 
-        # Save
-        output_path = tables_dir / f"{species}_coords.parquet"
-        coords.to_parquet(coords_path, index=False)
-        logger.info(f"[{species}] Updated {coords_path} with split assignments")
-        if store_path is not None:
-            refresh_registration(
-                store_path=store_path,
-                species=species,
-                kind="coords",
-                table_path=coords_path,
-                produced_by="scripts/assign_orthology_splits.py",
-            )
-
         # Log statistics
         split_counts = coords["split"].value_counts().to_dict()
         stats[species] = split_counts
 
-        logger.info(f"[{species}] Saved to {output_path}")
         logger.info(f"  train: {split_counts.get('train', 0):,}")
         logger.info(f"  val:   {split_counts.get('val', 0):,}")
         logger.info(f"  test:  {split_counts.get('test', 0):,}")
 
     return stats
+
+
+def split_params(args: argparse.Namespace) -> dict:
+    """Parameters that determine the split, for reproducibility."""
+    return {
+        "orthology_graph": str(args.orthology_graph),
+        "zarr_root": str(args.zarr_root),
+        "species": args.species,
+        "split_ratios": args.ratios,
+        "seed": args.seed,
+        "created_at": datetime.now().isoformat(),
+    }
 
 
 def save_metadata(
@@ -200,12 +237,7 @@ def save_metadata(
 ):
     """Save metadata about the split for reproducibility."""
     metadata = {
-        "orthology_graph": str(args.orthology_graph),
-        "zarr_root": str(args.zarr_root),
-        "species": args.species,
-        "split_ratios": args.ratios,
-        "seed": args.seed,
-        "created_at": datetime.now().isoformat(),
+        **split_params(args),
         "n_sequences": {
             "train": {sp: stats[sp].get("train", 0) for sp in args.species},
             "val": {sp: stats[sp].get("val", 0) for sp in args.species},
@@ -251,7 +283,7 @@ def main():
 
     # Build orthology index
     logger.info("Building orthology index...")
-    tables_dir = args.tables_dir or (args.zarr_root.parent / "tables")
+    tables_dir = args.tables_dir
 
     ortho_idx = build_orthology_index(
         zarr_root=args.zarr_root,
@@ -271,26 +303,29 @@ def main():
         min_component_size=args.min_component_size,
     )
 
-    # Update coords parquet files
-    logger.info("Adding split assignments to coords.parquet files...")
+    # Update the coords tables
+    logger.info("Adding split assignments to the coords tables...")
     stats = assign_splits_to_parquets(
         species_list=args.species,
         splits=splits,
         tables_dir=tables_dir,
         store_path=args.zarr_root,
+        provenance={"orthology_split": split_params(args)},
     )
 
-    # Save metadata
-    save_metadata(tables_dir, args, stats)
+    # Save metadata (native tables carry it in their provenance attr)
+    if tables_dir is not None:
+        save_metadata(tables_dir, args, stats)
 
     # Print summary
     logger.info("=" * 80)
     logger.info("SUMMARY")
     logger.info("=" * 80)
-    logger.info(f"Created: {tables_dir}/metadata_split.yaml")
-    logger.info("Updated coord parquet files:")
+    if tables_dir is not None:
+        logger.info(f"Created: {tables_dir}/split_metadata.yaml")
+    logger.info("Updated coords tables:")
     for species in args.species:
-        logger.info(f"  {tables_dir}/{species}_coords.parquet")
+        logger.info(f"  {species}: " + (f"{tables_dir}/{species}_coords.parquet" if tables_dir else "dataset table"))
     logger.info("Total sequences:")
     for split_name in ["train", "val", "test"]:
         total = sum(stats[sp].get(split_name, 0) for sp in args.species)

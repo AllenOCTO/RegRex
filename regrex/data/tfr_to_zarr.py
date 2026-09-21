@@ -42,6 +42,7 @@ from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
 from regrex.data.dataset import stamp_schema_version
+from regrex.data.table_access import publish_native_table, update_table
 from regrex.data.table_inventory import register_table
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import is_remote as _is_remote
@@ -352,6 +353,21 @@ def _build_fold_split_map(labels: Sequence[str], val_folds: Sequence[int], test_
     }
 
 
+def _with_fold_splits(
+    coords: pd.DataFrame, val_folds: Sequence[int], test_folds: Sequence[int], source: str
+) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Return ``coords`` with ``split`` regenerated from its ``fold`` column, plus split counts."""
+    if "fold" not in coords.columns:
+        msg = f"{source} has no 'fold' column; cannot reassign splits"
+        logger.error(msg)
+        raise ValueError(msg)
+    mapping = _build_fold_split_map(_ordered_split_labels(coords["fold"]), val_folds, test_folds)
+    coords = coords.assign(split=coords["fold"].map(mapping))
+    counts = coords["split"].value_counts().to_dict()
+    logger.info(f"assigned splits val={list(val_folds)} test={list(test_folds)}: {counts}")
+    return coords, counts
+
+
 def assign_splits_from_folds(
     coords_path: str | Path, val_folds: Sequence[int], test_folds: Sequence[int], out_path: str | Path | None = None
 ) -> dict[str, int]:
@@ -360,6 +376,9 @@ def assign_splits_from_folds(
     Borzoi's folds are a cross-validation partition; each published replicate holds out
     different folds. This regenerates the train/val/test assignment for a chosen replicate
     *without* re-reading the multi-TB zarr arrays -- only the tiny sidecar parquet is touched.
+
+    This edits a loose parquet file and knows nothing about a dataset's table registration; for
+    a dataset (native or registered parquet coords) use :func:`assign_dataset_splits_from_folds`.
 
     Args:
         coords_path: Existing ``<species>_coords.parquet`` (must have a ``fold`` column).
@@ -370,16 +389,39 @@ def assign_splits_from_folds(
     Returns:
         Per-split window counts.
     """
-    coords = pd.read_parquet(coords_path)
-    if "fold" not in coords.columns:
-        msg = f"{coords_path} has no 'fold' column; cannot reassign splits"
-        logger.error(msg)
-        raise ValueError(msg)
-    mapping = _build_fold_split_map(_ordered_split_labels(coords["fold"]), val_folds, test_folds)
-    coords["split"] = coords["fold"].map(mapping)
+    coords, counts = _with_fold_splits(pd.read_parquet(coords_path), val_folds, test_folds, str(coords_path))
     coords.to_parquet(out_path or coords_path, index=False)
-    counts = coords["split"].value_counts().to_dict()
-    logger.info(f"assigned splits val={list(val_folds)} test={list(test_folds)}: {counts}")
+    return counts
+
+
+def assign_dataset_splits_from_folds(
+    store_path: str | Path, species: str, val_folds: Sequence[int], test_folds: Sequence[int]
+) -> dict[str, int]:
+    """Regenerate a dataset's ``split`` column from its ``fold`` column, keeping it consistent.
+
+    Works through the shared table layer: a native coords table is rewritten in place and
+    re-registered; a registered parquet coords table is rewritten and its registration
+    refreshed. Only the coords table is touched, never the sequence/target arrays.
+
+    Args:
+        store_path: The ``*.zarr`` store of the dataset.
+        species: Species group whose coords table to update.
+        val_folds: Fold indices assigned to ``val``.
+        test_folds: Fold indices assigned to ``test``.
+
+    Returns:
+        Per-split window counts.
+    """
+    counts: dict[str, int] = {}
+
+    def _apply(coords: pd.DataFrame) -> pd.DataFrame:
+        updated, result = _with_fold_splits(coords, val_folds, test_folds, f"[{species}] coords table")
+        counts.update(result)
+        return updated
+
+    update_table(
+        store_path, species, "coords", _apply, produced_by="regrex.data.tfr_to_zarr.assign_dataset_splits_from_folds"
+    )
     return counts
 
 
@@ -433,8 +475,9 @@ def convert_species(
             regenerated for any replicate via :func:`assign_splits_from_folds` without
             re-converting the arrays.
         test_folds: For fold-based sources, fold indices assigned to ``test``.
-        tables_dir: Where to write ``<species>_coords.parquet``; defaults to a ``tables/``
-            sibling of ``out_zarr``. Local path or fsspec URL.
+        tables_dir: ``None`` (default) stores the coords table natively inside the store at
+            ``<species>/tables/coords``. Give a directory (local path or fsspec URL) to write the
+            legacy ``<species>_coords.parquet`` sidecar there instead.
         shift_pad: Flank (bp) stored on each side of ``input_length`` so the dataset-side
             stochastic-shift augmentation crops within real genomic sequence instead of padding.
             The stored ``seq`` is ``input_length + 2*shift_pad`` wide and its central
@@ -705,26 +748,26 @@ def convert_species(
     max_id = max(MAX_ID_LEN, max(len(s) for s in id_list))
     id_arr = g.create_array("id", shape=(running,), chunks=(chunk_size,), dtype=f"U{max_id}", compressor=comp)
     id_arr[:] = np.array(id_list, dtype=f"U{max_id}")
-    id_arr.attrs["description"] = "Window identifiers matching coords.parquet"
+    id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the coords table"
 
     if tables_dir is None:
-        tables_dir = (
-            _join(str(out_zarr).rsplit("/", 1)[0], "tables")
-            if _is_remote(out_zarr)
-            else Path(out_zarr).parent / "tables"
+        # Native table inside the store, aligned against the id array written above. Published
+        # (registered) only after it was written and read back.
+        publish_native_table(out_zarr, g, "coords", coords, produced_by="regrex.data.tfr_to_zarr")
+    else:
+        # Explicit legacy/external sidecar directory.
+        if not _is_remote(tables_dir):
+            Path(tables_dir).mkdir(parents=True, exist_ok=True)
+        coords_path = _join(tables_dir, f"{species_name}_coords.parquet")
+        coords.to_parquet(coords_path, index=False)
+        # Registered only now: the inventory must describe tables that exist on disk.
+        register_table(
+            store_path=out_zarr,
+            species=species_name,
+            kind="coords",
+            table_path=coords_path,
+            produced_by="regrex.data.tfr_to_zarr",
         )
-    if not _is_remote(tables_dir):
-        Path(tables_dir).mkdir(parents=True, exist_ok=True)
-    coords_path = _join(tables_dir, f"{species_name}_coords.parquet")
-    coords.to_parquet(coords_path, index=False)
-    # Registered only now: the inventory must describe tables that exist on disk.
-    register_table(
-        store_path=out_zarr,
-        species=species_name,
-        kind="coords",
-        table_path=coords_path,
-        produced_by="regrex.data.tfr_to_zarr",
-    )
 
     summary = {
         "species": species_name,

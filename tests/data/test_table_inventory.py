@@ -9,6 +9,7 @@ import pytest
 import zarr
 
 from regrex.data.dataset import open_dataset, resolve_store_path, resolve_table_path
+from regrex.data.native_tables import native_table_digest, open_native_table
 from regrex.data.table_inventory import (
     EMPTY_INVENTORY,
     TABLE_INVENTORY_ATTR,
@@ -146,8 +147,22 @@ def _load_script(name: str):
 
 
 class TestSpecificityGeneration:
-    def test_script_accepts_dataset_dir_and_registers_after_write(self, dataset_dir):
+    def test_script_defaults_to_native_table_and_registers_after_write(self, dataset_dir):
         _load_script("compute_specificity").run({"zarr_root": str(dataset_dir), "species": [SPECIES]})
+
+        root = zarr.open_group(str(dataset_dir / "data.zarr"), mode="r")
+        entry = read_inventory(root).entry_for(SPECIES, "specificity")
+        table = open_native_table(root[SPECIES], "specificity")  # type: ignore[arg-type]
+        assert not (dataset_dir / "tables" / f"{SPECIES}_specificity.parquet").exists()
+        assert entry is not None and table is not None
+        assert entry.storage == "zarr"
+        assert (entry.sha256, entry.n_rows) == (native_table_digest(table).sha256, N)
+        assert open_dataset(dataset_dir).is_self_contained is True
+
+    def test_script_with_tables_dir_writes_and_registers_parquet_sidecar(self, dataset_dir):
+        _load_script("compute_specificity").run(
+            {"zarr_root": str(dataset_dir), "species": [SPECIES], "tables_dir": str(dataset_dir / "tables")}
+        )
 
         written = dataset_dir / "tables" / f"{SPECIES}_specificity.parquet"
         entry = read_inventory(zarr.open_group(str(dataset_dir / "data.zarr"), mode="r")).entry_for(
@@ -451,7 +466,16 @@ class TestRemotePathHandling:
 
         assert store == "gs://bucket/dataset/data.zarr"
         assert species_list == [SPECIES]
-        assert out_paths[SPECIES] == f"gs://bucket/dataset/tables/{SPECIES}_specificity.parquet"
+        assert out_paths[SPECIES] is None  # native table inside the store, no sidecar path
+
+        _, _, sidecar_paths = module.resolve_output_paths(
+            {
+                "zarr_root": "gs://bucket/dataset/data.zarr",
+                "species": SPECIES,
+                "tables_dir": "gs://bucket/dataset/tables",
+            }
+        )
+        assert sidecar_paths[SPECIES] == f"gs://bucket/dataset/tables/{SPECIES}_specificity.parquet"
 
     def test_specificity_script_honours_remote_tables_dir_override(self):
         module = _load_script("compute_specificity")

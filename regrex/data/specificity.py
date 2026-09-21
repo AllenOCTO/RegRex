@@ -2,14 +2,15 @@
 Per-region specificity scoring for peak-regression fine-tuning.
 
 Produces a per-region scalar (Gini or proportion) across cell types and a
-boolean ``is_specific`` flag, stored as a sidecar parquet next to
-``<species>_coords.parquet``. Downstream, :class:`~regrex.data.zarr_dataset.SingleSpecieDataset`
+boolean ``is_specific`` flag, stored as the native Zarr table ``<species>/tables/specificity``
+(or, for legacy datasets and explicit ``tables_dir`` overrides, a sidecar parquet next to
+``<species>_coords.parquet``). Downstream, :class:`~regrex.data.zarr_dataset.SingleSpecieDataset`
 can filter its split indices to keep only rows flagged specific, enabling
 two-stage training (pretrain on all peaks, then fine-tune on specific peaks).
 
-Sidecar schema
---------------
-Path: ``<tables_dir>/<species>_specificity.parquet``
+Table schema
+------------
+Native: ``<species>/tables/specificity``; legacy: ``<tables_dir>/<species>_specificity.parquet``
 
 Columns:
     id           str    Must match ``<species>/id[i]`` in the zarr.
@@ -17,8 +18,8 @@ Columns:
     method       str    Constant across the file: "gini" or "proportion".
     is_specific  bool   Result of applying the configured rule + threshold.
 
-Parquet key-value metadata carries provenance (method, rule, thresholds,
-aggregator, zarr_root, and the RegRex version).
+Provenance (method, rule, thresholds, aggregator, zarr_root, and the RegRex version) is kept
+in the native table's ``regrex_provenance`` attr, or the parquet key-value metadata.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ __all__ = [
     "compute_specificity",
     "write_specificity_parquet",
     "load_specificity_mask",
+    "specificity_mask_from_frame",
 ]
 
 
@@ -350,7 +352,7 @@ def load_specificity_mask(
     species: str,
     n_random_checks: int = 20,
 ) -> np.ndarray:
-    """Load the boolean specificity mask and verify id alignment against zarr.
+    """Load the boolean specificity mask from a parquet sidecar and verify id alignment.
 
     Args:
         table_path: Path to ``<species>_specificity.parquet``.
@@ -372,12 +374,37 @@ def load_specificity_mask(
         raise FileNotFoundError(msg)
 
     df = pd.read_parquet(str(table_path), columns=["id", "is_specific"])
+    return specificity_mask_from_frame(df, zarr_id_array, species, n_random_checks=n_random_checks)
 
+
+def specificity_mask_from_frame(
+    df: pd.DataFrame,
+    zarr_id_array: zarr.Array | np.ndarray,
+    species: str,
+    n_random_checks: int = 20,
+) -> np.ndarray:
+    """Boolean specificity mask from a table with ``id`` and ``is_specific`` columns.
+
+    The table may come from a native Zarr table or a parquet sidecar; ids are
+    sample-verified against the zarr ``id`` array.
+
+    Args:
+        df: Table with ``id`` (str) and ``is_specific`` (bool) columns, one row per window.
+        zarr_id_array: The zarr ``id`` array (or an equivalent numpy array).
+        species: Species name (used only in log/error messages).
+        n_random_checks: Number of random positions to sample-verify.
+
+    Returns:
+        Boolean mask of shape ``(N,)`` aligned to the zarr rows.
+
+    Raises:
+        ValueError: If lengths mismatch, verified ids do not match, or ``is_specific`` has nulls.
+    """
     zarr_len = int(zarr_id_array.shape[0])
     if len(df) != zarr_len:
         msg = (
-            f"[{species}] specificity sidecar length {len(df)} does not match "
-            f"zarr length {zarr_len}. Rebuild the sidecar for this zarr."
+            f"[{species}] specificity table length {len(df)} does not match "
+            f"zarr length {zarr_len}. Rebuild the table for this zarr."
         )
         logger.error(msg)
         raise ValueError(msg)
@@ -396,11 +423,15 @@ def load_specificity_mask(
         if z_id != s_id:
             msg = (
                 f"[{species}] id mismatch at position {pos}: "
-                f"zarr='{z_id}' sidecar='{s_id}'. Sidecar is out of sync with the zarr."
+                f"zarr='{z_id}' specificity table='{s_id}'. The table is out of sync with the zarr."
             )
             logger.error(msg)
             raise ValueError(msg)
 
-    logger.debug(f"[{species}] specificity sidecar id alignment verified ({len(check_positions)} positions).")
+    logger.debug(f"[{species}] specificity table id alignment verified ({len(check_positions)} positions).")
 
+    if df["is_specific"].isna().any():
+        msg = f"[{species}] specificity table has null 'is_specific' values; a selection mask cannot contain nulls."
+        logger.error(msg)
+        raise ValueError(msg)
     return df["is_specific"].to_numpy(dtype=bool)

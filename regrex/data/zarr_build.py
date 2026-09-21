@@ -16,6 +16,7 @@ from zarr.codecs import Blosc
 
 from regrex.data.bigwig_signal import bigwig_bins_intervals
 from regrex.data.dataset import stamp_schema_version
+from regrex.data.table_access import publish_native_table
 from regrex.data.table_inventory import register_table, store_path_of
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
@@ -301,7 +302,7 @@ def write_species(
     L: int,  # length of the stored sequence window
     bin_size: int | None,  # size of each target bin; None (with target_length None) -> one bin per BED region
     B: int,  # batch size
-    tables_dir: Path,
+    tables_dir: Path | None = None,  # None -> native table in the store; a directory -> legacy parquet sidecar there
     target_length: int | None = None,  # central region to score; None -> full window L (or BED region, see below)
     chunk_size: int | None = None,
     agg_name: Literal["mean", "sum"] = "mean",
@@ -670,9 +671,8 @@ def write_species(
     finally:
         fa.close()
 
-    # coords/ids parquet — includes target-invalidity counts so the dataset can
+    # coords table — includes target-invalidity counts so the dataset can
     # reconstruct target_mask without re-reading the target array.
-    tables_dir.mkdir(parents=True, exist_ok=True)
     coords = pd.DataFrame(
         {
             "chrom": id_chroms,
@@ -688,19 +688,9 @@ def write_species(
             "tgt_n_right_invalid": all_tgt_n_right_invalid,
         }
     )
-    output_coords = tables_dir / f"{name}_coords.parquet"
-    coords.to_parquet(output_coords, index=False)
-    logger.info(f"[{name}] wrote {output_coords}")
-    # Registered only now: the inventory must describe tables that exist on disk.
-    register_table(
-        store_path=store_path_of(root),
-        species=name,
-        kind="coords",
-        table_path=output_coords,
-        produced_by="regrex.data.zarr_build.write_species",
-    )
 
-    # Add ID array to zarr to match coords for data verification whenever subsetting & potentially plotting
+    # Add ID array to zarr to match coords for data verification whenever subsetting & potentially plotting.
+    # Written before the coords table: a native table is aligned against this array in full.
     id_arr = g.create_array(
         "id",
         shape=(N,),
@@ -709,8 +699,32 @@ def write_species(
         compressor=comp,
     )
     id_arr[:] = np.array(id_list, dtype=f"U{max_len_id}")
-    id_arr.attrs["description"] = "Window identifiers matching coords.parquet"
+    id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the coords table"
     logger.info(f"[{name}] Added id array: shape={id_arr.shape}")
+
+    if tables_dir is None:
+        # Native table inside the store. Published (registered) only after it was written and
+        # read back, so the inventory describes a table that exists and matches.
+        publish_native_table(
+            store_path_of(root),
+            g,
+            "coords",
+            coords,
+            produced_by="regrex.data.zarr_build.write_species",
+        )
+    else:
+        # Explicit legacy/external sidecar directory.
+        tables_dir.mkdir(parents=True, exist_ok=True)
+        output_coords = tables_dir / f"{name}_coords.parquet"
+        coords.to_parquet(output_coords, index=False)
+        logger.info(f"[{name}] wrote {output_coords}")
+        register_table(
+            store_path=store_path_of(root),
+            species=name,
+            kind="coords",
+            table_path=output_coords,
+            produced_by="regrex.data.zarr_build.write_species",
+        )
 
     if alignment_dir and other_species:
         logger.info(f"[{name}] Adding cross-species similarity...")
@@ -801,8 +815,6 @@ def build_from_cfg(cfg: dict):
     n_workers = int(cfg.get("n_workers", 1))
     shift_pad = int(cfg.get("shift_pad", 0))
 
-    tables_dir = out_root.parent / "tables"
-
     for sp, spec in cfg["species"].items():
         # Load species-specific chromosome mapping if provided
         chrom_mapping_file = spec.get("chrom_mapping")
@@ -823,7 +835,6 @@ def build_from_cfg(cfg: dict):
             target_length=target_length,
             B=B,
             chunk_size=chunk_size,
-            tables_dir=tables_dir,
             agg_name=agg_name,  # type: ignore
             store_seq_onehot=store_seq_onehot,
             n_workers=n_workers,

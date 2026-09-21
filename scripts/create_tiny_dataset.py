@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 import zarr
 
+from regrex.data.table_access import publish_native_table, resolve_table
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__, level="DEBUG")
@@ -30,15 +31,15 @@ logger = setup_logger(__name__, level="DEBUG")
 
 def verify_dataset_integrity(
     zarr_path: Path,
-    tables_dir: Path,
+    tables_dir: Path | None,
     species: str,
 ) -> bool:
     """
-    Verify dataset integrity between zarr and parquet.
+    Verify dataset integrity between zarr and its coords table.
 
     Args:
         zarr_path: Path to zarr store
-        tables_dir: Path to tables directory
+        tables_dir: Legacy tables directory, or ``None`` to use the dataset's own (native) table
         species: Species name
     Returns:
         bool: True if integrity checks pass
@@ -54,12 +55,12 @@ def verify_dataset_integrity(
     specie_group = zarr_group[species]
 
     # Load coords
-    coords_path = tables_dir / f"{species}_coords.parquet"
-    if not coords_path.exists():
-        logger.error(f"[{species}] Coords file not found: {coords_path}")
+    coords_ref = resolve_table(zarr_path, species, "coords", tables_dir_override=tables_dir)
+    if not coords_ref.exists:
+        logger.error(f"[{species}] Coords file not found: {coords_ref.location}")
         return False
 
-    coords = pd.read_parquet(coords_path)
+    coords = coords_ref.read()
 
     # Check if lengths match
     zarr_len = specie_group["seq"].shape[0]
@@ -152,20 +153,15 @@ def create_tiny_multispecie_zarr(
 
     # Open input zarr
     input_zarr = input_path / "dataset.zarr"
-    input_tables_dir = input_path / "tables"
-    for dname, dpath in {
-        "input_zarr": input_zarr,
-        "input_tables_dir": input_tables_dir,
-    }.items():
-        if not dpath.exists():
-            msg = f"Expecting {dname} at {dpath}, but not found."
-            logger.error(msg)
-            raise FileNotFoundError(msg)
+    if not input_zarr.exists():
+        msg = f"Expecting input_zarr at {input_zarr}, but not found."
+        logger.error(msg)
+        raise FileNotFoundError(msg)
 
     # Create output directories
     output_zarr = output_path / "dataset.zarr"
-    output_tables_dir = output_path / "tables"
-    output_tables_dir.mkdir(parents=True, exist_ok=True)
+    output_tables_dir = output_path / "tables"  # only used when the input keeps legacy parquet sidecars
+    output_path.mkdir(parents=True, exist_ok=True)
 
     if output_zarr.exists():
         logger.warning(f"Output zarr exists, removing: {output_zarr}")
@@ -175,6 +171,7 @@ def create_tiny_multispecie_zarr(
     input_root = zarr.open(str(input_zarr), mode="r")
     destination_root = zarr.open(str(output_zarr), mode="w")
     processed_species = []
+    native_species: set[str] = set()
     try:
         # Process each specie
         for specie in species_list:
@@ -184,19 +181,17 @@ def create_tiny_multispecie_zarr(
                 logger.warning(f"Specie {specie} not found in input zarr, skipping")
                 continue
 
-            # read in the parquet splits
-            species_table_parquet = input_tables_dir / f"{specie}_coords.parquet"
-
-            # check if table parquet exists
-            if not species_table_parquet.exists():
-                msg = f"Table parquet for specie {specie} not found at {species_table_parquet}"
+            # read the coords table: native, or the registered/canonical parquet sidecar
+            coords_ref = resolve_table(input_zarr, specie, "coords")
+            if not coords_ref.exists:
+                msg = f"Coords table for specie {specie} not found at {coords_ref.location}"
                 logger.error(msg)
                 raise FileNotFoundError(msg)
 
-            splits_df = pd.read_parquet(species_table_parquet)
+            splits_df = coords_ref.read()
             # check if 'split' column exists
             if "split" not in splits_df.columns:
-                msg = f"'split' column not found in {species_table_parquet}"
+                msg = f"'split' column not found in {coords_ref.location}"
                 logger.error(msg)
                 raise ValueError(msg)
 
@@ -227,8 +222,20 @@ def create_tiny_multispecie_zarr(
                 # Copy array-level attributes
                 dest_arr.attrs.update(arr.attrs)
 
-            # save new splits
-            splits_df.reset_index(drop=True).to_parquet(output_tables_dir / f"{specie}_coords.parquet", index=False)
+            # save new splits in the same layout as the input: native table, or a legacy sidecar
+            subset_coords = splits_df.reset_index(drop=True)
+            if coords_ref.is_native:
+                publish_native_table(
+                    output_zarr,
+                    dest_specie_group,
+                    "coords",
+                    subset_coords,
+                    produced_by="scripts/create_tiny_dataset.py",
+                )
+                native_species.add(specie)
+            else:
+                output_tables_dir.mkdir(parents=True, exist_ok=True)
+                subset_coords.to_parquet(output_tables_dir / f"{specie}_coords.parquet", index=False)
 
             logger.info(f"SUCCESS: {specie} complete: {len(splits_df)} samples total.")
             logger.info(
@@ -252,7 +259,9 @@ def create_tiny_multispecie_zarr(
     # Verify integrity of the created tiny dataset
     all_valid = True
     for specie in processed_species:
-        is_valid = verify_dataset_integrity(output_zarr, output_tables_dir, specie)
+        is_valid = verify_dataset_integrity(
+            output_zarr, None if specie in native_species else output_tables_dir, specie
+        )
         if not is_valid:
             all_valid = False
 

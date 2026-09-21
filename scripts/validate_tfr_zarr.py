@@ -39,6 +39,7 @@ import pandas as pd
 import zarr
 from scipy.stats import pearsonr
 
+from regrex.data.table_access import load_table
 from regrex.data.tfr_to_zarr import (
     SOURCE_SPECS,
     _iter_examples,
@@ -67,7 +68,7 @@ def validate(
     source: str,
     species_dir: str,
     zarr_root: str,
-    tables: str,
+    tables: str | None,
     species: str,
     input_length: int,
     bin_size: int,
@@ -89,7 +90,7 @@ def validate(
         logger.error(msg)
         raise ValueError(msg)
 
-    coords = pd.read_parquet(rjoin(tables, f"{species}_coords.parquet"))
+    coords = load_table(zarr_root, species, "coords", tables_dir_override=tables)
     base = _split_base_offsets(coords)
     tfr_dir = rjoin(species_dir, "tfrecords")
     # Records/shard is constant (last shard partial), so a source record at (shard i, record j)
@@ -286,7 +287,11 @@ def main():
     p.add_argument("--source", required=True, choices=list(SOURCE_SPECS))
     p.add_argument("--species-dir", required=True)
     p.add_argument("--zarr-root", required=True)
-    p.add_argument("--tables", required=True)
+    p.add_argument(
+        "--tables",
+        default=None,
+        help="directory of legacy <species>_coords.parquet files; default: the dataset's own coords table",
+    )
     p.add_argument("--species", required=True)
     p.add_argument("--input-length", type=int, required=True)
     p.add_argument("--bin-size", type=int, required=True)
