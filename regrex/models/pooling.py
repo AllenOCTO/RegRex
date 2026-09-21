@@ -77,9 +77,9 @@ class PoolingStrategy(nn.Module):
     content). All strategies are differentiable with respect to ``x`` and safe in
     ``forward`` / ``forward_onehot`` and training paths.
 
-    The AlphaGenome scalar adapter supplies ``bin_mask`` to
-    :class:`AdaptiveAvgPoolFlatten`; other strategies retain their existing adapter
-    behavior.
+    The AlphaGenome scalar adapter extracts biological spans before encoding for
+    :class:`AdaptiveAvgPoolFlatten`; its encoder outputs need no ``bin_mask``.
+    Other strategies retain their existing adapter behavior.
     """
 
     def feature_dim(self, in_channels: int) -> int:
@@ -188,9 +188,10 @@ class AdaptiveAvgPoolFlatten(PoolingStrategy):
 
     With a ``bin_mask``, each row must contain one non-empty contiguous valid span
     (``True`` = content). Each sample is pooled over that span only, then the fixed-width
-    results are stacked. Thus external padding cannot change the pooled representation;
-    partial edge bins retained by the caller are part of the span. ``None`` preserves the
-    original behavior and pools every input bin.
+    results are stacked. Padding of otherwise identical bin representations cannot change
+    the pooled result, but this cannot undo alignment or boundary effects from an encoder
+    that has already processed padded sequences. Partial edge bins retained by the caller
+    are part of the span. ``None`` preserves the original behavior and pools every input bin.
     """
 
     def __init__(self, output_bins: int) -> None:

@@ -611,7 +611,9 @@ class AlphaGenomeAdapter(BaseAdapter):
             species: Unused; organism is fixed at wrapper construction time.
             content_mask: Optional bp-resolution ``(B, L)`` boolean mask. In scalar
                 adaptive-pooling mode, ``True`` positions must form one centered,
-                contiguous biological span per sample.
+                contiguous biological span per sample. Spans are extracted before
+                encoding and batched by length so the encoder context is independent
+                of the surrounding frame.
 
         Returns:
             ``(B, output_bins, C)`` for ``readout="tracks"``, ``(B, 1, C)`` for
@@ -625,30 +627,22 @@ class AlphaGenomeAdapter(BaseAdapter):
         # Read the encoder through the wrapped model (already registered under
         # base_model.model) rather than holding a second reference to it.
         ag_model = cast(AlphaGenome, self.base_model.model)
+        if content_mask is not None and self.consumes_content_mask:
+            return self._forward_content_spans(x, content_mask)
         trunk, _ = ag_model.encoder(x)  # (B, C, T), channels-first
-        bin_mask = None
-        if content_mask is not None and isinstance(self.readout.pooling, AdaptiveAvgPoolFlatten):
-            bin_mask = self._encoder_bin_mask(content_mask, (x.size(0), x.size(1)), trunk.size(2))
-        return self.readout(trunk.transpose(1, 2), bin_mask=bin_mask)  # -> (B, T, C) -> (B, 1, C)
+        return self.readout(trunk.transpose(1, 2))  # -> (B, T, C) -> (B, 1, C)
 
-    @staticmethod
-    def _encoder_bin_mask(
+    def _forward_content_spans(
+        self,
+        x: torch.Tensor,
         content_mask: torch.Tensor,
-        input_shape: tuple[int, int],
-        input_bins: int,
     ) -> torch.Tensor:
-        """Map centered bp validity to a centered AlphaGenome encoder span.
+        """Encode equal-length biological spans together, preserving order and gradients."""
+        from alphagenome_pytorch import AlphaGenome
 
-        AlphaGenome's seven stride-2 ``SAME`` pools yield 128-bp positions and
-        ``input_bins = ceil(L / 128)``. The valid encoded span has
-        ``ceil(valid_bp / 128)`` positions and is centered in the encoder output using
-        the same floor-left convention as bp padding. Thus a partial final content bin is
-        retained, while extra edge bins caused only by sub-bin padding alignment are not.
-        The returned binary mask represents this span; adaptive pooling slices the span
-        rather than using the mask to zero individual positions.
-        """
         from regrex.models.alphagenome import ALPHAGENOME_DEFAULT_BIN_SIZE
 
+        input_shape = (x.size(0), x.size(1))
         if tuple(content_mask.shape) != input_shape:
             msg = f"content_mask shape {tuple(content_mask.shape)} must match sequence shape {input_shape}."
             logger.error(msg)
@@ -658,6 +652,7 @@ class AlphaGenomeAdapter(BaseAdapter):
             logger.error(msg)
             raise ValueError(msg)
 
+        content_mask = content_mask.to(device=x.device)
         valid_bp = content_mask.sum(dim=1)
         if not bool((valid_bp > 0).all()):
             msg = "content_mask must contain a non-empty valid span for every sample."
@@ -671,19 +666,24 @@ class AlphaGenomeAdapter(BaseAdapter):
             logger.error(msg)
             raise ValueError(msg)
 
-        expected_bins = (input_shape[1] + ALPHAGENOME_DEFAULT_BIN_SIZE - 1) // ALPHAGENOME_DEFAULT_BIN_SIZE
-        if input_bins != expected_bins:
-            msg = (
-                f"AlphaGenome encoder returned {input_bins} bins for L={input_shape[1]}; "
-                f"expected ceil(L / {ALPHAGENOME_DEFAULT_BIN_SIZE}) = {expected_bins}."
-            )
-            logger.error(msg)
-            raise ValueError(msg)
-
-        valid_bins = (valid_bp + ALPHAGENOME_DEFAULT_BIN_SIZE - 1) // ALPHAGENOME_DEFAULT_BIN_SIZE
-        bin_start = (input_bins - valid_bins) // 2
-        bin_positions = torch.arange(input_bins, device=content_mask.device).unsqueeze(0)
-        return (bin_positions >= bin_start.unsqueeze(1)) & (bin_positions < (bin_start + valid_bins).unsqueeze(1))
+        ag_model = cast(AlphaGenome, self.base_model.model)
+        predictions = []
+        sample_order = []
+        for length in valid_bp.unique():
+            sample_indices = torch.where(valid_bp == length)[0]
+            sequences = x[sample_indices][content_mask[sample_indices]].reshape(sample_indices.numel(), -1, x.size(2))
+            trunk, _ = ag_model.encoder(sequences)
+            expected_bins = (sequences.size(1) + ALPHAGENOME_DEFAULT_BIN_SIZE - 1) // ALPHAGENOME_DEFAULT_BIN_SIZE
+            if trunk.size(2) != expected_bins:
+                msg = (
+                    f"AlphaGenome encoder returned {trunk.size(2)} bins for L={sequences.size(1)}; "
+                    f"expected ceil(L / {ALPHAGENOME_DEFAULT_BIN_SIZE}) = {expected_bins}."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            predictions.append(self.readout(trunk.transpose(1, 2)))
+            sample_order.append(sample_indices)
+        return torch.cat(predictions, dim=0)[torch.cat(sample_order).argsort()]
 
     @property
     def consumes_content_mask(self) -> bool:
