@@ -235,8 +235,14 @@ dataset.zarr/
 │   ├── seq/          # Sequences (if store_seq_onehot=true)
 │   └── target/       # Signal values [n_windows, n_bins, n_celltypes]
 └── tables/
-    └── Homo_sapiens_coords.parquet  # Window coordinates
+    └── Homo_sapiens_coords.parquet  # Window coordinates (legacy layout)
 ```
+
+Datasets built by current RegRex store the coordinates natively inside the store
+(`Homo_sapiens/tables/coords`) and have no `tables/` directory; see
+[Data Preparation Overview](overview.md#native-tables) for the layout and for
+`scripts/migrate_dataset_tables.py`, which converts a legacy dataset without touching the
+Parquet files.
 
 ### 6. Verify the dataset
 

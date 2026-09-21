@@ -242,6 +242,12 @@ dataset.zarr/
     └── Callithrix_jacchus_coords.parquet
 ```
 
+This is the legacy layout. Datasets built by current RegRex keep each species' coordinates
+natively inside the store (`<species>/tables/coords`); see the
+[Data Preparation Overview](overview.md#native-tables). Split assignment
+(`scripts/assign_orthology_splits.py`) then updates the native table in place, and
+`split_config.splits_dir` can be left unset.
+
 ### 6. Create orthology-aware data splits
 
 **Critical:** Standard random splits would cause data leakage between train/validation/test sets due to orthologous and overlapping windows.

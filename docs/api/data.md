@@ -42,9 +42,30 @@ usage patterns.
       show_source: true
       members_order: source
 
+## Native tables
+
+::: regrex.data.native_tables
+    options:
+      show_source: true
+      members_order: source
+
+## Table access
+
+::: regrex.data.table_access
+    options:
+      show_source: true
+      members_order: source
+
 ## Table inventory
 
 ::: regrex.data.table_inventory
+    options:
+      show_source: true
+      members_order: source
+
+## Table migration
+
+::: regrex.data.table_migration
     options:
       show_source: true
       members_order: source

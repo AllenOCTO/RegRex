@@ -104,99 +104,223 @@ tracks/
 ### Output Format
 
 A RegRex dataset is **self-describing and self-contained**, following the same mental
-model as AnnData/`.h5ad`: a single dataset directory holds a Zarr *store* plus a
-co-located `tables/` directory of tabular sidecars. Open it in one call with
+model as AnnData/`.h5ad`: one Zarr *store* holds the aligned arrays **and** the per-window
+coordinate/annotation tables of each species. Open it in one call with
 [`open_dataset`](../../api/data.md), inspect it with `.describe()`, and load a split with
-`SingleSpecieDataset.from_dataset_dir(...)`.
+`SingleSpecieDataset.from_dataset_dir(...)`. Either the store or the directory containing
+it can be passed to readers.
 
 ```console
 dataset_dir/
-├── data.zarr/                         # Zarr store (the dataset root)
-│   ├── zarr.json                      # root attrs: regrex_dataset_schema_version
-│   ├── human/                         # one group per species
-│   │   ├── seq        (N, L)          # integer-encoded DNA windows
-│   │   ├── target     (N, output_bins, C)   # binned signal per cell type / track
-│   │   ├── id         (N,)            # window identifiers (match coords rows)
-│   │   └── attrs      celltype_names, bin_size, target_length, target_mode, ...
-│   └── mouse/ ...
-└── tables/
-    ├── human_coords.parquet           # per-window chrom/start/end + padding
-    └── human_specificity.parquet      # optional per-region specificity flag
+└── data.zarr/                         # Zarr store (the dataset root)
+    ├── zarr.json                      # root attrs: regrex_dataset_schema_version, regrex_table_inventory
+    ├── human/                         # one group per species
+    │   ├── seq        (N, L)          # integer-encoded DNA windows
+    │   ├── target     (N, output_bins, C)   # binned signal per cell type / track
+    │   ├── id         (N,)            # window identifiers; row i of every array and table
+    │   ├── tables/
+    │   │   ├── coords/                # native table: chrom/start/end/id, padding, fold/split, ...
+    │   │   └── specificity/           # optional native table: id, specificity, is_specific
+    │   └── attrs      celltype_names, bin_size, target_length, target_mode, ...
+    └── mouse/ ...
 ```
 
 ```mermaid
 graph TD
-    DIR["dataset_dir/"] --> STORE["data.zarr/<br/>store root + schema_version"]
-    DIR --> TABLES["tables/"]
-    STORE --> SP["human/ &nbsp; mouse/ &nbsp; ...<br/>one group per species"]
+    STORE["data.zarr/<br/>store root: schema_version + table inventory"] --> SP["human/ &nbsp; mouse/ &nbsp; ...<br/>one group per species"]
     SP --> SEQ["seq (N, L)"]
     SP --> TGT["target (N, output_bins, C)"]
     SP --> ID["id (N,)"]
+    SP --> TABLES["tables/"]
     SP --> ATTR["attrs: celltype_names, bin_size, ..."]
-    TABLES --> COORDS["&lt;species&gt;_coords.parquet"]
-    TABLES --> SPEC["&lt;species&gt;_specificity.parquet (optional)"]
+    TABLES --> COORDS["coords (native table)"]
+    TABLES --> SPEC["specificity (native table, optional)"]
 ```
 
 Reading the layout in AnnData terms:
 
 | Component | Role | AnnData analogue |
 |-----------|------|------------------|
-| **store** (`data.zarr/`) | The dataset root; its attrs carry `regrex_dataset_schema_version`. | The `.h5ad` file |
+| **store** (`data.zarr/`) | The dataset root; its attrs carry `regrex_dataset_schema_version` and the table inventory. | The `.h5ad` file |
 | **species group** (`human/`) | One self-contained dataset per species. | One `AnnData` object |
 | **`seq`** `(N, L)` | Integer-encoded DNA windows (see the [sequence encoding contract](../../index.md)). | `.obs`-indexed inputs |
 | **`target`** `(N, output_bins, C)` | Binned regulatory signal per cell type / track `C`. | `.X` |
 | **`attrs`** | `celltype_names`, `bin_size`, `target_length`, `target_mode`, and source-specific keys. | `.uns` |
-| **`tables/*.parquet`** | Per-window coordinates/padding and optional specificity, aligned row-for-row to the arrays via `id`. | `.obs` |
+| **`tables/<kind>`** | Per-window coordinates/padding (`coords`) and optional specificity (`specificity`), aligned row-for-row to the arrays via `id`. | `.obs` |
 
 The **schema version** on the store root lets a reader tell how a store was built. Stores
 written before it existed report version `0` ("unspecified") and are read on a graceful
-legacy path rather than rejected.
+legacy path rather than rejected. Native tables are additive and never change it.
 
-### Table inventory
+### Native tables
 
-The store root also carries a **table inventory**: the list of sidecars the dataset owns,
-each with its dataset-relative path, row count, SHA-256 digest, kind, and the tool that
-produced it. Builders register a table only after writing it successfully, so the
-inventory never advertises a file that does not exist.
+Each table is a Zarr group of ordinary Zarr arrays, laid out like an AnnData `dataframe`
+(so `anndata.io.read_elem` can read it; RegRex itself does not depend on `anndata`):
+numeric and boolean columns are plain arrays, strings are variable-length UTF-8 arrays,
+and categoricals and nullable columns are small `codes`/`categories` or `values`/`mask`
+groups. Large columns live in arrays; attributes only hold small descriptors such as
+`regrex_provenance` (for example the specificity method and thresholds).
 
-At load time a registered table is verified once (presence + digest):
+- **Row alignment.** A table has a default `0..N-1` index and a unique, non-null `id`
+  column that must equal `<species>/id` exactly. Writers and the migration check this in
+  full; a verifying reader re-checks it in bounded chunks. Rows are never reordered.
+- **Types.** bool, int8-64, uint8-64, float32/64, str (nulls allowed), pandas nullable
+  `Int*`/`UInt*`/`boolean`, and categoricals of str/int/float/bool. Anything else
+  (datetimes, mixed objects, lists, float16, ...) raises a `TypeError` naming the column;
+  nothing is coerced to strings. String columns read back as `object` with `None` for
+  nulls.
+- **Order.** Column order and row order are part of the table and survive a round trip.
 
-- a **missing** registered coords table raises instead of silently falling back to
-  all-valid masks;
-- a **stale** table (content changed since registration) raises with instructions to
-  re-run the builder;
-- an **unregistered** table — any dataset built before the inventory — keeps loading on
-  the legacy path with a warning.
+### Legacy Parquet sidecars
 
-Verification happens once per dataset construction (or explicitly via
-`RegRexDataset.verify_tables()`), never per sample. Pass `verify_tables=False` to
-`SingleSpecieDataset`/`ZarrDataModule` to skip it; the evaluation cache identity then
-digests the sidecars as they are on disk (marked `verified: false`) instead of trusting
-the registered digest, so a cache is never reused for content that changed.
+Datasets built before native tables keep `dataset_dir/tables/<species>_<kind>.parquet`
+next to the store. They stay readable: no reader migrates, rewrites or restamps them on
+open. `open_dataset(...).describe()` says how each table is found:
 
-Without an explicit `tables_dir`/`table_path` override, a registered table is read from
-its registered location — including tables registered as external — so a stray file at
-the canonical path is never substituted for the dataset's real sidecar.
+| `coords=` / `specificity=` | Meaning |
+|----------------------------|---------|
+| `yes[native]` | Native table registered in the store; integrity-checked. |
+| `yes[registered-parquet]` | Parquet sidecar registered by a builder; integrity-checked. |
+| `yes[unregistered-parquet]` | Legacy sidecar with no integrity record: unknown provenance, `is_self_contained` is `False`. |
+| `no` | Not present. |
 
-Every sidecar a dataset actually reads enters its cache identity. Tables read from their
-registered location with verification enabled reuse the registered digest; overridden,
-unregistered, or unverified tables are digested from disk and marked `verified: false`.
-Legacy datasets therefore recompute evaluation caches once, after which a rewritten
-sidecar correctly invalidates them.
+### Which table is read
 
-External tables are registered by absolute path (remote URLs verbatim), so the inventory
-does not depend on the working directory the registration ran from, and `open_dataset()`
-reports `has_coords`/`has_specificity` from the registered location rather than the
-canonical one.
+For each species and kind, the first match wins:
 
-Tables written outside the dataset directory (an explicit `tables_dir` or
-`specificity_filter.table_path`) are registered as **external**: they still work, but
-`RegRexDataset.is_self_contained` reports `False` rather than pretending otherwise. A
-legacy dataset with no inventory also reports `False`, since unregistered provenance is
-unknown, not verified.
+1. **Explicit override** (`split_config.tables_dir`, `split_config.splits_dir`,
+   `specificity_filter.table_path`): a Parquet table at that location, used as given. It is
+   not verified against the inventory and enters cache identities as `verified: false`.
+2. **Registered table** (native or Parquet). It must be present and, unless
+   `verify_tables=False`, unchanged. A missing registered table **always raises**; a stale
+   one raises. Neither falls back to another location or encoding, so a leftover sidecar
+   can never stand in for a native table (or the reverse).
+3. **Unregistered native group**: ignored with a warning. Registration is the commit
+   point, so it is an interrupted write.
+4. **Canonical legacy sidecar** `dataset_dir/tables/<species>_<kind>.parquet`, with a
+   warning when the dataset has an inventory. If it is absent, coords fall back to
+   all-valid masks; splits and the specificity filter raise.
 
-The inventory is an additive optional store attr, so schema v0/v1 datasets remain
-readable unchanged; rebuild (or re-run the builder) to gain integrity checking.
+With `split_config.method: orthology`, `splits_dir` is optional: without it the dataset's
+own coords table must carry the `split` column.
+
+### Integrity and cache identity
+
+The store root carries a **table inventory**: for every registered table its kind,
+storage (`zarr` or `parquet`), location, row count, digest, and the tool that produced it.
+Builders and scripts register a table only after writing it successfully, so the inventory
+never advertises a table that does not exist. An inventory that references a native table
+is stamped `version: 2`, so a reader that only knows Parquet sidecars fails loudly
+instead of missing the tables; Parquet-only inventories stay at `version: 1`.
+
+- **Digest.** A Parquet table's digest is the SHA-256 of the file bytes. A native table's
+  digest is a SHA-256 over its *logical* content: column names, order, logical dtypes,
+  values and nulls. Rechunking, recompression or moving the dataset does not change it;
+  changing any value, dtype, column or row order does. Provenance attributes are
+  excluded, and per-column digests are stored to name the column that changed. The two
+  digests are unrelated and never compared.
+- **Verification** happens once per dataset construction (or explicitly via
+  `RegRexDataset.verify_tables()`), never per sample. It reads only the table's columns,
+  not `seq` or `target`. `open_dataset()` and `.describe()` read attributes and array
+  metadata only.
+- **Cache identity.** Every table a dataset actually reads enters its cache identity,
+  never its filesystem path. Verified registered tables reuse their registered digest;
+  overridden, unregistered, or unverified tables are digested from what is on disk and
+  marked `verified: false`. Native identities carry `storage: "zarr"`. A relocated,
+  unchanged dataset keeps its identity.
+- **Partial writes and concurrency.** Zarr has no transactions. A native table is written,
+  read back and matched against its digest *before* it is registered, so an interrupted
+  writer leaves either an unregistered group (ignored) or, when overwriting a registered
+  table, a stale digest (readers raise). Rewriting a table while another process reads it,
+  or registering tables from several processes into one store at once, is not supported.
+- **External tables.** Tables written outside the dataset directory (an explicit
+  `tables_dir`) are registered as **external** by absolute path (remote URLs verbatim):
+  they work, but `RegRexDataset.is_self_contained` reports `False`.
+
+### Migrating a legacy dataset
+
+Migration is an explicit command. It adds native tables and registers them; it never runs
+on open, never deletes or rewrites the Parquet files, never touches `seq`/`target`/`id`,
+and never restamps the schema version.
+
+```bash
+# read and validate every sidecar, write nothing
+python scripts/migrate_dataset_tables.py --dataset /path/to/dataset_dir --dry-run
+# write <species>/tables/<kind> and register it
+python scripts/migrate_dataset_tables.py --dataset /path/to/dataset_dir
+```
+
+Each table is validated first (ids unique and equal to `<species>/id`, supported types),
+written, read back and compared to the source for exact equality, and only then
+registered. A stale registered sidecar is refused. Tables that are already native are
+skipped, so an interrupted run can be repeated; kinds with no sidecar are reported as
+`no-source`. Pass `--tables-dir` for unregistered sidecars outside `dataset_dir/tables`.
+
+After migration:
+
+- readers use the native table, and rows, masks and targets selected by every split and
+  specificity filter are identical to before;
+- the registration records the source path and byte digest (`migrated_from`), so rolling
+  back is `register_table(...)` on the original file;
+- cache identities change **once** (`storage: "zarr"` and a logical digest), so evaluation
+  caches recompute; they are never matched against the old Parquet digest;
+- the Parquet files are now unused but kept. Delete them yourself once you no longer need
+  older RegRex versions: releases without native-table support ignore the native tables,
+  and would read missing coords as all-valid masks unless the sidecars are still there.
+
+New builder output (`build_from_cfg`, `convert_species`, `scripts/compute_specificity.py`,
+`scripts/assign_orthology_splits.py`) is native by default and needs no `tables/`
+directory. Passing an explicit `tables_dir` keeps writing a registered Parquet sidecar
+there.
+
+A minimal synthetic example: open a dataset, select rows, migrate, and check the selection
+is unchanged.
+
+```python
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import zarr
+
+from regrex.data.dataset import open_dataset, stamp_schema_version
+from regrex.data.table_inventory import register_table
+from regrex.data.table_migration import migrate_tables_to_native
+from regrex.data.zarr_dataset import SingleSpecieDataset
+
+n, length = 8, 24
+ids = [f"w{i}" for i in range(n)]
+Path("dataset_dir/tables").mkdir(parents=True)
+root = zarr.open_group("dataset_dir/data.zarr", mode="w")
+stamp_schema_version(root)
+human = root.create_group("human")
+human.create_array("seq", data=np.zeros((n, length), dtype=np.uint8))
+human.create_array("target", data=np.ones((n, 4, 3), dtype=np.float32))
+human.create_array("id", data=np.array(ids, dtype="U8"))
+
+# a legacy dataset: registered Parquet sidecars
+coords = pd.DataFrame({"chrom": ["chr1"] * 4 + ["chr2"] * 4, "start": range(n), "end": range(1, n + 1), "id": ids})
+spec = pd.DataFrame({"id": ids, "specificity": np.linspace(0, 1, n, dtype="float32"), "is_specific": [True, False] * 4})
+for kind, table in {"coords": coords, "specificity": spec}.items():
+    path = f"dataset_dir/tables/human_{kind}.parquet"
+    table.to_parquet(path, index=False)
+    register_table("dataset_dir/data.zarr", "human", kind, path, produced_by="example")
+
+split = {
+    "method": "chromosome",
+    "train_chroms": ["chr1"],
+    "val_chroms": ["chr2"],
+    "test_chroms": [],
+    "specificity_filter": {"enabled": True},
+}
+before = SingleSpecieDataset("dataset_dir", split="train", species="human", split_config=split)
+print(open_dataset("dataset_dir"))          # coords=yes[registered-parquet] ...
+
+migrate_tables_to_native("dataset_dir")
+after = SingleSpecieDataset("dataset_dir", split="train", species="human", split_config=split)
+assert list(before.indices) == list(after.indices) == [0, 2]
+print(open_dataset("dataset_dir"))          # coords=yes[native] specificity=yes[native]
+```
 
 !!! note "Target-processing additions (#411)"
     The in-flight target-processing work adds derived `target__<pipeline_id>` arrays inside
