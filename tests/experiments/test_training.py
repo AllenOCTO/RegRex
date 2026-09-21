@@ -289,7 +289,7 @@ class TestRunnerAndTrainingResult:
             resolve_run_config(config)
 
     @pytest.mark.parametrize("configured_tracks", [None, 2, 3])
-    def test_facade_adapter_track_count_at_runtime(self, configured_tracks) -> None:
+    def test_api_adapter_track_count_at_runtime(self, configured_tracks) -> None:
         from regrex.models.lightning_module import BaseLightningModule
 
         experiment = TrainingExperiment.finetune(

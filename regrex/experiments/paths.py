@@ -2,7 +2,7 @@
 
 CLIs launched via ``@hydra.main`` get their output directory from ``HydraConfig``, which
 Hydra only initializes for its own runtime. The Compose API path (tests, notebooks, the
-``Experiment`` facade) retains ``hydra.run.dir`` without initializing ``HydraConfig``.
+``Experiment`` API) retains ``hydra.run.dir`` without initializing ``HydraConfig``.
 Composed runs use that template; plain mappings without it fall back to the runtime
 directory or the legacy ``${name}/${date}/${time}`` layout.
 """

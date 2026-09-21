@@ -210,9 +210,9 @@ The evaluation harness is structured as:
 3. **Explicit input views** — Each metric declares whether it operates on
    `per_bin_masked` `(B, L, C)` or `collapsed_scalar` `(N, C)` data.
 
-### `BenchmarkExperiment` facade
+### `BenchmarkExperiment` API
 
-`regrex.experiments.benchmark.BenchmarkExperiment` is a thin, config-driven facade
+`regrex.experiments.benchmark.BenchmarkExperiment` is a thin, config-driven API
 over `run_evaluation()` — it adds no evaluation algorithm or second prediction cache.
 `regrex/evaluate.py`'s `@hydra.main` body is itself a thin adapter that builds one and
 calls `.run()`:

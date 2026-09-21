@@ -1,4 +1,4 @@
-"""``BenchmarkExperiment``: a config-driven facade over manifest evaluation.
+"""``BenchmarkExperiment``: a config-driven API over manifest evaluation.
 
 This module wraps the existing manifest-driven evaluation pipeline
 (:func:`regrex.evaluation.evaluator.run_evaluation`, :class:`~regrex.evaluation.manifest.EvaluationManifest`,
@@ -64,7 +64,7 @@ class BenchmarkPreview(ExperimentPreview):
 
 @dataclass
 class BenchmarkExperiment:
-    """Config-driven facade over :func:`regrex.evaluation.evaluator.run_evaluation`.
+    """Config-driven API over :func:`regrex.evaluation.evaluator.run_evaluation`.
 
     Construct via :meth:`from_config` (compose ``conf/config_evaluate.yaml`` and parse its
     manifest, matching ``regrex/evaluate.py``) or :meth:`from_manifest` (inject an
@@ -154,7 +154,7 @@ class BenchmarkExperiment:
         *,
         extra_overrides: Sequence[str] = (),
     ) -> BenchmarkExperiment:
-        """Compose ``conf/config_evaluate.yaml`` and build the facade from it.
+        """Compose ``conf/config_evaluate.yaml`` and build the API from it.
 
         Args:
             overrides: Dotted-key/value pairs translated to Hydra override strings; a
@@ -178,7 +178,7 @@ class BenchmarkExperiment:
         *,
         extra_overrides: Sequence[str] = (),
     ) -> BenchmarkExperiment:
-        """Build the facade from an already-constructed, in-memory manifest.
+        """Build the API from an already-constructed, in-memory manifest.
 
         The config is still composed from ``conf/config_evaluate.yaml`` (so ``seed``,
         ``device``, ``cache_dir``, ``output_dir``, etc. keep their usual
@@ -216,7 +216,7 @@ class BenchmarkExperiment:
         """This run's explicit output directory, as read by ``run_evaluation``/reporters.
 
         Mirrors ``regrex/evaluate.py``'s own resolution (``cfg.output_dir``, defaulting to
-        ``"eval_output"``) rather than deriving a new layout, so facade and CLI runs land
+        ``"eval_output"``) rather than deriving a new layout, so API and CLI runs land
         in the same place.
         """
         return Path(self.config.get("output_dir", "eval_output"))

@@ -2,7 +2,7 @@
 
 Covers the Phase 2 acceptance criteria from ``experiment_design_plan.md``:
 
-* Equivalence between ``RegRexModel.predict_variant`` (facade) and
+* Equivalence between ``RegRexModel.predict_variant`` (API) and
   ``VariantEffectExperiment.run()`` (experiment) for the same model, data, and seed.
 * Config round-trip: ``save_config()`` -> reload -> same ``experiment_id``.
 * ``preview()`` never instantiates a model or loads variant files.
@@ -23,7 +23,7 @@ from pytest_mock import MockerFixture
 from regrex.data.variant_data import VariantData
 from regrex.experiments.variant_effects import VariantEffectExperiment
 from regrex.inference_tasks.variant_effects import VariantEffectResult, predict_variants, run_variant_effects
-from regrex.model_facade import RegRexModel
+from regrex.model_api import RegRexModel
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.interpretation.conftest import LinearScalarModel
 from tests.models.test_prediction import _MultiSpeciesModel
@@ -151,21 +151,21 @@ class TestFromInputs:
             )
 
 
-class TestFacadeExperimentEquivalence:
-    """Mandatory equivalence: facade single-variant result == Experiment result."""
+class TestAPIExperimentEquivalence:
+    """Mandatory equivalence: API single-variant result == Experiment result."""
 
     def test_predict_variant_matches_experiment_run(self, model, single_variant, tmp_path):
-        facade_result = RegRexModel(model).predict_variant(single_variant)
+        api_result = RegRexModel(model).predict_variant(single_variant)
 
         cfg = _make_cfg(**{"variant_effects.batch_size": 1})
         experiment = VariantEffectExperiment(config=cfg, model=model, variants=single_variant, output_dir=tmp_path)
         experiment_result = experiment.run()
 
-        assert facade_result.target_names == experiment_result.target_names
-        assert facade_result.target_indices == experiment_result.target_indices
-        delta_cols = [f"delta_{name}" for name in facade_result.target_names]
+        assert api_result.target_names == experiment_result.target_names
+        assert api_result.target_indices == experiment_result.target_indices
+        delta_cols = [f"delta_{name}" for name in api_result.target_names]
         torch.testing.assert_close(
-            torch.tensor(facade_result.table[delta_cols].to_numpy()),
+            torch.tensor(api_result.table[delta_cols].to_numpy()),
             torch.tensor(experiment_result.table[delta_cols].to_numpy()),
         )
         assert (tmp_path / "provenance.json").exists()

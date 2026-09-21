@@ -1,4 +1,4 @@
-"""Reusable foundations for config-driven ``Experiment`` facades.
+"""Reusable foundations for config-driven ``Experiment`` APIs.
 
 This package provides the shared building blocks (config composition, deterministic
 scientific identity, output-directory resolution, provenance, and metadata-only preview

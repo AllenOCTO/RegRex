@@ -1,4 +1,4 @@
-"""Interactive single-model facade: ``RegRexModel`` and ``regrex.load(...)``.
+"""Interactive single-model API: ``RegRexModel`` and ``regrex.load(...)``.
 
 This is the in-memory, artifact-free access mode described in the experiment design
 plan. Each task method delegates to the same pure compute core as its corresponding

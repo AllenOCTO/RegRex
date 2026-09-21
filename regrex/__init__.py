@@ -38,18 +38,18 @@ _LAZY_ATTRS = {
         "regrex.experiments.interpretation",
         "InterpretationExperiment",
     ),
-    "RegRexModel": ("regrex.model_facade", "RegRexModel"),
+    "RegRexModel": ("regrex.model_api", "RegRexModel"),
     "TrainingExperiment": ("regrex.experiments.training", "TrainingExperiment"),
     "VariantEffectExperiment": (
         "regrex.experiments.variant_effects",
         "VariantEffectExperiment",
     ),
-    "load": ("regrex.model_facade", "load"),
+    "load": ("regrex.model_api", "load"),
 }
 
 
 def __getattr__(name: str) -> object:
-    """Resolve facade symbols lazily so ``import regrex`` stays lightweight."""
+    """Resolve API symbols lazily so ``import regrex`` stays lightweight."""
     if name in _LAZY_ATTRS:
         import importlib
 

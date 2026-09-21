@@ -1,4 +1,4 @@
-"""Tests for the ``RegRexModel`` interactive facade and ``regrex.load``."""
+"""Tests for the ``RegRexModel`` interactive API and ``regrex.load``."""
 
 import importlib
 from unittest.mock import patch
@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from regrex.data.variant_data import VariantData
-from regrex.model_facade import RegRexModel, load
+from regrex.model_api import RegRexModel, load
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.interpretation.conftest import LinearScalarModel
 
@@ -35,15 +35,15 @@ def variant_data() -> VariantData:
 
 class TestRegRexModel:
     def test_wraps_model_and_exposes_properties(self, model):
-        facade = RegRexModel(model)
-        assert facade.model is model
-        assert facade.target_names == model.target_names
-        assert facade.input_length == SEQ_LEN
+        api = RegRexModel(model)
+        assert api.model is model
+        assert api.target_names == model.target_names
+        assert api.input_length == SEQ_LEN
 
     def test_predict_variants_delegates_to_compute_core(self, model, variant_data):
-        facade_result = RegRexModel(model).predict_variants(variant_data, batch_size=2, device="cpu")
-        assert list(facade_result.table["target_name"].unique()) or facade_result.table.empty
-        assert len(facade_result.table) == len(variant_data)
+        api_result = RegRexModel(model).predict_variants(variant_data, batch_size=2, device="cpu")
+        assert list(api_result.table["target_name"].unique()) or api_result.table.empty
+        assert len(api_result.table) == len(variant_data)
 
     def test_predict_variant_requires_single_variant(self, model, variant_data):
         with pytest.raises(ValueError, match="exactly one variant"):
@@ -64,10 +64,10 @@ class TestLoad:
             return model
 
         monkeypatch.setattr("regrex.models.model_zoo.load_model", fake_load_model)
-        facade = load("some-model", device="cpu")
+        api = load("some-model", device="cpu")
 
-        assert isinstance(facade, RegRexModel)
-        assert facade.model is model
+        assert isinstance(api, RegRexModel)
+        assert api.model is model
         assert calls["args"] == (
             "some-model",
             {
@@ -97,10 +97,10 @@ def test_dataset_builder_public_export():
         ("DatasetBuilder", "regrex.data.dataset_builder"),
         ("GenerationExperiment", "regrex.experiments.generation"),
         ("InterpretationExperiment", "regrex.experiments.interpretation"),
-        ("RegRexModel", "regrex.model_facade"),
+        ("RegRexModel", "regrex.model_api"),
         ("TrainingExperiment", "regrex.experiments.training"),
         ("VariantEffectExperiment", "regrex.experiments.variant_effects"),
-        ("load", "regrex.model_facade"),
+        ("load", "regrex.model_api"),
     ],
 )
 def test_public_exports_resolve_lazily_and_cache(name: str, module_name: str, monkeypatch: pytest.MonkeyPatch) -> None:

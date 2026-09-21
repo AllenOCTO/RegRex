@@ -1,7 +1,7 @@
 """Sequence-generation experiments, shared orchestration, and typed results.
 
 Scientific generation logic remains in ``regrex.generating.generator.LedidiGenerator``.
-The CLI and Python facade share the configuration, lifecycle, and artifact handling here.
+The CLI and Python API share the configuration, lifecycle, and artifact handling here.
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ class GenerationResult:
 
 
 class GenerationExperiment:
-    """Config-driven facade over Ledidi sequence generation.
+    """Config-driven API over Ledidi sequence generation.
 
     Mirrors ``regrex/generate.py``'s behaviour exactly, but as an importable, previewable,
     notebook-friendly object: ``config`` is the resolved ``DictConfig``, ``experiment_id``

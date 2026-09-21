@@ -1,6 +1,6 @@
-"""Tests for BenchmarkExperiment, the facade over run_evaluation.
+"""Tests for BenchmarkExperiment, the API over run_evaluation.
 
-These tests prove the facade delegates entirely to the existing manifest evaluation
+These tests prove the API delegates entirely to the existing manifest evaluation
 pipeline: direct ``run_evaluation`` calls and ``BenchmarkExperiment.run()`` calls produce
 identical results and hit the prediction cache exactly the same number of times,
 ``preview()`` never touches model or dataset loading, and config precedence matches
@@ -98,15 +98,15 @@ class TestBenchmarkExperimentParity:
 
         patchers = _patched_evaluator()
         with patchers[0], patchers[1], patchers[2], patchers[3] as mock_predict:
-            facade_results = BenchmarkExperiment(config=cfg, manifest=manifest).run()
-            facade_cache_calls = mock_predict.call_count
+            api_results = BenchmarkExperiment(config=cfg, manifest=manifest).run()
+            api_cache_calls = mock_predict.call_count
 
         assert isinstance(direct_results, EvaluationResults)
-        assert isinstance(facade_results, EvaluationResults)
-        pd.testing.assert_frame_equal(direct_results.stage1, facade_results.stage1)
-        # The facade must not introduce a second caching layer: exactly one
+        assert isinstance(api_results, EvaluationResults)
+        pd.testing.assert_frame_equal(direct_results.stage1, api_results.stage1)
+        # The API must not introduce a second caching layer: exactly one
         # predict_and_cache call per run, matching the direct call.
-        assert facade_cache_calls == direct_cache_calls == 1
+        assert api_cache_calls == direct_cache_calls == 1
 
     def test_run_writes_provenance_and_reuses_output_dir(self, tmp_path) -> None:
         manifest = _mock_manifest()

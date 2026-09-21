@@ -126,12 +126,12 @@ logger.info(f"Predictions shape: {tuple(result.predictions.shape)}")
 logger.info(f"Tracks: {len(result.target_names)}")
 
 # %% [markdown]
-# The same call is available through the shorter interactive facade, which
+# The same call is available through the shorter interactive API, which
 # wraps an already-loaded model (composition, not subclassing) and delegates
 # to the identical `predict_sequences` core above:
 #
 # ```python
-# from regrex.model_facade import RegRexModel
+# from regrex.model_api import RegRexModel
 #
 # result = RegRexModel(model).predict(genomic_data, batch_size=BATCH_SIZE, show_progress=True)
 # ```

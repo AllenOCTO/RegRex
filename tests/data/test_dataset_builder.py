@@ -1,4 +1,4 @@
-"""Tests for DatasetBuilder: the config-driven facade over zarr_build."""
+"""Tests for DatasetBuilder: the config-driven API over zarr_build."""
 
 from __future__ import annotations
 

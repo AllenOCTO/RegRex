@@ -1,6 +1,6 @@
 """Compose Hydra configuration objects without a running Hydra app.
 
-Lets the ``Experiment`` facade, tests, and notebooks build the same resolved
+Lets the ``Experiment`` API, tests, and notebooks build the same resolved
 configuration that ``@hydra.main`` produces for the CLIs, using the Hydra Compose API
 with packaged configuration resources (or the source tree in editable installs).
 """

@@ -1,6 +1,6 @@
 """``VariantEffectExperiment``: config-driven, artifact-producing variant-effect runs.
 
-The Phase 2 vertical slice of ``experiment_design_plan.md``: a config-driven facade over
+The Phase 2 vertical slice of ``experiment_design_plan.md``: a config-driven API over
 the existing compute-core/runner split in
 :mod:`regrex.inference_tasks.variant_effects`. This class adds config composition,
 deterministic identity, a metadata-only preview, provenance, explicit output-path

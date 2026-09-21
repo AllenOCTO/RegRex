@@ -1,6 +1,6 @@
-"""``TrainingExperiment``: the training/fine-tuning facade over ``run_training``.
+"""``TrainingExperiment``: the training/fine-tuning API over ``run_training``.
 
-A concrete (non-abstract) facade over :func:`regrex.training.runner.run_training`. It
+A concrete (non-abstract) API over :func:`regrex.training.runner.run_training`. It
 composes ``conf/config_train.yaml`` / ``conf/config_finetune*.yaml`` with the Hydra Compose
 API (:func:`regrex.experiments.compose.compose_experiment_config`) instead of a second
 config system: every keyword argument on :meth:`TrainingExperiment.train` and
@@ -101,7 +101,7 @@ def _estimated_work(config: DictConfig) -> dict[str, int]:
 
 
 class TrainingExperiment:
-    """Config-driven facade over :func:`regrex.training.runner.run_training`.
+    """Config-driven API over :func:`regrex.training.runner.run_training`.
 
     Construct via :meth:`train`, :meth:`finetune`, or :meth:`from_config`; use
     :attr:`config`/:attr:`experiment_id`/:meth:`preview`/:meth:`save_config` to inspect a

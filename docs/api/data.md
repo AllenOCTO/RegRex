@@ -58,7 +58,7 @@ usage patterns.
 
 ## Dataset builder
 
-`DatasetBuilder` is a thin, config-driven Python facade over `zarr_build`'s
+`DatasetBuilder` is a thin, config-driven Python API over `zarr_build`'s
 `build_from_cfg`: `python -m regrex.data.zarr_build` and `DatasetBuilder(...).run()`
 delegate to the exact same build implementation.
 

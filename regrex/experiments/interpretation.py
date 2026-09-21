@@ -1,4 +1,4 @@
-"""Config-driven interpretation experiment facade.
+"""Config-driven interpretation experiment API.
 
 This is the config-backed vertical slice over the shared interpretation runner in
 ``regrex.inference_tasks.interpretation``. It mirrors the existing experiment

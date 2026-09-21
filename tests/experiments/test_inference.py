@@ -1,4 +1,4 @@
-"""Tests for the interactive facade (RegRexModel) and InferenceExperiment.
+"""Tests for the interactive API (RegRexModel) and InferenceExperiment.
 
 Covers: equivalence between ``RegRexModel.predict`` and ``InferenceExperiment.run``
 for the same in-memory model/sequences, metadata-only ``preview()`` (no I/O),
@@ -19,7 +19,7 @@ from omegaconf import OmegaConf
 from regrex.data.sequence_data import SequenceData
 from regrex.experiments.inference import InferenceExperiment
 from regrex.inference_tasks import run_predict
-from regrex.model_facade import RegRexModel
+from regrex.model_api import RegRexModel
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.models.test_prediction import SEQ_LEN, _BinnedModel, _MultiSpeciesModel, _ScalarModel
 
@@ -113,7 +113,7 @@ class TestFromInputs:
             )
 
 
-class TestFacadeExperimentEquivalence:
+class TestAPIExperimentEquivalence:
     """RegRexModel.predict and InferenceExperiment.run must agree exactly."""
 
     def test_predictions_match_for_scalar_model(self, tmp_path: Path, monkeypatch) -> None:
@@ -122,12 +122,12 @@ class TestFacadeExperimentEquivalence:
         torch.manual_seed(0)
         sequences = torch.randint(0, NUM_BASES, (6, SEQ_LEN))
 
-        facade_result = RegRexModel(model).predict(sequences, batch_size=2)
+        api_result = RegRexModel(model).predict(sequences, batch_size=2)
         experiment_result = InferenceExperiment(_minimal_config(), model=model, sequences=sequences).run()
 
-        torch.testing.assert_close(facade_result.predictions, experiment_result.prediction.predictions)
-        assert facade_result.target_names == experiment_result.prediction.target_names
-        assert experiment_result.prediction.species == facade_result.species
+        torch.testing.assert_close(api_result.predictions, experiment_result.prediction.predictions)
+        assert api_result.target_names == experiment_result.prediction.target_names
+        assert experiment_result.prediction.species == api_result.species
 
     def test_predictions_match_for_binned_model(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setenv("HYDRA_OUTPUT_DIR", str(tmp_path))
@@ -135,10 +135,10 @@ class TestFacadeExperimentEquivalence:
         torch.manual_seed(1)
         sequences = torch.randint(0, NUM_BASES, (4, SEQ_LEN))
 
-        facade_result = RegRexModel(model).predict(sequences, batch_size=3)
+        api_result = RegRexModel(model).predict(sequences, batch_size=3)
         experiment_result = InferenceExperiment(_minimal_config(), model=model, sequences=sequences).run()
 
-        torch.testing.assert_close(facade_result.predictions, experiment_result.prediction.predictions)
+        torch.testing.assert_close(api_result.predictions, experiment_result.prediction.predictions)
 
 
 class TestPreviewNoIO:

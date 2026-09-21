@@ -49,7 +49,7 @@ def main(cfg: DictConfig) -> None:
 
     Thin adapter: reads the eval config into a unified manifest, delegates all
     evaluation logic to :class:`~regrex.experiments.benchmark.BenchmarkExperiment`
-    (itself a facade over :func:`~regrex.evaluation.evaluator.run_evaluation`), then
+    (itself an API over :func:`~regrex.evaluation.evaluator.run_evaluation`), then
     writes the artifacts for whichever evaluation modes the manifest's entries
     requested.
     """

@@ -65,7 +65,7 @@ multinomial term on the per-bin profile shape (see the [Loss](training.md#loss) 
 in the training guide). Override with `loss=poisson` for a per-element Poisson NLL.
 
 The same run, previewed and launched from Python via
-`regrex.experiments.training.TrainingExperiment` (a facade over the same
+`regrex.experiments.training.TrainingExperiment` (an API over the same
 `run_training`/`regrex/train.py` implementation — no separate config system, no separate
 training loop):
 
@@ -87,7 +87,7 @@ print(preview.experiment_id, preview.resolved_choices, preview.estimated_work)
 `preset` selects the base `conf/config_finetune_borzoi.yaml`; `data`/`policy`/`loss`/
 `optimizer` select the corresponding config group; `head`/`adapter` (mutually exclusive)
 merge overrides onto `finetuning.adapter`. Any argument left as `None` keeps that config's
-composed default. Precedence, from lowest to highest, is facade keyword arguments
+composed default. Precedence, from lowest to highest, is API keyword arguments
 (including `head`/`adapter`) → `overrides` → `extra_overrides`. For example,
 `adapter={"num_tracks": 7}` with `overrides={"finetuning.adapter.num_tracks": 11}` uses
 11 as the configured count; adding `extra_overrides=["++finetuning.adapter.num_tracks=13"]`

@@ -365,7 +365,7 @@ reloaded = VariantEffectExperiment(
 ```
 
 For a single already-loaded model and an in-memory variant without experiment
-artifacts, use the interactive facade; it calls the same compute core:
+artifacts, use the interactive API; it calls the same compute core:
 
 ```python
 import regrex

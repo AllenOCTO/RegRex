@@ -1,11 +1,11 @@
-"""Tests for the interactive contribution-score facade method."""
+"""Tests for the interactive contribution-score API method."""
 
 import pytest
 import torch
 
 from regrex.data.sequence_data import SequenceData
 from regrex.interpretation import contribution_scores
-from regrex.model_facade import RegRexModel
+from regrex.model_api import RegRexModel
 from tests.interpretation.conftest import LinearScalarModel
 
 SEQ_LEN = 64
@@ -27,7 +27,7 @@ def sequences(model: LinearScalarModel) -> SequenceData:
 
 class TestRegRexModelContributionScores:
     def test_delegates_to_pure_core(self, model, sequences):
-        facade_scores, facade_onehot = RegRexModel(model).contribution_scores(
+        api_scores, api_onehot = RegRexModel(model).contribution_scores(
             sequences,
             target_idx=0,
             method="saliency_map",
@@ -39,5 +39,5 @@ class TestRegRexModelContributionScores:
             method="saliency_map",
         )
 
-        torch.testing.assert_close(facade_scores, direct_scores)
-        torch.testing.assert_close(facade_onehot, direct_onehot)
+        torch.testing.assert_close(api_scores, direct_scores)
+        torch.testing.assert_close(api_onehot, direct_onehot)

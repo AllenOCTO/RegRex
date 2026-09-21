@@ -3,7 +3,7 @@
 This module holds the pure compute path used by every consumer that wants raw
 model predictions for a set of sequences: no Hydra config, no filesystem
 writes, no experiment tracking, no plotting. Runners (``regrex/inference.py``
-and :mod:`regrex.inference_tasks`), notebooks, and future facade layers
+and :mod:`regrex.inference_tasks`), notebooks, and future API layers
 (``RegRexModel`` / ``InferenceExperiment``) are expected to call
 :func:`predict_sequences` rather than hand-rolling batching, device transfer,
 ``.cpu().numpy()`` conversion, bin squeezing, or DataFrame construction.
@@ -46,7 +46,7 @@ class PredictionResult:
         metadata_df: Optional per-sequence metadata (``N`` rows) carried through
             from the input container.
         model_name: Class name of the model that produced the predictions.
-        provenance: Free-form, small provenance mapping for the future facade
+        provenance: Free-form, small provenance mapping for the future API
             layer (e.g. batch size, device).
         output_offset: Start of the centered binned output window in input-relative
             base pairs. Zero for full-window outputs and scalar models.
