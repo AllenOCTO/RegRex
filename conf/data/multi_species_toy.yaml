@@ -7,9 +7,6 @@ species:
   - Callithrix_jacchus
 split_config:
   method: orthology
-  # Coordinates always come from the dataset's own registered native coords table, which
-  # must already carry the 'split' column (scripts/assign_orthology_splits.py or
-  # regrex.data.tfr_to_zarr.assign_dataset_splits_from_folds writes it in place).
 batch_size: 4
 num_workers: 16
 pin_memory: true
