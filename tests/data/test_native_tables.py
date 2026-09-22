@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import shutil
+import sys
 import uuid
 from pathlib import Path
 
@@ -261,6 +262,7 @@ class TestNativeTableEncoding:
             (np.array([1, 2], dtype="float16"), "float16"),
             ([[1], [2]], "must all be str"),
             (np.array([1 + 1j, 2j]), "complex"),
+            (pd.array(["a", "b"], dtype="string"), "StringDtype"),
         ],
     )
     def test_unsupported_dtypes_raise_naming_the_column(self, column, match):
@@ -269,6 +271,23 @@ class TestNativeTableEncoding:
         with pytest.raises(TypeError, match=f"odd_column.*{match}"):
             write_native_table(group, "coords", frame, expected_ids=["a", "b"])
         assert open_native_table(group, "coords") is None  # nothing was written
+
+    def test_string_dtype_is_rejected_not_silently_downgraded_to_object(self):
+        """Regression: pandas' nullable StringDtype used to be accepted like plain object dtype,
+        but always reads back as object -- a silent logical-dtype downgrade the module's other
+        types explicitly avoid (nullable Int/UInt/boolean round-trip as themselves). Rejecting it
+        matches the project's "explicit, not silent coercion" contract for unsupported dtypes
+        (github.com/AllenOCTO/RegRex/pull/431 review)."""
+        frame = pd.DataFrame({"id": ["a", "b"], "label": pd.array(["x", "y"], dtype="string")})
+        group = zarr.open_group("memory://rt-string-dtype", mode="w").create_group(SPECIES)
+
+        with pytest.raises(TypeError, match=r"label.*astype\(object\).*StringDtype"):
+            write_native_table(group, "coords", frame, expected_ids=["a", "b"])
+
+        assert open_native_table(group, "coords") is None
+        # The documented workaround (cast to plain object) is accepted.
+        write_native_table(group, "coords", frame.assign(label=frame["label"].astype(object)), expected_ids=["a", "b"])
+        assert read_native_table(open_native_table(group, "coords"))["label"].tolist() == ["x", "y"]
 
     def test_non_default_index_is_rejected_instead_of_reordering(self):
         frame = pd.DataFrame({"id": ["b", "a"]}, index=[1, 0])
@@ -338,6 +357,83 @@ class TestNativeTableEncoding:
         assert list(loaded.index) == list(frame["id"])
         assert loaded["cell_type"].cat.ordered
         assert list(loaded["split"].isna()) == list(frame["split"].isna())
+
+
+class TestFailureSafeRewrite:
+    """Regression: write_native_table used to `create_group(kind, overwrite=True)` before
+    provenance encoding, write, and read-back verification, so any of those failing destroyed
+    the previously valid table while its registration still pointed at the (now incomplete)
+    group (github.com/AllenOCTO/RegRex/pull/431 review)."""
+
+    class _Unserializable:
+        pass
+
+    def test_rewrite_with_unserializable_provenance_leaves_the_old_table_readable(self):
+        frame = pd.DataFrame({"id": ["a", "b", "c"], "x": [1, 2, 3]})
+        group = zarr.open_group("memory://fs-1", mode="w").create_group(SPECIES)
+        write_native_table(group, "coords", frame, expected_ids=["a", "b", "c"])
+
+        with pytest.raises(TypeError, match="not JSON serializable"):
+            write_native_table(
+                group,
+                "coords",
+                frame.assign(x=[9, 9, 9]),
+                expected_ids=["a", "b", "c"],
+                provenance={"bad": self._Unserializable()},
+            )
+
+        table = open_native_table(group, "coords")
+        assert table is not None
+        assert read_native_table(table)["x"].tolist() == [1, 2, 3]  # old values, not [9, 9, 9]
+        assert "__staging_coords" not in group["tables"]  # no leftover staging group
+
+    def test_rewrite_that_fails_readback_leaves_the_old_table_readable(self, monkeypatch):
+        import regrex.data.native_tables as nt
+
+        frame = pd.DataFrame({"id": ["a", "b", "c"], "x": [1, 2, 3]})
+        group = zarr.open_group("memory://fs-2", mode="w").create_group(SPECIES)
+        write_native_table(group, "coords", frame, expected_ids=["a", "b", "c"])
+
+        # Simulate a write that silently produced wrong content: the read-back digest check fails.
+        # (First call computes the expected digest from `columns`; second is the read-back.)
+        real_digest = nt._table_digest
+        calls = {"n": 0}
+
+        def flaky(columns, n_rows, index_position):
+            calls["n"] += 1
+            result = real_digest(columns, n_rows, index_position)
+            if calls["n"] == 2:
+                return nt.NativeTableDigest(sha256="corrupt", n_rows=result.n_rows, columns=result.columns)
+            return result
+
+        monkeypatch.setattr(nt, "_table_digest", flaky)
+
+        with pytest.raises(ValueError, match="read-back differs"):
+            write_native_table(group, "coords", frame.assign(x=[9, 9, 9]), expected_ids=["a", "b", "c"])
+
+        table = open_native_table(group, "coords")
+        assert table is not None
+        assert read_native_table(table)["x"].tolist() == [1, 2, 3]
+        assert "__staging_coords" not in group["tables"]
+
+    def test_first_ever_write_needs_no_staging_and_succeeds_directly(self):
+        frame = pd.DataFrame({"id": ["a", "b"], "x": [1, 2]})
+        group = zarr.open_group("memory://fs-3", mode="w").create_group(SPECIES)
+
+        write_native_table(group, "coords", frame, expected_ids=["a", "b"])
+
+        assert set(group["tables"].group_keys()) == {"coords"}  # no staging group ever created
+        assert read_native_table(open_native_table(group, "coords"))["x"].tolist() == [1, 2]
+
+    def test_successful_rewrite_still_replaces_the_table(self):
+        frame = pd.DataFrame({"id": ["a", "b"], "x": [1, 2]})
+        group = zarr.open_group("memory://fs-4", mode="w").create_group(SPECIES)
+        write_native_table(group, "coords", frame, expected_ids=["a", "b"])
+
+        write_native_table(group, "coords", frame.assign(x=[9, 9]), expected_ids=["a", "b"])
+
+        assert set(group["tables"].group_keys()) == {"coords"}
+        assert read_native_table(open_native_table(group, "coords"))["x"].tolist() == [9, 9]
 
 
 class TestNativeDigest:
@@ -463,6 +559,35 @@ class TestRegistrationAndPrecedence:
         assert identity["verified"] is False and identity["registered"] is False
         assert "storage" not in identity
         assert not dataset[0]["content_mask"].all()  # the override's padding, not the native table's
+
+    def test_rewriting_a_parquet_override_does_not_replace_the_native_registration(self, tmp_path):
+        """Regression: rewrite_table always called refresh_registration, which only checked that
+        *some* entry existed for (species, kind) -- not that it was this Parquet file. Rewriting
+        an unrelated override for a dataset with registered native coords therefore replaced the
+        native registration with the override, silently changing every future default read
+        (github.com/AllenOCTO/RegRex/pull/431 review)."""
+        store = _build_native(tmp_path / "ds")
+        native_entry_before = read_inventory(zarr.open_group(str(store), mode="r")).entry_for(SPECIES, "coords")
+        external = tmp_path / "external"
+        external.mkdir()
+        _coords().assign(left_pad=3).to_parquet(external / f"{SPECIES}_coords.parquet", index=False)
+
+        update_table(
+            store,
+            SPECIES,
+            "coords",
+            lambda frame: frame.assign(left_pad=9),
+            produced_by="test",
+            tables_dir_override=external,
+        )
+
+        native_entry_after = read_inventory(zarr.open_group(str(store), mode="r")).entry_for(SPECIES, "coords")
+        assert native_entry_after == native_entry_before  # untouched by the override rewrite
+        # A default (no-override) read still resolves the native table, unaffected.
+        assert open_dataset(tmp_path / "ds").species[0].coords_source == "native"
+        assert load_table(store, SPECIES, "coords")["left_pad"].tolist() == [0] * N
+        # The override file itself was still rewritten -- just never registered over the native one.
+        assert pd.read_parquet(external / f"{SPECIES}_coords.parquet")["left_pad"].tolist() == [9] * N
 
     def test_ids_that_no_longer_align_with_the_arrays_fail(self, tmp_path):
         store = _build_native(tmp_path / "ds")
@@ -685,6 +810,24 @@ class TestMigration:
         assert {r.status for r in first} == {"migrated"}
         assert {r.status for r in second} == {"already-native"}
         assert zarr.open_group(str(store), mode="r").attrs[TABLE_INVENTORY_ATTR] == inventory_after
+
+    def test_already_native_is_verified_not_just_trusted(self, tmp_path):
+        """Regression: migration reported "already-native" solely because the inventory said
+        storage="zarr", without checking the group is actually present/valid. A missing or
+        tampered native table was reported as a successful no-op instead of failing with repair
+        guidance (github.com/AllenOCTO/RegRex/pull/431 review)."""
+        store = _build_native(tmp_path / "ds")
+
+        table = open_native_table(_species_group(store), "coords")
+        assert table is not None
+        table["left_pad"][0] = 99  # tamper without re-registering -> stale digest
+
+        with pytest.raises(ValueError, match="content changed since registration"):
+            migrate_tables_to_native(tmp_path / "ds")
+
+        shutil.rmtree(store / SPECIES / "tables" / "coords")
+        with pytest.raises(FileNotFoundError, match="registered"):
+            migrate_tables_to_native(tmp_path / "ds")
 
     def test_kinds_without_a_source_are_reported_not_invented(self, tmp_path):
         _build_legacy(tmp_path / "ds")  # coords only
@@ -1056,6 +1199,29 @@ class TestEditingWriters:
         )
 
         assert len(index["node_to_zarr"]) == N
+
+    def test_zarr_root_arg_is_not_mangled_for_remote_urls(self, monkeypatch):
+        """Regression: --zarr-root was parsed with argparse type=Path, which mangles fsspec URLs
+        ("gs://b/x" -> "gs:/b/x") before the remote-aware table layer is ever reached
+        (github.com/AllenOCTO/RegRex/pull/431 review)."""
+        script = _load_script("assign_orthology_splits")
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "assign_orthology_splits.py",
+                "--zarr-root",
+                "gs://bucket/dataset.zarr",
+                "--orthology-graph",
+                "/tmp/graph.pkl",
+                "--species",
+                "human",
+            ],
+        )
+
+        args = script.parse_args()
+
+        assert args.zarr_root == "gs://bucket/dataset.zarr"
 
     def test_resolve_table_reports_how_each_table_was_found(self, tmp_path):
         native = _build_native(tmp_path / "native")

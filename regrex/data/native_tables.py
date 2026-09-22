@@ -52,6 +52,13 @@ logger = setup_logger(__name__)
 TABLES_GROUP = "tables"
 """Species-group child that holds the native tables."""
 
+_STAGING_PREFIX = "__staging_"
+"""Prefix for a table being rewritten, so a rewrite failure never destroys the readable one.
+
+Never a real table kind (:data:`regrex.data.table_inventory.TABLE_KINDS` are plain identifiers
+without a leading ``__``), and nothing else lists ``tables/`` children expecting only real kinds.
+"""
+
 ID_COLUMN = "id"
 """Row-identity column; must be present, unique, non-null and aligned with ``<species>/id``."""
 
@@ -221,7 +228,19 @@ def _plan_column(name: str, series: pd.Series) -> _Column:
             {"values": series.to_numpy(dtype=np_dtype, na_value=0), "mask": series.isna().to_numpy()},
             {},
         )
-    if isinstance(dtype, pd.StringDtype) or (isinstance(dtype, np.dtype) and dtype.kind == "O"):
+    if isinstance(dtype, pd.StringDtype):
+        # Rejected, not silently downgraded: a string column always reads back as plain object
+        # dtype (see the module docstring), so accepting StringDtype without preserving it would
+        # be exactly the silent coercion the rest of this module refuses to do -- the logical
+        # dtype the caller wrote would not be the one a reader gets back.
+        _unsupported(
+            name,
+            dtype,
+            "Cast to plain object dtype first (e.g. `.astype(object)`): pandas' StringDtype "
+            "is not preserved distinctly by native tables and is rejected rather than silently "
+            "read back as one.",
+        )
+    if isinstance(dtype, np.dtype) and dtype.kind == "O":
         values, mask = _string_values(name, series)
         if mask.any():
             return _Column(name, _NULLABLE_STRING, {"values": values, "mask": mask}, {})
@@ -530,10 +549,19 @@ def write_native_table(
 ) -> NativeTableDigest:
     """Write ``frame`` as the native table ``<species>/tables/<kind>``.
 
-    Any existing group of that name is replaced. The columns are read back and matched against the
-    digest computed from ``frame`` before the manifest attrs are written, so a returned digest
-    describes what is actually stored. The caller publishes the table (registers the digest in the
-    dataset inventory) only after this returns.
+    Failure-safe with respect to an *existing* table of that name: everything that can be
+    validated ahead of time is (dtype/alignment checks, provenance JSON-encoding), and when
+    ``kind`` already exists the replacement is written under a private staging name and read back
+    and matched against the digest *before* the existing table is touched at all, so a failure at
+    any point -- an unsupported provenance value, a write error, an interrupted process -- leaves
+    the previous table exactly as readable as it was. Zarr has no atomic rename
+    (``zarr.Group.move`` is unimplemented as of zarr 3.2.1), so replacing the existing group with
+    the staged one is the one remaining step that cannot itself be made atomic; by that point the
+    replacement has already been proven identical to what a direct write would have produced. A
+    first-ever write (no existing table to protect) skips staging and writes ``kind`` directly.
+
+    The caller publishes the table (registers the digest in the dataset inventory) only after
+    this returns.
 
     Args:
         species_group: Open, writable species group.
@@ -547,35 +575,53 @@ def write_native_table(
         The logical digest of the stored table.
 
     Raises:
-        TypeError: A column has an unsupported dtype.
+        TypeError: A column has an unsupported dtype, or ``provenance`` is not JSON-serializable.
         ValueError: The frame is not row-aligned, has duplicate or missing ids, or the read-back differs.
     """
     columns, n_rows = validate_frame(frame, kind, expected_ids)
     order = [column.name for column in columns]
     index_position = order.index(ID_COLUMN)
     expected = _table_digest(columns, n_rows, index_position)
+    # Encoded before any zarr write: an unsupported provenance value must never destroy an
+    # already-published table just because it was discovered after the destructive step.
+    payload = json.loads(json.dumps(dict(provenance or {}), default=_json_default))
+    attrs = {
+        **_element_attrs("dataframe"),
+        "_index": ID_COLUMN,
+        "column-order": [name for name in order if name != ID_COLUMN],
+        INDEX_POSITION_ATTR: index_position,
+        NATIVE_TABLE_FORMAT_ATTR: NATIVE_TABLE_FORMAT_VERSION,
+        PROVENANCE_ATTR: payload,
+        COLUMN_DIGESTS_ATTR: dict(expected.columns),
+    }
 
-    table = species_group.require_group(TABLES_GROUP).create_group(kind, overwrite=True)
+    tables = species_group.require_group(TABLES_GROUP)
+    replacing = kind in tables
+    write_name = f"{_STAGING_PREFIX}{kind}" if replacing else kind
+    if write_name in tables:
+        # A staging group left behind by a previous crashed rewrite; never build on top of it.
+        del tables[write_name]
+    target = tables.create_group(write_name)
     for column in columns:
-        _write_column(table, column, chunk_rows)
+        _write_column(target, column, chunk_rows)
 
-    stored = _table_digest(_open_columns(table, order), n_rows, index_position)
+    stored = _table_digest(_open_columns(target, order), n_rows, index_position)
     if stored.sha256 != expected.sha256:
         changed = [name for name in order if stored.columns[name] != expected.columns[name]]
+        del tables[write_name]
         _fail(ValueError, f"[{kind}] read-back differs from the written table in columns {changed}; not publishing.")
+    target.update_attributes(attrs)
 
-    payload = json.loads(json.dumps(dict(provenance or {}), default=_json_default))
-    table.update_attributes(
-        {
-            **_element_attrs("dataframe"),
-            "_index": ID_COLUMN,
-            "column-order": [name for name in order if name != ID_COLUMN],
-            INDEX_POSITION_ATTR: index_position,
-            NATIVE_TABLE_FORMAT_ATTR: NATIVE_TABLE_FORMAT_VERSION,
-            PROVENANCE_ATTR: payload,
-            COLUMN_DIGESTS_ATTR: dict(expected.columns),
-        }
-    )
+    if replacing:
+        del tables[kind]
+        table = tables.create_group(kind)
+        for column in columns:
+            _write_column(table, column, chunk_rows)
+        table.update_attributes(attrs)
+        del tables[write_name]
+    else:
+        table = target
+
     logger.info("Wrote native table %s (%d rows, %d columns).", table.path, n_rows, len(order))
     return expected
 

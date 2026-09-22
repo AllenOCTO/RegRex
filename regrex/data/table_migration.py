@@ -134,9 +134,9 @@ def migrate_tables_to_native(
         One :class:`TableMigration` per species/kind.
 
     Raises:
-        FileNotFoundError: A registered sidecar is missing.
-        ValueError: A registered sidecar is stale, or a table is misaligned with ``<species>/id``,
-            has duplicate ids, or cannot be read back exactly.
+        FileNotFoundError: A registered sidecar or an already-registered native table is missing.
+        ValueError: A registered table (sidecar or native) is stale, or a table is misaligned
+            with ``<species>/id``, has duplicate ids, or cannot be read back exactly.
         TypeError: A column has a dtype native tables do not support (nothing is coerced).
     """
     store = resolve_store_path(store_path)
@@ -149,6 +149,11 @@ def migrate_tables_to_native(
         for kind in kinds:
             entry = inventory.entry_for(name, kind)
             if entry is not None and entry.is_native:
+                # Reporting "already-native" is itself a claim the table is usable: verify it
+                # (presence + digest) rather than trusting the inventory's storage flag alone, so
+                # a missing/incomplete/stale native group fails with repair guidance instead of
+                # migration silently agreeing nothing needs to be done.
+                verify_entry(entry, dataset_dir, store)
                 results.append(TableMigration(name, kind, "already-native"))
                 continue
             source, lineage = _legacy_source(store, dataset_dir, name, kind, entry, tables_dir)

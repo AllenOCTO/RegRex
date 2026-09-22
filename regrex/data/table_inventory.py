@@ -38,6 +38,7 @@ stay ``version=1``.
 from __future__ import annotations
 
 import hashlib
+import io
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,7 +55,7 @@ from regrex.data.native_tables import (
     native_table_digest,
 )
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import is_remote, open_binary, path_exists, rjoin, rparent, rrelative
+from regrex.utils.remote_paths import is_remote, open_binary, path_exists, rjoin, rparent, rrelative, rsame
 
 logger = setup_logger(__name__)
 
@@ -74,8 +75,6 @@ StorageKind = Literal["parquet", "zarr"]
 STORAGE_PARQUET: StorageKind = "parquet"
 STORAGE_ZARR: StorageKind = "zarr"
 _STORAGE_KINDS = (STORAGE_PARQUET, STORAGE_ZARR)
-
-_HASH_CHUNK_SIZE_BYTES = 1024 * 1024
 
 
 def store_path_of(root: zarr.Group) -> str:
@@ -110,19 +109,20 @@ def native_table_path(species: str, kind: TableKind) -> str:
 def table_digest(path: str | Path) -> tuple[str, int]:
     """Compute the SHA-256 digest and parquet row count of a sidecar.
 
+    Reads the file once and derives both the digest and the row count from that same snapshot
+    (rather than opening it twice), so the two describe the same content even if the file changes
+    between reads. Sidecar tables (coords, specificity) are small annotation tables, not the
+    sequence/target arrays, so buffering the whole file is not a concern here.
+
     Args:
         path: Local path or fsspec URL of the parquet file.
 
     Returns:
         Tuple of (hex digest, number of rows).
     """
-    digest = hashlib.sha256()
     with open_binary(path) as handle:
-        for chunk in iter(lambda: handle.read(_HASH_CHUNK_SIZE_BYTES), b""):
-            digest.update(chunk)
-    with open_binary(path) as handle:
-        n_rows = int(pq.read_metadata(handle).num_rows)
-    return digest.hexdigest(), n_rows
+        raw = handle.read()
+    return hashlib.sha256(raw).hexdigest(), int(pq.read_metadata(io.BytesIO(raw)).num_rows)
 
 
 @dataclass(frozen=True)
@@ -484,6 +484,13 @@ def refresh_registration(
     registered the table are left untouched: registering a single table would misreport
     their other sidecars as unregistered.
 
+    Only refreshes when ``table_path`` *is* the table currently registered: a native
+    registration, or a Parquet registration at a different location, is left alone. Without
+    this check, rewriting an unrelated Parquet override (an explicit ``tables_dir``/``table_path``)
+    for a dataset whose authoritative table is registered elsewhere -- natively, or as a
+    different Parquet file -- would silently replace that registration with the override,
+    changing what every future *default* (non-override) read resolves to.
+
     Args:
         store_path: Path to the ``*.zarr`` store root of the dataset.
         species: Species group the table describes.
@@ -492,10 +499,14 @@ def refresh_registration(
         produced_by: Component that rewrote the table.
 
     Returns:
-        The refreshed entry, or ``None`` when the table was not registered.
+        The refreshed entry, or ``None`` when the table was not registered, is registered
+        natively, or is registered at a different location than ``table_path``.
     """
     root = zarr.open_group(str(store_path), mode="r")
-    if read_inventory(root).entry_for(species, kind) is None:
+    entry = read_inventory(root).entry_for(species, kind)
+    if entry is None or entry.is_native:
+        return None
+    if not rsame(entry.resolve(rparent(store_path)), table_path):
         return None
     return register_table(
         store_path=store_path, species=species, kind=kind, table_path=table_path, produced_by=produced_by

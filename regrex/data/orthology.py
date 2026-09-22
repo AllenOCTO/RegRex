@@ -82,10 +82,10 @@ def compute_within_species_overlaps(
 
 
 def build_orthology_index(
-    zarr_root: Path,
+    zarr_root: str | Path,
     orthology_graph: nx.Graph,
     species_list: list[str],
-    tables_dir: Path | None = None,
+    tables_dir: str | Path | None = None,
     add_within_species_edges: bool = True,
     overlap_threshold_percent: float = 30.0,
 ) -> dict:
@@ -93,7 +93,7 @@ def build_orthology_index(
     Build mapping between orthology graph nodes and zarr array indices.
 
     Args:
-        zarr_root: Path to zarr root (e.g., toy_dataset.zarr)
+        zarr_root: Path or fsspec URL to zarr root (e.g., toy_dataset.zarr, gs://bucket/x.zarr)
         orthology_graph: NetworkX graph with (species, window_id) nodes
         species_list: List of species names
         tables_dir: Directory of legacy ``<species>_coords.parquet`` files. Default: each

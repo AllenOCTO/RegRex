@@ -41,6 +41,7 @@ from regrex.data.orthology import build_orthology_index, create_component_splits
 from regrex.data.table_access import update_table
 from regrex.data.table_inventory import refresh_registration
 from regrex.utils.logger import setup_logger
+from regrex.utils.remote_paths import path_exists, rjoin
 
 logger = setup_logger(__name__, show_stats=False, level="INFO")
 
@@ -54,9 +55,10 @@ def parse_args():
     )
     parser.add_argument(
         "--zarr-root",
-        type=Path,
+        # Not type=Path: pathlib mangles fsspec URLs ("gs://b/x" -> "gs:/b/x"), and the store
+        # this points at is read through the remote-aware table layer, which accepts a str.
         required=True,
-        help="Path to zarr dataset root (e.g., dataset.zarr)",
+        help="Path (or gs:// URL) to zarr dataset root (e.g., dataset.zarr)",
     )
     parser.add_argument(
         "--orthology-graph",
@@ -85,10 +87,13 @@ def parse_args():
     )
     parser.add_argument(
         "--tables-dir",
-        type=Path,
+        # Not type=Path: see --zarr-root above; a gs:// tables-dir goes through the same
+        # remote-aware read/write here (only split_metadata.yaml, written by save_metadata, is
+        # inherently local).
         help=(
-            "Directory with legacy coord parquet files. Default: the dataset's own coords tables "
-            "(native tables in the store, or the registered/canonical sidecars of a legacy dataset)."
+            "Directory (local path or gs:// URL) with legacy coord parquet files. Default: the "
+            "dataset's own coords tables (native tables in the store, or the "
+            "registered/canonical sidecars of a legacy dataset)."
         ),
     )
     parser.add_argument(
@@ -142,7 +147,7 @@ def _with_split_columns(coords: pd.DataFrame, splits: dict, species: str) -> pd.
 def assign_splits_to_parquets(
     species_list: list[str],
     splits: dict,
-    tables_dir: Path | None,
+    tables_dir: str | Path | None,
     store_path: Path | str | None = None,
     provenance: dict | None = None,
 ) -> dict:
@@ -180,8 +185,8 @@ def assign_splits_to_parquets(
             logger.info(f"[{species}] Updated the dataset's coords table with split assignments")
         else:
             # Load original coords
-            coords_path = tables_dir / f"{species}_coords.parquet"
-            if not coords_path.exists():
+            coords_path = rjoin(tables_dir, f"{species}_coords.parquet")
+            if not path_exists(coords_path):
                 msg = f"Coords file not found: {coords_path}"
                 logger.error(msg)
                 raise FileNotFoundError(msg)
@@ -231,11 +236,16 @@ def split_params(args: argparse.Namespace) -> dict:
 
 
 def save_metadata(
-    tables_dir: Path,
+    tables_dir: str | Path,
     args: argparse.Namespace,
     stats: dict,
 ):
-    """Save metadata about the split for reproducibility."""
+    """Save metadata about the split for reproducibility.
+
+    Always written locally (plain ``open()``): unlike the coords tables, this small YAML sidecar
+    has no remote-write path, so ``tables_dir`` is coerced to a local ``Path`` here regardless of
+    what the caller passed.
+    """
     metadata = {
         **split_params(args),
         "n_sequences": {
@@ -245,7 +255,7 @@ def save_metadata(
         },
     }
 
-    metadata_path = tables_dir / "split_metadata.yaml"
+    metadata_path = Path(tables_dir) / "split_metadata.yaml"
     with open(metadata_path, "w") as f:
         yaml.dump(metadata, f, default_flow_style=False, sort_keys=False)
 
@@ -266,7 +276,7 @@ def main():
     logger.info(f"Seed: {args.seed}")
 
     # Validate inputs
-    if not args.zarr_root.exists():
+    if not path_exists(args.zarr_root):
         msg = f"Zarr root not found: {args.zarr_root}"
         logger.error(msg)
         raise FileNotFoundError(msg)
