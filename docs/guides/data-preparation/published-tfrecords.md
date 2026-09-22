@@ -16,8 +16,7 @@ reproduction: `scripts/convert_published_tfrecords.py`; fidelity check: `scripts
 | Records (h / m) | 38,171 / 33,521 | 55,497 / 49,369 |
 
 Output: `gs://s2f-data/datasets/multi-species/{enformer_barnyard,borzoi_paper}/dataset.zarr`
-(one group per species; the coords table is always native, at `<species>/tables/coords` --
-`convert_species` has no `tables_dir` parameter to write a Parquet sidecar instead).
+(one group per species, with its coords table at `<species>/tables/coords`).
 
 ## Design decisions (Borzoi, `needs-design`)
 
@@ -33,9 +32,8 @@ Output: `gs://s2f-data/datasets/multi-species/{enformer_barnyard,borzoi_paper}/d
   partition; all four released replicates share **test=fold3 / val=fold4** and differ only by seed.
   The ground-truth `fold` column is stored, and `split` is derived from it, so any other replicate's
   split is a one-line rewrite via `assign_dataset_splits_from_folds` (in `regrex/data/tfr_to_zarr.py`;
-  it rewrites the dataset's registered native coords table in place and keeps its registration
-  current) — no re-conversion of the multi-TB arrays. `assign_dataset_splits_from_folds` does the same for
-  a loose Parquet file that is not yet part of a dataset. Enformer keeps its published
+  it updates the dataset's registered native coords table and keeps its registration
+  current) — no re-conversion of the multi-TB arrays. Enformer keeps its published
   train/valid/test split.
 
 ## What is stored

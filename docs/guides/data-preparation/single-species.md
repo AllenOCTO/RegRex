@@ -239,9 +239,7 @@ dataset.zarr/
         └── coords/           # Window coordinates (native table)
 ```
 
-See [Data Preparation Overview](overview.md#native-tables) for the table layout, and
-`scripts/migrate_dataset_tables.py` for reading a dataset built with an older RegRex
-version, which stores coordinates as a `tables/<species>_coords.parquet` sidecar instead.
+See [Data Preparation Overview](overview.md#native-tables) for the table layout.
 
 ### 6. Verify the dataset
 

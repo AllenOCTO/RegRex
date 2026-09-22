@@ -242,8 +242,8 @@ dataset.zarr/
 ```
 
 See the [Data Preparation Overview](overview.md#native-tables) for the table layout.
-Split assignment (`scripts/assign_orthology_splits.py`) updates each species' coords table
-in place; there is no `split_config.splits_dir` to set (it is rejected if present).
+Split assignment (`scripts/assign_orthology_splits.py`) updates each species' registered
+coords table.
 
 ### 6. Create orthology-aware data splits
 
@@ -270,9 +270,8 @@ uv run python scripts/assign_orthology_splits.py \
 - `--overlap-threshold-percent`: Minimum overlap to consider windows as overlapping (30% recommended)
 - `--seed`: Random seed for reproducibility
 
-The `split` column is written directly into each species' own registered native coords
-table (via `update_table`) -- there is no separate output directory or sidecar file to
-manage.
+The `split` column is written into each species' registered native coords table
+via `update_table`.
 
 <details>
 <summary>Orthology graph details</summary>

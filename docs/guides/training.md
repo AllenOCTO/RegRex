@@ -83,8 +83,7 @@ uv run python regrex/train.py \
     name=alphagenome_test
 ```
 
-The dataset's coords table must be a registered native table; migrate a dataset built before
-native tables existed with `scripts/migrate_dataset_tables.py` first.
+The dataset's coords table must be registered in the Zarr store's table inventory.
 
 AlphaGenome exposes one prediction-space setting for both integer and one-hot
 inputs:

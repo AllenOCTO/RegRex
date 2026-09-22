@@ -148,9 +148,8 @@ Reading the layout in AnnData terms:
 | **`attrs`** | `celltype_names`, `bin_size`, `target_length`, `target_mode`, and source-specific keys. | `.uns` |
 | **`tables/<kind>`** | Per-window coordinates/padding (`coords`) and optional specificity (`specificity`), aligned row-for-row to the arrays via `id`. | `.obs` |
 
-The **schema version** on the store root lets a reader tell how a store was built. Stores
-written before it existed report version `0` ("unspecified") and are read on a graceful
-legacy path rather than rejected. Native tables are additive and never change it.
+The **schema version** on the store root describes how the arrays were built.
+The table inventory is versioned independently; both describe the dataset's structure.
 
 ### Native tables
 
@@ -162,7 +161,7 @@ groups. Large columns live in arrays; attributes only hold small descriptors suc
 `regrex_provenance` (for example the specificity method and thresholds).
 
 - **Row alignment.** A table has a default `0..N-1` index and a unique, non-null `id`
-  column that must equal `<species>/id` exactly. Writers and the migration check this in
+  column that must equal `<species>/id` exactly. Writers check this in
   full; a verifying reader re-checks it in bounded chunks. Rows are never reordered.
 - **Types.** bool, int8-64, uint8-64, float32/64, str (nulls allowed), pandas nullable
   `Int*`/`UInt*`/`boolean`, and categoricals of str/int/float/bool. Anything else
@@ -171,33 +170,23 @@ groups. Large columns live in arrays; attributes only hold small descriptors suc
   nulls.
 - **Order.** Column order and row order are part of the table and survive a round trip.
 
-### Native tables are the only supported runtime format
+### Reading dataset tables
 
 `SingleSpecieDataset` (and anything built on it: DataModules, orthology indexing,
 specificity filtering) reads exactly one thing for `coords`/`specificity`: a **registered
-native Zarr table**. There is no override, no fallback, and no Parquet-reading path at
-runtime:
+native Zarr table**:
 
-- `split_config.tables_dir`, `split_config.splits_dir`, `specificity_filter.table_path`,
-  and `specificity_filter.tables_dir` are rejected with a `ValueError` naming the
-  offending key -- they are not silently ignored.
-- A missing registration, a registration that points at a Parquet sidecar instead of a
-  native table, or an unregistered native/Parquet table found on disk, all raise the same
-  actionable `FileNotFoundError`: run `scripts/migrate_dataset_tables.py`, or rebuild the
-  dataset.
+- Required tables must be present and registered in the store's inventory.
+  A missing registration or missing table raises an actionable `FileNotFoundError`.
 - A registered native table that no longer matches its digest raises `ValueError` (or, with
   `verify_tables=False`, loads anyway -- its cache identity then reflects the table's
   *current* content, not the stale registration).
 
-Reading Parquet at all -- including a dataset's existing sidecars -- is ingestion/migration
-tooling (`scripts/migrate_dataset_tables.py`), never a runtime storage format this package
-reads from. A dataset built or edited with current tooling always has a registered native
-table, so this is not a hypothetical restriction.
+Builders and editing scripts publish registered tables inside the dataset.
 
 `open_dataset(...)` enforces the same boundary. It succeeds only when every species has a
 registered, present native `coords` table. A registered specificity table, when present, must also
-be native. This makes old layouts fail at the dataset boundary instead of appearing usable and
-failing later during training.
+be native and present. This detects incomplete datasets before training.
 
 With `split_config.method: orthology`, the dataset's own coords table must carry the
 `split` column.
@@ -207,10 +196,8 @@ With `split_config.method: orthology`, the dataset's own coords table must carry
 The store root carries a **table inventory**: for every registered native table its kind,
 store-relative location, row count, logical digest, and the tool that produced it.
 Builders and scripts register a table only after writing it successfully, so the inventory
-never advertises a table that does not exist. An inventory that references a native table is stamped `version: 2`, so readers that
-understand the inventory can reject the format explicitly instead of silently treating
-native tables as absent. Truly old releases that predate native-table support cannot read
-the native tables; keep legacy sidecars only until those releases are retired.
+never advertises a table that does not exist. The inventory uses `version: 2` to identify
+its format.
 
 - **Digest.** A native table's digest is a SHA-256 over its *logical* content: column names, order, logical dtypes,
   values and nulls. Rechunking, recompression or moving the dataset does not change it;
@@ -231,43 +218,8 @@ the native tables; keep legacy sidecars only until those releases are retired.
   and readable. Unregistered generations are ignored and may be cleaned up later. Concurrent
   writers of one inventory are not supported.
 
-### Migrating a legacy dataset
-
-Migration is an explicit command. It adds native tables and registers them; it never runs
-on open, never deletes or rewrites the Parquet files, never touches `seq`/`target`/`id`,
-and never restamps the schema version.
-
-```bash
-# read and validate every sidecar, write nothing
-python scripts/migrate_dataset_tables.py --dataset /path/to/dataset_dir --dry-run
-# write <species>/tables/<kind> and register it
-python scripts/migrate_dataset_tables.py --dataset /path/to/dataset_dir
-```
-
-Each table is validated first (ids unique and equal to `<species>/id`, supported types),
-written, read back and compared to the source for exact equality, and only then
-registered. A stale registered sidecar is refused. Tables that are already native are
-skipped, so an interrupted run can be repeated; kinds with no sidecar are reported as
-`no-source`. Pass `--tables-dir` for unregistered sidecars outside `dataset_dir/tables`.
-
-After migration:
-
-- readers use the native table, and rows, masks and targets selected by every split and
-  specificity filter are identical to before;
-- the registration records the source path and byte digest (`migrated_from`) for lineage;
-- cache identities change **once** (`storage: "zarr"` and a logical digest), so evaluation
-  caches recompute; they are never matched against the old Parquet digest;
-- the Parquet files are now unused but kept. Delete them yourself once you no longer need older releases.
-  Older RegRex versions: releases without native-table support cannot consume native tables
-  and must not be used with a migrated dataset. Keep the original sidecars only until those
-  releases are retired.
-
-New builder output (`build_from_cfg`, `convert_species`, `scripts/compute_specificity.py`,
-`scripts/assign_orthology_splits.py`) is always native; there is no `tables_dir` parameter
-to opt into writing a Parquet sidecar instead.
-
-Legacy dataset construction is intentionally not a package API. Use the migration command above
-for existing sidecars; use the current builders for all newly created datasets.
+For datasets created with earlier releases, see the separate
+[dataset migration instructions](migration.md).
 
 !!! note "Target-processing additions (#411)"
     The in-flight target-processing work adds derived `target__<pipeline_id>` arrays inside
