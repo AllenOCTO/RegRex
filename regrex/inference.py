@@ -175,12 +175,9 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
         [dataset[i]["seq"] for i in tqdm(range(len(dataset)), desc="Loading sequences", unit="seq")]
     )
 
-    # The dataset above already verified a registered coords table; only presence is re-checked.
+    # The dataset above already verified its registered native coords table exists.
     coords_ref = resolve_table(dataset.zarr_root, species, "coords", verify=False)
-    if coords_ref.exists:
-        meta = coords_ref.read().iloc[dataset.indices].reset_index(drop=True)
-    else:
-        meta = pd.DataFrame({"zarr_index": dataset.indices})
+    meta = coords_ref.read().iloc[dataset.indices].reset_index(drop=True)
 
     return sequences, meta
 

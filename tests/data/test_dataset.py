@@ -14,6 +14,7 @@ from regrex.data.dataset import (
     resolve_store_path,
     stamp_schema_version,
 )
+from regrex.data.table_access import write_coords_table
 from regrex.data.zarr_dataset import SingleSpecieDataset
 from regrex.utils.sequence_encoding import NUM_BASES
 
@@ -149,14 +150,33 @@ def test_resolve_store_path_errors(tmp_path):
         resolve_store_path(tmp_path)
 
 
-def test_from_dataset_dir_matches_direct(tiny_dataset):
+def test_from_dataset_dir_matches_direct(tmp_path):
     """A sample loaded via from_dataset_dir equals the direct SingleSpecieDataset path."""
-    via_dir = SingleSpecieDataset.from_dataset_dir(
-        tiny_dataset["dataset_dir"], species="human", split="train", split_config=SPLIT_CONFIG
+    rng = np.random.default_rng(0)
+    store = tmp_path / "data.zarr"
+    root = zarr.open_group(str(store), mode="w")
+    n = N_SAMPLES["human"]
+    grp = root.create_group("human")
+    grp.create_array("seq", data=rng.integers(0, NUM_BASES, size=(n, L), dtype=np.uint8))
+    grp.create_array("target", data=np.abs(rng.standard_normal((n, OUTPUT_BINS, C))).astype(np.float32))
+    grp.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
+    chroms = ["chr1"] * (n // 2) + ["chr2"] * (n - n // 2)
+    ids = [f"{chroms[i]}_{i}" for i in range(n)]
+    grp.create_array("id", data=np.array(ids))
+    coords = pd.DataFrame(
+        {
+            "chrom": chroms,
+            "start": np.arange(n) * L,
+            "end": (np.arange(n) + 1) * L,
+            "id": ids,
+            "left_pad": np.zeros(n, dtype=int),
+            "right_pad": np.zeros(n, dtype=int),
+        }
     )
-    direct = SingleSpecieDataset(
-        zarr_root=tiny_dataset["store"], split="train", species="human", split_config=SPLIT_CONFIG
-    )
+    write_coords_table(str(store), grp, coords, produced_by="test")
+
+    via_dir = SingleSpecieDataset.from_dataset_dir(tmp_path, species="human", split="train", split_config=SPLIT_CONFIG)
+    direct = SingleSpecieDataset(zarr_root=store, split="train", species="human", split_config=SPLIT_CONFIG)
     assert len(via_dir) == len(direct) == N_SAMPLES["human"] // 2
 
     a, b = via_dir[0], direct[0]

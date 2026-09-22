@@ -376,7 +376,7 @@ def assign_splits_from_folds(
     *without* re-reading the multi-TB zarr arrays -- only the tiny sidecar parquet is touched.
 
     This edits a loose parquet file and knows nothing about a dataset's table registration; for
-    a dataset (native or registered parquet coords) use :func:`assign_dataset_splits_from_folds`.
+    a dataset's own (native) coords table use :func:`assign_dataset_splits_from_folds`.
 
     Args:
         coords_path: Existing ``<species>_coords.parquet`` (must have a ``fold`` column).
@@ -397,9 +397,9 @@ def assign_dataset_splits_from_folds(
 ) -> dict[str, int]:
     """Regenerate a dataset's ``split`` column from its ``fold`` column, keeping it consistent.
 
-    Works through the shared table layer: a native coords table is rewritten in place and
-    re-registered; a registered parquet coords table is rewritten and its registration
-    refreshed. Only the coords table is touched, never the sequence/target arrays.
+    Works through the shared table layer: the dataset's registered native coords table is
+    rewritten in place and re-registered. Only the coords table is touched, never the
+    sequence/target arrays.
 
     Args:
         store_path: The ``*.zarr`` store of the dataset.
@@ -437,7 +437,6 @@ def convert_species(
     split_map: dict[str, str] | None = None,
     val_folds: Sequence[int] | None = None,
     test_folds: Sequence[int] | None = None,
-    tables_dir: str | Path | None = None,
     shift_pad: int = 0,
     chunk_size: int = 4,
     chunk_tracks: int | None = None,
@@ -473,9 +472,6 @@ def convert_species(
             regenerated for any replicate via :func:`assign_splits_from_folds` without
             re-converting the arrays.
         test_folds: For fold-based sources, fold indices assigned to ``test``.
-        tables_dir: ``None`` (default) stores the coords table natively inside the store at
-            ``<species>/tables/coords``. Give a directory (local path or fsspec URL) to write the
-            legacy ``<species>_coords.parquet`` sidecar there instead.
         shift_pad: Flank (bp) stored on each side of ``input_length`` so the dataset-side
             stochastic-shift augmentation crops within real genomic sequence instead of padding.
             The stored ``seq`` is ``input_length + 2*shift_pad`` wide and its central
@@ -748,7 +744,7 @@ def convert_species(
     id_arr[:] = np.array(id_list, dtype=f"U{max_id}")
     id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the coords table"
 
-    coords_path = write_coords_table(out_zarr, g, coords, tables_dir=tables_dir, produced_by="regrex.data.tfr_to_zarr")
+    coords_path = write_coords_table(out_zarr, g, coords, produced_by="regrex.data.tfr_to_zarr")
 
     summary = {
         "species": species_name,

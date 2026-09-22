@@ -8,7 +8,6 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
-import pandas as pd
 import pyBigWig
 import pytest
 import zarr
@@ -16,6 +15,7 @@ from pyfaidx import Fasta
 
 from regrex.data import zarr_build as zarr_build_module
 from regrex.data.dataset import REGREX_DATASET_SCHEMA_VERSION, SCHEMA_VERSION_KEY
+from regrex.data.table_access import load_table
 from regrex.data.zarr_build import (
     bigwig_bins_strict,
     build_from_cfg,
@@ -320,7 +320,6 @@ class TestWriteSpeciesIntegration:
         fasta_path, bed_path, bw_path = test_files
 
         zarr_path = temp_dir / "test.zarr"
-        tables_dir = temp_dir / "tables"
         root = zarr.open_group(str(zarr_path), mode="w")
 
         write_species(
@@ -332,7 +331,6 @@ class TestWriteSpeciesIntegration:
             L=1000,
             bin_size=100,
             B=2,
-            tables_dir=tables_dir,
             agg_name="mean",
             store_seq_onehot=False,
         )
@@ -350,8 +348,8 @@ class TestWriteSpeciesIntegration:
         assert test_group.attrs["n_celltypes"] == 1
         assert test_group["target"].attrs["celltype_names"] == ["Astrocyte"]
 
-        # Verify coords file
-        coords = pd.read_parquet(tables_dir / "test_coords.parquet")
+        # Verify coords table
+        coords = load_table(str(zarr_path), "test", "coords")
         assert len(coords) == 2
         assert all(col in coords.columns for col in ["chrom", "start", "end", "left_pad", "right_pad"])
 
@@ -367,7 +365,6 @@ class TestWriteSpeciesIntegration:
         bw.close()
 
         zarr_path = temp_dir / "test.zarr"
-        tables_dir = temp_dir / "tables"
         root = zarr.open_group(str(zarr_path), mode="w")
 
         write_species(
@@ -379,7 +376,6 @@ class TestWriteSpeciesIntegration:
             L=1000,
             bin_size=100,
             B=2,
-            tables_dir=tables_dir,
             agg_name="mean",
             store_seq_onehot=False,
         )
@@ -400,7 +396,6 @@ class TestWriteSpeciesIntegration:
             f.write("chr99\t0\t1000\n")  # Invalid chromosome
 
         zarr_path = temp_dir / "test.zarr"
-        tables_dir = temp_dir / "tables"
         root = zarr.open_group(str(zarr_path), mode="w")
 
         write_species(
@@ -412,7 +407,6 @@ class TestWriteSpeciesIntegration:
             L=1000,
             bin_size=100,
             B=2,
-            tables_dir=tables_dir,
         )
 
         # Should only have 1 valid window
@@ -423,7 +417,6 @@ class TestWriteSpeciesIntegration:
         fasta_path, bed_path, bw_path = test_files
 
         zarr_path = temp_dir / "test.zarr"
-        tables_dir = temp_dir / "tables"
         root = zarr.open_group(str(zarr_path), mode="w")
 
         write_species(
@@ -435,7 +428,6 @@ class TestWriteSpeciesIntegration:
             L=1000,
             bin_size=100,
             B=2,
-            tables_dir=tables_dir,
             agg_name="mean",
             store_seq_onehot=True,  # One-hot encoding
         )
@@ -450,7 +442,6 @@ class TestWriteSpeciesIntegration:
         fasta_path, bed_path, bw_path = test_files
 
         zarr_path = temp_dir / "test.zarr"
-        tables_dir = temp_dir / "tables"
         root = zarr.open_group(str(zarr_path), mode="w")
 
         write_species(
@@ -463,7 +454,6 @@ class TestWriteSpeciesIntegration:
             bin_size=100,
             B=64,
             chunk_size=8,
-            tables_dir=tables_dir,
             agg_name="mean",
             store_seq_onehot=False,
         )
@@ -478,7 +468,6 @@ class TestWriteSpeciesIntegration:
         fasta_path, bed_path, bw_path = test_files
 
         zarr_path = temp_dir / "test.zarr"
-        tables_dir = temp_dir / "tables"
         root = zarr.open_group(str(zarr_path), mode="w")
 
         write_species(
@@ -491,7 +480,6 @@ class TestWriteSpeciesIntegration:
             bin_size=100,
             B=64,
             chunk_size=8,
-            tables_dir=tables_dir,
             agg_name="mean",
             store_seq_onehot=False,
         )
@@ -506,7 +494,6 @@ class TestWriteSpeciesIntegration:
         fasta_path, bed_path, bw_path = test_files
 
         zarr_path = temp_dir / "test.zarr"
-        tables_dir = temp_dir / "tables"
         root = zarr.open_group(str(zarr_path), mode="w")
 
         write_species(
@@ -519,7 +506,6 @@ class TestWriteSpeciesIntegration:
             bin_size=100,
             B=1,
             chunk_size=8,
-            tables_dir=tables_dir,
             agg_name="mean",
             store_seq_onehot=False,
         )
@@ -531,11 +517,11 @@ class TestWriteSpeciesIntegration:
 
     def test_written_coords_are_registered(self, temp_dir, test_files):
         """The builder publishes the coords sidecar to the dataset table inventory."""
-        from regrex.data.table_inventory import read_inventory, table_digest
+        from regrex.data.native_tables import native_table_digest, open_native_table
+        from regrex.data.table_inventory import read_inventory
 
         fasta_path, bed_path, bw_path = test_files
         zarr_path = temp_dir / "test.zarr"
-        tables_dir = temp_dir / "tables"
         root = zarr.open_group(str(zarr_path), mode="w")
 
         write_species(
@@ -547,14 +533,16 @@ class TestWriteSpeciesIntegration:
             L=1000,
             bin_size=100,
             B=2,
-            tables_dir=tables_dir,
         )
 
         entry = read_inventory(zarr.open_group(str(zarr_path), mode="r")).entry_for("test", "coords")
         assert entry is not None
-        assert entry.path == "tables/test_coords.parquet"
+        assert entry.path == "test/tables/coords"
+        assert entry.storage == "zarr"
         assert entry.external is False
-        assert (entry.sha256, entry.n_rows) == table_digest(tables_dir / "test_coords.parquet")
+        table = open_native_table(root["test"], "coords")
+        digest = native_table_digest(table)
+        assert (entry.sha256, entry.n_rows) == (digest.sha256, digest.n_rows)
 
 
 class TestBuildFromCfgChunkSize:
@@ -698,7 +686,6 @@ class TestChromosomeMappingInZarr:
         fasta_path, bed_path, bw_path, chrom_mapping = test_files_with_mapping
 
         zarr_path = temp_dir / "test.zarr"
-        tables_dir = temp_dir / "tables"
         root = zarr.open_group(str(zarr_path), mode="w")
 
         write_species(
@@ -710,7 +697,6 @@ class TestChromosomeMappingInZarr:
             L=1000,
             bin_size=100,
             B=2,
-            tables_dir=tables_dir,
             chrom_mapping=chrom_mapping,
         )
 
@@ -719,12 +705,11 @@ class TestChromosomeMappingInZarr:
         assert all("chr1" in str(id_val) for id_val in id_arr)
         assert not any("NC_000001.1" in str(id_val) for id_val in id_arr)
 
-    def test_mapping_applied_to_coords_parquet(self, temp_dir, test_files_with_mapping):
-        """Coordinates parquet should use mapped chromosome names."""
+    def test_mapping_applied_to_coords_table(self, temp_dir, test_files_with_mapping):
+        """Coordinates table should use mapped chromosome names."""
         fasta_path, bed_path, bw_path, chrom_mapping = test_files_with_mapping
 
         zarr_path = temp_dir / "test.zarr"
-        tables_dir = temp_dir / "tables"
         root = zarr.open_group(str(zarr_path), mode="w")
 
         write_species(
@@ -736,11 +721,10 @@ class TestChromosomeMappingInZarr:
             L=1000,
             bin_size=100,
             B=2,
-            tables_dir=tables_dir,
             chrom_mapping=chrom_mapping,
         )
 
-        coords = pd.read_parquet(tables_dir / "test_coords.parquet")
+        coords = load_table(str(zarr_path), "test", "coords")
         assert all(coords["chrom"] == "chr1")
 
     def test_data_correct_with_mapping(self, temp_dir, test_files_with_mapping):
@@ -748,7 +732,6 @@ class TestChromosomeMappingInZarr:
         fasta_path, bed_path, bw_path, chrom_mapping = test_files_with_mapping
 
         zarr_path = temp_dir / "test.zarr"
-        tables_dir = temp_dir / "tables"
         root = zarr.open_group(str(zarr_path), mode="w")
 
         write_species(
@@ -760,7 +743,6 @@ class TestChromosomeMappingInZarr:
             L=1000,
             bin_size=100,
             B=2,
-            tables_dir=tables_dir,
             chrom_mapping=chrom_mapping,
         )
 
@@ -775,7 +757,6 @@ class TestChromosomeMappingInZarr:
         fasta_path, bed_path, bw_path, _ = test_files_with_mapping
 
         zarr_path = temp_dir / "test.zarr"
-        tables_dir = temp_dir / "tables"
         root = zarr.open_group(str(zarr_path), mode="w")
 
         write_species(
@@ -787,7 +768,6 @@ class TestChromosomeMappingInZarr:
             L=1000,
             bin_size=100,
             B=2,
-            tables_dir=tables_dir,
             chrom_mapping=None,
         )
 
@@ -860,7 +840,6 @@ class TestTargetLengthBinning:
             bin_size=target_length,  # single mean over the scored region
             target_length=target_length,
             B=1,
-            tables_dir=temp_dir / f"tables_{target_length}",
             agg_name="mean",
         )
         return root["test"]
@@ -892,7 +871,6 @@ class TestTargetLengthBinning:
                 bin_size=300,
                 target_length=500,
                 B=1,
-                tables_dir=temp_dir / "bad_tables",
             )
 
 
@@ -933,7 +911,6 @@ class TestBedRegionMode:
             bin_size=None,
             target_length=None,
             B=2,
-            tables_dir=temp_dir / "bed_tables",
             agg_name="mean",
         )
         grp = root["test"]
@@ -960,7 +937,6 @@ class TestBedRegionMode:
             bin_size=None,
             target_length=None,
             B=2,
-            tables_dir=temp_dir / "bed_sum_tables",
             agg_name="sum",
         )
         grp = root["test"]
@@ -981,7 +957,6 @@ class TestBedRegionMode:
                 bin_size=None,
                 target_length=1000,
                 B=2,
-                tables_dir=temp_dir / "bad_bed_tables",
             )
 
     def test_build_from_cfg_defaults_to_bed_region(self, temp_dir, variable_region_files):
@@ -1033,8 +1008,8 @@ class TestShiftPad:
 
     def _build(self, temp_dir, files, *, shift_pad, tag):
         fasta_path, bed_path, bw_path = files
-        tables_dir = temp_dir / f"sp_tables_{tag}"
-        root = zarr.open_group(str(temp_dir / f"sp_{tag}.zarr"), mode="w")
+        zarr_path = temp_dir / f"sp_{tag}.zarr"
+        root = zarr.open_group(str(zarr_path), mode="w")
         write_species(
             root=root,
             name="test",
@@ -1044,10 +1019,9 @@ class TestShiftPad:
             L=1000,
             bin_size=100,
             B=1,
-            tables_dir=tables_dir,
             shift_pad=shift_pad,
         )
-        return root["test"], tables_dir
+        return root["test"], zarr_path
 
     def test_stored_width_and_attr(self, temp_dir, shift_pad_files):
         """Stored seq width is L + 2*shift_pad, and shift_pad is recorded as an attr."""
@@ -1063,8 +1037,8 @@ class TestShiftPad:
 
     def test_coords_describe_central_window_not_widened_extent(self, temp_dir, shift_pad_files):
         """Coords keep meaning the central-L window, not the widened storage extent."""
-        _, tables_dir = self._build(temp_dir, shift_pad_files, shift_pad=10, tag="coords")
-        coords = pd.read_parquet(tables_dir / "test_coords.parquet")
+        _, zarr_path = self._build(temp_dir, shift_pad_files, shift_pad=10, tag="coords")
+        coords = load_table(str(zarr_path), "test", "coords")
         assert coords.loc[0, "start"] == 100000
         assert coords.loc[0, "end"] == 101000
 
@@ -1103,7 +1077,6 @@ class TestShiftPad:
             L=1000,
             bin_size=100,
             B=1,
-            tables_dir=temp_dir / "end_tables",
             shift_pad=10,
         )
         assert root["test"]["seq"].shape == (1, 1020)
@@ -1121,7 +1094,6 @@ class TestShiftPad:
                 L=1000,
                 bin_size=100,
                 B=1,
-                tables_dir=temp_dir / "neg_tables",
                 shift_pad=-1,
             )
 
@@ -1364,7 +1336,6 @@ class TestDP05CoordinateCorrection:
         bw.close()
 
         zarr_path = temp_dir / "dp05.zarr"
-        tables_dir = temp_dir / "dp05_tables"
         root = zarr.open_group(str(zarr_path), mode="w")
         write_species(
             root=root,
@@ -1375,10 +1346,9 @@ class TestDP05CoordinateCorrection:
             L=1000,
             bin_size=100,
             B=1,
-            tables_dir=tables_dir,
         )
 
-        coords = pd.read_parquet(tables_dir / "test_coords.parquet")
+        coords = load_table(str(zarr_path), "test", "coords")
         assert "tgt_n_left_invalid" in coords.columns
         assert "tgt_n_right_invalid" in coords.columns
         # right_pad=200 → 0 left-invalid, 2 right-invalid bins (each 100 bp)

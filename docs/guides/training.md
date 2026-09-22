@@ -79,10 +79,12 @@ uv run python regrex/train.py \
     model=alphagenome \
     data=single_species_tables \
     data.zarr_root=/path/to/alphagenome_data.zarr \
-    data.split_config.tables_dir=/path/to/alphagenome_tables \
     trainer.max_epochs=5 \
     name=alphagenome_test
 ```
+
+The dataset's coords table must be a registered native table; migrate a dataset built before
+native tables existed with `scripts/migrate_dataset_tables.py` first.
 
 AlphaGenome exposes one prediction-space setting for both integer and one-hot
 inputs:

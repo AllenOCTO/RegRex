@@ -171,38 +171,42 @@ groups. Large columns live in arrays; attributes only hold small descriptors suc
   nulls.
 - **Order.** Column order and row order are part of the table and survive a round trip.
 
-### Legacy Parquet sidecars
+### Native tables are the only supported runtime format
 
-Datasets built before native tables keep `dataset_dir/tables/<species>_<kind>.parquet`
-next to the store. They stay readable: no reader migrates, rewrites or restamps them on
-open. `open_dataset(...).describe()` says how each table is found:
+`SingleSpecieDataset` (and anything built on it: DataModules, orthology indexing,
+specificity filtering) reads exactly one thing for `coords`/`specificity`: a **registered
+native Zarr table**. There is no override, no fallback, and no Parquet-reading path at
+runtime:
+
+- `split_config.tables_dir`, `split_config.splits_dir`, `specificity_filter.table_path`,
+  and `specificity_filter.tables_dir` are rejected with a `ValueError` naming the
+  offending key -- they are not silently ignored.
+- A missing registration, a registration that points at a Parquet sidecar instead of a
+  native table, or an unregistered native/Parquet table found on disk, all raise the same
+  actionable `FileNotFoundError`: run `scripts/migrate_dataset_tables.py`, or rebuild the
+  dataset.
+- A registered native table that no longer matches its digest raises `ValueError` (or, with
+  `verify_tables=False`, loads anyway -- its cache identity then reflects the table's
+  *current* content, not the stale registration).
+
+Reading Parquet at all -- including a dataset's existing sidecars -- is ingestion/migration
+tooling (`scripts/migrate_dataset_tables.py`), never a runtime storage format this package
+reads from. A dataset built or edited with current tooling always has a registered native
+table, so this is not a hypothetical restriction.
+
+`open_dataset(...)`/`.describe()` remain read-only inspection and are unaffected: they
+still report whether a dataset has a native table, an unmigrated Parquet sidecar, or
+neither, precisely so you can tell *why* loading it with `SingleSpecieDataset` would fail:
 
 | `coords=` / `specificity=` | Meaning |
 |----------------------------|---------|
-| `yes[native]` | Native table registered in the store; integrity-checked. |
-| `yes[registered-parquet]` | Parquet sidecar registered by a builder; integrity-checked. |
-| `yes[unregistered-parquet]` | Legacy sidecar with no integrity record: unknown provenance, `is_self_contained` is `False`. |
+| `yes[native]` | Native table registered in the store; loadable, integrity-checked. |
+| `yes[registered-parquet]` | Parquet sidecar registered by an old builder; **not** loadable -- migrate it. |
+| `yes[unregistered-parquet]` | Legacy sidecar with no integrity record; **not** loadable -- migrate it. |
 | `no` | Not present. |
 
-### Which table is read
-
-For each species and kind, the first match wins:
-
-1. **Explicit override** (`split_config.tables_dir`, `split_config.splits_dir`,
-   `specificity_filter.table_path`): a Parquet table at that location, used as given. It is
-   not verified against the inventory and enters cache identities as `verified: false`.
-2. **Registered table** (native or Parquet). It must be present and, unless
-   `verify_tables=False`, unchanged. A missing registered table **always raises**; a stale
-   one raises. Neither falls back to another location or encoding, so a leftover sidecar
-   can never stand in for a native table (or the reverse).
-3. **Unregistered native group**: ignored with a warning. Registration is the commit
-   point, so it is an interrupted write.
-4. **Canonical legacy sidecar** `dataset_dir/tables/<species>_<kind>.parquet`, with a
-   warning when the dataset has an inventory. If it is absent, coords fall back to
-   all-valid masks; splits and the specificity filter raise.
-
-With `split_config.method: orthology`, `splits_dir` is optional: without it the dataset's
-own coords table must carry the `split` column.
+With `split_config.method: orthology`, the dataset's own coords table must carry the
+`split` column.
 
 ### Integrity and cache identity
 
@@ -233,9 +237,11 @@ instead of missing the tables; Parquet-only inventories stay at `version: 1`.
   writer leaves either an unregistered group (ignored) or, when overwriting a registered
   table, a stale digest (readers raise). Rewriting a table while another process reads it,
   or registering tables from several processes into one store at once, is not supported.
-- **External tables.** Tables written outside the dataset directory (an explicit
-  `tables_dir`) are registered as **external** by absolute path (remote URLs verbatim):
-  they work, but `RegRexDataset.is_self_contained` reports `False`.
+- **External tables** (inspection only). A Parquet sidecar registered from outside the
+  dataset directory is recorded as **external** by absolute path (remote URLs verbatim):
+  `open_dataset(...).describe()` reports it and `is_self_contained` is `False`. Native
+  tables cannot be external -- they always live inside the store -- so this applies only to
+  legacy Parquet registrations, never to what `SingleSpecieDataset` actually loads.
 
 ### Migrating a legacy dataset
 
@@ -269,14 +275,16 @@ After migration:
   and would read missing coords as all-valid masks unless the sidecars are still there.
 
 New builder output (`build_from_cfg`, `convert_species`, `scripts/compute_specificity.py`,
-`scripts/assign_orthology_splits.py`) is native by default and needs no `tables/`
-directory. Passing an explicit `tables_dir` keeps writing a registered Parquet sidecar
-there.
+`scripts/assign_orthology_splits.py`) is always native; there is no `tables_dir` parameter
+to opt into writing a Parquet sidecar instead.
 
-A minimal synthetic example: open a dataset, select rows, migrate, and check the selection
-is unchanged.
+A minimal synthetic example: build a legacy (Parquet-registered) dataset, confirm
+`SingleSpecieDataset` refuses to load it, migrate it from the command line, and check the
+selection is unchanged afterward.
 
 ```python
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -285,7 +293,6 @@ import zarr
 
 from regrex.data.dataset import open_dataset, stamp_schema_version
 from regrex.data.table_inventory import register_table
-from regrex.data.table_migration import migrate_tables_to_native
 from regrex.data.zarr_dataset import SingleSpecieDataset
 
 n, length = 8, 24
@@ -298,13 +305,15 @@ human.create_array("seq", data=np.zeros((n, length), dtype=np.uint8))
 human.create_array("target", data=np.ones((n, 4, 3), dtype=np.float32))
 human.create_array("id", data=np.array(ids, dtype="U8"))
 
-# a legacy dataset: registered Parquet sidecars
+# a legacy dataset: registered Parquet sidecars (this is what migration is for)
 coords = pd.DataFrame({"chrom": ["chr1"] * 4 + ["chr2"] * 4, "start": range(n), "end": range(1, n + 1), "id": ids})
 spec = pd.DataFrame({"id": ids, "specificity": np.linspace(0, 1, n, dtype="float32"), "is_specific": [True, False] * 4})
 for kind, table in {"coords": coords, "specificity": spec}.items():
     path = f"dataset_dir/tables/human_{kind}.parquet"
     table.to_parquet(path, index=False)
     register_table("dataset_dir/data.zarr", "human", kind, path, produced_by="example")
+
+print(open_dataset("dataset_dir"))          # coords=yes[registered-parquet] specificity=yes[registered-parquet]
 
 split = {
     "method": "chromosome",
@@ -313,12 +322,15 @@ split = {
     "test_chroms": [],
     "specificity_filter": {"enabled": True},
 }
-before = SingleSpecieDataset("dataset_dir", split="train", species="human", split_config=split)
-print(open_dataset("dataset_dir"))          # coords=yes[registered-parquet] ...
+try:
+    SingleSpecieDataset("dataset_dir", split="train", species="human", split_config=split)
+except FileNotFoundError as exc:
+    print(exc)  # ... registered as a Parquet sidecar, not a native Zarr table; run `... migrate_dataset_tables.py`
 
-migrate_tables_to_native("dataset_dir")
+subprocess.run([sys.executable, "scripts/migrate_dataset_tables.py", "--dataset", "dataset_dir"], check=True)
+
 after = SingleSpecieDataset("dataset_dir", split="train", species="human", split_config=split)
-assert list(before.indices) == list(after.indices) == [0, 2]
+assert list(after.indices) == [0, 2]
 print(open_dataset("dataset_dir"))          # coords=yes[native] specificity=yes[native]
 ```
 

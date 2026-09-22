@@ -1,4 +1,4 @@
-"""Tests for native Zarr tables: encoding, integrity, reader precedence, migration, remote use."""
+"""Tests for native Zarr tables: encoding, integrity, native-only contract, remote use."""
 
 import hashlib
 import importlib.util
@@ -33,12 +33,10 @@ from regrex.data.orthology import build_orthology_index
 from regrex.data.table_access import load_table, publish_native_table, resolve_table, update_table
 from regrex.data.table_inventory import (
     NATIVE_INVENTORY_VERSION,
-    TABLE_INVENTORY_ATTR,
     TABLE_INVENTORY_VERSION,
     read_inventory,
     register_table,
 )
-from regrex.data.table_migration import migrate_tables_to_native
 from regrex.data.tfr_to_zarr import assign_dataset_splits_from_folds
 from regrex.data.zarr_build import build_from_cfg
 from regrex.data.zarr_dataset import MultiSpecieRandomDataset, SingleSpecieDataset
@@ -108,7 +106,12 @@ def _build_native(dataset_dir: Path, species: tuple[str, ...] = (SPECIES,), spec
 
 
 def _build_legacy(dataset_dir: Path, *, register: bool = True, specificity: bool = False) -> Path:
-    """Dataset directory whose tables are parquet sidecars in ``tables/`` (registered or not)."""
+    """Dataset directory whose tables are Parquet sidecars in ``tables/`` (registered or not).
+
+    A dataset in this shape predates native tables and can no longer be read directly by
+    ``SingleSpecieDataset``/``table_access``; it exists to test that migration and inspection
+    still handle it, and that normal reads reject it with guidance.
+    """
     dataset_dir.mkdir(parents=True, exist_ok=True)
     store = dataset_dir / "data.zarr"
     root = zarr.open_group(str(store), mode="w")
@@ -151,10 +154,16 @@ def _sha256(path: Path) -> str:
 
 
 def _load_script(name: str):
+    """Import a top-level ``scripts/`` module by path (they are not an importable package).
+
+    Registered in ``sys.modules`` before exec: a module a dataclass decorator can't find via
+    ``sys.modules[cls.__module__]`` fails with a cryptic ``AttributeError`` on ``__dict__``.
+    """
     path = Path(__file__).resolve().parents[2] / "scripts" / f"{name}.py"
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -476,7 +485,7 @@ class TestNativeDigest:
 
 
 # ---------------------------------------------------------------------------
-# Registration, precedence and failure modes
+# Native-only contract: registration, precedence, unsupported-override rejection
 # ---------------------------------------------------------------------------
 
 
@@ -511,11 +520,8 @@ class TestRegistrationAndPrecedence:
         assert not dataset[0]["content_mask"].all()  # padding came from the native table
         assert dataset[1]["content_mask"].all()
 
-    def test_stale_registered_native_table_fails_and_never_falls_back_to_a_sidecar(self, tmp_path):
+    def test_stale_registered_native_table_fails(self, tmp_path):
         store = _build_native(tmp_path / "ds")
-        # A perfectly valid legacy sidecar exists too; it must not rescue a stale native table.
-        (tmp_path / "ds" / "tables").mkdir()
-        _coords().to_parquet(tmp_path / "ds" / "tables" / f"{SPECIES}_coords.parquet", index=False)
         table = open_native_table(_species_group(store), "coords")
         assert table is not None
         table["left_pad"][0] = 5  # edited without re-registering
@@ -525,69 +531,63 @@ class TestRegistrationAndPrecedence:
         assert [s.state for s in open_dataset(tmp_path / "ds").verify_tables()] == ["stale"]
 
     @pytest.mark.parametrize("verify_tables", [True, False])
-    def test_missing_registered_native_table_fails_even_when_a_sidecar_exists(self, tmp_path, verify_tables):
+    def test_missing_registered_native_table_fails_regardless_of_verify_tables(self, tmp_path, verify_tables):
         store = _build_native(tmp_path / "ds")
-        (tmp_path / "ds" / "tables").mkdir()
-        _coords().to_parquet(tmp_path / "ds" / "tables" / f"{SPECIES}_coords.parquet", index=False)
         shutil.rmtree(store / SPECIES / "tables" / "coords")
 
         with pytest.raises(FileNotFoundError, match="registered"):
             _dataset(tmp_path / "ds", verify_tables=verify_tables)
         assert [s.state for s in open_dataset(tmp_path / "ds").verify_tables()] == ["missing"]
 
-    def test_unregistered_native_group_is_ignored_and_the_legacy_sidecar_is_used(self, tmp_path, caplog):
+    def test_unregistered_native_group_raises_not_falls_back(self, tmp_path):
+        """Registration is the commit point: an unregistered native group (an interrupted write,
+        or a dataset that predates native tables entirely) is not a usable coords table."""
         store = _build_legacy(tmp_path / "ds", register=False)
-        # An interrupted migration: the group was written but never registered.
         write_native_table(_species_group(store), "coords", _coords().assign(left_pad=7), expected_ids=_ids())
 
-        with caplog.at_level("WARNING"):
-            dataset = _dataset(tmp_path / "ds")
+        with pytest.raises(FileNotFoundError, match="no coords table is registered.*interrupted write"):
+            _dataset(tmp_path / "ds")
 
-        assert "not registered" in caplog.text and "interrupted" in caplog.text
-        assert dataset[0]["content_mask"].all()  # the sidecar (left_pad=0) was used, not the orphan (7)
-        assert "storage" not in dataset.table_identity["coords"]
+    def test_registered_parquet_table_is_rejected_with_migration_guidance(self, tmp_path):
+        store = _build_legacy(tmp_path / "ds")
 
-    def test_explicit_override_wins_over_registered_native_and_is_marked_unverified(self, tmp_path):
+        with pytest.raises(FileNotFoundError, match="registered as a Parquet sidecar.*migrate_dataset_tables"):
+            _dataset(tmp_path / "ds")
+
+        # Presence-only checks reject it exactly the same way.
+        for entry, kind in zip(read_inventory(zarr.open_group(str(store), mode="r")).entries, ["coords"], strict=False):
+            assert entry.kind == kind and entry.storage == "parquet"
+
+    def test_unregistered_parquet_sidecar_is_rejected_with_migration_guidance(self, tmp_path):
+        _build_legacy(tmp_path / "ds", register=False)
+
+        with pytest.raises(FileNotFoundError, match="no coords table is registered.*unmigrated Parquet"):
+            _dataset(tmp_path / "ds")
+
+    @pytest.mark.parametrize(
+        ("config", "match"),
+        [
+            ({**SPLIT_CONFIG, "tables_dir": "/anywhere"}, "tables_dir.*no longer supported"),
+            (
+                {"method": "orthology", "splits_dir": "/anywhere"},
+                "splits_dir.*no longer supported",
+            ),
+        ],
+    )
+    def test_removed_coords_overrides_raise_explicitly(self, tmp_path, config, match):
+        """The Parquet-override runtime path was removed entirely; a config that still sets one
+        must fail loudly, not silently fall back to the dataset's own table without telling the
+        caller their override was ignored."""
         _build_native(tmp_path / "ds")
-        external = tmp_path / "external"
-        external.mkdir()
-        _coords().assign(left_pad=3).to_parquet(external / f"{SPECIES}_coords.parquet", index=False)
+        with pytest.raises(ValueError, match=match):
+            _dataset(tmp_path / "ds", config=config)
 
-        dataset = _dataset(tmp_path / "ds", config={**SPLIT_CONFIG, "tables_dir": str(external)})
-
-        identity = dataset.table_identity["coords"]
-        assert identity["verified"] is False and identity["registered"] is False
-        assert "storage" not in identity
-        assert not dataset[0]["content_mask"].all()  # the override's padding, not the native table's
-
-    def test_rewriting_a_parquet_override_does_not_replace_the_native_registration(self, tmp_path):
-        """Regression: rewrite_table always called refresh_registration, which only checked that
-        *some* entry existed for (species, kind) -- not that it was this Parquet file. Rewriting
-        an unrelated override for a dataset with registered native coords therefore replaced the
-        native registration with the override, silently changing every future default read
-        (github.com/AllenOCTO/RegRex/pull/431 review)."""
-        store = _build_native(tmp_path / "ds")
-        native_entry_before = read_inventory(zarr.open_group(str(store), mode="r")).entry_for(SPECIES, "coords")
-        external = tmp_path / "external"
-        external.mkdir()
-        _coords().assign(left_pad=3).to_parquet(external / f"{SPECIES}_coords.parquet", index=False)
-
-        update_table(
-            store,
-            SPECIES,
-            "coords",
-            lambda frame: frame.assign(left_pad=9),
-            produced_by="test",
-            tables_dir_override=external,
-        )
-
-        native_entry_after = read_inventory(zarr.open_group(str(store), mode="r")).entry_for(SPECIES, "coords")
-        assert native_entry_after == native_entry_before  # untouched by the override rewrite
-        # A default (no-override) read still resolves the native table, unaffected.
-        assert open_dataset(tmp_path / "ds").species[0].coords_source == "native"
-        assert load_table(store, SPECIES, "coords")["left_pad"].tolist() == [0] * N
-        # The override file itself was still rewritten -- just never registered over the native one.
-        assert pd.read_parquet(external / f"{SPECIES}_coords.parquet")["left_pad"].tolist() == [9] * N
+    @pytest.mark.parametrize("legacy_key", ["table_path", "tables_dir"])
+    def test_removed_specificity_overrides_raise_explicitly(self, tmp_path, legacy_key):
+        _build_native(tmp_path / "ds", specificity=True)
+        config = {**SPLIT_CONFIG, "specificity_filter": {"enabled": True, legacy_key: "/anywhere"}}
+        with pytest.raises(ValueError, match=f"no longer accepts a {legacy_key!r}"):
+            _dataset(tmp_path / "ds", config=config)
 
     def test_ids_that_no_longer_align_with_the_arrays_fail(self, tmp_path):
         store = _build_native(tmp_path / "ds")
@@ -625,6 +625,13 @@ class TestRegistrationAndPrecedence:
         publish_native_table(store, _species_group(store), "specificity", frame, produced_by="test")  # type: ignore[arg-type]
 
         with pytest.raises(ValueError, match="null 'is_specific'"):
+            _dataset(tmp_path / "ds", config=SPECIFICITY_CONFIG)
+
+    def test_missing_specificity_table_raises_only_when_the_filter_is_enabled(self, tmp_path):
+        _build_native(tmp_path / "ds")  # coords only, no specificity
+
+        _dataset(tmp_path / "ds")  # filter disabled: fine
+        with pytest.raises(FileNotFoundError, match="no specificity table is registered"):
             _dataset(tmp_path / "ds", config=SPECIFICITY_CONFIG)
 
     def test_publish_requires_an_id_array(self, tmp_path):
@@ -679,202 +686,40 @@ class TestBuilders:
         coords = load_table(out, SPECIES, "coords")
         assert list(coords["id"]) == list(zarr.open_group(str(out), mode="r")[SPECIES]["id"][:])
 
-    def test_explicit_tables_dir_still_writes_a_registered_sidecar(self, tmp_path):
-        store = _build_legacy(tmp_path / "ds")
-        entry = read_inventory(zarr.open_group(str(store), mode="r")).entry_for(SPECIES, "coords")
-        assert entry is not None and entry.storage == "parquet"
-        assert open_dataset(tmp_path / "ds").species[0].coords_source == "registered-parquet"
-
 
 class TestWriteCoordsTable:
-    """The coords-writing helper both builders (zarr_build, tfr_to_zarr) share.
+    """``write_coords_table``: the helper both builders (zarr_build, tfr_to_zarr) share.
 
-    Regression: with ``tables_dir=None`` (native, the new default), the caller must get back a
-    usable location string instead of an unset local (a ``NameError`` at the tail of
-    ``convert_species``'s summary construction, github.com/AllenOCTO/RegRex/pull/431 review).
+    Regression: the previous version's ``tables_dir=None`` branch left ``coords_path`` unset --
+    a ``NameError`` at the tail of ``convert_species``'s summary construction on every
+    native (default) conversion (github.com/AllenOCTO/RegRex/pull/431 review). Native-only, it
+    always writes natively and always returns a location.
     """
 
-    def test_native_default_returns_a_resolved_location_and_registers(self, tmp_path):
+    def test_returns_a_resolved_location_and_registers(self, tmp_path):
         from regrex.data.table_access import write_coords_table
 
         store = tmp_path / "ds" / "data.zarr"
         root = zarr.open_group(str(store), mode="w")
         group = _make_species_group(root, SPECIES)
 
-        location = write_coords_table(store, group, _coords(), tables_dir=None, produced_by="test")
+        location = write_coords_table(store, group, _coords(), produced_by="test")
 
         assert location and isinstance(location, str)
         entry = read_inventory(zarr.open_group(str(store), mode="r")).entry_for(SPECIES, "coords")
         assert entry is not None and entry.storage == "zarr" and entry.path in location
 
-    def test_explicit_tables_dir_returns_the_parquet_path_and_registers(self, tmp_path):
-        from regrex.data.table_access import write_coords_table
-
-        store = tmp_path / "ds" / "data.zarr"
-        tables_dir = tmp_path / "ds" / "tables"
-        root = zarr.open_group(str(store), mode="w")
-        group = _make_species_group(root, SPECIES)
-
-        location = write_coords_table(store, group, _coords(), tables_dir=tables_dir, produced_by="test")
-
-        assert location == str(tables_dir / f"{SPECIES}_coords.parquet")
-        assert Path(location).exists()
-        entry = read_inventory(zarr.open_group(str(store), mode="r")).entry_for(SPECIES, "coords")
-        assert entry is not None and entry.storage == "parquet"
-
-    def test_remote_tables_dir_is_supported(self, memory_root):
+    def test_works_on_a_remote_store(self, memory_root):
         from regrex.data.table_access import write_coords_table
 
         store = f"{memory_root}/data.zarr"
         root = zarr.open_group(store, mode="w")
         group = _make_species_group(root, SPECIES)
 
-        location = write_coords_table(store, group, _coords(), tables_dir=f"{memory_root}/tables", produced_by="test")
+        location = write_coords_table(store, group, _coords(), produced_by="test")
 
-        assert location == f"{memory_root}/tables/{SPECIES}_coords.parquet"
         assert load_table(store, SPECIES, "coords").shape[0] == N
-
-
-# ---------------------------------------------------------------------------
-# Migration
-# ---------------------------------------------------------------------------
-
-
-class TestMigration:
-    @pytest.mark.parametrize("registered", [True, False])
-    def test_migration_preserves_selection_and_leaves_originals_untouched(self, tmp_path, registered):
-        store = _build_legacy(tmp_path / "ds", register=registered, specificity=True)
-        sidecars = sorted((tmp_path / "ds" / "tables").glob("*.parquet"))
-        hashes = {p.name: _sha256(p) for p in sidecars}
-        arrays_before = {name: _species_group(store, mode="r")[name][:] for name in ("seq", "target", "id")}
-        before = {
-            (split, cfg_name): _selection(_dataset(tmp_path / "ds", split=split, config=cfg))
-            for split in ("train", "val")
-            for cfg_name, cfg in (("chrom", SPLIT_CONFIG), ("specific", SPECIFICITY_CONFIG))
-        }
-
-        results = migrate_tables_to_native(tmp_path / "ds")
-
-        assert {(r.kind, r.status) for r in results} == {("coords", "migrated"), ("specificity", "migrated")}
-        assert {p.name: _sha256(p) for p in sidecars} == hashes  # originals byte-identical
-        assert sorted(p.name for p in (tmp_path / "ds" / "tables").iterdir()) == sorted(hashes)  # nothing added/removed
-        for name, before_array in arrays_before.items():  # arrays untouched
-            np.testing.assert_array_equal(_species_group(store, mode="r")[name][:], before_array)
-        assert read_schema_version(zarr.open_group(str(store), mode="r")) == REGREX_DATASET_SCHEMA_VERSION
-        for (split, cfg_name), expected in before.items():
-            cfg = SPECIFICITY_CONFIG if cfg_name == "specific" else SPLIT_CONFIG
-            migrated = _dataset(tmp_path / "ds", split=split, config=cfg)
-            _assert_same_selection(expected, _selection(migrated))
-        handle = open_dataset(tmp_path / "ds")
-        assert handle.species[0].coords_source == "native"
-        assert handle.species[0].specificity_source == "native"
-
-    def test_registration_records_lineage_and_specificity_provenance(self, tmp_path):
-        store = _build_legacy(tmp_path / "ds", specificity=True)
-        sidecar = tmp_path / "ds" / "tables" / f"{SPECIES}_specificity.parquet"
-        legacy_entry = read_inventory(zarr.open_group(str(store), mode="r")).entry_for(SPECIES, "specificity")
-        assert legacy_entry is not None
-        import pyarrow as pa
-        import pyarrow.parquet as pq
-
-        table = pa.Table.from_pandas(_specificity(), preserve_index=False)
-        table = table.replace_schema_metadata(
-            {b"regrex_specificity": json.dumps({"method": "gini", "rule": "std"}).encode()}
-        )
-        pq.write_table(table, sidecar)
-        register_table(store_path=store, species=SPECIES, kind="specificity", table_path=sidecar, produced_by="test")  # type: ignore[arg-type]
-
-        migrate_tables_to_native(tmp_path / "ds", kinds=["specificity"])
-
-        entry = read_inventory(zarr.open_group(str(store), mode="r")).entry_for(SPECIES, "specificity")
-        assert entry is not None and entry.is_native
-        assert entry.migrated_from_path == f"tables/{SPECIES}_specificity.parquet"
-        assert entry.migrated_from_sha256 == _sha256(sidecar)
-        info = describe_native_table(open_native_table(_species_group(store, mode="r"), "specificity"))  # type: ignore[arg-type]
-        assert info.provenance["source_parquet_metadata"]["regrex_specificity"] == {"method": "gini", "rule": "std"}
-
-    def test_dry_run_validates_and_writes_nothing_then_migration_is_idempotent(self, tmp_path):
-        store = _build_legacy(tmp_path / "ds", specificity=True)
-        inventory_before = zarr.open_group(str(store), mode="r").attrs[TABLE_INVENTORY_ATTR]
-
-        dry = migrate_tables_to_native(tmp_path / "ds", dry_run=True)
-
-        assert {r.status for r in dry} == {"would-migrate"}
-        assert zarr.open_group(str(store), mode="r").attrs[TABLE_INVENTORY_ATTR] == inventory_before
-        assert "tables" not in _species_group(store, mode="r")
-
-        first = migrate_tables_to_native(tmp_path / "ds")
-        inventory_after = zarr.open_group(str(store), mode="r").attrs[TABLE_INVENTORY_ATTR]
-        second = migrate_tables_to_native(tmp_path / "ds")
-
-        assert {r.status for r in first} == {"migrated"}
-        assert {r.status for r in second} == {"already-native"}
-        assert zarr.open_group(str(store), mode="r").attrs[TABLE_INVENTORY_ATTR] == inventory_after
-
-    def test_already_native_is_verified_not_just_trusted(self, tmp_path):
-        """Regression: migration reported "already-native" solely because the inventory said
-        storage="zarr", without checking the group is actually present/valid. A missing or
-        tampered native table was reported as a successful no-op instead of failing with repair
-        guidance (github.com/AllenOCTO/RegRex/pull/431 review)."""
-        store = _build_native(tmp_path / "ds")
-
-        table = open_native_table(_species_group(store), "coords")
-        assert table is not None
-        table["left_pad"][0] = 99  # tamper without re-registering -> stale digest
-
-        with pytest.raises(ValueError, match="content changed since registration"):
-            migrate_tables_to_native(tmp_path / "ds")
-
-        shutil.rmtree(store / SPECIES / "tables" / "coords")
-        with pytest.raises(FileNotFoundError, match="registered"):
-            migrate_tables_to_native(tmp_path / "ds")
-
-    def test_kinds_without_a_source_are_reported_not_invented(self, tmp_path):
-        _build_legacy(tmp_path / "ds")  # coords only
-        results = migrate_tables_to_native(tmp_path / "ds")
-        assert {(r.kind, r.status) for r in results} == {("coords", "migrated"), ("specificity", "no-source")}
-
-    def test_stale_registered_sidecar_is_not_migrated(self, tmp_path):
-        store = _build_legacy(tmp_path / "ds")
-        _coords().assign(left_pad=9).to_parquet(tmp_path / "ds" / "tables" / f"{SPECIES}_coords.parquet", index=False)
-
-        with pytest.raises(ValueError, match="content changed since registration"):
-            migrate_tables_to_native(tmp_path / "ds")
-        assert "tables" not in _species_group(store, mode="r")
-
-    def test_unsupported_column_fails_without_publishing_anything(self, tmp_path):
-        store = _build_legacy(tmp_path / "ds", register=False)
-        path = tmp_path / "ds" / "tables" / f"{SPECIES}_coords.parquet"
-        _coords().assign(when=pd.to_datetime(["2020-01-01"] * N)).to_parquet(path, index=False)
-
-        with pytest.raises(TypeError, match="when.*datetime64"):
-            migrate_tables_to_native(tmp_path / "ds")
-
-        assert "tables" not in _species_group(store, mode="r")
-        assert read_inventory(zarr.open_group(str(store), mode="r")).is_empty
-
-    def test_misaligned_sidecar_is_not_migrated(self, tmp_path):
-        store = _build_legacy(tmp_path / "ds", register=False)
-        path = tmp_path / "ds" / "tables" / f"{SPECIES}_coords.parquet"
-        _coords().iloc[::-1].reset_index(drop=True).to_parquet(path, index=False)
-
-        with pytest.raises(ValueError, match="id mismatch"):
-            migrate_tables_to_native(tmp_path / "ds")
-        assert "tables" not in _species_group(store, mode="r")
-
-    def test_unknown_species_is_rejected(self, tmp_path):
-        _build_legacy(tmp_path / "ds")
-        with pytest.raises(ValueError, match="not found in the store"):
-            migrate_tables_to_native(tmp_path / "ds", species=["mouse"])
-
-    def test_cli_wrapper_runs_dry_run_and_migration(self, tmp_path):
-        store = _build_legacy(tmp_path / "ds")
-        script = _load_script("migrate_dataset_tables")
-
-        script.main(["--dataset", str(tmp_path / "ds"), "--dry-run"])
-        assert "tables" not in _species_group(store, mode="r")
-        script.main(["--dataset", str(tmp_path / "ds"), "--kinds", "coords"])
-        assert open_dataset(tmp_path / "ds").species[0].coords_source == "native"
+        assert location.startswith(memory_root)
 
 
 # ---------------------------------------------------------------------------
@@ -902,14 +747,22 @@ class TestCacheIdentity:
         assert changed != baseline
 
     def test_migration_rekeys_caches_but_never_reuses_a_parquet_digest(self, tmp_path):
-        _build_legacy(tmp_path / "ds")
-        legacy = _dataset(tmp_path / "ds").table_identity["coords"]
-        migrate_tables_to_native(tmp_path / "ds")
+        """A migrated dataset's cache identity is a logical (native) digest, never the Parquet
+        byte digest its registration carried before migration -- the two are unrelated and must
+        never collide, so evaluation caches never mistake one for the other."""
+        from regrex.data.table_inventory import table_digest
+
+        migrate_tables_to_native = _load_script("migrate_dataset_tables").migrate_tables_to_native
+        store = _build_legacy(tmp_path / "ds")
+        sidecar = tmp_path / "ds" / "tables" / f"{SPECIES}_coords.parquet"
+        legacy_sha256, legacy_n_rows = table_digest(sidecar)
+
+        migrate_tables_to_native(store, kinds=["coords"])
         native = _dataset(tmp_path / "ds").table_identity["coords"]
 
-        assert native["storage"] == "zarr" and "storage" not in legacy
-        assert native["sha256"] != legacy["sha256"]
-        assert native["n_rows"] == legacy["n_rows"]
+        assert native["storage"] == "zarr"
+        assert native["n_rows"] == legacy_n_rows  # same rows, migration didn't drop/add any
+        assert native["sha256"] != legacy_sha256  # but a different (logical, not byte) digest
 
     def test_unverified_native_table_is_digested_from_content(self, tmp_path):
         store = _build_native(tmp_path / "ds")
@@ -989,7 +842,7 @@ class TestMultiSpecies:
             produced_by="test",  # type: ignore[arg-type]
         )
 
-        with pytest.raises(FileNotFoundError, match="specificity sidecar not found"):
+        with pytest.raises(FileNotFoundError, match="no specificity table is registered"):
             _dataset(tmp_path / "ds", species="mouse", config=SPECIFICITY_CONFIG)
         assert list(_dataset(tmp_path / "ds", species="human", config=SPECIFICITY_CONFIG).indices) == [0, 2]
 
@@ -1029,75 +882,6 @@ class TestRemote:
         with pytest.raises(ValueError, match="content changed since registration"):
             _dataset(store)
 
-    def test_remote_migration_reads_remote_sidecars_and_keeps_them(self, memory_root):
-        store = f"{memory_root}/data.zarr"
-        root = zarr.open_group(store, mode="w")
-        stamp_schema_version(root)
-        _make_species_group(root, SPECIES)
-        sidecar = f"{memory_root}/tables/{SPECIES}_coords.parquet"
-        _coords().to_parquet(sidecar, index=False)
-        register_table(store_path=store, species=SPECIES, kind="coords", table_path=sidecar, produced_by="test")
-        before = _selection(_dataset(store))
-
-        results = migrate_tables_to_native(store)
-
-        assert [(r.kind, r.status) for r in results] == [("coords", "migrated"), ("specificity", "no-source")]
-        assert fsspec.filesystem("memory").exists(sidecar.removeprefix("memory://"))
-        _assert_same_selection(before, _selection(_dataset(store)))
-
-
-# ---------------------------------------------------------------------------
-# Orthology index verification
-# ---------------------------------------------------------------------------
-
-
-class TestOrthologyIndexVerification:
-    def test_verify_on_init_checks_the_splits_dir_table_not_the_canonical_one(self, tmp_path, monkeypatch):
-        """Regression: verify_on_init used to re-resolve coords with no override, so it could
-        validate self.indices (built from an explicit splits_dir) against an unrelated,
-        differently-located coords table instead (github.com/AllenOCTO/RegRex/pull/431 review).
-
-        The dataset legitimately resolves coords twice regardless of the bug -- once for padding
-        (always the canonical/registered table) and once for the orthology split (the splits_dir
-        override) -- so what distinguishes fixed from buggy behaviour is which override
-        *verification itself* requests, not how many distinct tables exist overall. Note that
-        ``_resolve_table`` memoizes by key, so a spy on the module-level resolver would miss a
-        cache-hit call entirely; the spy instead wraps the bound ``_resolve_table`` method, which
-        runs on every logical request whether or not it hits the cache.
-        """
-        from regrex.data.zarr_dataset import SingleSpecieDataset
-
-        # A registered, native coords table at the canonical location -- present (used for
-        # padding), but must not be what verification reads, since it did not produce self.indices.
-        _build_native(tmp_path / "ds")
-        splits_dir = tmp_path / "external_splits"
-        splits_dir.mkdir()
-        _coords().to_parquet(splits_dir / f"{SPECIES}_coords.parquet", index=False)
-
-        coords_overrides: list[str | None] = []
-        real_resolve_table = SingleSpecieDataset._resolve_table
-
-        def spy(self, kind, path_override=None, tables_dir_override=None):
-            if kind == "coords":
-                coords_overrides.append(tables_dir_override)
-            return real_resolve_table(self, kind, path_override=path_override, tables_dir_override=tables_dir_override)
-
-        monkeypatch.setattr(SingleSpecieDataset, "_resolve_table", spy)
-
-        _dataset(
-            tmp_path / "ds",
-            config={"method": "orthology", "splits_dir": str(splits_dir)},
-            verify_on_init=True,
-        )
-
-        # Last coords resolution is the one made inside _verify_index_correspondence (it runs
-        # after everything else in __init__); it must reuse the splits_dir override.
-        assert coords_overrides[-1] == str(splits_dir), (
-            f"verification resolved coords with tables_dir_override={coords_overrides[-1]!r}, "
-            f"expected the splits_dir override {str(splits_dir)!r} that produced self.indices "
-            f"(all coords resolutions, in order: {coords_overrides})"
-        )
-
 
 # ---------------------------------------------------------------------------
 # Inspection
@@ -1124,7 +908,9 @@ class TestInspection:
         assert "native" in text and info is not None and info.n_rows == N
         assert "chrom" in info.columns
 
-    def test_describe_reports_legacy_provenance_and_limits(self, tmp_path):
+    def test_describe_reports_unmigrated_datasets_without_reading_them(self, tmp_path):
+        """Inspection stays broad (diagnostic) even though normal reads are native-only, so a
+        user with an old dataset can see *why* loading it fails."""
         _build_legacy(tmp_path / "ds", register=False)
         handle = open_dataset(tmp_path / "ds")
 
@@ -1153,17 +939,12 @@ class TestEditingWriters:
         np.testing.assert_array_equal(_species_group(store, mode="r")["seq"][:], arrays_before)
         assert list(updated.columns) == list(_coords().columns)  # column order preserved
 
-    def test_assign_dataset_splits_from_folds_refreshes_a_registered_sidecar(self, tmp_path):
+    def test_assign_dataset_splits_from_folds_rejects_a_legacy_only_dataset(self, tmp_path):
+        """Editing coords via update_table requires a native table to edit; a dataset whose
+        coords are still a Parquet sidecar must be migrated first, not silently patched there."""
         store = _build_legacy(tmp_path / "ds")
-
-        assign_dataset_splits_from_folds(store, SPECIES, val_folds=[1], test_folds=[2])
-
-        assert [s.state for s in open_dataset(tmp_path / "ds").verify_tables()] == ["ok"]
-        assert list(pd.read_parquet(tmp_path / "ds" / "tables" / f"{SPECIES}_coords.parquet")["split"])[:3] == [
-            "train",
-            "val",
-            "test",
-        ]
+        with pytest.raises(FileNotFoundError, match="registered as a Parquet sidecar"):
+            assign_dataset_splits_from_folds(store, SPECIES, val_folds=[1], test_folds=[2])
 
     def test_orthology_split_script_updates_native_coords_including_unassigned_rows(self, tmp_path):
         store = _build_native(tmp_path / "ds")
@@ -1174,8 +955,8 @@ class TestEditingWriters:
             "test": {SPECIES: [6]},
         }  # row 7 is not in the orthology graph
 
-        stats = script.assign_splits_to_parquets(
-            [SPECIES], splits, tables_dir=None, store_path=store, provenance={"orthology_split": {"seed": 1}}
+        stats = script.assign_splits_to_coords_tables(
+            [SPECIES], splits, store_path=store, provenance={"orthology_split": {"seed": 1}}
         )
 
         coords = load_table(store, SPECIES, "coords")
@@ -1187,7 +968,15 @@ class TestEditingWriters:
         assert [s.state for s in open_dataset(tmp_path / "ds").verify_tables()] == ["ok"]
         orthology_config = {"method": "orthology"}
         train = _dataset(tmp_path / "ds", split="train", config=orthology_config)
-        assert list(train.indices) == [0, 1, 2, 3]  # no splits_dir needed: the dataset's own table is used
+        assert list(train.indices) == [0, 1, 2, 3]  # the dataset's own table is used, no override needed
+
+    def test_orthology_split_script_rejects_a_legacy_only_dataset(self, tmp_path):
+        store = _build_legacy(tmp_path / "ds")
+        script = _load_script("assign_orthology_splits")
+        splits = {"train": {SPECIES: [0]}, "val": {SPECIES: []}, "test": {SPECIES: []}}
+
+        with pytest.raises(FileNotFoundError, match="registered as a Parquet sidecar"):
+            script.assign_splits_to_coords_tables([SPECIES], splits, store_path=store)
 
     def test_orthology_index_reads_native_coords(self, tmp_path):
         store = _build_native(tmp_path / "ds")
@@ -1223,13 +1012,12 @@ class TestEditingWriters:
 
         assert args.zarr_root == "gs://bucket/dataset.zarr"
 
-    def test_resolve_table_reports_how_each_table_was_found(self, tmp_path):
+    def test_resolve_table_is_native_only(self, tmp_path):
         native = _build_native(tmp_path / "native")
         legacy = _build_legacy(tmp_path / "legacy", register=False)
 
-        assert resolve_table(native, SPECIES, "coords").source == "native"
-        assert resolve_table(legacy, SPECIES, "coords").source == "unregistered-parquet"
-        assert resolve_table(legacy, SPECIES, "coords", tables_dir_override=tmp_path / "legacy" / "tables").source == (
-            "override-parquet"
-        )
-        assert not resolve_table(native, SPECIES, "specificity").exists
+        assert resolve_table(native, SPECIES, "coords").location.endswith(f"{SPECIES}/tables/coords")
+        with pytest.raises(FileNotFoundError, match="no coords table is registered"):
+            resolve_table(legacy, SPECIES, "coords")
+        with pytest.raises(FileNotFoundError, match="no specificity table is registered"):
+            resolve_table(native, SPECIES, "specificity")

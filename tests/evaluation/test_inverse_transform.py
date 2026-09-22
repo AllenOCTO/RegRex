@@ -11,6 +11,7 @@ import zarr
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader, Dataset
 
+from regrex.data.table_access import write_coords_table
 from regrex.data.target_transforms import BorzoiSquashedScale, SoftClipParams
 from regrex.data.zarr_dataset import MultiSpecieRandomDataset
 from regrex.evaluation.evaluator import run_evaluation
@@ -227,8 +228,6 @@ class TestResolveUntransform:
 def multi_species_zarr(tmp_path):
     """Two-species zarr where only `human` records target-space params."""
     zarr_root = tmp_path / "multi.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
     root = zarr.open_group(str(zarr_root), mode="w")
 
     n, length, bins, n_tracks = 4, 32, 2, 2
@@ -240,16 +239,19 @@ def multi_species_zarr(tmp_path):
         if species == "human":
             for key, value in BorzoiSquashedScale(make_params()).zarr_attrs().items():
                 target.attrs[key] = value
-        pd.DataFrame(
+        ids = [f"chr1_{i}" for i in range(n)]
+        grp.create_array("id", data=np.array(ids))
+        coords = pd.DataFrame(
             {
                 "chrom": ["chr1"] * n,
                 "start": np.arange(n) * length,
                 "end": (np.arange(n) + 1) * length,
-                "id": [f"chr1_{i}" for i in range(n)],
+                "id": ids,
                 "left_pad": np.zeros(n, dtype=int),
                 "right_pad": np.zeros(n, dtype=int),
             }
-        ).to_parquet(tables_dir / f"{species}_coords.parquet", index=False)
+        )
+        write_coords_table(str(zarr_root), grp, coords, produced_by="test fixture")
 
     return zarr_root, {"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": ["chr1"]}
 

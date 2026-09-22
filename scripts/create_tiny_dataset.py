@@ -24,23 +24,17 @@ import pandas as pd
 import zarr
 
 from regrex.data.table_access import publish_native_table, resolve_table
-from regrex.data.table_inventory import register_table
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__, level="DEBUG")
 
 
-def verify_dataset_integrity(
-    zarr_path: Path,
-    tables_dir: Path | None,
-    species: str,
-) -> bool:
+def verify_dataset_integrity(zarr_path: Path, species: str) -> bool:
     """
-    Verify dataset integrity between zarr and its coords table.
+    Verify dataset integrity between zarr and its native coords table.
 
     Args:
         zarr_path: Path to zarr store
-        tables_dir: Legacy tables directory, or ``None`` to use the dataset's own (native) table
         species: Species name
     Returns:
         bool: True if integrity checks pass
@@ -55,20 +49,15 @@ def verify_dataset_integrity(
 
     specie_group = zarr_group[species]
 
-    # Load coords
-    coords_ref = resolve_table(zarr_path, species, "coords", tables_dir_override=tables_dir)
-    if not coords_ref.exists:
-        logger.error(f"[{species}] Coords file not found: {coords_ref.location}")
-        return False
-
-    coords = coords_ref.read()
+    # Load coords -- resolve_table raises if it is not a registered native table.
+    coords = resolve_table(zarr_path, species, "coords").read()
 
     # Check if lengths match
     zarr_len = specie_group["seq"].shape[0]
     coords_len = len(coords)
 
     if zarr_len != coords_len:
-        logger.error(f"[{species}] Length mismatch! zarr: {zarr_len}, parquet: {coords_len}")
+        logger.error(f"[{species}] Length mismatch! zarr: {zarr_len}, coords table: {coords_len}")
         return False
 
     logger.info(f"[{species}] ✓ Lengths match: {zarr_len} samples")
@@ -76,14 +65,14 @@ def verify_dataset_integrity(
     # Check if index is sequential 0-based
     if not coords.index.equals(pd.RangeIndex(len(coords))):
         logger.error(
-            f"[{species}] Parquet index is not sequential 0-based! "
+            f"[{species}] coords table index is not sequential 0-based! "
             f"Index: min={coords.index.min()}, max={coords.index.max()}, len={len(coords)}"
         )
         return False
 
     logger.info(f"[{species}] ✓ Index is sequential 0-based")
 
-    # Check if id in parquet matches id in zarr
+    # Check if id in coords table matches id in zarr
     if "id" not in specie_group:
         logger.warning(f"[{species}] No 'id' array in zarr, skipping ID verification")
         logger.info(f"[{species}] ✓ Basic integrity verified")
@@ -107,7 +96,7 @@ def verify_dataset_integrity(
     if mismatches:
         logger.error(f"[{species}] Found ID mismatches (showing first {len(mismatches)}):")
         for idx, zarr_id, coords_id in mismatches:
-            logger.error(f"  Position {idx}: zarr='{zarr_id}', parquet='{coords_id}'")
+            logger.error(f"  Position {idx}: zarr='{zarr_id}', coords table='{coords_id}'")
 
         # Count total mismatches if we stopped early
         if len(mismatches) >= 10:
@@ -161,7 +150,6 @@ def create_tiny_multispecie_zarr(
 
     # Create output directories
     output_zarr = output_path / "dataset.zarr"
-    output_tables_dir = output_path / "tables"  # only used when the input keeps legacy parquet sidecars
     output_path.mkdir(parents=True, exist_ok=True)
 
     if output_zarr.exists():
@@ -172,7 +160,6 @@ def create_tiny_multispecie_zarr(
     input_root = zarr.open(str(input_zarr), mode="r")
     destination_root = zarr.open(str(output_zarr), mode="w")
     processed_species = []
-    native_species: set[str] = set()
     try:
         # Process each specie
         for specie in species_list:
@@ -182,13 +169,8 @@ def create_tiny_multispecie_zarr(
                 logger.warning(f"Specie {specie} not found in input zarr, skipping")
                 continue
 
-            # read the coords table: native, or the registered/canonical parquet sidecar
+            # read the coords table -- resolve_table raises if it is not a registered native table
             coords_ref = resolve_table(input_zarr, specie, "coords")
-            if not coords_ref.exists:
-                msg = f"Coords table for specie {specie} not found at {coords_ref.location}"
-                logger.error(msg)
-                raise FileNotFoundError(msg)
-
             splits_df = coords_ref.read()
             # check if 'split' column exists
             if "split" not in splits_df.columns:
@@ -223,32 +205,15 @@ def create_tiny_multispecie_zarr(
                 # Copy array-level attributes
                 dest_arr.attrs.update(arr.attrs)
 
-            # save new splits in the same layout as the input: native table, or a legacy sidecar
+            # save the sampled coords as a native table in the tiny copy
             subset_coords = splits_df.reset_index(drop=True)
-            if coords_ref.is_native:
-                publish_native_table(
-                    output_zarr,
-                    dest_specie_group,
-                    "coords",
-                    subset_coords,
-                    produced_by="scripts/create_tiny_dataset.py",
-                )
-                native_species.add(specie)
-            else:
-                output_tables_dir.mkdir(parents=True, exist_ok=True)
-                sidecar_path = output_tables_dir / f"{specie}_coords.parquet"
-                subset_coords.to_parquet(sidecar_path, index=False)
-                # Registered only when the input's own coords table was registered: an
-                # unregistered (genuinely legacy) input stays unregistered in the tiny copy,
-                # matching its own provenance rather than inventing one for it.
-                if coords_ref.entry is not None:
-                    register_table(
-                        store_path=output_zarr,
-                        species=specie,
-                        kind="coords",
-                        table_path=sidecar_path,
-                        produced_by="scripts/create_tiny_dataset.py",
-                    )
+            publish_native_table(
+                output_zarr,
+                dest_specie_group,
+                "coords",
+                subset_coords,
+                produced_by="scripts/create_tiny_dataset.py",
+            )
 
             logger.info(f"SUCCESS: {specie} complete: {len(splits_df)} samples total.")
             logger.info(
@@ -272,9 +237,7 @@ def create_tiny_multispecie_zarr(
     # Verify integrity of the created tiny dataset
     all_valid = True
     for specie in processed_species:
-        is_valid = verify_dataset_integrity(
-            output_zarr, None if specie in native_species else output_tables_dir, specie
-        )
+        is_valid = verify_dataset_integrity(output_zarr, specie)
         if not is_valid:
             all_valid = False
 

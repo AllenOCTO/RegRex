@@ -3,8 +3,8 @@
 # one scalar accessibility value per cell type per region.
 #
 # Mirrors single_species_scalar.yaml but for mouse and restricts each split to
-# windows flagged specific in the dataset's specificity table (native table
-# `<species>/tables/specificity`, or a legacy `<species>_specificity.parquet` sidecar).
+# windows flagged specific in the dataset's own registered native specificity table
+# (`<species>/tables/specificity`).
 #
 # Prerequisites:
 #   1. Zarr built in peak-regression mode with `zarr_build.py` (scalar target,
@@ -26,9 +26,7 @@ split_config:
 
   specificity_filter:
     enabled: true
-    # null uses the dataset's own registered table (native, or its legacy sidecar).
-    # A path is an explicit external parquet override, used as given and not verified.
-    table_path: null
+    # Always the dataset's own registered native specificity table; no override.
     # Filter all splits by default; override to e.g. [train] to keep val/test
     # on the full peak set for comparable metrics.
     apply_to: [train, val, test]

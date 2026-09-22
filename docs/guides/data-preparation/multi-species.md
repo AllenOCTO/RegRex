@@ -243,7 +243,7 @@ dataset.zarr/
 
 See the [Data Preparation Overview](overview.md#native-tables) for the table layout.
 Split assignment (`scripts/assign_orthology_splits.py`) updates each species' coords table
-in place, so `split_config.splits_dir` can be left unset.
+in place; there is no `split_config.splits_dir` to set (it is rejected if present).
 
 ### 6. Create orthology-aware data splits
 
@@ -256,11 +256,9 @@ uv run python scripts/assign_orthology_splits.py \
   --zarr-root /scratch1/basal_ganglia_overlap/dataset.zarr \
   --orthology-graph /data/datasets/sequence_models/alignments/3species_196kb_overlap/results/orthology_graph_remapped.pkl \
   --species Homo_sapiens Macaca_mulatta Callithrix_jacchus \
-  --output-dir /scratch1/basal_ganglia_overlap/split \
   --ratios 0.8 0.1 0.1 \
   --overlap-threshold-percent 30.0 \
-  --seed 42 \
-  2>&1 | tee /scratch1/basal_ganglia_overlap/split/output.log
+  --seed 42
 ```
 
 **Parameters:**
@@ -268,10 +266,13 @@ uv run python scripts/assign_orthology_splits.py \
 - `--zarr-root`: Path to zarr dataset
 - `--orthology-graph`: Orthology graph from alignment pipeline
 - `--species`: Species to include (must match zarr dataset)
-- `--output-dir`: Where to save split assignments
 - `--ratios`: Train/validation/test split proportions
 - `--overlap-threshold-percent`: Minimum overlap to consider windows as overlapping (30% recommended)
 - `--seed`: Random seed for reproducibility
+
+The `split` column is written directly into each species' own registered native coords
+table (via `update_table`) -- there is no separate output directory or sidecar file to
+manage.
 
 <details>
 <summary>Orthology graph details</summary>
@@ -328,61 +329,42 @@ uv run python scripts/assign_orthology_splits.py \
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Homo_sapiens: 597 sequences
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: 724 sequences
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: 628 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     | Saving splits to parquet files...
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     | [Homo_sapiens] Loaded 31426 windows from /scratch1/basal_ganglia_overlap/tables/Homo_sapiens_coords.parquet
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     | [Homo_sapiens] Saved to /scratch1/basal_ganglia_overlap/split/Homo_sapiens_coords_split.parquet
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     | Adding split assignments to the coords tables...
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.table_access | INFO     | [Homo_sapiens] Updated the dataset's coords table with split assignments
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     |   train: 29,473
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     |   val:   1,356
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     |   test:  597
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | [Macaca_mulatta] Loaded 29739 windows from /scratch1/basal_ganglia_overlap/tables/Macaca_mulatta_coords.parquet
+2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | regrex.data.table_access | INFO     | [Macaca_mulatta] Updated the dataset's coords table with split assignments
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | WARNING  | [Macaca_mulatta] 566/29739 windows not in orthology graph (excluded from splits)
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | [Macaca_mulatta] Saved to /scratch1/basal_ganglia_overlap/split/Macaca_mulatta_coords_split.parquet
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   train: 27,095
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   val:   1,354
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   test:  724
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | [Callithrix_jacchus] Loaded 28643 windows from /scratch1/basal_ganglia_overlap/tables/Callithrix_jacchus_coords.parquet
+2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | regrex.data.table_access | INFO     | [Callithrix_jacchus] Updated the dataset's coords table with split assignments
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | WARNING  | [Callithrix_jacchus] 29/28643 windows not in orthology graph (excluded from splits)
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | [Callithrix_jacchus] Saved to /scratch1/basal_ganglia_overlap/split/Callithrix_jacchus_coords_split.parquet
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   train: 26,634
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   val:   1,352
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   test:  628
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | Saved metadata to /scratch1/basal_ganglia_overlap/split/metadata.yaml
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | SUMMARY
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | Files created:
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   /scratch1/basal_ganglia_overlap/split/metadata.yaml
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   /scratch1/basal_ganglia_overlap/split/Homo_sapiens_coords_split.parquet
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   /scratch1/basal_ganglia_overlap/split/Macaca_mulatta_coords_split.parquet
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   /scratch1/basal_ganglia_overlap/split/Callithrix_jacchus_coords_split.parquet
+2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | Updated coords tables:
+2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens: dataset table
+2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   Macaca_mulatta: dataset table
+2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   Callithrix_jacchus: dataset table
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | Total sequences:
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   train: 83,202
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   val: 4,062
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   test: 1,949
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | Next step: Configure datamodule to use these splits:
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   split_config:
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |     method: orthology
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |     splits_dir: /scratch1/basal_ganglia_overlap/split
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
 ```
 
 </details>
 
-**Output files:**
-
-```console
-split/
-├── metadata.yaml                           # Split statistics and parameters
-├── Homo_sapiens_coords_split.parquet       # Human windows with split assignments
-├── Macaca_mulatta_coords_split.parquet     # Macaque windows with split assignments
-└── Callithrix_jacchus_coords_split.parquet # Marmoset windows with split assignments
-```
-
 **Important notes:**
 
 - Some windows may not be in the orthology graph (e.g., 566 macaque windows unmapped)
 - These unmapped windows are excluded from splits
-- Each species gets a separate parquet file with a `split` column indicating train/val/test assignment
+- Each species' own coords table gains a `split` column indicating train/val/test assignment; nothing is written outside the dataset store
 
 ### 7. Configure the `datamodule`
 
@@ -398,7 +380,6 @@ species:
   - Callithrix_jacchus
 split_config:
   method: orthology
-  splits_dir: "/scratch1/basal_ganglia_overlap/split/"
 batch_size: 2
 num_workers: 16
 pin_memory: true
@@ -410,8 +391,8 @@ seed: ${seed}
 **Key parameters:**
 
 - `mode: multi-species`: Enables multi-species data loading
-- `split_config.method: orthology`: Use the orthology-aware splits
-- `split_config.splits_dir`: Directory containing the split parquet files
+- `split_config.method: orthology`: Use the orthology-aware splits already written into each
+  species' own coords table by `scripts/assign_orthology_splits.py` -- no directory to point at
 - `samples_per_specie`: Optional limit on samples per species (null = use all)
 
 ### 8. Understanding the splits
@@ -508,11 +489,13 @@ batch = {
 ### Check split assignments
 
 ```python
-import pandas as pd
+from regrex.data.table_access import load_table
 
-# Load split assignments for each species
+store = "/scratch1/basal_ganglia_overlap/dataset.zarr"
+
+# Load split assignments for each species, from their own registered coords table
 for species in ['Homo_sapiens', 'Macaca_mulatta', 'Callithrix_jacchus']:
-    df = pd.read_parquet(f'/scratch1/basal_ganglia_overlap/split/{species}_coords_split.parquet')
+    df = load_table(store, species, "coords")
 
     print(f"\n{species}:")
     print(f"  Total windows: {len(df)}")
@@ -528,14 +511,14 @@ for species in ['Homo_sapiens', 'Macaca_mulatta', 'Callithrix_jacchus']:
 ### Check orthology relationships
 
 ```python
-import pandas as pd
+from regrex.data.table_access import load_table
+
+store = "/scratch1/basal_ganglia_overlap/dataset.zarr"
 
 # Load coordinates for all species
 coords = {}
 for species in ['Homo_sapiens', 'Macaca_mulatta', 'Callithrix_jacchus']:
-    coords[species] = pd.read_parquet(
-        f'/scratch1/basal_ganglia_overlap/split/{species}_coords_split.parquet'
-    )
+    coords[species] = load_table(store, species, "coords")
 
 # Verify that orthologous windows are in the same split
 # (This requires loading the orthology graph to map which windows are orthologous)

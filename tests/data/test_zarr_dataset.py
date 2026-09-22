@@ -11,6 +11,7 @@ from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
 from regrex.data.augmentations import ReverseComplement, StochasticShift
+from regrex.data.table_access import write_coords_table
 from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
 from regrex.data.target_storage import (
     TARGET_MATERIALIZATIONS_ATTR,
@@ -36,8 +37,6 @@ def toy_zarr_data(tmp_path):
         dict with keys: zarr_root, species_list, split_config, dataset_info
     """
     zarr_root = tmp_path / "test.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     # Create zarr store
     root = zarr.open_group(str(zarr_root), mode="w")
@@ -81,17 +80,19 @@ def toy_zarr_data(tmp_path):
         n_val = int(0.2 * n)
 
         chroms = ["chr1"] * n_train + ["chr2"] * n_val + ["chr3"] * (n - n_train - n_val)
+        ids = [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)]
+        grp.create_array("id", data=np.array(ids))
         coords_df = pd.DataFrame(
             {
                 "chrom": chroms,
                 "start": np.arange(n) * 1000,
                 "end": (np.arange(n) + 1) * 1000,
-                "id": [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)],
+                "id": ids,
                 "left_pad": np.zeros(n, dtype=int),
                 "right_pad": np.zeros(n, dtype=int),
             }
         )
-        coords_df.to_parquet(tables_dir / f"{species}_coords.parquet", index=False)
+        write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
 
     # Create split config for chromosome-based splits
     split_config = {
@@ -210,8 +211,6 @@ def test_reverse_complement_index_mode_correctness(toy_zarr_data):
 def test_reverse_complement_index_mode_preserves_n_and_padding(tmp_path):
     """RC must leave N (index=4) and padding (index=-1) positions unchanged."""
     zarr_root = tmp_path / "ns.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     root = zarr.open_group(str(zarr_root), mode="w")
     _, T, C, n = 10, 4, 2, 20
@@ -225,17 +224,19 @@ def test_reverse_complement_index_mode_preserves_n_and_padding(tmp_path):
     grp.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
 
     chroms = ["chr1"] * 12 + ["chr2"] * 4 + ["chr3"] * 4
+    ids = [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)]
+    grp.create_array("id", data=np.array(ids))
     coords_df = pd.DataFrame(
         {
             "chrom": chroms,
             "start": np.arange(n) * 1000,
             "end": (np.arange(n) + 1) * 1000,
-            "id": [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)],
+            "id": ids,
             "left_pad": np.zeros(n, dtype=int),
             "right_pad": np.zeros(n, dtype=int),
         }
     )
-    coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
+    write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
 
     split_config = {
         "method": "chromosome",
@@ -275,8 +276,6 @@ def test_reverse_complement_index_mode_preserves_n_and_padding(tmp_path):
 def test_reverse_complement_onehot_mode(toy_zarr_data, tmp_path):
     """Test reverse complement augmentation with one-hot encoded sequences (float32)."""
     zarr_root = tmp_path / "onehot.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     root = zarr.open_group(str(zarr_root), mode="w")
     L, T, C, n = 100, 8, 5, 40
@@ -294,17 +293,19 @@ def test_reverse_complement_onehot_mode(toy_zarr_data, tmp_path):
     n_train = int(0.6 * n)
     n_val = int(0.2 * n)
     chroms = ["chr1"] * n_train + ["chr2"] * n_val + ["chr3"] * (n - n_train - n_val)
+    ids = [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)]
+    grp.create_array("id", data=np.array(ids))
     coords_df = pd.DataFrame(
         {
             "chrom": chroms,
             "start": np.arange(n) * 1000,
             "end": (np.arange(n) + 1) * 1000,
-            "id": [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)],
+            "id": ids,
             "left_pad": np.zeros(n, dtype=int),
             "right_pad": np.zeros(n, dtype=int),
         }
     )
-    coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
+    write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
 
     split_config = {
         "method": "chromosome",
@@ -360,8 +361,6 @@ def test_reverse_complement_disabled_for_val_test(toy_zarr_data):
 def shift_zarr_data(tmp_path):
     """Toy zarr dataset with a shift_pad-widened stored sequence for stochastic-shift tests."""
     zarr_root = tmp_path / "shift.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     root = zarr.open_group(str(zarr_root), mode="w")
     shift_pad = 5
@@ -376,17 +375,19 @@ def shift_zarr_data(tmp_path):
     grp.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
 
     chroms = ["chr1"] * n
+    ids = [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)]
+    grp.create_array("id", data=np.array(ids))
     coords_df = pd.DataFrame(
         {
             "chrom": chroms,
             "start": np.arange(n) * 1000,
             "end": (np.arange(n) + 1) * 1000,
-            "id": [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)],
+            "id": ids,
             "left_pad": np.zeros(n, dtype=int),
             "right_pad": np.zeros(n, dtype=int),
         }
     )
-    coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
+    write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
 
     split_config = {"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []}
     return {"zarr_root": zarr_root, "split_config": split_config, "shift_pad": shift_pad, "L": L}
@@ -1199,8 +1200,6 @@ def test_training_loop_simulation(toy_zarr_data):
 def padded_zarr_data(tmp_path):
     """Zarr dataset with one padded window (left_pad=100) and one unpadded window."""
     zarr_root = tmp_path / "pad_test.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     root = zarr.open_group(str(zarr_root), mode="w")
     L, T, C = 1000, 8, 3
@@ -1212,12 +1211,14 @@ def padded_zarr_data(tmp_path):
     grp.create_array("target", data=np.abs(np.random.randn(N, T, C)).astype(np.float32))
     grp.attrs["celltype_names"] = [f"ct{i}" for i in range(C)]
 
+    ids = ["chr1_0_1000", "chr1_5000_6000"]
+    grp.create_array("id", data=np.array(ids))
     coords_df = pd.DataFrame(
         {
             "chrom": ["chr1", "chr1"],
             "start": [0, 5000],
             "end": [1000, 6000],
-            "id": ["chr1_0_1000", "chr1_5000_6000"],
+            "id": ids,
             # First window: 100 bp left pad, 0 right pad
             "left_pad": [100, 0],
             "right_pad": [0, 0],
@@ -1226,7 +1227,7 @@ def padded_zarr_data(tmp_path):
             "tgt_n_right_invalid": [0, 0],
         }
     )
-    coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
+    write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
 
     return {"zarr_root": zarr_root, "L": L, "T": T, "C": C}
 
@@ -1290,10 +1291,8 @@ def test_dataset_returns_target_mask(padded_zarr_data):
 
 
 def test_legacy_dataset_without_padding_columns_omits_target_mask(tmp_path):
-    """A legacy parquet without padding metadata cannot provide an explicit target mask."""
+    """A coords table without padding metadata cannot provide an explicit target mask."""
     zarr_root = tmp_path / "legacy.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     root = zarr.open_group(str(zarr_root), mode="w")
     L, T, C = 100, 4, 2
@@ -1303,11 +1302,11 @@ def test_legacy_dataset_without_padding_columns_omits_target_mask(tmp_path):
     grp.create_array("target", data=np.abs(np.random.randn(2, T, C)).astype(np.float32))
     grp.attrs["celltype_names"] = ["ct0", "ct1"]
 
-    # Legacy parquet: no left_pad / right_pad columns
-    coords_df = pd.DataFrame(
-        {"chrom": ["chr1", "chr1"], "start": [0, 100], "end": [100, 200], "id": ["chr1_0_100", "chr1_100_200"]}
-    )
-    coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
+    # Legacy schema: no left_pad / right_pad columns
+    ids = ["chr1_0_100", "chr1_100_200"]
+    grp.create_array("id", data=np.array(ids))
+    coords_df = pd.DataFrame({"chrom": ["chr1", "chr1"], "start": [0, 100], "end": [100, 200], "id": ids})
+    write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
 
     ds = SingleSpecieDataset(
         zarr_root=zarr_root,
@@ -1324,8 +1323,6 @@ def test_legacy_dataset_without_padding_columns_omits_target_mask(tmp_path):
 def test_legacy_target_invalidity_falls_back_to_content_mask(tmp_path, caplog):
     """Legacy padding columns still produce content_mask without overriding target validity."""
     zarr_root = tmp_path / "legacy_target_mask.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     root = zarr.open_group(str(zarr_root), mode="w")
     grp = root.create_group("human")
@@ -1333,7 +1330,8 @@ def test_legacy_target_invalidity_falls_back_to_content_mask(tmp_path, caplog):
     seq_arr.attrs["shift_pad"] = 0
     grp.create_array("target", data=np.ones((1, 4, 2), dtype=np.float32))
     grp.attrs["celltype_names"] = ["ct0", "ct1"]
-    pd.DataFrame(
+    grp.create_array("id", data=np.array(["chr1_0_512"]))
+    coords_df = pd.DataFrame(
         {
             "chrom": ["chr1"],
             "start": [0],
@@ -1342,7 +1340,8 @@ def test_legacy_target_invalidity_falls_back_to_content_mask(tmp_path, caplog):
             "left_pad": [256],
             "right_pad": [0],
         }
-    ).to_parquet(tables_dir / "human_coords.parquet", index=False)
+    )
+    write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
 
     ds = SingleSpecieDataset(
         zarr_root=zarr_root,
@@ -1359,33 +1358,27 @@ def test_legacy_target_invalidity_falls_back_to_content_mask(tmp_path, caplog):
 
 
 def test_coords_row_count_must_match_zarr(tmp_path):
-    """Padding metadata must preserve row correspondence with zarr arrays."""
+    """Publishing a coords table with fewer rows than the zarr arrays must be rejected at write time."""
     zarr_root = tmp_path / "mismatched_coords.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
-
     root = zarr.open_group(str(zarr_root), mode="w")
     grp = root.create_group("human")
     grp.create_array("seq", data=np.zeros((2, 100), dtype=np.int8))
     grp.create_array("target", data=np.ones((2, 4, 1), dtype=np.float32))
+    grp.create_array("id", data=np.array(["chr1_0_100", "chr1_100_200"]))
     grp.attrs["celltype_names"] = ["ct0"]
-    pd.DataFrame(
+    coords_df = pd.DataFrame(
         {
             "chrom": ["chr1"],
             "start": [0],
             "end": [100],
+            "id": ["chr1_0_100"],
             "left_pad": [0],
             "right_pad": [0],
         }
-    ).to_parquet(tables_dir / "human_coords.parquet", index=False)
+    )
 
     with pytest.raises(ValueError, match="1 rows.*2"):
-        SingleSpecieDataset(
-            zarr_root=zarr_root,
-            split="train",
-            species="human",
-            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []},
-        )
+        write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
 
 
 def test_single_specie_dataset_selects_published_target_array(toy_zarr_data) -> None:

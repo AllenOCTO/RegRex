@@ -1,4 +1,4 @@
-"""Compute per-species specificity sidecar parquets from a built zarr.
+"""Compute per-species specificity tables from a built zarr.
 
 Usage:
     uv run python scripts/compute_specificity.py \
@@ -9,11 +9,9 @@ Usage:
         preprocess.rule=std \
         preprocess.std_threshold=1.0
 
-``preprocess.zarr_root`` accepts either the dataset directory or the ``*.zarr`` store
-inside it. By default each species' table is stored natively in the store at
-``<species>/tables/specificity`` and registered in the dataset table inventory. Set
-``preprocess.tables_dir`` to write the legacy ``<tables_dir>/<species>_specificity.parquet``
-sidecar there instead (also registered).
+``preprocess.zarr_root`` accepts either the dataset directory or the ``*.zarr`` store inside it.
+Each species' table is stored natively in the store at ``<species>/tables/specificity`` and
+registered in the dataset table inventory.
 """
 
 from __future__ import annotations
@@ -23,57 +21,38 @@ import zarr
 from omegaconf import DictConfig, OmegaConf
 
 from regrex.data.dataset import resolve_store_path
-from regrex.data.specificity import compute_specificity, write_specificity_parquet
-from regrex.data.table_access import publish_native_table, resolve_table, resolve_tables_dir
-from regrex.data.table_inventory import register_table
+from regrex.data.specificity import compute_specificity
+from regrex.data.table_access import publish_native_table, resolve_table
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import path_exists, rjoin
+from regrex.utils.remote_paths import path_exists
 
 logger = setup_logger(__name__)
 
 
-def resolve_output_paths(cfg: dict) -> tuple[str, list[str], dict[str, str | None]]:
-    """Resolve the store, species, and per-species output parquet paths.
+def _resolve_species(cfg: dict) -> tuple[str, list[str]]:
+    """The store path and species list from a preprocess config.
 
     Paths stay strings throughout: ``pathlib.Path`` mangles fsspec URLs
     (``gs://b/x`` -> ``gs:/b/x``), which would corrupt remote datasets.
-
-    Args:
-        cfg: Preprocess config with ``zarr_root``, ``species``, and optional ``tables_dir``.
-
-    Returns:
-        Tuple of (store path, species list, mapping of species to output parquet path). The
-        path is ``None`` when ``tables_dir`` is unset: the table is then stored natively in
-        the store rather than as a parquet sidecar.
     """
     store_path = resolve_store_path(cfg["zarr_root"])
     species = cfg["species"]
     species_list = [species] if isinstance(species, str) else list(species)
-    if cfg.get("tables_dir") is None:
-        return store_path, species_list, dict.fromkeys(species_list)
-    tables_dir = resolve_tables_dir(store_path, cfg["tables_dir"])
-    out_paths = {sp: rjoin(tables_dir, f"{sp}_specificity.parquet") for sp in species_list}
-    return store_path, species_list, out_paths
+    return store_path, species_list
 
 
-def _existing_table_location(store_path: str, species: str, out_path: str | None) -> str | None:
-    """Location of a specificity table that would be overwritten, or ``None``.
-
-    A registered table whose file/group went missing counts as absent: there is nothing to overwrite.
-    """
-    if out_path is not None:
-        return out_path if path_exists(out_path) else None
+def _already_registered(store_path: str, species: str) -> bool:
+    """True when this species already has a registered (native) specificity table."""
     try:
-        ref = resolve_table(store_path, species, "specificity", verify=False)
+        resolve_table(store_path, species, "specificity", verify=False)
     except FileNotFoundError:
-        return None
-    return ref.location if ref.exists else None
+        return False
+    return True
 
 
 def run(cfg: dict) -> None:
-    """Compute and write the specificity sidecar for each configured species."""
-    # Accept either the dataset directory or the store path inside it.
-    store_path, species_list, out_paths = resolve_output_paths(cfg)
+    """Compute and publish the specificity table for each configured species."""
+    store_path, species_list = _resolve_species(cfg)
     if not path_exists(store_path):
         msg = f"zarr_root does not exist: {store_path}"
         logger.error(msg)
@@ -87,10 +66,10 @@ def run(cfg: dict) -> None:
     overwrite = bool(cfg.get("overwrite", False))
 
     for species in species_list:
-        out_path = out_paths[species]
-        existing = _existing_table_location(store_path, species, out_path)
-        if existing is not None and not overwrite:
-            msg = f"[{species}] {existing} already exists. Pass preprocess.overwrite=true to replace it."
+        if _already_registered(store_path, species) and not overwrite:
+            msg = (
+                f"[{species}] a specificity table is already registered. Pass preprocess.overwrite=true to replace it."
+            )
             logger.error(msg)
             raise FileExistsError(msg)
 
@@ -103,27 +82,16 @@ def run(cfg: dict) -> None:
             aggregator=aggregator,  # type: ignore[arg-type]
             chunk_size=chunk_size,
         )
-        if out_path is None:
-            # Native table; published (registered) only after it was written and read back.
-            species_group = zarr.open_group(store_path, mode="a")[species]
-            publish_native_table(
-                store_path,
-                species_group,  # type: ignore[arg-type]
-                "specificity",
-                df,
-                produced_by="scripts/compute_specificity.py",
-                provenance=meta,
-            )
-        else:
-            write_specificity_parquet(df, meta, out_path)
-            # Publish to the dataset inventory only after a successful write.
-            register_table(
-                store_path=store_path,
-                species=species,
-                kind="specificity",
-                table_path=out_path,
-                produced_by="scripts/compute_specificity.py",
-            )
+        # Published (registered) only after it was written and read back.
+        species_group = zarr.open_group(store_path, mode="a")[species]
+        publish_native_table(
+            store_path,
+            species_group,  # type: ignore[arg-type]
+            "specificity",
+            df,
+            produced_by="scripts/compute_specificity.py",
+            provenance=meta,
+        )
 
 
 @hydra.main(version_base=None, config_path="../conf", config_name="config_specificity")

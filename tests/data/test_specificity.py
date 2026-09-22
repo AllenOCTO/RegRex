@@ -20,6 +20,7 @@ from regrex.data.specificity import (
     load_specificity_mask,
     write_specificity_parquet,
 )
+from regrex.data.table_access import publish_native_table, write_coords_table
 from regrex.data.zarr_dataset import SingleSpecieDataset
 
 # ---------------------------------------------------------------------------
@@ -117,8 +118,6 @@ def test_apply_std_rule_matches_manual():
 def specific_zarr(tmp_path):
     """Toy zarr with 40 regions, T=1, F=4, deliberately mixed specificity."""
     zarr_root = tmp_path / "test.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     species = "Homo_sapiens"
     n, f = 40, 4
@@ -147,7 +146,7 @@ def specific_zarr(tmp_path):
     ids = np.array([f"chr1_{i}_{i + 1}" for i in range(n)], dtype="U40")
     grp.create_array("id", data=ids)
 
-    # coords parquet — all on chr1 so we can put everything into train.
+    # coords table — all on chr1 so we can put everything into train.
     coords = pd.DataFrame(
         {
             "chrom": ["chr1"] * n,
@@ -158,11 +157,10 @@ def specific_zarr(tmp_path):
             "right_pad": np.zeros(n, dtype=int),
         }
     )
-    coords.to_parquet(tables_dir / f"{species}_coords.parquet", index=False)
+    write_coords_table(str(zarr_root), grp, coords, produced_by="test fixture")
 
     return {
         "zarr_root": zarr_root,
-        "tables_dir": tables_dir,
         "species": species,
         "n_broad": n // 2,
         "n_specific": n // 2,
@@ -320,9 +318,16 @@ def _write_sidecar(specific_zarr, std_threshold: float = 0.0):
         rule="std",
         std_threshold=std_threshold,
     )
-    out_path = specific_zarr["tables_dir"] / f"{specific_zarr['species']}_specificity.parquet"
-    write_specificity_parquet(df, meta, out_path)
-    return df, out_path
+    species_group = zarr.open_group(str(specific_zarr["zarr_root"]), mode="a")[specific_zarr["species"]]
+    publish_native_table(
+        specific_zarr["zarr_root"],
+        species_group,
+        "specificity",
+        df,
+        produced_by="test fixture",
+        provenance=meta,
+    )
+    return df, None
 
 
 def test_dataset_filter_reduces_indices_to_specific_only(specific_zarr):
@@ -420,7 +425,7 @@ def test_dataset_filter_missing_sidecar_raises(specific_zarr):
         "test_chroms": [],
         "specificity_filter": {"enabled": True},
     }
-    with pytest.raises(FileNotFoundError, match="specificity sidecar"):
+    with pytest.raises(FileNotFoundError, match="no specificity table is registered"):
         SingleSpecieDataset(
             zarr_root=specific_zarr["zarr_root"],
             split="train",

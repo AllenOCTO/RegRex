@@ -302,7 +302,6 @@ def write_species(
     L: int,  # length of the stored sequence window
     bin_size: int | None,  # size of each target bin; None (with target_length None) -> one bin per BED region
     B: int,  # batch size
-    tables_dir: Path | None = None,  # None -> native table in the store; a directory -> legacy parquet sidecar there
     target_length: int | None = None,  # central region to score; None -> full window L (or BED region, see below)
     chunk_size: int | None = None,
     agg_name: Literal["mean", "sum"] = "mean",
@@ -703,7 +702,7 @@ def write_species(
     logger.info(f"[{name}] Added id array: shape={id_arr.shape}")
 
     coords_location = write_coords_table(
-        store_path_of(root), g, coords, tables_dir=tables_dir, produced_by="regrex.data.zarr_build.write_species"
+        store_path_of(root), g, coords, produced_by="regrex.data.zarr_build.write_species"
     )
     logger.info(f"[{name}] wrote coords table: {coords_location}")
 

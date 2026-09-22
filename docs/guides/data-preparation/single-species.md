@@ -293,7 +293,7 @@ for batch in train_loader:
 
 - `batch['seq']`: Sequence `[batch_size, seq_length]` (A=0, C=1, G=2, T=3, N=4)
 - `batch['target']`: Target data `[batch_size, n_bins, n_celltypes]`
-- `batch['index']`: Index id that can be mapped back to genomic coordinates from the parquet table
+- `batch['index']`: Index id that can be mapped back to genomic coordinates from the coords table
 
 Optionally, if similarity data is included:
 

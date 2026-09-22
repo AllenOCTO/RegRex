@@ -18,7 +18,7 @@ visible, not just asserted.
 Usage:
     CUDA_VISIBLE_DEVICES="" uv run python scripts/validate_tfr_zarr.py \
         --source enformer --species-dir /scratch/kasia/basenji_barnyard/data/human \
-        --zarr-root gs://.../dataset.zarr --tables gs://.../tables --species human \
+        --zarr-root gs://.../dataset.zarr --species human \
         --input-length 196608 --bin-size 128 --genome-index 0 --out-dir /tmp/val_enformer
 """
 
@@ -68,7 +68,6 @@ def validate(
     source: str,
     species_dir: str,
     zarr_root: str,
-    tables: str | None,
     species: str,
     input_length: int,
     bin_size: int,
@@ -90,7 +89,7 @@ def validate(
         logger.error(msg)
         raise ValueError(msg)
 
-    coords = load_table(zarr_root, species, "coords", tables_dir_override=tables)
+    coords = load_table(zarr_root, species, "coords")
     base = _split_base_offsets(coords)
     tfr_dir = rjoin(species_dir, "tfrecords")
     # Records/shard is constant (last shard partial), so a source record at (shard i, record j)
@@ -287,11 +286,6 @@ def main():
     p.add_argument("--source", required=True, choices=list(SOURCE_SPECS))
     p.add_argument("--species-dir", required=True)
     p.add_argument("--zarr-root", required=True)
-    p.add_argument(
-        "--tables",
-        default=None,
-        help="directory of legacy <species>_coords.parquet files; default: the dataset's own coords table",
-    )
     p.add_argument("--species", required=True)
     p.add_argument("--input-length", type=int, required=True)
     p.add_argument("--bin-size", type=int, required=True)
@@ -309,7 +303,6 @@ def main():
         a.source,
         a.species_dir,
         a.zarr_root,
-        a.tables,
         a.species,
         a.input_length,
         a.bin_size,

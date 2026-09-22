@@ -63,13 +63,6 @@ usage patterns.
       show_source: true
       members_order: source
 
-## Table migration
-
-::: regrex.data.table_migration
-    options:
-      show_source: true
-      members_order: source
-
 ## Zarr dataset
 
 ::: regrex.data.zarr_dataset

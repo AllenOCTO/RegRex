@@ -9,7 +9,9 @@ species:
   - mouse
 split_config:
   method: orthology
-  splits_dir: ???
+  # Coordinates always come from the dataset's own registered native coords table, which
+  # must already carry the 'split' column (scripts/assign_orthology_splits.py or
+  # regrex.data.tfr_to_zarr.assign_dataset_splits_from_folds writes it in place).
 batch_size: 1
 num_workers: 8
 pin_memory: true

@@ -85,7 +85,6 @@ def build_orthology_index(
     zarr_root: str | Path,
     orthology_graph: nx.Graph,
     species_list: list[str],
-    tables_dir: str | Path | None = None,
     add_within_species_edges: bool = True,
     overlap_threshold_percent: float = 30.0,
 ) -> dict:
@@ -96,9 +95,6 @@ def build_orthology_index(
         zarr_root: Path or fsspec URL to zarr root (e.g., toy_dataset.zarr, gs://bucket/x.zarr)
         orthology_graph: NetworkX graph with (species, window_id) nodes
         species_list: List of species names
-        tables_dir: Directory of legacy ``<species>_coords.parquet`` files. Default: each
-            species' coords table as resolved by :mod:`regrex.data.table_access` (native table
-            in the store, or the registered/canonical parquet sidecar).
         add_within_species_edges: If True, add edges for overlapping windows
                                  within each species (default: True)
         overlap_threshold_percent: Minimum overlap % to add edge (default: 30.0)
@@ -114,15 +110,11 @@ def build_orthology_index(
     """
     logger.info(f"Building orthology index for {len(species_list)} species")
 
-    # Load coordinate tables for each species
+    # Load coordinate tables for each species -- resolve_table raises if a species has no
+    # registered native coords table.
     species_coords = {}
     for species in species_list:
-        coords_ref = resolve_table(zarr_root, species, "coords", tables_dir_override=tables_dir)
-        if not coords_ref.exists:
-            msg = f"Coords file not found: {coords_ref.location}"
-            logger.error(msg)
-            raise FileNotFoundError(msg)
-        species_coords[species] = coords_ref.read()
+        species_coords[species] = resolve_table(zarr_root, species, "coords").read()
         logger.info(f"  {species}: {len(species_coords[species])} windows")
 
     # Add within-species overlap edges

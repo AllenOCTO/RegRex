@@ -4,7 +4,8 @@ mode: single-species
 species: Homo_sapiens
 split_config:
   method: chromosome
-  tables_dir: ??  # Path to coordinate tables (Borzoi- or AlphaGenome-format, see data preparation guide)
+  # Coordinates always come from the dataset's own registered native coords table; migrate a
+  # legacy dataset first with scripts/migrate_dataset_tables.py if it predates native tables.
   # 'auto' train: take every chromosome not in val/test. Use [] for no windows.
   train_chroms: auto
   val_chroms: [chr8, chr18]
