@@ -194,54 +194,42 @@ tooling (`scripts/migrate_dataset_tables.py`), never a runtime storage format th
 reads from. A dataset built or edited with current tooling always has a registered native
 table, so this is not a hypothetical restriction.
 
-`open_dataset(...)`/`.describe()` remain read-only inspection and are unaffected: they
-still report whether a dataset has a native table, an unmigrated Parquet sidecar, or
-neither, precisely so you can tell *why* loading it with `SingleSpecieDataset` would fail:
-
-| `coords=` / `specificity=` | Meaning |
-|----------------------------|---------|
-| `yes[native]` | Native table registered in the store; loadable, integrity-checked. |
-| `yes[registered-parquet]` | Parquet sidecar registered by an old builder; **not** loadable -- migrate it. |
-| `yes[unregistered-parquet]` | Legacy sidecar with no integrity record; **not** loadable -- migrate it. |
-| `no` | Not present. |
+`open_dataset(...)` enforces the same boundary. It succeeds only when every species has a
+registered, present native `coords` table. A registered specificity table, when present, must also
+be native. This makes old layouts fail at the dataset boundary instead of appearing usable and
+failing later during training.
 
 With `split_config.method: orthology`, the dataset's own coords table must carry the
 `split` column.
 
 ### Integrity and cache identity
 
-The store root carries a **table inventory**: for every registered table its kind,
-storage (`zarr` or `parquet`), location, row count, digest, and the tool that produced it.
+The store root carries a **table inventory**: for every registered native table its kind,
+store-relative location, row count, logical digest, and the tool that produced it.
 Builders and scripts register a table only after writing it successfully, so the inventory
-never advertises a table that does not exist. An inventory that references a native table
-is stamped `version: 2`, so a reader that only knows Parquet sidecars fails loudly
-instead of missing the tables; Parquet-only inventories stay at `version: 1`.
+never advertises a table that does not exist. An inventory that references a native table is stamped `version: 2`, so readers that
+understand the inventory can reject the format explicitly instead of silently treating
+native tables as absent. Truly old releases that predate native-table support cannot read
+the native tables; keep legacy sidecars only until those releases are retired.
 
-- **Digest.** A Parquet table's digest is the SHA-256 of the file bytes. A native table's
-  digest is a SHA-256 over its *logical* content: column names, order, logical dtypes,
+- **Digest.** A native table's digest is a SHA-256 over its *logical* content: column names, order, logical dtypes,
   values and nulls. Rechunking, recompression or moving the dataset does not change it;
   changing any value, dtype, column or row order does. Provenance attributes are
-  excluded, and per-column digests are stored to name the column that changed. The two
-  digests are unrelated and never compared.
+  excluded, and per-column digests are stored to name the column that changed.
 - **Verification** happens once per dataset construction (or explicitly via
   `RegRexDataset.verify_tables()`), never per sample. It reads only the table's columns,
   not `seq` or `target`. `open_dataset()` and `.describe()` read attributes and array
   metadata only.
-- **Cache identity.** Every table a dataset actually reads enters its cache identity,
-  never its filesystem path. Verified registered tables reuse their registered digest;
-  overridden, unregistered, or unverified tables are digested from what is on disk and
-  marked `verified: false`. Native identities carry `storage: "zarr"`. A relocated,
-  unchanged dataset keeps its identity.
-- **Partial writes and concurrency.** Zarr has no transactions. A native table is written,
-  read back and matched against its digest *before* it is registered, so an interrupted
-  writer leaves either an unregistered group (ignored) or, when overwriting a registered
-  table, a stale digest (readers raise). Rewriting a table while another process reads it,
-  or registering tables from several processes into one store at once, is not supported.
-- **External tables** (inspection only). A Parquet sidecar registered from outside the
-  dataset directory is recorded as **external** by absolute path (remote URLs verbatim):
-  `open_dataset(...).describe()` reports it and `is_self_contained` is `False`. Native
-  tables cannot be external -- they always live inside the store -- so this applies only to
-  legacy Parquet registrations, never to what `SingleSpecieDataset` actually loads.
+- **Cache identity.** Every native table a dataset actually reads enters its cache identity,
+  never its filesystem path. Verified registered tables reuse their registered logical digest;
+  with verification disabled, the table is digested from what is on disk and marked
+  `verified: false`. Native identities carry `storage: "zarr"`. A relocated, unchanged
+  dataset keeps its identity.
+- **Partial writes and concurrency.** A rewrite is stored as a new immutable generation,
+  read back and matched against its digest, and only then published by changing the inventory
+  pointer. A failed write or failed inventory update leaves the previous generation registered
+  and readable. Unregistered generations are ignored and may be cleaned up later. Concurrent
+  writers of one inventory are not supported.
 
 ### Migrating a legacy dataset
 
@@ -266,73 +254,20 @@ After migration:
 
 - readers use the native table, and rows, masks and targets selected by every split and
   specificity filter are identical to before;
-- the registration records the source path and byte digest (`migrated_from`), so rolling
-  back is `register_table(...)` on the original file;
+- the registration records the source path and byte digest (`migrated_from`) for lineage;
 - cache identities change **once** (`storage: "zarr"` and a logical digest), so evaluation
   caches recompute; they are never matched against the old Parquet digest;
-- the Parquet files are now unused but kept. Delete them yourself once you no longer need
-  older RegRex versions: releases without native-table support ignore the native tables,
-  and would read missing coords as all-valid masks unless the sidecars are still there.
+- the Parquet files are now unused but kept. Delete them yourself once you no longer need older releases.
+  Older RegRex versions: releases without native-table support cannot consume native tables
+  and must not be used with a migrated dataset. Keep the original sidecars only until those
+  releases are retired.
 
 New builder output (`build_from_cfg`, `convert_species`, `scripts/compute_specificity.py`,
 `scripts/assign_orthology_splits.py`) is always native; there is no `tables_dir` parameter
 to opt into writing a Parquet sidecar instead.
 
-A minimal synthetic example: build a legacy (Parquet-registered) dataset, confirm
-`SingleSpecieDataset` refuses to load it, migrate it from the command line, and check the
-selection is unchanged afterward.
-
-```python
-import subprocess
-import sys
-from pathlib import Path
-
-import numpy as np
-import pandas as pd
-import zarr
-
-from regrex.data.dataset import open_dataset, stamp_schema_version
-from regrex.data.table_inventory import register_table
-from regrex.data.zarr_dataset import SingleSpecieDataset
-
-n, length = 8, 24
-ids = [f"w{i}" for i in range(n)]
-Path("dataset_dir/tables").mkdir(parents=True)
-root = zarr.open_group("dataset_dir/data.zarr", mode="w")
-stamp_schema_version(root)
-human = root.create_group("human")
-human.create_array("seq", data=np.zeros((n, length), dtype=np.uint8))
-human.create_array("target", data=np.ones((n, 4, 3), dtype=np.float32))
-human.create_array("id", data=np.array(ids, dtype="U8"))
-
-# a legacy dataset: registered Parquet sidecars (this is what migration is for)
-coords = pd.DataFrame({"chrom": ["chr1"] * 4 + ["chr2"] * 4, "start": range(n), "end": range(1, n + 1), "id": ids})
-spec = pd.DataFrame({"id": ids, "specificity": np.linspace(0, 1, n, dtype="float32"), "is_specific": [True, False] * 4})
-for kind, table in {"coords": coords, "specificity": spec}.items():
-    path = f"dataset_dir/tables/human_{kind}.parquet"
-    table.to_parquet(path, index=False)
-    register_table("dataset_dir/data.zarr", "human", kind, path, produced_by="example")
-
-print(open_dataset("dataset_dir"))          # coords=yes[registered-parquet] specificity=yes[registered-parquet]
-
-split = {
-    "method": "chromosome",
-    "train_chroms": ["chr1"],
-    "val_chroms": ["chr2"],
-    "test_chroms": [],
-    "specificity_filter": {"enabled": True},
-}
-try:
-    SingleSpecieDataset("dataset_dir", split="train", species="human", split_config=split)
-except FileNotFoundError as exc:
-    print(exc)  # ... registered as a Parquet sidecar, not a native Zarr table; run `... migrate_dataset_tables.py`
-
-subprocess.run([sys.executable, "scripts/migrate_dataset_tables.py", "--dataset", "dataset_dir"], check=True)
-
-after = SingleSpecieDataset("dataset_dir", split="train", species="human", split_config=split)
-assert list(after.indices) == [0, 2]
-print(open_dataset("dataset_dir"))          # coords=yes[native] specificity=yes[native]
-```
+Legacy dataset construction is intentionally not a package API. Use the migration command above
+for existing sidecars; use the current builders for all newly created datasets.
 
 !!! note "Target-processing additions (#411)"
     The in-flight target-processing work adds derived `target__<pipeline_id>` arrays inside
@@ -379,7 +314,7 @@ print(open_dataset("dataset_dir"))          # coords=yes[native] specificity=yes
 
 Datasets are built through the Hydra-configured `zarr_build` entry point, not a direct
 function call: the build reads a `preprocess` config (genome, regions, bigWigs, window and
-bin sizes) from `conf/` and writes the store plus its `tables/` sidecars.
+bin sizes) from `conf/` and writes the store with its registered native tables.
 
 ```bash
 uv run python -m regrex.data.zarr_build preprocess=single_species

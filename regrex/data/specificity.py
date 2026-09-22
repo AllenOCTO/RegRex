@@ -2,15 +2,14 @@
 Per-region specificity scoring for peak-regression fine-tuning.
 
 Produces a per-region scalar (Gini or proportion) across cell types and a
-boolean ``is_specific`` flag, stored as the native Zarr table ``<species>/tables/specificity``
-(or, for legacy datasets and explicit ``tables_dir`` overrides, a sidecar parquet next to
-``<species>_coords.parquet``). Downstream, :class:`~regrex.data.zarr_dataset.SingleSpecieDataset`
+boolean ``is_specific`` flag for the native Zarr table ``<species>/tables/specificity``.
+Downstream, :class:`~regrex.data.zarr_dataset.SingleSpecieDataset`
 can filter its split indices to keep only rows flagged specific, enabling
 two-stage training (pretrain on all peaks, then fine-tune on specific peaks).
 
 Table schema
 ------------
-Native: ``<species>/tables/specificity``; legacy: ``<tables_dir>/<species>_specificity.parquet``
+Native: ``<species>/tables/specificity``
 
 Columns:
     id           str    Must match ``<species>/id[i]`` in the zarr.
@@ -19,23 +18,19 @@ Columns:
     is_specific  bool   Result of applying the configured rule + threshold.
 
 Provenance (method, rule, thresholds, aggregator, zarr_root, and the RegRex version) is kept
-in the native table's ``regrex_provenance`` attr, or the parquet key-value metadata.
+in the native table's regrex_provenance attr.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Literal, cast
 
 import numpy as np
 import pandas as pd
-import pyarrow as pa
-import pyarrow.parquet as pq
 import zarr
 
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import is_remote, open_binary_write, path_exists
 
 logger = setup_logger(__name__)
 
@@ -45,8 +40,6 @@ __all__ = [
     "compute_proportion",
     "apply_std_rule",
     "compute_specificity",
-    "write_specificity_parquet",
-    "load_specificity_mask",
     "specificity_mask_from_frame",
 ]
 
@@ -210,7 +203,7 @@ def compute_specificity(
     """Compute the specificity table for one species.
 
     Reads ``<zarr_root>/<species>/target`` and ``<zarr_root>/<species>/id`` and
-    returns the sidecar dataframe alongside a metadata dict recording the
+    returns the native-table dataframe alongside a metadata dict recording the
     exact parameters used (for provenance).
 
     The target array is streamed over the region (``N``) axis in ``chunk_size``
@@ -229,7 +222,7 @@ def compute_specificity(
         chunk_size: Number of regions read per streaming block.
 
     Returns:
-        Tuple of (dataframe with the sidecar schema, metadata dict).
+        Tuple of (dataframe with the native table schema, metadata dict).
 
     Raises:
         ValueError: If the zarr layout is not as expected, or the method/rule is
@@ -306,76 +299,6 @@ def compute_specificity(
     return df, meta
 
 
-def write_specificity_parquet(
-    df: pd.DataFrame,
-    metadata: dict,
-    out_path: Path | str,
-) -> Path | str:
-    """Write the specificity dataframe to parquet with metadata embedded.
-
-    Args:
-        df: Dataframe with columns id, specificity, method, is_specific.
-        metadata: Provenance dict serialized under the ``regrex_specificity``
-            parquet key.
-        out_path: Destination file path or URL. Local parent directories are created.
-
-    Returns:
-        The resolved output path (a ``Path`` locally, the URL string when remote).
-    """
-    import regrex
-
-    table = pa.Table.from_pandas(df, preserve_index=False)
-    md = dict(table.schema.metadata or {})
-
-    metadata_out = dict(metadata)
-    metadata_out.setdefault("regrex_version", regrex.__version__)
-    md[b"regrex_specificity"] = json.dumps(metadata_out).encode("utf-8")
-
-    table = table.replace_schema_metadata(md)
-    # Written through a binary handle, not a bare path string: PyArrow resolves a bare remote
-    # path/URL itself and only recognizes a handful of schemes (not e.g. "memory://").
-    with open_binary_write(out_path) as handle:
-        pq.write_table(table, handle)
-    logger.info(f"Wrote specificity sidecar: {out_path}")
-    return Path(out_path) if not is_remote(out_path) else out_path
-
-
-# ---------------------------------------------------------------------------
-# Loading + verification (used at training time)
-# ---------------------------------------------------------------------------
-
-
-def load_specificity_mask(
-    table_path: Path | str,
-    zarr_id_array: zarr.Array | np.ndarray,
-    species: str,
-    n_random_checks: int = 20,
-) -> np.ndarray:
-    """Load the boolean specificity mask from a parquet sidecar and verify id alignment.
-
-    Args:
-        table_path: Path to ``<species>_specificity.parquet``.
-        zarr_id_array: The zarr ``id`` array (or an equivalent numpy array).
-        species: Species name (used only in log/error messages).
-        n_random_checks: Number of random positions to sample-verify.
-
-    Returns:
-        Boolean mask of shape ``(N,)`` aligned to the zarr rows.
-
-    Raises:
-        FileNotFoundError: If ``table_path`` does not exist.
-        ValueError: If lengths mismatch or verified ids do not match.
-    """
-    # Path() mangles fsspec URLs, so remote-aware existence checking is used instead.
-    if not path_exists(table_path):
-        msg = f"[{species}] specificity sidecar not found: {table_path}"
-        logger.error(msg)
-        raise FileNotFoundError(msg)
-
-    df = pd.read_parquet(str(table_path), columns=["id", "is_specific"])
-    return specificity_mask_from_frame(df, zarr_id_array, species, n_random_checks=n_random_checks)
-
-
 def specificity_mask_from_frame(
     df: pd.DataFrame,
     zarr_id_array: zarr.Array | np.ndarray,
@@ -384,7 +307,7 @@ def specificity_mask_from_frame(
 ) -> np.ndarray:
     """Boolean specificity mask from a table with ``id`` and ``is_specific`` columns.
 
-    The table may come from a native Zarr table or a parquet sidecar; ids are
+    The table is materialized from the native Zarr table; ids are
     sample-verified against the zarr ``id`` array.
 
     Args:

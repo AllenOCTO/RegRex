@@ -34,7 +34,7 @@ Output: `gs://s2f-data/datasets/multi-species/{enformer_barnyard,borzoi_paper}/d
   The ground-truth `fold` column is stored, and `split` is derived from it, so any other replicate's
   split is a one-line rewrite via `assign_dataset_splits_from_folds` (in `regrex/data/tfr_to_zarr.py`;
   it rewrites the dataset's registered native coords table in place and keeps its registration
-  current) — no re-conversion of the multi-TB arrays. `assign_splits_from_folds` does the same for
+  current) — no re-conversion of the multi-TB arrays. `assign_dataset_splits_from_folds` does the same for
   a loose Parquet file that is not yet part of a dataset. Enformer keeps its published
   train/valid/test split.
 

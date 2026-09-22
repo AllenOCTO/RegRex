@@ -67,7 +67,7 @@ class ZarrDataModule(L.LightningDataModule):
                 (e.g. ``{"stochastic_shift": {"max_shift": 4, "p_no_shift": 0.25}}``).
                 See `regrex.data.augmentations` for the registry and
                 `SingleSpecieDataset` for how the list is applied.
-            verify_tables: Verify sidecar tables registered in the dataset's table
+            verify_tables: Verify native tables registered in the dataset's table
                 inventory once per dataset construction.
         """
         super().__init__()

@@ -6,7 +6,6 @@ from .dataset import (
     RegRexDataset,
     open_dataset,
     resolve_store_path,
-    resolve_table_path,
 )
 from .genomic_data import GenomicData
 from .sequence_data import SequenceData
@@ -22,7 +21,7 @@ from .synthetic import (
     generate_synthetic_sequences_batch,
     load_synthetic_sequences,
 )
-from .table_inventory import TableEntry, TableInventory, TableStatus, read_inventory, register_table
+from .table_inventory import TableEntry, TableInventory, TableStatus, read_inventory
 from .target_transforms import BorzoiSquashedScale, SoftClipParams, TargetTransform
 from .variant_data import VariantData
 
@@ -31,13 +30,11 @@ __all__ = [
     "RegRexDataset",
     "open_dataset",
     "resolve_store_path",
-    "resolve_table_path",
     "REGREX_DATASET_SCHEMA_VERSION",
     "TableEntry",
     "TableInventory",
     "TableStatus",
     "read_inventory",
-    "register_table",
     "GenomicData",
     "SequenceData",
     "VariantData",

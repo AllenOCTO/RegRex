@@ -344,8 +344,10 @@ Then check that the created dataset matches these summaries:
 import pandas as pd
 import zarr
 
-# Coordinates table from the built dataset
-df = pd.read_parquet("tests/fixtures/toy_dataset/tables/Homo_sapiens_coords.parquet")
+from regrex.data.table_access import load_table
+
+# Registered native coordinates table from the built dataset
+df = load_table("tests/fixtures/toy_dataset/dataset.zarr", "Homo_sapiens", "coords")
 
 # Columns in bigWigAverageOverBed output: name size covered sum mean0 mean
 signal1_df = pd.read_csv(

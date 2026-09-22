@@ -20,7 +20,7 @@ import zarr
 from regrex.data.dataset import open_dataset, stamp_schema_version
 from regrex.data.native_tables import describe_native_table, open_native_table
 from regrex.data.table_access import load_table
-from regrex.data.table_inventory import TABLE_INVENTORY_ATTR, read_inventory, register_table
+from regrex.data.table_inventory import TABLE_INVENTORY_ATTR, read_inventory
 from regrex.data.zarr_dataset import SingleSpecieDataset
 
 L, OUTPUT_BINS, C, N = 24, 4, 3, 8
@@ -81,7 +81,7 @@ def _build_legacy(dataset_dir: Path, *, register: bool = True, specificity: bool
         path = tables / f"{SPECIES}_{kind}.parquet"
         frame.to_parquet(path, index=False)
         if register:
-            register_table(store_path=store, species=SPECIES, kind=kind, table_path=path, produced_by="test")
+            MIGRATE_SCRIPT._register_legacy_table(store, SPECIES, kind, path, "test")
     return store
 
 
@@ -114,9 +114,12 @@ def _load_script(name: str):
     return module
 
 
+MIGRATE_SCRIPT = _load_script("migrate_dataset_tables")
+
+
 @pytest.fixture(scope="module")
 def migrate():
-    return _load_script("migrate_dataset_tables")
+    return MIGRATE_SCRIPT
 
 
 @pytest.fixture
@@ -168,7 +171,7 @@ def test_registration_records_lineage_and_specificity_provenance(tmp_path, migra
         {b"regrex_specificity": json.dumps({"method": "gini", "rule": "std"}).encode()}
     )
     pq.write_table(table, sidecar)
-    register_table(store_path=store, species=SPECIES, kind="specificity", table_path=sidecar, produced_by="test")
+    MIGRATE_SCRIPT._register_legacy_table(store, SPECIES, "specificity", sidecar, "test")
 
     migrate.migrate_tables_to_native(tmp_path / "ds", kinds=["specificity"])
 
@@ -284,7 +287,7 @@ def test_remote_migration_reads_remote_sidecars_and_keeps_them(memory_root, migr
     group.create_array("id", data=np.array(_ids(), dtype="U32"))
     sidecar = f"{memory_root}/tables/{SPECIES}_coords.parquet"
     _coords().to_parquet(sidecar, index=False)
-    register_table(store_path=store, species=SPECIES, kind="coords", table_path=sidecar, produced_by="test")
+    MIGRATE_SCRIPT._register_legacy_table(store, SPECIES, "coords", sidecar, "test")
     before = pd.read_parquet(sidecar)
 
     results = migrate.migrate_tables_to_native(store)

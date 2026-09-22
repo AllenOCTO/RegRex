@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import json
-
 import numpy as np
 import pandas as pd
-import pyarrow.parquet as pq
 import pytest
 import zarr
 
@@ -17,8 +14,7 @@ from regrex.data.specificity import (
     compute_gini,
     compute_proportion,
     compute_specificity,
-    load_specificity_mask,
-    write_specificity_parquet,
+    specificity_mask_from_frame,
 )
 from regrex.data.table_access import publish_native_table, write_coords_table
 from regrex.data.zarr_dataset import SingleSpecieDataset
@@ -169,11 +165,11 @@ def specific_zarr(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# End-to-end compute + write + load
+# Compute + native-table integration
 # ---------------------------------------------------------------------------
 
 
-def test_compute_specificity_end_to_end(specific_zarr, tmp_path):
+def test_compute_specificity_end_to_end(specific_zarr):
     # Threshold 0.0 (mean itself) reliably separates the fixture's bimodal Gini
     # distribution (broad ~0.0, specific ~0.75); the standard 1-std threshold
     # would require a more heavy-tailed distribution to trigger.
@@ -206,18 +202,6 @@ def test_compute_specificity_end_to_end(specific_zarr, tmp_path):
     assert meta["rule"] == "std"
     assert meta["std_threshold"] == 0.0
     assert meta["n_total"] == len(df)
-
-    # Round-trip through parquet, including custom metadata.
-    out_path = tmp_path / "tables" / f"{specific_zarr['species']}_specificity.parquet"
-    write_specificity_parquet(df, meta, out_path)
-    assert out_path.exists()
-
-    table = pq.read_table(out_path)
-    md = table.schema.metadata or {}
-    assert b"regrex_specificity" in md
-    provenance = json.loads(md[b"regrex_specificity"].decode("utf-8"))
-    assert provenance["method"] == "gini"
-    assert provenance["rule"] == "std"
 
 
 def test_compute_specificity_unknown_method_raises(specific_zarr):
@@ -262,45 +246,21 @@ def test_compute_specificity_invalid_chunk_size_raises(specific_zarr):
         )
 
 
-def test_load_specificity_mask_detects_length_mismatch(specific_zarr, tmp_path):
+def test_specificity_mask_detects_length_mismatch(specific_zarr):
     species = specific_zarr["species"]
-    # Sidecar with only half the rows.
-    ids = specific_zarr["ids"][:5]
-    df = pd.DataFrame(
-        {
-            "id": ids,
-            "specificity": np.zeros(5, dtype=np.float32),
-            "method": "gini",
-            "is_specific": np.zeros(5, dtype=bool),
-        }
-    )
-    out = tmp_path / "bad.parquet"
-    df.to_parquet(out)
-
+    df = pd.DataFrame({"id": specific_zarr["ids"][:5], "is_specific": np.zeros(5, dtype=bool)})
     zarr_group = zarr.open(str(specific_zarr["zarr_root"]), mode="r")[species]
     with pytest.raises(ValueError, match="length"):
-        load_specificity_mask(out, zarr_group["id"], species=species)
+        specificity_mask_from_frame(df, zarr_group["id"], species=species)
 
 
-def test_load_specificity_mask_detects_id_mismatch(specific_zarr, tmp_path):
+def test_specificity_mask_detects_id_mismatch(specific_zarr):
     species = specific_zarr["species"]
     n = len(specific_zarr["ids"])
-    # Same length but wrong ids.
-    bad_ids = np.array([f"bogus_{i}" for i in range(n)], dtype="U40")
-    df = pd.DataFrame(
-        {
-            "id": bad_ids,
-            "specificity": np.zeros(n, dtype=np.float32),
-            "method": "gini",
-            "is_specific": np.zeros(n, dtype=bool),
-        }
-    )
-    out = tmp_path / "bad.parquet"
-    df.to_parquet(out)
-
+    df = pd.DataFrame({"id": [f"bogus_{i}" for i in range(n)], "is_specific": np.zeros(n, dtype=bool)})
     zarr_group = zarr.open(str(specific_zarr["zarr_root"]), mode="r")[species]
     with pytest.raises(ValueError, match="id mismatch"):
-        load_specificity_mask(out, zarr_group["id"], species=species)
+        specificity_mask_from_frame(df, zarr_group["id"], species=species)
 
 
 # ---------------------------------------------------------------------------
@@ -308,7 +268,7 @@ def test_load_specificity_mask_detects_id_mismatch(specific_zarr, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def _write_sidecar(specific_zarr, std_threshold: float = 0.0):
+def _write_specificity_table(specific_zarr, std_threshold: float = 0.0):
     # Threshold 0.0 flags the fixture's specific half deterministically; see
     # test_compute_specificity_end_to_end for rationale.
     df, meta = compute_specificity(
@@ -331,7 +291,7 @@ def _write_sidecar(specific_zarr, std_threshold: float = 0.0):
 
 
 def test_dataset_filter_reduces_indices_to_specific_only(specific_zarr):
-    df, _ = _write_sidecar(specific_zarr)
+    df, _ = _write_specificity_table(specific_zarr)
     n_specific = int(df["is_specific"].sum())
 
     split_config = {
@@ -356,7 +316,7 @@ def test_dataset_filter_reduces_indices_to_specific_only(specific_zarr):
 
 
 def test_dataset_filter_disabled_is_noop(specific_zarr):
-    _write_sidecar(specific_zarr)
+    _write_specificity_table(specific_zarr)
 
     n_total = len(specific_zarr["ids"])
     split_config = {
@@ -377,7 +337,7 @@ def test_dataset_filter_disabled_is_noop(specific_zarr):
 
 
 def test_dataset_filter_respects_apply_to(specific_zarr):
-    df, _ = _write_sidecar(specific_zarr)
+    df, _ = _write_specificity_table(specific_zarr)
     n_specific = int(df["is_specific"].sum())
     n_total = len(specific_zarr["ids"])
 
@@ -416,8 +376,8 @@ def test_dataset_filter_respects_apply_to(specific_zarr):
     assert len(val_ds) == n_total
 
 
-def test_dataset_filter_missing_sidecar_raises(specific_zarr):
-    # No sidecar written.
+def test_dataset_filter_missing_table_raises(specific_zarr):
+    # No native table written.
     split_config = {
         "method": "chromosome",
         "train_chroms": ["chr1"],
@@ -425,28 +385,10 @@ def test_dataset_filter_missing_sidecar_raises(specific_zarr):
         "test_chroms": [],
         "specificity_filter": {"enabled": True},
     }
-    with pytest.raises(FileNotFoundError, match="no specificity table is registered"):
+    with pytest.raises(FileNotFoundError, match="no registered native specificity table"):
         SingleSpecieDataset(
             zarr_root=specific_zarr["zarr_root"],
             split="train",
             species=specific_zarr["species"],
             split_config=split_config,
         )
-
-
-def test_write_specificity_parquet_supports_fsspec_schemes_pyarrow_cannot_resolve_itself(tmp_path):
-    """Regression: pq.write_table(bare_url) only resolves schemes PyArrow implements a
-    filesystem for; a scheme like memory:// used to fail before the table could be registered
-    (github.com/AllenOCTO/RegRex/pull/431 review)."""
-    df = pd.DataFrame({"id": ["a", "b"], "specificity": [0.1, 0.2], "method": "gini", "is_specific": [True, False]})
-    meta = {"method": "gini", "rule": "std"}
-
-    out = write_specificity_parquet(df, meta, "memory://spec-write-regression/x.parquet")
-
-    assert out == "memory://spec-write-regression/x.parquet"
-    from regrex.utils.remote_paths import open_binary
-
-    with open_binary(out) as handle:
-        table = pq.read_table(handle)
-    pd.testing.assert_frame_equal(table.to_pandas(), df)
-    assert json.loads(table.schema.metadata[b"regrex_specificity"])["method"] == "gini"

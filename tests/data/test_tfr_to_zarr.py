@@ -8,7 +8,6 @@ from regrex.data.tfr_to_zarr import (
     _build_fold_split_map,
     _join,
     _target_invalid_counts,
-    assign_splits_from_folds,
     decode_sequence,
     decode_target,
     extract_padded_indices,
@@ -113,21 +112,6 @@ def test_build_fold_split_map_cross_validation():
 def test_build_fold_split_map_rejects_val_test_overlap():
     with pytest.raises(ValueError, match="both val_folds and test_folds"):
         _build_fold_split_map(["fold0", "fold1"], val_folds=[0], test_folds=[0])
-
-
-def test_assign_splits_from_folds_regenerates_column_without_arrays(tmp_path):
-    """A different CV replicate is a cheap parquet rewrite -- no zarr touched."""
-    import pandas as pd
-
-    coords = pd.DataFrame({"id": ["a", "b", "c"], "fold": ["fold0", "fold3", "fold4"], "split": ["x", "x", "x"]})
-    p = tmp_path / "sp_coords.parquet"
-    coords.to_parquet(p, index=False)
-    counts = assign_splits_from_folds(p, val_folds=[4], test_folds=[3])
-    out = pd.read_parquet(p)
-    assert out.loc[out.fold == "fold3", "split"].item() == "test"
-    assert out.loc[out.fold == "fold4", "split"].item() == "val"
-    assert out.loc[out.fold == "fold0", "split"].item() == "train"
-    assert counts == {"train": 1, "test": 1, "val": 1}
 
 
 def test_join_keeps_gs_url_intact():

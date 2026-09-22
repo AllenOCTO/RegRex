@@ -20,6 +20,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -38,7 +40,6 @@ from regrex.data.native_tables import (
     validate_frame,
     write_native_table,
 )
-from regrex.data.table_access import resolve_table_path
 from regrex.data.table_inventory import (
     TABLE_KINDS,
     MigrationSource,
@@ -46,11 +47,11 @@ from regrex.data.table_inventory import (
     TableKind,
     read_inventory,
     register_native_table,
-    table_digest,
     verify_entry,
+    write_inventory,
 )
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import open_binary, path_exists, rparent, rrelative
+from regrex.utils.remote_paths import is_remote, open_binary, path_exists, rjoin, rparent, rrelative
 
 logger = setup_logger(__name__, show_stats=False, level="INFO")
 
@@ -77,6 +78,70 @@ class TableMigration:
     status: MigrationStatus
     source: str | None = None
     n_rows: int = 0
+
+
+def _table_digest(path: str | Path) -> tuple[str, int]:
+    """Digest and row count of a legacy Parquet sidecar."""
+    with open_binary(path) as handle:
+        raw = handle.read()
+    return hashlib.sha256(raw).hexdigest(), int(pq.read_metadata(io.BytesIO(raw)).num_rows)
+
+
+def _resolve_table_path(
+    store_path: str | Path,
+    species: str,
+    kind: TableKind,
+    tables_dir: str | Path | None = None,
+) -> str:
+    directory = str(tables_dir) if tables_dir is not None else rjoin(rparent(store_path), "tables")
+    return rjoin(directory, f"{species}_{kind}.parquet")
+
+
+def _verify_legacy_entry(entry: TableEntry, dataset_dir: str) -> str:
+    """Verify a registered legacy entry before migration reads it."""
+    if entry.is_native:
+        raise ValueError(f"[{entry.species}] expected a legacy {entry.kind} entry, got native {entry.path!r}.")
+    source = entry.resolve(dataset_dir)
+    if not path_exists(source):
+        raise FileNotFoundError(f"[{entry.species}] registered legacy table not found at {source}.")
+    sha256, n_rows = _table_digest(source)
+    if sha256 != entry.sha256 or n_rows != entry.n_rows:
+        raise ValueError(
+            f"[{entry.species}] registered legacy {entry.kind} table content changed since registration: {source}."
+        )
+    return source
+
+
+def _register_legacy_table(
+    store_path: str | Path,
+    species: str,
+    kind: TableKind,
+    table_path: str | Path,
+    produced_by: str,
+) -> TableEntry:
+    """Migration-test helper for constructing a legacy inventory; not a runtime package API."""
+    import regrex
+
+    if not path_exists(table_path):
+        raise FileNotFoundError(table_path)
+    dataset_dir = rparent(store_path)
+    relative = rrelative(dataset_dir, table_path)
+    external_path = str(table_path) if is_remote(table_path) else str(Path(table_path).resolve())
+    sha256, n_rows = _table_digest(table_path)
+    entry = TableEntry(
+        species=species,
+        kind=kind,
+        path=relative if relative is not None else external_path,
+        external=relative is None,
+        n_rows=n_rows,
+        sha256=sha256,
+        produced_by=produced_by,
+        regrex_version=regrex.__version__,
+        storage="parquet",
+    )
+    root = zarr.open_group(str(store_path), mode="a")
+    write_inventory(root, read_inventory(root).with_entry(entry))
+    return entry
 
 
 def _parquet_provenance(source: str) -> dict[str, object]:
@@ -111,13 +176,13 @@ def _legacy_source(
 ) -> tuple[str | None, MigrationSource | None]:
     """The parquet file to migrate from (verified if registered) and its lineage record."""
     if entry is not None:
-        source = verify_entry(entry, dataset_dir, store_path)
+        source = _verify_legacy_entry(entry, dataset_dir)
         return source, MigrationSource(path=entry.path, sha256=entry.sha256)
-    source = resolve_table_path(store_path, species, kind, tables_dir)
+    source = _resolve_table_path(store_path, species, kind, tables_dir)
     if not path_exists(source):
         return None, None
     relative = rrelative(dataset_dir, source)
-    return source, MigrationSource(path=relative if relative is not None else source, sha256=table_digest(source)[0])
+    return source, MigrationSource(path=relative if relative is not None else source, sha256=_table_digest(source)[0])
 
 
 def _require_identical(species_group: zarr.Group, species: str, kind: TableKind, source: pd.DataFrame) -> None:

@@ -3,7 +3,7 @@
 The canonical RegRex zarr layout is produced by
 :func:`regrex.data.zarr_build.write_species` (which bins bigWigs). This module writes the
 *same* on-disk contract -- ``seq`` / ``target`` / ``id`` arrays, group + array attrs, and the
-``tables/<species>_coords.parquet`` sidecar -- but sources sequences and targets from the
+native ``<species>/tables/coords`` table -- but sources sequences and targets from the
 published TFRecords instead of re-binning bigWigs. This reproduces the official
 train/valid/test (Enformer) or cross-validation fold (Borzoi) partitions exactly, so a model
 trained here matches what ``enformer-pytorch`` / ``borzoi-pytorch`` were trained on.
@@ -366,32 +366,6 @@ def _with_fold_splits(
     return coords, counts
 
 
-def assign_splits_from_folds(
-    coords_path: str | Path, val_folds: Sequence[int], test_folds: Sequence[int], out_path: str | Path | None = None
-) -> dict[str, int]:
-    """Rewrite the ``split`` column of a coords parquet from its ``fold`` column.
-
-    Borzoi's folds are a cross-validation partition; each published replicate holds out
-    different folds. This regenerates the train/val/test assignment for a chosen replicate
-    *without* re-reading the multi-TB zarr arrays -- only the tiny sidecar parquet is touched.
-
-    This edits a loose parquet file and knows nothing about a dataset's table registration; for
-    a dataset's own (native) coords table use :func:`assign_dataset_splits_from_folds`.
-
-    Args:
-        coords_path: Existing ``<species>_coords.parquet`` (must have a ``fold`` column).
-        val_folds: Fold indices assigned to ``val``.
-        test_folds: Fold indices assigned to ``test``.
-        out_path: Where to write; defaults to overwriting ``coords_path``.
-
-    Returns:
-        Per-split window counts.
-    """
-    coords, counts = _with_fold_splits(pd.read_parquet(coords_path), val_folds, test_folds, str(coords_path))
-    coords.to_parquet(out_path or coords_path, index=False)
-    return counts
-
-
 def assign_dataset_splits_from_folds(
     store_path: str | Path, species: str, val_folds: Sequence[int], test_folds: Sequence[int]
 ) -> dict[str, int]:
@@ -469,7 +443,7 @@ def convert_species(
             (minus ``test_folds``) become ``train``. Borzoi folds are a cross-validation
             partition, *not* a fixed split -- each published replicate holds out different
             folds. The ``fold`` column is stored as ground truth so the ``split`` column can be
-            regenerated for any replicate via :func:`assign_splits_from_folds` without
+            regenerated for any replicate via :func:`assign_dataset_splits_from_folds` without
             re-converting the arrays.
         test_folds: For fold-based sources, fold indices assigned to ``test``.
         shift_pad: Flank (bp) stored on each side of ``input_length`` so the dataset-side

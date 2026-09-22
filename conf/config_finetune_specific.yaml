@@ -9,7 +9,7 @@
 # Workflow:
 #   1. Build the zarr in peak-regression mode with `zarr_build.py` (scalar target).
 #   2. Pretrain a DilatedCNN on all peaks with `config_train.yaml`.
-#   3. Compute the specificity sidecar once:
+#   3. Compute the native specificity table once:
 #         uv run python scripts/compute_specificity.py \
 #             preprocess=specificity \
 #             preprocess.zarr_root=/path/to/dataset.zarr \
@@ -21,7 +21,7 @@
 #             finetuning.pretrained_model.name=/path/to/model.ckpt
 #
 # The data preset (single_species_specific) intersects each split's indices with
-# the sidecar's `is_specific` mask. Everything else mirrors
+# the native table's `is_specific` mask. Everything else mirrors
 # config_finetune_dilated_cnn.yaml.
 
 defaults:

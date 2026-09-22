@@ -11,7 +11,7 @@ import zarr
 
 from regrex.data.dataset import stamp_schema_version
 from regrex.data.table_access import write_coords_table
-from regrex.data.table_inventory import read_inventory, register_table
+from regrex.data.table_inventory import read_inventory
 
 _SCRIPT = Path(__file__).parents[2] / "scripts" / "create_tiny_dataset.py"
 _spec = importlib.util.spec_from_file_location("create_tiny_dataset", _SCRIPT)
@@ -66,18 +66,13 @@ def test_native_input_stays_registered_in_the_tiny_copy(tmp_path):
     assert entry.storage == "zarr"
 
 
-@pytest.mark.parametrize("register", [True, False])
-def test_legacy_parquet_input_is_rejected_with_migration_guidance(tmp_path, register):
-    """A Parquet-only input, registered or not, can no longer be sampled without migrating it first."""
+def test_legacy_parquet_input_is_rejected_with_migration_guidance(tmp_path):
+    """A Parquet-only input can no longer be sampled without migrating it first."""
     _build_input(tmp_path / "in")
-    store = tmp_path / "in" / "dataset.zarr"
     tables = tmp_path / "in" / "tables"
     tables.mkdir()
     coords_path = tables / f"{SPECIES}_coords.parquet"
     _coords_frame().to_parquet(coords_path, index=False)
-    if register:
-        register_table(store_path=store, species=SPECIES, kind="coords", table_path=coords_path, produced_by="test")
-
     with pytest.raises(FileNotFoundError, match="migrate_dataset_tables"):
         create_tiny_dataset.create_tiny_multispecie_zarr(
             input_path=tmp_path / "in", output_path=tmp_path / "out", species_list=[SPECIES], n_samples=2, seed=0

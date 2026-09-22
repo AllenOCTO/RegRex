@@ -1,21 +1,9 @@
-"""Single place that decides where a dataset's coords/specificity table comes from.
+"""Resolution and publication of registered native dataset tables.
 
-Native-only contract
----------------------
-A dataset's coords table (and its specificity table, whenever the specificity filter is enabled)
-must be a **registered native Zarr table**. :func:`resolve_table` requires exactly that: a
-registered, native, present, unstale table. It never falls back to reading a Parquet sidecar
-(registered or not), and it never accepts an explicit override pointing at one. That reading
-path -- reading a Parquet sidecar at all -- is ingestion/migration tooling
-(``scripts/migrate_dataset_tables.py``), not a runtime storage contract this package supports; a
-dataset built or edited with the current tooling always has a registered native table, so
-requiring one is not a hypothetical restriction.
-
-A missing registration, a Parquet-only registration, or a stale/incomplete native table all raise
-with the same actionable message: run the migration script (or the builder, for a genuinely
-missing table). Inspection (``open_dataset()``/``describe()``) is unaffected -- it is read-only
-and still reports whether a dataset is native, has an unmigrated Parquet sidecar, or has neither,
-so a user can tell *why* loading it fails.
+Runtime consumers accept only a registered, present native Zarr table. They never inspect or
+fall back to Parquet sidecars. Legacy discovery and reading live exclusively in
+``scripts/migrate_dataset_tables.py``. Missing, legacy, or stale registrations fail with actionable
+migration/rebuild guidance.
 """
 
 from __future__ import annotations
@@ -24,6 +12,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pandas as pd
 import zarr
@@ -32,7 +21,6 @@ from regrex.data.native_tables import (
     ID_COLUMN,
     check_id_alignment,
     native_table_digest,
-    open_native_table,
     read_native_table,
     write_native_table,
 )
@@ -45,34 +33,12 @@ from regrex.data.table_inventory import (
     read_inventory,
     register_native_table,
     require_registered_present,
-    table_filename,
     verify_entry,
 )
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import path_exists, rjoin, rparent
+from regrex.utils.remote_paths import rparent
 
 logger = setup_logger(__name__)
-
-
-def resolve_tables_dir(store_path: str | Path, override: str | Path | None = None) -> str:
-    """Directory of legacy Parquet sidecars: the override, else ``tables/`` next to the store.
-
-    Used only by inspection (:mod:`regrex.data.dataset`) and the migration script -- normal reads
-    never fall back to this path (see the module docstring).
-    """
-    if override is not None:
-        return str(override)
-    return rjoin(rparent(store_path), "tables")
-
-
-def resolve_table_path(
-    store_path: str | Path,
-    species: str,
-    kind: TableKind,
-    tables_dir: str | Path | None = None,
-) -> str:
-    """Canonical path of one legacy Parquet sidecar (``dataset_dir/tables/<species>_<kind>.parquet``)."""
-    return rjoin(resolve_tables_dir(store_path, tables_dir), table_filename(species, kind))
 
 
 def open_root_if_present(store_path: str | Path) -> zarr.Group | None:
@@ -118,11 +84,16 @@ class TableRef:
 
     def _native_group(self) -> zarr.Group:
         root = self._root or zarr.open_group(self.store_path, mode="r")
-        table = open_native_table(root[self.species], self.kind)  # type: ignore[arg-type]
-        if table is None:
-            msg = f"[{self.species}] native {self.kind} table disappeared from {self.store_path}."
+        try:
+            table = root[self.entry.path]
+        except KeyError as exc:
+            msg = f"[{self.species}] native {self.kind} table disappeared from {self.location}."
             logger.error(msg)
-            raise FileNotFoundError(msg)
+            raise FileNotFoundError(msg) from exc
+        if not isinstance(table, zarr.Group):
+            msg = f"[{self.species}] registered native {self.kind} path {self.location} is not a table group."
+            logger.error(msg)
+            raise ValueError(msg)
         return table
 
     def read(self, columns: Sequence[str] | None = None) -> pd.DataFrame:
@@ -176,9 +147,7 @@ def resolve_table(
         verify: Check the registered digest. Presence is always checked.
 
     Raises:
-        FileNotFoundError: No native table is registered for ``(species, kind)`` -- whether
-            nothing is registered, an unregistered native or Parquet table exists on disk, or the
-            registration is a Parquet sidecar.
+        FileNotFoundError: No present native table is registered for ``(species, kind)``.
         ValueError: The registered table does not match its digest.
     """
     store = str(store_path)
@@ -203,13 +172,7 @@ def resolve_table(
         logger.error(msg)
         raise FileNotFoundError(msg)
 
-    orphan = ""
-    species_group = root[species] if root is not None and species in root else None
-    if isinstance(species_group, zarr.Group) and open_native_table(species_group, kind) is not None:
-        orphan = " (a native table exists on disk but is not registered -- an interrupted write?)"
-    elif path_exists(resolve_table_path(store, species, kind)):
-        orphan = " (an unmigrated Parquet sidecar exists on disk)"
-    msg = f"[{species}] no {kind} table is registered{orphan}; {_migration_hint(store, species, kind)}."
+    msg = f"[{species}] no registered native {kind} table exists; {_migration_hint(store, species, kind)}."
     logger.error(msg)
     raise FileNotFoundError(msg)
 
@@ -240,36 +203,38 @@ def publish_native_table(
     provenance: dict[str, Any] | None = None,
     migrated_from: MigrationSource | None = None,
 ) -> TableEntry:
-    """Write ``frame`` as ``<species>/tables/<kind>`` and register it, in that order.
+    """Write, verify, and publish a native table without replacing readable content in place.
 
-    The table is aligned against the store's own ``<species>/id`` array in full, read back and
-    verified, and only then registered. Registration is what publishes it: if anything fails
-    before that, readers keep seeing the previous registration (or none). Overwriting an existing
-    table is staged and verified before it replaces the readable one (see
-    :func:`regrex.data.native_tables.write_native_table`); concurrent writers of the inventory are
-    unsupported.
-
-    Args:
-        store_path: The ``*.zarr`` store.
-        species_group: Open, writable species group holding ``seq``/``target``/``id``.
-        kind: ``"coords"`` or ``"specificity"``.
-        frame: Table to store (see :func:`regrex.data.native_tables.write_native_table`).
-        produced_by: Component recorded as provenance.
-        provenance: Small JSON descriptor stored beside the table.
-        migrated_from: Parquet source this table was migrated from, recorded for lineage.
-
-    Returns:
-        The registered entry.
+    A first publication uses ``<species>/tables/<kind>``. A rewrite is stored as an immutable,
+    uniquely named generation. The inventory entry is the commit pointer and is changed only after
+    the new generation passes full read-back verification. Thus any write or registration failure
+    leaves the previous registered table readable. Concurrent inventory writers are unsupported.
     """
     species = str(species_group.basename)
     if ID_COLUMN not in species_group:
         msg = f"[{species}] cannot store a native {kind} table: the species has no 'id' array to align rows with."
         logger.error(msg)
         raise ValueError(msg)
+    tables = species_group.require_group("tables")
+    storage_name = kind if kind not in tables else f"{kind}__generation_{uuid4().hex}"
     digest = write_native_table(
-        species_group, kind, frame, expected_ids=species_group[ID_COLUMN], provenance=provenance
+        species_group,
+        kind,
+        frame,
+        expected_ids=species_group[ID_COLUMN],
+        provenance=provenance,
+        storage_name=storage_name,
     )
-    return register_native_table(store_path, species, kind, digest, produced_by, migrated_from=migrated_from)
+    native_path = f"{species}/tables/{storage_name}"
+    return register_native_table(
+        store_path,
+        species,
+        kind,
+        digest,
+        produced_by,
+        migrated_from=migrated_from,
+        native_path=native_path,
+    )
 
 
 def write_coords_table(

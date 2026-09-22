@@ -52,7 +52,6 @@ logger = setup_logger(__name__)
 TABLES_GROUP = "tables"
 """Species-group child that holds the native tables."""
 
-_STAGING_PREFIX = "__staging_"
 """Prefix for a table being rewritten, so a rewrite failure never destroys the readable one.
 
 Never a real table kind (:data:`regrex.data.table_inventory.TABLE_KINDS` are plain identifiers
@@ -546,35 +545,29 @@ def write_native_table(
     expected_ids: Any,
     provenance: Mapping[str, Any] | None = None,
     chunk_rows: int = DEFAULT_COLUMN_CHUNK_ROWS,
+    storage_name: str | None = None,
 ) -> NativeTableDigest:
-    """Write ``frame`` as the native table ``<species>/tables/<kind>``.
+    """Write ``frame`` as a new native table generation.
 
-    Failure-safe with respect to an *existing* table of that name: everything that can be
-    validated ahead of time is (dtype/alignment checks, provenance JSON-encoding), and when
-    ``kind`` already exists the replacement is written under a private staging name and read back
-    and matched against the digest *before* the existing table is touched at all, so a failure at
-    any point -- an unsupported provenance value, a write error, an interrupted process -- leaves
-    the previous table exactly as readable as it was. Zarr has no atomic rename
-    (``zarr.Group.move`` is unimplemented as of zarr 3.2.1), so replacing the existing group with
-    the staged one is the one remaining step that cannot itself be made atomic; by that point the
-    replacement has already been proven identical to what a direct write would have produced. A
-    first-ever write (no existing table to protect) skips staging and writes ``kind`` directly.
-
-    The caller publishes the table (registers the digest in the dataset inventory) only after
-    this returns.
+    This low-level writer never overwrites an existing group. Rewrites are published by writing a
+    uniquely named generation and changing the inventory pointer only after read-back verification;
+    see :func:`regrex.data.table_access.publish_native_table`.
 
     Args:
         species_group: Open, writable species group.
-        kind: Table kind, e.g. ``"coords"`` or ``"specificity"``.
+        kind: Logical table kind, e.g. ``"coords"`` or ``"specificity"``.
         frame: Table with a default RangeIndex, an ``id`` column and supported column dtypes.
         expected_ids: ``<species>/id`` (array or sequence) the ``id`` column must match exactly.
         provenance: Small JSON-serializable descriptor stored in attrs (never large arrays).
         chunk_rows: Rows per stored chunk (physical only).
+        storage_name: Group name below ``<species>/tables``. Defaults to ``kind`` for the first
+            publication; callers rewriting a table must supply a unique generation name.
 
     Returns:
         The logical digest of the stored table.
 
     Raises:
+        FileExistsError: The target generation already exists.
         TypeError: A column has an unsupported dtype, or ``provenance`` is not JSON-serializable.
         ValueError: The frame is not row-aligned, has duplicate or missing ids, or the read-back differs.
     """
@@ -582,8 +575,6 @@ def write_native_table(
     order = [column.name for column in columns]
     index_position = order.index(ID_COLUMN)
     expected = _table_digest(columns, n_rows, index_position)
-    # Encoded before any zarr write: an unsupported provenance value must never destroy an
-    # already-published table just because it was discovered after the destructive step.
     payload = json.loads(json.dumps(dict(provenance or {}), default=_json_default))
     attrs = {
         **_element_attrs("dataframe"),
@@ -596,33 +587,30 @@ def write_native_table(
     }
 
     tables = species_group.require_group(TABLES_GROUP)
-    replacing = kind in tables
-    write_name = f"{_STAGING_PREFIX}{kind}" if replacing else kind
+    write_name = storage_name or kind
     if write_name in tables:
-        # A staging group left behind by a previous crashed rewrite; never build on top of it.
-        del tables[write_name]
+        _fail(FileExistsError, f"[{kind}] refusing to overwrite existing native table group {write_name!r}.")
     target = tables.create_group(write_name)
-    for column in columns:
-        _write_column(target, column, chunk_rows)
-
-    stored = _table_digest(_open_columns(target, order), n_rows, index_position)
-    if stored.sha256 != expected.sha256:
-        changed = [name for name in order if stored.columns[name] != expected.columns[name]]
-        del tables[write_name]
-        _fail(ValueError, f"[{kind}] read-back differs from the written table in columns {changed}; not publishing.")
-    target.update_attributes(attrs)
-
-    if replacing:
-        del tables[kind]
-        table = tables.create_group(kind)
+    try:
         for column in columns:
-            _write_column(table, column, chunk_rows)
-        table.update_attributes(attrs)
-        del tables[write_name]
-    else:
-        table = target
+            _write_column(target, column, chunk_rows)
+        stored = _table_digest(_open_columns(target, order), n_rows, index_position)
+        if stored.sha256 != expected.sha256:
+            changed = [name for name in order if stored.columns[name] != expected.columns[name]]
+            _fail(
+                ValueError, f"[{kind}] read-back differs from the written table in columns {changed}; not publishing."
+            )
+        target.update_attributes(attrs)
+    except Exception:
+        # Readers ignore incomplete generations because they are not registered.
+        try:
+            if write_name in tables:
+                del tables[write_name]
+        except Exception:
+            logger.warning("Could not clean up unpublished native table generation %s.", target.path, exc_info=True)
+        raise
 
-    logger.info("Wrote native table %s (%d rows, %d columns).", table.path, n_rows, len(order))
+    logger.info("Wrote native table %s (%d rows, %d columns).", target.path, n_rows, len(order))
     return expected
 
 

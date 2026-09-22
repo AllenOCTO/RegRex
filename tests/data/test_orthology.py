@@ -186,7 +186,7 @@ class TestBuildOrthologyIndex:
         zarr_root = tmp_path / "test_dataset.zarr"
         zarr.open_group(str(zarr_root), mode="w")
 
-        with pytest.raises(FileNotFoundError, match="no coords table is registered"):
+        with pytest.raises(FileNotFoundError, match="no registered native coords table"):
             build_orthology_index(
                 zarr_root=zarr_root,
                 orthology_graph=sample_orthology_graph,

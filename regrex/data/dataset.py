@@ -1,36 +1,9 @@
-"""Self-describing RegRex dataset format and one-call loader.
+"""Self-describing, native-only RegRex dataset format and one-call loader.
 
-A RegRex dataset follows an AnnData/h5ad-style convention. Current datasets are a single
-Zarr *store* whose species groups also hold their annotation tables as native Zarr groups
-(see :mod:`regrex.data.native_tables`)::
-
-    dataset_dir/
-      <store>.zarr/
-        <species>/seq, target, id      # aligned arrays, row i = window i
-        <species>/tables/coords        # window coordinates + padding (native table)
-        <species>/tables/specificity   # optional per-region specificity (native table)
-
-Legacy datasets keep those tables as Parquet sidecars next to the store, and stay readable::
-
-    dataset_dir/
-      <store>.zarr/
-      tables/
-        <species>_coords.parquet
-        <species>_specificity.parquet
-
-The store root carries a schema-version attr so a reader can tell how it was built.
-Stores written before the version existed report :data:`UNSPECIFIED_SCHEMA_VERSION`
-(``0``) and are read on a graceful legacy path rather than rejected.
-
-The store root also carries an optional table inventory (see
-:mod:`regrex.data.table_inventory`) listing the sidecars the dataset owns, with row
-counts and digests. It is additive: stores at schema v0/v1 without it stay readable and
-simply report no registered tables.
-
-The in-flight target-processing work (#411) adds derived ``target__<pipeline_id>``
-arrays inside each species group and a top-level ``target_processing/`` group; neither
-exists on ``dev`` yet. Species discovery keys off ``seq``+``target`` so such non-species
-groups are ignored, and target-array discovery already lists any ``target__*`` arrays.
+Current datasets are one Zarr store. Each species group contains aligned ``seq``, ``target`` and
+``id`` arrays plus a required registered native ``tables/coords`` table and an optional registered
+native ``tables/specificity`` table. Runtime loading never discovers or falls back to legacy
+Parquet sidecars; migrate an old dataset with ``scripts/migrate_dataset_tables.py`` first.
 """
 
 from __future__ import annotations
@@ -41,8 +14,8 @@ from typing import cast
 
 import zarr
 
-from regrex.data.native_tables import NativeTableInfo, describe_native_table, open_native_table
-from regrex.data.table_access import resolve_table_path, resolve_tables_dir
+from regrex.data.native_tables import NativeTableInfo, describe_native_table
+from regrex.data.table_access import resolve_table
 from regrex.data.table_inventory import (
     EMPTY_INVENTORY,
     TableEntry,
@@ -70,23 +43,6 @@ UNSPECIFIED_SCHEMA_VERSION = 0
 def _present(source: str) -> str:
     """``yes[<source>]`` for a present table, ``no`` for an absent one."""
     return "no" if source == "absent" else f"yes[{source}]"
-
-
-def _table_source(inventory: TableInventory, store_path: str, root: zarr.Group, species: str, kind: TableKind) -> str:
-    """How readers would obtain a table, without reading it: native, a Parquet sidecar, or absent.
-
-    A registered table (native or Parquet, including one registered as *external*) is looked up
-    where the inventory says it lives, so ``describe()`` cannot disagree with what readers do.
-    Unregistered legacy tables are looked up on the canonical ``tables/`` path; an unregistered
-    native group is an uncommitted write and does not count.
-    """
-    entry = inventory.entry_for(species, kind)
-    if entry is not None:
-        present = entry.path in root if entry.is_native else path_exists(entry.resolve(rparent(store_path)))
-        if not present:
-            return "absent"
-        return "native" if entry.is_native else "registered-parquet"
-    return "unregistered-parquet" if path_exists(resolve_table_path(store_path, species, kind)) else "absent"
 
 
 def stamp_schema_version(root: zarr.Group) -> None:
@@ -176,13 +132,10 @@ class SpeciesInfo:
         output_bins: Target bins per window (``target`` axis 1).
         n_celltypes: Output tracks ``C`` (``target`` axis 2).
         target_arrays: Names of target arrays present (``target`` plus any ``target__*``).
-        has_coords: Whether the coords table exists at its registered location, or on the
-            canonical ``tables/`` path when it is not registered.
-        has_specificity: Whether the specificity table exists at its registered location, or
-            on the canonical ``tables/`` path when it is not registered.
-        coords_source: ``"native"``, ``"registered-parquet"``, ``"unregistered-parquet"`` (a
-            legacy sidecar with no integrity record) or ``"absent"``.
-        specificity_source: As ``coords_source``, for the specificity table.
+        has_coords: Always true for a successfully opened dataset.
+        has_specificity: Whether a native specificity table is registered.
+        coords_source: Always ``"native"`` for a successfully opened dataset.
+        specificity_source: ``"native"`` or ``"absent"``.
     """
 
     name: str
@@ -206,41 +159,38 @@ class RegRexDataset:
 
     Attributes:
         store_path: Path to the resolved ``*.zarr`` store root.
-        tables_dir: Co-located ``tables/`` directory where *legacy* Parquet sidecars live.
-        schema_version: Store schema version (:data:`UNSPECIFIED_SCHEMA_VERSION` for legacy).
+        schema_version: Store schema version.
         species: Per-species discovered metadata.
-        inventory: Registered sidecar tables (empty for datasets built before the inventory).
+        inventory: Registered native tables.
     """
 
     store_path: str
-    tables_dir: str
     schema_version: int
     species: tuple[SpeciesInfo, ...]
     inventory: TableInventory = EMPTY_INVENTORY
 
     @property
     def dataset_dir(self) -> str:
-        """Directory holding the store and its co-located ``tables/``."""
+        """Directory holding the store."""
         return rparent(self.store_path)
 
     @property
     def is_self_contained(self) -> bool:
         """True when every table this dataset registers lives inside its dataset directory.
 
-        False for legacy datasets with no inventory: absence of registration is unknown
-        provenance, not evidence of self-containment.
+        Successfully opened runtime datasets contain only native, in-store tables.
         """
         return self.inventory.is_self_contained
 
     @property
     def registered_tables(self) -> tuple[TableEntry, ...]:
-        """Sidecar tables registered by this dataset."""
+        """Native tables registered by this dataset."""
         return self.inventory.entries
 
     def verify_tables(self) -> tuple[TableStatus, ...]:
         """Check every registered table for presence and content drift.
 
-        Reads each registered sidecar once, so callers decide when to pay the cost
+        Reads each registered native table once, so callers decide when to pay the cost
         (dataset open, preview, or a pre-flight check) rather than paying it per sample.
 
         Returns:
@@ -254,11 +204,15 @@ class RegRexDataset:
         Reads no column, sequence or target data. ``None`` when the species has no native table
         of that kind (registered or not).
         """
-        root = zarr.open_group(self.store_path, mode="r")
-        if species not in root:
+        entry = self.inventory.entry_for(species, kind)
+        if entry is None or not entry.is_native:
             return None
-        table = open_native_table(cast(zarr.Group, root[species]), kind)
-        return None if table is None else describe_native_table(table)
+        root = zarr.open_group(self.store_path, mode="r")
+        try:
+            table = root[entry.path]
+        except KeyError:
+            return None
+        return describe_native_table(table) if isinstance(table, zarr.Group) else None
 
     @property
     def species_names(self) -> list[str]:
@@ -271,7 +225,6 @@ class RegRexDataset:
         lines = [
             f"RegRexDataset(schema_version={version})",
             f"  store:  {self.store_path}",
-            f"  tables: {self.tables_dir}",
             f"  registered tables: {len(self.inventory.entries)} "
             f"(self_contained={'yes' if self.is_self_contained else 'no'})",
             f"  species ({len(self.species)}):",
@@ -300,7 +253,7 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         path: A ``*.zarr`` store, or a dataset directory containing exactly one.
 
     Returns:
-        A :class:`RegRexDataset` handle with discovered species, target arrays, sidecar
+        A :class:`RegRexDataset` handle with discovered species, target arrays, native table
         availability, and schema version.
 
     Raises:
@@ -311,7 +264,6 @@ def open_dataset(path: str | Path) -> RegRexDataset:
     root = zarr.open_group(store_path, mode="r")
     schema_version = read_schema_version(root)
     inventory = read_inventory(root)
-    tables_dir = resolve_tables_dir(store_path)
 
     species: list[SpeciesInfo] = []
     for name in sorted(root.group_keys()):
@@ -326,8 +278,12 @@ def open_dataset(path: str | Path) -> RegRexDataset:
             logger.error(msg)
             raise ValueError(msg)
         n_samples, output_bins, n_celltypes = tgt_shape
-        coords_source = _table_source(inventory, store_path, root, name, "coords")
-        specificity_source = _table_source(inventory, store_path, root, name, "specificity")
+        resolve_table(store_path, name, "coords", root=root, inventory=inventory, verify=False)
+        specificity_entry = inventory.entry_for(name, "specificity")
+        if specificity_entry is not None:
+            resolve_table(store_path, name, "specificity", root=root, inventory=inventory, verify=False)
+        coords_source = "native"
+        specificity_source = "native" if specificity_entry is not None else "absent"
         target_arrays = tuple(k for k in sorted(grp.array_keys()) if k == "target" or k.startswith("target__"))
         species.append(
             SpeciesInfo(
@@ -358,7 +314,6 @@ def open_dataset(path: str | Path) -> RegRexDataset:
     )
     return RegRexDataset(
         store_path=str(store_path),
-        tables_dir=str(tables_dir),
         schema_version=schema_version,
         species=tuple(species),
         inventory=inventory,

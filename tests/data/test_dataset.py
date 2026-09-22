@@ -14,7 +14,7 @@ from regrex.data.dataset import (
     resolve_store_path,
     stamp_schema_version,
 )
-from regrex.data.table_access import write_coords_table
+from regrex.data.table_access import publish_native_table, write_coords_table
 from regrex.data.zarr_dataset import SingleSpecieDataset
 from regrex.utils.sequence_encoding import NUM_BASES
 
@@ -25,43 +25,45 @@ SPLIT_CONFIG = {"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": 
 
 @pytest.fixture
 def tiny_dataset(tmp_path):
-    """Build a tiny canonical dataset dir: ``<tmp>/{data.zarr, tables/}``.
-
-    ``human`` additionally carries a derived ``target__cpm`` array and a specificity
-    sidecar; a top-level ``target_processing`` group stands in for the #411 layout. These
-    exercise forward-compatible discovery (species keyed on ``seq``+``target``).
-    """
+    """Build a tiny canonical dataset with registered native annotation tables."""
     rng = np.random.default_rng(0)
     store = tmp_path / "data.zarr"
-    tables = tmp_path / "tables"
-    tables.mkdir()
-
     root = zarr.open_group(str(store), mode="w")
     stamp_schema_version(root)
+    ids_by_species = {}
     for sp, n in N_SAMPLES.items():
         g = root.create_group(sp)
         g.create_array("seq", data=rng.integers(0, NUM_BASES, size=(n, L), dtype=np.uint8))
         g.create_array("target", data=np.abs(rng.standard_normal((n, OUTPUT_BINS, C))).astype(np.float32))
         g.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
         chroms = ["chr1"] * (n // 2) + ["chr2"] * (n - n // 2)
-        pd.DataFrame(
+        ids = [f"{chroms[i]}_{i}" for i in range(n)]
+        ids_by_species[sp] = ids
+        g.create_array("id", data=np.array(ids, dtype="U16"))
+        coords = pd.DataFrame(
             {
                 "chrom": chroms,
                 "start": np.arange(n) * L,
                 "end": (np.arange(n) + 1) * L,
-                "id": [f"{chroms[i]}_{i}" for i in range(n)],
+                "id": ids,
                 "left_pad": np.zeros(n, dtype=int),
                 "right_pad": np.zeros(n, dtype=int),
             }
-        ).to_parquet(tables / f"{sp}_coords.parquet", index=False)
+        )
+        write_coords_table(store, g, coords, produced_by="test")
 
+    root = zarr.open_group(str(store), mode="a")
     root["human"].create_array(
         "target__cpm", data=np.abs(rng.standard_normal((N_SAMPLES["human"], OUTPUT_BINS, C))).astype(np.float32)
     )
     root.require_group("target_processing")
-    pd.DataFrame(
-        {"id": [f"chr1_{i}" for i in range(N_SAMPLES["human"])], "is_specific": np.zeros(N_SAMPLES["human"], bool)}
-    ).to_parquet(tables / "human_specificity.parquet", index=False)
+    publish_native_table(
+        store,
+        root["human"],
+        "specificity",
+        pd.DataFrame({"id": ids_by_species["human"], "is_specific": np.zeros(N_SAMPLES["human"], bool)}),
+        produced_by="test",
+    )
     return {"dataset_dir": tmp_path, "store": store}
 
 
@@ -96,6 +98,13 @@ def test_legacy_store_missing_schema_version_falls_back(tmp_path):
     g = root.create_group("human")
     g.create_array("seq", data=np.zeros((3, L), dtype=np.uint8))
     g.create_array("target", data=np.zeros((3, OUTPUT_BINS, C), dtype=np.float32))
+    g.create_array("id", data=np.array(["a", "b", "c"], dtype="U1"))
+    write_coords_table(
+        store,
+        g,
+        pd.DataFrame({"id": ["a", "b", "c"], "chrom": ["chr1"] * 3}),
+        produced_by="test",
+    )
 
     ds = open_dataset(store)
     assert ds.schema_version == UNSPECIFIED_SCHEMA_VERSION == 0
@@ -131,7 +140,7 @@ def test_open_dataset_accepts_store_path_directly(tiny_dataset):
     from_dir = open_dataset(tiny_dataset["dataset_dir"])
     from_store = open_dataset(tiny_dataset["store"])
     assert from_store.species_names == from_dir.species_names
-    assert from_store.tables_dir == from_dir.tables_dir
+    assert from_store.store_path == from_dir.store_path
 
 
 def test_open_dataset_no_species_raises(tmp_path):

@@ -1,50 +1,18 @@
-"""Versioned inventory of the tabular sidecars a RegRex dataset owns.
+"""Versioned inventory of native tables published inside a RegRex Zarr store.
 
-Every dataset table -- a native Zarr table inside the store, or a co-located
-``tables/*.parquet`` sidecar -- can be *registered*: recorded in the store root attrs with its
-dataset-relative path, row count, digest, kind, and provenance. Builders register a table only
-**after** a successful write, so the inventory never advertises a table that does not exist.
-
-Readers verify a registered table once per dataset open and fail loudly on a missing or stale
-one, so a deleted, replaced, or stale table cannot silently degrade a run (a missing coords table
-turning into all-valid masks, or a rebuilt-but-not-reregistered specificity table selecting the
-wrong rows). An unregistered table -- one nothing has registered -- keeps working on its
-canonical path, with a warning.
-
-Storage
--------
-The inventory lives in the store root attrs under
-:data:`TABLE_INVENTORY_ATTR` as ``{"version": int, "tables": [entry, ...]}``. It is an
-*additive optional* attr: schema v0/v1 stores without it stay readable and are simply
-reported as having no registered tables, so no schema bump is required.
-
-Tables written outside the dataset directory (explicit ``tables_dir`` /``table_path``
-overrides) are registered with ``external=True`` and recorded by their literal path;
-such a dataset is not self-contained and says so rather than pretending otherwise.
-
-Storage kinds
--------------
-An entry's ``storage`` is ``"parquet"`` (a sidecar file, digest = SHA-256 of the file bytes) or
-``"zarr"`` (a native table group inside the store, see :mod:`regrex.data.native_tables`;
-``path`` is its store-relative node path and the digest is the *logical* content digest). The two
-digests are never comparable. **Registration is the commit point**: a native group that is not
-registered is an uncommitted write and is ignored by readers.
-
-An inventory that references a native table is stamped ``version=2`` so a reader that only
-understands parquet sidecars fails loudly instead of missing the tables; parquet-only inventories
-stay ``version=1``.
+Runtime code publishes and verifies only ``storage="zarr"`` entries. The data model can decode
+old ``storage="parquet"`` entries solely so ``scripts/migrate_dataset_tables.py`` can migrate them;
+package readers reject such entries and never open the sidecar. Registration is the commit point:
+unregistered groups are ignored, which lets rewrites use immutable generations safely.
 """
 
 from __future__ import annotations
 
-import hashlib
-import io
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 
-import pyarrow.parquet as pq
 import zarr
 from zarr.core.common import JSON
 
@@ -55,7 +23,7 @@ from regrex.data.native_tables import (
     native_table_digest,
 )
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import is_remote, open_binary, path_exists, rjoin, rparent, rrelative, rsame
+from regrex.utils.remote_paths import rjoin, rparent
 
 logger = setup_logger(__name__)
 
@@ -63,7 +31,7 @@ TABLE_INVENTORY_ATTR = "regrex_table_inventory"
 """Store-root attr key holding the table inventory."""
 
 TABLE_INVENTORY_VERSION = 1
-"""Inventory format version of a parquet-only inventory."""
+"""Legacy inventory version retained for migration decoding."""
 
 NATIVE_INVENTORY_VERSION = 2
 """Inventory format version of an inventory that references native Zarr tables."""
@@ -88,15 +56,6 @@ def store_path_of(root: zarr.Group) -> str:
     return path[len(prefix) :] if path.startswith(prefix) else path
 
 
-def table_filename(species: str, kind: TableKind) -> str:
-    """Canonical sidecar filename for a species/kind pair."""
-    if kind not in TABLE_KINDS:
-        msg = f"Unknown table kind {kind!r}; expected one of {list(TABLE_KINDS)}."
-        logger.error(msg)
-        raise ValueError(msg)
-    return f"{species}_{kind}.parquet"
-
-
 def native_table_path(species: str, kind: TableKind) -> str:
     """Store-relative node path of a species' native table."""
     if kind not in TABLE_KINDS:
@@ -106,28 +65,9 @@ def native_table_path(species: str, kind: TableKind) -> str:
     return f"{species}/{TABLES_GROUP}/{kind}"
 
 
-def table_digest(path: str | Path) -> tuple[str, int]:
-    """Compute the SHA-256 digest and parquet row count of a sidecar.
-
-    Reads the file once and derives both the digest and the row count from that same snapshot
-    (rather than opening it twice), so the two describe the same content even if the file changes
-    between reads. Sidecar tables (coords, specificity) are small annotation tables, not the
-    sequence/target arrays, so buffering the whole file is not a concern here.
-
-    Args:
-        path: Local path or fsspec URL of the parquet file.
-
-    Returns:
-        Tuple of (hex digest, number of rows).
-    """
-    with open_binary(path) as handle:
-        raw = handle.read()
-    return hashlib.sha256(raw).hexdigest(), int(pq.read_metadata(io.BytesIO(raw)).num_rows)
-
-
 @dataclass(frozen=True)
 class TableEntry:
-    """One registered sidecar table.
+    """One registered table entry (legacy Parquet entries are migration metadata only).
 
     Attributes:
         species: Species group the table describes.
@@ -224,8 +164,7 @@ class TableEntry:
     def identity(self) -> dict[str, object]:
         """Content identity for cache keys, deliberately free of filesystem paths.
 
-        A Parquet entry's identity is unchanged; a native entry adds ``storage`` so its logical
-        digest can never be mistaken for a Parquet byte digest.
+        Native entries include ``storage`` so their logical digest is explicit.
         """
         identity: dict[str, object] = {
             "kind": self.kind,
@@ -339,77 +278,6 @@ def write_inventory(root: zarr.Group, inventory: TableInventory) -> None:
     root.attrs[TABLE_INVENTORY_ATTR] = cast("JSON", stamped.to_dict())
 
 
-def register_table(
-    store_path: str | Path,
-    species: str,
-    kind: TableKind,
-    table_path: str | Path,
-    produced_by: str,
-) -> TableEntry:
-    """Register a freshly written sidecar in the dataset's table inventory.
-
-    Call this only *after* the table has been written successfully: the digest and row
-    count are read back from the file on disk, so a failed write is never published.
-
-    Args:
-        store_path: Path to the ``*.zarr`` store root of the dataset.
-        species: Species group the table describes.
-        kind: ``"coords"`` or ``"specificity"``.
-        table_path: Path (or URL) of the written parquet file.
-        produced_by: Component that produced the table, recorded as provenance.
-
-    Returns:
-        The registered entry.
-
-    Raises:
-        ValueError: ``kind`` is not one of ``TABLE_KINDS``.
-        FileNotFoundError: ``table_path`` does not exist.
-    """
-    # ``TableKind`` is only a static hint, so untyped callers (Hydra configs, scripts) could
-    # otherwise persist an entry that no reader ever looks for.
-    if kind not in TABLE_KINDS:
-        msg = f"[{species}] cannot register table: unknown kind {kind!r}; expected one of {list(TABLE_KINDS)}."
-        logger.error(msg)
-        raise ValueError(msg)
-
-    if not path_exists(table_path):
-        msg = f"[{species}] cannot register {kind} table: {table_path} does not exist"
-        logger.error(msg)
-        raise FileNotFoundError(msg)
-
-    import regrex
-
-    dataset_dir = rparent(store_path)
-    relative = rrelative(dataset_dir, table_path)
-    # External local tables are stored absolute: a relative path would be resolved against
-    # whatever the current working directory happens to be when the dataset is next read.
-    external_path = str(table_path) if is_remote(table_path) else str(Path(table_path).resolve())
-    sha256, n_rows = table_digest(table_path)
-    entry = TableEntry(
-        species=species,
-        kind=kind,
-        path=relative if relative is not None else external_path,
-        external=relative is None,
-        n_rows=n_rows,
-        sha256=sha256,
-        produced_by=produced_by,
-        regrex_version=regrex.__version__,
-    )
-    root = zarr.open_group(str(store_path), mode="a")
-    write_inventory(root, read_inventory(root).with_entry(entry))
-    if entry.external:
-        logger.warning(
-            "[%s] registered %s table %s as EXTERNAL (outside dataset dir %s); dataset is not self-contained.",
-            species,
-            kind,
-            table_path,
-            dataset_dir,
-        )
-    else:
-        logger.info("[%s] registered %s table %s (%d rows) in the dataset inventory.", species, kind, relative, n_rows)
-    return entry
-
-
 @dataclass(frozen=True)
 class MigrationSource:
     """Where a migrated native table came from, recorded for lineage and rollback.
@@ -430,6 +298,7 @@ def register_native_table(
     digest: NativeTableDigest,
     produced_by: str,
     migrated_from: MigrationSource | None = None,
+    native_path: str | None = None,
 ) -> TableEntry:
     """Publish a native table by registering it in the dataset's table inventory.
 
@@ -444,16 +313,24 @@ def register_native_table(
         digest: Logical digest returned by the writer.
         produced_by: Component that produced the table, recorded as provenance.
         migrated_from: The parquet table this one was migrated from, recorded for lineage/rollback.
+        native_path: Store-relative path of the verified generation. Defaults to the canonical
+            first-publication path ``<species>/tables/<kind>``.
 
     Returns:
         The registered entry.
     """
     import regrex
 
+    path = native_path or native_table_path(species, kind)
+    prefix = f"{species}/{TABLES_GROUP}/"
+    if not path.startswith(prefix) or "/" in path[len(prefix) :]:
+        msg = f"[{species}] invalid native {kind} table path {path!r}; expected a direct child of {prefix!r}."
+        logger.error(msg)
+        raise ValueError(msg)
     entry = TableEntry(
         species=species,
         kind=kind,
-        path=native_table_path(species, kind),
+        path=path,
         external=False,
         n_rows=digest.n_rows,
         sha256=digest.sha256,
@@ -468,49 +345,6 @@ def register_native_table(
     write_inventory(root, read_inventory(root).with_entry(entry))
     logger.info("[%s] registered native %s table %s (%d rows).", species, kind, entry.path, entry.n_rows)
     return entry
-
-
-def refresh_registration(
-    store_path: str | Path,
-    species: str,
-    kind: TableKind,
-    table_path: str | Path,
-    produced_by: str,
-) -> TableEntry | None:
-    """Re-register an already-registered table after it was rewritten in place.
-
-    Tools that edit a sidecar (e.g. adding a ``split`` column to coords) must refresh its
-    digest, or every later read would fail the staleness check. Datasets that never
-    registered the table are left untouched: registering a single table would misreport
-    their other sidecars as unregistered.
-
-    Only refreshes when ``table_path`` *is* the table currently registered: a native
-    registration, or a Parquet registration at a different location, is left alone. Without
-    this check, rewriting an unrelated Parquet override (an explicit ``tables_dir``/``table_path``)
-    for a dataset whose authoritative table is registered elsewhere -- natively, or as a
-    different Parquet file -- would silently replace that registration with the override,
-    changing what every future *default* (non-override) read resolves to.
-
-    Args:
-        store_path: Path to the ``*.zarr`` store root of the dataset.
-        species: Species group the table describes.
-        kind: ``"coords"`` or ``"specificity"``.
-        table_path: Path of the rewritten parquet file.
-        produced_by: Component that rewrote the table.
-
-    Returns:
-        The refreshed entry, or ``None`` when the table was not registered, is registered
-        natively, or is registered at a different location than ``table_path``.
-    """
-    root = zarr.open_group(str(store_path), mode="r")
-    entry = read_inventory(root).entry_for(species, kind)
-    if entry is None or entry.is_native:
-        return None
-    if not rsame(entry.resolve(rparent(store_path)), table_path):
-        return None
-    return register_table(
-        store_path=store_path, species=species, kind=kind, table_path=table_path, produced_by=produced_by
-    )
 
 
 def _check_native_entry(entry: TableEntry, store_path: str | Path) -> TableStatus:
@@ -555,26 +389,18 @@ def check_entry(entry: TableEntry, dataset_dir: str | Path, store_path: str | Pa
     Returns:
         A :class:`TableStatus` describing whether the table is present and unchanged.
     """
-    if entry.is_native:
-        if store_path is None:
-            msg = f"[{entry.species}] verifying native {entry.kind} table {entry.path!r} needs the store path."
-            logger.error(msg)
-            raise ValueError(msg)
-        return _check_native_entry(entry, store_path)
-    resolved = entry.resolve(dataset_dir)
-    if not path_exists(resolved):
-        return TableStatus(entry=entry, state="missing", detail=f"registered table not found at {resolved}")
-    sha256, n_rows = table_digest(resolved)
-    if sha256 != entry.sha256:
-        return TableStatus(
-            entry=entry,
-            state="stale",
-            detail=(
-                f"{resolved} content changed since registration "
-                f"(rows {entry.n_rows} -> {n_rows}, sha256 {entry.sha256[:12]} -> {sha256[:12]})"
-            ),
+    if not entry.is_native:
+        msg = (
+            f"[{entry.species}] {entry.kind} is a legacy Parquet registration; run "
+            "`python scripts/migrate_dataset_tables.py --dataset <dataset>` before runtime use."
         )
-    return TableStatus(entry=entry, state="ok")
+        logger.error(msg)
+        raise FileNotFoundError(msg)
+    if store_path is None:
+        msg = f"[{entry.species}] verifying native {entry.kind} table {entry.path!r} needs the store path."
+        logger.error(msg)
+        raise ValueError(msg)
+    return _check_native_entry(entry, store_path)
 
 
 def require_registered_present(entry: TableEntry, dataset_dir: str | Path, store_path: str | Path) -> None:
@@ -586,12 +412,16 @@ def require_registered_present(entry: TableEntry, dataset_dir: str | Path, store
     Raises:
         FileNotFoundError: The registered table is missing.
     """
+    if not entry.is_native:
+        msg = (
+            f"[{entry.species}] {entry.kind} is a legacy Parquet registration; run "
+            "`python scripts/migrate_dataset_tables.py --dataset <dataset>` before runtime use."
+        )
+        logger.error(msg)
+        raise FileNotFoundError(msg)
     location = entry.resolve(dataset_dir, store_path)
-    if entry.is_native:
-        root = zarr.open_group(str(store_path), mode="r")
-        present = entry.path in root
-    else:
-        present = path_exists(location)
+    root = zarr.open_group(str(store_path), mode="r")
+    present = entry.path in root
     if not present:
         msg = _missing_message(entry, f"registered table not found at {location}")
         logger.error(msg)
